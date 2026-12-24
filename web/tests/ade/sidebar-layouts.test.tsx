@@ -10,6 +10,9 @@ import {
 } from '@/lib/workspacePreferences';
 import { hydrateLibraryState } from '@/features/ade/store/libraryPersistence';
 import { compactTime } from '@/features/ade/sidebar/sidebarHelpers';
+import { DrawerActionTarget, ScreenSizeButton } from '@/features/ade/drawer/DrawerHeader';
+import { ComputerName } from '@/features/ade/sidebar/ComputerName';
+import { cloudScreenAccess } from '@/features/ade/computer/power';
 import { translateAde } from '@/features/ade/i18n';
 
 const mocks = vi.hoisted(() => ({
@@ -144,6 +147,8 @@ describe('ADE sidebar layouts follow the desktop', () => {
     expect(within(tiles).getByRole('tab', { name: 'Beta Machine' }).getAttribute('aria-selected')).toBe('false');
     const header = sidebar.querySelector('.ade-chosen-header') as HTMLElement;
     expect(within(header).getByText('Alpha Machine')).toBeTruthy();
+    expect(header.querySelector<HTMLElement>('.ade-computer-system')?.style.maskImage).toContain('os-linux.svg');
+    expect(header.querySelector('.ade-chosen-header-count')).toBeNull();
     expect(within(header).getByRole('button', { name: 'New chat' })).toBeTruthy();
     // The grid relies on ⌘K / the top bar; its header carries no search.
     expect(within(header).queryByRole('button', { name: 'Search' })).toBeNull();
@@ -159,6 +164,7 @@ describe('ADE sidebar layouts follow the desktop', () => {
     const rail = sidebar.querySelector('.ade-computer-rail') as HTMLElement;
     expect(within(rail).getAllByRole('tab')).toHaveLength(2);
     const header = sidebar.querySelector('.ade-rail-column .ade-chosen-header') as HTMLElement;
+    expect(header.querySelector<HTMLElement>('.ade-computer-system')?.style.maskImage).toContain('os-linux.svg');
     expect(within(header).getByRole('button', { name: 'Search' })).toBeTruthy();
     expect(within(header).getByRole('button', { name: 'New chat' })).toBeTruthy();
   });
@@ -240,24 +246,75 @@ describe('web chrome: one 48px band, no title-bar stand-ins', () => {
     expect(screen.getByLabelText('Agent sidebar').getAttribute('aria-hidden')).toBeNull();
   });
 
-  it('the drawer band leads with the computer chip, as on the desktop; closed, the mark moves to the bench band', async () => {
+  it('keeps tabs first and the collapse mark last, including without a screen grant', async () => {
     await renderShell('computer_grid');
     const header = document.querySelector('.ade-drawer-header') as HTMLElement;
-    const chip = header.firstElementChild as HTMLElement;
+    const chip = header.lastElementChild as HTMLElement;
     expect(chip.getAttribute('aria-label')).toBe('Hide right sidebar');
-    expect(within(chip).getByText('Alpha Machine')).toBeTruthy();
+    expect(chip.title).toContain('Alpha Machine');
     const tabs = within(header).getByRole('navigation');
-    expect(header.lastElementChild).toBe(tabs);
-    expect(chip.nextElementSibling?.contains(within(header).getByRole('button', { name: 'Computer actions' }))).toBe(true);
-    expect(chip.textContent).toBe('Alpha Machine');
+    expect(header.firstElementChild).toBe(tabs);
+    expect(chip.previousElementSibling?.contains(within(header).getByRole('button', { name: 'Computer actions' }))).toBe(true);
+    expect(chip.textContent).toBe('');
     expect(chip.title).toContain('Asleep');
+    checkDrawerSearch(header);
     expect(within(tabs).getAllByRole('button').map(tab => tab.textContent)).toEqual(['Files']); // This project has no agent.run grant.
 
     fireEvent.click(chip);
     const bench = document.querySelector('.ade-bench-main .ade-pane-header') as HTMLElement;
     expect(bench.lastElementChild?.getAttribute('aria-label')).toBe('Show right sidebar');
+    const sidebar = screen.getByLabelText('Agent sidebar');
+    fireEvent.click(within(sidebar).getByRole('button', { name: 'Alpha Machine' }));
+    expect(screen.getByRole('button', { name: 'Files', pressed: true })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Screen' })).toBeNull();
   });
 });
+
+describe('desktop computer chrome', () => {
+  it.each([
+    ['linux', 'os-linux'], ['darwin', 'os-apple'], ['win32', 'os-win'],
+  ] as const)('uses the desktop %s mark independent of the computer name', (platform, mark) => {
+    const { container } = render(<ComputerName platform={platform} name="Guest" />);
+    expect(container.querySelector<HTMLElement>('.ade-computer-system')?.style.maskImage).toContain(mark + '.svg');
+    expect(container.textContent).toBe('Guest');
+  });
+
+  it('honors disabled screens and keeps activation separate from navigation', () => {
+    const feature = { id: 'screen_stream', installed: false, enabled: false };
+    expect(cloudScreenAccess(true, { features: [feature] })).toEqual({ available: true, needsActivation: true });
+    expect(cloudScreenAccess(true, { features: [{ ...feature, reason: 'user_disabled' }] }))
+      .toEqual({ available: false, needsActivation: false });
+    expect(cloudScreenAccess(false, { features: [feature] }).available).toBe(false);
+  });
+
+  it.each([true, false])('keeps one expand action in the header and exit on the expanded surface (personal %s)', personal => {
+    const slot = document.createElement('div');
+    const toggle = vi.fn();
+    const button = (ready: boolean, expanded: boolean) => <DrawerActionTarget.Provider value={slot}>
+      <ScreenSizeButton personal={personal} ready={ready} expanded={expanded} onToggle={toggle} label="Size" />
+    </DrawerActionTarget.Provider>;
+    const view = render(button(false, false));
+    expect(slot.childElementCount).toBe(0);
+    view.rerender(button(true, false));
+    fireEvent.click(within(slot).getByRole('button', { name: 'Size' }));
+    expect(toggle).toHaveBeenCalledOnce();
+    expect(view.container.childElementCount).toBe(0);
+    view.rerender(button(true, true));
+    expect(slot.childElementCount).toBe(0);
+    expect(within(view.container).getByRole('button', { name: 'Size' })).toBeTruthy();
+  });
+});
+
+function checkDrawerSearch(header: HTMLElement) {
+  const search = within(header).getByRole('button', { name: 'Search files', pressed: false });
+  expect(screen.getAllByRole('button', { name: 'Search files' })).toHaveLength(1);
+  fireEvent.click(search);
+  const input = document.querySelector('.ade-subbar-search-input')!;
+  expect(document.activeElement).toBe(input);
+  expect(search.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(document.querySelector('.ade-subbar-search-input')).toBeNull();
+}
 
 describe('two-line row time', () => {
   const t = (key: Parameters<typeof translateAde>[1], params?: Record<string, string | number>) =>

@@ -133,11 +133,11 @@ export function PersonalFiles({ client, rootName, revision, file, select, query,
   useEffect(() => { if (query !== null && !file) searchRef.current?.focus(); }, [query, file]);
   return <>
     <div className="ade-files-browser" hidden={!!file}>
-      <FilesSubbar searchInHeader rootName={rootName} segments={path ? path.split('/') : []} isOutline={false}
+      <FilesSubbar rootName={rootName} segments={path ? path.split('/') : []} isOutline={false}
         canBack={history.index > 0} canForward={history.index + 1 < history.paths.length}
         onBack={() => move(-1)} onForward={() => move(1)} onNavigate={navigate}
         searchRef={searchRef} searchOpen={query !== null} searchQuery={query || ''}
-        onOpenSearch={() => search('')} onCloseSearch={() => search(null)} onSearchQueryChange={search} />
+        onCloseSearch={() => search(null)} onSearchQueryChange={search} />
       <div className="ade-files-scroll" key={path}>
         <FilesBody projectId="" entries={entries} filesView={filesView} dark={dark} canEdit={false}
           loading={!listing && !failed} error={failed ? t('device.readError') : null}

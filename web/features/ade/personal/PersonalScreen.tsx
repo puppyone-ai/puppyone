@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Maximize2, Minimize2, MousePointer2 } from 'lucide-react';
+import { ScreenSizeButton } from '../drawer/DrawerHeader';
+import { MousePointer2 } from 'lucide-react';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
 import { type Caller, hostSocket } from './identity';
 import { type Display, screenFailure, stages, viewer } from './screenViewer';
@@ -163,11 +164,9 @@ export function PersonalScreen({ caller, registration }: { caller: Caller; regis
         onChange={event => choose(event.target.value)}>
         {displays.map(({ id }, index) => <option key={id} value={id}>{t('device.display')} {index + 1}</option>)}
       </select>}
-      {(document.fullscreenEnabled || 'showPopover' in HTMLElement.prototype) && <button className="ade-subbar-icon-btn"
-        aria-label={t(full ? 'device.screenExit' : 'device.screenFull')}
-        onClick={() => void toggle()}>
-        {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-      </button>}
+      {(document.fullscreenEnabled || 'showPopover' in HTMLElement.prototype) &&
+        <ScreenSizeButton personal expanded={full} ready={!status} onToggle={() => void toggle()}
+          label={t(full ? 'device.screenExit' : 'device.screenFull')} />}
     </div>
     <div className="po-host-video-stage" data-mode={status ? 'pending' : mode}>
       <video ref={video} muted playsInline autoPlay tabIndex={-1}

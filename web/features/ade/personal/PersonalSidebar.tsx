@@ -8,8 +8,7 @@ import { useAdeMenuDismiss } from '../menu/AdeMenu';
 import type { HostWorkspace } from './navigation';
 import { warmChat } from './useHostRuns';
 import { OfflineSidebar } from './HostNotice';
-
-const systemIcon = { darwin: 'apple', win32: 'win', linux: 'linux' };
+import { ComputerName } from '../sidebar/ComputerName';
 
 function MachineMenu({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
@@ -70,8 +69,7 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
   const heading = (
     <div className="ade-chosen-header po-host-heading" data-offline={offline || undefined}>
       <div className="ade-chosen-header-lead">
-        <span aria-hidden className="po-host-system" style={{ maskImage: `url(/icons/os-${systemIcon[host.platform]}.svg)` }} />
-        <strong title={host.name}>{host.name}</strong>
+        <ComputerName platform={host.platform} name={host.name} />
         {!loading && <MachineMenu workspace={workspace} />}
       </div>
       <div className="ade-chosen-header-trail">

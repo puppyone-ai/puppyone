@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Check,
   History,
@@ -8,59 +8,17 @@ import {
   List,
   ListTree,
   Monitor,
-  MoreHorizontal,
   Settings,
   Shield,
   SlidersHorizontal,
 } from 'lucide-react';
 import { ComputerMark } from '../computer/ComputerMark';
-import { computerPower } from '../computer/power';
+import { cloudScreenAccess, computerPower } from '../computer/power';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { updateWorkspacePreferences, useWorkspacePreferences, type AdeFilesViewMode } from '@/lib/workspacePreferences';
 import { useAdeI18n } from '../i18n';
-import { AdeMenu, useAdeMenuDismiss } from '../menu/AdeMenu';
-
-/** Exact port of Rust `assets/icons/sidebar-drawer-collapse.svg` (»). */
-export function DrawerCollapseIcon({ size = 15 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.65}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      style={{ display: 'block', flexShrink: 0 }}
-    >
-      <path d="M6.75 7.25 11.5 12l-4.75 4.75" />
-      <path d="M12.5 7.25 17.25 12l-4.75 4.75" />
-    </svg>
-  );
-}
-
-/** Exact port of Rust `assets/icons/sidebar-drawer-expand.svg` («). */
-export function DrawerExpandIcon({ size = 15 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.65}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      style={{ display: 'block', flexShrink: 0 }}
-    >
-      <path d="M11.5 7.25 6.75 12l4.75 4.75" />
-      <path d="M17.25 7.25 12.5 12l4.75 4.75" />
-    </svg>
-  );
-}
+import { AdeMenu } from '../menu/AdeMenu';
+import { DrawerCollapseIcon, DrawerExpandIcon, DrawerHeader } from './DrawerHeader';
 
 export function DrawerFileOptions({ filesView, onSelectView }: {
   filesView: AdeFilesViewMode;
@@ -117,7 +75,6 @@ export function DrawerFileOptions({ filesView, onSelectView }: {
 }
 
 function DrawerActionsMenu({
-  left,
   fileMenu,
   filesView,
   historyActive,
@@ -130,7 +87,6 @@ function DrawerActionsMenu({
   onOpenProjectSettings,
   onCollapse,
 }: {
-  left: number;
   fileMenu: boolean;
   filesView: AdeFilesViewMode;
   historyActive: boolean;
@@ -148,7 +104,6 @@ function DrawerActionsMenu({
     <AdeMenu
       className="ade-drawer-menu"
       label={t('dr.computerActions')}
-      style={{ left: `min(${left}px, 100% - var(--ade-actions-width) - 8px)` }}
     >
       {fileMenu && <DrawerFileOptions filesView={filesView} onSelectView={onSelectView} />}
       <button type="button" role="menuitem" className="ade-menu-item" onClick={() => onOpenSurface('history')}>
@@ -194,12 +149,12 @@ function DrawerActionsMenu({
  */
 export function DrawerToggleChip() {
   const { t } = useAdeI18n();
-  const { library, pool, dark, activeMachine, getIdentity, getMachineSummary } = useAdeRuntime();
+  const { library, pool, poolState, dark, activeMachine, getIdentity, getMachineSummary } = useAdeRuntime();
   const [hovered, setHovered] = useState(false);
   if (!activeMachine) return null;
   const identity = getIdentity(activeMachine.id);
   const summary = getMachineSummary(activeMachine.id);
-  const live = pool.getComputeState(activeMachine.id).status === 'live';
+  const live = (poolState.agentCompute?.[activeMachine.id] ?? pool.getComputeState(activeMachine.id)).status === 'live';
   return (
     <button
       type="button"
@@ -231,149 +186,54 @@ export function DrawerToggleChip() {
   );
 }
 
-/**
- * The computer's name chip that leads the drawer band; clicking it hides the
- * drawer, and hovering swaps the mark for » (desktop `context_drawer/header.rs`).
- */
-function DrawerComputerChip() {
-  const { t } = useAdeI18n();
-  const { library, pool, dark, activeMachine, getIdentity, getMachineSummary } = useAdeRuntime();
-  if (!activeMachine) return null;
-  const identity = getIdentity(activeMachine.id);
-  const summary = getMachineSummary(activeMachine.id);
-  const power = computerPower(pool.getComputeState(activeMachine.id));
-  const name = identity.name || activeMachine.name;
-  const hint = `${name} · ${t(`pc.${power}`)} · ${t('dr.hideRightShortcut')}`;
-  return (
-    <button
-      type="button"
-      className="ade-drawer-computer-chip"
-      aria-label={t('dr.hideRight')}
-      title={hint}
-      onClick={() => library.setDrawerOpen(false)}
-    >
-      <span className="ade-drawer-chip-icon">
-        <span className="ade-drawer-chip-mark">
-          <ComputerMark
-            shape={identity.shape}
-            color={identity.color}
-            size={18}
-            dark={dark}
-            busy={summary.running > 0}
-          />
-        </span>
-        <span className="ade-drawer-chip-collapse" aria-hidden="true">
-          <DrawerCollapseIcon size={15} />
-        </span>
-      </span>
-      <span className="ade-drawer-chip-name">{name}</span>
-      {power === 'awake' && <span className="ade-live-dot" title={t('dr.running')} />}
-    </button>
-  );
-}
-
-// Rust context_drawer/header.rs keeps the computer and its actions together,
-// with the resource tabs at the trailing edge.
 export function ContextDrawerHeader({
-  onOpenProjectSettings,
+  onOpenProjectSettings, actionRef,
 }: {
   onOpenProjectSettings: () => void;
+  actionRef: React.Ref<HTMLDivElement>;
 }) {
   const { t } = useAdeI18n();
-  const { library, libraryState, poolState, activeMachine } = useAdeRuntime();
-  const [menuLeft, setMenuLeft] = useState<number | null>(null);
-  const menuOpen = menuLeft !== null;
-  const closeMenu = () => setMenuLeft(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useAdeMenuDismiss({ rootRef: menuRef, open: menuOpen, onDismiss: closeMenu });
-
+  const { library, libraryState, poolState, pool, dark, activeMachine, getIdentity, getMachineSummary } = useAdeRuntime();
   if (!activeMachine) return null;
 
-  const screenFeature =
-    poolState.sandbox[activeMachine.id]?.features.find(f => f.id === 'screen_stream') ?? null;
-  const screenNeedsActivate = Boolean(screenFeature && !screenFeature.installed);
+  const { id } = activeMachine;
+  const identity = getIdentity(id);
+  const power = computerPower(poolState.agentCompute?.[id] ?? pool.getComputeState(id));
+  const screen = cloudScreenAccess(activeMachine.canRun, poolState.sandbox[id]);
   const { surface, filesView } = libraryState.drawer;
-
-  const filesActive = surface === 'files' || surface === 'preview' || surface === 'browser';
   const screenActive = surface === 'screen';
-  const showScreen = screenActive || (activeMachine.canRun && screenFeature?.reason !== 'user_disabled');
-  const historyActive = surface === 'history';
-  const accessActive = surface === 'access';
-  const settingsActive = surface === 'settings';
-  const secondaryActive = historyActive || accessActive || settingsActive;
-
-  return (
-    <header className="ade-drawer-header">
-      <DrawerComputerChip />
-
-      <div className="ade-drawer-menu-anchor" ref={menuRef}>
-        <button
-          type="button"
-          className="ade-drawer-more-btn"
-          data-active={menuOpen || secondaryActive ? 'true' : 'false'}
-          aria-label={t('dr.computerActions')}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={event => setMenuLeft(menuOpen ? null : event.currentTarget.offsetLeft)}
-        >
-          <MoreHorizontal size={15} strokeWidth={1.7} />
-        </button>
-
-        {menuOpen && (
-          <DrawerActionsMenu
-            left={menuLeft}
-            fileMenu={surface === 'files'}
-            filesView={filesView}
-            historyActive={historyActive}
-            accessActive={accessActive}
-            settingsActive={settingsActive}
-            screenNeedsActivate={showScreen && screenNeedsActivate && activeMachine.canRun}
-            canManage={activeMachine.canManage}
-            onSelectView={mode => {
-              library.setFilesView(mode);
-              library.openDrawerSurface('files');
-              closeMenu();
-            }}
-            onOpenSurface={next => {
-              // Activation belongs to the screen pane, after entitlement checks and confirmation.
-              library.openDrawerSurface(next);
-              closeMenu();
-            }}
-            onOpenProjectSettings={() => {
-              closeMenu();
-              onOpenProjectSettings();
-            }}
-            onCollapse={() => {
-              closeMenu();
-              library.setDrawerOpen(false);
-            }}
-          />
-        )}
-      </div>
-
-      <nav className="ade-drawer-tabs" aria-label={t('dr.surfaces')}>
-        {showScreen && (
-          <button
-            type="button"
-            className="ade-drawer-tab"
-            aria-pressed={screenActive}
-            data-selected={screenActive ? 'true' : 'false'}
-            onClick={() => library.openDrawerSurface('screen')}
-          >
-            {t('dr.screen')}
-          </button>
-        )}
-        <button
-          type="button"
-          className="ade-drawer-tab"
-          aria-pressed={filesActive}
-          data-selected={filesActive ? 'true' : 'false'}
-          onClick={() => library.openDrawerSurface('files')}
-        >
-          {t('dr.files')}
-        </button>
-      </nav>
-    </header>
-  );
+  const showScreen = screenActive || screen.available;
+  const collapse = () => library.setDrawerOpen(false);
+  return <DrawerHeader
+    filesActive={surface === 'files' || surface === 'preview' || surface === 'browser'}
+    screenActive={screenActive}
+    onFiles={() => library.openDrawerSurface('files')}
+    onScreen={showScreen ? () => library.openDrawerSurface('screen') : undefined}
+    primary={<div className="ade-drawer-primary" ref={actionRef} />}
+    mark={<ComputerMark shape={identity.shape} color={identity.color} size={18} dark={dark}
+      busy={getMachineSummary(id).running > 0} />}
+    closeHint={[identity.name || activeMachine.name, t(`pc.${power}`), t('dr.hideRightShortcut')].join(' · ')}
+    running={power === 'awake'}
+    onCollapse={collapse}
+    menu={close => <DrawerActionsMenu
+      fileMenu={surface === 'files'}
+      filesView={filesView}
+      historyActive={surface === 'history'}
+      accessActive={surface === 'access'}
+      settingsActive={surface === 'settings'}
+      screenNeedsActivate={screen.needsActivation}
+      canManage={activeMachine.canManage}
+      onSelectView={mode => {
+        library.setFilesView(mode);
+        library.openDrawerSurface('files');
+        close();
+      }}
+      onOpenSurface={next => {
+        library.openDrawerSurface(next);
+        close();
+      }}
+      onOpenProjectSettings={() => { close(); onOpenProjectSettings(); }}
+      onCollapse={collapse}
+    />}
+  />;
 }

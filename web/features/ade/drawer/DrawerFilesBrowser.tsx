@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getErrorStatus } from '@/features/agent/runtime/errors';
+import { DrawerAction, DrawerSearchButton } from './DrawerHeader';
 import { RefreshCw } from 'lucide-react';
 import { AdeLoadingMark } from '../loading/AdeLoadingMark';
 import { useWorkspacePreferences } from '@/lib/workspacePreferences';
@@ -296,6 +297,10 @@ function ScopedFilesBrowser({ projectId, canEdit }: { projectId: string; canEdit
     setContextMenu(null);
   }, [currentDir, projectId]);
 
+  useEffect(() => {
+    if (searchOpen) searchRef.current?.focus();
+  }, [searchOpen]);
+
   // The open menu dismisses itself (AdeMenu); Escape otherwise closes the search.
   useEffect(() => {
     if (contextMenu || deleteTarget || !searchOpen) return;
@@ -393,6 +398,12 @@ function ScopedFilesBrowser({ projectId, canEdit }: { projectId: string; canEdit
         onFilesSelected={list => void handleUploadFileArray(list)}
       />}
 
+      <DrawerAction>
+        <DrawerSearchButton active={searchOpen} onClick={() => {
+          setSearchOpen(!searchOpen);
+          setSearchQuery('');
+        }} />
+      </DrawerAction>
       <FilesSubbar
         rootName={rootName}
         segments={segments}
@@ -405,10 +416,6 @@ function ScopedFilesBrowser({ projectId, canEdit }: { projectId: string; canEdit
         onBack={() => library.goBackDir()}
         onForward={() => library.goForwardDir()}
         onNavigate={dir => library.navigateDir(dir)}
-        onOpenSearch={() => {
-          setSearchOpen(true);
-          window.setTimeout(() => searchRef.current?.focus(), 0);
-        }}
         onCloseSearch={() => {
           setSearchOpen(false);
           setSearchQuery('');

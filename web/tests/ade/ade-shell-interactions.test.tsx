@@ -768,11 +768,11 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(screen.getByText('What do you want to do today?')).toBeTruthy();
     const header = document.querySelector<HTMLElement>('.ade-drawer-header')!;
     const resources = within(header).getByRole('navigation', { name: 'Computer surfaces' });
-    expect(header.lastElementChild).toBe(resources);
-    expect(header.firstElementChild?.nextElementSibling?.querySelector('button')?.getAttribute('aria-label'))
-      .toBe('Computer actions');
-    expect(within(resources).getAllByRole('button').map(tab => tab.textContent)).toEqual(['Screen', 'Files']);
+    expect(header.firstElementChild).toBe(resources);
+    expect(header.lastElementChild?.getAttribute('aria-label')).toBe('Hide right sidebar');
+    expect(within(resources).getAllByRole('button').map(tab => tab.textContent)).toEqual(['Files', 'Screen']);
     expect(within(resources).getByRole('button', { name: 'Files', pressed: true })).toBeTruthy();
+    expect(within(header).getByRole('button', { name: 'Search files' })).toBeTruthy();
 
     // Files fall back transparently from live 500 to Git published content tree & render Rust tactile SVG tiles
     await waitFor(() => {
@@ -804,6 +804,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
 
     // Switch to Cloud Screen tab -> shows Rust Activate Cloud Screen card
     fireEvent.click(screen.getByRole('button', { name: 'Screen' }));
+    expect(within(header).queryByRole('button', { name: 'Search files' })).toBeNull();
     await waitFor(() => {
       expect(screen.getByText('Activate Cloud Screen')).toBeTruthy();
     });

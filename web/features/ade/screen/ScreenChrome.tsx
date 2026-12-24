@@ -5,8 +5,6 @@ import {
   Activity,
   Bot,
   Check,
-  Maximize2,
-  Minimize2,
   Monitor,
   MoreHorizontal,
   MousePointer2,
@@ -14,6 +12,7 @@ import {
   RefreshCw,
   Scissors,
 } from 'lucide-react';
+import { ScreenSizeButton } from '../drawer/DrawerHeader';
 import { AdeLoadingMark, AdeSpinner } from '../loading/AdeLoadingMark';
 import type { RfbDiagnosticsStats } from './rfbClient';
 import { useAdeI18n } from '../i18n';
@@ -394,16 +393,7 @@ export function ScreenToolbar({
       />
 
       <div className="ade-screen-toolbar-group">
-        <button
-          type="button"
-          className="ade-screen-icon-btn"
-          aria-label={expandLabel}
-          title={expandLabel}
-          disabled={!liveConnected && !expanded}
-          onClick={onToggleExpand}
-        >
-          {expanded ? <Minimize2 size={13.5} strokeWidth={1.8} /> : <Maximize2 size={13.5} strokeWidth={1.8} />}
-        </button>
+        <ScreenSizeButton expanded={expanded} ready={liveConnected} label={expandLabel} onToggle={onToggleExpand} />
 
         <ScreenDisplayMenu
           liveConnected={liveConnected}

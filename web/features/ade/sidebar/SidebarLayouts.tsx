@@ -23,6 +23,8 @@ import { PersonalComputer } from '../computer/PersonalComputer';
 import React, { useMemo, useState } from 'react';
 import { ChevronUp, MoreHorizontal, Plus, Search, SquarePen } from 'lucide-react';
 import { useWorkspacePreferences, type AdeSidebarCardMark } from '@/lib/workspacePreferences';
+import { cloudScreenAccess } from '../computer/power';
+import { ComputerName } from './ComputerName';
 import { ComputerMark } from '../computer/ComputerMark';
 import { useAdeRuntime, useMachineChats } from '../store/adeRuntime';
 import { isCardListed } from '../store/libraryStore';
@@ -31,7 +33,6 @@ import { CreatingMachineRow, SidebarMachineHeading, SidebarSpaceHeaderRow } from
 import {
   cardMatchesQuery,
   hasPaneDragType,
-  machineNameSoftColor,
   parsePaneDragPayload,
   type CardDropPosition,
   type ContextMenuState,
@@ -543,23 +544,14 @@ function ChosenComputerHeader({
   onOpenMenu: (menu: ContextMenuState) => void;
 }) {
   const { t } = useAdeI18n();
-  const { enterComputer, openNewChat, dark, getIdentity, getMachineSummary } = useAdeRuntime();
+  const { library, openNewChat, getIdentity, poolState } = useAdeRuntime();
   const identity = getIdentity(machine.id);
-  const summary = getMachineSummary(machine.id);
+  const screen = cloudScreenAccess(machine.canRun, poolState.sandbox[machine.id]);
   return (
     <div className="ade-chosen-header" data-search={showSearch ? 'true' : 'false'}>
       <div className="ade-chosen-header-lead">
-        <button
-          type="button"
-          className="ade-chosen-header-name"
-          style={{ color: machineNameSoftColor(identity.color, dark) }}
-          onClick={() => {
-            enterComputer(machine.id, { openSurface: 'files' });
-          }}
-        >
-          {identity.name || machine.name}
-        </button>
-        {summary.count > 0 && <span className="ade-chosen-header-count">{summary.count}</span>}
+        <ComputerName platform="linux" name={identity.name || machine.name}
+          onInspect={() => library.openDrawerSurface(screen.available ? 'screen' : 'files')} />
         <button
           {...menuTriggerProps}
           type="button"

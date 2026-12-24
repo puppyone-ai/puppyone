@@ -1,4 +1,4 @@
-import type { ComputeState } from '../types';
+import type { ComputeState, WorkbenchSandboxInfo } from '../types';
 
 /** A cloud computer as its owner thinks of it: asleep, waking up or awake. */
 export type ComputerPower = 'asleep' | 'waking' | 'awake';
@@ -23,4 +23,11 @@ export function wakeProgress(compute: ComputeState): number {
   if (compute.status === 'live') return 1;
   if (compute.status !== 'connecting') return 0;
   return WAKE_STEPS.find(([pattern]) => pattern.test(compute.detail))?.[1] ?? 0.5;
+}
+
+/** The title shortcut and the drawer must agree even while capabilities load. */
+export function cloudScreenAccess(canRun: boolean, sandbox?: WorkbenchSandboxInfo | null) {
+  const feature = sandbox?.features.find(item => item.id === 'screen_stream');
+  const available = canRun && feature?.reason !== 'user_disabled';
+  return { available, needsActivation: Boolean(available && feature && !feature.installed) };
 }
