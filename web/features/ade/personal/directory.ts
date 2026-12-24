@@ -18,6 +18,8 @@ export interface Run {
   replyPhase?: 'streaming' | 'completed';
   errorMessage?: string; errorCode?: string;
   tools?: { callId: string; input?: Record<string, unknown>; name: string; state: string;
+    media?: { mimeType: string; dataBase64: string; alt?: string }[];
+    origin?: { kind?: string; approval?: unknown; sequence?: number };
     textOffset?: number; outputText?: string; isError?: boolean }[];
 }
 

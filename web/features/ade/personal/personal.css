@@ -57,13 +57,6 @@
 }
 /* conversation/shell.rs overrides the page's 20px dock inset for inline replies. */
 .po-host-bench { position: relative; --po-ade-dock-bottom: 8px; }
-.po-host-bench .ade-tool-action {
-  min-width: 0;
-  flex-shrink: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .po-host-bench .ade-pane-identity { gap: 8px; padding-left: 6px; }
 .po-host-bench .ade-pane-title { padding-left: 0; }
 .po-host-bench .po-host-refresh { opacity: 0; }

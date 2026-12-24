@@ -1,7 +1,9 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { AssistantCodeBlock, LiveThinkingTail, SemanticToolList } from '@/features/ade/bench/AdeTranscriptParts';
+import { AssistantCodeBlock, LiveThinkingTail } from '@/features/ade/bench/AdeTranscriptParts';
+import { ToolActivity } from '@/features/ade/bench/ToolActivity';
+import { transcriptSteps } from '@/features/ade/bench/toolSteps';
 import { WorkspaceMarkdownImage, WorkspaceMarkdownLink } from '@/features/ade/bench/AdeTranscriptExtras';
 import { projectChatHistoryToRuns } from '@/features/agent/runtime/chatHistory';
 import { WebAgentClient } from '@/features/agent/runtime/client';
@@ -180,9 +182,14 @@ it('large replies remain readable without a DOM span for each highlighted token'
 
 it('groups 500 completed tools rather than mounting 500 detail cards', () => {
   const tools = Array.from({ length: 500 }, (_, i) => ({ call_id: `tool-${i}`, name: 'read', input: { path: `file-${i}.md` }, state: 'completed' as const }));
-  const { container } = render(<SemanticToolList tools={tools} onOpenFile={file} />);
-  expect(container.textContent).toContain('500');
-  expect(container.querySelectorAll('button').length).toBeLessThan(5);
+  const { container } = render(<ToolActivity steps={transcriptSteps(tools, false)} onOpenFile={file} />);
+  // Desktop caps a work group at 64 calls, so opening one never renders all 500.
+  const rows = [...container.querySelectorAll('button')];
+  expect(rows.map(row => row.textContent)).toEqual([...Array(7).fill('Explored 64 files'), 'Explored 52 files']);
+  expect(container.querySelector('.ade-tool-history')).toBeNull();
+  fireEvent.click(rows[0]);
+  expect(container.querySelectorAll('.ade-tool-history button')).toHaveLength(64);
+  expect(container.querySelector('.ade-tool-detail')).toBeNull();
 });
 
 it('releases thinking timers through 100 mounts and hides elapsed time until 5s', () => {

@@ -1,3 +1,4 @@
+import { toolState } from './toolState';
 import { chatCore } from './core/chatCore';
 import { AgentProtocolError } from './types';
 import type {
@@ -9,7 +10,6 @@ import type {
   RunState,
 } from './types';
 
-const COMPLETED_TOOL_STATES = new Set(['completed', 'succeeded', 'failed', 'error', 'done']);
 const TERMINAL_EVENT_FALLBACKS: Record<string, RunState> = {
   'turn.completed': 'succeeded',
   'turn.failed': 'failed',
@@ -53,19 +53,6 @@ function mapRunState(raw: string | undefined | null, fallback: RunState = 'runni
   return chatCore.historyState(raw ?? '', fallback);
 }
 
-function mapToolState(raw: string | undefined | null, kind: string): AgentTool['state'] {
-  const lower = (raw ?? '').toLowerCase();
-  if (lower === 'waiting' || lower === 'waiting_approval' || kind.includes('approval_requested')) {
-    return 'waiting';
-  }
-  if (lower === 'approved') return 'approved';
-  if (lower === 'rejected' || lower === 'declined') return 'rejected';
-  if (COMPLETED_TOOL_STATES.has(lower) || kind.endsWith('.completed') || kind.endsWith('.failed')) {
-    return 'completed';
-  }
-  return 'executing';
-}
-
 interface TurnBuilder {
   run: AgentRun;
   textSlots: Map<string, string>;
@@ -101,7 +88,7 @@ function buildToolResult(
   existing: AgentTool | undefined,
 ): AgentTool['result'] {
   const outputText = firstNonEmpty(src.outputText, src.output_text, src.output, src.text, src.error);
-  const isError = Boolean(src.isError ?? src.is_error ?? (kind.endsWith('.failed') || Boolean(src.error)));
+  const isError = state === 'failed' || Boolean(src.isError ?? src.is_error ?? (kind.endsWith('.failed') || Boolean(src.error)));
   const content: AgentToolContentPart[] = outputText ? [{ type: 'text', text: outputText }] : [];
   if (content.length > 0 || isError || state === 'completed') {
     return { content: content.length > 0 ? content : existing?.result?.content ?? [], isError };
@@ -120,11 +107,13 @@ function upsertToolFromEvent(
   const existing = builder.tools.get(callId);
   const name = firstNonEmpty(src.name, src.toolName, src.tool, existing?.name) || 'tool';
   const input = firstNonEmptyRecord(existing?.input ?? {}, src.input, src.arguments);
-  const state = mapToolState(firstNonEmpty(src.state, src.status), kind);
+  const state = toolState(firstNonEmpty(src.state, src.status), kind);
   const result = buildToolResult(src, kind, state, existing);
 
+  const activityKind = firstNonEmpty(src.kind, existing?.origin?.kind);
   const offset = src.textOffset ?? src.text_offset ?? existing?.text_offset;
   builder.tools.set(callId, { call_id: callId, name, input, state, result,
+    ...(activityKind ? { origin: { kind: activityKind } } : {}),
     ...(typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 ? { text_offset: offset } : {}) });
   builder.run.tools = [...builder.tools.values()];
 }

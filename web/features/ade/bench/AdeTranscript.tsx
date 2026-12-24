@@ -27,6 +27,9 @@ import {
 } from '@/features/agent/runtime/types';
 import { memberAvatarColor, memberAvatarInitial } from '../livery/liveryEngine';
 import { useAdeRuntime } from '../store/adeRuntime';
+import { ToolActivity } from './ToolActivity';
+import { transcriptSteps } from './toolSteps';
+import { useToolProgress } from './useToolProgress';
 import { replyParts } from '@/features/agent/runtime/replyParts';
 import { QuestionDock } from '@/features/agent/components/QuestionDock';
 import { HostArtifact } from './HostArtifact';
@@ -34,7 +37,6 @@ import { wakeProgress } from '../computer/power';
 import { AdeFileChipCard } from './AdeArtifactCard';
 import {
   LiveThinkingTail,
-  SemanticToolList,
   formatMessageTimestamp,
 } from './AdeTranscriptParts';
 import {
@@ -101,12 +103,13 @@ function AssistantRunBlock({
   onOpenUrl?: (url: string) => void;
   onOpenHtmlArtifact: (html: string, title: string) => void;
 }) {
-  const tools = useMemo(() => run.tools ?? [], [run.tools]);
+  const active = runActive(run);
+  const tools = useMemo(() => transcriptSteps(run.tools ?? [], active, run.state === 'stopped'), [run.tools, active, run.state]);
+  const progress = useToolProgress(tools, active);
   const touchedFiles = useMemo(() => extractTouchedFiles(tools), [tools]);
   const { reasoning, cleanText: text } = useMemo(() => extractReasoningFromRun(run), [run]);
   const parts = useMemo(() => replyParts(run.snapshot.text ?? '', text, tools), [run.snapshot.text, text, tools]);
   const copy = useCopyFeedback(text, 'tr.copyResponse');
-  const active = runActive(run);
   const durationSec = Math.max(
     0,
     Math.round(((Date.parse(run.updated_at) || Date.now()) - (Date.parse(run.created_at) || Date.now())) / 1000),
@@ -114,10 +117,10 @@ function AssistantRunBlock({
 
   return (
     <div className="ade-assistant-turn" data-copied={copy.copied ? 'true' : 'false'}>
-      <TurnTimelineRibbon run={run} active={active} />
+      <TurnTimelineRibbon run={run} tools={tools} active={active} />
       {reasoning && <ThinkingBlock reasoning={reasoning} durationSec={durationSec} />}
       {parts.map((part, index) => 'tools' in part ? (
-        <SemanticToolList key={`tools:${part.tools[0]?.call_id}`} tools={part.tools} active={active} onOpenFile={onOpenFile} />
+        <ToolActivity key={`tools:${part.tools[0]?.call_id}`} steps={part.tools} progress={progress} onOpenFile={onOpenFile} />
       ) : (
         <ReplyMarkdown key={`prose:${index}`} text={part.text} dark={dark} projectId={projectId}
           streaming={replyStreaming(run) && index === parts.length - 1}
@@ -671,7 +674,7 @@ export function AdeTranscript({
 
   const meta = deriveTranscriptMeta(transcript, currentUserId, ownerUserId, ownerName, visibility);
   const tail = meta.lastRun;
-  const { scrollRef, handleScroll, scrollToBottom, atBottom, unreadWhileScrolled, fadeOpacity } = useTranscriptScroll(tail);
+  const { scrollRef, handleScroll, handleDisclosure, scrollToBottom, atBottom, unreadWhileScrolled, fadeOpacity } = useTranscriptScroll(tail);
 
   return (
     <div className="ade-transcript-host">
@@ -702,7 +705,7 @@ export function AdeTranscript({
           style={{ opacity: fadeOpacity }}
           aria-hidden="true"
         />
-        <div ref={scrollRef} className="ade-transcript-scroll" onScroll={handleScroll}>
+        <div ref={scrollRef} className="ade-transcript-scroll" onScroll={handleScroll} onClickCapture={handleDisclosure}>
           <div className="ade-transcript-column">
             {transcript.hasEarlier && (
               <button

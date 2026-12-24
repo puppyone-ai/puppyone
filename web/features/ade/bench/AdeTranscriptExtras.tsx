@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Brain, Check, ChevronRight, Circle, Clock, ExternalLink, FileCode2, FileText } from 'lucide-react';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 import type { AgentRun, AgentTool } from '@/features/agent/runtime/types';
+import { changedPaths, type ToolStep } from './toolSteps';
 import { DisclosureReveal } from '../motion/motionPrimitives';
 import { useAdeI18n } from '../i18n';
 
@@ -284,22 +285,21 @@ export function ThinkingBlock({
 export function ViewedImagesStrip({
   tools,
 }: {
-  tools: readonly AgentTool[];
+  tools: readonly ToolStep[];
 }) {
   const images = useMemo(() => {
     const out: Array<{ key: string; src: string; name: string }> = [];
+    const seen = new Set<string>();
     for (const tool of tools) {
-      const parts = tool.result?.content ?? [];
-      parts.forEach((part, idx) => {
-        if (part.type === 'image' && part.data) {
-          const mime = part.mimeType || part.mime_type || 'image/png';
-          out.push({
-            key: `${tool.call_id}-${idx}`,
-            src: `data:${mime};base64,${part.data}`,
-            name: tool.name,
-          });
-        }
-      });
+      if (tool.state !== 'completed' || tool.issue) continue;
+      for (const [index, part] of (tool.result?.content ?? []).entries()) {
+        if (part.type !== 'image' || !part.data || seen.has(part.data)) continue;
+        const mime = part.mimeType || part.mime_type || 'image/png';
+        if (!/^image\/(png|jpeg|webp|gif|avif)$/i.test(mime)) continue;
+        seen.add(part.data);
+        out.push({ key: `${tool.call_id}-${index}`, src: `data:${mime};base64,${part.data}`, name: part.text || tool.name });
+        if (out.length === 8) return out;
+      }
     }
     return out;
   }, [tools]);
@@ -379,6 +379,8 @@ export function ToolDiffBlock({
   diffText: string;
   onOpenFile?: (path: string) => void;
 }) {
+  const { t } = useAdeI18n();
+  const [full, setFull] = useState(false);
   const lines = diffText.split('\n');
   let added = 0;
   let removed = 0;
@@ -405,7 +407,7 @@ export function ToolDiffBlock({
       </div>
       <pre className="ade-tool-pre ade-tool-diff-body">
         <code>
-          {lines.slice(0, 40).map((line, idx) => {
+          {(full ? lines : lines.slice(0, 40)).map((line, idx) => {
             let kind: 'add' | 'del' | 'meta' | undefined;
             if (line.startsWith('+') && !line.startsWith('+++')) kind = 'add';
             else if (line.startsWith('-') && !line.startsWith('---')) kind = 'del';
@@ -419,21 +421,25 @@ export function ToolDiffBlock({
           })}
         </code>
       </pre>
+      {lines.length > 40 && <button type="button" className="ade-tool-show-all" aria-expanded={full}
+        onClick={() => setFull(value => !value)}>
+        {full ? t('tr.showLess') : t('tr.showAllLines', { n: lines.length })}
+      </button>}
     </div>
   );
 }
 
-function tallyTimelineLanes(tools: readonly AgentTool[]) {
+function tallyTimelineLanes(tools: readonly ToolStep[]) {
   let explore = 0;
   let cmd = 0;
   let edit = 0;
   let wait = 0;
   for (const t of tools) {
-    const n = t.name.toLowerCase();
-    if (t.state === 'waiting') wait += 1;
-    else if (n.includes('bash') || n.includes('shell') || n.includes('exec')) cmd += 1;
-    else if (n.includes('write') || n.includes('edit') || n.includes('patch') || n.includes('create')) edit += 1;
-    else explore += 1;
+    if (t.background) continue;
+    if (t.state === 'waiting' || t.state === 'blocked') wait++;
+    else if (t.kind === 'command') cmd++;
+    else if (t.kind === 'edit' || t.kind === 'write') edit++;
+    else explore++;
   }
   return { explore, cmd, edit, wait, total: Math.max(1, explore + cmd + edit + wait + 1) };
 }
@@ -441,21 +447,22 @@ function tallyTimelineLanes(tools: readonly AgentTool[]) {
 /** Exact port of Rust `transcript/turn_header.rs`: "Worked for X s" + 6-lane color ribbon. */
 export function TurnTimelineRibbon({
   run,
+  tools,
   active,
 }: {
   run: AgentRun;
+  tools: ToolStep[];
   active: boolean;
 }) {
   const { t } = useAdeI18n();
   const [expanded, setExpanded] = useState(false);
-  const tools = run.tools ?? [];
+  const lanes = useMemo(() => tallyTimelineLanes(tools), [tools]);
   const startMs = Date.parse(run.created_at) || 0;
   const endMs = active ? Date.now() : Date.parse(run.updated_at) || startMs;
   const durationSec = Math.max(0, Math.round((endMs - startMs) / 1000));
 
-  if (tools.length === 0 && durationSec < 2) return null;
+  if (lanes.total === 1 && durationSec < 2) return null;
 
-  const lanes = tallyTimelineLanes(tools);
   const breakdownItems = [
     lanes.explore > 0 ? t('tr.laneExplore', { n: lanes.explore }) : null,
     lanes.cmd > 0 ? t('tr.laneCommands', { n: lanes.cmd }) : null,
@@ -469,6 +476,7 @@ export function TurnTimelineRibbon({
       <button
         type="button"
         className="ade-turn-timeline-trigger"
+        aria-expanded={expanded}
         onClick={() => setExpanded(prev => !prev)}
       >
         <Clock size={11.5} strokeWidth={1.7} />
@@ -492,18 +500,8 @@ export function TurnTimelineRibbon({
   );
 }
 
-export function extractTouchedFiles(tools: readonly AgentTool[] | undefined): string[] {
-  if (!tools?.length) return [];
-  const paths = new Set<string>();
-  for (const tool of tools) {
-    const raw =
-      (typeof tool.input?.path === 'string' && tool.input.path) ||
-      (typeof tool.input?.file_path === 'string' && tool.input.file_path) ||
-      (typeof tool.input?.target === 'string' && tool.input.target) ||
-      null;
-    if (raw && !raw.startsWith('.git/')) {
-      paths.add(raw.replace(/^\/workspace\/repo\/?/, '').replace(/^\/+/, ''));
-    }
-  }
-  return [...paths];
+export function extractTouchedFiles(tools: readonly ToolStep[]): string[] {
+  const paths = tools.flatMap(changedPaths).filter(path => !path.startsWith('.git/'))
+    .map(path => path.replace(/^\/workspace\/repo\/?/, '').replace(/^\/+/, ''));
+  return [...new Set(paths)];
 }

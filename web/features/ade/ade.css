@@ -3075,7 +3075,7 @@
   white-space: nowrap;
 }
 
-/* Tool Step Rows (zero pass/fail badges, hover-only rotating chevron, 24px nested) */
+/* Shared transcript work summaries and individual tool steps. */
 .ade-tool-group {
   padding: 0 4px;
   display: flex;
@@ -3083,6 +3083,8 @@
 }
 
 .ade-tool-step-row {
+  min-width: 0;
+  line-height: 18px;
   width: 100%;
   height: 26px;
   padding: 0 6px;
@@ -3104,6 +3106,17 @@
   height: 24px;
 }
 
+/* Text summaries align to the paragraph edge. Their disclosure is always visible. */
+.ade-tool-step-row[data-summary='true'] {
+  gap: 4px;
+  color: var(--po-ade-ink-tertiary);
+}
+
+.ade-tool-history { padding-top: 2px; }
+.ade-tool-more { flex: none; }
+.ade-tool-step-row[data-issue='true'] .ade-tool-glyph { color: var(--po-warning); }
+.ade-tool-subject[data-code='true'] { font-family: var(--po-font-mono); }
+
 .ade-tool-step-row:hover {
   background: var(--po-ade-row-hover);
   color: var(--po-text);
@@ -3120,14 +3133,17 @@
   0% {
     background-position: 140% 50%;
   }
-  100% {
+  68%, 100% {
     background-position: -40% 50%;
   }
 }
 
 .ade-tool-action {
   font-weight: 400;
-  flex-shrink: 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ade-tool-action[data-running='true'] {
@@ -3141,7 +3157,7 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: ade-tool-verb-sheen 1.6s linear infinite;
+  animation: ade-tool-verb-sheen 2.7s linear infinite;
 }
 
 .ade-tool-subject {
@@ -3160,6 +3176,8 @@
 }
 
 .ade-tool-chevron {
+  flex: none;
+  margin-left: auto;
   color: var(--po-ade-tool-step);
   display: flex;
   align-items: center;
@@ -3167,6 +3185,9 @@
   transition: opacity 120ms ease, transform 220ms cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
+.ade-tool-step-row[data-summary='true'] .ade-tool-chevron { margin-left: 0; }
+.ade-tool-step-row[data-summary='true'] .ade-tool-chevron,
+.ade-tool-step-row:focus-visible .ade-tool-chevron,
 .ade-tool-step-row:hover .ade-tool-chevron,
 .ade-tool-step-row[data-expanded='true'] .ade-tool-chevron {
   opacity: 1;
@@ -3201,9 +3222,10 @@
   font-family: var(--po-font-mono);
   font-size: 12px;
   color: var(--po-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow: auto;
 }
 
 .ade-tool-output-wrap {
@@ -6336,16 +6358,16 @@ body.ade-pane-resizing {
 
 .ade-viewed-image-card {
   display: inline-block;
-  border-radius: 6px;
+  border-radius: 8px;
   overflow: hidden;
 }
 
 .ade-viewed-image-thumb {
   max-width: 180px;
-  max-height: 120px;
-  border-radius: 6px;
+  max-height: 112px;
+  border-radius: 8px;
   border: 1px solid var(--po-divider);
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 

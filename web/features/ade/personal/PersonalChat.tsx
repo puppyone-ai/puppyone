@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RotateCw } from 'lucide-react';
 import type { AgentRun, AgentTool } from '@/features/agent/runtime/types';
+import { toolState } from '@/features/agent/runtime/toolState';
 import { HostAgentMark } from '../agentMarks';
 import { AdeComposer } from '../bench/AdeComposer';
 import { AdeTranscript } from '../bench/AdeTranscript';
@@ -19,11 +20,16 @@ type Conversation = { client?: HostConnection; selected: Chat; workspace: HostWo
 const ignore = () => {};
 
 function toTool(tool: NonNullable<Run['tools']>[number]): AgentTool {
-  const state = ['waiting', 'approved', 'rejected', 'executing'].includes(tool.state)
-    ? tool.state as AgentTool['state'] : 'completed';
+  const state = toolState(tool.state);
   return {
     call_id: tool.callId, name: tool.name, input: tool.input ?? {}, text_offset: tool.textOffset,
-    state, result: { content: [{ type: 'text', text: tool.outputText ?? '' }], isError: tool.isError || tool.state === 'failed' },
+    origin: tool.origin, state,
+    result: {
+      content: [{ type: 'text', text: tool.outputText ?? '' }, ...(tool.media ?? []).map(media => ({
+        type: 'image', mimeType: media.mimeType, data: media.dataBase64, text: media.alt,
+      }))],
+      isError: tool.isError || state === 'failed',
+    },
   };
 }
 
