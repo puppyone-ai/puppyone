@@ -1,9 +1,9 @@
 {
-  "sourceCommit": "a3f2ce6bf0cdd2d947eaf3687c2832379a02e7eb",
+  "sourceCommit": "0499b469b8c349d3e321c04c8bf33ccd2690844f",
   "entry": "tools/structured-viewer-entry.tsx",
   "entryHash": "1425bd1eafe6fbbb98bf7dab590d81da57a0470d8bc9173a29ccf99b438666b2",
   "outputs": {
-    "structured-viewers.js": "f2ea3b4dcf7319991e68d9310fc2b9a4447112a2324e41f1f532395d5cf104e2",
+    "structured-viewers.js": "ef41a1a26f49e7f2d7549af720d839224eb91908c9170ef45a7c99e967bfe4b2",
     "structured-viewers.css": "d1dbd21a4695b7d36ed9f55746d8204089eae902e535d40c4bcacde74150b125"
   },
   "sourceHashes": {
@@ -25,10 +25,10 @@
     "web-ui/shared-ui/brand/AgentBrandImage.tsx": "6e8fcdc2f0c7ed0703a1eabbe46955e3b2d3e7731f20099240527ad8c588996d",
     "web-ui/shared-ui/brand/AgentMonochromeBrandImage.tsx": "d29dfafdab298ad3549996013e1cd0bc5e675ec3033616b234b77b5b9bc0d9f6",
     "web-ui/shared-ui/brand/agent-brand-image.css": "fbd10b7574c144d17710f6c37ad0ad4e5cf018a67ccfd593d2b89c68c7d8a216",
-    "web-ui/shared-ui/core/agentBrandCatalog.ts": "6637e3c4a3664e5f52ce10a8cd43d8fdc3cd9d819d26c1d68e6e4ec259a322c7",
+    "web-ui/shared-ui/core/agentBrandCatalog.ts": "3806d5e60e5d3e43abcb2dcc7da51440c68278b6e241191998fc76a1c572eb2a",
     "web-ui/shared-ui/core/dataResourcePath.ts": "78ab58a2a0f53f92ea6d5d46439fefac4be5cbd701cc6381d9b6e9798aab36b0",
     "web-ui/shared-ui/core/fileFormats.ts": "fa6b9b498d468fd22fa1c0129fc815154a28543ee82efaca52cf56179084d915",
-    "web-ui/shared-ui/core/rendererAssetCatalog.ts": "1604c74b1979187e44a06356f70eaf3954a59f5d2a96ac82219313a1974215c8",
+    "web-ui/shared-ui/core/rendererAssetCatalog.ts": "ef6d5502290906ac5f28c7202d1f09887b9d5228921e3efc869101c5d96f7cbd",
     "web-ui/shared-ui/core/rendererPublicAsset.ts": "77d13bab023762862f15b3d4d5adcdb6069a72939e652c19b3f0f9ef3004297d",
     "web-ui/shared-ui/core/resourcePath.ts": "d25dc64fe07471bd736bb98f5798929d530b74222813e5fb9a8c587f2de7d118",
     "web-ui/shared-ui/core/resourceUri.ts": "168b6997c30e39a348d7c8540fb2fdf88fe8e6b43aff491ff221121f99fe43e4",

@@ -40,7 +40,7 @@ struct ChatRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            AgentMark(kind: chat.agent, size: 20).opacity(dim ? 0.5 : 1)
+            AgentMark(kind: chat.agent, size: 20, role: .navigation).opacity(dim ? 0.5 : 1)
             Text(chat.t).lineLimit(1).foregroundStyle(dim ? .secondary : .primary)
             Spacer(minLength: 8)
             switch chat.st {

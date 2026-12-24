@@ -360,8 +360,9 @@ impl Homepage {
             "google-drive" => image("integrations/google-drive.svg"),
             "obsidian" => image("integrations/obsidian.svg"),
             "airtable" => image("integrations/airtable.png"),
-            "cursor" if t.dark => image("agents/cursor-dark.svg"),
-            "cursor" => image("agents/cursor.svg"),
+            "cursor" => img(crate::ui::agent_brands::illustration::source(id, t.dark))
+                .size(px(18.))
+                .into_any_element(),
             "vscode" => Icon::new("code-xml")
                 .with_size(px(18.))
                 .stroke(1.8)

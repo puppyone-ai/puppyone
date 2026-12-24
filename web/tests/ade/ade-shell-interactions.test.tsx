@@ -430,7 +430,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(sidebar.querySelector('.ade-space-row .ade-space-hover-actions .lucide-plus')).toBeTruthy();
     const rowMark = sidebar.querySelector<HTMLElement>('.ade-card-row .ade-agent-mask')!;
     const titleMark = container.querySelector<HTMLElement>('.ade-bench-main .ade-pane-identity .ade-agent-mask')!;
-    expect(rowMark.style.maskImage).toContain('antigravity-monochrome.svg');
+    expect(rowMark.style.maskImage).toContain('acp/antigravity/monochrome.svg');
     expect(titleMark.style.maskImage).toBe(rowMark.style.maskImage);
     expect(rowMark.style.width).toBe('16px');
     expect(titleMark.style.width).toBe('14px');

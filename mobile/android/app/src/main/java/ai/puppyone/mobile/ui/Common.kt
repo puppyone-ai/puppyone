@@ -9,6 +9,7 @@ import ai.puppyone.mobile.model.ShapeInfo
 import ai.puppyone.mobile.model.Span
 import ai.puppyone.mobile.model.Status
 import ai.puppyone.mobile.model.hexColor
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -101,11 +102,31 @@ private fun BusyLight(info: ShapeInfo, color: String, size: Dp) {
     }
 }
 
+enum class MarkRole { Launcher, Navigation, Brand }
+
 @Composable
-fun AgentMark(agent: Agent, size: Dp) = Image(
-    painterResource(agent.icon), agent.label, Modifier.size(size),
-    colorFilter = if (agent.icon == R.drawable.agent_codex) ColorFilter.tint(MaterialTheme.colorScheme.onSurface) else null,
-)
+fun AgentMark(agent: Agent, size: Dp, role: MarkRole = MarkRole.Launcher) {
+    val mark = agent.artwork
+    if (mark == null) {
+        Sym(R.drawable.ms_terminal, size)
+        return
+    }
+    val resource = when (role) {
+        MarkRole.Navigation -> mark.navigation
+        MarkRole.Launcher -> mark.launcher
+        MarkRole.Brand -> mark.brand
+    }
+    val scale = when (role) {
+        MarkRole.Navigation -> mark.navigationScale
+        MarkRole.Launcher -> if (size < 16.dp) mark.compactScale else mark.scale
+        MarkRole.Brand -> 1f
+    }
+    val tint = role == MarkRole.Navigation || (role == MarkRole.Launcher && mark.template)
+    Image(
+        painterResource(resource), agent.label, Modifier.size(size).scale(scale),
+        colorFilter = if (tint) ColorFilter.tint(MaterialTheme.colorScheme.onSurface) else null,
+    )
+}
 
 @Composable
 fun Avatar(name: String, size: Dp) {
@@ -205,7 +226,7 @@ fun Counts(add: Int, del: Int) {
 @Composable
 fun Author(a: String, size: Dp, userName: String) {
     val agent = Agent.entries.firstOrNull { it.key == a }
-    if (agent != null) AgentMark(agent, size) else Avatar(userName, size)
+    if (agent != null) AgentMark(agent, size, MarkRole.Navigation) else Avatar(userName, size)
 }
 
 @Composable

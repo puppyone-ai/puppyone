@@ -36,6 +36,12 @@ pub fn provider_spec() -> ProviderSpec {
             history_import: true,
         },
         brand: ProviderBrandSpec {
+            icon_aliases: Cow::Owned(vec![
+                Cow::Borrowed("puppy"),
+                Cow::Borrowed("hosted"),
+                Cow::Borrowed("cloud_pi"),
+                Cow::Borrowed("puppyone_agent"),
+            ]),
             light_asset: Cow::Borrowed("built-in-agent.svg"),
             dark_asset: Some(Cow::Borrowed("built-in-agent-dark.svg")),
             brand_id: Some(Cow::Borrowed("built-in-agent")),

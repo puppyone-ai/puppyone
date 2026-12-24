@@ -124,7 +124,7 @@ struct AgentRow: View {
     var body: some View {
         Button(action: choice.pick) {
             HStack(spacing: 14) {
-                ChatAgentMark(kind: choice.kind)
+                AgentMark(kind: choice.kind)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(choice.name).font(PO.text).foregroundStyle(PO.ink)
                     if let note = choice.note { Text(note).font(.system(size: 13)).foregroundStyle(PO.subtle) }

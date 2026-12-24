@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Generates what both phone apps share from the design's sample data.
 
-Run from anywhere: python3 mobile/tools/gen_assets.py (requires Pillow and resvg 0.46 on PATH)
+Run from anywhere: python3 mobile/tools/gen_assets.py (requires Pillow and the root provider generator dependencies)
 
 Inputs:
   mobile/shared/design-data.js   the mobile design's sample data (ade-mobile v1.1 03-data.js)
-  assets/agents/*                the product's Agent marks
+  npm run generate:providers     shared Agent marks
   assets/release/puppy-app-image.png
   assets/library/file-tiles/*    the desktop's file icons
   core/workspace/src/workspace/computer_identity.rs  each Hall-of-Fame computer's real name and year, and the
@@ -251,61 +251,8 @@ def imageset(name, filename, data, template=False, vector=True):
     (folder / 'Contents.json').write_text(json.dumps(contents, indent=2) + '\n')
 
 
-def svg_to_vd_paths(svg):
-    """The Agent marks' own SVGs (coloured) → VectorDrawable paths."""
-    paths = []
-    for tag in re.findall(r'<(?:rect|circle|ellipse|path)\b[^>]*/>', svg):
-        a = attrs(tag)
-        kind = tag[1:].split()[0]
-        d = rect_path(a) if kind == 'rect' else ellipse_path(num(a['cx']), num(a['cy']), num(a['r']), num(a['r'])) if kind == 'circle' else a['d']
-        fill = a.get('fill')
-        stroke = {'width': num(a.get('stroke-width'), 1), 'cap': a.get('stroke-linecap', 'butt')} if a.get('stroke') else None
-        paths.append((d, a['stroke'] if stroke else fill, 1.0, stroke, a.get('fill-rule') == 'evenodd'))
-    return paths
-
-
-def provider_marks():
-    """Rasterize desktop artwork once for both platforms, including ACP masks and SVG filters."""
-    agents = REPO / 'assets/agents'
-    sources = {key: agents / f'{key}.svg' for key in ('github-copilot', 'cursor', 'gemini', 'opencode', 'pi')}
-    sources.update({key: agents / f'{key}.png' for key in ('hermes', 'workbuddy')})
-    for icon in sorted(agents.glob('acp/*/icon.svg')):
-        sources[icon.parent.name] = icon
-    # Desktop's ProviderBrandSpec uses the monochrome ChatGPT mark for Codex.
-    # Keep the provider key stable and let each UI tint the shared alpha mask.
-    templates = {'codex': agents / 'chatgpt-mark.svg'}
-    sources.update(templates)
-    for key, source in sources.items():
-        dest = IOS_MARKS / f'agent-{key}.imageset'
-        dest.mkdir(parents=True, exist_ok=True)
-        images = []
-        for dark, path in [(False, source), (True, source.with_stem(source.stem + '-dark'))]:
-            if dark and (key in templates or not path.exists()):
-                continue
-            png = dest / ('dark.png' if dark else 'light.png')
-            if path.suffix == '.svg':
-                subprocess.run(['resvg', '--width', '120', str(path), str(png)], check=True)
-            else:
-                with Image.open(path) as image:
-                    image.thumbnail((120, 120), Image.LANCZOS)
-                    image.save(png)
-            entry = {'filename': png.name, 'idiom': 'universal', 'scale': '3x'}
-            if dark:
-                entry['appearances'] = [{'appearance': 'luminosity', 'value': 'dark'}]
-            images.append(entry)
-            drawable = RES / ('drawable-night-nodpi' if dark else 'drawable-nodpi')
-            drawable.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(png, drawable / f"agent_{key.replace('-', '_')}.png")
-        contents = {'images': images, 'info': {'author': 'xcode', 'version': 1}}
-        if key in templates:
-            contents['properties'] = {'template-rendering-intent': 'template'}
-        (dest / 'Contents.json').write_text(json.dumps(contents, indent=2) + '\n')
-
-
 def main():
-    # Fail before replacing any generated catalogs if the renderer is missing.
-    if shutil.which('resvg') is None:
-        sys.exit('Install resvg 0.46 on PATH to generate the Agent marks.')
+    subprocess.run(['npm', 'run', 'generate:providers'], cwd=REPO, check=True)
     d = run_js()
     fame, picker = hall_of_fame()
     data = sample_data(d, fame, picker)
@@ -317,8 +264,10 @@ def main():
 
     # computer marks: two template layers each (the computer's colour, then white)
     if IOS_MARKS.exists():
-        shutil.rmtree(IOS_MARKS)
-    IOS_MARKS.mkdir(parents=True)
+        for folder in IOS_MARKS.glob('*.imageset'):
+            if not folder.name.startswith('agent-'):
+                shutil.rmtree(folder)
+    IOS_MARKS.mkdir(parents=True, exist_ok=True)
     (IOS_MARKS / 'Contents.json').write_text(json.dumps({'info': {'author': 'xcode', 'version': 1}}, indent=2) + '\n')
     drawable = RES / 'drawable'
     drawable.mkdir(parents=True, exist_ok=True)
@@ -334,16 +283,6 @@ def main():
     # file icons: the desktop's, as they are (iOS only for now)
     for tile in sorted((REPO / 'assets/library/file-tiles').glob('*.svg')):
         imageset(f'file-{tile.stem}', tile.name, tile.read_text())
-
-    # Agent marks
-    provider_marks()
-    agents = REPO / 'assets/agents'
-    for key, file in [('puppy', 'built-in-agent.svg'), ('claude', 'claude-code.svg')]:
-        svg = (agents / file).read_text()
-        imageset(f'agent-{key}', file, svg)
-        (drawable / f'agent_{key}.xml').write_text(vd(svg_to_vd_paths(svg)))
-        if key == 'puppy':  # the status-bar icon: the same face in white (Android tints it)
-            (drawable / 'ic_stat_puppy.xml').write_text(re.sub(r'#[0-9A-Fa-f]{6,8}"', '#FFFFFFFF"', vd(svg_to_vd_paths(svg))))
 
     # app icon: the opaque body of the desktop icon
     icon = Image.open(REPO / 'assets/release/puppy-app-image.png').convert('RGBA')

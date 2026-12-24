@@ -17,6 +17,8 @@
     "gitAutoCommit": false
   },
   "scripts": {
+    "generate:providers": "node tools/generate-providers.mjs",
+    "check:providers": "node tools/generate-providers.mjs --check",
     "postinstall": "node scripts/patch-excalidraw-host-integration.mjs",
     "test": "node --test tests/regression/release/node/*.test.mjs",
     "test:release-infra": "node --test tests/regression/release/node/*.test.mjs",
@@ -37,6 +39,7 @@
     "@codemirror/state": "6.6.0",
     "@codemirror/view": "6.43.1",
     "@excalidraw/excalidraw": "0.18.1",
+    "@resvg/resvg-wasm": "2.6.2",
     "@types/react": "18.3.29",
     "@types/react-dom": "18.3.7",
     "docx-preview": "0.4.0",

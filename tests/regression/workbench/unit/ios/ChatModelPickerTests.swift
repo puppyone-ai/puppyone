@@ -73,10 +73,13 @@ final class ChatModelPickerTests: XCTestCase {
         let kind = AgentKind.codex
         XCTAssertEqual(kind.id, "codex")
         XCTAssertEqual(kind.name, "Codex")
-        let image = try XCTUnwrap(UIImage(named: kind.asset))
+        let mark = try XCTUnwrap(kind.artwork)
+        XCTAssertTrue(mark.template)
+        XCTAssertEqual(ProviderMark.resolve(" CLOUD-BYO-CODEX ")?.navigation, mark.navigation)
+        let image = try XCTUnwrap(UIImage(named: mark.launcher))
         XCTAssertEqual(image.renderingMode, .alwaysTemplate)
         XCTAssertEqual(image.size.width, image.size.height)
-        XCTAssertEqual(AgentKind(agentId: "alias").mark(iconKey: "codex").asset, kind.asset)
+        XCTAssertEqual(AgentKind(agentId: "alias").mark(iconKey: "codex").artwork?.launcher, mark.launcher)
     }
 
     func testShortLabelsKeepProviderDisambiguationAndTimeFallback() {

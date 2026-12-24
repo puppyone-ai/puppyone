@@ -151,7 +151,7 @@ private struct AskCard: View {
         HStack(spacing: 12) {
             NavigationLink(value: Route.chat(chat.id)) {
                 HStack(spacing: 14) {
-                    AgentMark(kind: chat.agent, size: 24)
+                    AgentMark(kind: chat.agent, size: 24, role: .navigation)
                         .frame(width: 46, height: 46)
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(PO.surface2))
                     VStack(alignment: .leading, spacing: 2) {

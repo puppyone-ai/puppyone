@@ -23,53 +23,17 @@ struct AgentKind: RawRepresentable, CaseIterable, Identifiable, Hashable, Sendab
     static let copilot = AgentKind(agentId: "copilot")
     static let allCases: [AgentKind] = [.puppy, .claude, .codex, .copilot]
     var id: String { rawValue }
-    var name: String {
-        switch self {
-        case .puppy: "Puppyone Agent"
-        case .claude: "Claude Code"
-        case .codex: "Codex"
-        case .copilot: "GitHub Copilot"
-        default:
-            switch rawValue {
-            case "puppyone-agent", "cloud_pi": "Puppyone Agent"
-            case "github-copilot": "GitHub Copilot"
-            case "claude-code": "Claude Code"
-            case "antigravity", "google-antigravity": "Antigravity"
-            case "gemini", "gemini-cli": "Gemini"
-            case "opencode", "opencode-native": "OpenCode"
-            case "cursor": "Cursor"
-            case "hermes": "Hermes"
-            case "pi": "Pi"
-            case "workbuddy", "workbuddy-china", "workbuddy-international": "WorkBuddy"
-            default: rawValue
-            }
-        }
-    }
+    var artwork: ProviderMark? { ProviderMark.resolve(rawValue) }
+    var name: String { artwork?.name ?? rawValue }
     var models: [String] {
         switch self {
         case .claude: ["Opus 5.5", "Sonnet 5.5", "Haiku 4.5"]
         default: ["Default"]
         }
     }
-    var asset: String {
-        switch rawValue {
-        case "puppyone-agent", "cloud_pi": "agent-puppy"
-        case "claude-code": "agent-claude"
-        case "copilot": "agent-github-copilot"
-        case "google-antigravity": "agent-antigravity"
-        case "gemini-cli": "agent-gemini"
-        case "opencode-native": "agent-opencode"
-        case "workbuddy-china", "workbuddy-international": "agent-workbuddy"
-        default: "agent-\(rawValue)"
-        }
-    }
-    var hasAsset: Bool {
-        guard !rawValue.isEmpty, rawValue.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else { return false }
-        return UIImage(named: asset) != nil
-    }
     func mark(iconKey: String?) -> AgentKind {
-        guard let iconKey, let hint = AgentKind(rawValue: iconKey), hint.hasAsset else { return self }
-        return hint
+        guard let iconKey, ProviderMark.resolve(iconKey) != nil else { return self }
+        return AgentKind(agentId: iconKey)
     }
 }
 

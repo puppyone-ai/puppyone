@@ -7,6 +7,7 @@
 //!    target window highlight, and blinking `LIVE` dot.
 //! 3. `team`: NeXT cube cloud computer with Agent chips, collaborator avatars,
 //!    marching dashed links, and live named collaborator cursors.
+use crate::ui::agent_brands::illustration::{self, Chip};
 use crate::{
     localization::t as tr,
     theme::{self, Theme},
@@ -81,52 +82,6 @@ impl SignInPalette {
             btn,
             btn_text: t.text_inverse,
             live_dot,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum AgentBrand {
-    Claude,
-    Codex,
-    Cursor,
-    Gemini,
-}
-
-impl AgentBrand {
-    fn asset(self, dark: bool) -> &'static str {
-        match self {
-            Self::Claude => "agents/claude-code.svg",
-            Self::Codex => {
-                if dark {
-                    "agents/codex-dark.png"
-                } else {
-                    "agents/codex-light.png"
-                }
-            }
-            Self::Cursor => {
-                if dark {
-                    "agents/cursor-dark.svg"
-                } else {
-                    "agents/cursor.svg"
-                }
-            }
-            Self::Gemini => "agents/gemini.svg",
-        }
-    }
-
-    fn border_color(self) -> Rgba {
-        let (r, g, b) = match self {
-            Self::Claude => (0xd9, 0x77, 0x57),
-            Self::Codex => (0x8e, 0xa2, 0xff),
-            Self::Cursor => (0x99, 0x99, 0x99),
-            Self::Gemini => (0x31, 0x86, 0xff),
-        };
-        Rgba {
-            r: r as f32 / 255.,
-            g: g as f32 / 255.,
-            b: b as f32 / 255.,
-            a: 0.6,
         }
     }
 }
@@ -803,7 +758,7 @@ impl Painter<'_> {
 
 fn agent_chip(
     p: SignInPalette,
-    brand: AgentBrand,
+    brand: Chip,
     cx: f32,
     cy: f32,
     chip_size: f32,
@@ -823,13 +778,13 @@ fn agent_chip(
         .rounded(px(chip_size * 0.27 * scale))
         .bg(p.chip)
         .border_1()
-        .border_color(brand.border_color())
+        .border_color(theme::alpha(theme::brand_backing(brand.border), 0.6))
         .opacity(opacity)
         .flex()
         .items_center()
         .justify_center()
         .child(
-            img(SharedString::from(brand.asset(p.dark)))
+            img(brand.source(p.dark))
                 .size(px(icon_s))
                 .object_fit(ObjectFit::Contain),
         )
@@ -839,7 +794,7 @@ fn chip_row(
     p: SignInPalette,
     cx: f32,
     cy: f32,
-    brands: &[AgentBrand],
+    brands: &[Chip],
     chip_size: f32,
     delay: f32,
     scale: f32,
@@ -897,7 +852,7 @@ pub(super) fn render_slide(
                     p,
                     84.,
                     74.,
-                    &[AgentBrand::Claude, AgentBrand::Codex],
+                    illustration::DEVICE_LEFT,
                     24.,
                     1.0,
                     scale,
@@ -908,7 +863,7 @@ pub(super) fn render_slide(
                     p,
                     287.,
                     96.,
-                    &[AgentBrand::Codex, AgentBrand::Gemini],
+                    illustration::DEVICE_RIGHT,
                     24.,
                     1.2,
                     scale,
@@ -937,7 +892,7 @@ pub(super) fn render_slide(
                 p,
                 190.,
                 66.,
-                &[AgentBrand::Claude, AgentBrand::Cursor],
+                illustration::TEAM,
                 24.,
                 0.9,
                 scale,
