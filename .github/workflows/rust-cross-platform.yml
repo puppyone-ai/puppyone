@@ -135,7 +135,7 @@ jobs:
           cargo test --locked --offline --workspace "${options[@]}"
           # Keep the dedicated, non-unified Host configuration from the Windows gate.
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            cargo test --locked --offline -p puppyone-host
+            python tools/test-host.py --offline
           fi
 
   windows-webview-probes:

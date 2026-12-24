@@ -34,7 +34,18 @@ pub fn personal_host(
     let authority = super::access::AgentAuthority::PersonalOwner;
     let access = super::access::FolderAccess::for_host(true, sandbox.is_some(), authority, true);
     let mut host = super::service::HostService::with_access(
-        dir, app_data, version, gateways, keys, sandbox, access, authority,
+        dir,
+        app_data,
+        version,
+        gateways,
+        keys,
+        sandbox,
+        access,
+        authority,
+        super::process::HostModules {
+            execute: Some(Arc::new(Plain)),
+            ..Default::default()
+        },
     );
     Arc::get_mut(&mut host)
         .expect("new fixture host is unshared")
@@ -309,7 +320,7 @@ pub fn fake_computer(
         folders,
         Some(Arc::new(Plain)),
     );
-    host.enable_computer_cli();
+    host.enable_computer_cli(Some(Arc::new(Plain)));
     host.git = Some(Arc::new(super::git::GitService::new(Arc::new(
         super::git::PlainGit,
     ))));

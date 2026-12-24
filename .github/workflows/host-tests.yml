@@ -42,14 +42,14 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            pkg-config libssl-dev libdbus-1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            python3 pkg-config libssl-dev libdbus-1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libvulkan-dev libfontconfig1-dev libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libasound2-dev
       - name: Test the Host
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked -p puppyone-host | tee "$RUNNER_TEMP/host-tests.log"
+          python3 tools/test-host.py | tee "$RUNNER_TEMP/host-tests.log"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$RUNNER_TEMP/host-tests.log"
       - name: Build the Host
         run: cargo build --locked --release -p puppyone-host

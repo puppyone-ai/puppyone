@@ -1,0 +1,19 @@
+[package]
+name = "po-host-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "PuppyOne Host configuration, identity and process lifecycle"
+
+[lib]
+doctest = false
+
+[dependencies]
+po-platform = { path = "../../core/platform" }
+po-workspace = { path = "../../core/workspace" }
+url = "2.5"
+uuid = "1"
+
+[dev-dependencies]
+tempfile = "3"

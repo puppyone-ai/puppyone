@@ -192,6 +192,7 @@ pub struct HostSsh {
     /// used in tests and Phase 3.
     pub agent_sessions: Option<Arc<dyn Channel1Handler>>,
     device_endpoint: bool,
+    device_execution: Option<Arc<dyn super::exec::Execution>>,
     pub(super) device_grant: tokio::sync::watch::Sender<Option<String>>,
     restricted_keys: Option<Arc<RestrictedKeys>>,
     connections: Arc<Mutex<HashMap<u64, Open>>>,
@@ -229,6 +230,7 @@ impl HostSsh {
             agent_bridge_dir: None,
             agent_sessions: None,
             device_endpoint: false,
+            device_execution: None,
             device_grant: tokio::sync::watch::Sender::new(None),
             restricted_keys: None,
             connections: Arc::default(),
@@ -237,11 +239,15 @@ impl HostSsh {
             next: Arc::default(),
         }
     }
-    pub(super) fn enable_computer_cli(&mut self) {
+    pub(super) fn enable_computer_cli(
+        &mut self,
+        execution: Option<Arc<dyn super::exec::Execution>>,
+    ) {
+        self.device_execution = execution;
         self.restricted_keys = Some(Arc::default());
     }
 
-    fn shared(&self, folder: &str) -> bool {
+    pub(super) fn shared(&self, folder: &str) -> bool {
         self.folders
             .resolve(folder)
             .is_some_and(|g| g.allows(Capability::Read))
