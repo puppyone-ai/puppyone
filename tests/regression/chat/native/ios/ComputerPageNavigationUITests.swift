@@ -39,7 +39,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
 
     func testBackAndASwipeFromTheLeftEdgeGoHome() {
         openComputer("todo", named: "To-Do-List")
-        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        swipeFromLeftEdge()
         XCTAssertTrue(home.waitForExistence(timeout: 5), "A swipe in from the left edge did not go Home")
 
         openComputer("todo", named: "To-Do-List")
@@ -490,14 +490,14 @@ final class ComputerPageNavigationUITests: XCTestCase {
         drag(from: CGVector(dx: 0.42, dy: 0.48), to: CGVector(dx: 0.95, dy: 0.48))
         XCTAssertTrue(archived.waitForExistence(timeout: 3), "Middle swipe skipped workspace")
         XCTAssertTrue(up.exists)
-        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        swipeFromLeftEdge()
         XCTAssertTrue(app.buttons["notes"].waitForExistence(timeout: 3), "Edge swipe skipped the computer root")
         XCTAssertFalse(up.exists)
         app.buttons["workspace"].tap()
         XCTAssertTrue(up.waitForExistence(timeout: 3))
         up.tap()
         XCTAssertTrue(app.buttons["notes"].waitForExistence(timeout: 3))
-        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        swipeFromLeftEdge()
         XCTAssertTrue(home.waitForExistence(timeout: 4))
     }
 
@@ -609,6 +609,12 @@ final class ComputerPageNavigationUITests: XCTestCase {
         let back = bar.buttons.matching(NSPredicate(format: "label IN %@", ["Computers", "To-Do-List", "ThinkPad", "Back"])).firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 3), "No Back on the page")
         back.tap()
+    }
+
+    private func swipeFromLeftEdge() {
+        // Give UIKit multiple frames to recognize the edge pan even on a busy
+        // simulator. A single continuous gesture must still pop exactly once.
+        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5), slow: true)
     }
 
     private func drag(from start: CGVector, to end: CGVector, slow: Bool = false) {
