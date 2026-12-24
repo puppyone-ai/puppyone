@@ -704,7 +704,7 @@ impl Render for Shell {
                     .unwrap_or_else(|| Empty.into_any_element()),
             );
             if !opening && html_chat_shown {
-                root = root.children(panes::edges(&self.panes, &panes, w, 0., false, window, cx));
+                root = root.children(panes::edges(&self.panes, &panes, w, 0., window, cx));
             }
             return root.child(self.dialogs.clone());
         }

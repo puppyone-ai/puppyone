@@ -212,17 +212,9 @@ pub(super) fn render_ide_shell(
     }
     if !frame.home {
         layers.extend(
-            panes::edges(
-                handles.panes,
-                frame.panes,
-                frame.w,
-                frame.rail,
-                false,
-                window,
-                cx,
-            )
-            .into_iter()
-            .map(IntoElement::into_any_element),
+            panes::edges(handles.panes, frame.panes, frame.w, frame.rail, window, cx)
+                .into_iter()
+                .map(IntoElement::into_any_element),
         );
     }
     if let Some(flying) = screens.flying {
@@ -315,7 +307,7 @@ pub(super) fn render_ade_shell(
     }
     if handles.template.standard {
         layers.extend(
-            panes::edges(handles.panes, frame.panes, frame.w, 0., true, window, cx)
+            panes::edges(handles.panes, frame.panes, frame.w, 0., window, cx)
                 .into_iter()
                 .map(IntoElement::into_any_element),
         );

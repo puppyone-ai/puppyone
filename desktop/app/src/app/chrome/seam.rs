@@ -397,7 +397,7 @@ pub(in crate::app) fn end_drawer_body(
         0.
     };
     let top_inset = caption_h + drawer_header_h;
-    let left_inset = theme::metric::PEER_DIVIDER_WIDTH;
+    let left_inset = theme::metric::DRAWER_CONTENT_INSET;
     Rect::new(
         auxiliary.x + left_inset,
         auxiliary.y + top_inset,

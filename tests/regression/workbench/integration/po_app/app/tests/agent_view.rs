@@ -2110,8 +2110,7 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
         assert_eq!(s.explorer.view.read(cx).painted_ground(cx), t.sidebar);
     });
 
-    // ADE View keeps the left sidebar's 0.5px hairline divider while widening
-    // the right Context Drawer's border to 1px against the shared canvas ground.
+    // Both sidebars use the same hairline against their shared background.
     let left_divider = cx
         .debug_bounds("left-sash-divider")
         .expect("left sidebar divider");
@@ -2122,10 +2121,7 @@ fn right_sidebar_header_ground_matches_active_surface_and_skips_double_inset(
         f32::from(left_divider.size.width),
         crate::theme::metric::SHELL_DIVIDER_WIDTH
     );
-    assert_eq!(
-        f32::from(right_divider.size.width),
-        crate::theme::metric::PEER_DIVIDER_WIDTH
-    );
+    assert_eq!(right_divider.size.width, left_divider.size.width);
 
     // Preview keeps the sidebar ground around the document.
     view.update_in(cx, |s, w, cx| {

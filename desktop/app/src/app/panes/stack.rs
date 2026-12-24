@@ -104,7 +104,6 @@ pub(in crate::app) fn edges(
     frames: &PaneFrames,
     w: f32,
     rail: f32,
-    ade_view: bool,
     window: &Window,
     cx: &App,
 ) -> Vec<AnyElement> {
@@ -125,39 +124,18 @@ pub(in crate::app) fn edges(
         // via `ResizeHandle`'s `PointerPassthrough` without cutting a visual
         // hole into page content.
         //
-        // The hairline divider stays on its exact structural seam pixel:
-        // - `Side::Start`: last column of the left sidebar (`editor.x - 0.5`)
-        // - `Side::End`: first column of the right sidebar (`editor.right()`)
-        //   where `ContextDrawer` reserves a 1px divider inset so neither
-        //   WKWebView nor WebView2 ever paints over the divider line.
-        let half = theme::metric::PANE_SASH / 2.;
-        let (x, divider, stroke, divider_width, divider_color) = match side {
-            Side::Start => {
-                let left = (editor.x - half).max(rail);
-                let seam = editor.x - left;
-                (
-                    left,
-                    (seam - theme::metric::SHELL_DIVIDER_WIDTH).max(0.),
-                    (seam - 1.).max(0.),
-                    theme::metric::SHELL_DIVIDER_WIDTH,
-                    t.sidebar_divider,
-                )
-            }
-            Side::End => {
-                let left = (editor.right() - half).max(rail);
-                let seam = editor.right() - left;
-                let width = if ade_view {
-                    theme::metric::PEER_DIVIDER_WIDTH
-                } else {
-                    theme::metric::SHELL_DIVIDER_WIDTH
-                };
-                let color = if ade_view {
-                    t.divider
-                } else {
-                    t.sidebar_divider
-                };
-                (left, seam, seam, width, color)
-            }
+        // Both sidebars paint the same hairline inside their own edge.
+        // The drawer reserves separate space for native child views.
+        let edge = match side {
+            Side::Start => editor.x,
+            Side::End => editor.right(),
+        };
+        let x = (edge - theme::metric::PANE_SASH / 2.).max(rail);
+        let seam = edge - x;
+        let width = theme::metric::SHELL_DIVIDER_WIDTH;
+        let (divider, stroke) = match side {
+            Side::Start => ((seam - width).max(0.), (seam - 1.).max(0.)),
+            Side::End => (seam, seam),
         };
         let focus = state.focus(side).clone();
         let (on_drag, on_key) = (panes.downgrade(), panes.downgrade());
@@ -167,9 +145,9 @@ pub(in crate::app) fn edges(
         };
         ResizeHandle::new(sash_id, Axis::Horizontal)
             .debug_selector(move || sash_id.into())
-            .divider(divider_color)
+            .divider(t.sidebar_divider)
             .divider_at(divider)
-            .divider_width(divider_width)
+            .divider_width(width)
             .divider_selector(divider_id)
             .stroke_at(stroke)
             .resizing(state.dragging() == Some(side))
