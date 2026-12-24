@@ -39,6 +39,54 @@ fn machine_screen_h264_is_decodable_on_the_software_viewer() {
 fn loopback_candidate(candidate: &str) -> bool {
     // RFC 8445: foundation, component, transport, priority, address, port, ...
     candidate.split_ascii_whitespace().nth(4) == Some("127.0.0.1")
+        && candidate.contains(" typ relay")
+}
+
+// Run the same TURN-only path as production with a private, ephemeral relay.
+async fn local_turn() -> (::webrtc::turn::server::Server, String) {
+    use std::sync::Arc;
+    use ::webrtc::{
+        turn::{
+            auth::{AuthHandler, generate_auth_key},
+            relay::relay_static::RelayAddressGeneratorStatic,
+            server::{
+                Server,
+                config::{ConnConfig, ServerConfig},
+            },
+        },
+        util::vnet::net::Net,
+    };
+    struct User;
+    impl AuthHandler for User {
+        fn auth_handle(
+            &self,
+            user: &str,
+            realm: &str,
+            _addr: std::net::SocketAddr,
+        ) -> Result<Vec<u8>, ::webrtc::turn::Error> {
+            assert_eq!(user, "viewer");
+            Ok(generate_auth_key(user, realm, "temporary"))
+        }
+    }
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let local = socket.local_addr().unwrap();
+    let server = Server::new(ServerConfig {
+        conn_configs: vec![ConnConfig {
+            conn: Arc::new(socket),
+            relay_addr_generator: Box::new(RelayAddressGeneratorStatic {
+                relay_address: local.ip(),
+                address: local.ip().to_string(),
+                net: Arc::new(Net::new(None)),
+            }),
+        }],
+        realm: "localhost".into(),
+        auth_handler: Arc::new(User),
+        channel_bind_timeout: Duration::ZERO,
+        alloc_close_notify: None,
+    })
+    .await
+    .unwrap();
+    (server, format!("turn:{local}?transport=udp"))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -48,6 +96,24 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
     let (viewer, host) = ScreenSocket::personal_pair();
     let (to_host, from_viewer) = tokio::sync::mpsc::channel(64);
     let (to_viewer, mut from_host) = tokio::sync::mpsc::unbounded_channel();
+    let (relay, url) = local_turn().await;
+    let ice = puppyone_stream::signaling::IceServerConfig {
+        urls: vec![url],
+        username: Some("viewer".into()),
+        credential: Some("temporary".into()),
+    };
+    let viewer_ice = crate::workspace::cloud::sandbox::IceServerSpec {
+        urls: ice.urls.clone(),
+        username: ice.username.clone(),
+        credential: ice.credential.clone(),
+    };
+    to_host
+        .send(IncomingSignal::Config {
+            ice_servers: vec![ice],
+            region: Some("loopback".into()),
+        })
+        .await
+        .unwrap();
     let (write, read) = host.into_split();
     let bridge = tokio::spawn(async move {
         loop {
@@ -83,7 +149,13 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
     ));
     let (cmd, rx) = async_channel::bounded(8);
     let (slot, wake) = FrameSlot::pair();
-    let mut client = tokio::spawn(run_session_tokio(viewer, vec![], rx, || {}, slot.clone()));
+    let mut client = tokio::spawn(run_session_tokio(
+        viewer,
+        vec![viewer_ice],
+        rx,
+        || {},
+        slot.clone(),
+    ));
     tokio::select! {
         result = &mut client => panic!("viewer stopped before first frame: {result:?}"),
         result = &mut server => panic!("sender stopped before first frame: {result:?}"),
@@ -121,4 +193,5 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
         .unwrap()
         .unwrap();
     bridge.abort();
+    relay.close().await.unwrap();
 }

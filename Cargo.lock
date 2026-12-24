@@ -7234,6 +7234,7 @@ dependencies = [
  "uuid",
  "vt100",
  "vte",
+ "webrtc",
  "zed-reqwest",
  "zeroize",
 ]
