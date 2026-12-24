@@ -373,14 +373,14 @@ export function PlanChecklistView({ items }: { items: readonly PlanStepItem[] })
 export function ToolDiffBlock({
   filePath,
   diffText,
+  full = false,
   onOpenFile,
 }: {
   filePath: string;
   diffText: string;
+  full?: boolean;
   onOpenFile?: (path: string) => void;
 }) {
-  const { t } = useAdeI18n();
-  const [full, setFull] = useState(false);
   const lines = diffText.split('\n');
   let added = 0;
   let removed = 0;
@@ -421,10 +421,6 @@ export function ToolDiffBlock({
           })}
         </code>
       </pre>
-      {lines.length > 40 && <button type="button" className="ade-tool-show-all" aria-expanded={full}
-        onClick={() => setFull(value => !value)}>
-        {full ? t('tr.showLess') : t('tr.showAllLines', { n: lines.length })}
-      </button>}
     </div>
   );
 }

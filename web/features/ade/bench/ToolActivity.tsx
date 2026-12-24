@@ -46,8 +46,11 @@ function stepLabel(step: ToolStep, t: Translate, focus?: string): Label {
 }
 
 function workLabel(steps: ToolStep[], t: Translate, open: boolean, progress?: Progress): Label {
-  const issue = steps.find(step => step.issue);
-  if (issue) return stepLabel(issue, t);
+  const alert = steps.find(step => step.issue);
+  if (alert?.issue) {
+    if (open && steps.length > 1) return { title: t(`tr.${alert.issue}`) };
+    return stepLabel(alert, t);
+  }
   const focus = progress?.focus && steps.find(step => step.call_id === progress.focus);
   const first = steps[0];
   if (steps.length === 1) {
@@ -101,7 +104,8 @@ function WorkGroup({ steps, progress, onOpenFile, t }: ActivityProps & { t: Tran
   const open = expanded.has('work');
   return <Disclosure steps={steps} label={workLabel(steps, t, open, progress)} open={open}
     toggle={single ? toggle('work', 'step:' + first.call_id) : toggle('work')}>
-    {single ? <ToolExpandedDetail tool={first} onOpenFile={onOpenFile} /> :
+    {single ? <ToolExpandedDetail tool={first} onOpenFile={onOpenFile}
+      full={expanded.has('output:' + first.call_id)} toggleFull={toggle('output:' + first.call_id)} /> :
       <History steps={steps} progress={progress} expanded={expanded} toggle={toggle} onOpenFile={onOpenFile} t={t} />}
   </Disclosure>;
 }
@@ -113,7 +117,8 @@ function History({ steps, progress, expanded, toggle, onOpenFile, t }: ActivityP
     const key = 'step:' + step.call_id;
     return <Disclosure key={key} label={stepLabel(step, t, progress?.focus)} nested={nested} steps={[step]}
       open={expanded.has(key)} toggle={toggle(key)}>
-      <ToolExpandedDetail tool={step} onOpenFile={onOpenFile} />
+      <ToolExpandedDetail tool={step} onOpenFile={onOpenFile}
+        full={expanded.has('output:' + step.call_id)} toggleFull={toggle('output:' + step.call_id)} />
     </Disclosure>;
   };
   return <div className="ade-tool-history">{segments(steps).map(group => {

@@ -105,10 +105,12 @@ function ToolCommandHeader({ commandStr }: { commandStr: string }) {
 function ToolPrimaryBody({
   tool,
   meta,
+  full,
   onOpenFile,
 }: {
   tool: ToolStep;
   meta: ReturnType<typeof extractToolDetailMeta>;
+  full: boolean;
   onOpenFile?: (path: string) => void;
 }) {
   if (meta.planItems) return <PlanChecklistView items={meta.planItems} />;
@@ -117,6 +119,7 @@ function ToolPrimaryBody({
       <ToolDiffBlock
         filePath={stripLineAnchor(meta.filePath)}
         diffText={meta.diffStr}
+        full={full}
         onOpenFile={onOpenFile}
       />
     );
@@ -141,36 +144,41 @@ function ToolPrimaryBody({
 
 export function ToolExpandedDetail({
   tool,
+  full,
+  toggleFull,
   onOpenFile,
 }: {
   tool: ToolStep;
+  full: boolean;
+  toggleFull: () => void;
   onOpenFile?: (path: string) => void;
 }) {
   const { t } = useAdeI18n();
-  const [showAllLines, setShowAllLines] = useState(false);
   const output = React.useMemo(() => (tool.result?.content ?? []).filter(p => p.type === 'text')
     .map(p => p.text ?? '').join('\n'), [tool.result]);
   const meta = extractToolDetailMeta(tool, output);
-  const outputLines = React.useMemo(() => output ? output.split('\n') : [], [output]);
-  const isClipped = !showAllLines && outputLines.length > 8;
-  const displayOutput = isClipped ? outputLines.slice(0, 8).join('\n') : output;
+  const text = meta.diffStr || output;
+  const count = React.useMemo(() => text ? 1 + (text.match(/\n/g)?.length ?? 0) : 0, [text]);
+  const limited = count > (meta.diffStr ? 40 : 8);
+  const isClipped = !full && limited;
+  const displayOutput = isClipped ? output.split('\n', 8).join('\n') : output;
 
   return (
     <div className="ade-tool-detail">
-      <ToolPrimaryBody tool={tool} meta={meta} onOpenFile={onOpenFile} />
+      <ToolPrimaryBody tool={tool} meta={meta} full={full} onOpenFile={onOpenFile} />
       {!meta.diffStr && displayOutput && (
         <div className="ade-tool-output-wrap" data-clipped={isClipped ? 'true' : 'false'}>
           <pre className="ade-tool-pre ade-tool-output">{displayOutput}</pre>
         </div>
       )}
-      {!meta.diffStr && outputLines.length > 8 && (
+      {limited && (
         <button
           type="button"
           className="ade-tool-show-all"
-          aria-expanded={showAllLines}
-          onClick={() => setShowAllLines(prev => !prev)}
+          aria-expanded={full}
+          onClick={toggleFull}
         >
-          {showAllLines ? t('tr.showLess') : t('tr.showAllLines', { n: outputLines.length })}
+          {full ? t('tr.showLess') : t('tr.showAllLines', { n: count })}
         </button>
       )}
     </div>

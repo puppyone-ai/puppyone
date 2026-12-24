@@ -170,6 +170,10 @@ it('does not silently cut off long diffs after the preview', () => {
   expect(screen.queryByText('+row 42')).toBeNull();
   fireEvent.click(screen.getByText('Show all 43 lines'));
   expect(screen.getByText('+row 42')).toBeTruthy();
+  const row = screen.getByRole('button', { name: /Edited/ });
+  fireEvent.click(row);
+  fireEvent.click(row);
+  expect(screen.getByText('+row 42')).toBeTruthy();
   fireEvent.click(screen.getByText('Show less'));
   expect(screen.queryByText('+row 42')).toBeNull();
 });
