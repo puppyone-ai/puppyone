@@ -148,7 +148,7 @@ function mockPersonalComputers() {
 }
 
 async function checkPersonalDrawer(container: HTMLElement) {
-  expect(container.querySelector('.po-host-heading .lucide-panel-left')).toBeNull();
+  expect(container.querySelector('.ade-chosen-header .lucide-panel-left')).toBeNull();
   const open = () => fireEvent.click(screen.getByRole('button', { name: 'Files and screen' }));
   const close = () => fireEvent.click(screen.getByRole('button', { name: 'Hide right sidebar' }));
   open();
@@ -213,7 +213,7 @@ async function checkEarlyDraft() {
   const { container } = render(<AdeWorkspaceShell />);
   await waitFor(() => expect(host.connect).toHaveBeenCalledTimes(1));
   expect(container.querySelector('.po-host-skeleton[data-kind="chat"]')).toBeTruthy();
-  fireEvent.click(container.querySelector('.po-host-heading [aria-label="New chat"]')!);
+  fireEvent.click(container.querySelector('.ade-chosen-header [aria-label="New chat"]')!);
   const input = container.querySelector('textarea')!;
   expect(document.activeElement).toBe(input);
   fireEvent.change(input, { target: { value: 'Local draft' } });
@@ -306,7 +306,7 @@ function checkOfflineComputer() {
     const notice = screen.getByText('Mac is offline').closest('[role=status]')!;
     expect(notice.querySelector('svg')?.getAttribute('width')).toBe('44');
     expect(notice.querySelector('button')).toBeNull();
-    expect(container.querySelector('.po-host-heading button:disabled')).toBeTruthy();
+    expect(container.querySelector('.ade-chosen-header button:disabled')).toBeTruthy();
     expect(container.querySelector('.po-host-presence')?.textContent).toBe('Offline');
     fireEvent.keyDown(window, { key: 'n', altKey: true });
     fireEvent.keyDown(window, { key: 'k', metaKey: true });

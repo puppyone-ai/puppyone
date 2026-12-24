@@ -430,16 +430,15 @@ function NewChatRow({ onNewChat }: { onNewChat: () => void }) {
   );
 }
 
-function useSidebarControls(layout: ReturnType<typeof useWorkspacePreferences>['leftSidebarLayout'], openSearch: () => void) {
-  const { machineRows, machines, library } = useAdeRuntime();
+function useSidebarControls(layout: ReturnType<typeof computerLayout>, openSearch: () => void) {
+  const { library, requestSidebarSearch } = useAdeRuntime();
   const { active } = usePersonal();
-  const devicesFirst = layout === 'computer_grid' && machineRows.some(row => row.kind === 'personal');
-  const controls = !active && <SidebarTopBar
-    showSearch={layout !== 'computer_rail' || machines.length === 0}
-    onSearch={openSearch}
+  const controls = <SidebarTopBar
+    showSearch={layout !== 'computer_rail' && active?.host.status !== 'offline'}
+    onSearch={active ? requestSidebarSearch : openSearch}
     onCollapse={() => library.setSidebarCollapsed(true)}
   />;
-  return { devicesFirst: devicesFirst || undefined, above: !devicesFirst && controls, inline: devicesFirst && controls };
+  return layout === 'computer_grid' ? { inline: controls } : { above: controls };
 }
 
 export function AgentSidebar() {
@@ -498,11 +497,15 @@ export function AgentSidebar() {
     }
   }, [accountMenuOpen, deleteTarget, deleting, menu, searchOpen, shareTarget]);
 
+  const lastSearch = useRef(searchRequestTick);
+  const isPersonal = !!personal;
   useEffect(() => {
-    if (searchRequestTick === 0) return;
+    if (lastSearch.current === searchRequestTick) return;
+    lastSearch.current = searchRequestTick;
+    if (isPersonal) return;
     setSearchOpen(true);
     window.setTimeout(() => searchInputRef.current?.focus(), 0);
-  }, [searchRequestTick]);
+  }, [searchRequestTick, isPersonal]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -634,10 +637,10 @@ export function AgentSidebar() {
   );
   // A first computer in progress already has a tile, but no chat list yet.
   const chosenLayout = computerLayout(leftSidebarLayout, machineRows.length + unavailableCloud.length);
-  const controls = useSidebarControls(leftSidebarLayout, openSearch);
+  const controls = useSidebarControls(chosenLayout, openSearch);
 
   return (
-    <aside className="ade-sidebar" data-personal={controls.devicesFirst} data-layout={leftSidebarLayout} aria-label={t('sb.label')}>
+    <aside className="ade-sidebar" data-layout={leftSidebarLayout} aria-label={t('sb.label')}>
       {controls.above}
 
       {!personal && <HistoryStatus />}

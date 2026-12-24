@@ -1,52 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, MoreHorizontal, Plus, Search, SquarePen } from 'lucide-react';
+import { ChevronRight, Plus, Search } from 'lucide-react';
 import { AdeSidebarSkeleton } from '../loading/AdeLoadingMark';
 import { HostAgentMark } from '../agentMarks';
 import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
-import { useAdeMenuDismiss } from '../menu/AdeMenu';
+import type { ContextMenuState } from '../sidebar/sidebarHelpers';
 import type { HostWorkspace } from './navigation';
 import { warmChat } from './useHostRuns';
 import { OfflineSidebar } from './HostNotice';
-import { ComputerName } from '../sidebar/ComputerName';
+import { ComputerHeader } from '../sidebar/ComputerHeader';
 
-function MachineMenu({ workspace }: { workspace: HostWorkspace }) {
-  const { t } = useAdeI18n();
-  const { library, refreshMachines } = useAdeRuntime();
-  const offline = workspace.host.status === 'offline';
-  const [open, toggle] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  useAdeMenuDismiss({ rootRef, open, onDismiss: () => toggle(false), autoFocus: false });
-  return <div className="po-host-menu" ref={rootRef}>
-    <button className="ade-row-icon-btn" aria-label={t('sb.more')} aria-expanded={open} onClick={() => toggle(!open)}>
-      <MoreHorizontal size={15} />
-    </button>
-    {open && <div className="po-host-actions" role="menu">
-      {(['files', 'screen'] as const).map(target => (
-        <button key={target} className="ade-menu-item" role="menuitem" onClick={() => {
-          workspace.reveal(target);
-          toggle(false);
-        }}>{t(`device.${target}`)}</button>
-      ))}
-      <button className="ade-menu-item" role="menuitem" onClick={() => {
-        if (offline) void refreshMachines();
-        else if (workspace.client) workspace.refresh();
-        else workspace.reconnect();
-        toggle(false);
-      }}>{t(offline ? 'device.refreshStatus' : 'device.refresh')}</button>
-      {workspace.client && <button className="ade-menu-item" role="menuitem" onClick={() => {
-        workspace.refreshProviders();
-        toggle(false);
-      }}>{t('device.refreshModels')}</button>}
-      <button className="ade-menu-item" role="menuitem" onClick={() => {
-        toggle(false);
-        library.setSidebarCollapsed(true);
-      }}>{t('sb.hide')}</button>
-    </div>}
-  </div>;
-}
-
-export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
+export function PersonalSidebar({ workspace, inRail, openMenu, onOpenMenu }: {
+  workspace: HostWorkspace;
+  inRail: boolean;
+  openMenu: ContextMenuState;
+  onOpenMenu: (menu: ContextMenuState) => void;
+}) {
   const { t } = useAdeI18n();
   const { searchRequestTick } = useAdeRuntime();
   const { selected, select, directory, host, providers } = workspace;
@@ -65,19 +34,17 @@ export function PersonalSidebar({ workspace }: { workspace: HostWorkspace }) {
   const loading = host.status === 'loading';
   const offline = host.status === 'offline';
   const newChat = () => { select({ id: '' }); search(null); };
-  useEffect(() => { if (searchRequestTick) search(''); }, [searchRequestTick]);
-  const heading = (
-    <div className="ade-chosen-header po-host-heading" data-offline={offline || undefined}>
-      <div className="ade-chosen-header-lead">
-        <ComputerName platform={host.platform} name={host.name} />
-        {!loading && <MachineMenu workspace={workspace} />}
-      </div>
-      <div className="ade-chosen-header-trail">
-        <button className="ade-row-icon-btn" aria-label={t('newChat')} title={t('newChat')}
-          disabled={loading || offline} onClick={newChat}><SquarePen size={15} /></button>
-      </div>
-    </div>
-  );
+  const lastSearch = useRef(searchRequestTick);
+  useEffect(() => {
+    if (!offline && lastSearch.current !== searchRequestTick) search('');
+    lastSearch.current = searchRequestTick;
+  }, [searchRequestTick, offline]);
+  const heading = <ComputerHeader name={host.name} platform={host.platform} offline={offline}
+    more={loading ? undefined : {
+      target: { kind: 'host', registrationId: host.registrationId }, open: openMenu, onToggle: onOpenMenu,
+    }}
+    onSearch={inRail && !offline ? () => search('') : undefined}
+    onNewChat={loading || offline ? undefined : newChat} />;
   if (offline) return <>
     {heading}
     <OfflineSidebar host={host} folderId={workspace.folder?.id} sessions={workspace.offlineSessions} />

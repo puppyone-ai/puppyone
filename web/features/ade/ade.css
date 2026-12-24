@@ -6751,6 +6751,32 @@ body.ade-pane-resizing {
   animation: ade-rail-led-pulse 1400ms ease-in-out infinite;
 }
 
+/* Computer layout metrics depend on the chosen layout, never on which
+   inventory request finished first. */
+:is(.ade-sidebar[data-layout='computer_grid'], .ade-sidebar[data-layout='computer_rail'], .po-host-drawer, .po-host-bench .ade-pane-header) {
+  --po-ade-font-text: 14px;
+  --po-ade-font-line: 19px;
+  --po-ade-font-meta: 12px;
+  font-size: var(--po-ade-font-text);
+  line-height: var(--po-ade-font-line);
+}
+:root[data-ade-scale='small'] :is(.ade-sidebar[data-layout='computer_grid'], .ade-sidebar[data-layout='computer_rail'], .po-host-drawer, .po-host-bench .ade-pane-header) {
+  --po-ade-font-text: 13px;
+  --po-ade-font-line: 18px;
+  --po-ade-font-meta: 11px;
+}
+:root[data-ade-scale='large'] :is(.ade-sidebar[data-layout='computer_grid'], .ade-sidebar[data-layout='computer_rail'], .po-host-drawer, .po-host-bench .ade-pane-header) {
+  --po-ade-font-text: 16px;
+  --po-ade-font-line: 21px;
+  --po-ade-font-meta: 14px;
+}
+.ade-computer-grid-tiles .ade-sidebar-top { margin-left: auto; padding: 0; height: 28px; }
+.ade-computer-grid-tiles .ade-sidebar-brand { display: none; }
+.ade-sidebar[data-layout='computer_grid'] .ade-sidebar-footer:not([data-compact]) { padding: 6px 8px; }
+.ade-sidebar[data-layout='computer_grid'] .ade-sidebar-footer:not([data-compact]) .ade-account-footer-btn { padding-inline: 8px; }
+.ade-sidebar[data-layout='computer_grid'] .ade-sidebar-footer .ade-chrome-toggle-btn { width: 32px; height: 32px; }
+.ade-sidebar[data-layout='computer_grid'] .ade-sidebar-footer > button:not(:hover) { color: var(--po-ade-sidebar-text); }
+
 /* Grid (Scheme I): tiles wrap 4px apart, at most ~3 rows, then a hairline. */
 .ade-grid-layout,
 .ade-rail-column {
@@ -6807,6 +6833,7 @@ body.ade-pane-resizing {
 
 /* Keep the operating system and name aligned when switching computers. */
 .ade-chosen-header {
+  color: var(--po-ade-sidebar-text);
   flex-shrink: 0;
   height: 32px;
   margin: 8px 0 2px;
@@ -6833,13 +6860,14 @@ body.ade-pane-resizing {
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--po-text);
+  color: inherit;
   font-family: var(--po-font-sans);
   cursor: default;
 }
 
 .ade-chosen-header-name strong {
-  font-size: calc(var(--po-ade-font-text) + 1px);
+  font-size: var(--po-ade-font-text);
+  color: var(--po-text);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -6850,33 +6878,27 @@ body.ade-pane-resizing {
   flex: none;
   width: 16px;
   height: 16px;
-  background: var(--po-text-muted);
+  background: currentColor;
   mask: center / contain no-repeat;
 }
 
-.ade-chosen-header-quiet {
-  opacity: 0.55;
-  transition: opacity 120ms ease, background-color 120ms ease;
-}
-
-.ade-chosen-header:hover .ade-chosen-header-quiet {
-  opacity: 1;
-}
-
+/* The system mark and all idle actions inherit one ink. Hovering the
+   row should not fade or brighten neighbouring controls. */
 .ade-chosen-header-trail {
-  flex-shrink: 0;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 2px;
 }
-
-.ade-chosen-header-new {
-  color: var(--po-ade-sidebar-text);
-}
-
-.ade-chosen-header-new:hover {
+.ade-chosen-header .ade-row-icon-btn { color: inherit; flex: none; }
+.ade-chosen-header .ade-row-icon-btn:is(:enabled:hover, :focus-visible, [aria-expanded='true']) {
   background: var(--po-hover);
+  color: var(--po-text);
 }
+.ade-chosen-header[data-offline] strong { color: var(--po-text-muted); }
+.ade-chosen-header[data-offline] .ade-computer-system { opacity: .5; }
+.ade-chosen-header button:disabled,
+.ade-sidebar .ade-collapsed-rail-new:disabled { opacity: .45; pointer-events: none; }
 
 /* Sections (Scheme E): 4px above the first heading, then 4px · hairline · 4px. */
 .ade-sidebar-scroll[data-sections='true'] {

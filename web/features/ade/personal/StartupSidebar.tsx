@@ -83,7 +83,7 @@ export function StartupSidebar({ hosts, cloud, preferred, choose }: Props) {
       <span className="ade-computer-tile-mark">{mark}</span>
     </button>
   );
-  return <aside className="ade-sidebar" data-personal="true"
+  return <aside className="ade-sidebar" data-layout={rail ? 'computer_rail' : 'computer_grid'}
     style={{ width: libraryState.sidebarCollapsed ? SIDEBAR_RAIL_WIDTH : libraryState.sidebarWidth, maxWidth: '40vw' }}>
     {!!show && <div className={rail ? 'ade-computer-rail' : 'ade-computer-grid'}>
       <div className={rail ? undefined : 'ade-computer-grid-tiles'} role="tablist" aria-label={t('sb.computers')}>

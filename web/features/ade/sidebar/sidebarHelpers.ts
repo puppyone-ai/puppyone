@@ -2,13 +2,18 @@ import { numberToHex } from '../computer/computerShapes';
 import type { AdeCard, SessionGroup, SidebarStatusPriority } from '../types';
 import type { AdeMessageKey, AdeParams } from '../i18n';
 
+export type ComputerMenuTarget =
+  | { kind: 'machine'; projectId: string }
+  | { kind: 'host'; registrationId: string };
+
 export type ContextMenuState =
-  | { kind: 'machine'; projectId: string; x: number; y: number }
+  | (ComputerMenuTarget & { x: number; y: number })
   | { kind: 'card'; cardId: string; x: number; y: number }
   | { kind: 'space'; spaceId: string; x: number; y: number }
   | null;
 
 function menuTarget(menu: NonNullable<ContextMenuState>): string {
+  if (menu.kind === 'host') return `host:${menu.registrationId}`;
   if (menu.kind === 'machine') return `machine:${menu.projectId}`;
   if (menu.kind === 'card') return `card:${menu.cardId}`;
   return `space:${menu.spaceId}`;

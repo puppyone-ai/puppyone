@@ -12,7 +12,7 @@ import { PersonalComputer } from '../computer/PersonalComputer';
  * The four refined left-sidebar layouts — the web twin of the desktop's
  * `agent_sidebar/strategies.rs` + `rail.rs`:
  * - Computer grid (Scheme I): icon-only computer tiles on top, a hairline, the
- *   chosen computer's header (name · count · ⋯ … ✎), then its chats.
+ *   chosen computer's header (system, name, actions), then its chats.
  * - Computer rail (Scheme H): a 48px column of computer logos, and beside it
  *   the chosen computer's header (with search) and its chats.
  * - Sections (Scheme E) and Two-line (E2): one calm section per computer,
@@ -21,10 +21,10 @@ import { PersonalComputer } from '../computer/PersonalComputer';
  * the chosen computer's ✎.
  */
 import React, { useMemo, useState } from 'react';
-import { ChevronUp, MoreHorizontal, Plus, Search, SquarePen } from 'lucide-react';
+import { ChevronUp, Plus } from 'lucide-react';
 import { useWorkspacePreferences, type AdeSidebarCardMark } from '@/lib/workspacePreferences';
 import { cloudScreenAccess } from '../computer/power';
-import { ComputerName } from './ComputerName';
+import { ComputerHeader } from './ComputerHeader';
 import { ComputerMark } from '../computer/ComputerMark';
 import { useAdeRuntime, useMachineChats } from '../store/adeRuntime';
 import { isCardListed } from '../store/libraryStore';
@@ -39,7 +39,6 @@ import {
 } from './sidebarHelpers';
 import type { AdeCard, AdeCreatingMachine, CloudMachineCatalogItem, MachineSummary } from '../types';
 import { useAdeI18n } from '../i18n';
-import { menuTriggerProps } from '../menu/AdeMenu';
 
 export interface AltSidebarLayoutProps {
   normalizedQuery: string;
@@ -528,69 +527,6 @@ export function ComputerTiles({ kind, onOpenMenu }: {
   );
 }
 
-/**
- * Rust `render_rail_list_header`: the chosen computer's name in its soft ink,
- * its chat count and a quiet ⋯; on the right ✎ New chat (and search in the rail).
- */
-function ChosenComputerHeader({
-  machine,
-  showSearch,
-  onSearch,
-  onOpenMenu,
-}: {
-  machine: CloudMachineCatalogItem;
-  showSearch: boolean;
-  onSearch: () => void;
-  onOpenMenu: (menu: ContextMenuState) => void;
-}) {
-  const { t } = useAdeI18n();
-  const { library, openNewChat, getIdentity, poolState } = useAdeRuntime();
-  const identity = getIdentity(machine.id);
-  const screen = cloudScreenAccess(machine.canRun, poolState.sandbox[machine.id]);
-  return (
-    <div className="ade-chosen-header" data-search={showSearch ? 'true' : 'false'}>
-      <div className="ade-chosen-header-lead">
-        <ComputerName platform="linux" name={identity.name || machine.name}
-          onInspect={() => library.openDrawerSurface(screen.available ? 'screen' : 'files')} />
-        <button
-          {...menuTriggerProps}
-          type="button"
-          className="ade-row-icon-btn ade-chosen-header-quiet"
-          aria-label={t('sb.more')}
-          onClick={e => {
-            e.stopPropagation();
-            const rect = e.currentTarget.getBoundingClientRect();
-            onOpenMenu({ kind: 'machine', projectId: machine.id, x: rect.left, y: rect.bottom + 4 });
-          }}
-        >
-          <MoreHorizontal size={13} strokeWidth={1.9} />
-        </button>
-      </div>
-      <div className="ade-chosen-header-trail">
-        {showSearch && (
-          <button
-            type="button"
-            className="ade-row-icon-btn ade-chosen-header-quiet"
-            aria-label={t('sb.search')}
-            onClick={onSearch}
-          >
-            <Search size={14} strokeWidth={1.8} />
-          </button>
-        )}
-        <button
-          type="button"
-          className="ade-row-icon-btn ade-chosen-header-new"
-          aria-label={t('newChat')}
-          title={t('newChat')}
-          onClick={() => openNewChat(machine.id, null)}
-        >
-          <SquarePen size={15} strokeWidth={1.8} />
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export interface ChosenLayoutSlots {
   /** The search field, shown under the header while open. */
   search: React.ReactNode;
@@ -640,45 +576,6 @@ function ChosenComputerList({
       />
       {noMatches && <div className="ade-sidebar-empty">{t('sb.noMatches')}</div>}
     </>
-  );
-}
-
-function HomeOverviewHeader({
-  showSearch,
-  onSearch,
-}: {
-  showSearch: boolean;
-  onSearch: () => void;
-}) {
-  const { t } = useAdeI18n();
-  const { openNewChat } = useAdeRuntime();
-  return (
-    <div className="ade-chosen-header" data-search={showSearch ? 'true' : 'false'}>
-      <div className="ade-chosen-header-lead">
-        <span className="ade-chosen-header-name">{t('home.title')}</span>
-      </div>
-      <div className="ade-chosen-header-trail">
-        {showSearch && (
-          <button
-            type="button"
-            className="ade-row-icon-btn ade-chosen-header-quiet"
-            aria-label={t('sb.search')}
-            onClick={onSearch}
-          >
-            <Search size={14} strokeWidth={1.8} />
-          </button>
-        )}
-        <button
-          type="button"
-          className="ade-row-icon-btn ade-chosen-header-new"
-          aria-label={t('newChat')}
-          title={t('newChat')}
-          onClick={() => openNewChat()}
-        >
-          <SquarePen size={15} strokeWidth={1.8} />
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -758,102 +655,65 @@ function HomeCrossComputerList({
   );
 }
 
-/** Rust `render_computer_grid` + header + list (Scheme I). */
-export function SidebarComputerGridLayout(props: AltSidebarLayoutProps & ChosenLayoutSlots & { controls?: React.ReactNode }) {
+type ComputerColumnProps = AltSidebarLayoutProps & ChosenLayoutSlots;
+
+/** Only the placement of the picker differs between grid and rail. */
+function ComputerColumn({ inRail, props }: { inRail: boolean; props: ComputerColumnProps }) {
   const { t } = useAdeI18n();
-  const { activeMachine: chosen, homeState } = useAdeRuntime();
-  const { leftSidebarGridTwoLine } = useWorkspacePreferences();
+  const { activeMachine: chosen, homeState, library, openNewChat, getIdentity, poolState } = useAdeRuntime();
+  const { leftSidebarRailTwoLine, leftSidebarGridTwoLine } = useWorkspacePreferences();
   const { active: personal } = usePersonal();
-  const inHome = overviewEnabled && homeState.view === 'home';
-  const rowStyle: CardRowStyle = leftSidebarGridTwoLine ? 'twoLine' : 'standard';
-  return (
-    <div className="ade-grid-layout">
-      <div className="ade-computer-grid">
-        <div className="ade-computer-grid-tiles" role="tablist" aria-label={t('sb.computers')}>
-          <ComputerTiles kind="grid" onOpenMenu={props.onOpenMenu} />
-          {props.controls}
-        </div>
-      </div>
-      <div className="ade-computer-grid-rule" aria-hidden="true" />
-      {personal && <PersonalSidebar workspace={personal} />}
-      {!personal && <>
-      {inHome ? (
-        <HomeOverviewHeader showSearch={false} onSearch={props.onSearch} />
-      ) : (
-        chosen && (
-          <ChosenComputerHeader
-            machine={chosen}
-            showSearch={false}
-            onSearch={props.onSearch}
-            onOpenMenu={props.onOpenMenu}
-          />
-        )
-      )}
-      {props.search}
-      <div ref={props.scrollRef} className="ade-sidebar-scroll" data-flush="true" onScroll={props.onScroll}>
-        {inHome ? (
-          <HomeCrossComputerList rowStyle={rowStyle} inRail={false} props={props} />
-        ) : (
-          chosen && (
-            <ChosenComputerList
-              machine={chosen}
-              rowStyle={rowStyle}
-              inRail={false}
-              props={props}
-            />
-          )
-        )}
-      </div>
-      </>}
+  const { openMenu, onOpenMenu } = props;
+  if (personal) return <PersonalSidebar key={personal.host.registrationId} workspace={personal}
+    inRail={inRail} openMenu={openMenu} onOpenMenu={onOpenMenu} />;
+
+  const rowStyle = (inRail ? leftSidebarRailTwoLine : leftSidebarGridTwoLine) ? 'twoLine' : 'standard';
+  const search = inRail ? props.onSearch : undefined;
+  let header: React.ReactNode;
+  let list: React.ReactNode;
+  if (overviewEnabled && homeState.view === 'home') {
+    header = <ComputerHeader name={t('home.title')} onSearch={search} onNewChat={() => openNewChat()} />;
+    list = <HomeCrossComputerList rowStyle={rowStyle} inRail={inRail} props={props} />;
+  } else if (chosen) {
+    const { id } = chosen;
+    const screen = cloudScreenAccess(chosen.canRun, poolState.sandbox[id]);
+    header = <ComputerHeader name={getIdentity(id).name || chosen.name} platform="linux"
+      onInspect={() => library.openDrawerSurface(screen.available ? 'screen' : 'files')}
+      more={{ target: { kind: 'machine', projectId: id }, open: openMenu, onToggle: onOpenMenu }}
+      onSearch={search} onNewChat={() => openNewChat(id, null)} />;
+    list = <ChosenComputerList machine={chosen} rowStyle={rowStyle} inRail={inRail} props={props} />;
+  }
+  return <>
+    {header}
+    {props.search}
+    <div ref={props.scrollRef} className="ade-sidebar-scroll" data-flush="true" onScroll={props.onScroll}>
+      {list}
     </div>
-  );
+  </>;
 }
 
-/** Rust `render_computer_rail` + header + list (Scheme H). */
-export function SidebarComputerRailLayout(props: AltSidebarLayoutProps & ChosenLayoutSlots) {
+export function SidebarComputerGridLayout(props: ComputerColumnProps & { controls?: React.ReactNode }) {
   const { t } = useAdeI18n();
-  const { activeMachine: chosen, homeState } = useAdeRuntime();
-  const { leftSidebarRailTwoLine } = useWorkspacePreferences();
-  const { active: personal } = usePersonal();
-  const inHome = overviewEnabled && homeState.view === 'home';
-  const rowStyle: CardRowStyle = leftSidebarRailTwoLine ? 'twoLine' : 'standard';
-  return (
-    <div className="ade-rail-layout">
-      <div className="ade-computer-rail" role="tablist" aria-label={t('sb.computers')}>
-        <ComputerTiles kind="rail" onOpenMenu={props.onOpenMenu} />
-      </div>
-      <div className="ade-rail-column">
-        {personal && <PersonalSidebar workspace={personal} />}
-        {!personal && <>
-        {inHome ? (
-          <HomeOverviewHeader showSearch onSearch={props.onSearch} />
-        ) : (
-          chosen && (
-            <ChosenComputerHeader
-              machine={chosen}
-              showSearch
-              onSearch={props.onSearch}
-              onOpenMenu={props.onOpenMenu}
-            />
-          )
-        )}
-        {props.search}
-        <div ref={props.scrollRef} className="ade-sidebar-scroll" data-flush="true" onScroll={props.onScroll}>
-          {inHome ? (
-            <HomeCrossComputerList rowStyle={rowStyle} inRail props={props} />
-          ) : (
-            chosen && (
-              <ChosenComputerList
-                machine={chosen}
-                rowStyle={rowStyle}
-                inRail
-                props={props}
-              />
-            )
-          )}
-        </div>
-        </>}
+  return <div className="ade-grid-layout">
+    <div className="ade-computer-grid">
+      <div className="ade-computer-grid-tiles" role="tablist" aria-label={t('sb.computers')}>
+        <ComputerTiles kind="grid" onOpenMenu={props.onOpenMenu} />
+        {props.controls}
       </div>
     </div>
-  );
+    <div className="ade-computer-grid-rule" aria-hidden="true" />
+    <ComputerColumn inRail={false} props={props} />
+  </div>;
+}
+
+export function SidebarComputerRailLayout(props: ComputerColumnProps) {
+  const { t } = useAdeI18n();
+  return <div className="ade-rail-layout">
+    <div className="ade-computer-rail" role="tablist" aria-label={t('sb.computers')}>
+      <ComputerTiles kind="rail" onOpenMenu={props.onOpenMenu} />
+    </div>
+    <div className="ade-rail-column">
+      <ComputerColumn inRail props={props} />
+    </div>
+  </div>;
 }

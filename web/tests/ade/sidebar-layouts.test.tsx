@@ -11,7 +11,7 @@ import {
 import { hydrateLibraryState } from '@/features/ade/store/libraryPersistence';
 import { compactTime } from '@/features/ade/sidebar/sidebarHelpers';
 import { DrawerActionTarget, ScreenSizeButton } from '@/features/ade/drawer/DrawerHeader';
-import { ComputerName } from '@/features/ade/sidebar/ComputerName';
+import { ComputerHeader } from '@/features/ade/sidebar/ComputerHeader';
 import { cloudScreenAccess } from '@/features/ade/computer/power';
 import { translateAde } from '@/features/ade/i18n';
 
@@ -148,7 +148,12 @@ describe('ADE sidebar layouts follow the desktop', () => {
     const header = sidebar.querySelector('.ade-chosen-header') as HTMLElement;
     expect(within(header).getByText('Alpha Machine')).toBeTruthy();
     expect(header.querySelector<HTMLElement>('.ade-computer-system')?.style.maskImage).toContain('os-linux.svg');
-    expect(header.querySelector('.ade-chosen-header-count')).toBeNull();
+    const more = within(header).getByRole('button', { name: 'More', expanded: false });
+    fireEvent.click(more);
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('menuitem', { name: 'Open screen' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
     expect(within(header).getByRole('button', { name: 'New chat' })).toBeTruthy();
     // The grid relies on ⌘K / the top bar; its header carries no search.
     expect(within(header).queryByRole('button', { name: 'Search' })).toBeNull();
@@ -274,9 +279,10 @@ describe('desktop computer chrome', () => {
   it.each([
     ['linux', 'os-linux'], ['darwin', 'os-apple'], ['win32', 'os-win'],
   ] as const)('uses the desktop %s mark independent of the computer name', (platform, mark) => {
-    const { container } = render(<ComputerName platform={platform} name="Guest" />);
+    const { container } = render(<ComputerHeader platform={platform} name="Guest" />);
     expect(container.querySelector<HTMLElement>('.ade-computer-system')?.style.maskImage).toContain(mark + '.svg');
     expect(container.textContent).toBe('Guest');
+    expect(container.querySelector('.ade-chosen-header-name strong')?.getAttribute('title')).toBe('Guest');
   });
 
   it('honors disabled screens and keeps activation separate from navigation', () => {

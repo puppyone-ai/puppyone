@@ -15,6 +15,8 @@ import {
   LockKeyhole,
   LogOut,
   Monitor,
+  PanelLeft,
+  RefreshCw,
   Palette,
   Pencil,
   Plus,
@@ -24,6 +26,8 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { usePersonal } from '../personal/navigation';
+import { cloudScreenAccess } from '../computer/power';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { spaceDisplayName } from '../store/machineCatalog';
 import { useAdeI18n } from '../i18n';
@@ -419,6 +423,35 @@ function SidebarCardContextMenu({
   );
 }
 
+function HostComputerMenu({ menu, onClose }: {
+  menu: Extract<ContextMenuState, { kind: 'host' }>;
+  onClose: () => void;
+}) {
+  const { t } = useAdeI18n();
+  const { library, refreshMachines } = useAdeRuntime();
+  const { active } = usePersonal();
+  if (!active || active.host.registrationId !== menu.registrationId) return null;
+  const offline = active.host.status === 'offline';
+  const item = (label: string, Icon: typeof FolderOpen, action: () => void) => (
+    <button type="button" className="ade-menu-item" role="menuitem" onClick={() => { onClose(); action(); }}>
+      <Icon size={14} strokeWidth={1.7} />
+      <span className="ade-menu-item-label">{label}</span>
+    </button>
+  );
+  return <AdeFloatingMenu x={menu.x} y={menu.y} label={active.host.name} onDismiss={onClose}>
+    {item(t('sb.openFiles'), FolderOpen, () => active.reveal('files'))}
+    {item(t('sb.openScreen'), Monitor, () => active.reveal('screen'))}
+    <div className="ade-menu-divider" />
+    {item(t(offline ? 'device.refreshStatus' : 'device.refresh'), RefreshCw, () => {
+      if (offline) void refreshMachines();
+      else if (active.client) active.refresh();
+      else active.reconnect();
+    })}
+    {active.client && item(t('device.refreshModels'), Layers, active.refreshProviders)}
+    {item(t('sb.hide'), PanelLeft, () => library.setSidebarCollapsed(true))}
+  </AdeFloatingMenu>;
+}
+
 export function SidebarContextMenu({
   menu,
   onClose,
@@ -437,10 +470,11 @@ export function SidebarContextMenu({
   onAddToChat: (target: AddToChatTarget) => void;
 }) {
   const { t } = useAdeI18n();
-  const { library, libraryState, machines, setNewMachineOpen, getSessionStatus, enterComputer, openNewChat } = useAdeRuntime();
+  const { library, libraryState, machines, setNewMachineOpen, getSessionStatus, enterComputer, openNewChat, poolState } = useAdeRuntime();
 
   if (!menu) return null;
 
+  if (menu.kind === 'host') return <HostComputerMenu menu={menu} onClose={onClose} />;
   if (menu.kind === 'machine') {
     const machine = machines.find(m => m.id === menu.projectId);
     if (!machine) return null;
@@ -462,7 +496,7 @@ export function SidebarContextMenu({
           type="button"
           role="menuitem"
           className="ade-menu-item"
-          disabled={!machine.canRun}
+          disabled={!cloudScreenAccess(machine.canRun, poolState.sandbox[machine.id]).available}
           onClick={() => {
             enterComputer(machine.id, { openSurface: 'screen' });
             onClose();
