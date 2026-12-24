@@ -1,9 +1,8 @@
 //! The Host program's parts (`crate::host::…`).
 pub mod agent_executor;
 pub mod channel1;
-pub mod config;
+pub use po_host_core::{config, file_keys};
 pub mod enrollment;
-pub mod file_keys;
 pub mod model_access;
 pub mod publish;
 pub mod records;

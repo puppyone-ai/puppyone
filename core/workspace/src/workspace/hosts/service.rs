@@ -187,6 +187,7 @@ pub struct HostService {
     sandbox: Option<Arc<FolderSandbox>>,
     supported: FolderAccess,
     authority: super::access::AgentAuthority,
+    modules: super::process::HostModules,
     personal_home: Option<PathBuf>,
     channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
@@ -229,6 +230,7 @@ impl HostService {
             sandbox,
             supported,
             super::access::AgentAuthority::Guest,
+            Default::default(),
         )
     }
 
@@ -242,6 +244,7 @@ impl HostService {
         sandbox: Option<Mechanism>,
         supported: FolderAccess,
         authority: super::access::AgentAuthority,
+        modules: super::process::HostModules,
     ) -> Arc<Self> {
         let sandbox = sandbox.map(|mechanism| {
             let mut sandbox =
@@ -274,6 +277,7 @@ impl HostService {
             sandbox,
             supported,
             authority,
+            modules,
             personal_home: (authority == super::access::AgentAuthority::PersonalOwner
                 && supported.allows(super::protocol::Capability::Agent)
                 && !crate::platform::paths::isolated_host()
@@ -518,7 +522,7 @@ impl HostService {
             return;
         }
         let Some(owner) = sharing.active.filter(|o| {
-            services.registry.has_active(o)
+            (self.supported.read && services.registry.has_active(o))
                 || sharing
                     .device_exec
                     .as_ref()
@@ -556,7 +560,7 @@ impl HostService {
                 .map(|s| s as Arc<dyn super::exec::Execution>),
         );
         if self.authority == super::access::AgentAuthority::PersonalOwner {
-            ssh.enable_computer_cli();
+            ssh.enable_computer_cli(self.modules.execute.clone());
             if let Some((who, id)) = sharing.device_exec
                 && who == owner
                 && self.device_exec_available()
@@ -570,7 +574,7 @@ impl HostService {
             .map(|sandbox| Arc::new(GitService::new(Arc::new(SandboxedGit(sandbox)))));
         if let Some(endpoint) = self.channel1.lock().unwrap().clone() {
             ssh.agent_sessions = Some(endpoint);
-        } else {
+        } else if self.full_profile() {
             // Phase 1: Host forwards Channel 1 (`puppyone-agent-session`) to
             // the running Window process over the local agent bridge socket
             // instead of starting a second Agent runtime.
@@ -625,13 +629,21 @@ impl HostService {
         self.connect_active(&services);
         Ok(self.status_value(false))
     }
+    fn full_profile(&self) -> bool {
+        self.modules.profile == super::process::HostProfile::Full
+    }
     fn screen_available(&self) -> bool {
+        self.full_profile() && self.personal_device_available()
+    }
+    fn personal_device_available(&self) -> bool {
         self.sharing_available()
             && self.authority == super::access::AgentAuthority::PersonalOwner
             && !crate::platform::paths::isolated_host()
     }
     fn device_exec_available(&self) -> bool {
-        self.screen_available() && crate::platform::process::unprivileged_user()
+        self.modules.execute.is_some()
+            && self.personal_device_available()
+            && crate::platform::process::unprivileged_user()
     }
 
     fn set_device_exec(&self, enabled: bool) -> Result<Value, String> {
@@ -743,6 +755,8 @@ impl HostService {
         let mut status = json!({
             "hostProtocol": super::control::HOST_PROTOCOL,
             "appVersion": self.app_version,
+            "hostVersion": self.modules.host_version,
+            "hostProfile": if self.full_profile() { "full" } else { "execute-only" },
             "screenMode": screen_mode,
             "deviceExec": self.device_exec_available().then(|| sharing.device_exec.as_ref()
                 .is_some_and(|(owner,_)| Some(owner) == registered.as_ref().or(sharing.active.as_ref()))),
@@ -767,7 +781,9 @@ impl HostService {
         });
         if folders {
             let rows = match (&services, &sharing.active) {
-                (Some(services), Some(owner)) => services.registry.list(owner),
+                (Some(services), Some(owner)) if self.supported.read => {
+                    services.registry.list(owner)
+                }
                 _ => vec![],
             };
             status["folders"] = rows
@@ -1367,6 +1383,25 @@ impl HostService {
         let text = |key: &str| params[key].as_str().unwrap_or_default().to_owned();
         fn value<T: Serialize>(result: Result<T, String>) -> Result<Value, String> {
             result.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+        }
+        // A retained full Host profile may contain folders or screen grants.
+        // Never enumerate, modify or resume them from an Execute-only build.
+        if !self.full_profile()
+            && !matches!(
+                method,
+                "configure"
+                    | "status"
+                    | "ensurePresence"
+                    | "reconnect"
+                    | "rotateDeviceKey"
+                    | "identityExisting"
+                    | "setDeviceExec"
+                    | "stopSharing"
+                    | "setPaused"
+                    | "execStopAll"
+            )
+        {
+            return Err(SHARING_UNAVAILABLE.into());
         }
         if method == "setDeviceExec" {
             return self.set_device_exec(params["enabled"].as_bool().ok_or("Invalid setting.")?);

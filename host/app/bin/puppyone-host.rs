@@ -6,6 +6,18 @@ fn main() {
     // Start with an empty signal mask whatever launched us, so the Host
     // hears its Agents exit (SIGCHLD) and stops when asked (SIGTERM).
     po_platform::platform::process::reset_signal_mask();
+    #[cfg(not(feature = "agent-runtime"))]
+    if let Some(result) = puppyone_host::pairing::command(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        if let Err(error) = result {
+            eprintln!("puppyone-host: {error}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("puppyone-host {}", puppyone_host::HOST_VERSION);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--rotate-device-key") {
         let args: Vec<_> = std::env::args().skip(2).collect();
         let [device] = args.as_slice() else {

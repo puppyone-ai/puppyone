@@ -283,6 +283,10 @@ fn personal_sign_in_announces_once_without_a_path_and_removal_blocks_automatic_r
         None,
         FolderAccess::personal(true, false),
         super::super::access::AgentAuthority::PersonalOwner,
+        super::super::process::HostModules {
+            execute: Some(Arc::new(super::super::testing::Plain)),
+            ..Default::default()
+        },
     );
     host.configure(API).unwrap();
     let params = json!({"name":"Mac", "accountId": ACCOUNT, "generation":"g1"});
@@ -379,6 +383,10 @@ fn signed_personal_home_serves_owner_files_and_agent_without_restoring_a_removed
         None,
         FolderAccess::for_host(true, false, AgentAuthority::PersonalOwner, true),
         AgentAuthority::PersonalOwner,
+        super::super::process::HostModules {
+            execute: Some(Arc::new(super::super::testing::Plain)),
+            ..Default::default()
+        },
     );
     Arc::get_mut(&mut host).unwrap().personal_home = Some(root.clone());
     let app = Arc::new(App::default());
@@ -448,6 +456,16 @@ fn signed_personal_home_serves_owner_files_and_agent_without_restoring_a_removed
 
 #[test]
 fn device_exec_needs_explicit_local_consent_and_rotates_without_a_project_or_sandbox() {
+    verify_consent(super::super::process::HostProfile::Full);
+}
+
+#[test]
+fn execute_only_consent_does_not_enable_folder_screen_or_agent_access() {
+    verify_consent(super::super::process::HostProfile::ExecuteOnly);
+}
+
+fn verify_consent(profile: super::super::process::HostProfile) {
+    let minimal = profile == super::super::process::HostProfile::ExecuteOnly;
     let temp = tempfile::tempdir().unwrap();
     let host = HostService::with_access(
         temp.path().join("host"),
@@ -456,8 +474,13 @@ fn device_exec_needs_explicit_local_consent_and_rotates_without_a_project_or_san
         Some(Arc::new(|_| Arc::new(Unreachable))),
         Arc::new(|| Box::new(MemoryKeys::default())),
         None,
-        FolderAccess::personal(true, false),
+        FolderAccess::personal(!minimal, false),
         super::super::access::AgentAuthority::PersonalOwner,
+        super::super::process::HostModules {
+            execute: Some(Arc::new(super::super::testing::Plain)),
+            profile,
+            host_version: Some("0.1.3"),
+        },
     );
     host.configure(API).unwrap();
     let change = |on: bool| host.call("setDeviceExec", &json!({"enabled": on}));
@@ -469,6 +492,15 @@ fn device_exec_needs_explicit_local_consent_and_rotates_without_a_project_or_san
             &json!({"name":"Mac", "accountId": ACCOUNT, "generation":"g1"}),
         )
         .unwrap();
+    assert_eq!(state["appVersion"], "0.4.0");
+    assert_eq!(state["hostVersion"], "0.1.3");
+    if minimal {
+        assert_eq!(state["folders"], json!([]));
+        assert_eq!(state["supported"]["read"], false);
+        assert!(state["screenMode"].is_null());
+        assert!(host.call("setScreenAccess", &json!({"mode":"view"})).is_err());
+        assert!(host.call("registryList", &json!({})).is_err());
+    }
     if !host.device_exec_available() {
         assert!(change(true).is_err());
         return;
@@ -484,6 +516,10 @@ fn device_exec_needs_explicit_local_consent_and_rotates_without_a_project_or_san
         .unwrap()
         .clone()
         .unwrap();
+    if minimal {
+        assert!(ssh.git.is_none() && ssh.execution.is_none());
+        assert!(ssh.agent_sessions.is_none() && ssh.agent_bridge_dir.is_none());
+    }
     assert!(ssh.device_endpoint(&old).is_some());
     assert_eq!(change(false).unwrap()["deviceExec"], false);
     assert!(ssh.device_endpoint(&old).is_none());

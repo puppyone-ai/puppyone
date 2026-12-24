@@ -82,11 +82,28 @@ pub fn keys() -> Keys {
 /// Callback invoked once a [`HostService`] has been created (before it starts).
 pub type HostStartedCallback = Box<dyn FnOnce(&Arc<HostService>) + Send>;
 
+/// Services selected by the executable. The shared transport never chooses
+/// a native command implementation or infers one from a folder sandbox.
+#[derive(Clone, Default)]
+pub struct HostModules {
+    pub host_version: Option<&'static str>,
+    pub execute: Option<Arc<dyn super::exec::Execution>>,
+    pub profile: HostProfile,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum HostProfile {
+    #[default]
+    Full,
+    ExecuteOnly,
+}
+
 /// How a Host process is put together. The desktop's Host keeps its device
 /// keys in the system keychain and learns its Cloud from the App; a
 /// headless Host (a cloud computer) keeps them in files and is told its
 /// Cloud when it starts.
 pub struct HostProcessOptions {
+    pub modules: HostModules,
     /// Where device keys live.
     pub keys: Keys,
     /// The Host's Channel 1 endpoint.
@@ -113,6 +130,7 @@ pub struct HostProcessOptions {
 impl Default for HostProcessOptions {
     fn default() -> Self {
         Self {
+            modules: HostModules::default(),
             keys: keys(),
             channel1: None,
             deployment: None,
@@ -132,6 +150,15 @@ impl Default for HostProcessOptions {
 /// Without the release gate ([`super::AVAILABLE`]) a gated Host still runs
 /// (it serves this computer's own Agents), but never shares a folder.
 pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions) -> i32 {
+    if options.modules.profile == HostProfile::ExecuteOnly
+        && (options.modules.execute.is_none()
+            || options.channel1.is_some()
+            || !options.gated
+            || options.agent_authority != super::access::AgentAuthority::PersonalOwner)
+    {
+        po_platform::diagnosticln!("Invalid Execute-only Host configuration");
+        return 2;
+    }
     let sharing = shares(options.gated, super::AVAILABLE);
     let dir = state_dir(app_data);
     let runtime = super::remote::runtime();
@@ -147,15 +174,21 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
         if probe.is_ok() {
             return 0;
         }
-        let sandbox = Mechanism::detect();
-        let supported = super::access::FolderAccess::for_host(
-            crate::platform::capabilities::Capabilities::probe()
-                .host_sharing
-                .is_available(),
-            sandbox.is_some(),
-            options.agent_authority,
-            options.channel1.is_some(),
-        );
+        let (sandbox, supported) = match options.modules.profile {
+            HostProfile::ExecuteOnly => (None, super::access::FolderAccess::default()),
+            HostProfile::Full => {
+                let sandbox = Mechanism::detect();
+                let access = super::access::FolderAccess::for_host(
+                    crate::platform::capabilities::Capabilities::probe()
+                        .host_sharing
+                        .is_available(),
+                    sandbox.is_some(),
+                    options.agent_authority,
+                    options.channel1.is_some(),
+                );
+                (sandbox, access)
+            }
+        };
         let host = HostService::with_access(
             dir.clone(),
             vec![app_data.to_path_buf()],
@@ -165,6 +198,7 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
             sandbox,
             supported,
             options.agent_authority,
+            options.modules,
         );
         host.set_sharing_available(sharing);
         if let Some(executor) = options.channel1 {

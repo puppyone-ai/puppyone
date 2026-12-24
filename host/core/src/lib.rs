@@ -1,0 +1,87 @@
+//! Shared process lifetime. The selected modules run under one profile lease.
+pub mod config;
+pub mod file_keys;
+
+use config::{HostConfig, KeyStorage, Records};
+use file_keys::{FileKeys, key_dir};
+use po_platform::platform;
+use po_workspace::workspace;
+use workspace::hosts::{
+    access::AgentAuthority,
+    process::{HostModules, HostProcessOptions, HostProfile, keys},
+};
+
+/// Keep the identity and profile locked through startup, serving and drain.
+pub fn start(
+    config: &HostConfig,
+    modules: HostModules,
+    stop_on_signals: bool,
+    serve: impl FnOnce(HostProcessOptions, Option<uuid::Uuid>) -> i32,
+) -> i32 {
+    if modules.profile == HostProfile::ExecuteOnly
+        && (!config.gated
+            || config.keys != KeyStorage::System
+            || config.records != Records::Local
+            || config.enrollment.is_some()
+            || config.cli_manifest.is_some())
+    {
+        eprintln!(
+            "Execute-only Host requires a personal profile. Cloud enrollment, --headless, cloud records and CLI installation require the full Host."
+        );
+        return 2;
+    }
+    if stop_on_signals {
+        platform::diagnostics::keep_logs_in(config.data_dir.join("logs"));
+    }
+    // Elect the sole process before opening records, the Agent engine, IPC
+    // or the relay. A failed socket probe alone cannot arbitrate two starts.
+    let _owner = match workspace::hosts::process::claim_host(&config.data_dir) {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return 0,
+        Err(error) => {
+            po_platform::diagnosticln!("Cannot lock the Host state: {error}");
+            return 1;
+        }
+    };
+    let agent_authority = authority(&config.records, config.gated && config.enrollment.is_none());
+    let machine_id = if agent_authority == AgentAuthority::PersonalOwner {
+        match platform::paths::local_machine_id(&config.data_dir) {
+            Ok(id) => Some(id),
+            Err(error) => {
+                po_platform::diagnosticln!("Cannot identify the local Host profile: {error}");
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
+    let keys = match config.keys {
+        KeyStorage::System => keys(),
+        KeyStorage::Files => FileKeys::shared(key_dir(&config.data_dir)),
+    };
+    serve(
+        HostProcessOptions {
+            modules,
+            keys,
+            deployment: config.deployment.clone(),
+            gated: config.gated,
+            agent_authority,
+            stop_on_signals,
+            channel1: None,
+            gateways: None,
+            started: None,
+        },
+        machine_id,
+    )
+}
+
+/// Only a personal Desktop and the existing single-owner cloud runtime
+/// accept owner turns. Headless local-record deployments remain guests.
+/// The user certificate and folder ACL are verified by HostSsh first.
+pub fn authority(records: &Records, personal_desktop: bool) -> AgentAuthority {
+    match records {
+        Records::Cloud => AgentAuthority::CloudOwner,
+        Records::Local if personal_desktop => AgentAuthority::PersonalOwner,
+        Records::Local => AgentAuthority::Guest,
+    }
+}
