@@ -600,7 +600,12 @@ impl AgentSidebar {
             .child(name)
     }
 
-    pub(super) fn new_group_button(&self, machine: Machine, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn new_group_button(
+        &self,
+        machine: Machine,
+        group: SharedString,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let id = format!("agent-sidebar-new-group-{machine:?}");
         div()
             .debug_selector(|| "agent-sidebar-new-group".into())
@@ -611,6 +616,7 @@ impl AgentSidebar {
                         .small()
                         .stroke(visuals::sidebar().action_stroke),
                 )
+                .reveal_on_group_hover(group)
                 .label(tr("puppytwo.sidebar.newSpace"))
                 .on_click(cx.listener(move |s, _, window, cx| {
                     cx.stop_propagation();
@@ -758,7 +764,9 @@ impl AgentSidebar {
                             && place.space.is_none()
                             && !place.machine.is_remote()
                             && !self.search_open,
-                        |d| d.child(self.new_group_button(place.machine.clone(), cx)),
+                        |d| {
+                            d.child(self.new_group_button(place.machine.clone(), group.clone(), cx))
+                        },
                     )
                     .when(has_actions, |d| {
                         d.child(

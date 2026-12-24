@@ -294,7 +294,7 @@ fn shipped_grid_keeps_web_group_spacing_and_title_mark_in_both_modes() {
         let skin = catalog.bundles["default"].appearance(dark);
         assert_eq!(skin.resolve_path_heading().margin_top, 0.);
         assert_eq!(skin.resolve_path_heading().height, 32.);
-        assert_eq!(skin.resolve_pane_header().header_mark, 16.);
+        assert_eq!(skin.resolve_pane_header().header_mark, 14.);
     }
 }
 

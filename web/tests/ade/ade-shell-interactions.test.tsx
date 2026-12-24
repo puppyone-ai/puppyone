@@ -584,8 +584,14 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(screen.queryByText('Connect this browser')).toBeNull();
     expect(screen.queryByText('Select a chat')).toBeNull();
     expect(sidebar.querySelector('.lucide-search')).toBeNull();
-    expect(sidebar.querySelector('.po-host-group .lucide-plus')).toBeTruthy();
-    expect(sidebar.querySelector('.ade-card-row .ade-agent-mask')?.getAttribute('style')).toContain('antigravity-monochrome.svg');
+    expect(sidebar.querySelector('.po-host-group .po-host-group-add .lucide-plus')).toBeTruthy();
+    const rowMark = sidebar.querySelector<HTMLElement>('.ade-card-row .ade-agent-mask')!;
+    const titleMark = container.querySelector<HTMLElement>('.po-host-bench .ade-pane-identity .ade-agent-mask')!;
+    expect(rowMark.style.maskImage).toContain('antigravity-monochrome.svg');
+    expect(titleMark.style.maskImage).toBe(rowMark.style.maskImage);
+    expect(rowMark.style.width).toBe('16px');
+    expect(titleMark.style.width).toBe('14px');
+    expect(titleMark.parentElement?.style.width).toBe('16px');
     const composer = container.querySelector('.ade-composer-textarea') as HTMLTextAreaElement;
     expect(composer).toBeTruthy();
     expect(composer.rows).toBe(1);

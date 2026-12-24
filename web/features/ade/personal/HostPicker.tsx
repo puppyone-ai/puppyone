@@ -62,7 +62,7 @@ function ModelPicker({ choices, provider }: { choices: Choices; provider: Provid
   const { t } = useAdeI18n();
   const { current, models, setModel, efforts, options, chooseEffort } = choices;
   return <div className="po-host-model" title={provider.displayName || provider.id}>
-    <HostAgentMark id={provider.iconKey || provider.id} picker />
+    <HostAgentMark id={provider.iconKey || provider.id} placement="picker" />
     {current ? <label>
       <select aria-label={t('device.model')} value={current.id} onChange={event => setModel(event.target.value)}>
         {models.map(item => <option key={item.id} value={item.id}>{item.displayName || item.id}</option>)}
@@ -82,7 +82,7 @@ function PendingPicker({ workspace, id }: { workspace: HostWorkspace; id?: strin
   if (workspace.loadingProviders) return <HostSkeleton kind="controls" />;
   const label = (id ? id + ' · ' : '') + t(workspace.providerError ?? 'device.modelsFailed');
   return <div className="po-host-model" title={label}>
-    {id && <HostAgentMark id={id} picker />}
+    {id && <HostAgentMark id={id} placement="picker" />}
     <span role="status">{label}</span>
     <button type="button" className="ade-row-icon-btn" aria-label={t('device.refreshModels')}
       title={t('device.refreshModels')} onClick={workspace.refreshProviders}><RotateCw size={14} /></button>

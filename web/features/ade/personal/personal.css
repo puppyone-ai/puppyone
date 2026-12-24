@@ -29,6 +29,17 @@
 .po-host-group > button:first-child { flex: 1; gap: 11px; font-size: var(--po-ade-font-text); }
 .po-host-group > button[aria-expanded='true'] > svg { transform: rotate(90deg); }
 .po-host-group > button:hover { color: var(--po-text); }
+/* Keep the action's width as the pointer crosses the heading. */
+.po-host-group-add { flex: none; }
+@media (hover: hover) and (pointer: fine) {
+  .po-host-group:not(:hover) > .po-host-group-add:not(:focus-visible) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .po-host-group-add { transition: opacity 120ms ease; }
+}
 .po-host-group small { color: var(--po-ade-ink-tertiary); font-size: var(--po-ade-font-meta); }
 .po-host-presence {
   padding: 0 8px;

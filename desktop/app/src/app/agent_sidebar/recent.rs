@@ -570,8 +570,10 @@ impl AgentSidebar {
             Group::Space(id) => Some(id.clone()),
             _ => None,
         };
+        let group = SharedString::from(selector.clone());
         h_flex()
-            .id(SharedString::from(selector.clone()))
+            .id(group.clone())
+            .group(group.clone())
             .debug_selector(move || selector.clone())
             .w_full()
             .min_w_0()
@@ -694,7 +696,7 @@ impl AgentSidebar {
             })
             .when(
                 matches!(section.key, Group::Chats) && !self.search_open,
-                |d| d.child(self.new_group_button(Machine::Local, cx)),
+                |d| d.child(self.new_group_button(Machine::Local, group.clone(), cx)),
             )
             .when_some(space, |d, space| {
                 d.child(
@@ -720,6 +722,7 @@ impl AgentSidebar {
                                 .small()
                                 .stroke(visuals::sidebar().action_stroke),
                         )
+                        .reveal_on_group_hover(group)
                         .label(tr("puppytwo.sidebar.newChatHere"))
                         .on_click(cx.listener(
                             move |this, _, window, cx| {

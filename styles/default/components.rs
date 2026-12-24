@@ -7,7 +7,7 @@ pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
             height: v.drawer.controls.header,
             leading: v.spacing.group,
             trailing: v.spacing.group,
-            mark: 16.,
+            mark: 14.,
             title_gap: v.spacing.tight,
             secondary: true,
             location: Location::Pane,

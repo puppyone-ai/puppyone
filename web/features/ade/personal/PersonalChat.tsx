@@ -162,7 +162,7 @@ export function PersonalChat({ selected, client, workspace, trailing }: Conversa
   return <>
     <header className="ade-pane-header" data-multi-pane="false">
       <div className="ade-pane-identity">
-        {selected.id && <HostAgentMark id={provider?.iconKey || selected.providerId} />}
+        {selected.id && <HostAgentMark id={provider?.iconKey || selected.providerId} placement="title" />}
         <span className="ade-pane-title">{selected.title || t('device.new')}</span>
         {selected.id && <button className="ade-pane-action-btn po-host-refresh" aria-label={t('device.refresh')}
           onClick={workspace.refresh}><RotateCw size={13} /></button>}

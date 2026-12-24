@@ -33,6 +33,7 @@ interface BrandSpec {
 }
 
 const DIR = '/icons/agents/';
+const PANE_MARK_SIZE = 14;
 
 const BRANDS: Record<CardProvider, BrandSpec> = {
   hosted: {
@@ -135,7 +136,7 @@ export function AgentTileGlyph({ brand, dark, size }: { brand: CardProvider; dar
 }
 
 /** Chat header (`agent_bench::pane::agent_mark` → `monochrome_mark`), in the surrounding ink. */
-export function AgentMonoMark({ brand, size = 14 }: { brand: CardProvider; size?: number }) {
+export function AgentMonoMark({ brand, size = PANE_MARK_SIZE }: { brand: CardProvider; size?: number }) {
   return (
     <Slot size={size}>
       <MaskGlyph src={BRANDS[brand].monochrome} size={size} color="currentColor" />
@@ -186,13 +187,19 @@ const hostIcons: Record<string, string> = {
 };
 
 /** Desktop sidebar and title marks use one ink. Keep full colour for the picker. */
-export function HostAgentMark({ id, picker = false }: { id?: string; picker?: boolean }) {
-  const size = picker ? 12 : 16;
+export function HostAgentMark({ id, placement = 'sidebar' }: {
+  id?: string;
+  placement?: 'sidebar' | 'title' | 'picker';
+}) {
+  const picker = placement === 'picker';
+  // Keep the title aligned while drawing the smaller pane mark in its slot.
+  const slot = picker ? 12 : 16;
+  const size = placement === 'title' ? PANE_MARK_SIZE : slot;
   const key = id?.toLowerCase().replace(/^acp[:/.-]/, '') || '';
   const name = Object.hasOwn(hostIcons, key) ? hostIcons[key] : undefined;
   const artwork = !picker && name === 'antigravity' ? 'antigravity-monochrome' : name;
   const src = DIR + artwork + '.svg';
-  return <Slot size={size}>
+  return <Slot size={slot}>
     {!name && <span aria-hidden>{key.slice(0, 1).toUpperCase() || '·'}</span>}
     {name && picker && name === 'antigravity' && <BrandPicture src={src} size={size} opacity={1} />}
     {name && (!picker || name !== 'antigravity') &&

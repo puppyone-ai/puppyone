@@ -380,6 +380,16 @@ impl RowActionButton {
             ink: None,
         }
     }
+    /// Keep the action's slot while idle. Keyboard focus reveals the same
+    /// action as hovering anywhere in its heading, including the button.
+    pub fn reveal_on_group_hover(mut self, group: SharedString) -> Self {
+        self.button = self
+            .button
+            .opacity(0.)
+            .group_hover(group, |s| s.opacity(1.))
+            .focus_visible(|s| s.opacity(1.));
+        self
+    }
     /// Override the resting ink for actions that inherit a header's colour.
     pub fn color(mut self, ink: Rgba) -> Self {
         self.ink = Some(ink);

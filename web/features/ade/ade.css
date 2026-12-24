@@ -711,7 +711,7 @@
   color: var(--po-danger);
 }
 
-.ade-machine-header:hover .ade-machine-status-chips {
+.ade-machine-header:is(:hover, :has(.ade-machine-hover-actions :focus-visible)) .ade-machine-status-chips {
   opacity: 0;
 }
 
@@ -729,8 +729,8 @@
   transition: opacity 120ms ease;
 }
 
-.ade-machine-header:hover .ade-machine-hover-actions,
-.ade-space-row:hover .ade-space-hover-actions,
+.ade-machine-header:is(:hover, :has(.ade-machine-hover-actions :focus-visible)) .ade-machine-hover-actions,
+.ade-space-row:is(:hover, :has(.ade-space-hover-actions :focus-visible)) .ade-space-hover-actions,
 .ade-space-row[data-menu-open='true'] .ade-space-hover-actions {
   opacity: 1;
   pointer-events: auto;
@@ -744,7 +744,7 @@
   padding-right: 4px;
 }
 
-.ade-space-row:hover .ade-space-status-chips,
+.ade-space-row:is(:hover, :has(.ade-space-hover-actions :focus-visible)) .ade-space-status-chips,
 .ade-space-row[data-menu-open='true'] .ade-space-status-chips {
   opacity: 0;
 }

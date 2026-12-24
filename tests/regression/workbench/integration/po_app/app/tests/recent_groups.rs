@@ -157,6 +157,20 @@ fn project_plus_reuses_the_place_picker_without_creating_a_chat(cx: &mut TestApp
     };
     let original = launcher(cx);
     let plus = format!("agent-sidebar-group-new-local-{card}");
+    // Revealing the action must not move the label or its click target.
+    let label = format!("agent-sidebar-group-label-local-{card}");
+    let layout = |cx: &mut VisualTestContext| {
+        (
+            bounds(cx, label.clone()).unwrap(),
+            bounds(cx, plus.clone()).unwrap(),
+        )
+    };
+    let idle = layout(cx);
+    for point in [idle.0.center(), idle.1.center(), point(px(640.), px(200.))] {
+        cx.simulate_mouse_move(point, None, Modifiers::none());
+        draw(cx);
+        assert_eq!(layout(cx), idle);
+    }
     click(cx, &plus);
     let targeted = launcher(cx);
     assert_eq!((targeted.0, targeted.1), (original.0, original.1));

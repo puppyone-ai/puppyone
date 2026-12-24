@@ -73,7 +73,10 @@ export function PersonalSidebar({ workspace, openMenu, onOpenMenu }: {
               {!!rows.length && <small>{rows.length}</small>}
             </button>
             {index === 0 && (
-              <button className="ade-row-icon-btn" aria-label={t('newChat')} title={t('newChat')} onClick={newChat}><Plus size={14} /></button>
+              <button type="button" className="ade-row-icon-btn po-host-group-add"
+                aria-label={t('newChat')} title={t('newChat')} onClick={newChat}>
+                <Plus size={14} />
+              </button>
             )}
           </div>
           {!closed && matches.map(row => <button key={row.id} className="ade-card-row" title={row.title}
