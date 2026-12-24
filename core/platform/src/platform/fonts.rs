@@ -4,6 +4,8 @@
 //! importers read the same file for the web views and the imported themes),
 //! the bundled font files and the fallback advance of "0". Bundled files are
 //! registered by `ui::fonts::register_bundled`.
+/// Ordered language preferences for resolving the system font fallback.
+pub use super::locale::system_languages as fallback_languages;
 use super::os::Os;
 use serde::Deserialize;
 use std::collections::BTreeMap;

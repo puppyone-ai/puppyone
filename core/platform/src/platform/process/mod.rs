@@ -6,6 +6,11 @@
 pub const MANAGED_AGENT_ENV: &str = "PUPPYONE_MANAGED_AGENT";
 pub const COMPUTER_CONTEXT_ENV: &str = "PUPPYONE_COMPUTER_CONTEXT";
 
+/// iOS sessions cannot launch the per-chat CLI helper.
+pub const fn supports_chat_cli() -> bool {
+    !cfg!(target_os = "ios")
+}
+
 /// Device-wide SSH commands must never inherit a privileged Host token.
 pub fn unprivileged_user() -> bool {
     #[cfg(unix)]

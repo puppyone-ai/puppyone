@@ -318,7 +318,7 @@ fn resolve_with(
         system_han: crate::platform::conventions::Conventions::current().os
             == crate::platform::os::Os::Macos
             && content_key(locale) == GENERIC
-            && crate::platform::environment::system_languages()
+            && crate::platform::fonts::fallback_languages()
                 .iter()
                 .map(|tag| content_key(tag))
                 .find(|&key| key != GENERIC)
