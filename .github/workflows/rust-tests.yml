@@ -204,7 +204,8 @@ jobs:
           echo "$RUNNER_TEMP/rust-verification-python/bin" >> "$GITHUB_PATH"
       - name: Check native capture dependencies before compiling
         if: matrix.section == 'native' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full))
-        run: python3 -m pip install --only-binary=:all: Pillow==12.2.0
+        run: |
+          python3 -m pip install --only-binary=:all: Pillow==12.2.0
       - name: Install pinned native engines and WebView dependencies
         run: |
           python3 -B tools/fetch-pdfium.py
