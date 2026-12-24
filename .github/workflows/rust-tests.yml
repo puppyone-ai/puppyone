@@ -197,6 +197,13 @@ jobs:
         run: |
           rustup toolchain install 1.97.1 --profile minimal --component clippy
           rustup override set 1.97.1
+          # Native styles compile in an isolated temporary profile. The
+          # checkout override does not apply there, and the compiler launcher
+          # deliberately clears RUSTUP_TOOLCHAIN. Use the same SDK compiler.
+          if [[ "${{ matrix.section }}" == "native" ]]; then
+            rustup default 1.97.1
+            test "$(rustc -vV)" = "$(cd "$RUNNER_TEMP" && env -u RUSTUP_TOOLCHAIN rustc -vV)"
+          fi
           cargo fetch --locked
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
           python3 -m venv "$RUNNER_TEMP/rust-verification-python"
