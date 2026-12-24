@@ -321,6 +321,7 @@ export function DisclosureReveal({
   const clipRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const prevOpenRef = useRef(open);
+  const wasSuspended = useRef(suspendAnimation);
   const progressRef = useRef(open ? 1 : 0);
   const rafRef = useRef(0);
 
@@ -331,7 +332,11 @@ export function DisclosureReveal({
   useIsoLayoutEffect(() => {
     const prevOpen = prevOpenRef.current;
     prevOpenRef.current = open;
-    if (prevOpen === open) return;
+    // Search forces rows open. Both entering and leaving it should snap,
+    // as should enabling reduced motion during an in-flight transition.
+    const snap = skipMotion || wasSuspended.current;
+    wasSuspended.current = suspendAnimation;
+    if (prevOpen === open && !snap) return;
 
     if (rafRef.current) {
       window.cancelAnimationFrame(rafRef.current);
@@ -340,8 +345,10 @@ export function DisclosureReveal({
 
     const clipEl = clipRef.current;
     const innerEl = innerRef.current;
+    // Retracting rows must leave the tab order before the clip is unmounted.
+    if (clipEl) clipEl.inert = !open;
 
-    if (skipMotion || !clipEl || !innerEl || typeof window.requestAnimationFrame !== 'function') {
+    if (snap || !clipEl || !innerEl || typeof window.requestAnimationFrame !== 'function') {
       progressRef.current = open ? 1 : 0;
       if (clipEl) {
         clipEl.style.height = open ? 'auto' : '0px';
@@ -408,7 +415,7 @@ export function DisclosureReveal({
         rafRef.current = 0;
       }
     };
-  }, [open, skipMotion]);
+  }, [open, skipMotion, suspendAnimation]);
 
   if (!rendered) return null;
 

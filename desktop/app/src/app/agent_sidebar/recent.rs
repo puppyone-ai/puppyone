@@ -20,7 +20,8 @@ pub(super) struct Section {
     pub cards: Vec<String>,
     chat_count: usize,
     heading_id: String,
-    folded: bool,
+    pub(super) folded: bool,
+    frame: motion::DisclosureFrame,
     hidden_mark: Option<Mark>,
 }
 
@@ -381,7 +382,6 @@ impl AgentSidebar {
         let mut headings = HashSet::new();
         for b in buckets {
             let folded = b.folded && !browsing;
-            let limit = if folded { 0 } else { b.cards.len() };
             let mut place = Place::loose(machine.clone());
             let mut parent = None;
             let mut heading_id = String::new();
@@ -441,18 +441,20 @@ impl AgentSidebar {
                             name: b.name.clone(),
                             folded,
                             summary: Self::summary(s, b.cards.iter().copied()),
-                            frame: motion::DisclosureFrame {
-                                openness: if folded { 0. } else { 1. },
-                                animating: false,
-                                closing_ghost: false,
-                            },
+                            frame: self.motion.frame(&format!("space:{id}"), !folded),
                             indent: 0.,
                         },
                     )
                 }
             };
+            let frame = match &kind {
+                SidebarRowKind::SpaceHeading { frame, .. } => *frame,
+                _ => self.motion.frame(&row_key, !folded),
+            };
             builder.push_row(row_key.clone(), height, kind);
-            if !folded
+            let start = builder.row_len();
+            let visible = !folded || frame.closing_ghost;
+            if visible
                 && b.cards.is_empty()
                 && let Group::Space(id) = &b.key
             {
@@ -466,7 +468,8 @@ impl AgentSidebar {
                     },
                 );
             }
-            for card in b.cards.iter().take(limit) {
+            let rows = if visible { b.cards.as_slice() } else { &[] };
+            for card in rows {
                 builder.push_row(
                     if rendered.insert(card.id.as_str()) {
                         format!("card:{}", card.id)
@@ -485,12 +488,12 @@ impl AgentSidebar {
                 );
                 display_index += 1;
             }
-            let hidden_mark = b
-                .cards
-                .iter()
-                .skip(limit)
-                .filter_map(|c| s.card_mark(c))
-                .max();
+            builder.reveal_since(start, frame);
+            let hidden_mark = if folded {
+                b.cards.iter().filter_map(|c| s.card_mark(c)).max()
+            } else {
+                None
+            };
             sections.insert(
                 row_key,
                 Section {
@@ -500,6 +503,7 @@ impl AgentSidebar {
                     name: b.name,
                     parent,
                     folded,
+                    frame,
                     hidden_mark,
                     cards: b.cards.into_iter().map(|c| c.id.clone()).collect(),
                 },
@@ -570,6 +574,20 @@ impl AgentSidebar {
             Group::Space(id) => Some(id.clone()),
             _ => None,
         };
+        let toggle =
+            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                cx.stop_propagation();
+                if !this.sessions.read(cx).context().is_current(generation) || this.search_open {
+                    return;
+                }
+                if let Group::Space(id) = &fold {
+                    this.sessions
+                        .update(cx, |s, cx| s.fold_session_group(id, !folded, cx));
+                } else if !this.folded_groups.remove(&fold) {
+                    this.folded_groups.insert(fold.clone());
+                }
+                this.mark_dirty(cx);
+            };
         let group = SharedString::from(selector.clone());
         h_flex()
             .id(group.clone())
@@ -600,20 +618,7 @@ impl AgentSidebar {
                     .flex_1()
                     .gap(px(visuals::spacing().tight))
                     .cursor(theme::clickable_cursor())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.sessions.read(cx).context().is_current(generation)
-                            || this.search_open
-                        {
-                            return;
-                        }
-                        if let Group::Space(id) = &fold {
-                            this.sessions
-                                .update(cx, |s, cx| s.fold_session_group(id, !folded, cx));
-                        } else if !this.folded_groups.remove(&fold) {
-                            this.folded_groups.insert(fold.clone());
-                        }
-                        this.mark_dirty(cx);
-                    }))
+                    .on_click(cx.listener(toggle.clone()))
                     .child(
                         div()
                             .debug_selector(move || arrow.clone())
@@ -625,15 +630,15 @@ impl AgentSidebar {
                             .justify_center()
                             .when(!self.search_open, |d| {
                                 d.child(
-                                    Icon::new("chevron-right")
-                                        .rotate(if folded {
-                                            0.
-                                        } else {
-                                            std::f32::consts::FRAC_PI_2
-                                        })
-                                        .with_size(px(15.))
-                                        .stroke(visuals::sidebar().disclosure_stroke)
-                                        .color(t.muted),
+                                    Self::group_disclosure(
+                                        group.clone(),
+                                        section.name.clone(),
+                                        folded,
+                                        section.frame,
+                                        15.,
+                                        t.muted,
+                                    )
+                                    .on_click(cx.listener(toggle)),
                                 )
                             }),
                     )

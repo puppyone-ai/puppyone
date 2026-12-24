@@ -48,6 +48,14 @@ pub(in crate::app) struct SidebarMotion {
 }
 
 impl SidebarMotion {
+    /// Path groups come from the last virtual-list projection. The first
+    /// interaction can arrive before sync() has seen that projection.
+    pub(super) fn remember(&mut self, key: &str, open: bool) {
+        if !self.committed.contains_key(key) {
+            self.committed.insert(key.to_owned(), open);
+        }
+    }
+
     /// Commits each group's current open state and updates active timelines.
     ///
     /// - `suspend`: active search temporarily forces groups open without

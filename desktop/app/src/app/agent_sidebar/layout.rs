@@ -163,6 +163,9 @@ pub(super) struct SidebarRow {
     pub key: String,
     pub top: f32,
     pub height: f32,
+    /// Retracting rows must paint without accepting a click or a drag.
+    pub closing: bool,
+    pub clipped: bool,
     pub machine_guide: Option<GuideLine>,
     pub space_guide: Option<GuideLine>,
     pub kind: SidebarRowKind,
@@ -412,11 +415,35 @@ impl LayoutBuilder {
             key,
             top,
             height,
+            closing: false,
+            clipped: false,
             machine_guide: None,
             space_guide: None,
             kind,
         });
         idx
+    }
+
+    /// Reveal the same top-down slice as the Explorer, keeping the flat
+    /// virtual list. Only the last visible row can be partially clipped.
+    pub(super) fn reveal_since(&mut self, start: usize, frame: motion::DisclosureFrame) {
+        if !frame.animating || start == self.rows.len() {
+            return;
+        }
+        let top = self.rows[start].top;
+        let end = top + (self.cursor_y - top) * frame.openness;
+        let count = self.rows[start..].partition_point(|row| row.top < end);
+        self.rows.truncate(start + count);
+        if let Some(last) = self.rows[start..].last_mut() {
+            last.clipped = end < last.top + last.height;
+            last.height = end - last.top;
+        }
+        if frame.closing_ghost {
+            for row in &mut self.rows[start..] {
+                row.closing = true;
+            }
+        }
+        self.cursor_y = end;
     }
 
     /// Assigns continuous vertical machine guide caps across `start..end`.

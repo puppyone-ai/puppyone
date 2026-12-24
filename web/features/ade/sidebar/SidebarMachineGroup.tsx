@@ -417,6 +417,7 @@ export function SidebarSpaceHeaderRow({
         <button
           type="button"
           className="ade-space-header-btn"
+          aria-expanded={isExpanded}
           onClick={() => library.toggleSessionGroupFold(space.id)}
         >
           {renamingId === space.id ? (
@@ -451,7 +452,7 @@ export function SidebarSpaceHeaderRow({
             size={11}
             strokeWidth={2}
             className="ade-space-chevron"
-            data-folded={isExpanded ? 'false' : 'true'}
+            aria-hidden="true"
           />
         </button>
 

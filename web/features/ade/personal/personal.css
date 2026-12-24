@@ -27,7 +27,6 @@
 }
 .po-host-group { padding: 0 4px 0 10px; height: 32px; }
 .po-host-group > button:first-child { flex: 1; gap: 11px; font-size: var(--po-ade-font-text); }
-.po-host-group > button[aria-expanded='true'] > svg { transform: rotate(90deg); }
 .po-host-group > button:hover { color: var(--po-text); }
 /* Keep the action's width as the pointer crosses the heading. */
 .po-host-group-add { flex: none; }

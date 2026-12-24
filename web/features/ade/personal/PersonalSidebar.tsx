@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Plus, Search } from 'lucide-react';
 import { AdeSidebarSkeleton } from '../loading/AdeLoadingMark';
+import { DisclosureReveal } from '../motion/motionPrimitives';
 import { HostAgentMark } from '../agentMarks';
 import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
@@ -69,7 +70,7 @@ export function PersonalSidebar({ workspace, openMenu, onOpenMenu }: {
               else next.add(group.id);
               fold(next);
             }}>
-              <ChevronRight size={15} /><span>{group.name || t('sb.chats')}</span>
+              <ChevronRight className="ade-space-chevron" size={15} aria-hidden="true" /><span>{group.name || t('sb.chats')}</span>
               {!!rows.length && <small>{rows.length}</small>}
             </button>
             {index === 0 && (
@@ -79,14 +80,16 @@ export function PersonalSidebar({ workspace, openMenu, onOpenMenu }: {
               </button>
             )}
           </div>
-          {!closed && matches.map(row => <button key={row.id} className="ade-card-row" title={row.title}
-            onPointerEnter={event => { if (event.pointerType === 'mouse') prepare(row.id); }}
-            onPointerLeave={cancelWarm} onPointerDown={cancelWarm}
-            onFocus={event => { if (event.target.matches(':focus-visible')) prepare(row.id); }} onBlur={cancelWarm}
-            data-selected={row.id === selected?.id} aria-pressed={row.id === selected?.id} onClick={() => select(row)}>
-            <HostAgentMark id={providers.find(item => item.id === row.providerId)?.iconKey || row.providerId} />
-            <span className="ade-card-title">{row.title || t('device.new')}</span>
-          </button>)}
+          <DisclosureReveal open={!closed} suspendAnimation={query !== null}>
+            {matches.map(row => <button key={row.id} className="ade-card-row" title={row.title}
+              onPointerEnter={event => { if (event.pointerType === 'mouse') prepare(row.id); }}
+              onPointerLeave={cancelWarm} onPointerDown={cancelWarm}
+              onFocus={event => { if (event.target.matches(':focus-visible')) prepare(row.id); }} onBlur={cancelWarm}
+              data-selected={row.id === selected?.id} aria-pressed={row.id === selected?.id} onClick={() => select(row)}>
+              <HostAgentMark id={providers.find(item => item.id === row.providerId)?.iconKey || row.providerId} />
+              <span className="ade-card-title">{row.title || t('device.new')}</span>
+            </button>)}
+          </DisclosureReveal>
         </section>;
       })}
     </div>

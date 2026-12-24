@@ -899,17 +899,20 @@
   white-space: nowrap;
 }
 
+/* Keep the icon slot fixed in both personal and cloud group headings. */
 .ade-space-chevron {
-  transition: transform 220ms cubic-bezier(0.25, 0.1, 0.25, 1), opacity 120ms ease;
+  flex-shrink: 0;
+  transition: transform 220ms ease-in-out, opacity 120ms ease;
 }
 
-.ade-space-chevron[data-folded='false'] {
+button[aria-expanded='true'] > .ade-space-chevron {
   transform: rotate(90deg);
-  opacity: 0;
 }
 
-.ade-space-row:hover .ade-space-chevron[data-folded='false'] {
-  opacity: 0.7;
+@media (hover: hover) and (pointer: fine) {
+  :is(.po-host-group, .ade-space-row):not(:hover, :has(:focus-visible)) .ade-space-chevron {
+    opacity: 0;
+  }
 }
 
 /* ── Card Rows (32px + 1px tree-row pad = seamless 34px stride, zero guide break) ── */

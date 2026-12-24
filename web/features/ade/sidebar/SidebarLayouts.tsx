@@ -4,6 +4,7 @@ import { overviewEnabled } from '../store/overview';
 import { usePersonal } from '../personal/navigation';
 import { HomeNavTile } from './HomeNavTile';
 export { HomeNavTile } from './HomeNavTile';
+import { DisclosureReveal } from '../motion/motionPrimitives';
 import { PersonalSidebar } from '../personal/PersonalSidebar';
 import { UnavailableCloudTiles } from '../personal/StartupSidebar';
 import { PersonalComputer } from '../computer/PersonalComputer';
@@ -196,17 +197,19 @@ function SectionMachineBody({
           onSetDragCardId={props.onSetDragCardId}
           onOpenMenu={props.onOpenMenu}
         />
-        {!folded && all.length === 0 && (
-          <div
-            className="ade-section-empty"
-            data-inset="space"
-            onDragOver={e => e.preventDefault()}
-            onDrop={dropInto(space.id)}
-          >
-            {t('sb.dragHere')}
-          </div>
-        )}
-        {!folded && inSpace.map(card => row(card, true))}
+        <DisclosureReveal open={!folded} suspendAnimation={Boolean(query)}>
+          {all.length === 0 && (
+            <div
+              className="ade-section-empty"
+              data-inset="space"
+              onDragOver={e => e.preventDefault()}
+              onDrop={dropInto(space.id)}
+            >
+              {t('sb.dragHere')}
+            </div>
+          )}
+          {inSpace.map(card => row(card, true))}
+        </DisclosureReveal>
       </div>
     );
   });
