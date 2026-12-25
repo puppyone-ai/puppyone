@@ -77,8 +77,6 @@ export function inspectInternalReleaseWorkflow(workflowSource) {
     ["uses: ./.github/workflows/desktop-release-publish.yml", "the internal workflow must use the canonical publisher"],
     ["publish-windows:", "the internal workflow must publish the Windows Internal bundle"],
     ["target_id: windows-x64", "the internal Windows publisher must declare the windows-x64 target"],
-    ["deployment_environment: desktop-internal", "the internal publisher must use its deployment environment"],
-    ["publish_github_release: false", "Internal GitHub release records must remain collaborator-only drafts"],
     ["r2-prefix \"desktop/internal/mac/${RELEASE_TAG}\"", "the internal manifest must use the internal R2 channel"],
   ]);
   requireJobSnippet(workflowSource, errors, "promotion-ready", "needs: [freeze, build, build-windows, live, attest, publish, publish-windows]", "only a published pair may qualify for Stable");
@@ -101,10 +99,10 @@ export function inspectInternalReleaseWorkflow(workflowSource) {
     ["TAG=\"v${VERSION}-internal.", "the workflow must not construct versions independently"],
   ]);
   assertOrder(workflowSource, errors, [
+    "Verify Internal release version moves forward",
     "Verify green source branch",
     "Resolve immutable release identity",
     "Install locked dependencies",
-    "Verify Internal release version moves forward",
     "Test shared release-infrastructure and Rust release tooling",
     "Build ad-hoc macOS package",
     "Verify packaged Internal Build Identity",
@@ -265,7 +263,7 @@ export function inspectAtomicStableReleasePublisherWorkflow(workflowSource) {
   requireSnippets(workflowSource, errors, [
     ["workflow_call:", "the atomic Stable publisher must only be callable by the build workflow"],
     ["group: desktop-release-publish", "all release channels must share one publication lock"],
-    ["name: ${{ inputs.deployment_environment }}", "Stable publishing secrets must remain environment-scoped"],
+    ["name: desktop-stable", "Stable publishing secrets must remain environment-scoped"],
     ["MACOS_BUNDLE_DIRECTORY:", "the publisher must consume the macOS bundle"],
     ["WINDOWS_BUNDLE_DIRECTORY:", "the publisher must consume the Windows bundle"],
     ["Download macOS build-once release bundle", "the publisher must download the macOS build-once artifact"],
@@ -285,6 +283,8 @@ export function inspectAtomicStableReleasePublisherWorkflow(workflowSource) {
     ["Commit both Stable pointer sets and catalogs", "both target pointers and catalogs must be committed together"],
     ["Verify complete public Stable transaction", "the publisher must verify the complete public transaction"],
     ["Roll back both mutable target states after an incomplete commit", "an incomplete mutable commit must compensate both target states"],
+    ["--key desktop/stable/latest.json", "publish the paired website pointer"],
+    ["--if-match", "protect the website commit against concurrent changes"],
     ["steps.transaction_complete.outcome != 'success'", "rollback must remain armed until complete transaction verification"],
     ["verify-desktop-stable-update-feed.mjs --expected-version", "the macOS feed must match the published version"],
     ["verify-desktop-windows-update-feed.mjs --expected-version", "the Windows feed must match the published version"],
@@ -310,6 +310,7 @@ export function inspectAtomicStableReleasePublisherWorkflow(workflowSource) {
     "Commit both Stable pointer sets and catalogs",
     "Clean stale mutable files for both platforms",
     "Verify complete public Stable transaction",
+    "Commit the verified pair to the website",
     "Roll back both mutable target states after an incomplete commit",
   ], "atomic Stable publication");
   inspectPinnedActions(workflowSource, errors);
@@ -324,79 +325,46 @@ export function inspectReleasePublisherWorkflow(workflowSource) {
     ["group: desktop-release-publish", "all release channels must share one publication lock"],
     ["target_id:", "the canonical publisher must receive the target identity"],
     ["append_github_assets:", "the canonical publisher must expose additive target publication"],
-    ["preflight:", "the publisher must expose a secretless distribution preflight job"],
+    ["preflight:", "the publisher must expose a read-only distribution preflight job"],
+    ["R2_BUCKET: puppyone-desktop-internal", "Internal publisher must use the private bucket"],
+    ["environment: desktop-internal-read", "preflight must use read-only authorization"],
+    ["secrets.R2_INTERNAL_ACCESS_KEY_ID", "Internal publisher must have separate credentials"],
     ["needs: preflight", "publication authority must wait for the distribution preflight"],
-    ["name: ${{ inputs.deployment_environment }}", "publishing secrets must be environment-scoped"],
+    ["name: desktop-internal", "publishing secrets must be environment-scoped"],
     ["BUNDLE_DIRECTORY: ${{ github.workspace }}/artifacts/desktop-release-bundle", "the publisher must use an absolute release bundle path"],
     ["node-version: 22", "the publisher must pin the supported Node.js runtime"],
-    ["PUBLIC_UPDATE_ORIGIN: https://updates.puppyone.ai", "Stable publication must preserve the shipped machine update origin"],
     ["Download build-once release bundle", "the publisher must consume the build-once artifact"],
-    ["Verify existing Stable update origin before publication", "Stable publication must fail before mutation when its existing update contract is unhealthy"],
     ["Reject non-monotonic release version before publication", "the publisher must reject a release that does not advance immutable history"],
     ["Verify latest pointer remains at published history head", "the publisher must prove latest is not behind release history after mutation"],
     ["verify-desktop-release-version.mjs", "the publisher must use the canonical release version verifier"],
     ["release.json is the commit marker", "R2 publication must use an explicit commit marker"],
-    ["--cache-control \"public, max-age=31536000, immutable\"", "versioned release objects must be immutable"],
-    ["--cache-control \"public, no-cache, must-revalidate\"", "mutable release objects must revalidate"],
     ["--draft", "GitHub releases must be created as drafts"],
-    ["publish_github_release:", "the caller must explicitly choose whether a verified draft becomes public"],
-    ["inputs.publish_github_release", "Internal releases must be able to remain collaborator-only drafts"],
     ["Verify GitHub asset digests before publication", "GitHub asset digests must be checked before publication"],
     ["Append verified target binaries to existing GitHub Release", "companion target assets must be appended through a verified stage"],
     ["m.r2.catalogKey", "Windows releases must consume their independent catalog coordinate from verified metadata"],
-    ["Publish verified GitHub Release", "the publisher must explicitly publish the verified draft"],
-    ["Verify published GitHub Release state", "the published GitHub release and tag must be reverified"],
+    ["Verify GitHub release is still a draft", "the Internal GitHub draft must be reverified"],
     ["Verify every immutable R2 object by SHA-256", "every R2 versioned object must be content-verified"],
     ["Validate remote tag ownership", "an existing Git tag must resolve to the bundled commit"],
     ["Publish latest release pointer", "the latest channel must expose a machine-readable pointer"],
-    ["desktop/catalog/releases.json", "the publisher must maintain the webpage release catalog"],
     ["desktop/internal/catalog/releases.json", "Internal releases must use a separate restricted catalog"],
     ["--max-redirs 0", "authenticated Internal verification must reject redirects"],
-    ["Verify public pointers and catalog", "mutable public metadata must be verified after publication"],
-    ["Verify Stable updater payloads through every shipped origin", "Stable payloads must be content-verified through the machine update origin"],
-    ["Verify promoted Stable update feed contract", "the promoted Stable feed must be checked against the release version"],
-    ["verify-desktop-stable-update-feed.mjs", "Stable publication must use the canonical update-feed verifier"],
+    ["Verify private pointers and catalog", "mutable public metadata must be verified after publication"],
     ["Clean stale mutable release files", "stale latest files must be removed only after the new release is public"],
   ]);
+  requireStageSnippet(workflowSource, errors, "Inspect GitHub Release state",
+    'if [ "${DRAFT}" != "true" ];', "Internal must reject existing public releases");
   forbidSnippets(workflowSource, errors, [
+    ["-F draft=false", "Internal cannot publish a public GitHub release"],
+    ["desktop/stable/", "Internal cannot access Stable coordinates"],
+    ["desktop/catalog/releases.json", "Internal cannot write public history"],
+    ["secrets.R2_ACCESS_KEY_ID", "Internal cannot have a Stable key"],
+    ["secrets: inherit", "Internal cannot inherit publisher credentials"],
     ["--delete", "latest promotion must not delete working payloads before the new release is committed"],
     ["--clobber", "companion target publication must never overwrite an existing GitHub asset"],
-    ["AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}\n      AWS_SECRET", "R2 credentials must not be job-global"],
+    ["AWS_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}\n      AWS_SECRET", "R2 credentials must not be job-global"],
   ]);
-  requireStageSnippet(
-    workflowSource,
-    errors,
-    "Inspect GitHub Release state",
-    "PUBLISH_GITHUB_RELEASE: ${{ inputs.publish_github_release }}",
-    "the GitHub release-state step must receive the caller's draft/public policy explicitly",
-  );
-  requireStageSnippet(
-    workflowSource,
-    errors,
-    "Verify published GitHub Release state",
-    "PUBLISH_GITHUB_RELEASE: ${{ inputs.publish_github_release }}",
-    "the final GitHub release verification must receive the caller's draft/public policy explicitly",
-  );
-  for (const stageName of [
-    "Verify existing Stable update origin before publication",
-    "Verify Stable updater payloads through every shipped origin",
-    "Verify promoted Stable update feed contract",
-  ]) {
-    requireStageSnippet(
-      workflowSource,
-      errors,
-      stageName,
-      "if: ${{ inputs.channel == 'stable' }}",
-      `the "${stageName}" stage must run only for Stable publication`,
-    );
-  }
-  requireStageSnippet(
-    workflowSource,
-    errors,
-    "Verify promoted Stable update feed contract",
-    "--expected-version \"${{ steps.release.outputs.version }}\"",
-    "the promoted Stable feed must match the exact release version",
-  );
+  requireStageSnippet(workflowSource, errors, "Verify GitHub release is still a draft",
+    "--expect-draft true", "Internal release must remain a draft after verification");
   requireJobSnippet(
     workflowSource,
     errors,
@@ -408,12 +376,11 @@ export function inspectReleasePublisherWorkflow(workflowSource) {
     workflowSource,
     errors,
     "preflight",
-    "${{ secrets.",
+    "${{ secrets.R2_",
     "the distribution preflight must not receive deployment secrets",
   );
   assertOrder(workflowSource, errors, [
     "Reject non-monotonic release version before publication",
-    "Verify existing Stable update origin before publication",
     "Validate release bundle and caller contract",
     "Validate publishing credentials and tools",
     "Inspect immutable R2 release state",
@@ -422,16 +389,13 @@ export function inspectReleasePublisherWorkflow(workflowSource) {
     "Validate remote tag ownership",
     "Create GitHub draft release with identical assets",
     "Verify GitHub asset digests before publication",
-    "Publish verified GitHub Release",
-    "Verify published GitHub Release state",
+    "Verify GitHub release is still a draft",
     "Promote mutable R2 latest files",
     "Verify mutable latest payloads by SHA-256",
-    "Verify Stable updater payloads through every shipped origin",
     "Publish latest release pointer",
-    "Verify promoted Stable update feed contract",
     "Merge immutable release into catalog",
     "Publish release catalog",
-    "Verify public pointers and catalog",
+    "Verify private pointers and catalog",
     "Verify latest pointer remains at published history head",
     "Clean stale mutable release files",
   ], "canonical publication");

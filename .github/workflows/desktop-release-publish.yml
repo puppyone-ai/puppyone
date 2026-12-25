@@ -1,4 +1,4 @@
-name: Desktop Release Publisher
+name: Desktop Internal Release Publisher
 
 on:
   workflow_call:
@@ -7,24 +7,8 @@ on:
         description: Name of the verified desktop release bundle artifact
         required: true
         type: string
-      channel:
-        description: Release channel recorded in release.json
-        required: true
-        type: string
-      deployment_environment:
-        description: GitHub deployment environment that owns publishing secrets
-        required: true
-        type: string
       generate_notes:
         description: Ask GitHub to append automatically generated release notes
-        required: true
-        type: boolean
-      prerelease:
-        description: Whether GitHub should publish this as a prerelease
-        required: true
-        type: boolean
-      publish_github_release:
-        description: Publish the verified draft; false keeps an Internal record collaborator-only
         required: true
         type: boolean
       release_name:
@@ -49,19 +33,6 @@ on:
         required: false
         default: false
         type: boolean
-    secrets:
-      CF_ACCESS_CLIENT_ID:
-        required: false
-      CF_ACCESS_CLIENT_SECRET:
-        required: false
-      CLOUDFLARE_ACCOUNT_ID:
-        required: true
-      PUPPYONE_INTERNAL_RELEASE_TOKEN:
-        required: false
-      R2_ACCESS_KEY_ID:
-        required: true
-      R2_SECRET_ACCESS_KEY:
-        required: true
 
 permissions:
   contents: write
@@ -72,6 +43,7 @@ concurrency:
 
 jobs:
   preflight:
+    environment: desktop-internal-read
     name: Verify existing distribution contract
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -89,12 +61,14 @@ jobs:
 
       - name: Reject non-monotonic release version before publication
         env:
-          RELEASE_CHANNEL: ${{ inputs.channel }}
+          PUPPYONE_INTERNAL_RELEASE_TOKEN: ${{ secrets.PUPPYONE_INTERNAL_RELEASE_TOKEN }}
+          RELEASE_CHANNEL: internal
           RELEASE_TAG: ${{ inputs.release_tag }}
           TARGET_ID: ${{ inputs.target_id }}
         shell: bash
         run: |
           set -euo pipefail
+          : "${PUPPYONE_INTERNAL_RELEASE_TOKEN:?Missing private read credential}"
           case "${RELEASE_TAG}" in
             v*) CANDIDATE_VERSION="${RELEASE_TAG#v}" ;;
             *) echo "Release tag must start with v: ${RELEASE_TAG}" >&2; exit 1 ;;
@@ -106,7 +80,7 @@ jobs:
           else
             CATALOG_URL="https://downloads.puppyone.ai/desktop/${RELEASE_CHANNEL}/windows/x64/nsis/releases.json"
             LATEST_URL="https://downloads.puppyone.ai/desktop/${RELEASE_CHANNEL}/windows/x64/nsis/latest/latest.json"
-            STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-redirs 0 "${LATEST_URL}")"
+            STATUS="$(curl -H "Authorization: Bearer ${PUPPYONE_INTERNAL_RELEASE_TOKEN}" --silent --output /dev/null --write-out '%{http_code}' --max-redirs 0 "${LATEST_URL}")"
             if [ "${STATUS}" = "404" ]; then
               echo "No existing Windows release history; this will establish it."
             elif [ "${STATUS}" = "200" ]; then
@@ -121,43 +95,20 @@ jobs:
             fi
           fi
 
-      - name: Verify existing Stable update origin before publication
-        if: ${{ inputs.channel == 'stable' }}
-        env:
-          TARGET_ID: ${{ inputs.target_id }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${TARGET_ID}" = "macos-arm64" ]; then
-            node scripts/verify-desktop-stable-update-feed.mjs
-          else
-            POINTER="https://downloads.puppyone.ai/desktop/stable/windows/x64/nsis/latest/latest.json"
-            STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-redirs 0 "${POINTER}")"
-            if [ "${STATUS}" = "404" ]; then
-              echo "No existing Windows Stable feed; this will establish it."
-            elif [ "${STATUS}" = "200" ]; then
-              node scripts/verify-desktop-windows-update-feed.mjs
-            else
-              echo "Windows Stable pointer returned HTTP ${STATUS}." >&2
-              exit 1
-            fi
-          fi
-
   publish:
     name: Publish verified release
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
-      name: ${{ inputs.deployment_environment }}
+      name: desktop-internal
     env:
       AWS_DEFAULT_REGION: auto
       AWS_EC2_METADATA_DISABLED: "true"
       AWS_PAGER: ""
       BUNDLE_DIRECTORY: ${{ github.workspace }}/artifacts/desktop-release-bundle
       PUBLIC_DOWNLOAD_ORIGIN: https://downloads.puppyone.ai
-      PUBLIC_UPDATE_ORIGIN: https://updates.puppyone.ai
-      R2_BUCKET: puppyone-desktop
+      R2_BUCKET: puppyone-desktop-internal
 
     steps:
       - name: Checkout trusted publishing code
@@ -174,18 +125,10 @@ jobs:
           name: ${{ inputs.artifact_name }}
           path: ${{ env.BUNDLE_DIRECTORY }}
 
-      - name: Download optional build-once viewer packs
-        if: ${{ inputs.target_id == 'macos-arm64' }}
-        continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: ${{ inputs.artifact_name }}-viewer-packs
-          path: ${{ github.workspace }}/artifacts/viewer-packs
-
       - name: Validate release bundle and caller contract
         id: release
         env:
-          EXPECTED_CHANNEL: ${{ inputs.channel }}
+          EXPECTED_CHANNEL: internal
           EXPECTED_TAG: ${{ inputs.release_tag }}
           EXPECTED_TARGET: ${{ inputs.target_id }}
         shell: bash
@@ -204,20 +147,18 @@ jobs:
           TAG="$(node -e 'const p=require("node:path"); const m=require(p.resolve(process.argv[1])); process.stdout.write(m.tag)' "${MANIFEST}")"
           VERSION="$(node -e 'const p=require("node:path"); const m=require(p.resolve(process.argv[1])); process.stdout.write(m.version)' "${MANIFEST}")"
           LATEST_PREFIX="$(node -e 'const p=require("node:path"); const m=require(p.resolve(process.argv[1])); process.stdout.write(m.r2.latestPrefix || `${m.r2.prefix.slice(0, -m.tag.length)}latest`)' "${MANIFEST}")"
+          [[ "$R2_PREFIX" == desktop/internal/* && "$LATEST_PREFIX" == desktop/internal/* ]] || exit 1
           if [ "${EXPECTED_TARGET}" = "windows-x64" ]; then
             CATALOG_KEY="$(node -e 'const p=require("node:path"); const m=require(p.resolve(process.argv[1])); process.stdout.write(m.r2.catalogKey)' "${MANIFEST}")"
             CATALOG_CHANNELS="${EXPECTED_CHANNEL}"
             UPDATE_METADATA_NAME="${EXPECTED_CHANNEL}.yml"
-          elif [ "${EXPECTED_CHANNEL}" = "internal" ]; then
+          else
             CATALOG_KEY="desktop/internal/catalog/releases.json"
             CATALOG_CHANNELS="internal"
             UPDATE_METADATA_NAME="internal-mac.yml"
-          else
-            CATALOG_KEY="desktop/catalog/releases.json"
-            CATALOG_CHANNELS="stable,archive"
-            UPDATE_METADATA_NAME="stable-mac.yml"
           fi
           {
+            [[ "$CATALOG_KEY" == desktop/internal/* ]] || exit 1
             echo "catalog_channels=${CATALOG_CHANNELS}"
             echo "catalog_key=${CATALOG_KEY}"
             echo "commit=${COMMIT}"
@@ -231,14 +172,14 @@ jobs:
 
       - name: Validate publishing credentials and tools
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         shell: bash
         run: |
           set -euo pipefail
-          : "${AWS_ACCESS_KEY_ID:?Configure R2_ACCESS_KEY_ID in the deployment environment}"
-          : "${AWS_SECRET_ACCESS_KEY:?Configure R2_SECRET_ACCESS_KEY in the deployment environment}"
+          : "${AWS_ACCESS_KEY_ID:?Configure R2_INTERNAL_ACCESS_KEY_ID in the deployment environment}"
+          : "${AWS_SECRET_ACCESS_KEY:?Configure R2_INTERNAL_SECRET_ACCESS_KEY in the deployment environment}"
           : "${CLOUDFLARE_ACCOUNT_ID:?Configure CLOUDFLARE_ACCOUNT_ID in the deployment environment}"
           command -v aws >/dev/null
           command -v gh >/dev/null
@@ -246,8 +187,8 @@ jobs:
       - name: Inspect immutable R2 release state
         id: r2_state
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           R2_PREFIX: ${{ steps.release.outputs.r2_prefix }}
         shell: bash
@@ -279,8 +220,8 @@ jobs:
       - name: Upload immutable R2 release
         if: ${{ steps.r2_state.outputs.committed != 'true' }}
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           R2_PREFIX: ${{ steps.release.outputs.r2_prefix }}
         shell: bash
@@ -289,18 +230,18 @@ jobs:
           ENDPOINT="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
           aws s3 sync "${BUNDLE_DIRECTORY}/assets" "s3://${R2_BUCKET}/${R2_PREFIX}" \
             --endpoint-url "${ENDPOINT}" \
-            --cache-control "public, max-age=31536000, immutable" \
+            --cache-control "private, no-store" \
             --only-show-errors
           aws s3 cp "${BUNDLE_DIRECTORY}/SHA256SUMS" "s3://${R2_BUCKET}/${R2_PREFIX}/SHA256SUMS" \
             --endpoint-url "${ENDPOINT}" \
             --content-type "text/plain; charset=utf-8" \
-            --cache-control "public, max-age=31536000, immutable" \
+            --cache-control "private, no-store" \
             --only-show-errors
           if [ -f "${BUNDLE_DIRECTORY}/build-info.json" ]; then
             aws s3 cp "${BUNDLE_DIRECTORY}/build-info.json" "s3://${R2_BUCKET}/${R2_PREFIX}/build-info.json" \
               --endpoint-url "${ENDPOINT}" \
               --content-type "application/json; charset=utf-8" \
-              --cache-control "public, max-age=31536000, immutable" \
+              --cache-control "private, no-store" \
               --only-show-errors
           fi
 
@@ -308,7 +249,7 @@ jobs:
           aws s3 cp "${BUNDLE_DIRECTORY}/release.json" "s3://${R2_BUCKET}/${R2_PREFIX}/release.json" \
             --endpoint-url "${ENDPOINT}" \
             --content-type "application/json; charset=utf-8" \
-            --cache-control "public, max-age=31536000, immutable" \
+            --cache-control "private, no-store" \
             --only-show-errors
 
       - name: Verify every immutable R2 object by SHA-256
@@ -322,21 +263,6 @@ jobs:
             --bundle "${BUNDLE_DIRECTORY}" \
             --url-prefix "${PUBLIC_DOWNLOAD_ORIGIN}/${R2_PREFIX}" \
             --include-metadata true
-
-      - name: Publish and verify on-demand Viewer Packs on R2 CDN
-        if: ${{ inputs.target_id == 'macos-arm64' }}
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          node scripts/publish-viewer-packs-r2.mjs publish \
-            --packs-dir "${GITHUB_WORKSPACE}/artifacts/viewer-packs" \
-            --bucket "${R2_BUCKET}" \
-            --endpoint "https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com" \
-            --public-origin "${PUBLIC_DOWNLOAD_ORIGIN}"
 
       - name: Validate remote tag ownership
         env:
@@ -361,7 +287,6 @@ jobs:
         id: github_state
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLISH_GITHUB_RELEASE: ${{ inputs.publish_github_release }}
           APPEND_GITHUB_ASSETS: ${{ inputs.append_github_assets }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         shell: bash
@@ -388,17 +313,7 @@ jobs:
           DRAFT="$(node -e 'const p=require("node:path"); const r=require(p.resolve(process.argv[1])); process.stdout.write(String(r.draft))' "${RESPONSE}")"
           if [ "${APPEND_GITHUB_ASSETS}" = "true" ]; then
             PRERELEASE="$(node -e 'const p=require("node:path"); const r=require(p.resolve(process.argv[1])); process.stdout.write(String(r.prerelease))' "${RESPONSE}")"
-            if [ "${PUBLISH_GITHUB_RELEASE}" = "true" ]; then
-              if [ "${DRAFT}" != "false" ] || [ "${PRERELEASE}" != "false" ]; then
-                echo "Stable Windows target assets may only be appended to an existing public Stable GitHub Release." >&2
-                exit 1
-              fi
-            else
-              if [ "${DRAFT}" != "true" ] || [ "${PRERELEASE}" != "true" ]; then
-                echo "Internal Windows target assets may only be appended to an existing draft Internal GitHub Release." >&2
-                exit 1
-              fi
-            fi
+            [[ "$DRAFT" == true && "$PRERELEASE" == true ]] || exit 1
           else
             node scripts/verify-github-release-assets.mjs \
               --bundle "${BUNDLE_DIRECTORY}" \
@@ -406,7 +321,7 @@ jobs:
               --expect-draft "${DRAFT}" \
               --allow-companion-targets true
           fi
-          if [ "${PUBLISH_GITHUB_RELEASE}" != "true" ] && [ "${DRAFT}" != "true" ]; then
+          if [ "${DRAFT}" != "true" ]; then
             echo "Internal GitHub release ${RELEASE_TAG} is public; restricted Internal records must remain drafts." >&2
             exit 1
           fi
@@ -447,7 +362,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_NOTES: ${{ steps.notes.outputs.path }}
-          PRERELEASE: ${{ inputs.prerelease }}
           RELEASE_NAME: ${{ inputs.release_name }}
           RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
@@ -467,7 +381,7 @@ jobs:
             --title "${RELEASE_NAME}"
             --notes-file "${RELEASE_NOTES}"
           )
-          if [ "${PRERELEASE}" = "true" ]; then args+=(--prerelease); fi
+          args+=(--prerelease)
           if [ "${VERIFY_TAG}" = "true" ]; then
             args+=(--verify-tag)
           else
@@ -505,7 +419,6 @@ jobs:
         if: ${{ inputs.append_github_assets || steps.github_state.outputs.exists != 'true' || steps.github_state.outputs.draft == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLISH_GITHUB_RELEASE: ${{ inputs.publish_github_release }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           APPEND_GITHUB_ASSETS: ${{ inputs.append_github_assets }}
         shell: bash
@@ -530,12 +443,7 @@ jobs:
               --release-json "${RESPONSE}"
             )
             if [ "${APPEND_GITHUB_ASSETS}" = "true" ]; then
-              if [ "${PUBLISH_GITHUB_RELEASE}" = "true" ]; then
-                EXPECTED_DRAFT=false
-              else
-                EXPECTED_DRAFT=true
-              fi
-              args+=(--expect-draft "${EXPECTED_DRAFT}" --include-metadata false --allow-extra-assets true)
+              args+=(--expect-draft true --include-metadata false --allow-extra-assets true)
             else
               args+=(--expect-draft true)
             fi
@@ -548,32 +456,9 @@ jobs:
           echo "GitHub did not expose matching release asset digests." >&2
           exit 1
 
-      - name: Publish verified GitHub Release
-        if: ${{ !inputs.append_github_assets && inputs.publish_github_release && (steps.github_state.outputs.exists != 'true' || steps.github_state.outputs.draft == 'true') }}
+      - name: Verify GitHub release is still a draft
         env:
           GH_TOKEN: ${{ github.token }}
-          PRERELEASE: ${{ inputs.prerelease }}
-          RELEASE_ID: ${{ steps.github_verify.outputs.release_id || steps.github_state.outputs.release_id }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          : "${RELEASE_ID:?GitHub Release ID is required}"
-          if [ "${PRERELEASE}" = "true" ]; then
-            MAKE_LATEST=false
-          else
-            MAKE_LATEST=true
-          fi
-          gh api \
-            --method PATCH \
-            "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
-            -F draft=false \
-            -F "prerelease=${PRERELEASE}" \
-            -f "make_latest=${MAKE_LATEST}" >/dev/null
-
-      - name: Verify published GitHub Release state
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PUBLISH_GITHUB_RELEASE: ${{ inputs.publish_github_release }}
           RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
           RELEASE_ID: ${{ steps.github_verify.outputs.release_id || steps.github_state.outputs.release_id }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
@@ -584,15 +469,10 @@ jobs:
           : "${RELEASE_ID:?GitHub Release ID is required}"
           RESPONSE="${RUNNER_TEMP}/github-release-published.json"
           gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" > "${RESPONSE}"
-          if [ "${PUBLISH_GITHUB_RELEASE}" = "true" ]; then
-            EXPECTED_DRAFT=false
-          else
-            EXPECTED_DRAFT=true
-          fi
           args=(
             --bundle "${BUNDLE_DIRECTORY}"
             --release-json "${RESPONSE}"
-            --expect-draft "${EXPECTED_DRAFT}"
+            --expect-draft true
           )
           if [ "${APPEND_GITHUB_ASSETS}" = "true" ]; then
             args+=(--include-metadata false --allow-extra-assets true)
@@ -600,18 +480,11 @@ jobs:
             args+=(--allow-companion-targets true)
           fi
           node scripts/verify-github-release-assets.mjs "${args[@]}"
-          if [ "${PUBLISH_GITHUB_RELEASE}" = "true" ]; then
-            REMOTE_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_TAG}" --jq .sha)"
-            if [ "${REMOTE_SHA}" != "${RELEASE_COMMIT}" ]; then
-              echo "Published tag ${RELEASE_TAG} resolves to ${REMOTE_SHA}, not ${RELEASE_COMMIT}." >&2
-              exit 1
-            fi
-          fi
 
       - name: Promote mutable R2 latest files
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LATEST_PREFIX: ${{ steps.release.outputs.latest_prefix }}
         shell: bash
@@ -629,7 +502,7 @@ jobs:
           ' "${MANIFEST}" | while IFS= read -r name; do
             aws s3 cp "${BUNDLE_DIRECTORY}/assets/${name}" "s3://${R2_BUCKET}/${LATEST_PREFIX}/${name}" \
               --endpoint-url "${ENDPOINT}" \
-              --cache-control "public, no-cache, must-revalidate" \
+              --cache-control "private, no-store" \
               --only-show-errors
           done
 
@@ -642,7 +515,7 @@ jobs:
           ' "${MANIFEST}" | while IFS=$'\t' read -r name alias; do
             aws s3 cp "${BUNDLE_DIRECTORY}/assets/${name}" "s3://${R2_BUCKET}/${LATEST_PREFIX}/${alias}" \
               --endpoint-url "${ENDPOINT}" \
-              --cache-control "public, no-cache, must-revalidate" \
+              --cache-control "private, no-store" \
               --only-show-errors
           done
 
@@ -656,7 +529,7 @@ jobs:
           ' "${MANIFEST}" | while IFS= read -r name; do
             aws s3 cp "${BUNDLE_DIRECTORY}/assets/${name}" "s3://${R2_BUCKET}/${LATEST_PREFIX}/${name}" \
               --endpoint-url "${ENDPOINT}" \
-              --cache-control "public, no-cache, must-revalidate" \
+              --cache-control "private, no-store" \
               --only-show-errors
           done
 
@@ -672,20 +545,10 @@ jobs:
             --url-prefix "${PUBLIC_DOWNLOAD_ORIGIN}/${LATEST_PREFIX}" \
             --include-aliases true
 
-      - name: Verify Stable updater payloads through every shipped origin
-        if: ${{ inputs.channel == 'stable' }}
-        env:
-          LATEST_PREFIX: ${{ steps.release.outputs.latest_prefix }}
-        run: |
-          node scripts/verify-desktop-release-remote.mjs \
-            --bundle "${BUNDLE_DIRECTORY}" \
-            --url-prefix "${PUBLIC_UPDATE_ORIGIN}/${LATEST_PREFIX}" \
-            --include-aliases true
-
       - name: Publish latest release pointer
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LATEST_PREFIX: ${{ steps.release.outputs.latest_prefix }}
         shell: bash
@@ -695,28 +558,13 @@ jobs:
           aws s3 cp "${BUNDLE_DIRECTORY}/latest.json" "s3://${R2_BUCKET}/${LATEST_PREFIX}/latest.json" \
             --endpoint-url "${ENDPOINT}" \
             --content-type "application/json; charset=utf-8" \
-            --cache-control "public, no-cache, must-revalidate" \
+            --cache-control "private, no-store" \
             --only-show-errors
-
-      - name: Verify promoted Stable update feed contract
-        if: ${{ inputs.channel == 'stable' }}
-        env:
-          TARGET_ID: ${{ steps.release.outputs.target_id }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${TARGET_ID}" = "windows-x64" ]; then
-            node scripts/verify-desktop-windows-update-feed.mjs \
-              --expected-version "${{ steps.release.outputs.version }}"
-          else
-            node scripts/verify-desktop-stable-update-feed.mjs \
-              --expected-version "${{ steps.release.outputs.version }}"
-          fi
 
       - name: Download current release catalog
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CATALOG_KEY: ${{ steps.release.outputs.catalog_key }}
         shell: bash
@@ -742,8 +590,8 @@ jobs:
 
       - name: Publish release catalog
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CATALOG_KEY: ${{ steps.release.outputs.catalog_key }}
         shell: bash
@@ -753,10 +601,10 @@ jobs:
           aws s3 cp "${RUNNER_TEMP}/releases-next.json" "s3://${R2_BUCKET}/${CATALOG_KEY}" \
             --endpoint-url "${ENDPOINT}" \
             --content-type "application/json; charset=utf-8" \
-            --cache-control "public, no-cache, must-revalidate" \
+            --cache-control "private, no-store" \
             --only-show-errors
 
-      - name: Verify public pointers and catalog
+      - name: Verify private pointers and catalog
         env:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -799,21 +647,21 @@ jobs:
         run: |
           set -euo pipefail
           args=(
-            --channel "${{ inputs.channel }}"
+            --channel "internal"
             --require-latest-history-head
           )
           if [ "${TARGET_ID}" = "windows-x64" ]; then
             args+=(
-              --catalog-url "${PUBLIC_DOWNLOAD_ORIGIN}/desktop/${{ inputs.channel }}/windows/x64/nsis/releases.json"
-              --latest-pointer-url "${PUBLIC_DOWNLOAD_ORIGIN}/desktop/${{ inputs.channel }}/windows/x64/nsis/latest/latest.json"
+              --catalog-url "${PUBLIC_DOWNLOAD_ORIGIN}/desktop/internal/windows/x64/nsis/releases.json"
+              --latest-pointer-url "${PUBLIC_DOWNLOAD_ORIGIN}/desktop/internal/windows/x64/nsis/latest/latest.json"
             )
           fi
           node scripts/verify-desktop-release-version.mjs "${args[@]}"
 
       - name: Clean stale mutable release files
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           LATEST_PREFIX: ${{ steps.release.outputs.latest_prefix }}
         shell: bash
@@ -855,8 +703,6 @@ jobs:
           LATEST_PREFIX: ${{ steps.release.outputs.latest_prefix }}
           R2_PREFIX: ${{ steps.release.outputs.r2_prefix }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          RELEASE_CHANNEL: ${{ inputs.channel }}
-          UPDATE_METADATA_NAME: ${{ steps.release.outputs.update_metadata_name }}
         shell: bash
         run: |
           {
@@ -866,7 +712,4 @@ jobs:
             echo "- Immutable R2 manifest: ${PUBLIC_DOWNLOAD_ORIGIN}/${R2_PREFIX}/release.json"
             echo "- Latest pointer: ${PUBLIC_DOWNLOAD_ORIGIN}/${LATEST_PREFIX}/latest.json"
             echo "- Release catalog: ${PUBLIC_DOWNLOAD_ORIGIN}/${CATALOG_KEY}"
-            if [ "${RELEASE_CHANNEL}" = "stable" ]; then
-              echo "- Stable updater feed: ${PUBLIC_UPDATE_ORIGIN}/${LATEST_PREFIX}/${UPDATE_METADATA_NAME}"
-            fi
           } >> "${GITHUB_STEP_SUMMARY}"
