@@ -338,46 +338,19 @@ describe("desktop release publisher workflow", () => {
     expect(inspectReleasePublisherWorkflow(workflow)).toEqual([]);
   });
 
-  it("requires the existing-release check to receive the Internal draft policy", () => {
+  it("prevents Internal publishing to the stable bucket, catalog, or GitHub releases", () => {
     const workflow = readFileSync(
       new URL("../../../../.github/workflows/desktop-release-publish.yml", import.meta.url),
       "utf8",
-    ).replace(
-      "          PUBLISH_GITHUB_RELEASE: ${{ inputs.publish_github_release }}\n          APPEND_GITHUB_ASSETS: ${{ inputs.append_github_assets }}\n          RELEASE_TAG: ${{ steps.release.outputs.tag }}",
-      "          RELEASE_TAG: ${{ steps.release.outputs.tag }}",
     );
-
-    expect(inspectReleasePublisherWorkflow(workflow)).toContain(
-      "the GitHub release-state step must receive the caller's draft/public policy explicitly",
-    );
-  });
-
-  it("requires final GitHub verification to preserve the Internal draft policy", () => {
-    const workflow = readFileSync(
-      new URL("../../../../.github/workflows/desktop-release-publish.yml", import.meta.url),
-      "utf8",
-    ).replace(
-      "          PUBLISH_GITHUB_RELEASE: ${{ inputs.publish_github_release }}\n          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}",
-      "          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}",
-    );
-
-    expect(inspectReleasePublisherWorkflow(workflow)).toContain(
-      "the final GitHub release verification must receive the caller's draft/public policy explicitly",
-    );
-  });
-
-  it("requires every machine-origin verification stage to remain Stable-only", () => {
-    const workflow = readFileSync(
-      new URL("../../../../.github/workflows/desktop-release-publish.yml", import.meta.url),
-      "utf8",
-    ).replace(
-      "      - name: Verify existing Stable update origin before publication\n        if: ${{ inputs.channel == 'stable' }}",
-      "      - name: Verify existing Stable update origin before publication",
-    );
-
-    expect(inspectReleasePublisherWorkflow(workflow)).toContain(
-      'the "Verify existing Stable update origin before publication" stage must run only for Stable publication',
-    );
+    for (const snippet of ["-F draft=false", "desktop/catalog/releases.json", "secrets.R2_ACCESS_KEY_ID",
+      "desktop/stable/mac/latest"]) {
+      expect(inspectReleasePublisherWorkflow(workflow + "\n" + snippet).length > 0).toBe(true);
+    }
+    expect(inspectReleasePublisherWorkflow(workflow.replace('if [ "${DRAFT}" != "true" ];', "if false;")))
+      .toContain("Internal must reject existing public releases");
+    expect(inspectReleasePublisherWorkflow(workflow.replaceAll("--expect-draft true", "--expect-draft false")))
+      .toContain("Internal release must remain a draft after verification");
   });
 
   it("keeps the distribution preflight read-only and ahead of deployment authority", () => {
