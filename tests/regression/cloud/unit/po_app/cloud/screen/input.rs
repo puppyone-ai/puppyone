@@ -79,3 +79,68 @@ fn keysyms_and_focus_loss_release_modifiers_and_held_keys() {
         ]
     );
 }
+
+#[test]
+fn hover_sends_the_last_position_even_when_the_pointer_stops() {
+    let mut input = InputState::default();
+    let t = Instant::now();
+    assert_eq!(input.queue_move((0, 0), t), Some(Duration::ZERO));
+    assert_eq!(
+        input.take_move(t),
+        Some(ScreenCommand::Pointer {
+            mask: 0,
+            x: 0,
+            y: 0
+        })
+    );
+    for n in 1..16 {
+        assert_eq!(
+            input.queue_move((n, 50), t + Duration::from_millis(n.into())),
+            Some(Duration::from_millis(16 - u64::from(n)))
+        );
+    }
+    let due = t + HOVER_MOVE_INTERVAL;
+    assert_eq!(
+        input.take_move(due),
+        Some(ScreenCommand::Pointer {
+            mask: 0,
+            x: 15,
+            y: 50
+        })
+    );
+    assert_eq!(input.take_move(due), None);
+    input.queue_move((20, 20), due);
+    assert_eq!(input.queue_move((15, 50), due), None);
+    assert_eq!(input.take_move(due + HOVER_MOVE_INTERVAL), None);
+}
+
+#[test]
+fn edges_and_focus_loss_clear_trailing_moves() {
+    let mut input = InputState::default();
+    let t = Instant::now();
+    input.pointer_sent((1, 2), t);
+    input.queue_move((5, 6), t);
+    input.buttons = 1;
+    input.pointer_sent((7, 8), t);
+    assert_eq!(input.take_move(t), None);
+    assert_eq!(input.queue_move((9, 10), t), Some(DRAG_MOVE_INTERVAL));
+    assert_eq!(
+        input.take_move(t + DRAG_MOVE_INTERVAL),
+        Some(ScreenCommand::Pointer {
+            mask: 1,
+            x: 9,
+            y: 10
+        })
+    );
+    input.queue_move((12, 13), t + DRAG_MOVE_INTERVAL);
+    assert_eq!(
+        input.release_all(),
+        vec![ScreenCommand::Pointer {
+            mask: 0,
+            x: 12,
+            y: 13
+        }]
+    );
+    assert_eq!(input.take_move(t + HOVER_MOVE_INTERVAL), None);
+    assert_eq!(input.queue_move((12, 13), t), Some(Duration::ZERO));
+}

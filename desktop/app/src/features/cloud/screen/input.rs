@@ -78,7 +78,9 @@ pub(super) fn button_bit(button: MouseButton) -> Option<u8> {
 pub(super) struct InputState {
     pub buttons: u8,
     pub last_pos: (u16, u16),
-    pub last_move_sent: Option<Instant>,
+    last_move_sent: Option<Instant>,
+    pending_move: Option<(u16, u16)>,
+    pub move_timer: Option<gpui::Task<()>>,
     pub shift: bool,
     pub control: bool,
     pub alt: bool,
@@ -88,25 +90,49 @@ pub(super) struct InputState {
 }
 
 impl InputState {
-    /// Returns true if enough time has elapsed since the previous pointer move
-    /// to emit a new wire packet; always allows moves under unit tests.
-    pub fn should_send_move(&mut self, now: Instant) -> bool {
-        if cfg!(test) {
-            self.last_move_sent = Some(now);
-            return true;
+    /// Keep one trailing position. A device can stop reporting motion at any
+    /// time, including halfway through a pacing interval.
+    pub fn queue_move(&mut self, pos: (u16, u16), now: Instant) -> Option<Duration> {
+        if self.last_move_sent.is_some() && pos == self.last_pos {
+            self.cancel_move();
+            return None;
         }
-        let interval = if self.buttons != 0 {
-            DRAG_MOVE_INTERVAL
-        } else {
+        self.pending_move = Some(pos);
+        let interval = if self.buttons == 0 {
             HOVER_MOVE_INTERVAL
+        } else {
+            DRAG_MOVE_INTERVAL
         };
-        if let Some(prev) = self.last_move_sent
-            && now.saturating_duration_since(prev) < interval
-        {
-            return false;
-        }
+        Some(self.last_move_sent.map_or(Duration::ZERO, |previous| {
+            interval.saturating_sub(now.saturating_duration_since(previous))
+        }))
+    }
+
+    pub fn cancel_move(&mut self) {
+        self.pending_move = None;
+        self.move_timer = None;
+    }
+
+    /// Button edges and wheel packets carry their own coordinates. Never
+    /// follow them with a delayed hover or drag from before the edge.
+    pub fn pointer_sent(&mut self, pos: (u16, u16), now: Instant) {
+        self.cancel_move();
+        self.last_pos = pos;
         self.last_move_sent = Some(now);
-        true
+    }
+
+    pub fn take_move(&mut self, now: Instant) -> Option<ScreenCommand> {
+        let (x, y) = self.pending_move?;
+        self.pointer_sent((x, y), now);
+        Some(ScreenCommand::Pointer {
+            mask: self.buttons,
+            x,
+            y,
+        })
+    }
+
+    pub fn latest_pos(&self) -> (u16, u16) {
+        self.pending_move.unwrap_or(self.last_pos)
     }
 
     pub fn sync_modifiers(&mut self, m: Modifiers, out: &mut Vec<ScreenCommand>) {
@@ -170,9 +196,10 @@ impl InputState {
         self.sync_modifiers(Modifiers::default(), &mut out);
         if self.buttons != 0 {
             self.buttons = 0;
-            let (x, y) = self.last_pos;
+            let (x, y) = self.latest_pos();
             out.push(ScreenCommand::Pointer { mask: 0, x, y });
         }
+        self.cancel_move();
         self.last_move_sent = None;
         out
     }

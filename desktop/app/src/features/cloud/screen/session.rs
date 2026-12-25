@@ -574,8 +574,7 @@ impl CloudScreen {
             && let Some(bit) = button_bit(e.button)
         {
             self.input.buttons |= bit;
-            self.input.last_pos = (x, y);
-            self.input.last_move_sent = Some(Instant::now());
+            self.input.pointer_sent((x, y), Instant::now());
             self.send_cmd(ScreenCommand::Pointer {
                 mask: self.input.buttons,
                 x,
@@ -595,9 +594,10 @@ impl CloudScreen {
             && self.input.buttons & bit != 0
         {
             self.input.buttons &= !bit;
-            let (x, y) = self.pointer_at(e.position).unwrap_or(self.input.last_pos);
-            self.input.last_pos = (x, y);
-            self.input.last_move_sent = Some(Instant::now());
+            let (x, y) = self
+                .pointer_at(e.position)
+                .unwrap_or_else(|| self.input.latest_pos());
+            self.input.pointer_sent((x, y), Instant::now());
             self.send_cmd(ScreenCommand::Pointer {
                 mask: self.input.buttons,
                 x,
@@ -616,16 +616,29 @@ impl CloudScreen {
         if !self.is_interactive(cx) {
             return;
         }
-        if let Some((x, y)) = self.pointer_at(e.position)
-            && self.input.last_pos != (x, y)
-            && self.input.should_send_move(Instant::now())
-        {
-            self.input.last_pos = (x, y);
-            self.send_cmd(ScreenCommand::Pointer {
-                mask: self.input.buttons,
-                x,
-                y,
-            });
+        let Some(pos) = self.pointer_at(e.position) else {
+            return;
+        };
+        let now = Instant::now();
+        let Some(delay) = self.input.queue_move(pos, now) else {
+            return;
+        };
+        if delay.is_zero() {
+            if let Some(cmd) = self.input.take_move(now) {
+                self.send_cmd(cmd);
+            }
+        } else if self.input.move_timer.is_none() {
+            let timer = cx.background_executor().timer(delay);
+            self.input.move_timer = Some(cx.spawn(async move |this, cx| {
+                timer.await;
+                let _ = this.update(cx, |s, cx| {
+                    if !s.is_interactive(cx) {
+                        s.input.cancel_move();
+                    } else if let Some(cmd) = s.input.take_move(Instant::now()) {
+                        s.send_cmd(cmd);
+                    }
+                });
+            }));
         }
     }
 
@@ -639,12 +652,16 @@ impl CloudScreen {
             return;
         }
         if let Some((x, y)) = self.pointer_at(e.position) {
-            self.input.last_pos = (x, y);
             let delta = e.delta.pixel_delta(px(24.));
             self.input.scroll_accum_y += f32::from(delta.y);
             self.input.scroll_accum_x += f32::from(delta.x);
             let steps_y = (self.input.scroll_accum_y / 24.).trunc().clamp(-16., 16.) as i32;
             self.input.scroll_accum_y -= (steps_y as f32) * 24.;
+            let steps_x = (self.input.scroll_accum_x / 24.).trunc().clamp(-16., 16.) as i32;
+            self.input.scroll_accum_x -= (steps_x as f32) * 24.;
+            if steps_x != 0 || steps_y != 0 {
+                self.input.pointer_sent((x, y), Instant::now());
+            }
             let bit_y = if steps_y > 0 { 1 << 3 } else { 1 << 4 };
             for _ in 0..steps_y.unsigned_abs() {
                 self.send_cmd(ScreenCommand::Pointer {
@@ -658,8 +675,6 @@ impl CloudScreen {
                     y,
                 });
             }
-            let steps_x = (self.input.scroll_accum_x / 24.).trunc().clamp(-16., 16.) as i32;
-            self.input.scroll_accum_x -= (steps_x as f32) * 24.;
             let bit_x = if steps_x > 0 { 1 << 5 } else { 1 << 6 };
             for _ in 0..steps_x.unsigned_abs() {
                 self.send_cmd(ScreenCommand::Pointer {
