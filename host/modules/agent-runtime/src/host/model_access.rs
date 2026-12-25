@@ -156,5 +156,5 @@ impl HostAccessSource for DeviceOwner {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/agent/integration/puppyone_host/host/model_access_tests.rs"]
+#[path = "../../../../../tests/regression/agent/integration/puppyone_host/host/model_access_tests.rs"]
 mod integration_tests;

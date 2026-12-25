@@ -216,6 +216,17 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
         .build()
         .map_err(|e| e.to_string())
 }
+// Only a packaged Internal feed may receive the operator-issued read grant.
+// Recheck the payload URL separately. Never forward it to a redirected URL,
+// developer feed or another distribution channel.
+fn internal_destination(channel: Channel, destination: &url::Url) -> bool {
+    channel == Channel::Internal
+        && destination.origin().ascii_serialization() == "https://downloads.puppyone.ai"
+        && destination.path().starts_with("/desktop/internal/")
+        && destination.username().is_empty()
+        && destination.password().is_none()
+}
+
 fn client(
     config: &Configuration,
     destination: &url::Url,
@@ -227,6 +238,24 @@ fn client(
         reqwest::Client::builder().no_proxy()
     } else {
         crate::platform::proxy::system(reqwest::Client::builder())
+    };
+    let builder = if internal_destination(config.channel, destination) {
+        let path = std::env::var_os("PUPPYONE_INTERNAL_UPDATE_TOKEN_FILE")
+            .ok_or("Internal updates require a tester credential.")?;
+        let token = std::fs::read_to_string(path)
+            .map_err(|_| "Cannot read the Internal update credential.")?;
+        let token = token.trim();
+        if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Invalid Internal update credential.".into());
+        }
+        let mut value = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| "Invalid Internal update credential.")?;
+        value.set_sensitive(true);
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(reqwest::header::AUTHORIZATION, value);
+        builder.default_headers(headers)
+    } else {
+        builder
     };
     builder
         .redirect_policy(reqwest::redirect::Policy::none())

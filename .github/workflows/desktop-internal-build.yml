@@ -45,6 +45,7 @@ jobs:
           fi
 
   freeze:
+    environment: desktop-internal-read
     needs: staging-preflight
     if: >-
       !cancelled() && (needs.staging-preflight.result == 'success' ||
@@ -75,8 +76,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.22.3
-      - name: Check Internal version before compiling
+      - name: Verify Internal release version moves forward
         env:
+          PUPPYONE_INTERNAL_RELEASE_TOKEN: ${{ secrets.PUPPYONE_INTERNAL_RELEASE_TOKEN }}
           BUILT_AT: ${{ steps.identity.outputs.built_at }}
         run: |
           node scripts/prepare-desktop-build.mjs --channel internal --build-number "$GITHUB_RUN_NUMBER" \
@@ -250,12 +252,6 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Verify Internal release version moves forward
-        run: >-
-          node scripts/verify-desktop-release-version.mjs
-          --channel internal
-          --candidate-version "${{ steps.release.outputs.version }}"
-
       - name: Test shared release-infrastructure and Rust release tooling
         run: |
           npm run test:release-infra
@@ -403,10 +399,8 @@ jobs:
             echo
             echo "This build is not Developer ID signed or notarized. Use it for technical preview testing only."
             echo
-            echo "Terminal preview command:"
-            echo '```bash'
-            echo "npm exec --yes --package=${PUBLIC_DOWNLOAD_ORIGIN}/desktop/internal/mac/${RELEASE_TAG}/${PREVIEW_PACKAGE} -- puppyone-preview"
-            echo '```'
+            echo "Download ${PREVIEW_PACKAGE} with your Internal read grant, then run:"
+            echo "npm exec --yes --package=./${PREVIEW_PACKAGE} -- puppyone-preview"
           } > artifacts/release-notes.md
 
       - name: Create self-describing release bundle
@@ -757,15 +751,10 @@ jobs:
     uses: ./.github/workflows/desktop-release-publish.yml
     with:
       artifact_name: ${{ needs.build.outputs.artifact_name }}
-      channel: internal
-      deployment_environment: desktop-internal
       generate_notes: false
-      prerelease: true
-      publish_github_release: false
       release_name: ${{ needs.build.outputs.release_name }}
       release_tag: ${{ needs.build.outputs.release_tag }}
       verify_tag: false
-    secrets: inherit
 
   publish-windows:
     name: Publish Windows Internal release to GitHub draft and R2
@@ -777,16 +766,11 @@ jobs:
     with:
       append_github_assets: true
       artifact_name: ${{ needs.build-windows.outputs.artifact_name }}
-      channel: internal
-      deployment_environment: desktop-internal
       generate_notes: false
-      prerelease: true
-      publish_github_release: false
       release_name: ${{ needs.build-windows.outputs.release_name }}
       release_tag: ${{ needs.build-windows.outputs.release_tag }}
       target_id: windows-x64
       verify_tag: false
-    secrets: inherit
 
   promotion-ready:
     name: Internal published · ${{ needs.build.outputs.release_tag }} · CI ${{ needs.freeze.outputs.run }}

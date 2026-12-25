@@ -134,7 +134,7 @@ fn the_device_connection_serves_ssh_tunnels_for_shared_folders() {
         move |s| seen.lock().unwrap().push(s.state),
         |_| {},
     );
-    ssh.enable_computer_cli();
+    ssh.enable_computer_cli(None);
     let grant = uuid::Uuid::new_v4().to_string();
     ssh.set_device_grant(Some(grant.clone()));
     connector.connect(owner.clone(), ssh.clone());

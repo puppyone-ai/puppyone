@@ -69,5 +69,5 @@ pub fn key_dir(app_data: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/agent/integration/puppyone_host/host/file_keys_tests.rs"]
+#[path = "../../../tests/regression/agent/integration/puppyone_host/host/file_keys_tests.rs"]
 mod integration_tests;

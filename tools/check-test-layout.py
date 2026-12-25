@@ -32,8 +32,8 @@ CARGO = shutil.which("cargo") or str(Path.home() / (".cargo/bin/cargo.exe" if os
 # Crate root entry points that are never referenced by a parent `mod` item:
 # each crate's src/main.rs or src/lib.rs (crates live in core/, desktop/, host/,
 # and mobile/; a bare src/ is the old one-tree layout).
-CRATE_SOURCE = re.compile(r"^(?:(?:core|desktop|host|mobile)/[^/]+/)?src/")
-ROOT_ENTRY = re.compile(r"^(?:(?:core|desktop|host|mobile)/[^/]+/)?src/(?:main|lib)\.rs$")
+CRATE_SOURCE = re.compile(r"^(?:(?:core|desktop|host(?:/modules)?|mobile)/[^/]+/)?src/")
+ROOT_ENTRY = re.compile(r"^(?:(?:core|desktop|host(?:/modules)?|mobile)/[^/]+/)?src/(?:main|lib)\.rs$")
 
 
 def load_contract(path: Path = CONTRACT_PATH) -> dict:
@@ -125,7 +125,7 @@ def inherited_context(
 def cargo_targets(root: Path = ROOT, *, kind="test") -> dict[str, set[str]]:
     """Collect actual manifest entries. A binary root still needs a test module."""
     targets = {}
-    for directory in ("core", "desktop", "host", "mobile"):
+    for directory in ("core", "desktop", "host", "host/modules", "mobile"):
         for manifest in (root / directory).glob("*/Cargo.toml"):
             for target in tomllib.loads(manifest.read_text(encoding="utf-8")).get(kind, []):
                 if "path" in target:

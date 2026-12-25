@@ -249,13 +249,34 @@ pub struct FolderSandbox {
 impl FolderSandbox {
     /// This computer's sandbox for the folder tier, if it has one.
     pub fn detect(home: PathBuf, app_data: Vec<PathBuf>, search_path: String) -> Self {
+        Self::with_mechanism(Mechanism::detect(), home, app_data, search_path)
+    }
+    pub(super) fn with_mechanism(
+        mechanism: Option<Mechanism>,
+        home: PathBuf,
+        app_data: Vec<PathBuf>,
+        search_path: String,
+    ) -> Self {
         Self {
-            mechanism: Mechanism::detect(),
+            mechanism,
             home,
             app_data,
             search_path,
             temp: vec![std::env::temp_dir(), "/private/tmp".into(), "/tmp".into()],
         }
+    }
+    /// Wrap a local login shell in the folder sandbox. WSL always resolves
+    /// its own shell inside the configured distribution.
+    pub fn login_shell(&self, root: &Path, shell: &Path) -> Result<Prepared, &'static str> {
+        if matches!(self.mechanism, Some(Mechanism::Wsl(_))) {
+            return self.prepare_wsl(root, "sh", &["-i".into()], &[]);
+        }
+        // Seatbelt and bubblewrap always use Unix paths, including when
+        // their command lines are assembled on a Windows test runner.
+        if !shell.starts_with("/") {
+            return Err("launcher_unavailable");
+        }
+        self.wrap(shell, vec!["-l".into()], root, &[])
     }
     fn wrap(
         &self,
@@ -334,7 +355,7 @@ impl FolderSandbox {
     }
 
     /// `program` from the search path with `args`, wrapped for the folder at
-    /// `root` (the folder Git of [`super::git::SandboxedGit`]).
+    /// `root` (the folder Git adapter).
     pub fn prepare_program(
         &self,
         program: &str,
@@ -424,13 +445,7 @@ impl Execution for FolderSandbox {
         }
         match run {
             Run::Scoped(command) => self.prepare_scoped(root, command),
-            Run::Shell => {
-                let shell = std::env::var_os("SHELL")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute() && p.is_file())
-                    .unwrap_or_else(|| "/bin/sh".into());
-                self.wrap(&shell, vec!["-l".into()], root, &[])
-            }
+            Run::Shell => self.login_shell(root, Path::new("/bin/sh")),
             Run::Agent(launcher) => {
                 let program = self.find(launcher).ok_or("launcher_unavailable")?;
                 let state: Vec<PathBuf> = agent_state_paths(launcher)

@@ -1349,7 +1349,7 @@ impl HostLink {
         // them on the UI thread. A later Stop always wins against a late grant.
         let probe = cx
             .background_executor()
-            .spawn(async move { puppyone_stream::desktop::permission(mode == "control", true) });
+            .spawn(async move { po_host_screen::permission(mode == "control", true) });
         cx.spawn(async move |this, cx| {
             let granted = probe.await;
             let _ = this.update(cx, |s, cx| {

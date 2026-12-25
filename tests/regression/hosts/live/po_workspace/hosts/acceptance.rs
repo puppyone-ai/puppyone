@@ -338,13 +338,30 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
             self.0.delete(i)
         }
     }
-    let host = HostService::new(
+    // This protocol fixture runs without the app composition root. Inject
+    // the folder backends directly, keeping real sandboxing for both paths.
+    let sandbox = Mechanism::detect();
+    let authority = super::access::AgentAuthority::Guest;
+    let modules = super::process::HostModules {
+        files: Some(super::process::FilesModule {
+            available: || true,
+            control: |_, _, _| Err("local IPC is not part of the relay fixture".into()),
+        }),
+        git: Some(|sandbox| Some(Arc::new(super::git::GitService::new(sandbox)))),
+        terminal: Some(|sandbox| sandbox),
+        ..Default::default()
+    };
+    let supported = modules.folder_access(authority, sandbox.is_some(), false);
+    let host = HostService::with_access(
         temp.path().join("host-service"),
         vec![temp.path().join("app-data")],
         env!("CARGO_PKG_VERSION"),
         None,
         Arc::new(move || Box::new(Same(keys.clone())) as Box<dyn KeyStore>),
-        Mechanism::detect(),
+        sandbox,
+        supported,
+        authority,
+        modules,
     );
     host.set_person(Some(Arc::new(App(account.clone()))));
     host.configure(&account.api).unwrap();
@@ -469,11 +486,11 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
         });
         step("A's change reaches B", started);
         // A terminal there, once A allows it (only where it has a sandbox).
-        if Mechanism::detect().is_some() {
-            host.call(
-                "registrySetExecution",
-                &json!({"accountId": owner.account_id, "deviceId": owner.device_id,
-                    "folderId": folder_id, "terminal": true, "git": true}),
+        if supported.execution.terminal {
+            host.registry_set_execution(
+                &owner,
+                &folder_id,
+                Execution { terminal: true, git: true, agent: false },
             )
             .unwrap();
             let revision = runtime()

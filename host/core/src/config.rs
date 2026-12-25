@@ -73,7 +73,7 @@ pub struct HostConfig {
     /// A new cloud computer enrolls itself with the code the Cloud hands it.
     pub enrollment: Option<Enrollment>,
     /// A cloud computer keeps the Agent CLIs this manifest pins installed
-    /// ([`super::steward`]); on a person's computer the CLIs are theirs.
+    /// (the Agent runtime steward); on a person's computer the CLIs are theirs.
     pub cli_manifest: Option<PathBuf>,
 }
 
@@ -245,5 +245,5 @@ fn deployment_base(value: &str) -> Result<String, ConfigError> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/agent/unit/puppyone_host/host/config_tests.rs"]
+#[path = "../../../tests/regression/agent/unit/puppyone_host/host/config_tests.rs"]
 mod unit_tests;

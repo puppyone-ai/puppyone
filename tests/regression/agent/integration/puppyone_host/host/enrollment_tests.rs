@@ -1,12 +1,12 @@
 //! A new cloud computer's Host enrolls itself with the one-time code the
 //! Cloud handed the machine (ADR-025 decision A): no person signs in, no
 //! person's credential is sent.
-use super::*;
 use crate::agent::model_connections::fake_managed_cloud::{self, Enrollment, SharedCloud};
 use crate::host::config::HostConfig;
 use crate::host::serve::{Seams, run_with};
 use crate::host::testing::{ACCOUNT, DEVICE, Relay, gateways, shut_down, wait_until};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const CODE: &str = "Zk3qJ8tW1nR5yB0cV7xM2pL9sD4fG6hK-aE_uI0oP3w";
 
@@ -59,6 +59,53 @@ fn computer() -> (tempfile::TempDir, PathBuf, PathBuf) {
     std::fs::create_dir_all(&data_dir).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     (temp, data_dir, workspace)
+}
+
+#[test]
+fn cloud_workspace_enrolls_without_an_engine_or_an_implicit_agent_grant() {
+    use po_workspace::workspace::hosts::process::{HostModules, run_host};
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_cloud, api) = cloud(&runtime);
+    let (_temp, data_dir, workspace) = computer();
+    std::fs::write(data_dir.join("enroll-code"), CODE).unwrap();
+    let mut config = config(&data_dir, &api, &workspace);
+    config.records = crate::host::config::Records::Cloud;
+    let relay = Relay::default();
+    let gateway = gateways(&relay);
+    let modules = HostModules {
+        execute: Some(Arc::new(po_host_execute::NativeShell)),
+        files: Some(po_host_files::module()),
+        git: Some(po_host_git::service),
+        terminal: Some(po_host_terminal::service),
+        screen: true,
+        ..Default::default()
+    };
+    let host = std::thread::spawn(move || {
+        po_host_core::start(&config, modules, false, |mut options, _| {
+            options.gateways = Some(gateway);
+            run_host(&config.data_dir, &config.version, options)
+        })
+    });
+    wait_until("device enrolls without an engine", || {
+        relay.0.lock().unwrap().iter().any(|d| d == DEVICE)
+    });
+    let state = status(&data_dir);
+    shut_down(&data_dir);
+    assert_eq!(host.join().unwrap(), 0);
+    assert_eq!(state["hostProfile"], "human-agent");
+    assert_eq!(state["hostDeployment"], "cloud");
+    assert_eq!(state["supported"]["execution"]["agent"], false);
+    let folder = &state["folders"][0];
+    assert_eq!(folder["writable"], true);
+    assert_eq!(folder["execution"]["agent"], false);
+    assert_eq!(folder["execution"]["git"], true);
+    assert_eq!(folder["execution"]["terminal"], true);
+    assert!(!data_dir.join("enroll-code").exists());
+    assert!(!data_dir.join("agent-runtime").exists());
 }
 
 #[test]

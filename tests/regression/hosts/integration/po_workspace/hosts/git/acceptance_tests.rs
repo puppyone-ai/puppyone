@@ -372,13 +372,13 @@ fn constructing_a_sandbox_adapter_cannot_run_git_and_missing_sandbox_has_no_fall
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     repository(&root);
     std::fs::write(root.join("note.md"), "must remain unstaged").unwrap();
-    let adapter = SandboxedGit(Arc::new(FolderSandbox {
+    let adapter = FolderSandbox {
         mechanism: None,
         home: root.clone(),
         app_data: vec![],
         search_path: "/usr/bin:/bin".into(),
         temp: vec![],
-    }));
+    };
     let service = GitService::new(Arc::new(adapter));
     assert!(invoke(&PlainGit, &root, &["diff", "--cached", "--name-only"]).is_empty());
     assert_eq!(

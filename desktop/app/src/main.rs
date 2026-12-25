@@ -15,11 +15,10 @@ mod lab;
 #[cfg(test)]
 mod test_support;
 
-mod screen_helper;
 mod startup;
 use startup::*;
 fn main() {
-    if !screen_helper::dispatch() {
+    if !po_host_screen::dispatch() {
         startup::run();
     }
 }

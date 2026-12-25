@@ -847,9 +847,7 @@ jobs:
       contents: write
     uses: ./.github/workflows/desktop-stable-release-publish.yml
     with:
-      deployment_environment: desktop-stable
       macos_artifact_name: ${{ needs.build-macos.outputs.artifact_name }}
       windows_artifact_name: ${{ needs.build-windows.outputs.artifact_name }}
       release_name: ${{ needs.build-macos.outputs.release_name }}
       release_tag: ${{ needs.build-macos.outputs.release_tag }}
-    secrets: inherit

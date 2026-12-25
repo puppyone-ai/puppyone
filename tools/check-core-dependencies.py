@@ -12,7 +12,7 @@ The Host program (host/app, `puppyone-host`, headless on a cloud computer)
 follows the same rules with host/ added to its reach, and never links the
 client crate: it serves clients, and only its tests drive it through one.
 
-Reads every core/*/, host/*/ and mobile/*/Cargo.toml (all dependency tables,
+Reads every core/*/, host/*/, host/modules/*/ and mobile/*/Cargo.toml (all dependency tables,
 target-specific ones too, and the root [workspace.dependencies] they inherit),
 so it needs no network and runs in the fast gate. A third-party crate that
 pulled GPUI in would pass here; CI's phone-targets job reads the resolved
@@ -214,7 +214,10 @@ def scan(root: Path = ROOT) -> list[str]:
     desktop = desktop_crates(root)
     problems = []
     for layer, reach in REACH.items():
-        for manifest_path in sorted(root.glob(f"{layer}/*/Cargo.toml")):
+        manifests = list(root.glob(f"{layer}/*/Cargo.toml"))
+        if layer == "host":
+            manifests.extend(root.glob("host/modules/*/Cargo.toml"))
+        for manifest_path in sorted(manifests):
             rel = manifest_path.relative_to(root).as_posix()
             crate_dir = manifest_path.parent
             for table, key, spec in dependencies(load(manifest_path)):
@@ -358,7 +361,7 @@ def transitive_engine_dependency_problems(root: Path = ROOT) -> list[str]:
     root_manifest = load(root / "Cargo.toml") if (root / "Cargo.toml").is_file() else {}
     inherited = root_manifest.get("workspace", {}).get("dependencies", {})
     graph: dict[str, list[str]] = {}
-    for pattern in ("core/*/Cargo.toml", "mobile/*/Cargo.toml", "host/*/Cargo.toml", "desktop/*/Cargo.toml"):
+    for pattern in ("core/*/Cargo.toml", "mobile/*/Cargo.toml", "host/*/Cargo.toml", "host/modules/*/Cargo.toml", "desktop/*/Cargo.toml"):
         for manifest_path in sorted(root.glob(pattern)):
             manifest = load(manifest_path)
             name = manifest.get("package", {}).get("name")

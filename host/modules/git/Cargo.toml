@@ -1,0 +1,13 @@
+[package]
+name = "po-host-git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Sandboxed Git operations for shared folders"
+
+[lib]
+doctest = false
+
+[dependencies]
+po-workspace = { path = "../../../core/workspace" }

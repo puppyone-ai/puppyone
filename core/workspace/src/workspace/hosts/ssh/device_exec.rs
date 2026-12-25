@@ -1,11 +1,7 @@
 //! Separate endpoint for owner-approved, computer-wide SSH exec. The grant
 //! UUID is a revocable policy version, never a path or a bearer credential.
-use super::super::{
-    exec::{Execution, Prepared, Run},
-    files::Grant,
-};
+use super::super::files::Grant;
 use super::*;
-use std::path::Path;
 
 struct DeviceExec {
     current: tokio::sync::watch::Receiver<Option<String>>,
@@ -38,8 +34,8 @@ impl HostSsh {
         });
         let mut server = self.clone();
         server.device_endpoint = true;
-        server.folders = policy.clone();
-        server.execution = Some(policy);
+        server.folders = policy;
+        server.execution = Some(self.device_execution.clone()?);
         server.git = None;
         server.agent_sessions = None;
         server.agent_bridge_dir = None;
@@ -56,48 +52,5 @@ impl Folders for DeviceExec {
             active: true,
             capabilities: vec![Capability::Read, Capability::Write, Capability::Shell],
         })
-    }
-}
-
-impl Execution for DeviceExec {
-    fn prepare(&self, root: &Path, run: &Run) -> Result<Prepared, &'static str> {
-        let Run::Scoped(command) = run else {
-            return Err("not_allowed");
-        };
-        if !crate::platform::process::unprivileged_user()
-            || root != crate::platform::paths::home_dir()
-            || !root.is_dir()
-        {
-            return Err("not_allowed");
-        }
-        let (program, args) = crate::platform::process::native_shell_command(command)
-            .ok_or("shell_unavailable")?;
-        let env = [
-            "PATH",
-            "HOME",
-            "USER",
-            "LOGNAME",
-            "LANG",
-            "TMPDIR",
-            "TEMP",
-            "TMP",
-            "SystemRoot",
-            "USERPROFILE",
-            "USERNAME",
-            "LOCALAPPDATA",
-            "APPDATA",
-            "ProgramFiles",
-            "ProgramFiles(x86)",
-            "ProgramData",
-            "ComSpec",
-            "PATHEXT",
-            "XDG_RUNTIME_DIR",
-            "DISPLAY",
-            "WAYLAND_DISPLAY",
-        ]
-        .into_iter()
-        .filter_map(|key| std::env::var(key).ok().map(|v| (key.to_owned(), v)))
-        .collect();
-        Ok(Prepared { program, args, env })
     }
 }

@@ -3,10 +3,6 @@ name: Desktop Stable Release Set Publisher
 on:
   workflow_call:
     inputs:
-      deployment_environment:
-        description: GitHub deployment environment that owns Stable publishing secrets
-        required: true
-        type: string
       macos_artifact_name:
         description: Verified macOS Stable release bundle artifact
         required: true
@@ -23,19 +19,6 @@ on:
         description: Immutable Stable release tag
         required: true
         type: string
-    secrets:
-      CF_ACCESS_CLIENT_ID:
-        required: false
-      CF_ACCESS_CLIENT_SECRET:
-        required: false
-      CLOUDFLARE_ACCOUNT_ID:
-        required: true
-      PUPPYONE_INTERNAL_RELEASE_TOKEN:
-        required: false
-      R2_ACCESS_KEY_ID:
-        required: true
-      R2_SECRET_ACCESS_KEY:
-        required: true
 
 permissions:
   contents: write
@@ -50,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     environment:
-      name: ${{ inputs.deployment_environment }}
+      name: desktop-stable
     env:
       AWS_DEFAULT_REGION: auto
       AWS_EC2_METADATA_DISABLED: "true"
@@ -110,6 +93,8 @@ jobs:
 
           MACOS_MANIFEST="${MACOS_BUNDLE_DIRECTORY}/release.json"
           WINDOWS_MANIFEST="${WINDOWS_BUNDLE_DIRECTORY}/release.json"
+          node scripts/desktop-stable-pointer.mjs "${RELEASE_SET_DIRECTORY}/release-set.json" \
+            "${MACOS_MANIFEST}" "${WINDOWS_MANIFEST}" "${RELEASE_SET_DIRECTORY}/latest.json"
           read_manifest() {
             node -e 'const p=require("node:path"); const m=require(p.resolve(process.argv[1])); const value=process.argv.slice(2).reduce((v,k)=>v?.[k],m); if(value==null) process.exit(2); process.stdout.write(String(value))' "$@"
           }
@@ -498,6 +483,9 @@ jobs:
           ENDPOINT="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
           snapshot_root="${RUNNER_TEMP}/stable-release-rollback"
           mkdir -p "${snapshot_root}/macos-latest" "${snapshot_root}/windows-latest"
+          # Bootstrapped once from the last published pair. Fail closed on a missing head.
+          aws s3api get-object --bucket "${R2_BUCKET}" --key desktop/stable/latest.json \
+            --endpoint-url "${ENDPOINT}" --query ETag --output text "${snapshot_root}/head.json" > "${snapshot_root}/head.etag"
           aws s3 sync "s3://${R2_BUCKET}/${MACOS_LATEST_PREFIX}" "${snapshot_root}/macos-latest" --endpoint-url "${ENDPOINT}" --only-show-errors
           aws s3 sync "s3://${R2_BUCKET}/${WINDOWS_LATEST_PREFIX}" "${snapshot_root}/windows-latest" --endpoint-url "${ENDPOINT}" --only-show-errors
           for target in macos windows; do
@@ -646,14 +634,12 @@ jobs:
           clean_bundle "${WINDOWS_BUNDLE_DIRECTORY}" "${WINDOWS_LATEST_PREFIX}" "${RUNNER_TEMP}/windows-latest-objects.json"
 
       - name: Verify complete public Stable transaction
-        id: transaction_complete
         env:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           GH_TOKEN: ${{ github.token }}
           MACOS_CATALOG_KEY: ${{ steps.release.outputs.macos_catalog_key }}
           MACOS_LATEST_PREFIX: ${{ steps.release.outputs.macos_latest_prefix }}
-          PUPPYONE_INTERNAL_RELEASE_TOKEN: ${{ secrets.PUPPYONE_INTERNAL_RELEASE_TOKEN }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           WINDOWS_CATALOG_KEY: ${{ steps.release.outputs.windows_catalog_key }}
@@ -687,7 +673,6 @@ jobs:
             --latest-pointer-url "${PUBLIC_DOWNLOAD_ORIGIN}/${WINDOWS_LATEST_PREFIX}/latest.json"
 
           CURL_ARGS=(--fail --location --max-redirs 0 --retry 5 --retry-all-errors --silent --show-error -H "Cache-Control: no-cache")
-          if [ -n "${PUPPYONE_INTERNAL_RELEASE_TOKEN}" ]; then CURL_ARGS+=(-H "Authorization: Bearer ${PUPPYONE_INTERNAL_RELEASE_TOKEN}"); fi
           if [ -n "${CF_ACCESS_CLIENT_ID}" ] && [ -n "${CF_ACCESS_CLIENT_SECRET}" ]; then
             CURL_ARGS+=(-H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}")
           fi
@@ -696,8 +681,33 @@ jobs:
           cmp "${RUNNER_TEMP}/macos-catalog-next.json" "${RUNNER_TEMP}/macos-catalog-public.json"
           cmp "${RUNNER_TEMP}/windows-catalog-next.json" "${RUNNER_TEMP}/windows-catalog-public.json"
 
+      - name: Commit the verified pair to the website
+        id: transaction_complete
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          snapshot="${RUNNER_TEMP}/stable-release-rollback"
+          next="${RELEASE_SET_DIRECTORY}/latest.json"
+          opts=(--bucket "${R2_BUCKET}" --key desktop/stable/latest.json --endpoint-url "$endpoint")
+          # The sole commit point. A lost acknowledgement must not roll back a committed pair.
+          if ! aws s3api put-object "${opts[@]}" --body "$next" --content-type application/json \
+            --cache-control "no-cache, must-revalidate" --if-match "$(cat "$snapshot/head.etag")"; then
+            echo "uncertain=true" >> "$GITHUB_OUTPUT"
+            aws s3api get-object "${opts[@]}" "$snapshot/observed.json" >/dev/null
+            if cmp -s "$snapshot/head.json" "$snapshot/observed.json" && ! cmp -s "$next" "$snapshot/observed.json"; then
+              echo "uncertain=false" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            cmp "$next" "$snapshot/observed.json"
+          fi
+
       - name: Roll back both mutable target states after an incomplete commit
-        if: ${{ failure() && steps.snapshot.outcome == 'success' && steps.transaction_complete.outcome != 'success' }}
+        if: ${{ failure() && steps.snapshot.outcome == 'success' && steps.transaction_complete.outcome != 'success' && steps.transaction_complete.outputs.uncertain != 'true' }}
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -760,6 +770,7 @@ jobs:
             echo "### Atomic Desktop Stable release published"
             echo
             echo "- GitHub: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
+            echo "- Website: ${PUBLIC_DOWNLOAD_ORIGIN}/desktop/stable/latest.json"
             echo "- Release Set: ${PUBLIC_DOWNLOAD_ORIGIN}/desktop/stable/release-sets/${RELEASE_TAG}/release-set.json"
             echo "- macOS latest: ${PUBLIC_DOWNLOAD_ORIGIN}/${MACOS_LATEST_PREFIX}/latest.json"
             echo "- Windows latest: ${PUBLIC_DOWNLOAD_ORIGIN}/${WINDOWS_LATEST_PREFIX}/latest.json"

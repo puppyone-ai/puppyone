@@ -9,7 +9,7 @@
 # desktop/ out of core/ and mobile/.
 # mobile/bridge (po-mobile) is the phone apps' orchestration over core;
 # mobile/bindgen writes its Swift / Kotlin bindings.
-members = ["core/*", "desktop/*", "host/*", "mobile/bridge", "mobile/bindgen"]
+members = ["core/*", "desktop/*", "host/app", "host/core", "host/modules/*", "mobile/bridge", "mobile/bindgen"]
 exclude = ["vendor/puppyone-stream"]
 # Plain `cargo run` / `cargo build` mean the app; CI and tools/verify.py
 # pass `--workspace` to test, lint and check every crate.

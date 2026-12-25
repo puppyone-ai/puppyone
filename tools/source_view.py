@@ -24,7 +24,7 @@ import shutil
 import subprocess
 import tempfile
 
-LAYERS = ('core', 'desktop', 'host')
+LAYERS = ('core', 'desktop', 'host', 'host/modules')
 _REAL = {}
 _JUNCTIONS = []
 
@@ -98,7 +98,12 @@ def view(root):
         src = crate / 'src'
         for path in sorted(src.rglob('*')):
             if path.is_file() and path != src / 'lib.rs':
-                _link(out, Path('src') / path.relative_to(src), path)
+                logical = path.relative_to(src)
+                # A module owns its service.rs and platform/ adapter names.
+                # Preserve the existing Agent logical paths for policy checks.
+                if crate.parent == root / 'host/modules' and crate.name != 'agent-runtime':
+                    logical = Path('host_modules') / crate.name / logical
+                _link(out, Path('src') / logical, path)
         name = crate_name(crate)
         if name == 'po-app':
             _link(out, Path('Cargo.toml'), crate / 'Cargo.toml')

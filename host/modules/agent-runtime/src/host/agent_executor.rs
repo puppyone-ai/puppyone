@@ -2483,5 +2483,5 @@ pub(super) fn local_executor(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/agent/integration/puppyone_host/host/agent_executor/integration_tests.rs"]
+#[path = "../../../../../tests/regression/agent/integration/puppyone_host/host/agent_executor/integration_tests.rs"]
 mod integration_tests;

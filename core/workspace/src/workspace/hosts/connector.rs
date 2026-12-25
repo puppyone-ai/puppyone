@@ -688,7 +688,7 @@ async fn serve(
                         }
                         let Some(ssh) = (if device && exec_supported && frame.get("folder_id").is_none() {
                             ssh.device_endpoint(&folder)
-                        } else if !device && shared.registry.resolve(owner, &folder).is_some() {
+                        } else if !device && ssh.shared(&folder) && shared.registry.resolve(owner, &folder).is_some() {
                             Some(ssh.clone())
                         } else { None }) else {
                             let _ = out.send(refuse("folder_unavailable"));

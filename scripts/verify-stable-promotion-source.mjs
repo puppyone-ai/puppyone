@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { assertReleaseCredentialScope, createAuthorizationHeaders } from "./release-support/desktop-release-auth.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -16,7 +17,11 @@ import { assertDesktopBuildInfo } from "../shared/desktop-build-identity.mjs";
 try {
   const args = parseArguments(process.argv.slice(2));
   const catalogUrl = requireHttpsUrl(required(args, "catalog-url"), "catalog URL");
-  const requestHeaders = createAuthorizationHeaders(process.env);
+  const requestHeaders = {
+    "Cache-Control": "no-cache",
+    "User-Agent": "puppyone-stable-promotion-verifier/1",
+    ...createAuthorizationHeaders(process.env),
+  };
   const catalog = await readRemoteJson(catalogUrl, requestHeaders);
   const source = selectStablePromotionSource({
     catalog,
@@ -73,21 +78,6 @@ try {
   process.exit(1);
 }
 
-function createAuthorizationHeaders(environment) {
-  const headers = {
-    "Cache-Control": "no-cache",
-    "User-Agent": "puppyone-stable-promotion-verifier/1",
-  };
-  if (environment.PUPPYONE_INTERNAL_RELEASE_TOKEN) {
-    headers.Authorization = `Bearer ${environment.PUPPYONE_INTERNAL_RELEASE_TOKEN}`;
-  }
-  if (environment.CF_ACCESS_CLIENT_ID && environment.CF_ACCESS_CLIENT_SECRET) {
-    headers["CF-Access-Client-Id"] = environment.CF_ACCESS_CLIENT_ID;
-    headers["CF-Access-Client-Secret"] = environment.CF_ACCESS_CLIENT_SECRET;
-  }
-  return headers;
-}
-
 async function readRemoteJson(url, headers) {
   return JSON.parse(await readRemoteText(url, headers));
 }
@@ -110,6 +100,7 @@ async function hashRemote(url, headers) {
 }
 
 async function fetchWithRetries(url, headers) {
+  assertReleaseCredentialScope(url, headers);
   let lastError;
   for (let attempt = 1; attempt <= 4; attempt += 1) {
     try {

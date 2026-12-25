@@ -3,7 +3,7 @@
 //! command line: each operation is a fixed Git invocation, run one at a time
 //! per folder. Hooks, filters and repository config can run code, so Git is
 //! execution like a terminal: under the folder tier it runs in the sandbox
-//! ([`SandboxedGit`]). Results are JSON in the shape the TypeScript host
+//! ([`FolderSandbox`]). Results are JSON in the shape the TypeScript host
 //! gives (`getWorkspaceGitStatus`), so either side can be either app.
 use super::{exec::FolderSandbox, protocol::relative_path};
 use crate::platform::git::runner::{self, Invocation, Kind};
@@ -43,12 +43,10 @@ const MAX_PATHS: usize = 1000;
 pub trait Git: Send + Sync {
     fn git(&self, root: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String>;
 }
-/// The folder tier's Git: the system's own `git`, inside the folder sandbox.
-pub struct SandboxedGit(pub Arc<FolderSandbox>);
-impl Git for SandboxedGit {
+impl Git for FolderSandbox {
+    /// Prepare and execute a named Git invocation under this folder's policy.
     fn git(&self, root: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
         let prepared = self
-            .0
             .prepare_program(
                 "git",
                 runner::arguments(args)

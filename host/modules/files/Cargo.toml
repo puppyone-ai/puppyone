@@ -1,0 +1,16 @@
+[package]
+name = "po-host-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Host folder access and file sharing"
+
+[lib]
+doctest = false
+
+[dependencies]
+po-workspace = { path = "../../../core/workspace" }
+po-platform = { path = "../../../core/platform" }
+serde = "1"
+serde_json = "1"

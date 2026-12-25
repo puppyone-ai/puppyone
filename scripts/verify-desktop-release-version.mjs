@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { assertReleaseCredentialScope, createAuthorizationHeaders } from "./release-support/desktop-release-auth.mjs";
 import { pathToFileURL } from "node:url";
 import {
   assertDesktopLatestVersionIsHistoryHead,
@@ -99,6 +100,7 @@ export async function runDesktopReleaseVersionVerifier(
 }
 
 async function fetchJson(url, fetchImpl, headers) {
+  assertReleaseCredentialScope(url, headers);
   if (typeof fetchImpl !== "function") throw new Error("Release version verification requires fetch.");
   let lastError;
   for (let attempt = 1; attempt <= 4; attempt += 1) {
@@ -123,18 +125,7 @@ function createRequestHeaders(environment, channel) {
     "Cache-Control": "no-cache",
     "User-Agent": "puppyone-desktop-release-version-verifier/1",
   };
-  if (channel === "internal" && environment.PUPPYONE_INTERNAL_RELEASE_TOKEN) {
-    headers.Authorization = `Bearer ${environment.PUPPYONE_INTERNAL_RELEASE_TOKEN}`;
-  }
-  if (
-    channel === "internal"
-    && environment.CF_ACCESS_CLIENT_ID
-    && environment.CF_ACCESS_CLIENT_SECRET
-  ) {
-    headers["CF-Access-Client-Id"] = environment.CF_ACCESS_CLIENT_ID;
-    headers["CF-Access-Client-Secret"] = environment.CF_ACCESS_CLIENT_SECRET;
-  }
-  return headers;
+  return channel === "internal" ? { ...headers, ...createAuthorizationHeaders(environment) } : headers;
 }
 
 function normalizeHttpsUrl(value, label) {
