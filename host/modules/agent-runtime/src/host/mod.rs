@@ -1,10 +1,9 @@
 //! The Host program's parts (`crate::host::…`).
 pub mod agent_executor;
 pub mod channel1;
-pub mod config;
-pub mod enrollment;
-pub mod file_keys;
+pub use po_host_core::{config, enrollment, file_keys};
 pub mod model_access;
+mod platform;
 pub mod publish;
 pub mod records;
 pub mod serve;
@@ -12,3 +11,7 @@ pub mod session_statuses;
 pub mod steward;
 #[cfg(test)]
 pub(crate) mod testing;
+
+#[cfg(test)]
+#[path = "../../../../../tests/regression/agent/integration/puppyone_host/host/enrollment_tests.rs"]
+mod integration_tests;

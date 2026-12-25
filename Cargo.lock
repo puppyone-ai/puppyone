@@ -7200,6 +7200,7 @@ dependencies = [
  "po-client",
  "po-contracts",
  "po-file-bench",
+ "po-host-screen",
  "po-platform",
  "po-provider-catalog",
  "po-providers",
@@ -7320,6 +7321,89 @@ dependencies = [
  "windows 0.62.2",
  "wry",
  "zed-reqwest",
+]
+
+[[package]]
+name = "po-host-agent-runtime"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "blake3",
+ "chrono",
+ "futures-util",
+ "po-client",
+ "po-contracts",
+ "po-host-core",
+ "po-host-execute",
+ "po-host-files",
+ "po-host-git",
+ "po-host-terminal",
+ "po-platform",
+ "po-providers",
+ "po-workspace",
+ "russh",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "url",
+ "uuid",
+ "zed-reqwest",
+]
+
+[[package]]
+name = "po-host-core"
+version = "0.1.0"
+dependencies = [
+ "po-platform",
+ "po-workspace",
+ "serde_json",
+ "tempfile",
+ "url",
+ "uuid",
+ "zed-reqwest",
+]
+
+[[package]]
+name = "po-host-execute"
+version = "0.1.0"
+dependencies = [
+ "po-platform",
+ "po-workspace",
+]
+
+[[package]]
+name = "po-host-files"
+version = "0.1.0"
+dependencies = [
+ "po-platform",
+ "po-workspace",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "po-host-git"
+version = "0.1.0"
+dependencies = [
+ "po-workspace",
+]
+
+[[package]]
+name = "po-host-screen"
+version = "0.1.0"
+dependencies = [
+ "puppyone-stream",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "po-host-terminal"
+version = "0.1.0"
+dependencies = [
+ "po-workspace",
 ]
 
 [[package]]
@@ -7936,26 +8020,20 @@ checksum = "1d8f70e07b9c3962945a74e59ca1c511bba65b6419468acc217c457d93f3c740"
 
 [[package]]
 name = "puppyone-host"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
- "base64",
- "blake3",
- "chrono",
- "futures-util",
- "po-client",
- "po-contracts",
+ "po-host-agent-runtime",
+ "po-host-core",
+ "po-host-execute",
+ "po-host-files",
+ "po-host-git",
+ "po-host-screen",
+ "po-host-terminal",
  "po-platform",
- "po-providers",
  "po-workspace",
- "russh",
- "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "tokio",
- "url",
- "uuid",
- "zed-reqwest",
 ]
 
 [[package]]

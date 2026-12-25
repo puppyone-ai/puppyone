@@ -17,8 +17,11 @@
 use super::agent_executor::{
     CatalogRevision, HOST_VIRTUAL_WINDOW_ID, RemoteTurns, channel_services,
 };
-use super::config::{HostConfig, KeyStorage, Records};
-use super::file_keys::{FileKeys, key_dir};
+use super::config::HostConfig;
+#[cfg(test)]
+use super::config::KeyStorage;
+#[cfg(test)]
+use super::config::Records;
 use super::model_access::{HostSlot, host_access};
 use super::publish::install_cloud_publisher;
 use super::records::records_location;
@@ -29,9 +32,11 @@ use crate::agent::model_connections::ModelConnectionService;
 use crate::agent::storage::chat_record_store::ChatRecordStore;
 use crate::workspace::hosts::access::AgentAuthority;
 use crate::workspace::hosts::agent_session::LocalChannel1Server;
-use crate::workspace::hosts::process::{HostProcessOptions, keys, run_host, state_dir};
+use crate::workspace::hosts::process::{HostProcessOptions, run_host};
 use crate::workspace::hosts::remote::runtime;
-use crate::workspace::hosts::service::{Gateways, HostService, ProcessMethods};
+use crate::workspace::hosts::service::{Gateways, ProcessMethods};
+#[cfg(test)]
+use po_host_core::authority;
 use po_providers::{AgentHostOptions, start_production_host};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -49,77 +54,36 @@ pub struct Seams {
     pub steward: Option<(InstallLayout, Arc<dyn Runner + Send + Sync>)>,
 }
 
-/// Runs the Host until it is asked to shut down (over its control socket).
-/// Returns the process's exit code.
-pub fn run(config: &HostConfig) -> i32 {
-    run_with(config, Seams::default())
+#[cfg(test)]
+pub(crate) fn run_with(config: &HostConfig, seams: Seams) -> i32 {
+    let modules = crate::workspace::hosts::process::HostModules {
+        execute: Some(Arc::new(po_host_execute::NativeShell)),
+        files: Some(po_host_files::module()),
+        git: Some(po_host_git::service),
+        terminal: Some(po_host_terminal::service),
+        screen: true,
+        agent_runtime: true,
+        ..Default::default()
+    };
+    po_host_core::start(config, modules, false, |options, machine| {
+        serve(config, options, machine, seams)
+    })
 }
 
-/// [`run`] as this process's whole life: a stop request from the operating
-/// system (SIGTERM from `kill` or launchd, Ctrl-C) shuts the Host down the
-/// way a `shutdown` over its control socket does, so the Agent processes it
-/// started are stopped with it rather than left running on their own. The
-/// `puppyone-host` binary and the desktop's `--puppyone-host` branch run
-/// this; tests run [`run`], which leaves their process's signals alone.
-pub fn run_process(config: &HostConfig) -> i32 {
-    // Its log goes with the rest of its state, so a Host started with its
-    // own `--data-dir` (a cloud computer) is diagnosed from that folder.
-    crate::platform::diagnostics::keep_logs_in(config.data_dir.join("logs"));
-    serve(config, Seams::default(), true)
-}
-
-/// [`run`] with `seams` in place of the real Cloud.
-pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
-    serve(config, seams, false)
-}
-
-fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
-    // Elect the sole process before opening records, the Agent engine, IPC
-    // or the relay. A failed socket probe alone cannot arbitrate two starts.
-    let _owner = match crate::workspace::hosts::process::claim_host(&config.data_dir) {
-        Ok(Some(lock)) => lock,
-        Ok(None) => return 0,
-        Err(error) => {
-            po_platform::diagnosticln!("Cannot lock the Host state: {error}");
-            return 1;
-        }
-    };
-    let agent_authority = authority(&config.records, config.gated && config.enrollment.is_none());
-    let machine_id = if agent_authority == AgentAuthority::PersonalOwner {
-        match crate::platform::paths::local_machine_id(&config.data_dir) {
-            Ok(id) => Some(id),
-            Err(error) => {
-                po_platform::diagnosticln!("Cannot identify the local Host profile: {error}");
-                return 1;
-            }
-        }
-    } else {
-        None
-    };
-    let keys = match config.keys {
-        KeyStorage::System => keys(),
-        KeyStorage::Files => FileKeys::shared(key_dir(&config.data_dir)),
-    };
-    // A new cloud computer keeps its chat records in the Cloud as its device:
-    // it enrolls before the engine that keeps them starts.
-    if config.records == Records::Cloud
-        && let (Some(enrollment), Some(api)) = (&config.enrollment, &config.deployment)
-        && HostService::active_device(&state_dir(&config.data_dir)).is_none()
-    {
-        let enrolling = HostService::new(
-            state_dir(&config.data_dir),
-            vec![config.data_dir.clone()],
-            &config.version,
-            seams.gateways.clone(),
-            keys.clone(),
-            None,
-        );
-        if let Err(error) = enrolling.configure(api) {
-            po_platform::diagnosticln!("PuppyOne Host could not use {api}: {error}");
-            return 1;
-        }
-        super::enrollment::enroll_first(&enrolling, api, enrollment);
+/// Assemble the engine only after the executable has claimed this profile.
+pub fn serve(
+    config: &HostConfig,
+    mut options: HostProcessOptions,
+    machine_id: Option<uuid::Uuid>,
+    seams: Seams,
+) -> i32 {
+    options.gateways = seams.gateways.clone();
+    if let Err(error) = po_host_core::enrollment::before_records(config, &options) {
+        po_platform::diagnosticln!("PuppyOne Host could not enroll: {error}");
+        return 1;
     }
+    let agent_authority = options.agent_authority;
+    let keys = options.keys.clone();
     let records = match records_location(config, keys.clone()) {
         Ok(records) => records,
         Err(error) => {
@@ -172,6 +136,8 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
     });
     let local_channel1 = match runtime().block_on(LocalChannel1Server::bind_for_machine(
         config.data_dir.clone(),
+        // Older Desktop clients compare this Channel 1 field with the UI
+        // build. The independent Host release is on control.status instead.
         config.version.clone(),
         machine_id,
         Arc::new(local_service),
@@ -204,47 +170,22 @@ fn serve(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
         tend_clis(handle.clone(), manifest, layout, runner, revision.clone());
     }
     let engine = handle.clone();
-    // A new cloud computer enrolls itself once its code arrives.
-    let enrolling = config.enrollment.clone().zip(config.deployment.clone());
-    let code = run_host(
-        &config.data_dir,
-        &config.version,
-        HostProcessOptions {
-            keys,
-            channel1: Some(Arc::new(remote_service)),
-            deployment: config.deployment.clone(),
-            gateways: seams.gateways,
-            gated: config.gated,
-            agent_authority,
-            stop_on_signals,
-            started: Some(Box::new(move |service| {
-                *host.lock().unwrap() = std::sync::Arc::downgrade(service);
-                if service.sharing_available() {
-                    super::session_statuses::forward(&engine, service);
-                }
-                service.add_methods(process_methods(models, engine, revision));
-                if let Some((enrollment, api)) = enrolling
-                    && service.sharing_available()
-                {
-                    super::enrollment::watch(service, api, enrollment);
-                }
-            })),
-        },
-    );
+    let on_start = options.started.take();
+    options.channel1 = Some(Arc::new(remote_service));
+    options.started = Some(Box::new(move |service| {
+        *host.lock().unwrap() = std::sync::Arc::downgrade(service);
+        if service.sharing_available() {
+            super::session_statuses::forward(&engine, service);
+        }
+        service.add_methods(process_methods(models, engine, revision));
+        if let Some(started) = on_start {
+            started(service);
+        }
+    }));
+    let code = run_host(&config.data_dir, &config.version, options);
     runtime().block_on(local_channel1.stop());
     drain(&handle);
     code
-}
-
-/// Only a personal Desktop and the existing single-owner cloud runtime
-/// accept owner turns. Headless local-record deployments remain guests.
-/// The user certificate and folder ACL are verified by HostSsh first.
-fn authority(records: &Records, personal_desktop: bool) -> AgentAuthority {
-    match records {
-        Records::Cloud => AgentAuthority::CloudOwner,
-        Records::Local if personal_desktop => AgentAuthority::PersonalOwner,
-        Records::Local => AgentAuthority::Guest,
-    }
 }
 
 fn remote_turns(authority: AgentAuthority) -> RemoteTurns {
@@ -342,12 +283,12 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
-    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/serve_tests.rs"]
+    #[path = "../../../../../tests/regression/agent/integration/puppyone_host/host/serve_tests.rs"]
     mod serve;
 
-    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/serve_agent_tests.rs"]
+    #[path = "../../../../../tests/regression/agent/integration/puppyone_host/host/serve_agent_tests.rs"]
     mod agent;
 
-    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/channel1_parity_tests.rs"]
+    #[path = "../../../../../tests/regression/agent/integration/puppyone_host/host/channel1_parity_tests.rs"]
     mod channel1_parity;
 }

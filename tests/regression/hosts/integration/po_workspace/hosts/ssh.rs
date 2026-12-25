@@ -634,7 +634,7 @@ async fn computer_credential_cannot_reconnect_or_outlive_the_folder_grant() {
         shared.clone(),
         Some(Arc::new(super::super::testing::Plain)),
     );
-    host.enable_computer_cli();
+    host.enable_computer_cli(None);
     let open = |scope: String| {
         let (a, b) = tokio::io::duplex(256 * 1024);
         let host = host.clone();
@@ -686,7 +686,7 @@ async fn computer_exec_reaches_a_separate_sandboxed_host_over_loopback() {
                 Arc::new(Shared(root, Mutex::new(true))),
                 Some(Arc::new(FolderSandbox::detect(home, vec![], String::new()))),
             );
-            host.enable_computer_cli();
+            host.enable_computer_cli(None);
             stream.write_u16(public.len() as u16).await.unwrap();
             stream.write_all(public.as_bytes()).await.unwrap();
             assert!(host.serve(stream, FOLDER.into()).await);

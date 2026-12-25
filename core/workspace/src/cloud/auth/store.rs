@@ -11,6 +11,25 @@ pub(super) trait Store: Send + Sync {
     }
 }
 
+/// A short-lived browser transaction must never borrow the Desktop or
+/// Computer CLI's refresh credential, or leave one on disk.
+#[derive(Default)]
+pub(super) struct SessionOnly(std::sync::Mutex<Option<Credential>>);
+
+impl Store for SessionOnly {
+    fn load(&self) -> Result<Option<Credential>> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn save(&self, credential: &Credential) -> Result<()> {
+        *self.0.lock().unwrap() = Some(credential.clone());
+        Ok(())
+    }
+    fn clear(&self) -> Result<()> {
+        *self.0.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
 pub(super) struct Keychain {
     account: String,
     backend: Box<dyn CredentialStore>,

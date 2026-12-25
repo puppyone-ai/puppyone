@@ -11,6 +11,7 @@ on:
     branches: [qubits]
     paths:
       - 'host/**'
+      - 'tools/test-host.py'
       - 'tests/regression/**/puppyone_host/**'
       - 'tests/regression/**/po_agent/**'
       - 'tests/regression/**/po_contracts/**'

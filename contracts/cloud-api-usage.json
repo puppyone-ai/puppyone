@@ -18,7 +18,7 @@
       "method": "GET",
       "path": "/api/v1/ai/balance",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:1012",
+        "core/workspace/src/cloud/auth/service.rs:1024",
         "core/workspace/src/workspace/model_connections/configuration.rs:365",
         "core/workspace/src/workspace/model_connections/managed.rs:467",
         "desktop/app/src/features/model_connections/managed/mod.rs:385"
@@ -238,7 +238,7 @@
       "method": "GET",
       "path": "/api/v1/hosts",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:869",
+        "core/workspace/src/cloud/auth/service.rs:881",
         "core/workspace/src/workspace/hosts/remote.rs:494",
         "desktop/app/src/features/hosts/link.rs:1201"
       ]
@@ -268,7 +268,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:66"
+        "core/workspace/src/workspace/hosts/service.rs:65"
       ]
     },
     {
@@ -373,15 +373,15 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1064",
-        "core/workspace/src/workspace/hosts/service.rs:1168"
+        "core/workspace/src/workspace/hosts/service.rs:1114",
+        "core/workspace/src/workspace/hosts/service.rs:1223"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1250"
+        "core/workspace/src/workspace/hosts/service.rs:1305"
       ]
     },
     {
@@ -848,7 +848,7 @@
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
         "core/workspace/src/workspace/hosts/remote.rs:904",
-        "core/workspace/src/workspace/hosts/testing.rs:235"
+        "core/workspace/src/workspace/hosts/testing.rs:246"
       ]
     },
     {
@@ -860,13 +860,13 @@
     {
       "path": "/api/v1/projects/{param}/workbench/screen/signal",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:978"
+        "core/workspace/src/cloud/auth/service.rs:990"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/stream",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:931"
+        "core/workspace/src/cloud/auth/service.rs:943"
       ]
     }
   ]

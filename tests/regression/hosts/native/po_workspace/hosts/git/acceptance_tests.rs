@@ -21,7 +21,7 @@ fn git_hooks_in_the_actual_sandbox_cannot_write_outside_the_shared_folder() {
         search_path: "/usr/bin:/bin".into(),
         temp: vec![],
     };
-    let service = GitService::new(Arc::new(SandboxedGit(Arc::new(sandbox))));
+    let service = GitService::new(Arc::new(sandbox));
     assert_eq!(
         service.run(&root, &request("status")).unwrap()["isRepo"],
         true

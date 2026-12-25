@@ -1,0 +1,18 @@
+[package]
+name = "po-host-execute"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Computer-wide single-command execution for PuppyOne Host"
+
+[lib]
+doctest = false
+
+[dependencies]
+po-platform = { path = "../../../core/platform" }
+po-workspace = { path = "../../../core/workspace" }
+
+[[test]]
+name = "integration_native"
+path = "../../../tests/regression/agent/integration/po_host_execute/integration_native.rs"

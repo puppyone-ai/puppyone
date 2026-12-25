@@ -72,6 +72,18 @@ pub struct Broker {
     browser: async_channel::Sender<BrowserEvent>,
 }
 impl Broker {
+    /// One explicit browser sign-in, isolated from all persistent accounts.
+    pub fn temporary(
+        environment: Environment,
+    ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
+        Ok(Self::build(
+            environment,
+            Arc::new(Http::new()?),
+            Arc::new(super::store::SessionOnly::default()),
+            None,
+        ))
+    }
+
     pub fn native(
         environment: Environment,
     ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
