@@ -10,9 +10,9 @@ description = "Computer-wide single-command execution for PuppyOne Host"
 doctest = false
 
 [dependencies]
-po-platform = { path = "../../core/platform" }
-po-workspace = { path = "../../core/workspace" }
+po-platform = { path = "../../../core/platform" }
+po-workspace = { path = "../../../core/workspace" }
 
 [[test]]
 name = "integration_native"
-path = "../../tests/regression/agent/integration/po_host_execute/integration_native.rs"
+path = "../../../tests/regression/agent/integration/po_host_execute/integration_native.rs"

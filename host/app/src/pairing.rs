@@ -1,4 +1,4 @@
-//! Interactive enrollment for a running Execute-only Host. This process
+//! Interactive enrollment for a running standalone Host. This process
 //! lends a single signed-in session to the existing local control protocol.
 //! The daemon retains its own device key and never receives account tokens.
 use po_platform::platform::{desktop, paths};
@@ -119,10 +119,15 @@ async fn setup(root: PathBuf, name: Option<&str>) -> Result<(), String> {
         || {},
     )
     .await
-    .map_err(|_| "Start the Execute-only Host for this data directory first.")?;
+    .map_err(|_| "Start the standalone Host for this data directory first.")?;
     let status = peer.call("status", json!({})).await?;
-    if status["hostProfile"] != "execute-only" || status["hostProtocol"] != control::HOST_PROTOCOL {
-        return Err("This command requires a compatible Execute-only Host.".into());
+    if status["hostProfile"] != crate::modules().profile()
+        || status["hostProtocol"] != control::HOST_PROTOCOL
+        || status
+            .get("hostModules")
+            .is_some_and(|installed| *installed != json!(crate::modules().installed()))
+    {
+        return Err("This command requires a compatible standalone Host.".into());
     }
     let id =
         serde_json::from_value(status["machineId"].clone()).map_err(|_| "No device identity.")?;

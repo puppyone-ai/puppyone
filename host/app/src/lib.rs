@@ -5,7 +5,7 @@
 compile_error!("Host requires the execute feature");
 
 pub use po_host_core::config::{HostConfig, KeyStorage, Records};
-use po_workspace::workspace::hosts::process::{HostModules, HostProfile};
+use po_workspace::workspace::hosts::process::HostModules;
 use std::sync::Arc;
 #[cfg(not(feature = "agent-runtime"))]
 pub mod pairing;
@@ -16,10 +16,9 @@ pub const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub mod host {
     #[cfg(feature = "agent-runtime")]
     pub use po_host_agent_runtime::host::{
-        agent_executor, channel1, enrollment, model_access, publish, records, session_statuses,
-        steward,
+        agent_executor, channel1, model_access, publish, records, session_statuses, steward,
     };
-    pub use po_host_core::{config, file_keys};
+    pub use po_host_core::{config, enrollment, file_keys};
     pub mod serve {
         #[cfg(feature = "agent-runtime")]
         pub use crate::{Seams, run_with};
@@ -47,20 +46,33 @@ pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
     start(config, seams, false)
 }
 
-fn start(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
-    let modules = HostModules {
+/// The single composition root for both standalone and embedded Hosts.
+pub fn modules() -> HostModules {
+    HostModules {
         host_version: Some(HOST_VERSION),
         #[cfg(feature = "execute")]
         execute: Some(Arc::new(po_host_execute::NativeShell)),
         #[cfg(not(feature = "execute"))]
         execute: None,
-        profile: if cfg!(feature = "agent-runtime") {
-            HostProfile::Full
-        } else {
-            HostProfile::ExecuteOnly
-        },
-    };
-    po_host_core::start(config, modules, stop_on_signals, |options, machine| {
+        #[cfg(feature = "files")]
+        files: Some(po_host_files::module()),
+        #[cfg(not(feature = "files"))]
+        files: None,
+        #[cfg(feature = "git")]
+        git: Some(po_host_git::service),
+        #[cfg(not(feature = "git"))]
+        git: None,
+        #[cfg(feature = "terminal")]
+        terminal: Some(po_host_terminal::service),
+        #[cfg(not(feature = "terminal"))]
+        terminal: None,
+        screen: cfg!(feature = "screen"),
+        agent_runtime: cfg!(feature = "agent-runtime"),
+    }
+}
+
+fn start(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
+    po_host_core::start(config, modules(), stop_on_signals, |options, machine| {
         #[cfg(feature = "agent-runtime")]
         {
             po_host_agent_runtime::host::serve::serve(config, options, machine, seams)

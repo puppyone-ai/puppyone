@@ -8,17 +8,17 @@
 //! looks again every few seconds; a code the Cloud refuses (spent, expired)
 //! is dropped, and the Cloud hands a fresh one the next time the computer is
 //! ready. No person's credential is ever sent.
-use crate::host::config::{Enrollment, SHARED_FOLDER_NAME};
-use crate::workspace::hosts::remote::runtime;
-use crate::workspace::hosts::service::{Enrolled, HostService};
+use crate::config::{Enrollment, SHARED_FOLDER_NAME};
+use po_workspace::workspace::hosts::remote::runtime;
+use po_workspace::workspace::hosts::service::{Enrolled, HostService};
 use serde_json::json;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 /// How often a Host without its device looks for its code.
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
 /// Why one try did not enroll.
@@ -71,7 +71,7 @@ pub fn enroll_first(service: &Arc<HostService>, api: &str, enrollment: &Enrollme
 }
 
 fn client() -> reqwest::Client {
-    crate::platform::proxy::system(reqwest::Client::builder())
+    po_platform::platform::proxy::system(reqwest::Client::builder())
         .redirect_policy(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
         .build()
@@ -153,6 +153,23 @@ fn enroll(
     }
 }
 
-#[cfg(test)]
-#[path = "../../../../tests/regression/agent/integration/puppyone_host/host/enrollment_tests.rs"]
-mod integration_tests;
+/// Cloud-backed chat records need a device identity before the engine opens.
+pub fn before_records(
+    config: &super::config::HostConfig,
+    options: &po_workspace::workspace::hosts::process::HostProcessOptions,
+) -> Result<(), String> {
+    use super::config::Records;
+    use po_workspace::workspace::hosts::process::state_dir;
+    // A new cloud computer keeps its chat records in the Cloud as its device:
+    // it enrolls before the engine that keeps them starts.
+    if config.records == Records::Cloud
+        && let (Some(enrollment), Some(api)) = (&config.enrollment, &config.deployment)
+        && HostService::active_device(&state_dir(&config.data_dir)).is_none()
+    {
+        let enrolling =
+            HostService::for_enrollment(state_dir(&config.data_dir), &config.version, options);
+        enrolling.configure(api)?;
+        enroll_first(&enrolling, api, enrollment);
+    }
+    Ok(())
+}

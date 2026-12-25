@@ -1,0 +1,15 @@
+[package]
+name = "po-host-screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Personal desktop capture and input"
+
+[lib]
+doctest = false
+
+[dependencies]
+puppyone-stream = { path = "../../../vendor/puppyone-stream" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread"] }

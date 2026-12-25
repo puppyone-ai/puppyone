@@ -118,20 +118,19 @@ fn this_computer_shares_a_folder_through_the_apps_person() {
     assert_eq!(status["folders"][0]["execution"]["terminal"], false);
     assert_eq!(status["supported"]["write"], true);
     assert_eq!(status["supported"]["execution"]["terminal"], false);
-    let denied = host.call(
-        "registrySetExecution",
-        &json!({"accountId": ACCOUNT, "deviceId": DEVICE, "folderId": folder, "terminal": true}),
-    ).unwrap_err();
+    let denied = host
+        .registry_set_execution(
+            &owner,
+            &folder,
+            Execution {
+                terminal: true,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
     assert_eq!(denied, "sandbox_unavailable");
     assert_eq!(host.status()["folders"][0]["execution"]["terminal"], false);
-    assert_eq!(
-        host.call(
-            "registryRemove",
-            &json!({"deviceId": DEVICE, "folderId": folder})
-        )
-        .unwrap(),
-        json!(true)
-    );
+    assert!(host.registry_remove(DEVICE, &folder).unwrap().is_some());
     assert_eq!(app.0.lock().unwrap().last().unwrap().0, "DELETE");
     assert!(host.status()["folders"].as_array().unwrap().is_empty());
     assert!(HostService::has_state(&temp.path().join("host")));
@@ -456,16 +455,15 @@ fn signed_personal_home_serves_owner_files_and_agent_without_restoring_a_removed
 
 #[test]
 fn device_exec_needs_explicit_local_consent_and_rotates_without_a_project_or_sandbox() {
-    verify_consent(super::super::process::HostProfile::Full);
+    verify_consent(false);
 }
 
 #[test]
 fn execute_only_consent_does_not_enable_folder_screen_or_agent_access() {
-    verify_consent(super::super::process::HostProfile::ExecuteOnly);
+    verify_consent(true);
 }
 
-fn verify_consent(profile: super::super::process::HostProfile) {
-    let minimal = profile == super::super::process::HostProfile::ExecuteOnly;
+fn verify_consent(minimal: bool) {
     let temp = tempfile::tempdir().unwrap();
     let host = HostService::with_access(
         temp.path().join("host"),
@@ -478,8 +476,14 @@ fn verify_consent(profile: super::super::process::HostProfile) {
         super::super::access::AgentAuthority::PersonalOwner,
         super::super::process::HostModules {
             execute: Some(Arc::new(super::super::testing::Plain)),
-            profile,
             host_version: Some("0.1.3"),
+            screen: !minimal,
+            agent_runtime: !minimal,
+            files: (!minimal).then_some(super::super::process::FilesModule {
+                available: || true,
+                control: |_, _, _| Err("unused fixture".into()),
+            }),
+            ..Default::default()
         },
     );
     host.configure(API).unwrap();
@@ -498,7 +502,10 @@ fn verify_consent(profile: super::super::process::HostProfile) {
         assert_eq!(state["folders"], json!([]));
         assert_eq!(state["supported"]["read"], false);
         assert!(state["screenMode"].is_null());
-        assert!(host.call("setScreenAccess", &json!({"mode":"view"})).is_err());
+        assert!(
+            host.call("setScreenAccess", &json!({"mode":"view"}))
+                .is_err()
+        );
         assert!(host.call("registryList", &json!({})).is_err());
     }
     if !host.device_exec_available() {

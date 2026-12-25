@@ -1,5 +1,6 @@
 //! Shared process lifetime. The selected modules run under one profile lease.
 pub mod config;
+pub mod enrollment;
 pub mod file_keys;
 
 use config::{HostConfig, KeyStorage, Records};
@@ -8,7 +9,7 @@ use po_platform::platform;
 use po_workspace::workspace;
 use workspace::hosts::{
     access::AgentAuthority,
-    process::{HostModules, HostProcessOptions, HostProfile, keys},
+    process::{HostModules, HostProcessOptions, keys},
 };
 
 /// Keep the identity and profile locked through startup, serving and drain.
@@ -18,7 +19,11 @@ pub fn start(
     stop_on_signals: bool,
     serve: impl FnOnce(HostProcessOptions, Option<uuid::Uuid>) -> i32,
 ) -> i32 {
-    if modules.profile == HostProfile::ExecuteOnly
+    if !modules.valid() {
+        eprintln!("Invalid Host module configuration.");
+        return 2;
+    }
+    if modules.files.is_none()
         && (!config.gated
             || config.keys != KeyStorage::System
             || config.records != Records::Local
@@ -26,8 +31,12 @@ pub fn start(
             || config.cli_manifest.is_some())
     {
         eprintln!(
-            "Execute-only Host requires a personal profile. Cloud enrollment, --headless, cloud records and CLI installation require the full Host."
+            "A Host without Files requires a personal profile. Cloud enrollment and headless operation require Files."
         );
+        return 2;
+    }
+    if !modules.agent_runtime && config.cli_manifest.is_some() {
+        eprintln!("A managed Agent CLI manifest requires the Agent Runtime module.");
         return 2;
     }
     if stop_on_signals {
@@ -59,6 +68,16 @@ pub fn start(
         KeyStorage::System => keys(),
         KeyStorage::Files => FileKeys::shared(key_dir(&config.data_dir)),
     };
+    let enrollment = config.enrollment.clone().zip(config.deployment.clone());
+    let started = enrollment.map(|(enrollment, api)| {
+        Box::new(
+            move |service: &std::sync::Arc<workspace::hosts::service::HostService>| {
+                if service.sharing_available() {
+                    self::enrollment::watch(service, api, enrollment);
+                }
+            },
+        ) as workspace::hosts::process::HostStartedCallback
+    });
     serve(
         HostProcessOptions {
             modules,
@@ -69,7 +88,7 @@ pub fn start(
             stop_on_signals,
             channel1: None,
             gateways: None,
-            started: None,
+            started,
         },
         machine_id,
     )

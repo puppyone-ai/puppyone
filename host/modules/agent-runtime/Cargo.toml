@@ -10,13 +10,13 @@ description = "Optional local Agent engine and Channel 1 for PuppyOne Host"
 doctest = false
 
 [dependencies]
-po-host-core = { path = "../core" }
+po-host-core = { path = "../../core" }
 blake3 = "1.8"
 chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock"] }
-po-contracts = { path = "../../core/contracts" }
-po-platform = { path = "../../core/platform" }
-po-providers = { path = "../../core/providers" }
-po-workspace = { path = "../../core/workspace" }
+po-contracts = { path = "../../../core/contracts" }
+po-platform = { path = "../../../core/platform" }
+po-providers = { path = "../../../core/providers" }
+po-workspace = { path = "../../../core/workspace" }
 base64 = "0.22"
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["json", "rustls-tls", "macos-system-configuration"] }
 serde = { version = "1", features = ["derive"] }
@@ -27,14 +27,18 @@ url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+po-host-files = { path = "../files" }
+po-host-git = { path = "../git" }
+po-host-terminal = { path = "../terminal" }
+po-host-core = { path = "../../core", features = ["test-support"] }
 po-host-execute = { path = "../execute" }
-po-contracts = { path = "../../core/contracts", features = ["test-support"] }
+po-contracts = { path = "../../../core/contracts", features = ["test-support"] }
 russh = { version = "0.65.1", default-features = false, features = ["ring"] }
-po-platform = { path = "../../core/platform", features = ["test-support"] }
-po-providers = { path = "../../core/providers", features = ["test-support"] }
-po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+po-platform = { path = "../../../core/platform", features = ["test-support"] }
+po-providers = { path = "../../../core/providers", features = ["test-support"] }
+po-workspace = { path = "../../../core/workspace", features = ["test-support"] }
 # The Host's end-to-end tests drive it through the real client.
-po-client = { path = "../../core/client", features = ["test-support"] }
+po-client = { path = "../../../core/client", features = ["test-support"] }
 futures-util = "0.3"
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }

@@ -6,8 +6,14 @@ fn main() {
     // Start with an empty signal mask whatever launched us, so the Host
     // hears its Agents exit (SIGCHLD) and stops when asked (SIGTERM).
     po_platform::platform::process::reset_signal_mask();
+    #[cfg(feature = "screen")]
+    if po_host_screen::dispatch() {
+        return;
+    }
     #[cfg(not(feature = "agent-runtime"))]
-    if let Some(result) = puppyone_host::pairing::command(&std::env::args().skip(1).collect::<Vec<_>>()) {
+    if let Some(result) =
+        puppyone_host::pairing::command(&std::env::args().skip(1).collect::<Vec<_>>())
+    {
         if let Err(error) = result {
             eprintln!("puppyone-host: {error}");
             std::process::exit(2);
