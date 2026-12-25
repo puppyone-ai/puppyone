@@ -11,7 +11,9 @@ execFileSync('git', ['rev-parse', '--verify', `${base}^{commit}`], { cwd: root, 
 function previousBaseline(path) {
   const result = spawnSync('git', ['show', `${base}:${path}`], { cwd: root, encoding: 'utf8' });
   if (result.status !== 0) throw new Error(`Base ${base} has no ${path}: ${result.stderr.trim()}`);
-  return JSON.parse(result.stdout);
+  // The initial Web import retained Cloud path prefixes in both JSON files.
+  // Normalize only the previous record, preserving counts and rule names.
+  return JSON.parse(result.stdout.replaceAll('"frontend/', '"web/'));
 }
 
 function check(path, count) {
@@ -22,5 +24,5 @@ function check(path, count) {
   console.log(`${path}: ${current.size} entries, ${total} violations; no baseline increase.`);
 }
 
-check('frontend/eslint-suppressions.json', suppressionCounts);
-check('frontend/.dependency-cruiser-known-violations.json', dependencyCounts);
+check('web/eslint-suppressions.json', suppressionCounts);
+check('web/.dependency-cruiser-known-violations.json', dependencyCounts);
