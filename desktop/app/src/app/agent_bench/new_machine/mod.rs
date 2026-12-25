@@ -18,6 +18,7 @@ use crate::ui::{
 use crate::workspace::cloud::{
     machines::OrganizationMembership,
     opening::BootStage,
+    sandbox::SandboxSettings,
     services::{Error as ServiceError, Member, MemberRole, ProjectUpdate},
 };
 use gpui::{prelude::*, *};
@@ -157,6 +158,8 @@ pub(super) struct NewMachineSheet {
     pub swipe: crate::app::space_swipe::SpaceSwipeGesture,
     pub swap_gen: u64,
     pub organization_id: Option<String>,
+    /// Runs Windows instead of Linux, where the organization offers it.
+    pub windows: bool,
     pub invited_user_ids: HashSet<String>,
     pub invite_input: Entity<TextInput>,
     pub invited_emails: Vec<String>,
@@ -307,6 +310,7 @@ impl NewCloudMachine {
             color: cm.color,
             swipe: Default::default(),
             swap_gen: 0,
+            windows: false,
             organization_id: cloud::active_organization(cx).map(|m| m.id.clone()),
             invited_user_ids: HashSet::new(),
             invite_input,
@@ -456,6 +460,7 @@ impl NewCloudMachine {
             color,
             swipe: Default::default(),
             swap_gen: 0,
+            windows: false,
             organization_id,
             invited_user_ids: HashSet::new(),
             invite_input,
@@ -756,6 +761,17 @@ impl NewCloudMachine {
         }
     }
 
+    pub(super) fn select_windows(&mut self, windows: bool, cx: &mut Context<Self>) {
+        if let Some(sheet) = self.sheet.as_mut()
+            && matches!(sheet.phase, Phase::Pick)
+            && sheet.windows != windows
+        {
+            sheet.windows = windows;
+            sheet.error = None;
+            cx.notify();
+        }
+    }
+
     pub(super) fn select_shape(&mut self, shape: ComputerShape, cx: &mut Context<Self>) {
         let (should_rename, input) = {
             let Some(sheet) = self.sheet.as_mut() else {
@@ -911,9 +927,9 @@ impl NewCloudMachine {
                 return;
             }
         };
-        let target_space =
-            destination(&organizations, sheet.organization_id.as_deref()).map(|org| org.id.clone());
-        let Some(space_id) = target_space else {
+        let target_space = destination(&organizations, sheet.organization_id.as_deref())
+            .map(|org| (org.id.clone(), sheet.windows && org.offers_windows));
+        let Some((space_id, windows)) = target_space else {
             sheet.error = Some(tr("ade.newMachine.noSpaceAvailable").into());
             cx.notify();
             return;
@@ -1093,6 +1109,16 @@ impl NewCloudMachine {
                                 ..Default::default()
                             },
                         )?;
+                        // Before the first start: it decides which computer is made.
+                        if windows {
+                            client_share.update_project_sandbox(
+                                &pid,
+                                &SandboxSettings {
+                                    platform: Some("windows"),
+                                    ..Default::default()
+                                },
+                            )?;
+                        }
                         for uid in user_ids {
                             blocked |= client_share
                                 .add_project_member(&pid, &uid, "editor")

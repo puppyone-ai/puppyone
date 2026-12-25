@@ -480,6 +480,37 @@ impl Execution for FolderSandbox {
     }
 }
 
+/// A cloud computer belongs to its owner alone, so the machine itself is the
+/// sandbox and it has no other. All that runs here for its owner is an Agent's
+/// own sign-in; everything else still needs a [`FolderSandbox`].
+pub struct OwnerSignIn {
+    /// Where an Agent's launcher is found, in order.
+    pub search_dirs: Vec<PathBuf>,
+}
+impl Execution for OwnerSignIn {
+    fn prepare(&self, _root: &Path, run: &Run) -> Result<Prepared, &'static str> {
+        use crate::platform::process;
+        let Run::SignIn(launcher) = run else {
+            return Err("sandbox_unavailable");
+        };
+        let sign_in = crate::agent::contract::provider_catalog::remote_sign_in_args(launcher)
+            .ok_or("launcher_unavailable")?;
+        let program = self
+            .search_dirs
+            .iter()
+            .flat_map(|dir| process::executable_candidates(dir, launcher))
+            .find(|path| path.is_file())
+            .ok_or("launcher_unavailable")?;
+        let (program, mut args) = process::batch_invocation(&program);
+        args.extend(sign_in.iter().map(|arg| (*arg).to_owned()));
+        Ok(Prepared {
+            program,
+            args,
+            env: process::clean_environment(),
+        })
+    }
+}
+
 impl Run {
     pub(super) fn capability(&self) -> super::protocol::Capability {
         use super::protocol::Capability;

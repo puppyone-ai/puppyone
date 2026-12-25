@@ -16,6 +16,8 @@ pub struct OrganizationMembership {
     pub role: Option<String>,
     pub can_manage_space: bool,
     pub can_create_projects: bool,
+    /// A new computer here can run Windows instead of Linux.
+    pub offers_windows: bool,
     /// The billing plan for this organization, when billing has published one.
     pub plan_id: Option<String>,
     /// Explicit livery family chosen by the organization owner; falls back
@@ -41,6 +43,7 @@ pub fn from_organizations(organizations: Vec<Organization>) -> Result<Vec<Organi
         .map(|org| {
             Ok(OrganizationMembership {
                 can_create_projects: org.can_create_projects.ok_or(Error::Invalid("spaces"))?,
+                offers_windows: org.computer_platforms.iter().any(|p| p == "windows"),
                 id: org.id,
                 name: org.name,
                 is_default: org.is_default == Some(true),

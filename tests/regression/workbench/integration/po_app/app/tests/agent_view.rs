@@ -5204,14 +5204,14 @@ fn left_sidebar_multi_session_card_marks_follow_experimental_feature_flag(
 fn ade_new_cloud_machine_carousel_preserves_identity_access_and_boots_in_current_workspace(
     cx: &mut TestAppContext,
 ) {
-    new_machine_creation(cx, false);
+    new_machine_creation(cx, false, false);
 }
 
 #[gpui::test]
 fn ade_new_cloud_machine_keeps_the_form_on_project_limit_and_does_not_replay_blocked_invites(
     cx: &mut TestAppContext,
 ) {
-    new_machine_creation(cx, true);
+    new_machine_creation(cx, true, false);
 }
 
 fn switch_organization_from_footer(cx: &mut VisualTestContext, row: &'static str) {
@@ -5228,7 +5228,12 @@ fn switch_organization_from_footer(cx: &mut VisualTestContext, row: &'static str
     draw(cx);
 }
 
-fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
+#[gpui::test]
+fn a_new_cloud_machine_can_run_windows(cx: &mut TestAppContext) {
+    new_machine_creation(cx, false, true);
+}
+
+fn new_machine_creation(cx: &mut TestAppContext, denials: bool, windows: bool) {
     use crate::features::cloud::{CatalogState, account};
     use crate::ui::components::ComputerShape;
     use std::sync::{Arc, Mutex};
@@ -5265,7 +5270,8 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
                         "can_create_projects": true,
                         "can_manage_space": true,
                         "livery_family": "camo",
-                        "livery_seed": 445
+                        "livery_seed": 445,
+                        "computer_platforms": if windows { vec!["linux", "windows"] } else { vec!["linux"] }
                     }
                 ]
             }));
@@ -5576,6 +5582,13 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
     assert!(cx.debug_bounds("ade-new-machine-guest-0").is_some());
     assert_eq!(current(cx), ComputerShape::IMacG4);
     assert_eq!(draft_name(cx), name);
+    let system = cx.debug_bounds("ade-new-machine-system-windows");
+    assert_eq!(system.is_some(), windows, "offered only where it can start");
+    if let Some(system) = system {
+        cx.simulate_click(system.center(), Modifiers::none());
+        draw(cx);
+    }
+
     // 5. Creation in org-acme is private, invites
     //    only the selected collaborator, persists ComputerIdentity, connects
     //    to Live, and auto-closes cleanly.
@@ -5625,9 +5638,10 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
         &[("u-1".to_owned(), "editor".to_owned())],
         "only the selected teammate was invited to the new computer"
     );
-    assert!(
-        sandbox_req.lock().unwrap().is_none(),
-        "unified Cloud Computer creation needs no separate desktop=true patch"
+    assert_eq!(
+        sandbox_req.lock().unwrap().as_ref().map(|(_, body)| body.clone()),
+        windows.then(|| serde_json::json!({"platform": "windows"})),
+        "only another operating system is worth a settings patch"
     );
     view.read_with(cx, |s, cx| {
         let identities = s

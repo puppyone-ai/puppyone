@@ -118,6 +118,7 @@
   "agent.approval.next": "다음 요청",
   "agent.approval.previous": "이전 요청",
   "agent.approval.runCommand": "이 명령을 실행할까요?",
+  "agent.approval.operateDesktop": "이 컴퓨터의 데스크톱을 조작할까요?",
   "agent.approval.runPython": "이 Python 스크립트를 실행할까요?",
   "agent.chip.openInBrowser": "클릭하여 오른쪽 사이드바 브라우저에서 열기",
   "agent.chip.openInPreview": "클릭하여 오른쪽 사이드바에서 보기",

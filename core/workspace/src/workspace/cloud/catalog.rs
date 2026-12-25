@@ -59,6 +59,8 @@ pub struct CloudEntry {
     /// The space that holds it (`org_id`), when the catalog states it.
     pub org: Option<String>,
     pub updated: Option<i64>,
+    /// `computer_platform`: runs Windows; anything else is Linux.
+    pub windows: bool,
     /// `projectAllows(project, "project.settings.manage")`.
     pub can_rename: bool,
     /// `projectAllows(project, "project.delete")`.
@@ -106,6 +108,7 @@ pub fn parse_projects(value: &Value) -> Vec<CloudEntry> {
                 name: p["name"].as_str().unwrap_or("Cloud computer").to_owned(),
                 org: identity.owner.map(|o| o.0.to_owned()),
                 updated: parse_time(&p["updated_at"]),
+                windows: p["computer_platform"] == "windows",
                 can_rename: allows("project.settings.manage"),
                 can_delete: allows("project.delete"),
                 can_manage_members: allows("project.member.manage"),

@@ -86,6 +86,44 @@ fn bubblewrap_binds_the_folder_writable_and_hides_credentials() {
     assert!(agent_state_paths("shell").is_empty());
 }
 
+/// A cloud computer has no sandbox but itself: its owner signs an Agent in
+/// there, with none of the Host's environment, and runs nothing else.
+#[test]
+fn a_cloud_computers_owner_only_signs_agents_in() {
+    crate::workspace::hosts::testing::install_fixture_providers();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().to_path_buf();
+    for program in ["codex", "pi"] {
+        std::fs::write(dir.join(program), "").unwrap();
+    }
+    let owner = OwnerSignIn {
+        search_dirs: vec!["/nowhere".into(), dir.clone()],
+    };
+    let prepared = owner.prepare(&dir, &Run::SignIn("codex".into())).unwrap();
+    assert_eq!(prepared.program, dir.join("codex"));
+    assert_eq!(prepared.args, ["login", "--device-auth"]);
+    let names: Vec<&str> = prepared.env.iter().map(|(k, _)| k.as_str()).collect();
+    assert!(
+        names.contains(&"PATH") && names.contains(&"HOME"),
+        "{names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| name.starts_with("CARGO")),
+        "{names:?}"
+    );
+    for unknown in ["pi", "missing"] {
+        let run = Run::SignIn(unknown.into());
+        assert_eq!(owner.prepare(&dir, &run), Err("launcher_unavailable"));
+    }
+    for run in [
+        Run::Shell,
+        Run::Command("id".into()),
+        Run::Agent("codex".into()),
+    ] {
+        assert_eq!(owner.prepare(&dir, &run), Err("sandbox_unavailable"));
+    }
+}
+
 /// A person at another computer signs this computer's Agent in: the
 /// Agent's own sign-in that needs no browser here, in the folder's
 /// sandbox with the Agent's own state writable (where it keeps what it

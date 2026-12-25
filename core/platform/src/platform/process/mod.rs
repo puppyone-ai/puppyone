@@ -29,9 +29,9 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
-pub use signals::{reset_signal_mask, stop_requested};
 #[cfg(all(unix, any(test, feature = "test-support")))]
 pub use signals::{block_all_signals, blocked_signals};
+pub use signals::{reset_signal_mask, stop_requested};
 
 use std::{
     io::Read,
@@ -285,19 +285,9 @@ pub fn tool_command(program: &str, args: &[String]) -> Command {
                 .find(|candidate| candidate.is_file())
                 .unwrap_or_else(|| std::path::PathBuf::from(program))
         };
-        let is_batch = resolved
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
-        let mut command = if is_batch {
-            let mut cmd = self::command("cmd.exe");
-            cmd.args(["/d", "/s", "/v:off", "/c"]).arg(&resolved).args(args);
-            cmd
-        } else {
-            let mut cmd = self::command(&resolved);
-            cmd.args(args);
-            cmd
-        };
+        let (program, prefix) = batch_invocation(&resolved);
+        let mut command = self::command(program);
+        command.args(prefix).args(args);
         hide_console_std(&mut command);
         command
     }
@@ -595,6 +585,58 @@ pub fn run_output_with(
         executable, args, root, input, timeout, cancel, options, None,
     )
 }
+/// What a person's program needs to find itself and its files, and none of this
+/// process's own secrets.
+pub fn clean_environment() -> Vec<(String, String)> {
+    const SAFE: &[&str] = &[
+        "LANG",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "COMMONPROGRAMFILES",
+        "COMMONPROGRAMFILES(X86)",
+        "SYSTEMDRIVE",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "OS",
+    ];
+    let path = super::environment::search_path();
+    let mut env = vec![("PATH".to_owned(), path.to_string_lossy().into_owned())];
+    let home = super::paths::home_dir().to_string_lossy().into_owned();
+    if !home.is_empty() {
+        if cfg!(windows) {
+            env.push(("USERPROFILE".into(), home.clone()));
+        }
+        env.push(("HOME".into(), home));
+    }
+    env.extend(std::env::vars().filter(|(k, _)| SAFE.contains(&k.to_ascii_uppercase().as_str())));
+    env
+}
+/// How `program` is started: a Windows batch file (what npm installs) only runs
+/// through the command interpreter.
+pub fn batch_invocation(program: &Path) -> (std::path::PathBuf, Vec<String>) {
+    let batch = cfg!(windows)
+        && program
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+    if !batch {
+        return (program.to_path_buf(), Vec::new());
+    }
+    let mut args: Vec<String> = ["/d", "/s", "/v:off", "/c"].map(str::to_owned).into();
+    args.push(program.to_string_lossy().into_owned());
+    ("cmd.exe".into(), args)
+}
 /// A stream's chunks as they arrive, on the thread that reads it.
 pub type OnChunk<'a> = dyn FnMut(&[u8]) + Send + 'a;
 /// Runs a user-approved shell command inside `root` with a sanitized,
@@ -632,42 +674,12 @@ pub fn run_chat_shell_command(
     let cwd = super::paths::process_cwd(root);
     #[cfg(windows)]
     {
-        const SAFE_WIN_ENV: &[&str] = &[
-            "SYSTEMROOT",
-            "WINDIR",
-            "COMSPEC",
-            "PATHEXT",
-            "HOMEDRIVE",
-            "HOMEPATH",
-            "APPDATA",
-            "LOCALAPPDATA",
-            "TEMP",
-            "TMP",
-            "PROGRAMDATA",
-            "PROGRAMFILES",
-            "PROGRAMFILES(X86)",
-            "COMMONPROGRAMFILES",
-            "COMMONPROGRAMFILES(X86)",
-            "SYSTEMDRIVE",
-            "NUMBER_OF_PROCESSORS",
-            "PROCESSOR_ARCHITECTURE",
-            "OS",
-        ];
         let mut owned_env = vec![(MANAGED_AGENT_ENV.to_owned(), "1".to_owned())];
+        owned_env.extend(clean_environment());
+        // Later entries win: `path` may carry the computer CLI.
         owned_env.push(("PATH".into(), path.to_string_lossy().into_owned()));
         if let Some(dir) = computer_context {
             owned_env.push((COMPUTER_CONTEXT_ENV.into(), dir.into()));
-        }
-        let home = super::paths::home_dir().to_string_lossy().into_owned();
-        if !home.is_empty() {
-            owned_env.push(("USERPROFILE".into(), home.clone()));
-            owned_env.push(("HOME".into(), home));
-        }
-        for (k, v) in std::env::vars() {
-            let upper = k.to_ascii_uppercase();
-            if SAFE_WIN_ENV.contains(&upper.as_str()) {
-                owned_env.push((k, v));
-            }
         }
         let env_refs: Vec<(&str, &str)> = owned_env
             .iter()
@@ -1023,7 +1035,9 @@ pub fn python_command_for_test() -> Command {
         }
         let mut fallback_roots: Vec<std::path::PathBuf> = Vec::new();
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            let programs = std::path::PathBuf::from(local).join("Programs").join("Python");
+            let programs = std::path::PathBuf::from(local)
+                .join("Programs")
+                .join("Python");
             if let Ok(entries) = std::fs::read_dir(programs) {
                 for entry in entries.flatten() {
                     fallback_roots.push(entry.path().join("python.exe"));

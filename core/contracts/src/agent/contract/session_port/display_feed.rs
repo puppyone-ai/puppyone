@@ -187,6 +187,9 @@ struct RunSession {
     runs: Vec<DurableRun>,
     /// The machine's list of the session's runs was read.
     listed: bool,
+    /// Runs known only from the Cloud's history, which names a turn by its own
+    /// id: the machine's list, once read, takes their place.
+    history: HashSet<String>,
     feed: Arc<SnapshotDisplayFeed>,
 }
 
@@ -259,6 +262,7 @@ impl RunSessions {
                 }
             } else {
                 index.insert(run.id.clone(), session.runs.len());
+                session.history.insert(run.id.clone());
                 session.runs.push(run.clone());
             }
         }
@@ -407,13 +411,14 @@ impl RunSessions {
     /// A complete history reply (including an empty chat), unlike an
     /// incremental cloud history page. Do not issue another GetRuns.
     pub fn install_listing(&self, session_id: &str, runs: &[DurableRun]) {
-        let mut sessions = self.sessions.lock().unwrap();
-        let session = sessions.entry(session_id.to_owned()).or_default();
-        session.listed = true;
-        for run in runs {
-            session.upsert(run);
-        }
-        self.publish(session);
+        let history = self
+            .sessions
+            .lock()
+            .unwrap()
+            .get_mut(session_id)
+            .map(|s| std::mem::take(&mut s.history))
+            .unwrap_or_default();
+        self.install_watch_snapshot(session_id, &history, runs.to_vec());
     }
 
     /// Reads the already-published display feed for `session_id` without

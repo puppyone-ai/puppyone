@@ -2516,7 +2516,7 @@ fn host_catalog_summary_refresh_and_invalidation_are_shared_across_principals() 
 fn catalog_never_advertises_missing_mismatched_or_signed_out_inspections_as_ready() {
     let inspection = |v| serde_json::from_value::<RuntimeInspection>(v).unwrap();
     let summary = inspection(
-        json!({"runtimes": (["gone","wrong","signed-out","good"].map(|id| json!({
+        json!({"runtimes": (["gone","wrong","signed-out","claude","good"].map(|id| json!({
             "descriptor": {"id": id, "displayName": id},
             "readiness":{"status":"ready", "code":"READY","selectable":true}
         })))}),
@@ -2532,6 +2532,10 @@ fn catalog_never_advertises_missing_mismatched_or_signed_out_inspections_as_read
             "message":"private account", "diagnostic":"secret"}})),
         ),
         (
+            "claude".into(),
+            inspection(json!({"readiness":{"code":"RUNTIME_SETUP_REQUIRED"}})),
+        ),
+        (
             "good".into(),
             inspection(json!({"selectedRuntimeId":"good"})),
         ),
@@ -2543,7 +2547,9 @@ fn catalog_never_advertises_missing_mismatched_or_signed_out_inspections_as_read
     assert_eq!(rows[0].availability, AgentAvailability::Unavailable);
     assert_eq!(rows[1].availability, AgentAvailability::Unavailable);
     assert_eq!(rows[2].availability, AgentAvailability::SignInRequired);
-    assert_eq!(rows[3].availability, AgentAvailability::Ready);
+    assert_eq!(rows[3].availability, AgentAvailability::SignInRequired);
+    assert!(rows[3].can_sign_in);
+    assert_eq!(rows[4].availability, AgentAvailability::Ready);
     let wire = serde_json::to_string(&rows).unwrap();
     assert!(!wire.contains("secret") && !wire.contains("private account"));
 }

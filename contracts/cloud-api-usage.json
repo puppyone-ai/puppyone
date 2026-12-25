@@ -103,7 +103,7 @@
       "method": "POST",
       "path": "/api/v1/auth/default-space",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:668"
+        "core/workspace/src/workspace/cloud/services.rs:672"
       ]
     },
     {
@@ -117,7 +117,7 @@
       "method": "POST",
       "path": "/api/v1/auth/personal-space",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:672"
+        "core/workspace/src/workspace/cloud/services.rs:676"
       ]
     },
     {
@@ -224,14 +224,14 @@
       "path": "/api/v1/content/{param}/commits",
       "sources": [
         "core/workspace/src/workspace/cloud/history.rs:131",
-        "desktop/app/src/features/cloud/catalog.rs:572"
+        "desktop/app/src/features/cloud/catalog.rs:573"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/content/{param}/ls",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:646"
+        "core/workspace/src/workspace/cloud/services.rs:650"
       ]
     },
     {
@@ -239,7 +239,7 @@
       "path": "/api/v1/hosts",
       "sources": [
         "core/workspace/src/cloud/auth/service.rs:881",
-        "core/workspace/src/workspace/hosts/remote.rs:494",
+        "core/workspace/src/workspace/hosts/remote.rs:499",
         "desktop/app/src/features/hosts/link.rs:1201"
       ]
     },
@@ -275,7 +275,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/access/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:414"
+        "core/workspace/src/workspace/hosts/remote.rs:419"
       ]
     },
     {
@@ -373,15 +373,15 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1114",
-        "core/workspace/src/workspace/hosts/service.rs:1223"
+        "core/workspace/src/workspace/hosts/service.rs:1123",
+        "core/workspace/src/workspace/hosts/service.rs:1232"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1305"
+        "core/workspace/src/workspace/hosts/service.rs:1314"
       ]
     },
     {
@@ -409,7 +409,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:472"
+        "core/workspace/src/workspace/hosts/remote.rs:477"
       ]
     },
     {
@@ -453,22 +453,22 @@
       "sources": [
         "core/workspace/src/cloud/publication/api.rs:323",
         "core/workspace/src/workspace/cloud/billing.rs:662",
-        "core/workspace/src/workspace/cloud/services.rs:660"
+        "core/workspace/src/workspace/cloud/services.rs:664"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:551"
+        "core/workspace/src/workspace/cloud/services.rs:555"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/organizations/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:567",
-        "core/workspace/src/workspace/cloud/services.rs:579"
+        "core/workspace/src/workspace/cloud/services.rs:571",
+        "core/workspace/src/workspace/cloud/services.rs:583"
       ]
     },
     {
@@ -482,42 +482,42 @@
       "method": "POST",
       "path": "/api/v1/organizations/{param}/invite",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:604"
+        "core/workspace/src/workspace/cloud/services.rs:608"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/organizations/{param}/members",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:593"
+        "core/workspace/src/workspace/cloud/services.rs:597"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/organizations/{param}/members/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:629"
+        "core/workspace/src/workspace/cloud/services.rs:633"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/organizations/{param}/members/{param}/role",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:619"
+        "core/workspace/src/workspace/cloud/services.rs:623"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/{param}/ownership/transfer",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:634"
+        "core/workspace/src/workspace/cloud/services.rs:638"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/",
       "sources": [
-        "core/workspace/src/workspace/cloud/catalog.rs:73"
+        "core/workspace/src/workspace/cloud/catalog.rs:75"
       ]
     },
     {
@@ -525,29 +525,29 @@
       "path": "/api/v1/projects/",
       "sources": [
         "core/workspace/src/cloud/publication/api.rs:208",
-        "core/workspace/src/workspace/cloud/services.rs:455",
-        "core/workspace/src/workspace/cloud/services.rs:464"
+        "core/workspace/src/workspace/cloud/services.rs:459",
+        "core/workspace/src/workspace/cloud/services.rs:468"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:542"
+        "core/workspace/src/workspace/cloud/services.rs:546"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:420"
+        "core/workspace/src/workspace/cloud/services.rs:424"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:503"
+        "core/workspace/src/workspace/cloud/services.rs:507"
       ]
     },
     {
@@ -696,21 +696,21 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/members",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:511"
+        "core/workspace/src/workspace/cloud/services.rs:515"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/members",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:530"
+        "core/workspace/src/workspace/cloud/services.rs:534"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/projects/{param}/members/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:522"
+        "core/workspace/src/workspace/cloud/services.rs:526"
       ]
     },
     {
@@ -729,7 +729,7 @@
         "core/workspace/src/workspace/cloud/opening.rs:507",
         "core/workspace/src/workspace/cloud/opening.rs:530",
         "core/workspace/src/workspace/cloud/opening.rs:597",
-        "core/workspace/src/workspace/cloud/sandbox.rs:280"
+        "core/workspace/src/workspace/cloud/sandbox.rs:283"
       ]
     },
     {
@@ -794,16 +794,16 @@
       "method": "PUT",
       "path": "/api/v1/projects/{param}/workbench/sandbox",
       "sources": [
-        "core/workspace/src/workspace/cloud/sandbox.rs:342",
-        "core/workspace/src/workspace/cloud/services.rs:495"
+        "core/workspace/src/workspace/cloud/sandbox.rs:348",
+        "core/workspace/src/workspace/cloud/services.rs:499"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/screen/session",
       "sources": [
-        "core/workspace/src/workspace/cloud/sandbox.rs:449",
-        "core/workspace/src/workspace/cloud/sandbox.rs:497"
+        "core/workspace/src/workspace/cloud/sandbox.rs:455",
+        "core/workspace/src/workspace/cloud/sandbox.rs:503"
       ]
     }
   ],
@@ -847,14 +847,14 @@
     {
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:904",
-        "core/workspace/src/workspace/hosts/testing.rs:246"
+        "core/workspace/src/workspace/hosts/remote.rs:910",
+        "core/workspace/src/workspace/hosts/testing.rs:255"
       ]
     },
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:906"
+        "core/workspace/src/workspace/hosts/remote.rs:912"
       ]
     },
     {

@@ -9,7 +9,7 @@ use crate::ui::{
     appearance::ActiveAppearance,
     components::{
         Button, ButtonVariant, COMPUTER_COLORS, ComputerMark, Icon, IconButton, PersonMark,
-        Spinner, SurfaceFrame, computer_color_label_key, tooltip,
+        Segment, SegmentedControl, Spinner, SurfaceFrame, computer_color_label_key, tooltip,
     },
 };
 use crate::workspace::cloud::machines::{OrganizationMembership, mark_initial, mark_tone};
@@ -467,6 +467,29 @@ impl NewCloudMachine {
                     .child(real_subtitle),
             );
 
+        // Linux unless chosen otherwise; hidden where only Linux is offered.
+        let system_picker = chosen.is_some_and(|org| org.offers_windows).then(|| {
+            let option = |label: &'static str, windows: bool| {
+                Segment::new(label)
+                    .selector(format!("ade-new-machine-system-{}", label.to_lowercase()))
+                    .selected(sheet.windows == windows)
+                    .on_select({
+                        let host = cx.weak_entity();
+                        move |_, cx| {
+                            let _ = host.update(cx, |s, cx| s.select_windows(windows, cx));
+                        }
+                    })
+            };
+            h_flex()
+                .w_full()
+                .justify_center()
+                .mb(px(visuals::components().launcher.new_machine_gap))
+                .child(
+                    SegmentedControl::new("ade-new-machine-system")
+                        .segments([option("Linux", false), option("Windows", true)]),
+                )
+        });
+
         let mut color_row = h_flex()
             .w_full()
             .max_w(px(278.))
@@ -565,6 +588,7 @@ impl NewCloudMachine {
             .w_full()
             .items_center()
             .child(name_block)
+            .children(system_picker)
             .child(color_row)
             .child(owner_section.mt(px(visuals::spacing().wide)))
             .when_some(sheet.error.clone(), |d, err| {

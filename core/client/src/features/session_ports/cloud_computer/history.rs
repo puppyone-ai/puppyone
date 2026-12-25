@@ -60,6 +60,8 @@ struct TurnBuilder {
     run: DurableRun,
     text_slots: HashMap<String, String>,
     text_order: Vec<String>,
+    /// Messages said in full, with how many tools had run by then.
+    said: HashMap<String, usize>,
     tool_order: Vec<String>,
     tools: HashMap<String, DurableToolCall>,
 }
@@ -242,9 +244,22 @@ pub fn map_run_state(raw: &str, fallback: DurableRunState) -> DurableRunState {
         .unwrap_or(fallback)
 }
 
-fn upsert_text_slot(builder: &mut TurnBuilder, key: &str, text: &str, append: bool) {
+fn upsert_text_slot(builder: &mut TurnBuilder, item: &str, text: &str, append: bool) {
+    // An Agent may name every message of a turn alike. What comes after one was
+    // said in full, or after a tool that followed it, is its next message.
+    let mut key = item.to_owned();
+    while let Some(&tools) = builder.said.get(&key) {
+        if !append && tools == builder.tool_order.len() {
+            break;
+        }
+        key.push('+');
+    }
+    let key = key.as_str();
     if !builder.text_slots.contains_key(key) {
         builder.text_order.push(key.to_owned());
+    }
+    if !append {
+        builder.said.insert(key.to_owned(), builder.tool_order.len());
     }
     let next = if append {
         let mut s = builder.text_slots.get(key).cloned().unwrap_or_default();
@@ -257,6 +272,9 @@ fn upsert_text_slot(builder: &mut TurnBuilder, key: &str, text: &str, append: bo
     let mut joined = String::new();
     for slot in &builder.text_order {
         if let Some(piece) = builder.text_slots.get(slot) {
+            if slot.ends_with('+') {
+                joined.push_str("\n\n");
+            }
             joined.push_str(piece);
         }
     }
@@ -362,7 +380,7 @@ fn apply_event_to_turn(
                 payload.get("content").and_then(Value::as_str),
             ]) {
                 upsert_text_slot(builder, slot, text, false);
-            } else if builder.text_order.last().is_some_and(|id| id == slot) {
+            } else if builder.text_order.last().is_some_and(|id| id.trim_end_matches('+') == slot) {
                 builder.run.reply_phase =
                     Some(crate::agent::contract::session_port::ReplyPhase::Completed);
             }

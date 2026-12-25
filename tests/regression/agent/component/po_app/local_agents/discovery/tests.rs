@@ -169,7 +169,11 @@ fn found_agents_show_while_the_scan_runs_and_a_refresh_keeps_them_until_it_knows
     assert_eq!(cx.update(super::store).entity_id(), store.entity_id());
     store.read_with(cx, |s, _| assert!(s.scanning && !s.refreshing));
     script.scan.send_blocking(()).unwrap();
-    until(cx, |cx| ids(&store, cx).contains(&"codex"));
+    // Each Agent shows as it is found, in no fixed order.
+    until(cx, |cx| {
+        let shown = ids(&store, cx);
+        shown.contains(&"codex") && shown.contains(&"claude")
+    });
     assert_eq!(ids(&store, cx), ["claude", "codex", "puppyone-agent"]);
     store.read_with(cx, |s, _| {
         assert!(s.scanning);

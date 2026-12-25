@@ -140,6 +140,7 @@ fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
     }];
     let entries = vec![
         catalog::CloudEntry {
+            windows: false,
             id: "proj-old".into(),
             name: "Older".into(),
             org: Some("org-1".into()),
@@ -150,6 +151,7 @@ fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
             appearance: None,
         },
         catalog::CloudEntry {
+            windows: false,
             id: "proj-new".into(),
             name: "Newer".into(),
             org: Some("org-1".into()),

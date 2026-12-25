@@ -118,6 +118,7 @@
   "agent.approval.next": "下一条请求",
   "agent.approval.previous": "上一条请求",
   "agent.approval.runCommand": "允许运行这条命令吗？",
+  "agent.approval.operateDesktop": "允许操作这台电脑的桌面吗？",
   "agent.approval.runPython": "允许运行这段 Python 脚本吗？",
   "agent.chip.openInBrowser": "点击在右侧栏浏览器中打开",
   "agent.chip.openInPreview": "点击在右侧栏预览查看",

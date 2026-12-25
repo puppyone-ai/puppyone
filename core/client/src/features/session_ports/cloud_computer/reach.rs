@@ -112,7 +112,7 @@ pub fn is_no_host(error: &SessionPortError) -> bool {
 
 /// The device `id` once it is online with a folder to share.
 fn answering(devices: &[Device], id: &str) -> Option<CloudComputerHost> {
-    let device = devices.iter().find(|d| d.id.eq_ignore_ascii_case(id))?;
+    let device = devices.iter().find(|d| d.matches_address(id))?;
     let folder = device.resolve_folder(None, Capability::Agent)?;
     Some(CloudComputerHost {
         device_id: device.id.clone(),

@@ -883,7 +883,11 @@ impl ComputerAgents {
                 catalog,
                 chats,
             }) => {
-                entry.host_device_id = Some(host.device_id.clone());
+                // Its registration, which chat history is read by, comes from the
+                // computer's status; a `vm:` address is not one.
+                if !host.device_id.starts_with("vm:") {
+                    entry.host_device_id = Some(host.device_id.clone());
+                }
                 entry.state = ComputerState::Reached(host.clone());
                 entry.apply_catalog(catalog.capabilities);
                 if let Some(chats) = chats {

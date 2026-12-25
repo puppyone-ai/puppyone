@@ -118,6 +118,7 @@
   "agent.approval.next": "Next request",
   "agent.approval.previous": "Previous request",
   "agent.approval.runCommand": "Run this command?",
+  "agent.approval.operateDesktop": "Operate this computer’s desktop?",
   "agent.approval.runPython": "Run this Python script?",
   "agent.chip.openInBrowser": "Click to open in right sidebar browser",
   "agent.chip.openInPreview": "Click to view in right sidebar",
