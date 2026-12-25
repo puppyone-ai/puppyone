@@ -1,9 +1,8 @@
 import type { RunState } from '../types';
 import { fallback } from './fallback';
 
-export type ChatCore = Pick<typeof import('@/packages/chat-wasm/chat_core'),
-  'history_order' | 'history_state' | 'stream_plan' | 'tool_cuts'>;
-
+import type { ChatCore } from './contract';
+export type { ChatCore } from './contract';
 export { Frame } from './fallback';
 
 async function loadWasm(): Promise<ChatCore> {

@@ -1,6 +1,6 @@
 import type { Port, Session } from '@/packages/host-wasm/host_core';
 import { certificate, hostSocket, type Caller } from './identity';
-import type { Run, RunEvent } from './directory';
+import type { Run, RunEvent } from './runTypes';
 
 type Reply = { resolve: (result: unknown) => void; reject: (error: Error) => void };
 type Push = { subscription_id: string } & (

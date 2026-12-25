@@ -287,17 +287,19 @@ function HomeGridEmptyOrRows({
     >
       {rows.map((row, rowIdx) => (
         <div key={`row-${rowIdx}`} className="ade-home-grid-row" style={{ width: rowWidth, gap: metrics.gap }}>
-          {row.map(item =>
-            item.kind === 'creation' ? (
+          {row.map(item => {
+            if (item.kind === 'creation') return (
               <CreatingHomeCard
                 key={item.key}
                 creation={item.creation}
                 width={metrics.cardWidth}
                 onOpenStatus={onNewMachine}
               />
-            ) : item.kind === 'personal' ? (
+            );
+            if (item.kind === 'personal') return (
               <PersonalComputer key={item.key} host={item.host} view="home" width={metrics.cardWidth} />
-            ) : (
+            );
+            return (
               <MachineHomeCard
                 key={item.key}
                 machine={item.machine}
@@ -306,8 +308,8 @@ function HomeGridEmptyOrRows({
                 onFocusScreen={onFocusScreen}
                 onRegisterGlass={onRegisterGlass}
               />
-            ),
-          )}
+            );
+          })}
         </div>
       ))}
     </div>

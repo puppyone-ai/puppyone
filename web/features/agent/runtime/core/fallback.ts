@@ -1,5 +1,5 @@
 import type { RunState } from '../types';
-import type { ChatCore } from './chatCore';
+import type { ChatCore } from './contract';
 
 // Keep the runtime import lazy. Parity tests check these codes against the
 // generated bindings, including when the module is disabled by browser policy.

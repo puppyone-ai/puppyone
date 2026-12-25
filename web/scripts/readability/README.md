@@ -1,6 +1,6 @@
 # Frontend readability gates
 
-Run from `frontend/`:
+Run from `web/`:
 
 ```sh
 npm run lint
@@ -9,7 +9,7 @@ npm run test:readability-gates
 npm run lint:baselines -- <base-commit>
 ```
 
-Both scans cover the entire `frontend/`, and root `packages/` if it exists,
+Both scans cover the entire `web/`, and root `packages/` if it exists,
 including tests and tooling. Generated builds, dependencies, coverage and generated Next types
 are excluded. ESLint retains `next/core-web-vitals` unchanged and adds complexity
 20, depth 4, parameters 5, no nested ternaries, 800 file lines and 300 function
@@ -17,9 +17,9 @@ lines (both line rules skip comments and blank lines). It uses the native
 `eslint-suppressions.json` format. No product code was changed to seed the gates.
 
 Next 15's in-process lint pass does not apply CLI bulk suppressions, so its build
-lint pass is disabled; the dedicated `frontend-readability.yml` workflow runs
+lint pass is disabled; the `web-client.yml` workflow runs
 the complete ESLint CLI gate before unit tests and build. Type checking remains
-enabled in `next build`. The existing backend and frontend workflows are untouched.
+enabled in `next build`. The existing backend and web workflows are untouched.
 
 Dependency-cruiser includes TypeScript type-only imports, re-exports and dynamic
 imports. `tsconfig.dependencies.json` inherits the application configuration and
@@ -27,7 +27,7 @@ keeps only the `@/` alias and the `@puppyone/localization` / `@puppyone/shared-u
 aliases of the vendored Desktop UI (`packages/desktop-ui`), dropping the type-only
 shims. Normal `@/` aliases and installed
 `@puppyone/cloud-core` exports resolve to source. Missing local imports fail rather than disappearing from the graph.
-Shared UI and package sources may depend on one another, but never on frontend
+Shared UI and package sources may depend on one another, but never on web
 application code.
 
 The vendored Desktop UI is Electron's code, never edited here (`npm run
@@ -74,11 +74,11 @@ package-to-application or unresolved-local violations. These are resolved file
 edges/cycles, not the issue's directory-level cycle estimate or import-statement
 counts.
 
-The existing hook error is `frontend/contexts/VersionWebSocketContext.tsx:61`
+The existing hook error is `web/contexts/VersionWebSocketContext.tsx:61`
 (`_useProjectId` calls `useContext`). It is preserved and individually baselined.
 The previous default lint scope omitted `contexts/`, `features/`, shared UI and
 root packages: 75 warnings/0 errors on that scope; 103 warnings/1 error when
-running the same old rules over the full frontend. Flat config gives identical
+running the same old rules over the full web. Flat config gives identical
 diagnostics on both original inputs. Root packages add 2 existing warnings, for
 105 unsuppressed warnings overall. Warning severity has not changed.
 
