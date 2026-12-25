@@ -17,9 +17,11 @@
 use super::agent_executor::{
     CatalogRevision, HOST_VIRTUAL_WINDOW_ID, RemoteTurns, channel_services,
 };
+use super::config::HostConfig;
 #[cfg(test)]
 use super::config::KeyStorage;
-use super::config::{HostConfig, Records};
+#[cfg(test)]
+use super::config::Records;
 use super::model_access::{HostSlot, host_access};
 use super::publish::install_cloud_publisher;
 use super::records::records_location;
@@ -30,9 +32,9 @@ use crate::agent::model_connections::ModelConnectionService;
 use crate::agent::storage::chat_record_store::ChatRecordStore;
 use crate::workspace::hosts::access::AgentAuthority;
 use crate::workspace::hosts::agent_session::LocalChannel1Server;
-use crate::workspace::hosts::process::{HostProcessOptions, run_host, state_dir};
+use crate::workspace::hosts::process::{HostProcessOptions, run_host};
 use crate::workspace::hosts::remote::runtime;
-use crate::workspace::hosts::service::{Gateways, HostService, ProcessMethods};
+use crate::workspace::hosts::service::{Gateways, ProcessMethods};
 #[cfg(test)]
 use po_host_core::authority;
 use po_providers::{AgentHostOptions, start_production_host};
@@ -56,6 +58,11 @@ pub struct Seams {
 pub(crate) fn run_with(config: &HostConfig, seams: Seams) -> i32 {
     let modules = crate::workspace::hosts::process::HostModules {
         execute: Some(Arc::new(po_host_execute::NativeShell)),
+        files: Some(po_host_files::module()),
+        git: Some(po_host_git::service),
+        terminal: Some(po_host_terminal::service),
+        screen: true,
+        agent_runtime: true,
         ..Default::default()
     };
     po_host_core::start(config, modules, false, |options, machine| {
@@ -70,28 +77,13 @@ pub fn serve(
     machine_id: Option<uuid::Uuid>,
     seams: Seams,
 ) -> i32 {
+    options.gateways = seams.gateways.clone();
+    if let Err(error) = po_host_core::enrollment::before_records(config, &options) {
+        po_platform::diagnosticln!("PuppyOne Host could not enroll: {error}");
+        return 1;
+    }
     let agent_authority = options.agent_authority;
     let keys = options.keys.clone();
-    // A new cloud computer keeps its chat records in the Cloud as its device:
-    // it enrolls before the engine that keeps them starts.
-    if config.records == Records::Cloud
-        && let (Some(enrollment), Some(api)) = (&config.enrollment, &config.deployment)
-        && HostService::active_device(&state_dir(&config.data_dir)).is_none()
-    {
-        let enrolling = HostService::new(
-            state_dir(&config.data_dir),
-            vec![config.data_dir.clone()],
-            &config.version,
-            seams.gateways.clone(),
-            keys.clone(),
-            None,
-        );
-        if let Err(error) = enrolling.configure(api) {
-            po_platform::diagnosticln!("PuppyOne Host could not use {api}: {error}");
-            return 1;
-        }
-        super::enrollment::enroll_first(&enrolling, api, enrollment);
-    }
     let records = match records_location(config, keys.clone()) {
         Ok(records) => records,
         Err(error) => {
@@ -178,20 +170,16 @@ pub fn serve(
         tend_clis(handle.clone(), manifest, layout, runner, revision.clone());
     }
     let engine = handle.clone();
-    // A new cloud computer enrolls itself once its code arrives.
-    let enrolling = config.enrollment.clone().zip(config.deployment.clone());
+    let on_start = options.started.take();
     options.channel1 = Some(Arc::new(remote_service));
-    options.gateways = seams.gateways;
     options.started = Some(Box::new(move |service| {
         *host.lock().unwrap() = std::sync::Arc::downgrade(service);
         if service.sharing_available() {
             super::session_statuses::forward(&engine, service);
         }
         service.add_methods(process_methods(models, engine, revision));
-        if let Some((enrollment, api)) = enrolling
-            && service.sharing_available()
-        {
-            super::enrollment::watch(service, api, enrollment);
+        if let Some(started) = on_start {
+            started(service);
         }
     }));
     let code = run_host(&config.data_dir, &config.version, options);
@@ -295,12 +283,12 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
-    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/serve_tests.rs"]
+    #[path = "../../../../../tests/regression/agent/integration/puppyone_host/host/serve_tests.rs"]
     mod serve;
 
-    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/serve_agent_tests.rs"]
+    #[path = "../../../../../tests/regression/agent/integration/puppyone_host/host/serve_agent_tests.rs"]
     mod agent;
 
-    #[path = "../../../../tests/regression/agent/integration/puppyone_host/host/channel1_parity_tests.rs"]
+    #[path = "../../../../../tests/regression/agent/integration/puppyone_host/host/channel1_parity_tests.rs"]
     mod channel1_parity;
 }

@@ -57,6 +57,19 @@ impl WslSandbox {
         Some(sandbox)
     }
 
+    /// Check the sandbox's own PATH without executing the requested program
+    /// or mounting a workspace. No Windows PATH or interactive shell profile.
+    pub fn has_program(&self, name: &str) -> bool {
+        if !valid_name(name) {
+            return false;
+        }
+        let base = Self::base_args();
+        let mut args = vec!["/usr/bin/bwrap"];
+        args.extend(base.iter().map(String::as_str));
+        args.extend(["--", "/bin/sh", "-c", r#"command -v "$1""#, "sh", name]);
+        self.query(&args).is_some_and(|path| path.starts_with('/'))
+    }
+
     fn prefix(&self) -> Vec<String> {
         [
             "--distribution",

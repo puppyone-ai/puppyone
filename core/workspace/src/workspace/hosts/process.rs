@@ -82,20 +82,86 @@ pub fn keys() -> Keys {
 /// Callback invoked once a [`HostService`] has been created (before it starts).
 pub type HostStartedCallback = Box<dyn FnOnce(&Arc<HostService>) + Send>;
 
-/// Services selected by the executable. The shared transport never chooses
-/// a native command implementation or infers one from a folder sandbox.
+/// Hooks into the shared wire protocol. Only the binary chooses implementations.
+pub type GitFactory = fn(Arc<super::exec::FolderSandbox>) -> Option<Arc<super::git::GitService>>;
+pub type TerminalFactory = fn(Arc<super::exec::FolderSandbox>) -> Arc<dyn super::exec::Execution>;
+pub type FilesControl =
+    fn(&HostService, &str, &serde_json::Value) -> Result<serde_json::Value, String>;
+
+#[derive(Clone, Copy)]
+pub struct FilesModule {
+    pub available: fn() -> bool,
+    pub control: FilesControl,
+}
+
 #[derive(Clone, Default)]
 pub struct HostModules {
     pub host_version: Option<&'static str>,
     pub execute: Option<Arc<dyn super::exec::Execution>>,
-    pub profile: HostProfile,
+    pub files: Option<FilesModule>,
+    pub git: Option<GitFactory>,
+    pub terminal: Option<TerminalFactory>,
+    pub screen: bool,
+    pub agent_runtime: bool,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub enum HostProfile {
-    #[default]
-    Full,
-    ExecuteOnly,
+impl HostModules {
+    pub fn profile(&self) -> &'static str {
+        match (
+            self.files.is_some(),
+            self.git.is_some(),
+            self.screen,
+            self.terminal.is_some(),
+            self.agent_runtime,
+        ) {
+            (false, false, false, false, false) => "execute-only",
+            (true, true, true, true, false) => "human-agent",
+            (true, true, true, true, true) => "full",
+            _ => "custom",
+        }
+    }
+
+    /// Installed services are not grants. The effective folder capabilities
+    /// also need a functioning platform backend and the owner's approval.
+    pub fn installed(&self) -> Vec<&'static str> {
+        [
+            ("execute", self.execute.is_some()),
+            ("files", self.files.is_some()),
+            ("git", self.git.is_some()),
+            ("screen", self.screen),
+            ("terminal", self.terminal.is_some()),
+            ("agent-runtime", self.agent_runtime),
+        ]
+        .into_iter()
+        .filter_map(|(name, on)| on.then_some(name))
+        .collect()
+    }
+
+    pub fn valid(&self) -> bool {
+        self.execute.is_some()
+            && (self.files.is_some()
+                || (self.git.is_none() && self.terminal.is_none() && !self.agent_runtime))
+    }
+
+    pub fn folder_access(
+        &self,
+        authority: super::access::AgentAuthority,
+        sandbox: bool,
+        channel1: bool,
+    ) -> super::access::FolderAccess {
+        let Some(files) = self.files else {
+            return Default::default();
+        };
+        let mut access = super::access::FolderAccess::for_host(
+            (files.available)(),
+            sandbox,
+            authority,
+            channel1 && self.agent_runtime,
+        );
+        access.execution.git &= self.git.is_some();
+        access.execution.terminal &= self.terminal.is_some();
+        access
+    }
 }
 
 /// How a Host process is put together. The desktop's Host keeps its device
@@ -150,13 +216,13 @@ impl Default for HostProcessOptions {
 /// Without the release gate ([`super::AVAILABLE`]) a gated Host still runs
 /// (it serves this computer's own Agents), but never shares a folder.
 pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions) -> i32 {
-    if options.modules.profile == HostProfile::ExecuteOnly
-        && (options.modules.execute.is_none()
-            || options.channel1.is_some()
-            || !options.gated
-            || options.agent_authority != super::access::AgentAuthority::PersonalOwner)
+    if (!options.modules.agent_runtime && options.channel1.is_some())
+        || (options.modules.files.is_none()
+            && options.modules.execute.is_some()
+            && (!options.gated
+                || options.agent_authority != super::access::AgentAuthority::PersonalOwner))
     {
-        po_platform::diagnosticln!("Invalid Execute-only Host configuration");
+        po_platform::diagnosticln!("Incompatible deployment or Channel 1 configuration");
         return 2;
     }
     let sharing = shares(options.gated, super::AVAILABLE);
@@ -174,21 +240,20 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
         if probe.is_ok() {
             return 0;
         }
-        let (sandbox, supported) = match options.modules.profile {
-            HostProfile::ExecuteOnly => (None, super::access::FolderAccess::default()),
-            HostProfile::Full => {
-                let sandbox = Mechanism::detect();
-                let access = super::access::FolderAccess::for_host(
-                    crate::platform::capabilities::Capabilities::probe()
-                        .host_sharing
-                        .is_available(),
-                    sandbox.is_some(),
-                    options.agent_authority,
-                    options.channel1.is_some(),
-                );
-                (sandbox, access)
-            }
-        };
+        if !options.modules.valid() {
+            po_platform::diagnosticln!("Invalid Host module configuration");
+            return 2;
+        }
+        let sandbox = (options.modules.git.is_some()
+            || options.modules.terminal.is_some()
+            || options.modules.agent_runtime)
+            .then(Mechanism::detect)
+            .flatten();
+        let supported = options.modules.folder_access(
+            options.agent_authority,
+            sandbox.is_some(),
+            options.channel1.is_some(),
+        );
         let host = HostService::with_access(
             dir.clone(),
             vec![app_data.to_path_buf()],

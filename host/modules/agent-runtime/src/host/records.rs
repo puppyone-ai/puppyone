@@ -70,5 +70,5 @@ pub fn records_location(config: &HostConfig, keys: Keys) -> Result<RecordsLocati
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/agent/integration/puppyone_host/host/records_tests.rs"]
+#[path = "../../../../../tests/regression/agent/integration/puppyone_host/host/records_tests.rs"]
 mod integration_tests;

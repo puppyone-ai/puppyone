@@ -268,7 +268,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:66"
+        "core/workspace/src/workspace/hosts/service.rs:65"
       ]
     },
     {
@@ -373,15 +373,15 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1080",
-        "core/workspace/src/workspace/hosts/service.rs:1184"
+        "core/workspace/src/workspace/hosts/service.rs:1114",
+        "core/workspace/src/workspace/hosts/service.rs:1223"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1266"
+        "core/workspace/src/workspace/hosts/service.rs:1305"
       ]
     },
     {

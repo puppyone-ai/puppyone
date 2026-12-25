@@ -35,6 +35,7 @@ fn unattended_pairing_is_rejected_without_opening_a_browser() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("interactive terminal"));
 }
 
+#[cfg(not(feature = "files"))]
 #[test]
 fn execute_only_rejects_cloud_configuration_before_claiming_an_identity() {
     let dir = tempfile::tempdir().unwrap();
@@ -56,10 +57,43 @@ fn execute_only_rejects_cloud_configuration_before_claiming_an_identity() {
 }
 
 #[test]
-fn execute_only_uses_control_protocol_without_sharing_folders_or_starting_agents() {
+fn standalone_personal_host() {
+    check_host(false)
+}
+
+#[cfg(feature = "files")]
+#[test]
+fn cloud_host_without_an_agent_does_not_offer_personal_device_grants() {
+    check_host(true)
+}
+
+#[cfg(feature = "files")]
+#[test]
+fn managed_agent_installation_requires_the_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let result = launch(dir.path())
+        .args(["--headless", "--cli-manifest", "manifest.json"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Agent Runtime"));
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+}
+
+fn check_host(cloud: bool) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let mut host = Host(launch(root).spawn().unwrap());
+    let mut cmd = launch(root);
+    if cloud {
+        cmd.args([
+            "--headless",
+            "--records",
+            "cloud",
+            "--deployment",
+            "http://127.0.0.1:1/api/v1",
+        ]);
+    }
+    let mut host = Host(cmd.spawn().unwrap());
     let deadline = Instant::now() + Duration::from_secs(30);
     runtime().block_on(async {
         let peer = loop {
@@ -84,12 +118,43 @@ fn execute_only_uses_control_protocol_without_sharing_folders_or_starting_agents
         let s = peer.call("status", json!({})).await.unwrap();
         assert_eq!(s["hostVersion"], puppyone_host::HOST_VERSION);
         assert_eq!(s["hostProtocol"], control::HOST_PROTOCOL);
-        assert_eq!(s["hostProfile"], "execute-only");
-        assert!(s["machineId"].is_string());
+        let modules = puppyone_host::modules();
+        assert_eq!(s["hostProfile"], modules.profile());
+        assert_eq!(s["hostModules"], json!(modules.installed()));
+        assert_eq!(
+            s["hostDeployment"],
+            if cloud { "cloud" } else { "personal" }
+        );
+        assert_eq!(s["machineId"].is_string(), !cloud);
         assert_eq!(s["folders"], json!([]));
-        assert_eq!(s["supported"]["read"], false);
-        assert_eq!(s["supported"]["write"], false);
-        assert!(s["screenMode"].is_null() && s["sandbox"].is_null());
+        assert_eq!(s["supported"]["execution"]["agent"], false);
+        if !cfg!(feature = "files") {
+            assert_eq!(s["supported"]["read"], false);
+            assert_eq!(s["supported"]["write"], false);
+            assert!(s["sandbox"].is_null());
+        } else if cloud {
+            assert_eq!(s["supported"]["read"], true);
+            assert!(s["deviceExec"].is_null());
+            let owner = json!({"accountId":"1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f",
+                               "deviceId":"0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f"});
+            assert_eq!(
+                peer.call("registryList", owner.clone()).await.unwrap(),
+                json!([])
+            );
+            let mut denied = owner;
+            denied["folderId"] = json!("6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f");
+            denied["agent"] = json!(true);
+            assert_eq!(
+                peer.call("registrySetExecution", denied.clone())
+                    .await
+                    .unwrap_err(),
+                "sandbox_unavailable"
+            );
+            assert!(peer.call("registryRemove", denied).await.is_err());
+        }
+        if cloud || !cfg!(feature = "screen") {
+            assert!(s["screenMode"].is_null());
+        }
         assert_ne!(s["deviceExec"], true);
         for (name, args) in [
             ("setDeviceExec", json!({"enabled":true})),
