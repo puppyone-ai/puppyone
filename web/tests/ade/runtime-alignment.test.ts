@@ -17,7 +17,7 @@ let library: AdeLibraryStore;
 let pool: AdeMachinePool;
 beforeEach(() => {
   vi.useFakeTimers(); localStorage.clear(); sessionStorage.clear(); api.raw.mockReset(); api.stream.mockReset();
-  library = new AdeLibraryStore('runtime'); pool = new AdeMachinePool(library); pool.setCurrentUserId('owner');
+  library = new AdeLibraryStore('runtime'); pool = new AdeMachinePool(library, 'owner');
 });
 afterEach(() => { pool.dispose(); byoStore.resetForTests(); vi.useRealTimers(); });
 function saved(provider: string) {
@@ -184,8 +184,13 @@ it('projects outcome-unknown, final words, and late content without reviving a t
 
 it('splits UTF-8 at tool boundaries without breaking emoji or confusing a completed reply with a terminal run', () => {
   const tool: AgentTool = { call_id: 'x', name: 'read', state: 'completed', input: {}, text_offset: 7 };
-  const legacy = { ...tool, text_offset: undefined };
-  expect(replyParts('你😄done', '你😄done', [tool, legacy])).toEqual([{ tools: [legacy] }, { text: '你😄' }, { tools: [tool] }, { text: 'done' }]);
+  const legacy = { ...tool, call_id: 'legacy', text_offset: undefined };
+  // session_port/port.rs::text_layout places missing offsets last in a mixed
+  // transcript. A fully legacy transcript still puts all tools before text.
+  expect(replyParts('你😄done', '你😄done', [tool, legacy])).toEqual([
+    { text: '你😄' }, { tools: [tool] }, { text: 'done' }, { tools: [legacy] },
+  ]);
+  expect(replyParts('你😄done', '你😄done', [legacy])).toEqual([{ tools: [legacy] }, { text: '你😄done' }]);
   expect(replyStreaming(makeRun({ state: 'running', snapshot: { reply_phase: 'completed' } }))).toBe(false);
 });
 

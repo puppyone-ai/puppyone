@@ -299,3 +299,30 @@ pub(super) fn terminate_descendants(root_pid: u32) {
 #[cfg(test)]
 #[path = "../../../../../tests/regression/platform/integration/po_platform/process/windows.rs"]
 mod integration_tests;
+
+pub(super) fn unprivileged_user() -> bool {
+    use ::windows::Win32::{
+        Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    let mut token = HANDLE::default();
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut length = 0;
+    // SAFETY: the token belongs to this process, the buffer has the exact
+    // queried type and size, and the owned handle is closed once.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let size = std::mem::size_of::<TOKEN_ELEVATION>() as u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(std::ptr::addr_of_mut!(elevation).cast()),
+            size,
+            &mut length,
+        );
+        let _ = CloseHandle(token);
+        ok.is_ok() && length == size && elevation.TokenIsElevated == 0
+    }
+}

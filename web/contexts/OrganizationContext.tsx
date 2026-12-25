@@ -13,6 +13,8 @@ import { useAuth } from '@/contexts/SupabaseAuthProvider';
 interface OrganizationContextValue {
   orgs: OrganizationInfo[];
   currentOrg: OrganizationInfo | null;
+  /** Display hints only, never a membership or an API request scope. */
+  pendingOrgId: string | null;
   isLoading: boolean;
   /** Set when the org list failed to load — lets pages show an error/retry
    *  state instead of spinning forever waiting for a `currentOrg` that will
@@ -53,8 +55,8 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
   } catch { /* Storage can be disabled; selection remains usable. */ }
   const preferredId = selection?.userId === userId ? selection.orgId : stored;
   const defaults = orgs.filter(o => o.is_default);
-  const currentOrg = orgs.find(o => o.id === preferredId)
-    ?? (orgs.length === 1 ? orgs[0] : defaults.length === 1 ? defaults[0] : null) ?? null;
+  const fallback = orgs.length === 1 ? orgs : defaults;
+  const currentOrg = orgs.find(o => o.id === preferredId) ?? (fallback.length === 1 ? fallback[0]! : null);
   const currentOrgId = currentOrg?.id;
 
   const refreshOrgs = useCallback(async () => {
@@ -79,6 +81,7 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
       value={{
         orgs,
         currentOrg,
+        pendingOrgId: isOrgsLoading || orgsError ? preferredId : null,
         isLoading: !isAuthReady || isOrgsLoading,
         error: (orgsError as Error) ?? null,
         switchOrg,

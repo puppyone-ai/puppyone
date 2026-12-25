@@ -646,25 +646,29 @@ impl Shell {
             }
             Step::Click(x, y) => {
                 let position = point(px(*x), px(*y));
-                window.dispatch_event(
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        button: MouseButton::Left,
-                        position,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                        first_mouse: false,
-                    }),
-                    cx,
-                );
-                window.dispatch_event(
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                    }),
-                    cx,
-                );
+                // A template action can read or update Shell. Dispatch outside
+                // the scenario's Shell lease, as a real platform click does.
+                window.defer(cx, move |window, cx| {
+                    window.dispatch_event(
+                        PlatformInput::MouseDown(MouseDownEvent {
+                            button: MouseButton::Left,
+                            position,
+                            modifiers: Modifiers::default(),
+                            click_count: 1,
+                            first_mouse: false,
+                        }),
+                        cx,
+                    );
+                    window.dispatch_event(
+                        PlatformInput::MouseUp(MouseUpEvent {
+                            button: MouseButton::Left,
+                            position,
+                            modifiers: Modifiers::default(),
+                            click_count: 1,
+                        }),
+                        cx,
+                    );
+                });
             }
             Step::GitCommit(index) => {
                 let index = *index;
@@ -855,7 +859,10 @@ impl Shell {
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
             Step::PresetFixture => self.agent.sessions.update(cx, |s, cx| s.lab_preset(cx)),
-            Step::OverviewFixture => self.show_overview(window, cx),
+            Step::OverviewFixture => {
+                crate::features::flags::enable_overview_fixture(cx);
+                self.show_overview(window, cx);
+            }
             Step::ShowContextDrawer => self.panes.update(cx, |p, cx| {
                 p.set_right_open(true, cx);
             }),
@@ -1016,7 +1023,11 @@ impl Shell {
                 crate::features::cloud::account::install_offline(cx);
                 if state == "gate" || state == "account" {
                     self.agent.sidebar.update(cx, |_, cx| cx.notify());
-                } else if state == "sign-in" || state == "add" || state == "sign-wait" {
+                } else if state == "sign-in"
+                    || state.starts_with("sign-in-")
+                    || state == "add"
+                    || state == "sign-wait"
+                {
                     self.cloud
                         .update(cx, |c, cx| c.ade_login_lab(state, window, cx));
                 } else {

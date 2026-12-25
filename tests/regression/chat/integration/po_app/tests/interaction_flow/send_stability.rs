@@ -12,13 +12,21 @@ fn history_with_motion_preference(
     cx: &mut TestAppContext,
     reduce_motion: bool,
 ) -> (Chat, &mut VisualTestContext) {
+    history_on(cx, reduce_motion, super::combined::models())
+}
+
+fn history_on(
+    cx: &mut TestAppContext,
+    reduce_motion: bool,
+    caps: MachineCapabilities,
+) -> (Chat, &mut VisualTestContext) {
     cx.update(|cx| cx.set_reduce_motion(reduce_motion));
     let mut previous = running();
     previous.provider_id = Some("codex".into());
     previous.prompt = "继续".into();
     previous.state = DurableRunState::Succeeded;
     previous.assistant_text = "A paragraph of history.\n\n".repeat(22);
-    let (chat, cx) = setup_on(cx, super::combined::models(), Some(previous));
+    let (chat, cx) = setup_on(cx, caps, Some(previous));
     cx.simulate_resize(size(px(538.), px(625.)));
     cx.simulate_input("继续");
     draw(cx);
@@ -33,8 +41,8 @@ fn advance(cx: &mut VisualTestContext, ms: u64) {
     draw(cx);
 }
 
-fn submit(cx: &mut TestAppContext, push_first: bool) {
-    let (chat, cx) = history(cx);
+fn submit(cx: &mut TestAppContext, caps: MachineCapabilities, push_first: bool) {
+    let (chat, cx) = history_on(cx, false, caps);
     let card = cx.debug_bounds(CARD).unwrap();
     let release = chat.machine.delay(cx);
     cx.simulate_keystrokes("enter");
@@ -57,6 +65,10 @@ fn submit(cx: &mut TestAppContext, push_first: bool) {
             r.prompt = "继续".into();
         });
         draw(cx);
+        let state = chat.ctrl.snapshot();
+        assert!(state.submitting, "the receipt is still outstanding");
+        assert!(state.pending_prompt.is_none());
+        assert!(state.pending_transcript().is_none());
         assert!(
             cx.debug_bounds(preview).is_none(),
             "duplicate pending bubble"
@@ -83,12 +95,19 @@ fn submit(cx: &mut TestAppContext, push_first: bool) {
 
 #[gpui::test]
 fn early_push_replaces_only_its_own_preview(cx: &mut TestAppContext) {
-    submit(cx, true);
+    submit(cx, super::combined::models(), true);
+}
+
+#[gpui::test]
+fn host_early_push_does_not_render_a_second_bubble(cx: &mut TestAppContext) {
+    let mut caps = super::combined::models();
+    caps.reports_session_state = true;
+    submit(cx, caps, true);
 }
 
 #[gpui::test]
 fn normal_receipt_keeps_the_submitted_bubble_in_place(cx: &mut TestAppContext) {
-    submit(cx, false);
+    submit(cx, super::combined::models(), false);
 }
 
 #[gpui::test]
@@ -271,4 +290,317 @@ fn sending_moves_history_gradually_and_the_receipt_does_not_restart_it(cx: &mut 
     );
     assert!(frames.windows(2).all(|p| p[0] >= p[1]), "{frames:?}");
     assert_eq!(frames[14], frames[16]);
+}
+
+#[gpui::test]
+fn computer_picker_in_reply_keeps_the_editor_in_place_and_offers_local_files(
+    cx: &mut TestAppContext,
+) {
+    let (chat, cx) = history(cx);
+    let attach = cx.debug_bounds("agent-template-attach").unwrap();
+    cx.simulate_input(" @");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-empty").is_some());
+    assert!(cx.debug_bounds("computer-attach-files").is_none());
+    assert_eq!(cx.debug_bounds("agent-template-attach"), Some(attach));
+    click(cx, "agent-template-attach");
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|p| {
+        assert!(p.files && p.multiple && !p.directories);
+        None
+    });
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    assert!(cx.debug_bounds("computer-empty").is_none());
+    assert_eq!(chat.text(cx), "继续 @");
+}
+
+#[gpui::test]
+fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mut TestAppContext) {
+    use crate::features::chat_session::computers::LauncherSubmission;
+    use crate::features::{cloud::account, flags, hosts};
+    let mut caps = super::combined::models();
+    caps.supported_ops.push("chat_computers".into());
+    let (chat, cx) = setup_on(cx, caps, None);
+    cx.update(|_,cx| {
+        account::install_signed_in_fixture(cx);
+        flags::open_host_devices_rollout(cx);
+        let data = json!({"devices":[
+            {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Desk","state":"active","online":true,
+            "folders":[{"name":"Project","id":"11111111-1111-4111-8111-111111111111","revision":2,
+            "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
+        ]});
+        let pool = hosts::account_hosts(cx).unwrap();
+        hosts::global(cx).update(cx,|h,cx| {
+            h.install_fixture(&data,"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",cx);
+            h.install(pool,h.devices().to_vec(),cx);
+        });
+    });
+    cx.simulate_input("compare @Desk");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert!(chat.machine.turns.lock().unwrap().is_empty());
+    assert!(cx.debug_bounds("chat-computer").is_some());
+    click(cx, "chat-computer");
+    assert!(cx.debug_bounds("select-computer-0").is_some());
+    click(cx, "select-computer-0");
+    click(cx, "remove-chat-computer");
+    assert!(cx.debug_bounds("chat-computer").is_none());
+    // Removing the grant does not rewrite the text.
+    assert_eq!(chat.text(cx).trim(), "compare @Desk");
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("compare @Desk");
+    draw(cx);
+    click(cx, "computer-peer-0");
+    assert!(cx.debug_bounds("chat-computer").is_some());
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    let mut submission = LauncherSubmission::plain(&chat.text(cx));
+    submission.computer = chat.panel.read_with(cx, |panel, _| panel.computer.clone());
+    chat.panel.update_in(cx, |panel, window, cx| {
+        panel.set_launcher_submission(submission, window, cx)
+    });
+    chat.until(cx, |_| !chat.machine.turns.lock().unwrap().is_empty());
+    let turns = chat.machine.turns.lock().unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].computer().unwrap().alias, "Desk");
+    assert_eq!(turns[0].prompt_text(), "compare @Desk");
+    let first = turns[0].computer().unwrap().clone();
+    assert!(first.intent.as_ref().unwrap().explicit);
+    drop(turns);
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    chat.until(cx, |_| {
+        let s = chat.ctrl.snapshot();
+        !s.running() && !s.chat_computers.is_empty()
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-computer").is_some());
+    // Exercise the exact selection boundary again with stale and narrower snapshots.
+    chat.panel.update_in(cx, |panel, window, cx| {
+        let original = chat.ctrl.snapshot();
+        for change in 0..3 {
+            let mut stale = original.clone();
+            let saved = &mut stale.chat_computers[0];
+            match change {
+                0 => saved.account = "0".repeat(64),
+                1 => saved.registration = "replaced".into(),
+                _ => saved.commands[0].1 += 1,
+            }
+            assert!(panel.computer.selection(&stale, window, cx).is_err());
+        }
+        let mut narrower = original;
+        narrower.chat_computers[0].commands.clear();
+        assert!(panel.computer.selection(&narrower, window, cx).is_err());
+    });
+    cx.simulate_input("continue");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| chat.machine.turns.lock().unwrap().len() == 2);
+    let turns = chat.machine.turns.lock().unwrap();
+    let next = turns[1].computer().unwrap();
+    assert_eq!(turns[1].prompt_text(), "continue");
+    assert_ne!(first.endpoint, next.endpoint);
+    assert!(!next.intent.as_ref().unwrap().explicit);
+    assert_eq!(
+        first.intent.unwrap().selection,
+        next.intent.as_ref().unwrap().selection
+    );
+    drop(turns);
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    chat.until(cx, |_| {
+        let s = chat.ctrl.snapshot();
+        !s.running() && !s.chat_computers.is_empty()
+    });
+    draw(cx);
+    click(cx, "remove-chat-computer");
+    chat.until(cx, |_| {
+        let s = chat.ctrl.snapshot();
+        s.chat_computers.is_empty() && !s.computer_pending
+    });
+    cx.simulate_input("local");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| chat.machine.turns.lock().unwrap().len() == 3);
+    assert!(chat.machine.turns.lock().unwrap()[2].computer().is_none());
+}
+
+#[gpui::test]
+fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut TestAppContext) {
+    use crate::features::{cloud::account, flags, hosts};
+    use crate::workspace::hosts::computer::cli::CommandAccess;
+    let (chat, cx) = history(cx);
+    cx.update(|_, cx| {
+        account::install_signed_in_fixture(cx);
+        flags::open_host_devices_rollout(cx);
+        let data = json!({"devices":[
+            {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
+                "folders":[{"name":"Home","id":"11111111-1111-4111-8111-111111111111","revision":2,
+                "state":"active","is_home":true,"capabilities":["folder.read"]}]},
+            {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Offline","state":"active",
+                "online":false,"folders":[]},
+            {"id":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","name":"Studio Mac","state":"active","online":true,
+                "folders":[{"name":"One","id":"22222222-2222-4222-8222-222222222222","revision":2,
+                "state":"active","capabilities":["folder.read","folder.write","folder.shell"]},
+                {"name":"Two","id":"33333333-3333-4333-8333-333333333333","revision":2,
+                "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
+        ]});
+        let pool = hosts::account_hosts(cx).unwrap();
+        hosts::global(cx).update(cx, |h, cx| {
+            h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
+            h.install(pool, h.devices().to_vec(), cx);
+        });
+    });
+    let access = |cx: &mut VisualTestContext| {
+        chat.panel.update_in(cx, |panel, window, cx| {
+            panel
+                .computer
+                .selection(&chat.ctrl.snapshot(), window, cx)
+                .unwrap()
+                .remove(0)
+                .access
+        })
+    };
+    let card = cx.debug_bounds(CARD).unwrap();
+    cx.simulate_input(" @");
+    draw(cx);
+    assert_eq!(cx.debug_bounds(CARD), Some(card));
+    cx.simulate_keystrokes("down up enter");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    assert!(cx.debug_bounds("chat-computer").is_some());
+    assert!(chat.machine.turns.lock().unwrap().is_empty());
+    cx.simulate_input("检查状态");
+    draw(cx);
+    assert_eq!(chat.text(cx).trim(), "继续 @Studio-Mac检查状态");
+    let CommandAccess::Ask { folders, request } = access(cx) else { panic!("expected a project choice") };
+    assert_eq!(folders.len(), 2);
+    assert!(!cx.has_pending_prompt());
+    let (reply, mut answer) = tokio::sync::oneshot::channel();
+    assert!(request.send(reply).is_ok());
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer(&crate::localization::bidi_isolate("Two"));
+    cx.run_until_parked();
+    assert_eq!(answer.try_recv(), Ok(1));
+
+    click(cx, "chat-computer");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(chat.text(cx).trim(), "继续 @Studio-Mac检查状态");
+    assert!(matches!(access(cx), CommandAccess::Folder(_)));
+    assert!(chat.machine.turns.lock().unwrap().is_empty());
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| !chat.machine.turns.lock().unwrap().is_empty());
+    let turns = chat.machine.turns.lock().unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].computer().unwrap().alias, "Studio-Mac");
+}
+
+#[gpui::test]
+fn computer_picker_in_reply_never_submits_an_empty_result(cx: &mut TestAppContext) {
+    let (chat, cx) = history(cx);
+    cx.simulate_input(" @missing");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-empty").is_some());
+    cx.simulate_keystrokes("down enter");
+    draw(cx);
+    assert!(chat.machine.turns.lock().unwrap().is_empty());
+    assert_eq!(chat.text(cx), "继续 @missing");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("computer-picker").is_none());
+    assert_eq!(chat.text(cx), "继续 @missing");
+}
+
+#[gpui::test]
+fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAppContext) {
+    use crate::features::{cloud::account, flags, hosts};
+    let mut caps = super::combined::models();
+    use crate::agent::contract::session_port::permission;
+    caps.providers[0].modes = vec![permission::DEFAULT.into(), permission::UNTRUSTED.into()];
+    caps.supported_ops.push("chat_computers".into());
+    let (chat, cx) = history_on(cx, false, caps);
+    cx.update(|_, cx| {
+        account::install_signed_in_fixture(cx);
+        flags::open_host_devices_rollout(cx);
+        let data = json!({"devices":[
+            {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","platform":"windows",
+            "state":"active","online":true,"exec_grant":"11111111-1111-4111-8111-111111111111"},
+            {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Ding","platform":"darwin",
+            "state":"active","online":true,"exec_grant":"22222222-2222-4222-8222-222222222222"}
+        ]});
+        let pool = hosts::account_hosts(cx).unwrap();
+        hosts::global(cx).update(cx, |h, cx| {
+            h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
+            h.install(pool, h.devices().to_vec(), cx);
+        });
+    });
+    chat.until(cx, |_| !chat.ctrl.snapshot().computer_pending);
+    let original_card = cx.debug_bounds(CARD);
+    assert!(cx.debug_bounds("chat-computers").is_none());
+    for (i, name) in ["CNM", "Ding"].iter().enumerate() {
+        cx.simulate_input(&format!(" @{name}"));
+        draw(cx);
+        cx.simulate_keystrokes("enter");
+        chat.until(cx, |_| {
+            let state = chat.ctrl.snapshot();
+            !state.computer_pending && state.chat_computers.len() == i + 1
+        });
+    }
+    draw(cx);
+    let card = cx.debug_bounds(CARD).unwrap();
+    let chip = cx.debug_bounds("chat-computer-1").unwrap();
+    assert_eq!(Some(card), original_card);
+    assert!(chip.top() >= card.bottom());
+    let first = cx.debug_bounds("chat-computer").unwrap();
+    let model = cx.debug_bounds("agent-unified-picker:Alpha").unwrap();
+    assert!(chip.left() >= first.right() && chip.right() <= model.left());
+    assert!((chip.center().y - model.center().y).abs() <= px(1.));
+    let permission = cx.debug_bounds("agent-permission").unwrap();
+    assert!(permission.right() <= first.left());
+    cx.simulate_resize(size(px(340.), px(625.)));
+    draw(cx);
+    let strip = cx.debug_bounds("chat-computers").unwrap();
+    let narrow_permission = cx.debug_bounds("agent-permission").unwrap();
+    let narrow_model = cx.debug_bounds("agent-unified-picker:Alpha").unwrap();
+    assert!(strip.size.width > px(0.));
+    assert!(narrow_permission.right() <= strip.left() && strip.right() <= narrow_model.left());
+    assert!(narrow_model.right() <= px(340.));
+    cx.simulate_resize(size(px(538.), px(625.)));
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| {
+        chat.ctrl.snapshot().active_computers.len() == 2 && !chat.ctrl.snapshot().submitting
+    });
+    let refs = chat.machine.turns.lock().unwrap()[0]
+        .computers()
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(refs.len(), 2);
+    assert_eq!(refs[0].alias, "CNM");
+    assert_eq!(refs[1].alias, "Ding");
+    assert_ne!(refs[0].shell, refs[1].shell);
+    assert!(
+        refs.iter()
+            .all(|r| std::path::Path::new(&r.endpoint).exists())
+    );
+    click(cx, "remove-chat-computer");
+    chat.until(cx, |_| {
+        let state = chat.ctrl.snapshot();
+        !state.computer_pending && state.active_computers.len() == 1
+    });
+    assert!(!std::path::Path::new(&refs[0].endpoint).exists());
+    assert!(std::path::Path::new(&refs[1].endpoint).exists());
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    chat.until(cx, |_| !chat.ctrl.snapshot().running());
+    cx.simulate_input("继续");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| chat.machine.turns.lock().unwrap().len() == 2);
+    let turns = chat.machine.turns.lock().unwrap();
+    assert_eq!(turns[1].computers().count(), 1);
+    assert_eq!(turns[1].computer().unwrap().alias, "Ding");
+    assert_ne!(turns[1].computer().unwrap().endpoint, refs[1].endpoint);
 }

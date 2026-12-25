@@ -594,10 +594,62 @@ impl AgentSidebar {
             .truncate()
             .when(self.layout.mode.group_heading.is_some(), |d| {
                 d.text_size(px(theme::conversation_size()))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::location_ink(t))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(t.muted)
             })
             .child(name)
+    }
+
+    pub(super) fn new_group_button(
+        &self,
+        machine: Machine,
+        group: SharedString,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let id = format!("agent-sidebar-new-group-{machine:?}");
+        div()
+            .debug_selector(|| "agent-sidebar-new-group".into())
+            .child(
+                RowActionButton::new(
+                    SharedString::from(id),
+                    Icon::new("plus")
+                        .small()
+                        .stroke(visuals::sidebar().action_stroke),
+                )
+                .reveal_on_group_hover(group)
+                .label(tr("puppytwo.sidebar.newSpace"))
+                .on_click(cx.listener(move |s, _, window, cx| {
+                    cx.stop_propagation();
+                    s.new_space(machine.clone(), None, window, cx)
+                })),
+            )
+            .into_any_element()
+    }
+
+    /// One disclosure control for path groups and saved groups. Its hit area
+    /// stays in the layout when the pointer leaves the heading.
+    pub(super) fn group_disclosure(
+        group: SharedString,
+        label: impl Into<SharedString>,
+        folded: bool,
+        frame: motion::DisclosureFrame,
+        size: f32,
+        ink: Rgba,
+    ) -> gpui_base::Button {
+        gpui_base::Button::new(SharedString::from(format!("group-toggle-{group}")))
+            .accessibility_label(label)
+            .aria_expanded(!folded)
+            .flex_shrink_0()
+            .opacity(0.)
+            .group_hover(group, |s| s.opacity(1.))
+            .focus_visible(|s| s.opacity(1.))
+            .child(
+                Icon::new("chevron-right")
+                    .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
+                    .with_size(px(size))
+                    .stroke(visuals::sidebar().disclosure_stroke)
+                    .color(ink),
+            )
     }
 
     /// A quiet heading inside a computer — a Space's name, or "Chats".
@@ -639,25 +691,34 @@ impl AgentSidebar {
                 .text_color(t.text)
                 .child(input)
                 .into_any_element(),
-            None => self.group_label(name, t).into_any_element(),
+            None => self.group_label(name.clone(), t).into_any_element(),
         };
         let folded = fold.is_some_and(|(folded, _, _)| folded);
         let inline_count = fold
             .filter(|(folded, _, _)| *folded && renaming.is_none())
             .and_then(|(_, sum, _)| Self::count(sum.count, None, t));
+        let toggle = place
+            .space
+            .clone()
+            .filter(|_| !ghost && fold.is_some() && renaming.is_none())
+            .map(|space| {
+                move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                    cx.stop_propagation();
+                    this.sessions
+                        .update(cx, |s, cx| s.fold_session_group(&space, !folded, cx));
+                }
+            });
         let chevron = fold.filter(|_| renaming.is_none()).map(|(_, _, frame)| {
-            div()
-                .flex_shrink_0()
-                .when(!folded && !frame.animating, |d| {
-                    d.invisible().group_hover(group.clone(), |s| s.visible())
-                })
-                .child(
-                    Icon::new("chevron-right")
-                        .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
-                        .with_size(px(visuals::sidebar().detail_icon))
-                        .stroke(visuals::sidebar().disclosure_stroke)
-                        .color(t.ink_tertiary()),
-                )
+            Self::group_disclosure(
+                group.clone(),
+                name,
+                folded,
+                frame,
+                visuals::sidebar().detail_icon,
+                t.ink_tertiary(),
+            )
+            .focusable(toggle.is_some())
+            .when_some(toggle.clone(), |d, toggle| d.on_click(cx.listener(toggle)))
         });
         let has_actions = !ghost && !actions.is_empty();
         let trailing_marks = fold
@@ -682,7 +743,6 @@ impl AgentSidebar {
                 .children(trailing_marks)
         });
         let selector = format!("agent-sidebar-heading-{key}");
-        let fold_session_group = place.space.clone().filter(|_| !ghost && fold.is_some());
         let metrics = self
             .layout
             .mode
@@ -697,7 +757,7 @@ impl AgentSidebar {
                 .inline
                 .min((SUBHEADING_HEIGHT - theme::ty().left.meta).max(0.))
         };
-        let mut row = h_flex()
+        let row = h_flex()
             .id(group.clone())
             .when(!ghost, |d| d.debug_selector(move || selector.clone()))
             .group(group.clone())
@@ -710,20 +770,11 @@ impl AgentSidebar {
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .text_size(px(theme::ty().left.meta))
             .text_color(t.ink_tertiary())
-            .when_some(metrics, |d, h| d.pl(px(h.padding)));
-        if !ghost {
-            row = row.when_some(
-                fold_session_group.filter(|_| renaming.is_none()),
-                |d, space| {
-                    d.cursor(theme::clickable_cursor())
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.sessions.update(cx, |sessions, cx| {
-                                sessions.fold_session_group(&space, !folded, cx)
-                            });
-                        }))
-                },
-            );
-        }
+            .when_some(metrics, |d, h| d.pl(px(h.padding)))
+            .when_some(toggle, |d, toggle| {
+                d.cursor(theme::clickable_cursor())
+                    .on_click(cx.listener(toggle))
+            });
         div()
             .w_full()
             .pt(px(top))
@@ -733,6 +784,15 @@ impl AgentSidebar {
                     .children(chevron)
                     .child(div().flex_1())
                     .children(trailing)
+                    .when(
+                        !ghost
+                            && place.space.is_none()
+                            && !place.machine.is_remote()
+                            && !self.search_open,
+                        |d| {
+                            d.child(self.new_group_button(place.machine.clone(), group.clone(), cx))
+                        },
+                    )
                     .when(has_actions, |d| {
                         d.child(
                             h_flex()
@@ -1917,7 +1977,7 @@ impl AgentSidebar {
         let query_owned = self.query(cx);
         let query = query_owned.as_deref();
         let searching = query.is_some();
-        let animate = !cx.reduce_motion() && mode.source == Source::MachineTree;
+        let animate = !cx.reduce_motion() && self.layout.mode == mode;
 
         let (cloud_entries, active_hosted, motion_groups) = {
             let s = self.sessions.read(cx);
@@ -1933,13 +1993,26 @@ impl AgentSidebar {
             for space in &s.library().spaces {
                 groups.push((format!("space:{}", space.id), !space.folded));
             }
+            // Space state comes from the library. Local folders, Chats and
+            // remote projects instead fold in the sidebar itself.
+            if mode.group_heading.is_some() && !self.search_open {
+                for (key, section) in &self.layout.sections {
+                    if !matches!(section.key, recent::Group::Space(_)) {
+                        self.motion.remember(key, !section.folded);
+                        groups.push((key.clone(), !self.folded_groups.contains(&section.key)));
+                    }
+                }
+            }
             (cloud_entries, active_hosted, groups)
         };
         let refs: Vec<(&str, bool)> = motion_groups
             .iter()
             .map(|(k, v)| (k.as_str(), *v))
             .collect();
-        if self.motion.sync(&refs, searching, animate) {
+        if self
+            .motion
+            .sync(&refs, searching || self.search_open, animate)
+        {
             window.request_animation_frame();
         }
 
@@ -2206,7 +2279,7 @@ impl AgentSidebar {
             .collect();
         let chats_heading = match query {
             Some(_) => shown_spaces && !cards.is_empty(),
-            None => !spaces.is_empty(),
+            None => !machine.is_remote() || !spaces.is_empty(),
         };
         if chats_heading {
             builder.push_row(
@@ -2286,6 +2359,7 @@ impl AgentSidebar {
             .w_full()
             .min_w_0()
             .h(px(row.height))
+            .when(row.clipped, |d| d.overflow_hidden())
             .when(self.framed_controls(), |d| d.bg(self.paper(t)))
             .when_some(row.machine_guide.as_ref(), |d, guide| {
                 d.child(Self::guide_segment(machine_guide_x, guide, t))
@@ -2298,6 +2372,7 @@ impl AgentSidebar {
                     .relative()
                     .w_full()
                     .min_w_0()
+                    .when(row.clipped, |d| d.flex_shrink_0())
                     .when(slide_y.abs() >= 0.25, |d| d.top(px(slide_y)))
                     .child(content),
             )
@@ -2564,7 +2639,7 @@ impl AgentSidebar {
                         *display_index,
                         *style,
                         subtitle.as_ref(),
-                        false,
+                        row.closing,
                         t,
                         cx,
                     ))
@@ -2592,7 +2667,7 @@ impl AgentSidebar {
                         .w_full()
                         .min_w_0()
                         .pl(px(*indent))
-                        .child(self.empty_space_element(place, space_id, false, t, cx)),
+                        .child(self.empty_space_element(place, space_id, row.closing, t, cx)),
                 )
                 .into_any_element(),
             SidebarRowKind::EmptyMachine {
@@ -2747,6 +2822,7 @@ impl AgentSidebar {
             updated: None,
             can_rename: false,
             can_delete: false,
+            can_manage_members: false,
             appearance: None,
         };
         let entries = vec![
@@ -2769,6 +2845,7 @@ impl AgentSidebar {
             updated: None,
             can_rename: false,
             can_delete: false,
+            can_manage_members: false,
             appearance: None,
         }];
         self.lab_cloud = Some((entries, "lab-kyoto-trip".into()));

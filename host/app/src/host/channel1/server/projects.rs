@@ -62,6 +62,27 @@ impl HostAgentSessionService {
         self
     }
 
+    pub(super) fn chat_computer(
+        &self,
+        scope: &str,
+        session: &str,
+        edit: crate::agent::storage::chat_record_store::ComputerEdit,
+    ) -> Result<Vec<crate::agent::contract::session_port::ChatComputer>, SessionPortError> {
+        if self.machine_kind != MachineKind::Local || !self.paired {
+            return Err(SessionPortError::permission_denied("Local IPC required."));
+        }
+        if session.trim().is_empty() {
+            return Err(SessionPortError::invalid_input("Invalid chat ID."));
+        }
+        let dir = self.project_store(None)?;
+        runtime()
+            .block_on(
+                dir.store
+                    .chat_computer(scope.to_owned(), session.to_owned(), edit),
+            )
+            .map_err(|_| SessionPortError::unavailable("Unable to confirm this chat's computer."))
+    }
+
     pub(super) fn project_store(
         &self,
         grant: Option<&Path>,

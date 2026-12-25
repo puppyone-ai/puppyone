@@ -134,6 +134,7 @@ def main():
         'build-info.json': build_info_bytes,
         'puppy-app-image.png': icon_source.read_bytes(),
     })
+    bundle.stage_computer(binary, app / 'Contents/MacOS')
     import native_ui
     native_ui.stage(target, stamps, app / 'Contents/Resources', skip_build=args.skip_build)
     icon.build_for(args.channel, app)

@@ -124,6 +124,20 @@ async fn a_folder_is_reached_only_with_the_clouds_certificate_for_this_device() 
     // authority, and a host the Cloud did not register.
     for (principal, key_id, window, signer, host_line) in [
         (
+            DEVICE,
+            format!("exec-v1:{ACCOUNT}:{DEVICE}"),
+            window,
+            ca.clone(),
+            public_line(&host_key),
+        ),
+        (
+            DEVICE,
+            format!("exec-v1:{ACCOUNT}:{FOLDER}"), // No personal Host opt-in
+            window,
+            ca.clone(),
+            public_line(&host_key),
+        ),
+        (
             "other-device",
             format!("user:{ACCOUNT}"),
             window,
@@ -210,7 +224,8 @@ impl super::super::exec::Execution for Plain {
         run: &super::super::exec::Run,
     ) -> Result<super::super::exec::Prepared, &'static str> {
         let args = match run {
-            super::super::exec::Run::Command(command) => vec!["-c".into(), command.clone()],
+            super::super::exec::Run::Command(command)
+            | super::super::exec::Run::Scoped(command) => vec!["-c".into(), command.clone()],
             super::super::exec::Run::Shell => Vec::new(),
             super::super::exec::Run::Agent(_) | super::super::exec::Run::SignIn(_) => {
                 return Err("launcher_unavailable");
@@ -602,4 +617,132 @@ fn only_safe_environment_crosses() {
     for name in ["PATH", "LD_PRELOAD", "LC_", "lc_all"] {
         assert!(!safe_env(name), "{name}");
     }
+}
+
+#[tokio::test]
+async fn computer_credential_cannot_reconnect_or_outlive_the_folder_grant() {
+    let root = tempfile::tempdir().unwrap();
+    let (ca, key, client) = (new_key(), new_key(), new_key());
+    let shared = Arc::new(Shared(root.path().to_owned(), Mutex::new(true)));
+    let mut host = HostSsh::new(
+        Arc::new(HostIdentity {
+            account: ACCOUNT.into(),
+            device: DEVICE.into(),
+            key: key.clone(),
+        }),
+        Arc::new(Ca(ca.public_key().clone())),
+        shared.clone(),
+        Some(Arc::new(super::super::testing::Plain)),
+    );
+    host.enable_computer_cli();
+    let open = |scope: String| {
+        let (a, b) = tokio::io::duplex(256 * 1024);
+        let host = host.clone();
+        let key = public_line(&key);
+        let cert = certificate(&ca, &client, DEVICE, &scope, (now() - 30, now() + 300));
+        let client = client.clone();
+        tokio::spawn(async move { host.serve(a, FOLDER.into()).await });
+        async move { Access::connect(b, FOLDER, client, &cert, &key).await }
+    };
+    assert!(open(format!("exec-v1:{ACCOUNT}:{DEVICE}")).await.is_err());
+    let id = format!("exec-v1:{ACCOUNT}:{FOLDER}");
+    let access = open(id.clone()).await.unwrap();
+    assert!(open(id).await.is_err());
+    *shared.1.lock().unwrap() = false;
+    assert!(access.exec("echo refused").await.is_err());
+}
+
+/// The same test binary runs a Host child with a fresh key and an isolated
+/// folder. Only the ephemeral test CA's public key crosses into that process.
+#[cfg(all(target_os = "macos", feature = "native-probes"))]
+#[tokio::test]
+async fn computer_exec_reaches_a_separate_sandboxed_host_over_loopback() {
+    use super::super::exec::FolderSandbox;
+    use std::net::Ipv4Addr;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    const PORT: &str = "PO_TEST_COMPUTER_PORT";
+    const CA: &str = "PO_TEST_COMPUTER_CA";
+    let test = std::thread::current().name().unwrap().to_owned();
+    let exercise = async {
+        if let Ok(port) = std::env::var(PORT) {
+            let mut stream =
+                TcpStream::connect((Ipv4Addr::LOCALHOST, port.parse::<u16>().unwrap()))
+                    .await
+                    .unwrap();
+            let root = std::env::current_dir().unwrap();
+            let home = root.parent().unwrap().to_owned();
+            let key = new_key();
+            let public = public_line(&key);
+            let mut host = HostSsh::new(
+                Arc::new(HostIdentity {
+                    account: ACCOUNT.into(),
+                    device: DEVICE.into(),
+                    key,
+                }),
+                Arc::new(Ca(
+                    PublicKey::from_openssh(&std::env::var(CA).unwrap()).unwrap()
+                )),
+                Arc::new(Shared(root, Mutex::new(true))),
+                Some(Arc::new(FolderSandbox::detect(home, vec![], String::new()))),
+            );
+            host.enable_computer_cli();
+            stream.write_u16(public.len() as u16).await.unwrap();
+            stream.write_all(public.as_bytes()).await.unwrap();
+            assert!(host.serve(stream, FOLDER.into()).await);
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("shared");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(dir.path().join("private"), "outside").unwrap();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let (ca, client) = (new_key(), new_key());
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .current_dir(&root)
+            .env_clear()
+            .env(PORT, listener.local_addr().unwrap().port().to_string())
+            .env(CA, public_line(&ca))
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut public = vec![0; stream.read_u16().await.unwrap() as usize];
+        stream.read_exact(&mut public).await.unwrap();
+        let cert = certificate(
+            &ca,
+            &client,
+            DEVICE,
+            &format!("exec-v1:{ACCOUNT}:{FOLDER}"),
+            (now() - 30, now() + 300),
+        );
+        let access = Access::connect(
+            stream,
+            FOLDER,
+            client,
+            &cert,
+            std::str::from_utf8(&public).unwrap(),
+        )
+        .await
+        .unwrap();
+        let channel = access
+            .exec("echo done > result && cat result && ! cat ../private 2>/dev/null")
+            .await
+            .unwrap();
+        channel.eof().await.unwrap();
+        let (out, err, code) = collect(channel).await;
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(out, "done\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join("result")).unwrap(),
+            "done\n"
+        );
+        assert!(access.exec("echo second").await.is_err());
+        access.close().await;
+        assert!(child.wait().await.unwrap().success());
+    };
+    tokio::time::timeout(Duration::from_secs(20), exercise)
+        .await
+        .unwrap();
 }

@@ -42,6 +42,7 @@ pub struct SharedFolder {
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {
     pub screen_mode: Option<String>,
+    pub device_exec: Option<bool>,
     #[serde(default)]
     pub screen_viewing: bool,
     #[serde(default)]
@@ -1380,6 +1381,24 @@ impl HostLink {
             },
         );
     }
+    pub fn set_device_exec(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if enabled && !self.may_share(cx) {
+            return;
+        }
+        self.call(
+            "setDeviceExec",
+            json!({"enabled": enabled}),
+            cx,
+            |s, res, cx| {
+                super::global(cx).update(cx, |catalog, cx| {
+                    catalog.action_error = res.is_err().then_some("hosts.exec.error");
+                    cx.notify();
+                });
+                s.refresh(cx);
+            },
+        );
+    }
+
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         if !paused && !self.may_share(cx) {
             return;

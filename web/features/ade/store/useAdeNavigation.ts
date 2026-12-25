@@ -11,6 +11,7 @@ import type { AdeLibraryStore, AdeLibraryState } from './libraryStore';
 import type { AdeMachinePool, MachinePoolSnapshot } from './machinePool';
 import type { AdeScreenRuntime } from '../screen/screenRuntime';
 import { buildComputerRoute, resolveTargetMachineId } from './machineSelection';
+import { overviewEnabled } from './overview';
 
 interface RouteIntent {
   key: string;
@@ -153,9 +154,13 @@ function useRouteSyncEffects(
     }
     if (intent.view === 'home') {
       lastLocation.current = null;
-      if (home.getSnapshot().view !== 'home') args.screen.releaseControl();
-      restoreHomeChat(home, library);
-      home.enterHome(library.getSnapshot().active.projectId);
+      // /home can already have resolved its computer in the layout phase.
+      // Only a real transition back from a project needs to reset the view.
+      if (overviewEnabled || args.homeState.view !== 'home') {
+        if (home.getSnapshot().view !== 'home') args.screen.releaseControl();
+        restoreHomeChat(home, library);
+        home.enterHome(library.getSnapshot().active.projectId);
+      }
       if (typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/ade') {
         navigation?.navigate('/home', { replace: true });
       }

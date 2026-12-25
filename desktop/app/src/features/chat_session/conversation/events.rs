@@ -76,6 +76,7 @@ impl UnifiedChatConversation {
                 }
                 self.drop_notice = None;
                 self.set_draft(text.clone(), mentions.clone());
+                self.computer.query_at(text, mentions, self.composer.read(cx).caret(cx));
                 self.schedule_typing_wake(text, window, cx);
             }
             ComposerEvent::RemoveReference(id) => {
@@ -87,7 +88,40 @@ impl UnifiedChatConversation {
             ComposerEvent::Submit => self.submit(window, cx),
             ComposerEvent::Stop => self.session.stop(),
             ComposerEvent::Paste(pasted) => self.stage_pasted_files(pasted, window, cx),
-            ComposerEvent::PickFiles => self.pick_files(window, cx),
+            ComposerEvent::Computer(action) => {
+                use super::computers::ComputerAction;
+                match action {
+                    ComputerAction::Open(id) => {
+                        self.computer.change();
+                        self.computer.show_peer(Some(id.clone()));
+                    }
+                    ComputerAction::Remove(selected) => {
+                        let state = self.session.snapshot();
+                        if state.chat_computers.contains(selected) {
+                            let mut next = state.chat_computers.clone();
+                            next.retain(|c| c != selected);
+                            if !self
+                                .session
+                                .edit_chat_computers(&state.chat_computers, next)
+                            {
+                                self.drop_notice = Some(
+                                    crate::localization::t("agent.computer.unavailable").into(),
+                                );
+                            }
+                        } else {
+                            self.computer.remove(&selected.device);
+                        }
+                        self.on_state_change(window, cx);
+                    }
+                    ComputerAction::Retry => self.session.reload_chat_computer(),
+                }
+                self.focus_composer(window, cx);
+            }
+            ComposerEvent::PickFiles => {
+                self.computer.close_menu();
+                self.focus_composer(window, cx);
+                self.pick_files(window, cx);
+            }
             ComposerEvent::SetShared(shared) => self.session.set_shared(*shared),
             ComposerEvent::SetChatSync(synced) => {
                 if let (Some(toggle), Some(sid)) = (
@@ -109,6 +143,7 @@ impl UnifiedChatConversation {
         text: String,
         mentions: Vec<PromptMention>,
     ) {
+        self.computer.edited(&text, &mentions);
         if self.setup.seed_armed {
             let snapshot = self.session.snapshot();
             if snapshot.draft != text || snapshot.draft_mentions != mentions {
@@ -197,14 +232,24 @@ impl UnifiedChatConversation {
             cx.emit(UnifiedChatEvent::ComputeIntent { submit: true });
         }
         self.transcript.update(cx, |t, _| t.follow_submission());
-        self.send_user_draft(cx);
+        self.send_user_draft(window, cx);
         self.on_state_change(window, cx);
     }
 
     /// The composer and the launcher's one-shot handoff share this boundary.
-    pub(super) fn send_user_draft(&mut self, cx: &mut Context<Self>) {
-        match self.session.submit_draft() {
-            Ok(_) => cx.emit(UnifiedChatEvent::Submitted),
+    pub(super) fn send_user_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = match self.computer.selection(&self.session.snapshot(), window, cx) {
+            Ok(selection) => selection,
+            Err(notice) => {
+                self.drop_notice = Some(notice.into());
+                return;
+            }
+        };
+        match self.session.submit_draft_with_computers(selection) {
+            Ok(_) => {
+                self.computer = Default::default();
+                cx.emit(UnifiedChatEvent::Submitted);
+            }
             Err(err) => self.drop_notice = Some(err.message.into()),
         }
     }

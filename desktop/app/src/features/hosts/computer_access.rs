@@ -3,6 +3,29 @@ use super::link::HostStatus;
 use crate::localization::{self, TimeUnit, t, tf};
 use crate::workspace::hosts::{access::FolderAccess, remote::Device};
 
+pub(crate) fn this_machine_label() -> &'static str {
+    let os = crate::platform::conventions::Conventions::current().os;
+    t(if os == crate::platform::os::Os::Macos {
+        "puppytwo.machine.thisMac"
+    } else {
+        "puppytwo.machine.thisComputer"
+    })
+}
+
+/// Text inserted after @ in chat and shown in Computer access examples.
+pub fn mention_alias(name: &str) -> String {
+    let alias = name
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if alias.is_empty() || alias.len() > 256 {
+        "Computer".into()
+    } else {
+        alias
+    }
+}
+
 /// A folder this computer shares; `manageable` ones open their settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SharedRow {

@@ -45,7 +45,7 @@ beforeEach(() => {
   Element.prototype.scrollTo = vi.fn();
   Element.prototype.scrollIntoView = vi.fn();
   library = new AdeLibraryStore('ade-chat-probe');
-  pool = new AdeMachinePool(library);
+  pool = new AdeMachinePool(library, 'u1');
   mocks.runtime = {
     library, pool, userId: 'u1', dark: false,
     moveDraft: (card: string, session: string, project: string) => {
@@ -144,7 +144,6 @@ async function openHistory(run: ReturnType<typeof makeRun>) {
 
 it('attributes Slack history by Host submission ID, then opens a private ADE conversation on Enter', async () => {
   const source = { platform: 'slack', chat_name: '#launch', session_id: session.id };
-  pool.setCurrentUserId('u1');
   mocks.raw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...session, owner_user_id: 'u1' }])
     .mockResolvedValueOnce({ sessions: [source], runs: [{ ...source, run_id: 'host-run-42', asker_label: 'Mia' }] })
     .mockResolvedValueOnce([makeRun({ id: 'recorded-turn', request_id: 'host-run-42', state: 'succeeded',

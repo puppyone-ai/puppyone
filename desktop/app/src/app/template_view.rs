@@ -29,6 +29,10 @@ pub(super) struct Live {
     #[cfg(test)]
     running: bool,
     local: u64,
+    // Unlike machine toggles, these are owned by the current window and appearance.
+    window_owner: Option<&'static str>,
+    window_local: u64,
+    window_panels: crate::features::template_panel::WindowPanels,
     displayed: u64,
     last: Option<Arc<Scene>>,
     applied: Option<Arc<Skin>>,
@@ -41,6 +45,8 @@ pub(super) struct Frame {
     pub accent: Rgba,
     pub standard: bool,
     pub native: Option<po_ui_templates::native::Root>,
+    pub owner: Option<&'static str>,
+    pub panels: std::collections::BTreeMap<String, AnyElement>,
 }
 impl Frame {
     // The same native resizable pane fast path is available to every author.
@@ -79,6 +85,8 @@ impl Frame {
             accent: crate::theme::template_color(input.accent),
             standard,
             native: None,
+            owner: None,
+            panels: Default::default(),
         }
     }
     fn official(input: &Input) -> Self {
@@ -275,6 +283,12 @@ impl AgentCore {
     ) -> Frame {
         let store = ui_templates::global(cx);
         let skin = store.read(cx).skin(selected);
+        let owner = skin.native.map(|n| n.id);
+        if self.live.window_owner != owner {
+            self.live.window_owner = owner;
+            self.live.window_local = 0;
+            self.live.window_panels = Default::default();
+        }
         let win = window.window_handle().window_id().as_u64();
         let t = cx.palette();
         let mut input = Input {
@@ -354,6 +368,7 @@ impl AgentCore {
             self.bench.update(cx, |b, cx| b.use_skin(skin.clone(), cx));
         }
         input.local = live.local;
+        input.window_local = live.window_local;
         let resolved = crate::theme::resolved(input.dark);
         input.colors =
             ui::Colors::from_fn(|key| resolved.style.get(key).expect("shared style role").packed());
@@ -364,7 +379,9 @@ impl AgentCore {
         if let Some(native) = skin.native {
             if live.native.as_ref().is_none_or(|(_, prev)| *prev != input) {
                 let scene = Scene::render(&input, native.views);
-                if let Err(error) = scene.validate(&input) {
+                if let Err(error) =
+                    scene.validate_with_panels(&input, |name| skin.panels.contains_key(name))
+                {
                     if ui_templates::developer_mode() {
                         ui_templates::reject_developer_style(&error);
                     }
@@ -436,10 +453,15 @@ impl AgentCore {
                 return;
             }
             let id = match action {
-                ui::Action::Toggle(bit) => {
+                ui::Action::Toggle(bit) | ui::Action::WindowToggle(bit) => {
                     if bit < 64 {
                         shell.update(cx, |s, cx| {
-                            s.agent.live.local ^= 1u64 << bit;
+                            let live = &mut s.agent.live;
+                            if matches!(action, ui::Action::WindowToggle(_)) {
+                                live.window_local ^= 1u64 << bit;
+                            } else {
+                                live.local ^= 1u64 << bit;
+                            }
                             cx.notify();
                         });
                     }
@@ -464,8 +486,25 @@ impl AgentCore {
             sessions.update(cx, |s, cx| s.show_card(&card, None, w, cx));
         });
         let mut frame = Frame::bind(scene, open, &input);
+        frame.owner = owner;
         frame.native = skin.native.and_then(|entry| entry.root);
         frame.standard &= frame.native.is_none();
+        if let Some(package) = owner
+            && !frame.standard
+            && !skin.panels.is_empty()
+        {
+            let sessions = self.sessions.downgrade();
+            frame.panels = live.window_panels.mounts(
+                package,
+                skin.panels.keys(),
+                &input,
+                Rc::new(move |window, cx| {
+                    let _ = sessions.update(cx, |s, cx| {
+                        s.new_session_on(s.active_machine(), None, window, cx);
+                    });
+                }),
+            );
+        }
         frame
     }
 }

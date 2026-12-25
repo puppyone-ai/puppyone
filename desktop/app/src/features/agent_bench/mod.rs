@@ -24,8 +24,6 @@ mod persistence;
 mod store;
 mod template;
 mod view;
-#[cfg(test)]
-pub use header::WINDOW_MOVES;
 pub use host::{
     AgentBenchHost, AgentBenchView, CreationRetry, LauncherContext, PaneLocation, PendingCard,
 };

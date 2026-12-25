@@ -240,7 +240,7 @@ struct ChatView: View {
         ToolbarItem(placement: .principal) {
             Button { sheet = .agent } label: {
                 HStack(spacing: 7) {
-                    AgentMark(kind: ch.agent, size: 18)
+                    AgentMark(kind: ch.agent, size: 18, role: .navigation)
                     Text(ch.t).font(.system(size: 16, weight: .semibold)).foregroundStyle(PO.ink).lineLimit(1)
                 }
                 .frame(height: 44)

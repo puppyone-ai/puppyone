@@ -235,9 +235,13 @@ impl HostRunSink {
         emitted
     }
 
-    /// Message completion is not a run terminal. Use the existing reset frame
-    /// so pre-boundary clients need no new wire-event discriminator.
-    pub(crate) fn complete_reply(&self, bytes: usize) {
+    /// Send changed non-tool records and message boundaries together using
+    /// the existing snapshot event. Older readers ignore the additive fields.
+    pub(crate) fn update_display(
+        &self,
+        activities: Option<Vec<crate::agent::contract::session_port::DurableActivity>>,
+        completed_bytes: Option<usize>,
+    ) {
         use crate::agent::contract::session_port::ReplyPhase;
         let mut folders = self.folders.lock().unwrap();
         let Some(store) = folders.get_mut(&self.folder_id) else {
@@ -246,13 +250,25 @@ impl HostRunSink {
         let Some(run) = store.runs_by_id.get_mut(&self.run_id) else {
             return;
         };
-        if run.state.is_terminal()
-            || run.assistant_text.len() != bytes
-            || run.reply_phase == Some(ReplyPhase::Completed)
-        {
+        if run.state.is_terminal() {
             return;
         }
-        run.reply_phase = Some(ReplyPhase::Completed);
+        let mut changed = false;
+        if let Some(records) = activities
+            && records != run.activities
+        {
+            run.activities = records;
+            changed = true;
+        }
+        if completed_bytes == Some(run.assistant_text.len())
+            && run.reply_phase != Some(ReplyPhase::Completed)
+        {
+            run.reply_phase = Some(ReplyPhase::Completed);
+            changed = true;
+        }
+        if !changed {
+            return;
+        }
         let mut snapshot = Box::new(run.clone());
         snapshot.sequence += 1;
         let (event, session) =
@@ -1339,6 +1355,8 @@ impl HostAgentSessionService {
             caps.supported_ops.push("project_directory".into());
             if self.machine_kind == MachineKind::Local {
                 caps.supported_ops.push("local_directory".into());
+                caps.supported_ops.push("chat_computer".into());
+                caps.supported_ops.push("chat_computers".into());
             }
         }
         caps
@@ -1615,6 +1633,8 @@ impl HostAgentSessionService {
                 | AgentSessionRequest::GetRuns { .. }
                 | AgentSessionRequest::Receipt { .. }
                 | AgentSessionRequest::PollEvents { .. }
+                | AgentSessionRequest::ChatComputer { .. }
+                | AgentSessionRequest::ChatComputers { .. }
                 | AgentSessionRequest::Submit { .. }
                 | AgentSessionRequest::Control { .. }
                 | AgentSessionRequest::ForkSession { .. }
@@ -1636,7 +1656,48 @@ impl HostAgentSessionService {
                 edits,
                 offset,
                 revision,
-            } => self.project_page(channel_folder, folder_root.as_deref(), edits, offset, revision),
+            } => self.project_page(
+                channel_folder,
+                folder_root.as_deref(),
+                edits,
+                offset,
+                revision,
+            ),
+            AgentSessionRequest::ChatComputers { session_id, update } => {
+                use crate::agent::storage::chat_record_store::ComputerEdit;
+                let gate = self.admission(folder_id, &session_id);
+                let _guard = gate.lock().unwrap();
+                let selections = self.chat_computer(
+                    folder_id,
+                    &session_id,
+                    update.map_or(ComputerEdit::Read, ComputerEdit::Replace),
+                )?;
+                Ok(AgentSessionResponse::ChatComputers { selections })
+            }
+            AgentSessionRequest::ChatComputer { session_id, remove } => {
+                use crate::agent::contract::session_port::ChatComputerUpdate;
+                use crate::agent::storage::chat_record_store::ComputerEdit;
+                let gate = self.admission(folder_id, &session_id);
+                let _guard = gate.lock().unwrap();
+                let mut list = self.chat_computer(
+                    folder_id,
+                    &session_id,
+                    remove.map_or(ComputerEdit::Read, |old| {
+                        ComputerEdit::Replace(ChatComputerUpdate {
+                            expected: vec![old],
+                            next: vec![],
+                        })
+                    }),
+                )?;
+                if list.len() > 1 {
+                    return Err(SessionPortError::conflict(
+                        "Update the app to manage multiple computers.",
+                    ));
+                }
+                Ok(AgentSessionResponse::ChatComputer {
+                    selection: list.pop(),
+                })
+            }
             AgentSessionRequest::LocalDirectory { edits, after } => {
                 self.local_directory(edits, after)
             }
@@ -2449,6 +2510,30 @@ impl HostAgentSessionService {
             .as_deref()
             .map(|sid| self.admission(folder_id, sid));
         let _guard = admission.as_ref().map(|gate| gate.lock().unwrap());
+        // Fingerprint the complete request for replay, then strip the local
+        // selection before even preparing a provider session.
+        let mut computers = Vec::new();
+        let mut count = 0;
+        for part in &mut turn.parts {
+            if let crate::agent::contract::session_port::InputPart::Computer(reference) = part {
+                count += 1;
+                if let Some(intent) = reference.intent.take() {
+                    computers.push(*intent);
+                }
+            }
+        }
+        if !computers.is_empty() || count > 1 {
+            self.project_store(None)?;
+            if count != computers.len()
+                || computers.iter().any(|i| {
+                    i.selection.commands.is_empty() || (!i.explicit && turn.session_id.is_none())
+                })
+            {
+                return Err(SessionPortError::conflict(
+                    "Select authorized computers in this chat.",
+                ));
+            }
+        }
         let prompt = turn.prompt_text();
         let attachments = turn.image_attachments().into_iter().cloned().collect();
         let now = now_rfc3339();
@@ -2492,7 +2577,7 @@ impl HostAgentSessionService {
                 .prepare_session(folder_id, folder_root.as_deref(), &turn)?
         };
 
-        let (run_id, session_id) = {
+        let (session_id, waiting) = {
             let mut folders = self.folders.lock().unwrap();
             let store = folders.entry(folder_id.to_owned()).or_default();
             let session_id = turn
@@ -2529,6 +2614,51 @@ impl HostAgentSessionService {
                     ));
                 }
             }
+            (session_id, waiting)
+        };
+        // Serialize with remove and other submissions for this session. Never
+        // wait for SQLite while holding the global folders lock.
+        if !computers.is_empty() {
+            use crate::agent::contract::session_port::ChatComputerUpdate;
+            use crate::agent::storage::chat_record_store::ComputerEdit;
+            if waiting {
+                return Err(SessionPortError::conflict(
+                    "Wait for the current turn to finish.",
+                ));
+            }
+            let current = self.chat_computer(folder_id, &session_id, ComputerEdit::Read)?;
+            if computers.iter().all(|i| i.explicit) {
+                // Initial launch or legacy single-device picker. Once a set
+                // exists, only an independent compare-and-swap can change it.
+                let next = computers
+                    .into_iter()
+                    .map(|i| i.selection)
+                    .collect::<Vec<_>>();
+                if current != next {
+                    if !current.is_empty() {
+                        return Err(SessionPortError::conflict("The chat computers changed."));
+                    }
+                    self.chat_computer(
+                        folder_id,
+                        &session_id,
+                        ComputerEdit::Replace(ChatComputerUpdate {
+                            expected: current,
+                            next,
+                        }),
+                    )?;
+                }
+            } else if computers
+                .iter()
+                .any(|i| i.explicit || !current.contains(&i.selection))
+            {
+                return Err(SessionPortError::conflict(
+                    "The chat computers changed. Select them again.",
+                ));
+            }
+        }
+        let run_id = {
+            let mut folders = self.folders.lock().unwrap();
+            let store = folders.entry(folder_id.to_owned()).or_default();
             // Driver bindings span folders and clients can reconnect after restart.
             let run_id = format!("host-run-{}", uuid::Uuid::new_v4());
             store.intents.insert(turn.request_id.clone(), intent);
@@ -2594,7 +2724,7 @@ impl HostAgentSessionService {
                 !sub.tx.is_closed()
             });
             store.runs_by_id.insert(run_id.clone(), initial);
-            (run_id, session_id)
+            run_id
         };
 
         drop(reservation);

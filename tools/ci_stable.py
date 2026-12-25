@@ -30,6 +30,27 @@ def internal_commit(receipt, sha, run_id, repository):
     return source
 
 
+def require_internal(repo, branch, source, tag, push):
+    """Require a published pair, not just a successful rehearsal or a partial catalog write."""
+    data = subprocess.check_output(['gh', 'api', '--method', 'GET',
+        f'repos/{repo}/actions/workflows/desktop-internal-build.yml/runs',
+        '-f', 'event=workflow_dispatch', '-f', f'branch={branch}', '-f', f'head_sha={source}',
+        '-f', 'per_page=100'], timeout=30)
+    number = tag.rsplit('.', 1)[1]
+    matches = [r for r in json.loads(data)['workflow_runs'] if str(r['run_number']) == number
+               and r['event'] == 'workflow_dispatch' and r['head_sha'] == source and r['head_branch'] == branch
+               and r['head_repository']['full_name'] == repo and r['status'] == 'completed'
+               and r['conclusion'] == 'success']
+    sections.require(len(matches) == 1, 'no successful Internal dispatch for this version and commit')
+    run_id = matches[0]['id']
+    jobs = subprocess.check_output(['gh', 'api',
+        f'repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100'], timeout=30)
+    name = f'Internal published · {tag} · CI {push}'
+    result = [job for job in json.loads(jobs)['jobs'] if job['name'] == name]
+    sections.require(len(result) == 1 and result[0]['conclusion'] == 'success',
+                     'Internal rehearsal, incomplete publication or different acceptance run')
+
+
 def main():
     ctx = sections.context()
     sha, repo = ctx['baseCommit'], ctx['repository']
@@ -50,10 +71,11 @@ def main():
     verify_source_receipt(receipt)
     sections.validate_matrix(receipt.get('platformMatrix'))
     source = internal_commit(receipt, sha, run, repo)
-    if source != sha:
-        prior = latest_push(dict(ctx, baseCommit=source), 'qubits')
-        sections.require(prior and receipt['sectionRuns'] == dict.fromkeys(sections.SECTIONS, prior),
-                         'candidate push superseded, failed or unavailable')
+    branch = 'qubits' if 'promotedFrom' in receipt else 'main'
+    prior = latest_push(dict(ctx, baseCommit=source), branch) if branch == 'qubits' else run
+    sections.require(prior and receipt['sectionRuns'] == dict.fromkeys(sections.SECTIONS, prior),
+                     'candidate push superseded, failed or unavailable')
+    require_internal(repo, branch, source, os.environ['INTERNAL_TAG'], prior)
     print(f'Stable {sha}: main verification {run}, tested Internal source {source}')
     with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
         print(f'promotion_commit={source}', f'ci_run_id={run}', sep='\n', file=output)

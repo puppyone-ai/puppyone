@@ -55,17 +55,7 @@ impl Render for PageHarness {
                         } else {
                             vec![]
                         };
-                        s.current_plan(
-                            plan,
-                            holding,
-                            false,
-                            &catalog.add_ons,
-                            vec![],
-                            notices,
-                            None,
-                            "native.plan.freeUp",
-                            t,
-                        )
+                        s.current_plan(plan, holding, false, vec![], notices, None, t)
                     }
                 }
             }))
@@ -236,31 +226,19 @@ impl Fixture {
                 .collect()
         })
     }
-    /// A meter's forty cells as drawn: each 14px tall, the first `used`
-    /// lit, the next `running` half-lit, the rest dark.
-    fn cells(&mut self, id: &'static str, used: usize, running: usize) {
+    /// Only the leading run represents time still available.
+    fn cells(&mut self, id: &'static str, remaining: usize) {
         let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
         assert!(self.cx.debug_bounds(id).is_some(), "{id}");
         for i in 0..f::CELLS {
-            let names = [
-                leak(format!("{id}-cell-{i}")),
-                leak(format!("{id}-used-{i}")),
-                leak(format!("{id}-running-{i}")),
-            ];
-            let expected = if i < used {
-                1
-            } else if i < used + running {
-                2
-            } else {
-                0
-            };
-            for (index, name) in names.into_iter().enumerate() {
-                let bounds = self.cx.debug_bounds(name);
-                assert_eq!(bounds.is_some(), index == expected, "{name}");
-                if let Some(bounds) = bounds {
-                    assert_eq!(bounds.size.height, px(14.));
-                }
-            }
+            let lit = leak(format!("{id}-remaining-{i}"));
+            let empty = leak(format!("{id}-cell-{i}"));
+            assert_eq!(self.cx.debug_bounds(lit).is_some(), i < remaining, "{lit}");
+            assert_eq!(
+                self.cx.debug_bounds(empty).is_some(),
+                i >= remaining,
+                "{empty}"
+            );
         }
     }
     /// The plans listed, by their rows' names.
@@ -326,16 +304,14 @@ fn signed_out_plan_renders_comparable_prices_and_routes_every_offer_to_account()
             "$20",
             "$40",
             "per person / month",
-            "5 h a month, 1 GB, 1 cloud computer",
+            "5 h a month, 1 cloud computer",
             "40 computer hours a month",
-            "10 GB of storage",
             "5 cloud computers",
             "1 GB per file",
             "20 cloud computers each",
             "100 computer hours per person a month",
             "Members and roles",
             "Everything in Pro",
-            "20 GB of storage per person",
             "1 year of history",
             "Activity log",
         ] {
@@ -358,10 +334,10 @@ fn signed_in_and_restoring_pages_keep_loading_without_offering_sign_in_or_free()
     for (signed_in, restoring) in [(true, false), (false, true)] {
         let mut f = Fixture::mount(Content::Page, None, signed_in, false, restoring);
         assert!(f.cx.debug_bounds("plan-loading").is_some());
-        f.cells("plan-hours-meter", 0, 0);
-        f.cells("plan-storage-meter", 0, 0);
-        f.contains("Computer hours");
-        f.contains("Storage");
+        f.cells("plan-hours-meter", 0);
+        assert!(f.cx.debug_bounds("plan-storage-meter").is_none());
+        f.contains("Cloud computer hours");
+        f.excludes("Storage");
         f.excludes("Free");
         f.excludes("Sign in to choose");
         assert!(f.buttons().is_empty());
@@ -394,47 +370,38 @@ fn failed_signed_in_read_offers_retry_and_prices_without_inventing_current_plan(
     );
 }
 #[test]
-fn actual_current_plan_meters_hours_and_storage_and_warns_only_when_storage_needs_it() {
-    for (percent, used, notice) in [
-        (30, 12, None),
-        (
-            85,
-            34,
-            Some(("85%", "Storage: almost full · Free up space")),
-        ),
-        (100, 40, Some(("100%", "Storage: full · Free up space"))),
+fn current_plan_shows_remaining_hours_even_when_storage_is_full() {
+    for (used, left, count, percent) in [
+        (0, "40 h left", 40, 100.),
+        (1920, "8 h left", 8, 20.),
+        (2399, "<0.1 h left", 1, 1. / 60. / 40. * 100.),
+        (2400, "0 h left", 0, 0.),
+        (2401, "0 h left", 0, 0.),
     ] {
         let mut f = Fixture::mount(
             Content::Current(holding()),
-            Some(usage(1200, 2400, 0, percent * 100000000)),
+            Some(usage(used, 2400, 0, 10000000000)),
             false,
             false,
             false,
         );
         f.contains("Pro");
-        f.contains("20/40 h");
-        f.contains("50%");
-        f.cells("plan-hours-meter", 20, 0);
-        f.cells("plan-storage-meter", used, 0);
+        f.contains("40 h total");
+        f.contains(left);
+        f.cells("plan-hours-meter", count);
+        let value = f.cx.debug_bounds("plan-hours-meter-left").unwrap();
+        let meter = f.cx.debug_bounds("plan-hours-meter").unwrap();
+        assert!(value.size.width > px(0.) && value.bottom() <= meter.top());
+        assert!((value.right() - meter.right()).abs() <= px(1.));
+        assert!(f.cx.debug_bounds("plan-storage-meter").is_none());
+        f.excludes("Storage");
+        f.excludes("Free up space");
         let meters = f.meters();
-        assert_eq!(meters.len(), 2);
-        assert_eq!(meters[0]["label"], "Computer hours");
-        assert_eq!(meters[0]["numeric_value"], 50.0);
+        assert_eq!(meters.len(), 1);
+        assert_eq!(meters[0]["label"], "Cloud computer hours");
+        assert_eq!(meters[0]["numeric_value"], percent);
         assert_eq!(meters[0]["min_numeric_value"], 0.0);
         assert_eq!(meters[0]["max_numeric_value"], 100.0);
-        assert_eq!(meters[1]["label"], "Storage");
-        assert_eq!(meters[1]["numeric_value"], percent as f64);
-        match notice {
-            Some((reading, hint)) => {
-                f.contains(reading);
-                f.contains(hint);
-            }
-            None => {
-                f.contains("30%");
-                f.excludes("almost full");
-                f.excludes("Free up space");
-            }
-        }
     }
 }
 #[test]
@@ -442,27 +409,25 @@ fn actual_usage_text_distinguishes_reserved_legacy_empty_and_missing_readings() 
     let legacy = |used, total, available, reserved| {
         serde_json::from_value(json!({"runtime":{"org_id":"o1","granted_units":total,"consumed_units":used,"available_units":available,"reserved_units":reserved,"postpaid_available_units":0,"postpaid_consumed_units":0,"buckets":[]},"storage":{"logical_bytes":0,"limit_bytes":1000000000}})).unwrap()
     };
-    // The share used sits beside the meter; what running agents hold is
-    // the note under the rows.
     for (reading, value, left, note, cells, percent) in [
         (
             Some(usage(1200, 2400, 60, 1000000000)),
-            "20/40 h",
-            "50%",
-            Some("Computer hours: 1 h in progress"),
-            (20, 1),
-            Some(50.),
+            "40 h total",
+            "19 h left",
+            Some("1 h in progress"),
+            19,
+            Some(47.5),
         ),
-        (Some(legacy(0, 0, 0, 0)), "0/— h", "—", None, (0, 0), None),
+        (Some(legacy(0, 0, 0, 0)), "—", "—", None, 0, None),
         (
             Some(legacy(120, 300, 150, 30)),
-            "2/5 h",
-            "40%",
-            Some("Computer hours: 0.5 h in progress"),
-            (16, 4),
-            Some(40.),
+            "5 h total",
+            "2.5 h left",
+            Some("0.5 h in progress"),
+            20,
+            Some(50.),
         ),
-        (None, "—/— h", "—", None, (0, 0), None),
+        (None, "—", "—", None, 0, None),
     ] {
         let mut f = Fixture::mount(Content::Current(holding()), reading, false, false, false);
         f.contains(value);
@@ -471,11 +436,11 @@ fn actual_usage_text_distinguishes_reserved_legacy_empty_and_missing_readings() 
             Some(note) => f.contains(note),
             None => f.excludes("in progress"),
         }
-        f.cells("plan-hours-meter", cells.0, cells.1);
+        f.cells("plan-hours-meter", cells);
         let meters: Vec<_> = f
             .meters()
             .into_iter()
-            .filter(|n| n["label"] == "Computer hours")
+            .filter(|n| n["label"] == "Cloud computer hours")
             .collect();
         if let Some(percent) = percent {
             assert_eq!(meters.len(), 1);
@@ -512,7 +477,7 @@ fn scheduled_changes_render_the_renewal_and_deliver_one_keep_action() {
         f.contains("Scheduled change");
         f.contains(label);
         f.contains("3 people");
-        f.cells("plan-hours-meter", 0, 0);
+        f.cells("plan-hours-meter", 0);
         assert!(f.meters().is_empty());
         f.cx.update(|w, cx| w.click("keep-plan-fixture", cx));
         assert_eq!(calls.get(), 1);

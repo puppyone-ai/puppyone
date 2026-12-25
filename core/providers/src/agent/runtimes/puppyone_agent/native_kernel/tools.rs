@@ -350,6 +350,7 @@ pub fn execute(
     name: &str,
     input: &Value,
     cancel: &AtomicBool,
+    computer_context: Option<&str>,
 ) -> ToolOutcome {
     let tool = canonical_tool_name(name);
     let result = (|| -> Result<(String, Value), String> {
@@ -391,12 +392,7 @@ pub fn execute(
                 ))
             }
             "bash" => Ok((
-                workspace::execute(
-                    root,
-                    "bash",
-                    &json!({ "command": input["command"] }),
-                    cancel,
-                )?,
+                workspace::bash(root, input, cancel, computer_context)?,
                 json!({}),
             )),
             "write" => {
@@ -470,6 +466,7 @@ fn run_git_argv(root: &Path, args: &[&str]) -> Result<String, String> {
     crate::platform::process::hide_console_std(&mut cmd);
     let output = cmd
         .current_dir(crate::platform::paths::process_cwd(root))
+        .env(crate::platform::process::MANAGED_AGENT_ENV, "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(args)
         .output()

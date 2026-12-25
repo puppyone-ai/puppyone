@@ -23,6 +23,8 @@ use std::path::PathBuf;
 pub enum SettingsEvent {
     RequestSignIn,
     Billing(bool),
+    AppearancePicker(bool),
+    AccessDialog(bool),
     ComparePlans,
     DesignStyle(PathBuf, String),
     Close,
@@ -77,6 +79,8 @@ pub struct SettingsWorkspaceSurface {
     pub(super) create_new_menu: Option<super::main::CreateNewMenu>,
     /// Computer access: the computer whose actions are open (id, name,
     /// this computer, where), and the catalog and host it follows.
+    pub(super) access_page: super::main::AccessPage,
+    pub(super) access_dialog: Option<super::main::AccessDialog>,
     pub(super) computers: Vec<Subscription>,
     /// Host Server draft of `.puppyone/config.json`, the saved document it
     /// was derived from, and its branch fields.
@@ -94,12 +98,21 @@ pub struct SettingsWorkspaceSurface {
     /// Screenshot-only page request, applied once the page becomes available
     /// (project pages wait for the asynchronously opened folder).
     capture_page: Option<Page>,
-    /// Whether Settings › Appearance shows all installed styles or only the curated first row.
-    pub(super) styles_expanded: bool,
+    pub(super) appearance_picker: Option<(super::main::AppearancePicker, FocusHandle)>,
     pub(super) style_tools_expanded: bool,
 }
 impl EventEmitter<SettingsEvent> for SettingsWorkspaceSurface {}
 impl SettingsWorkspaceSurface {
+    pub(super) fn show_access_page(
+        &mut self,
+        page: super::main::AccessPage,
+        cx: &mut Context<Self>,
+    ) {
+        self.access_page = page;
+        self.content_scroll.set_offset(Point::default());
+        cx.notify();
+    }
+
     pub fn select_page(&mut self, page: Page, cx: &mut Context<Self>) {
         let page = match page {
             Page::Privacy => Page::General,
@@ -109,6 +122,14 @@ impl SettingsWorkspaceSurface {
         // Account is global. Opening it never changes the selected organization.
         if page != Page::Space {
             self.space_page.focus_invite = None;
+        }
+        if self.page == Page::OtherComputers {
+            self.dismiss_access_dialog(cx);
+            self.show_access_page(Default::default(), cx);
+        }
+        if self.page != page {
+            self.dismiss_appearance_picker(cx);
+            self.style_tools_expanded = false;
         }
         self.page = page;
         if matches!(page, Page::Git | Page::Host) {
@@ -417,6 +438,8 @@ impl SettingsWorkspaceSurface {
             patterns,
             copied: None,
             create_new_menu: None,
+            access_page: Default::default(),
+            access_dialog: None,
             computers: Vec::new(),
             hosting_draft: Default::default(),
             hosting_base: None,
@@ -429,7 +452,7 @@ impl SettingsWorkspaceSurface {
             content_overflows: false,
             compute_timer: None,
             capture_page: None,
-            styles_expanded: false,
+            appearance_picker: None,
             style_tools_expanded: false,
         };
         s.sync_patterns(cx);

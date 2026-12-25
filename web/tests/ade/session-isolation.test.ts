@@ -21,7 +21,7 @@ beforeEach(() => {
   api.raw.mockReset();
   api.stream.mockReset();
   library = new AdeLibraryStore('isolation');
-  pool = new AdeMachinePool(library);
+  pool = new AdeMachinePool(library, 'first');
 });
 afterEach(() => {
   pool.dispose();
@@ -49,14 +49,12 @@ it('does not flash the cached transcript of machine A while B loads an identical
 });
 
 it('never paints a previous account’s cached history while the same project is authorizing', async () => {
-  pool.setCurrentUserId('first');
   const original = importChat();
   api.raw.mockResolvedValueOnce([makeRun({ state: 'succeeded', snapshot: { text: 'first user only' } })]);
   await pool.loadSession(original.focusedSessionId, original.projectId, session.id);
   pool.dispose();
   library = new AdeLibraryStore('another-account');
-  pool = new AdeMachinePool(library);
-  pool.setCurrentUserId('second');
+  pool = new AdeMachinePool(library, 'second');
   const next = importChat();
   api.raw.mockRejectedValueOnce(Object.assign(new Error('not allowed'), { status: 403 }));
   const read = pool.loadSession(next.focusedSessionId, next.projectId, session.id);

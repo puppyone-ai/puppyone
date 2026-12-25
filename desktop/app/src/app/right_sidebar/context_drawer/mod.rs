@@ -6,9 +6,10 @@ mod computer_settings;
 mod header;
 mod preview_bar;
 mod screen_activate;
+mod settings_navigation;
 
 use super::{
-    ActiveDrawerHost, Surface,
+    ActiveDrawerHost, SettingsPage, Surface,
     browser::{BrowserPane, BrowserPaneEvent},
     files_browser::{FilesBrowser, FilesBrowserEvent},
 };
@@ -41,10 +42,14 @@ pub(in crate::app) fn inspector_header_height() -> f32 {
 pub(super) enum ContextDrawerEvent {
     OpenFiles,
     OpenFile(PathBuf),
+    ChooseRemoteFolder { device: String, at: Point<Pixels> },
+    ConnectChatApp { project: String },
     OpenScreen,
     ActivateScreen,
     OpenHistory,
     OpenComputerSettings,
+    OpenAppearance,
+    BackFromSettings,
     OpenCloudComputerSettings,
     OpenPlanSettings,
     OpenProjectSettings,
@@ -94,7 +99,7 @@ pub(super) struct ContextDrawer {
     collapsed_from_chip: bool,
     actions_menu_open: bool,
     preview_crumbs_menu_open: bool,
-    settings_appearance_open: bool,
+    settings_navigation: Option<(SettingsPage, Option<Surface>)>,
 }
 
 impl EventEmitter<ContextDrawerEvent> for ContextDrawer {}
@@ -165,7 +170,7 @@ impl ContextDrawer {
             collapsed_from_chip: false,
             actions_menu_open: false,
             preview_crumbs_menu_open: false,
-            settings_appearance_open: false,
+            settings_navigation: None,
         };
         drawer.sync_skin(cx);
         drawer
@@ -286,23 +291,29 @@ impl ContextDrawer {
             .update(cx, |editor, cx| editor.set_reading_style(reading_style, cx));
     }
 
-    pub fn set_surface(&mut self, surface: Surface, agent_shell: bool, cx: &mut Context<Self>) {
-        if self.surface != surface || self.agent_shell != agent_shell {
+    pub(super) fn set_surface(
+        &mut self,
+        surface: Surface,
+        agent_shell: bool,
+        navigation: Option<(SettingsPage, Option<Surface>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.surface != surface
+            || self.agent_shell != agent_shell
+            || self.settings_navigation != navigation
+        {
             self.agent_shell = agent_shell;
             self.surface = surface;
+            self.settings_navigation = navigation;
             self.sync_borrowed_views(cx);
             self.actions_menu_open = false;
             self.preview_crumbs_menu_open = false;
-            self.settings_appearance_open = false;
             cx.notify();
         }
     }
 
-    pub fn set_appearance_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.settings_appearance_open != open {
-            self.settings_appearance_open = open;
-            cx.notify();
-        }
+    pub(super) fn active_machine(&self, cx: &App) -> Option<Machine> {
+        Some(self.sessions.as_ref()?.upgrade()?.read(cx).active_machine())
     }
 
     pub fn set_sessions(
@@ -320,7 +331,6 @@ impl ContextDrawer {
         cx.notify();
     }
 
-    #[cfg(test)]
     pub(super) fn files_browser(&self) -> &Entity<FilesBrowser> {
         &self.files_browser
     }
@@ -590,7 +600,7 @@ impl ContextDrawer {
     }
 
     /// Workspace-relative path of the active or loading document in `Preview`.
-    fn preview_path(&self, cx: &App) -> Option<PathBuf> {
+    pub(super) fn preview_path(&self, cx: &App) -> Option<PathBuf> {
         let docs = self.context.docs.read(cx);
         let relative = docs
             .loading_active_pane()
@@ -602,10 +612,9 @@ impl ContextDrawer {
 
 impl Render for ContextDrawer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Reserve the 1px leading seam column owned by `right-sash-divider` so
-        // OS-native child views inside the drawer (HTML, Whiteboard, PDF, etc.)
-        // never paint over the visible vertical divider on macOS or Windows.
-        let seam_inset = px(metric::PEER_DIVIDER_WIDTH);
+        // Native child views must stay clear of the divider even when
+        // its painted width is less than a whole logical pixel.
+        let seam_inset = px(metric::DRAWER_CONTENT_INSET);
         let empty_remote = if let Some(sessions) =
             self.sessions.as_ref().and_then(WeakEntity::upgrade)
             && let Machine::Remote(_) = sessions.read(cx).active_machine()
@@ -645,6 +654,7 @@ impl Render for ContextDrawer {
         let showing_files = (self.surface == Surface::Files && empty_remote.is_none())
             || (self.surface == Surface::Screen && !self.screen_tab_available(cx));
         let body = match self.surface {
+            Surface::ComputerSettings => self.render_computer_settings(cx),
             _ if self.surface != Surface::Screen && empty_remote.is_some() => {
                 empty_remote.expect("checked empty machine")
             }
@@ -678,7 +688,6 @@ impl Render for ContextDrawer {
                 .clone()
                 .cached(fill())
                 .into_any_element(),
-            Surface::ComputerSettings => self.render_computer_settings(cx),
             Surface::Agent | Surface::HostTools => self
                 .context
                 .explorer

@@ -756,6 +756,11 @@ impl ExplorerSession {
     pub fn refresh_published(&mut self, cx: &mut Context<Self>) {
         self.refresh_loaded_folders(cx);
     }
+    pub(in crate::app) fn refresh_entry(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Ok(changed) = crate::workspace::contracts::RelativePath::new(path) {
+            self.refresh_folders(Some(&[changed]), cx);
+        }
+    }
     fn refresh_loaded_folders(&mut self, cx: &mut Context<Self>) {
         self.refresh_folders(None, cx);
     }

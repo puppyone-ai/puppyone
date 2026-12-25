@@ -16,6 +16,7 @@ fn worker_path() -> Result<std::path::PathBuf, String> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
 
+mod resize;
 use gpui::{prelude::*, *};
 use po_ui_templates::ui::{Action, Alignment, Kind, Shadow, View as ElementView};
 use std::rc::Rc;
@@ -33,6 +34,7 @@ pub(crate) fn draw(
         index: &mut usize,
         open: Option<(&ActionHandler, Rgba)>,
         scroll_parent: bool,
+        resize_left: bool,
         native: &mut impl FnMut(&Kind) -> Option<AnyElement>,
     ) -> Option<AnyElement> {
         *index += 1;
@@ -147,8 +149,9 @@ pub(crate) fn draw(
                 if v.kind == Kind::Column {
                     d = d.flex_col();
                 }
-                for child in &v.children {
-                    if let Some(elem) = node(child, index, open, s.scroll, native) {
+                for (position, child) in v.children.iter().enumerate() {
+                    let left = v.kind == Kind::Row && position > 0;
+                    if let Some(elem) = node(child, index, open, s.scroll, left, native) {
                         d = d.child(elem);
                     }
                 }
@@ -216,6 +219,32 @@ pub(crate) fn draw(
                 d = d.flex_col().overflow_hidden().child(native(k)?);
             }
         }
+        if s.window_drag == Some(true) {
+            let area = d
+                .id(("template-window-drag", id))
+                .debug_selector(|| "template-window-drag".into());
+            return Some(crate::features::window_chrome::drag_area(area).into_any_element());
+        }
+        if s.resizable
+            && let Some(width) = s.w
+        {
+            let name = match &v.kind {
+                Kind::Sidebar => "sidebar".into(),
+                Kind::Drawer => "drawer".into(),
+                Kind::Panel(id) => format!("panel-{id}"),
+                _ => return None,
+            };
+            return Some(
+                resize::Mount {
+                    content: d,
+                    name,
+                    width,
+                    left: resize_left,
+                    max: s.max_w,
+                }
+                .into_any_element(),
+            );
+        }
         if s.scroll {
             return Some(
                 d.id(("template-scroll", id))
@@ -233,6 +262,7 @@ pub(crate) fn draw(
                 .debug_selector(move || match target {
                     Action::OpenChat(_) => "template-open-chat".into(),
                     Action::Toggle(_) => "template-toggle".into(),
+                    Action::WindowToggle(bit) => format!("template-window-toggle-{bit}"),
                 })
                 .focus(move |s| s.border_1().border_color(accent))
                 .on_key_down(move |event, window, cx| {
@@ -259,5 +289,5 @@ pub(crate) fn draw(
         }
         Some(d.into_any_element())
     }
-    node(root, &mut 0, open, false, &mut native).unwrap_or_else(|| div().into_any_element())
+    node(root, &mut 0, open, false, false, &mut native).unwrap_or_else(|| div().into_any_element())
 }

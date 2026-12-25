@@ -1,5 +1,6 @@
 //! Resource tabs, contextual actions and computer toggle for the ADE drawer.
 use super::{ContextDrawer, ContextDrawerEvent, inspector_header_height};
+use crate::app::{explorer::ExplorerEvent, transfer::Action};
 use crate::features::ui_templates as parts;
 use crate::theme::visuals;
 use crate::{
@@ -93,13 +94,39 @@ impl ContextDrawer {
         let settings_selected = self.surface == Surface::ComputerSettings;
         let secondary_selected = history_selected || settings_selected;
 
+        let folders = self.remote_device(cx).filter(|device| {
+            self.surface == Surface::Files
+                && crate::features::hosts::current(cx)
+                    .and_then(|catalog| {
+                        catalog
+                            .other_device(device)
+                            .filter(|host| catalog.reachable(host, cx))
+                    })
+                    .is_some_and(|host| host.readable_projects().nth(1).is_some())
+        });
         let files_tab = resource_tab(
             "inspector-tab-files",
             "inspector-tab-files",
             files_selected,
             tr("puppytwo.inspector.files").to_owned(),
         )
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenFiles)));
+        .when(folders.is_some(), |d| {
+            d.gap(px(visuals::spacing().tight)).child(
+                Icon::new("chevron-down")
+                    .with_size(px(drawer_metrics.controls.small_icon))
+                    .color(t.muted),
+            )
+        })
+        .on_click(cx.listener(move |_, e: &ClickEvent, _, cx| {
+            if let Some(device) = &folders {
+                cx.emit(ContextDrawerEvent::ChooseRemoteFolder {
+                    device: device.clone(),
+                    at: e.position(),
+                });
+            } else {
+                cx.emit(ContextDrawerEvent::OpenFiles);
+            }
+        }));
 
         let screen_tab = show_screen_tab.then(|| {
             resource_tab(
@@ -127,11 +154,45 @@ impl ContextDrawer {
         let current_view = browser.view_mode(cx);
         let screen = self.context.cloud_screen.clone();
         let show_display_actions = screen_selected && screen.read(cx).display_actions_available(cx);
+        let explorer = self.context.explorer.clone();
+        let session = explorer.read(cx).session().read(cx);
+        let workspace = session.workspace();
+        let download = workspace
+            .filter(|ws| {
+                standard
+                    && self.surface == Surface::Preview
+                    && ws.local_root().is_none()
+                    && ws.capabilities().read
+            })
+            .and_then(|ws| ws.resource_id(&self.preview_path(cx)?).ok());
+        let upload = workspace
+            .filter(|ws| showing_files && ws.capabilities().create && ws.capabilities().write)
+            .and_then(|ws| ws.resource_id(browser.current_directory()).ok());
         let primary_action = if standard && showing_files && browser.search_in_header() {
             Some(super::FilesBrowser::search_button(
                 self.files_browser.clone(),
                 cx,
             ))
+        } else if let Some(id) = download {
+            let explorer = explorer.clone();
+            Some(
+                IconButton::new(
+                    "inspector-download",
+                    Icon::new("download")
+                        .with_size(px(drawer_metrics.controls.icon))
+                        .stroke(drawer_metrics.lines.icon),
+                )
+                .debug_selector(|| "inspector-download".into())
+                .small()
+                .color(t.muted)
+                .label(Action::Download.label())
+                .on_click(move |_, _, cx| {
+                    explorer.update(cx, |_, cx| {
+                        cx.emit(ExplorerEvent::Transfer(Action::Download, id.clone()))
+                    });
+                })
+                .into_any_element(),
+            )
         } else if standard && show_display_actions {
             let screen = screen.clone();
             Some(
@@ -361,6 +422,35 @@ impl ContextDrawer {
                         .separator();
                 }
                 if files_selected {
+                    if let Some(id) = upload.clone() {
+                        for (action, selector, icon) in [
+                            (Action::Upload, "inspector-menu-upload", "upload"),
+                            (
+                                Action::UploadFolder,
+                                "inspector-menu-upload-folder",
+                                "folder-plus",
+                            ),
+                        ] {
+                            let host = host.clone();
+                            let explorer = explorer.clone();
+                            let id = id.clone();
+                            menu = menu.item(
+                                MenuItem::new(action.label())
+                                    .selector(selector)
+                                    .icon(icon)
+                                    .on_click(move |_, cx| {
+                                        let _ = host.update(cx, |s, cx| {
+                                            s.actions_menu_open = false;
+                                            cx.notify();
+                                        });
+                                        explorer.update(cx, |_, cx| {
+                                            cx.emit(ExplorerEvent::Transfer(action, id.clone()))
+                                        });
+                                    }),
+                            );
+                        }
+                        menu = menu.separator();
+                    }
                     for (mode, selector, icon_name, label_key) in [
                         (
                             AdeFilesView::Grid,

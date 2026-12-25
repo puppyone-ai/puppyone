@@ -326,6 +326,7 @@ impl SessionFrameDispatcher {
                 drop(bindings);
                 let projected = run.projector.observe(&state.projection);
                 step.completed_reply_bytes = projected.completed_reply_bytes;
+                step.activities = projected.activities;
                 step.events.extend(projected.events);
                 step.retired_approvals = projected.retired_approvals;
                 // Display patches may be partial, late, or from an earlier
@@ -369,7 +370,12 @@ impl SessionFrameDispatcher {
                 }
             }
             let keep = step.terminal.is_none();
-            if !keep || !step.events.is_empty() || !step.retired_approvals.is_empty() {
+            if !keep
+                || step.activities.is_some()
+                || step.completed_reply_bytes.is_some()
+                || !step.events.is_empty()
+                || !step.retired_approvals.is_empty()
+            {
                 emissions.push((run.sink.clone(), step));
             }
             keep
@@ -612,10 +618,10 @@ fn flush_step(sink: &HostRunSink, step: IncrementalStep) {
     for event in step.events {
         sink.emit(event);
     }
-    if step.terminal.is_none()
-        && let Some(bytes) = step.completed_reply_bytes
+    if step.activities.is_some()
+        || (step.terminal.is_none() && step.completed_reply_bytes.is_some())
     {
-        sink.complete_reply(bytes);
+        sink.update_display(step.activities, step.completed_reply_bytes);
     }
     if let Some(final_state) = step.terminal {
         let err_code =

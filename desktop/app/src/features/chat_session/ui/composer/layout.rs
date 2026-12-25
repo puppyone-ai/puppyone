@@ -16,6 +16,8 @@ pub(crate) struct ComposerSlots {
     pub visual: Option<AnyElement>,
     pub editor: AnyElement,
     pub leading: [Option<AnyElement>; 3],
+    pub permission: Option<AnyElement>,
+    pub computers: Option<AnyElement>,
     pub picker: Option<AnyElement>,
     pub primary: AnyElement,
 }
@@ -48,21 +50,54 @@ impl ComposerSlots {
             .children(self.visual)
             .child(row);
 
-        let controls =
-            (visibility.is_some() || sync.is_some() || self.picker.is_some()).then(|| {
-                composer_toolbar()
-                    .min_w_0()
-                    .mt(px(spacing.inline))
-                    .gap(px(spacing.tight))
-                    .children(visibility)
-                    .children(sync)
-                    .child(div().flex_1())
-                    .children(self.picker)
-            });
+        let controls = (self.permission.is_some()
+            || self.computers.is_some()
+            || visibility.is_some()
+            || sync.is_some()
+            || self.picker.is_some())
+        .then(|| {
+            composer_toolbar()
+                .min_w_0()
+                .mt(px(spacing.inline))
+                .gap(px(spacing.tight))
+                .children(self.permission)
+                .children(self.computers)
+                .children(visibility)
+                .children(sync)
+                .child(div().flex_1())
+                .children(self.picker)
+        });
         (card, controls)
     }
 
-    pub(crate) fn mount(self, frame: Div, skin: &Skin) -> Div {
+    pub(crate) fn mount(mut self, frame: Div, skin: &Skin) -> Div {
+        // Keep attachment and permission together even when a skin moves the
+        // leading slot. A mode-only provider still gets a working control.
+        if let Some(permission) = self.permission.take() {
+            self.leading[0] = Some(match self.leading[0].take() {
+                Some(attach) => gpui_kit::base::h_flex()
+                    .gap(px(visuals::spacing().tight))
+                    .min_w_0()
+                    .child(attach)
+                    .child(permission)
+                    .into_any_element(),
+                None => permission,
+            });
+        }
+        if let Some(computers) = self.computers {
+            self.leading[0] = Some(
+                gpui_kit::base::h_flex()
+                    .min_w_0()
+                    .gap(px(visuals::spacing().tight))
+                    .children(
+                        self.leading[0]
+                            .take()
+                            .map(|controls| div().flex_shrink_0().child(controls)),
+                    )
+                    .child(computers)
+                    .into_any_element(),
+            );
+        }
         let root = skin.root(Region::Composer);
         let mut frame = root.paint.apply(frame, false).gap(px(root.gap_px() as f32));
         if let Some(render) = skin.regions.composer {

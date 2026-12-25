@@ -13,8 +13,11 @@
 //! - Emits [`FilesBrowserEvent::OpenFile`] when a file is clicked in `Grid` or
 //!   `List` mode so `ContextDrawer` drills cleanly into `Surface::Preview`.
 mod empty_state;
+mod items;
 mod reflow;
 mod views;
+
+pub(in crate::app) use items::{file_control, grid_row};
 
 use self::reflow::GridReflow;
 pub(super) use self::state::{collapse_breadcrumbs, path_breadcrumbs, selector_path};
@@ -106,7 +109,7 @@ struct FolderPosition {
 }
 
 /// Finder-style 3-view browser entity over the window's shared `Explorer`.
-pub(super) struct FilesBrowser {
+pub(in crate::app) struct FilesBrowser {
     pub(super) skin: std::sync::Arc<crate::features::ui_templates::Skin>,
     explorer: Entity<Explorer>,
     session: Entity<ExplorerSession>,
@@ -320,6 +323,10 @@ impl FilesBrowser {
     }
 
     /// Display label for the workspace root segment in Row 2 breadcrumbs.
+    pub(in crate::app) fn current_directory(&self) -> &std::path::Path {
+        &self.nav.current
+    }
+
     pub fn root_display_name(&self, cx: &App) -> String {
         self.root_name(cx)
     }
@@ -447,7 +454,7 @@ impl FilesBrowser {
         if let Some(measured) = self.grid_width {
             return measured;
         }
-        (self.panes.read(cx).right_content_width() - crate::theme::metric::PEER_DIVIDER_WIDTH)
+        (self.panes.read(cx).right_content_width() - crate::theme::metric::DRAWER_CONTENT_INSET)
             .max(0.)
     }
 

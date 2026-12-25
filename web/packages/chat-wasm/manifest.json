@@ -1,0 +1,10 @@
+{
+  "../core/contracts/src/agent/contract/chat_replay.rs": "56f84ab80a5e2cfcb47ed2ffad4bb1fff5a5a576d327dfc762d27330a5754f60",
+  "wasm/Cargo.toml": "ceff87960af86bc4997229d8b7dfeea8889e67d6e1b5c6a41a0ea5dc0f264b8a",
+  "wasm/Cargo.lock": "398254f63564d664b18e26b83fc39f2e29d3636d571734456f431f9c9f3d5884",
+  "wasm/src/lib.rs": "f25bb319e335eb6e8a6277d04292fc324b3834b8067ced16069ddedc8b19c531",
+  "packages/chat-wasm/chat_core.js": "f4b318ad8f142ffe9d2c9f652a524e542e5a47f3a63c174a26f14559691d6205",
+  "packages/chat-wasm/chat_core.d.ts": "90091344988a2e72be15ad24280719c541bb244b94bdefff7b6ec28a4192cc69",
+  "packages/chat-wasm/chat_core_bg.wasm": "05cc9d1eb145dc747138cff9a118b239feea92f4223136fbccf3e5e35337ea85",
+  "packages/chat-wasm/chat_core_bg.wasm.d.ts": "1527399a066fa3e4cb62e1808e3604e9eb9e79b8641de286dbbb2627acc8123e"
+}

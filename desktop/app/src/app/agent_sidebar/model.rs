@@ -72,8 +72,6 @@ pub(super) struct CardPresentation {
     pub is_shared_team: bool,
     pub chat_origin: Option<(crate::workspace::cloud::chat_apps::Platform, String)>,
     pub updated_at_ms: Option<i64>,
-    /// Current state reported by the executing computer, never the client's origin.
-    pub remote_badge: Option<SharedString>,
 }
 
 /// Formats an optional Unix-millisecond timestamp as a compact localized
@@ -126,6 +124,19 @@ impl AgentSidebar {
                     s.cloud_state(project_id, cx),
                     CloudConnectionState::Connecting { .. }
                 ))
+    }
+
+    /// File destinations use the very same visibility and naming rules as the rail.
+    pub(in crate::app) fn transfer_machines(
+        &self,
+        cx: &App,
+    ) -> Vec<(Machine, String, ComputerIdentity)> {
+        let sessions = self.sessions.read(cx);
+        self.resolve_machines(sessions, &self.visible_cloud_entries(sessions, cx), cx)
+            .into_iter()
+            .filter(|m| !m.creating && m.remote_online != Some(false))
+            .map(|m| (m.machine, m.display_name.to_string(), m.identity))
+            .collect()
     }
 
     /// Resolves `This Mac` plus every visible Cloud Computer into a unified
@@ -379,16 +390,6 @@ impl AgentSidebar {
             (None, None)
         };
 
-        use crate::workspace::hosts::status_client::RemoteSessionState;
-        let remote_badge = match s.remote_session_state(card) {
-            Some(RemoteSessionState::Unknown) => Some("hosts.agent.state.unknown"),
-            Some(RemoteSessionState::AppNotRunning) => Some("hosts.agent.state.appNotRunning"),
-            Some(RemoteSessionState::NeedsApproval) => Some("hosts.agent.state.needsApproval"),
-            Some(RemoteSessionState::NeedsAnswer) => Some("hosts.agent.state.needsAnswer"),
-            _ => None,
-        }
-        .map(|key| SharedString::from(tr(key)));
-
         CardPresentation {
             title,
             loading,
@@ -406,7 +407,6 @@ impl AgentSidebar {
             is_shared_team,
             chat_origin,
             updated_at_ms: card.updated_at_ms(),
-            remote_badge,
         }
     }
 }

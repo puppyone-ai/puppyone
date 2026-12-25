@@ -1,3 +1,6 @@
+import { toolState } from './toolState';
+import { chatCore } from './core/chatCore';
+import { AgentProtocolError } from './types';
 import type {
   AgentRun,
   AgentTool,
@@ -7,30 +10,6 @@ import type {
   RunState,
 } from './types';
 
-const RUN_STATE_MAP: Record<string, RunState> = {
-  queued: 'queued',
-  running: 'running',
-  in_progress: 'running',
-  active: 'running',
-  waiting_approval: 'waiting_approval',
-  needs_approval: 'waiting_approval',
-  publishing: 'publishing',
-  completed: 'succeeded',
-  finished: 'succeeded',
-  succeeded: 'succeeded',
-  done: 'succeeded',
-  idle: 'succeeded',
-  stopped: 'stopped',
-  cancelled: 'stopped',
-  canceled: 'stopped',
-  interrupted: 'stopped',
-  failed: 'failed',
-  error: 'failed',
-  conflict: 'conflict',
-  outcome_unknown: 'outcome_unknown',
-};
-
-const COMPLETED_TOOL_STATES = new Set(['completed', 'succeeded', 'failed', 'error', 'done']);
 const TERMINAL_EVENT_FALLBACKS: Record<string, RunState> = {
   'turn.completed': 'succeeded',
   'turn.failed': 'failed',
@@ -71,21 +50,7 @@ function firstNonEmptyRecord(
 }
 
 function mapRunState(raw: string | undefined | null, fallback: RunState = 'running'): RunState {
-  const key = (raw ?? '').toLowerCase().replaceAll('-', '_');
-  return Object.hasOwn(RUN_STATE_MAP, key) ? RUN_STATE_MAP[key]! : fallback;
-}
-
-function mapToolState(raw: string | undefined | null, kind: string): AgentTool['state'] {
-  const lower = (raw ?? '').toLowerCase();
-  if (lower === 'waiting' || lower === 'waiting_approval' || kind.includes('approval_requested')) {
-    return 'waiting';
-  }
-  if (lower === 'approved') return 'approved';
-  if (lower === 'rejected' || lower === 'declined') return 'rejected';
-  if (COMPLETED_TOOL_STATES.has(lower) || kind.endsWith('.completed') || kind.endsWith('.failed')) {
-    return 'completed';
-  }
-  return 'executing';
+  return chatCore.historyState(raw ?? '', fallback);
 }
 
 interface TurnBuilder {
@@ -123,7 +88,7 @@ function buildToolResult(
   existing: AgentTool | undefined,
 ): AgentTool['result'] {
   const outputText = firstNonEmpty(src.outputText, src.output_text, src.output, src.text, src.error);
-  const isError = Boolean(src.isError ?? src.is_error ?? (kind.endsWith('.failed') || Boolean(src.error)));
+  const isError = state === 'failed' || Boolean(src.isError ?? src.is_error ?? (kind.endsWith('.failed') || Boolean(src.error)));
   const content: AgentToolContentPart[] = outputText ? [{ type: 'text', text: outputText }] : [];
   if (content.length > 0 || isError || state === 'completed') {
     return { content: content.length > 0 ? content : existing?.result?.content ?? [], isError };
@@ -142,11 +107,13 @@ function upsertToolFromEvent(
   const existing = builder.tools.get(callId);
   const name = firstNonEmpty(src.name, src.toolName, src.tool, existing?.name) || 'tool';
   const input = firstNonEmptyRecord(existing?.input ?? {}, src.input, src.arguments);
-  const state = mapToolState(firstNonEmpty(src.state, src.status), kind);
+  const state = toolState(firstNonEmpty(src.state, src.status), kind);
   const result = buildToolResult(src, kind, state, existing);
 
+  const activityKind = firstNonEmpty(src.kind, existing?.origin?.kind);
   const offset = src.textOffset ?? src.text_offset ?? existing?.text_offset;
   builder.tools.set(callId, { call_id: callId, name, input, state, result,
+    ...(activityKind ? { origin: { kind: activityKind } } : {}),
     ...(typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0 ? { text_offset: offset } : {}) });
   builder.run.tools = [...builder.tools.values()];
 }
@@ -280,7 +247,14 @@ export function projectChatHistoryToRuns(
   const { session } = history;
   const providerId = asString(session.provider_id).trim();
   const resolvedAgentId = agentId || providerId;
-  const sorted = [...(history.events ?? [])].sort((a, b) => a.sequence - b.sequence);
+  const events = history.events ?? [];
+  const sequences = Float64Array.from(events, ({ sequence }) => {
+    if (!Number.isSafeInteger(sequence) || sequence < 0) {
+      throw new AgentProtocolError('Cloud Agent returned an invalid history cursor.');
+    }
+    return sequence;
+  });
+  const order = chatCore.historyOrder(sequences);
   const turns = new Map<string, TurnBuilder>();
   const turnOrder: string[] = [];
 
@@ -319,10 +293,8 @@ export function projectChatHistoryToRuns(
   };
 
   const finished = new Set<string>();
-  let previousSequence: number | undefined;
-  for (const event of sorted) {
-    if (event.sequence === previousSequence) continue;
-    previousSequence = event.sequence;
+  for (const index of order) {
+    const event = events[index];
     const envelope = asRecord(event.envelope);
     const payload = extractPayload(event);
     const kind = event.kind || asString(envelope.type);

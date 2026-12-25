@@ -31,6 +31,49 @@ fn click(cx: &mut VisualTestContext, selector: &str) {
 }
 
 #[gpui::test]
+fn chats_disclosure_keeps_its_slot_and_respects_reduced_motion(cx: &mut TestAppContext) {
+    let (shell, cx) = grid(cx);
+    let sidebar = shell.read_with(cx, |s, _| s.agent.sidebar.clone());
+    let sessions = shell.read_with(cx, |s, _| s.agent.sessions.clone());
+    sessions.update(cx, |s, cx| {
+        s.add_saved_session_for_test("Inbox", None);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let geometry = |cx: &mut VisualTestContext| {
+        (
+            cx.debug_bounds("agent-sidebar-group-chevron-home").unwrap(),
+            cx.debug_bounds("agent-sidebar-group-label-home").unwrap(),
+        )
+    };
+    let idle = geometry(cx);
+    let rows = |cx: &mut VisualTestContext| sidebar.read_with(cx, |s, _| s.grouped_rows_for_test());
+    assert_eq!(rows(cx).len(), 1);
+    cx.simulate_mouse_move(idle.1.center(), None, Modifiers::none());
+    draw(cx);
+    assert_eq!(geometry(cx), idle);
+    click(cx, "agent-sidebar-group-chevron-home");
+    assert!(rows(cx).is_empty());
+    assert_eq!(geometry(cx), idle);
+    sidebar.read_with(cx, |s, _| assert!(!s.motion().is_running()));
+
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let started = std::time::Instant::now();
+    click(cx, "agent-sidebar-group-label-home");
+    if started.elapsed() < std::time::Duration::from_millis(180) {
+        sidebar.read_with(cx, |s, _| {
+            assert!(s.motion().disclosure("local:home").is_some())
+        });
+    }
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
+    assert_eq!(rows(cx).len(), 1);
+    assert_eq!(geometry(cx), idle);
+    sidebar.read_with(cx, |s, _| assert!(!s.motion().is_running()));
+}
+
+#[gpui::test]
 fn every_group_and_all_its_rows_are_scrollable_without_opening_history(cx: &mut TestAppContext) {
     let (shell, cx) = grid(cx);
     let root = tempfile::tempdir().unwrap();
@@ -157,6 +200,20 @@ fn project_plus_reuses_the_place_picker_without_creating_a_chat(cx: &mut TestApp
     };
     let original = launcher(cx);
     let plus = format!("agent-sidebar-group-new-local-{card}");
+    // Revealing the action must not move the label or its click target.
+    let label = format!("agent-sidebar-group-label-local-{card}");
+    let layout = |cx: &mut VisualTestContext| {
+        (
+            bounds(cx, label.clone()).unwrap(),
+            bounds(cx, plus.clone()).unwrap(),
+        )
+    };
+    let idle = layout(cx);
+    for point in [idle.0.center(), idle.1.center(), point(px(640.), px(200.))] {
+        cx.simulate_mouse_move(point, None, Modifiers::none());
+        draw(cx);
+        assert_eq!(layout(cx), idle);
+    }
     click(cx, &plus);
     let targeted = launcher(cx);
     assert_eq!((targeted.0, targeted.1), (original.0, original.1));

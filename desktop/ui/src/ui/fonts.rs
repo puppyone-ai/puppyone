@@ -214,6 +214,8 @@ struct Active {
     terminal: Stack,
     /// The interface language's cascades.
     cascades: Cascades,
+    /// Whether the system UI cascade can render simplified Han in chat.
+    system_han: bool,
     /// Each content language's, by [`content_key`].
     languages: Vec<(&'static str, Cascades)>,
 }
@@ -313,6 +315,14 @@ fn resolve_with(
         code,
         terminal,
         cascades: interface,
+        system_han: crate::platform::conventions::Conventions::current().os
+            == crate::platform::os::Os::Macos
+            && content_key(locale) == GENERIC
+            && crate::platform::fonts::fallback_languages()
+                .iter()
+                .map(|tag| content_key(tag))
+                .find(|&key| key != GENERIC)
+                .is_none_or(|key| key == "zh-Hans"),
         languages,
     }
 }
@@ -367,7 +377,10 @@ pub fn font(role: Role, cx: &App) -> Font {
 pub fn fallbacks_for(category: Category, language: Option<&str>) -> FontFallbacks {
     #[cfg(any(test, feature = "test-support"))]
     test_support::record_language(language);
-    let content = language.map(content_key);
+    resolve_fallbacks(category, language.map(content_key))
+}
+
+fn resolve_fallbacks(category: Category, content: Option<&str>) -> FontFallbacks {
     let names = ACTIVE.with_borrow(|a| {
         a.as_ref().map(|a| {
             content
@@ -392,6 +405,31 @@ pub fn fallbacks_for(category: Category, language: Option<&str>) -> FontFallback
 /// install it is the default locale's unprobed order.
 pub fn fallbacks(category: Category) -> FontFallbacks {
     CONTENT.with_borrow(|c| fallbacks_for(category, c.as_deref()))
+}
+
+/// Chat uses the Web system-ui face for prose. On macOS, naming PingFang SC
+/// explicitly suppresses the system UI optical spacing. Let Core Text pick
+/// the system face only where it can supply the same script. Keep explicit
+/// regional faces in localized interfaces, custom fonts and code.
+pub fn chat_sans_fallbacks(family: &str) -> FontFallbacks {
+    CONTENT.with_borrow(|language| {
+        let language = language.as_deref();
+        #[cfg(any(test, feature = "test-support"))]
+        test_support::record_language(language);
+        let content = language.map(content_key);
+        let system = family == SYSTEM_UI
+            && content == Some("zh-Hans")
+            && ACTIVE.with_borrow(|a| a.as_ref().is_some_and(|a| a.system_han));
+        resolve_fallbacks(Category::Sans, if system { None } else { content })
+    })
+}
+
+/// Prepared runs contain resolved fonts and cannot cross a locale change.
+pub fn content_font_key() -> (u64, Option<&'static str>) {
+    (
+        generation(),
+        CONTENT.with_borrow(|lang| content_language_key(lang.as_deref())),
+    )
 }
 
 /// Tests: under which content languages text asked for its cascade.

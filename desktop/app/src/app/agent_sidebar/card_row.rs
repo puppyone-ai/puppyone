@@ -10,8 +10,8 @@
 //! - [`CardRowStyle::Standard`] (every single-line layout): the provider's
 //!   one-colour logo (or a multi-session card's split mark) leads, the status
 //!   mark sits at the end.
-//! - [`CardRowStyle::TwoLine`]: status lane + title on line 1; time, the
-//!   provider logo(s) and the status words that need the person on line 2.
+//! - [`CardRowStyle::TwoLine`]: the same status mark leads the title.
+//!   Line 2 holds time, provider logos and optional context.
 use super::layout::{CardRowStyle, two_line_row_height};
 use super::model::{CardPresentation, format_compact_time};
 use super::*;
@@ -263,19 +263,6 @@ impl AgentSidebar {
         if let Some(owner_el) = Self::teammate_owner_element(&id, info, ghost) {
             row = row.child(owner_el);
         }
-        if let Some(badge) = &info.remote_badge {
-            row = row.child(
-                div()
-                    .flex_shrink_0()
-                    .px(px(visuals::spacing().compact))
-                    .py(px(visuals::spacing().stroke))
-                    .rounded(px(visuals::corners().chip))
-                    .bg(theme::alpha(t.muted, visuals::tints().remote_badge))
-                    .text_size(px(theme::ty().left.meta))
-                    .text_color(t.ink_tertiary())
-                    .child(badge.clone()),
-            );
-        }
         if let Some(mark) = info.mark {
             let status_id = if ghost {
                 format!("ghost-{id}")
@@ -435,9 +422,7 @@ impl AgentSidebar {
                             .when_some(selected_ink, |title, ink| title.text_color(ink))
                             .into_any_element()
                     }
-                    Slot::Subtitle => {
-                        parts::label(node, info.remote_badge.as_ref().or(subtitle)?.clone())
-                    }
+                    Slot::Subtitle => parts::label(node, subtitle?.clone()),
                     Slot::Timestamp => parts::label(node, format_compact_time(info.updated_at_ms)?),
                     Slot::Running | Slot::Unread => {
                         let mark = if node.slot == Slot::Unread {
@@ -753,35 +738,7 @@ impl AgentSidebar {
             has_prev = true;
         }
 
-        // 3. Optional active status words; only the two that need the person
-        // carry colour (Needs approval amber, Failed red).
-        let status_label = match info.mark {
-            Some(Mark::Running) => Some((tr("puppytwo.sidebar.statusRunning"), t.ink_tertiary())),
-            Some(Mark::Waiting) => Some((
-                tr("puppytwo.sidebar.statusWaiting"),
-                theme::sidebar_status_waiting(t.dark),
-            )),
-            Some(Mark::Failed) => Some((
-                tr("puppytwo.sidebar.statusFailed"),
-                theme::sidebar_status_failed(t.dark),
-            )),
-            Some(Mark::Unread) | None => None,
-        };
-        if let Some((text, color)) = status_label {
-            if has_prev {
-                line = line.child(sep(t));
-            }
-            line = line.child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(color)
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(text),
-            );
-            has_prev = true;
-        }
-
-        // 4. Optional shared team / space indicator.
+        // 3. The status mark already lives on line 1. Keep line 2 for context.
         if info.is_shared_team {
             if has_prev {
                 line = line.child(sep(t));
@@ -792,11 +749,6 @@ impl AgentSidebar {
                     .stroke(visuals::sidebar().detail_stroke)
                     .color(t.ink_tertiary()),
             );
-        } else if let Some(badge) = &info.remote_badge {
-            if has_prev {
-                line = line.child(sep(t));
-            }
-            line = line.child(div().min_w_0().truncate().child(badge.clone()));
         } else if let Some(sub) = subtitle {
             if has_prev {
                 line = line.child(sep(t));

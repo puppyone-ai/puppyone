@@ -49,6 +49,34 @@ static CLOCK: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
 pub fn clock() -> Option<i64> {
     CLOCK.get().copied()
 }
+pub(crate) fn account_fixture() -> crate::features::cloud::PlanSnapshot {
+    use crate::features::cloud;
+    use serde_json::json;
+    cloud::PlanSnapshot {
+        organization: Some("o1".into()),
+        can_manage_billing: Some(true),
+        catalog: Some(serde_json::from_value(json!({
+            "schema_version":"1.0","runtime":{"unit_seconds":60},
+            "plans":[{"id":"enterprise_v2","name":"Team","price_per_seat_cents":4000,"currency":"USD"}]
+        })).unwrap()),
+        summary: Some(
+            serde_json::from_value(json!({
+                "org_id":"o1", "plan_id":"enterprise_v2", "seat_quantity":3, "status":"active",
+                "current_period_end":"2027-01-01T12:00:00Z"
+            }))
+            .unwrap(),
+        ),
+        usage: Some(
+            serde_json::from_value(json!({
+                "runtime":{"org_id":"o1","allowance":{"consumed_units":14760,"granted_units":18000,
+                    "reserved_units":0,"resets_at":"2027-01-01T12:00:00Z","unit_seconds":60}}
+            }))
+            .unwrap(),
+        ),
+        ..Default::default()
+    }
+}
+
 /// Display a billing fixture in the real composer or account popover.
 pub(crate) fn billing_frame(case: &str) -> bool {
     let step = format!("billing-fixture:{case}");

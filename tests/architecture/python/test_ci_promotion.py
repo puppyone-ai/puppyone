@@ -58,7 +58,8 @@ class Promotion(unittest.TestCase):
                 ci_plan.main()
                 diff.assert_called_once_with('c'*40, 'a'*40, False)
                 result = json.loads(printer.call_args_list[0].args[0])
-                self.assertTrue(result['linux_packages'] and result['mobile'] and result['full'])
+                self.assertTrue(result['linux_packages'] and result['full'])
+                self.assertFalse(result['mobile'])
                 self.assertEqual(result['release_base'], 'c'*40)
 
     def test_no_reuse_after_missing_or_partial_evidence(self):
@@ -84,7 +85,7 @@ class Promotion(unittest.TestCase):
             sections.write(root / 'workspace-tests/result.json', workspace)
             def prepare():
                 return ci_reuse.prepare(root, ctx, hashes, root / 'out', promotion=('b'*40, 'f'*40))
-            with patch('source_identity.source_hashes', return_value=hashes):
+            with patch('ci_plan.changed_files', return_value=['README.md']), patch('source_identity.source_hashes', return_value=hashes):
                 for change in (dict(promotionBase='e'*40), dict(sourceTree='b'*40), dict(skipped=['release']),
                                dict(platformMatrix=None), dict(platformMatrix={'schema': 1}),
                                dict(sectionRuns={}), dict(sectionCommits={}), dict(sourceUnchangedDuringVerification=False)):

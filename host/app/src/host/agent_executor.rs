@@ -26,7 +26,7 @@ use crate::agent::contract::protocol::{
 };
 use crate::agent::contract::session_port::{
     AgentAvailability, AgentCatalogMode, AgentListing, BackgroundProcessInfo,
-    BackgroundProcessOutput, BackgroundProcessState, DurableRun, DurableRunState, DurableToolCall,
+    BackgroundProcessOutput, BackgroundProcessState, DurableRun, DurableRunState,
     HostManagedComputeInfo, HostModelConnectionInfo, IncrementalRunProjector, IncrementalStep,
     InputPart, ModelConnectionsRead, ProviderAccountStatus, ProviderCapability, ProviderModelInfo,
     RunEventKind, SessionPortError, SessionPortErrorCode, SessionSummary, StageReferenceInput,
@@ -1272,7 +1272,7 @@ impl AgentHostRuntimeDriver {
                         workspace_paths.push(relative_path.clone());
                     }
                 }
-                InputPart::Text { .. } | InputPart::Attachment(_) => {}
+                InputPart::Text { .. } | InputPart::Computer(_) | InputPart::Attachment(_) => {}
             }
         }
         if !workspace_paths.is_empty()
@@ -1412,6 +1412,7 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
                 ..Default::default()
             },
             prompt,
+            computer: ctx.turn.provider_computers(),
             model: ctx.turn.model_id.clone(),
             effort: ctx.turn.effort.clone(),
             mode: ctx.turn.mode_id.clone(),
@@ -1649,6 +1650,16 @@ impl HostRuntimeDriver for AgentHostRuntimeDriver {
         turn: &SubmitTurn,
     ) -> Result<Option<String>, SessionPortError> {
         let root_str = self.ensure_root_authorized(root_path)?;
+        if self.managed_guest_roots
+            && turn
+                .mode_id
+                .as_deref()
+                .is_some_and(crate::agent::contract::session_port::permission::is_permission)
+        {
+            return Err(SessionPortError::invalid_input(
+                "Permission changes are unavailable in shared folders.",
+            ));
+        }
         if turn
             .provider_id
             .as_deref()

@@ -57,8 +57,7 @@ beforeEach(() => {
   sessionStorage.clear(); localStorage.clear();
   api.raw.mockReset(); api.stream.mockReset();
   library = new AdeLibraryStore('race');
-  pool = new AdeMachinePool(library);
-  pool.setCurrentUserId('me');
+  pool = new AdeMachinePool(library, 'me');
   library.mergeRemoteSessions(project, [session]);
   const card = library.getSnapshot().cards[0]!;
   id = card.focusedSessionId;
@@ -115,8 +114,7 @@ it.each([true, false])('restart does not authorize a tool; explicit retry keeps 
   await approve(allow);
   pool.dispose();
   library = new AdeLibraryStore('race');
-  pool = new AdeMachinePool(library);
-  pool.setCurrentUserId('me');
+  pool = new AdeMachinePool(library, 'me');
   await open();
   expect(posts()).toHaveLength(1);
   api.raw.mockResolvedValueOnce(done);

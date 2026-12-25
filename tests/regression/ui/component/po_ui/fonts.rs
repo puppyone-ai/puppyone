@@ -5,6 +5,31 @@ fn with<'a>(installed: &'a [&'a str]) -> impl FnMut(&str) -> bool + 'a {
     move |family| installed.contains(&family)
 }
 
+#[test]
+fn chat_system_spacing_only_applies_to_compatible_simplified_han_prose() {
+    let installed = [
+        "PingFang SC",
+        "PingFang TC",
+        "Hiragino Sans",
+        "Apple Color Emoji",
+    ];
+    let mut active = resolve_with("en", &Selection::default(), &mut with(&installed));
+    active.system_han = true;
+    ACTIVE.with_borrow_mut(|a| *a = Some(active));
+    let first = |language: &str, family: &str| {
+        with_content_language(Some(&SharedString::from(language.to_owned())), || {
+            chat_sans_fallbacks(family).fallback_list().first().cloned()
+        })
+    };
+    assert_eq!(first("zh-Hans", SYSTEM_UI), first("en", SYSTEM_UI));
+    assert_eq!(first("zh-Hant", SYSTEM_UI).as_deref(), Some("PingFang TC"));
+    assert_eq!(first("ja", SYSTEM_UI).as_deref(), Some("Hiragino Sans"));
+    assert_eq!(first("zh-Hans", "Custom").as_deref(), Some("PingFang SC"));
+    ACTIVE.with_borrow_mut(|a| a.as_mut().unwrap().system_han = false);
+    assert_eq!(first("zh-Hans", SYSTEM_UI).as_deref(), Some("PingFang SC"));
+    ACTIVE.with_borrow_mut(|a| *a = None);
+}
+
 /// `markdownContentLanguage.test.ts` #0 and #2 through
 /// `typography/locales.css`: text inside a content boundary takes its
 /// language's script cascade (`:lang(...)`), whatever the interface's;

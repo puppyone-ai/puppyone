@@ -1231,3 +1231,51 @@ fn reached_catalog_is_scoped_by_machine_and_path_and_keeps_an_unavailable_choice
     agents.clear_all();
     assert!(!agents.update_catalog("p", &host, Ok(caps)));
 }
+
+#[test]
+fn cloud_history_keeps_named_metadata_and_reasoning_out_of_tool_counts() {
+    use crate::workspace::cloud::agent_compute_api::{
+        HostChatEventRecord, HostChatEventsPage, HostChatSessionRecord,
+    };
+    let event = |sequence, kind: &str, payload: Value| HostChatEventRecord {
+        sequence,
+        kind: kind.into(),
+        turn_id: Some("t".into()),
+        envelope: json!({"type":kind,"turnId":"t","itemId":"k","payload":payload}),
+        ..Default::default()
+    };
+    let mut history = history::CloudHistoryFold::default();
+    history.apply_page(&HostChatEventsPage {
+        session: HostChatSessionRecord {
+            id: "chat".into(),
+            ..Default::default()
+        },
+        events: vec![
+            event(1, "turn.started", json!({"prompt":"check"})),
+            event(
+                2,
+                "item.started",
+                json!({"name":"Metadata","kind":"reasoning"}),
+            ),
+            event(
+                3,
+                "reasoning.summary.delta",
+                json!({"boundary":true,"delta":"","text":"hidden"}),
+            ),
+            event(
+                4,
+                "tool.started",
+                json!({"kind":"command","tool":"bash","input":{"command":"pwd"}}),
+            ),
+            event(5, "tool.completed", json!({"status":"interrupted"})),
+            event(6, "turn.completed", json!({})),
+        ],
+        last_sequence: 6,
+    });
+    let runs = history.runs();
+    assert_eq!(runs[0].activities.len(), 1);
+    assert!(runs[0].activities[0].activity.detail.text("text").is_none());
+    assert_eq!(runs[0].tools.len(), 1);
+    assert_eq!(runs[0].tools[0].state, "interrupted");
+    assert_eq!(runs[0].tools[0].origin.as_ref().unwrap().kind, "command");
+}

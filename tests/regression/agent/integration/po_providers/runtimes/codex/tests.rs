@@ -491,6 +491,88 @@ fn maps_current_generated_schema_notifications_to_provider_neutral_events() {
 }
 
 #[test]
+fn permission_picker_only_changes_approval_and_restores_the_native_policy() {
+    use crate::agent::contract::session_port::permission;
+    use crate::agent::runtime::adapter_commands::command;
+    run_local(async {
+        let connection = FakeConnection::new();
+        let original = json!({"granular":{"rules":false,"sandbox_approval":true}});
+        connection.result(
+            "thread/start",
+            json!({
+                "thread":{"id":"thread-1"}, "approvalPolicy": original
+            }),
+        );
+        connection.result("turn/start", json!({"turn":{"id":"turn-1"}}));
+        let adapter = adapter(&connection);
+        adapter.create_session(command(json!({}))).await.unwrap();
+        for mode in [
+            Some(permission::DEFAULT),
+            Some(permission::UNTRUSTED),
+            Some(permission::ON_REQUEST),
+            Some(permission::NEVER),
+            Some(permission::DEFAULT),
+            Some(permission::NEVER),
+            None,
+        ] {
+            adapter
+                .start_turn(command(json!({"prompt":"test", "mode": mode})))
+                .await
+                .unwrap();
+        }
+        assert!(
+            adapter
+                .start_turn(command(json!({
+                    "prompt":"test", "mode": permission::ACCEPT_EDITS
+                })))
+                .await
+                .is_err()
+        );
+        let starts = connection.requests_of("turn/start");
+        assert_eq!(starts.len(), 7);
+        assert!(starts[0].get("approvalPolicy").is_none());
+        assert_eq!(starts[1]["approvalPolicy"], "untrusted");
+        assert_eq!(starts[2]["approvalPolicy"], "on-request");
+        assert_eq!(starts[3]["approvalPolicy"], "never");
+        assert_eq!(starts[4]["approvalPolicy"], original);
+        assert_eq!(starts[6]["approvalPolicy"], original);
+        assert!(starts.iter().all(|p| p.get("sandboxPolicy").is_none()));
+
+        // A resumed binding supplies its own baseline, not the previous thread's.
+        connection.result(
+            "thread/resume",
+            json!({"thread":{"id":"other"}, "approvalPolicy":"on-request"}),
+        );
+        adapter
+            .resume_session(command(json!({"threadId":"other"})))
+            .await
+            .unwrap();
+        for mode in [permission::NEVER, permission::DEFAULT] {
+            adapter
+                .start_turn(command(json!({"prompt":"test", "mode":mode})))
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            connection.requests_of("turn/start")[8]["approvalPolicy"],
+            "on-request"
+        );
+        connection.result("thread/start", json!({"thread":{"id":"legacy"}}));
+        adapter.create_session(command(json!({}))).await.unwrap();
+        assert!(
+            adapter
+                .start_turn(command(json!({
+                    "prompt":"test", "mode":permission::NEVER
+                })))
+                .await
+                .is_err()
+        );
+        assert_eq!(connection.requests_of("turn/start").len(), 9);
+        adapter.dispose().await.unwrap();
+    });
+}
+
+#[test]
 fn normalizes_legacy_reasoning_effort_and_reuses_one_thread_across_follow_up_turns() {
     run_local(async {
         let connection = FakeConnection::new();
@@ -525,6 +607,9 @@ fn normalizes_legacy_reasoning_effort_and_reuses_one_thread_across_follow_up_tur
             &inspection["runtime"],
             &json!({ "id": "codex", "displayName": "Codex", "iconKey": "codex" }),
         );
+        assert_eq!(inspection["capabilities"]["modeSelection"], true);
+        assert_eq!(inspection["modes"][0]["id"], "approval:default");
+        assert_eq!(inspection["modes"].as_array().unwrap().len(), 4);
         assert_match(
             &inspection["models"][0],
             &json!({ "model": "gpt-5.5", "variants": ["low", "xhigh"], "defaultVariant": "xhigh" }),
@@ -735,6 +820,8 @@ fn resumes_metadata_only_and_restores_paginated_turns_and_items_in_transcript_or
         let events = adapter.read_history().await.unwrap();
         let resume = &connection.requests_of("thread/resume")[0];
         assert_eq!(resume["threadId"], "thread-history");
+        assert!(resume.get("approvalPolicy").is_none() && resume.get("sandbox").is_none());
+        assert!(resume.get("config").is_none());
         assert_eq!(resume["excludeTurns"], true);
         assert_eq!(connection.requests_of("thread/turns/list").len(), 2);
         assert_eq!(connection.requests_of("thread/items/list").len(), 2);
@@ -1725,10 +1812,10 @@ fn standby_handover_reuses_inspected_connection_exclusively_and_disposes_cleanly
                 Ok(conn as Rc<dyn crate::agent::transports::rpc_connection::RpcConnection>)
             })
         };
-        let make_adapter = |workspace: &str| {
+        let with_environment = |workspace: &str, environment: Value| {
             CodexAppServerAdapter::new(CodexAdapterOptions {
                 executable_path: "/usr/local/bin/codex".into(),
-                environment: Some(json!({})),
+                environment: Some(environment),
                 workspace_root: workspace.into(),
                 app_version: "test".into(),
                 spawner: None,
@@ -1740,6 +1827,8 @@ fn standby_handover_reuses_inspected_connection_exclusively_and_disposes_cleanly
                 fast_model_list_timeout_ms: None,
             })
         };
+
+        let make_adapter = |workspace: &str| with_environment(workspace, json!({}));
 
         // 1. Standalone inspect() followed by dispose() parks the initialized connection.
         let inspector = make_adapter("/workspace-a");
@@ -1802,8 +1891,47 @@ fn standby_handover_reuses_inspected_connection_exclusively_and_disposes_cleanly
         inspector_c.inspect().await.unwrap();
         inspector_c.dispose().await.unwrap();
         assert_eq!(pool.len(), 1);
+
+        // The workspace matches, but the child's private CLI context doesn't.
+        let scoped = with_environment(
+            "/workspace-c",
+            json!({
+                (crate::platform::process::COMPUTER_CONTEXT_ENV): "/tmp/mock-chat"
+            }),
+        );
+        scoped.inspect().await.unwrap();
+        assert_eq!(spawns.get(), 5);
+        assert_eq!(pool.len(), 1);
+        scoped.dispose().await.unwrap();
+        assert!(connections.borrow()[4].closed.get());
+        assert!(!connections.borrow()[3].closed.get());
+        assert_eq!(pool.len(), 1);
         pool.dispose_all().await.unwrap();
         assert_eq!(pool.len(), 0);
         assert!(connections.borrow()[3].closed.get());
+    });
+}
+
+#[test]
+fn computer_cli_uses_the_normal_shell_without_installing_a_second_tool() {
+    run_local(async {
+        use crate::agent::runtime::adapter_commands::command;
+        let connection = FakeConnection::new();
+        connection.result("thread/start", json!({"thread":{"id":"thread-1"}}));
+        connection.result("turn/start", json!({"turn":{"id":"turn-1"}}));
+        let adapter = adapter(&connection);
+        adapter.create_session(command(json!({}))).await.unwrap();
+        let config = &connection.requests_of("thread/start")[0];
+        for key in ["approvalPolicy", "sandbox", "config"] {
+            assert!(config.get(key).is_none());
+        }
+        adapter
+            .start_turn(command(json!({"prompt":"computer execute CNM 'hostname'"})))
+            .await
+            .unwrap();
+        let first = &connection.requests_of("turn/start")[0];
+        assert!(first.get("approvalPolicy").is_none());
+        assert!(first["input"].to_string().contains("computer execute CNM"));
+        adapter.dispose().await.unwrap();
     });
 }

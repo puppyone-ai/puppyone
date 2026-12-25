@@ -109,6 +109,7 @@ pub fn create_managed_agent_process(
         command.env_clear();
         command.envs(environment.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     }
+    command.env(process::MANAGED_AGENT_ENV, "1");
     process::isolate_tokio(&mut command);
     let pipe = match bootstrap {
         Some(_) => Some(BootstrapPipe::attach_tokio(&mut command)?),

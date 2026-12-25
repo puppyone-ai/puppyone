@@ -1,7 +1,10 @@
 //! `AgentComposerToolbar`: capability-driven bottom row of the composer card
 //! (`[leading capability slot] … [session picker | runtime badge][send/stop]`),
 //! backed by the shared primitives in [`crate::features::chat_session::composer`].
-use super::super::pickers::session_menu::{COMPOSER_ACTION, SessionTriggerStyle};
+use super::super::pickers::PickerEvent;
+use super::super::pickers::session_menu::{
+    COMPOSER_ACTION, SessionTriggerStyle, mode_control, permission_picker,
+};
 use super::super::theme::AgentTheme;
 use super::{ComposerEvent, ComposerInput, ComposerView};
 use crate::features::chat_session::domain::session_controls::AgentSessionControlId;
@@ -38,7 +41,7 @@ impl ComposerView {
                     Icon::new("plus").with_size(px(16.)).stroke(1.75),
                 )
                 .debug_selector(|| "agent-template-attach".into())
-                .label(t("agent.reference.addFromComputer"))
+                .label(t("agent.computer.files"))
                 .no_tooltip()
                 .with_size(px(COMPOSER_ACTION))
                 .size(px(COMPOSER_ACTION))
@@ -82,6 +85,43 @@ impl ComposerView {
             );
         }
         items
+    }
+
+    pub(super) fn render_permission(
+        &self,
+        view: &ComposerInput,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let control = mode_control(&view.session_controls)?;
+        let runtime = view.runtime_id.clone()?;
+        let host = cx.weak_entity();
+        Some(permission_picker(
+            "agent-permission-menu",
+            "agent-permission",
+            control,
+            view.is_reply,
+            view.configuration_disabled || view.stopping || view.submitting,
+            move |value, cx| {
+                let _ = host.update(cx, |s, cx| {
+                    let data = &s.data;
+                    if data.runtime_id.as_ref() == Some(&runtime)
+                        && !data.configuration_disabled
+                        && !data.stopping
+                        && !data.submitting
+                        && mode_control(&data.session_controls)
+                            .is_some_and(|c| c.options.iter().any(|o| o.value == value))
+                    {
+                        s.pickers.update(cx, |_, cx| {
+                            cx.emit(PickerEvent::Select {
+                                id: AgentSessionControlId::Mode,
+                                value,
+                            })
+                        });
+                    }
+                });
+            },
+            cx,
+        ))
     }
 
     /// Trailing send/stop action via the shared [`composer_primary_button`].
@@ -157,7 +197,12 @@ impl ComposerView {
         // A host with an Agent rail must remain reachable even when the
         // current Agent has no selectable models (for example, signed out).
         let has_rail = self.pickers.read(cx).has_agent_rail();
-        if has_rail || !view.session_controls.is_empty() {
+        if has_rail
+            || view
+                .session_controls
+                .iter()
+                .any(|c| c.id != AgentSessionControlId::Mode)
+        {
             let disabled =
                 view.configuration_disabled || (has_rail && (view.running || view.stopping));
             let pill = self.pickers.update(cx, |p, cx| {

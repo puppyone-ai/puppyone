@@ -506,6 +506,23 @@ impl Client {
         }
         Ok(project)
     }
+    pub fn project_members(&self, project_id: &str) -> Result<Vec<Member>> {
+        decode(
+            self.get(format!("/projects/{}/members", segment(project_id)?))?,
+            "members",
+        )
+    }
+
+    pub fn remove_project_member(&self, project_id: &str, user_id: &str) -> Result<()> {
+        let path = format!(
+            "/projects/{}/members/{}",
+            segment(project_id)?,
+            segment(user_id)?
+        );
+        self.send(Method::DELETE, path, None, None)?;
+        Ok(())
+    }
+
     /// `addCloudProjectMember`: `POST /projects/{id}/members` adds an existing
     /// teammate to a private Cloud Computer (`role`: `"admin" | "editor" | "viewer"`).
     pub fn add_project_member(&self, project_id: &str, user_id: &str, role: &str) -> Result<()> {

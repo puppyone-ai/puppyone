@@ -2,30 +2,15 @@
 
 import React, { useEffect, useState } from 'react';
 import { useCopyFeedback } from './useCopyFeedback';
-import {
-  ChevronRight,
-  Compass,
-  FilePlus2,
-  FileText,
-  Folder,
-  Globe2,
-  ListTodo,
-  Pencil,
-  Search,
-  Terminal,
-  Wrench,
-  type LucideIcon,
-} from 'lucide-react';
-import type { AgentTool } from '@/features/agent/runtime/types';
-import { AdeLoadingMark, AdeSpinner } from '../loading/AdeLoadingMark';
-import { DisclosureReveal } from '../motion/motionPrimitives';
+import { FileText } from 'lucide-react';
+import type { ToolStep } from './toolSteps';
+import { AdeLoadingMark } from '../loading/AdeLoadingMark';
 import { AdeArtifactCard } from './AdeArtifactCard';
 import { AdeMermaidCard } from './AdeMermaidCard';
 import {
   AdeSyntaxCode,
   PlanChecklistView,
   ToolDiffBlock,
-  ViewedImagesStrip,
   extractPlanItems,
 } from './AdeTranscriptExtras';
 import { useAdeI18n } from '../i18n';
@@ -88,83 +73,17 @@ export function looksLikeWorkspaceFilePath(text: string): boolean {
   return true;
 }
 
-type SemanticToolCategory = 'explore' | 'command' | 'edit' | 'other';
-
-function classifyTool(tool: AgentTool): SemanticToolCategory {
-  const n = tool.name.toLowerCase();
-  if (n.includes('bash') || n.includes('shell') || n.includes('exec') || n.includes('run')) {
-    return 'command';
-  }
-  if (
-    n.includes('read') ||
-    n.includes('list') ||
-    n.includes('ls') ||
-    n.includes('search') ||
-    n.includes('grep') ||
-    n.includes('find') ||
-    n.includes('glob') ||
-    n.includes('stat')
-  ) {
-    return 'explore';
-  }
-  if (
-    n.includes('write') ||
-    n.includes('edit') ||
-    n.includes('patch') ||
-    n.includes('create') ||
-    n.includes('delete') ||
-    n.includes('move')
-  ) {
-    return 'edit';
-  }
-  return 'other';
-}
-
-function summarizeToolSubject(tool: AgentTool): string {
-  const input = tool.input ?? {};
-  if (typeof input.command === 'string') return input.command.slice(0, 80);
-  if (typeof input.path === 'string') return input.path;
-  if (typeof input.file_path === 'string') return input.file_path;
-  if (typeof input.pattern === 'string') return input.pattern;
-  if (typeof input.url === 'string') return input.url;
-  const serialized = JSON.stringify(input);
-  return serialized === '{}' ? '' : serialized.slice(0, 64);
-}
-
-const TOOL_GLYPH_RULES: ReadonlyArray<{
-  keywords: readonly string[];
-  Icon: LucideIcon;
-}> = [
-  { keywords: ['bash', 'shell', 'exec'], Icon: Terminal },
-  { keywords: ['list', 'dir', 'ls'], Icon: Folder },
-  { keywords: ['search', 'grep', 'find', 'glob'], Icon: Search },
-  { keywords: ['read', 'cat', 'view'], Icon: FileText },
-  { keywords: ['create', 'write'], Icon: FilePlus2 },
-  { keywords: ['edit', 'patch'], Icon: Pencil },
-  { keywords: ['web', 'http', 'fetch', 'browser'], Icon: Globe2 },
-  { keywords: ['plan', 'todo'], Icon: ListTodo },
-];
-
-function SemanticToolGlyph({ toolName }: { toolName: string }) {
-  const lower = toolName.toLowerCase();
-  const matched = TOOL_GLYPH_RULES.find(rule => rule.keywords.some(k => lower.includes(k)));
-  const Icon = matched?.Icon ?? Wrench;
-  return <Icon size={14} strokeWidth={1.65} aria-hidden="true" />;
-}
-
-function extractToolDetailMeta(tool: AgentTool, output: string) {
-  const commandStr = typeof tool.input?.command === 'string' ? tool.input.command : null;
+function extractToolDetailMeta(tool: ToolStep, output: string) {
+  const commandStr = tool.command;
   const planItems = extractPlanItems(tool);
-  let filePath: string | null = null;
-  if (typeof tool.input?.path === 'string') filePath = tool.input.path;
-  else if (typeof tool.input?.file_path === 'string') filePath = tool.input.file_path;
+  const filePath = tool.path;
 
   let diffStr: string | null = null;
   if (typeof tool.input?.diff === 'string') diffStr = tool.input.diff;
   else if (typeof tool.input?.patch === 'string') diffStr = tool.input.patch;
   else if (output.includes('@@') && (output.includes('\n+') || output.includes('\n-'))) diffStr = output;
 
-  return { commandStr, planItems, filePath, diffStr };
+  return { commandStr, planItems, filePath, diffStr: filePath ? diffStr : null };
 }
 
 function ToolCommandHeader({ commandStr }: { commandStr: string }) {
@@ -186,10 +105,12 @@ function ToolCommandHeader({ commandStr }: { commandStr: string }) {
 function ToolPrimaryBody({
   tool,
   meta,
+  full,
   onOpenFile,
 }: {
-  tool: AgentTool;
+  tool: ToolStep;
   meta: ReturnType<typeof extractToolDetailMeta>;
+  full: boolean;
   onOpenFile?: (path: string) => void;
 }) {
   if (meta.planItems) return <PlanChecklistView items={meta.planItems} />;
@@ -198,6 +119,7 @@ function ToolPrimaryBody({
       <ToolDiffBlock
         filePath={stripLineAnchor(meta.filePath)}
         diffText={meta.diffStr}
+        full={full}
         onOpenFile={onOpenFile}
       />
     );
@@ -220,212 +142,44 @@ function ToolPrimaryBody({
   );
 }
 
-function ToolExpandedDetail({
+export function ToolExpandedDetail({
   tool,
-  output,
+  full,
+  toggleFull,
   onOpenFile,
 }: {
-  tool: AgentTool;
-  output: string;
+  tool: ToolStep;
+  full: boolean;
+  toggleFull: () => void;
   onOpenFile?: (path: string) => void;
 }) {
   const { t } = useAdeI18n();
-  const [showAllLines, setShowAllLines] = useState(false);
+  const output = React.useMemo(() => (tool.result?.content ?? []).filter(p => p.type === 'text')
+    .map(p => p.text ?? '').join('\n'), [tool.result]);
   const meta = extractToolDetailMeta(tool, output);
-  const outputLines = output ? output.split('\n') : [];
-  const isClipped = !showAllLines && outputLines.length > 8;
-  const displayOutput = isClipped ? outputLines.slice(0, 8).join('\n') : output;
+  const text = meta.diffStr || output;
+  const count = React.useMemo(() => text ? 1 + (text.match(/\n/g)?.length ?? 0) : 0, [text]);
+  const limited = count > (meta.diffStr ? 40 : 8);
+  const isClipped = !full && limited;
+  const displayOutput = isClipped ? output.split('\n', 8).join('\n') : output;
 
   return (
     <div className="ade-tool-detail">
-      <ToolPrimaryBody tool={tool} meta={meta} onOpenFile={onOpenFile} />
+      <ToolPrimaryBody tool={tool} meta={meta} full={full} onOpenFile={onOpenFile} />
       {!meta.diffStr && displayOutput && (
         <div className="ade-tool-output-wrap" data-clipped={isClipped ? 'true' : 'false'}>
           <pre className="ade-tool-pre ade-tool-output">{displayOutput}</pre>
         </div>
       )}
-      {!meta.diffStr && outputLines.length > 8 && (
+      {limited && (
         <button
           type="button"
           className="ade-tool-show-all"
-          onClick={() => setShowAllLines(prev => !prev)}
+          aria-expanded={full}
+          onClick={toggleFull}
         >
-          {showAllLines ? t('tr.showLess') : t('tr.showAllLines', { n: outputLines.length })}
+          {full ? t('tr.showLess') : t('tr.showAllLines', { n: count })}
         </button>
-      )}
-    </div>
-  );
-}
-
-/**
- * Exact port of Rust `elements/tool.rs` & `elements/command_card.rs`:
- * - ZERO pass/fail checkmarks or alert badges on step rows
- * - Hover-only smooth-rotating chevron (0 -> 90deg)
- * - 8-line clipped output with fade + "Show all N lines" toggle
- */
-export function ToolStepRow({
-  tool,
-  nested = false,
-  active = true,
-  onOpenFile,
-}: {
-  tool: AgentTool;
-  nested?: boolean;
-  active?: boolean;
-  onOpenFile?: (path: string) => void;
-}) {
-  const { t } = useAdeI18n();
-  const [expanded, setExpanded] = useState(false);
-  const output = (tool.result?.content ?? [])
-    .filter(p => p.type === 'text')
-    .map(p => p.text ?? '')
-    .join('\n');
-  const isRunning = active && (tool.state === 'executing' || tool.state === 'approved');
-  const subject = summarizeToolSubject(tool);
-
-  return (
-    <div className="ade-tool-step" data-nested={nested ? 'true' : 'false'} data-running={isRunning ? 'true' : 'false'}>
-      <button
-        type="button"
-        className="ade-tool-step-row"
-        data-expanded={expanded ? 'true' : 'false'}
-        onClick={() => setExpanded(e => !e)}
-      >
-        <span
-          className="ade-tool-glyph"
-          aria-label={isRunning ? t('tr.runningTool', { tool: tool.name }) : undefined}
-        >
-          <SemanticToolGlyph toolName={tool.name} />
-        </span>
-        <span className="ade-tool-action" data-running={isRunning ? 'true' : 'false'}>{tool.name}</span>
-        {subject && <span className="ade-tool-subject">{subject}</span>}
-        <span className="ade-tool-chevron" data-expanded={expanded ? 'true' : 'false'}>
-          <ChevronRight size={13} strokeWidth={1.8} />
-        </span>
-      </button>
-
-      <DisclosureReveal open={expanded}>
-        <ToolExpandedDetail tool={tool} output={output} onOpenFile={onOpenFile} />
-      </DisclosureReveal>
-      <ViewedImagesStrip tools={[tool]} />
-    </div>
-  );
-}
-
-type ToolRenderChunk =
-  | { kind: 'single'; tool: AgentTool }
-  | { kind: 'group'; id: string; category: 'explore' | 'command'; tools: AgentTool[] };
-
-/** Exact port of Rust semantic folding: groups settled consecutive explore or command runs. */
-function buildSemanticToolChunks(tools: readonly AgentTool[]): ToolRenderChunk[] {
-  const chunks: ToolRenderChunk[] = [];
-  for (const tool of tools) {
-    const settled = tool.state !== 'executing' && tool.state !== 'approved' && tool.state !== 'waiting';
-    const cat = classifyTool(tool);
-    const groupable = settled && (cat === 'explore' || cat === 'command');
-    const prev = chunks.at(-1);
-    if (groupable && prev?.kind === 'group' && prev.category === cat) {
-      prev.tools.push(tool);
-    } else if (groupable) {
-      chunks.push({ kind: 'group', id: tool.call_id, category: cat, tools: [tool] });
-    } else {
-      chunks.push({ kind: 'single', tool });
-    }
-  }
-  return chunks.map(chunk =>
-    chunk.kind === 'group' && chunk.tools.length === 1
-      ? { kind: 'single', tool: chunk.tools[0]! }
-      : chunk,
-  );
-}
-
-function summarizeExploreGroup(tools: readonly AgentTool[]): string {
-  let folders = 0;
-  let files = 0;
-  let searches = 0;
-  for (const t of tools) {
-    const n = t.name.toLowerCase();
-    if (n.includes('list') || n.includes('ls') || n.includes('dir')) folders += 1;
-    else if (n.includes('search') || n.includes('grep') || n.includes('find') || n.includes('glob')) searches += 1;
-    else files += 1;
-  }
-  const parts: string[] = [];
-  if (folders > 0) parts.push(`${folders} ${folders === 1 ? 'folder' : 'folders'}`);
-  if (files > 0) parts.push(`${files} ${files === 1 ? 'file' : 'files'}`);
-  if (searches > 0) parts.push(`${searches} ${searches === 1 ? 'search' : 'searches'}`);
-  return parts.length > 0 ? parts.join(', ') : `${tools.length} steps`;
-}
-
-function SemanticToolGroupRow({
-  category,
-  tools,
-  onOpenFile,
-}: {
-  category: 'explore' | 'command';
-  tools: readonly AgentTool[];
-  onOpenFile?: (path: string) => void;
-}) {
-  const { t } = useAdeI18n();
-  const [expanded, setExpanded] = useState(false);
-  const label = category === 'explore' ? t('tr.explored') : t('tr.ranCommands', { n: tools.length });
-  const detail = category === 'explore' ? summarizeExploreGroup(tools) : '';
-
-  return (
-    <div className="ade-tool-step">
-      <button
-        type="button"
-        className="ade-tool-step-row"
-        data-expanded={expanded ? 'true' : 'false'}
-        onClick={() => setExpanded(e => !e)}
-      >
-        <span className="ade-tool-glyph">
-          {category === 'explore' ? (
-            <Compass size={14} strokeWidth={1.65} />
-          ) : (
-            <Terminal size={14} strokeWidth={1.65} />
-          )}
-        </span>
-        <span className="ade-tool-action">{label}</span>
-        {detail && <span className="ade-tool-subject">{detail}</span>}
-        <span className="ade-tool-chevron" data-expanded={expanded ? 'true' : 'false'}>
-          <ChevronRight size={13} strokeWidth={1.8} />
-        </span>
-      </button>
-      <DisclosureReveal open={expanded}>
-        <div className="ade-tool-nested">
-          {tools.map(tool => (
-            <ToolStepRow key={tool.call_id} tool={tool} nested onOpenFile={onOpenFile} />
-          ))}
-        </div>
-      </DisclosureReveal>
-      {!expanded && <ViewedImagesStrip tools={tools} />}
-    </div>
-  );
-}
-
-export function SemanticToolList({
-  tools,
-  active = true,
-  onOpenFile,
-}: {
-  tools: readonly AgentTool[];
-  active?: boolean;
-  onOpenFile?: (path: string) => void;
-}) {
-  const chunks = buildSemanticToolChunks(tools);
-  return (
-    <div className="ade-tool-group">
-      {chunks.map(chunk =>
-        chunk.kind === 'single' ? (
-          <ToolStepRow key={chunk.tool.call_id} tool={chunk.tool} active={active} onOpenFile={onOpenFile} />
-        ) : (
-          <SemanticToolGroupRow
-            key={chunk.id}
-            category={chunk.category}
-            tools={chunk.tools}
-            onOpenFile={onOpenFile}
-          />
-        ),
       )}
     </div>
   );

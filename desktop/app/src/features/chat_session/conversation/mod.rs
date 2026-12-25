@@ -7,6 +7,7 @@
 //! machines is said by their capabilities and status, never by their kind.
 mod banners;
 mod composer_slots;
+pub(crate) mod computers;
 mod events;
 mod ingestion;
 mod readonly_dock;
@@ -126,6 +127,7 @@ pub struct UnifiedChatConversation {
     pub(in crate::features::chat_session) docks: Entity<DocksView>,
     pub(in crate::features::chat_session) empty_state: Entity<EmptyStateView>,
     pub(in crate::features::chat_session) notices: Entity<ProviderNoticesView>,
+    pub(super) computer: computers::DraftComputer,
     pub(in crate::features::chat_session) drop_notice: Option<SharedString>,
     pub(in crate::features::chat_session) last_presentation: Option<AgentChatTabPresentation>,
     pub(in crate::features::chat_session) typing_wake_task: Option<Task<()>>,
@@ -274,6 +276,7 @@ impl UnifiedChatConversation {
             docks,
             empty_state: cx.new(|_| EmptyStateView::default()),
             notices: cx.new(|_| ProviderNoticesView::default()),
+            computer: Default::default(),
             drop_notice: None,
             last_presentation: None,
             typing_wake_task: None,
@@ -550,7 +553,13 @@ impl Render for UnifiedChatConversation {
         let footer = if teammate {
             self.build_readonly_dock(&chat.session, cx)
         } else {
-            self.composer.clone().into_any_element()
+            use crate::ui::appearance::ActiveAppearance;
+            let theme = super::AgentTheme::new(&cx.palette());
+            let picker = show_dock
+                .then(|| self.computer_picker(&chat.session, &theme, cx))
+                .flatten();
+            let editor = self.composer.clone().into_any_element();
+            self.computer.wrap(editor, picker, false)
         };
         let announcer = self.setup.announcement.clone().map(|text| {
             let selector = format!("agent-announcer:{text}");

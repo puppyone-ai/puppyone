@@ -10,6 +10,7 @@
 //! Layout tokens live here so every chat surface and launcher stay pixel-locked.
 mod compute_dock;
 mod conversation;
+pub(crate) use conversation::computers;
 #[cfg(feature = "dev-capture")]
 mod fixture;
 mod item;
@@ -93,14 +94,14 @@ pub use domain::session_controls::{
 pub use domain::view_model::{AgentChatRuntime, AgentChatViewModel, derive_agent_chat_runtime};
 
 // Reusable GPUI chat UI primitives
-pub(crate) use ui::composer::ComposerSlots;
+pub(crate) use ui::composer::{ComposerSlots, prompt_chip, prompt_content, prompt_document};
 pub use ui::composer::{
     ComposerEvent, ComposerInput, ComposerView, CustomSessionPicker, attachment_thumbnail,
     can_submit, mime_for,
 };
 #[allow(unused_imports)]
 pub use ui::docks::{DockEvent, DocksInput, DocksView};
-pub use ui::elements::{ButtonTone, agent_button, mention_chip};
+pub use ui::elements::{ButtonTone, agent_button};
 #[allow(unused_imports)]
 pub use ui::empty_state::EmptyStateView;
 pub use ui::history::{HistoryBrowser, HistoryBrowserEvent, format_history_date};

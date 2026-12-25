@@ -1,6 +1,8 @@
-//! `CloudSignInDialog` (`v4.html`): bare "Sign in" controls in the Header and
-//! Place menu open the 2-moment explainer before starting browser OAuth, while
-//! dismissals leave OAuth untouched and completion closes the dialog.
+//! Unified pre-sign-in dialog (`CloudSignInDialog`, Scheme A): every signed-out
+//! sign-in entry point (Header, Place menu, Settings Account, ADE sidebar,
+//! New Cloud, Add Computer, Model credits) opens the same 3-slide explainer
+//! (`devices`, `control`, `team`) before browser OAuth, while dismissals leave
+//! OAuth untouched and completion closes the dialog or runs its continuation.
 use super::*;
 use crate::cloud::auth::{Error as AuthError, SignInControl, sign_in_fixture};
 use crate::features::cloud::account::{self, Status};
@@ -51,6 +53,9 @@ fn header_sign_in_opens_explainer_switches_moments_and_completes_oauth(cx: &mut 
     assert_eq!(control.starts(), 0);
     assert!(cx.debug_bounds("cloud-sign-in-dialog").is_some());
     assert!(cx.debug_bounds("cloud-sign-in-carousel").is_some());
+    assert!(cx.debug_bounds("cloud-sign-in-dot-devices").is_some());
+    assert!(cx.debug_bounds("cloud-sign-in-dot-control").is_some());
+    assert!(cx.debug_bounds("cloud-sign-in-dot-team").is_some());
     view.update_in(cx, |s, w, cx| {
         assert!(s.has_dialog("SignIn", cx));
         let dialog = s
@@ -60,14 +65,11 @@ fn header_sign_in_opens_explainer_switches_moments_and_completes_oauth(cx: &mut 
             .as_ref()
             .expect("sign-in dialog state");
         assert!(dialog.primary_focused(w));
-        assert_eq!(dialog.active_moment(), "cloud");
-        assert_eq!(
-            dialog.active_title(),
-            "Keep it in Cloud,\nevery Agent can reach it"
-        );
+        assert_eq!(dialog.active_moment(), "devices");
+        assert_eq!(dialog.active_title(), "Manage all your devices.");
         assert_eq!(
             dialog.active_body(),
-            "Claude and ChatGPT reach it directly,\nand it opens on your phone anytime."
+            "Connect your Mac, your PC and your phone. See and drive the agents on every one of them."
         );
     });
 
@@ -76,34 +78,40 @@ fn header_sign_in_opens_explainer_switches_moments_and_completes_oauth(cx: &mut 
         crate::localization::set_current("zh-Hans");
         view.read_with(cx, |s, cx| {
             let dialog = s.cloud.read(cx).sign_in.as_ref().unwrap();
-            assert_eq!(dialog.active_title(), "放在云上，\n所有 Agent 都能用");
+            assert_eq!(dialog.active_title(), "管理你的所有设备。");
             assert_eq!(
                 dialog.active_body(),
-                "Claude、ChatGPT 直接访问，\n手机上也能随时打开。"
+                "连接你的 Mac、PC 和手机，在一处查看并驱动每一台设备上的 Agent。"
             );
         });
     }
 
-    // Clicking the second dot switches to the Grok Bot link-handoff moment;
-    // leaving the carousel lets 5s wrap to cloud and 4s return to share, while
-    // hovering pauses auto-play.
-    click_selector(cx, "cloud-sign-in-dot-share");
+    // Clicking the second pip switches to the synced phone/computer control
+    // moment; clicking the third switches to the team cloud computer moment.
+    click_selector(cx, "cloud-sign-in-dot-control");
     view.read_with(cx, |s, cx| {
         let dialog = s.cloud.read(cx).sign_in.as_ref().unwrap();
-        assert_eq!(dialog.active_moment(), "share");
-        assert_eq!(dialog.active_title(), "One link,\nfor anyone or any Agent");
+        assert_eq!(dialog.active_moment(), "control");
+        assert_eq!(dialog.active_title(), "Control any computer from your phone.");
     });
     {
         let _guard = LocaleGuard;
         crate::localization::set_current("zh-Hans");
         view.read_with(cx, |s, cx| {
             let dialog = s.cloud.read(cx).sign_in.as_ref().unwrap();
-            assert_eq!(
-                dialog.active_body(),
-                "发短信给同事，或发给 Grok\u{00a0}Bot，\n点开就能看、能接着改。"
-            );
+            assert_eq!(dialog.active_title(), "用手机操控任意一台电脑。");
         });
     }
+
+    click_selector(cx, "cloud-sign-in-dot-team");
+    view.read_with(cx, |s, cx| {
+        let dialog = s.cloud.read(cx).sign_in.as_ref().unwrap();
+        assert_eq!(dialog.active_moment(), "team");
+        assert_eq!(dialog.active_title(), "A cloud computer for your team.");
+    });
+
+    // Leaving the carousel lets 4.5s wrap from team -> devices, 4.2s advance to
+    // control, while hovering pauses auto-play.
     cx.simulate_mouse_move(point(px(10.), px(10.)), None, Modifiers::none());
     draw(cx);
     view.update(cx, |s, cx| {
@@ -111,13 +119,13 @@ fn header_sign_in_opens_explainer_switches_moments_and_completes_oauth(cx: &mut 
             c.sign_in
                 .as_mut()
                 .unwrap()
-                .advance_for_test(Duration::from_secs(5));
+                .advance_for_test(Duration::from_millis(4600));
         });
     });
     view.read_with(cx, |s, cx| {
         assert_eq!(
             s.cloud.read(cx).sign_in.as_ref().unwrap().active_moment(),
-            "cloud"
+            "devices"
         );
     });
     view.update(cx, |s, cx| {
@@ -125,7 +133,7 @@ fn header_sign_in_opens_explainer_switches_moments_and_completes_oauth(cx: &mut 
             c.sign_in
                 .as_mut()
                 .unwrap()
-                .advance_for_test(Duration::from_secs(4));
+                .advance_for_test(Duration::from_millis(4300));
         });
     });
     let carousel = cx
@@ -137,7 +145,7 @@ fn header_sign_in_opens_explainer_switches_moments_and_completes_oauth(cx: &mut 
         s.cloud.update(cx, |c, _| {
             let dialog = c.sign_in.as_mut().unwrap();
             dialog.advance_for_test(Duration::from_secs(10));
-            assert_eq!(dialog.active_moment(), "share");
+            assert_eq!(dialog.active_moment(), "control");
         });
     });
 
@@ -156,6 +164,54 @@ fn header_sign_in_opens_explainer_switches_moments_and_completes_oauth(cx: &mut 
     });
     assert!(cx.debug_bounds("cloud-sign-in-dialog").is_none());
     assert!(cx.debug_bounds("header-sign-in").is_none());
+}
+
+#[gpui::test]
+fn ade_pre_sign_in_uses_the_same_unified_dialog_and_keeps_continuations(cx: &mut TestAppContext) {
+    let (view, cx, control) = signed_out_shell(cx);
+
+    // Every ADE pre-sign-in reason renders the unified 3-slide Scheme A dialog.
+    for reason in [
+        window_cloud::sign_in::Reason::Account,
+        window_cloud::sign_in::Reason::NewCloud,
+        window_cloud::sign_in::Reason::Model,
+        window_cloud::sign_in::Reason::AddComputer,
+    ] {
+        view.update_in(cx, |s, w, cx| {
+            s.cloud
+                .update(cx, |c, cx| c.open_ade_sign_in(reason, w, cx));
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("cloud-sign-in-dialog").is_some());
+        assert!(cx.debug_bounds("cloud-sign-in-carousel").is_some());
+        assert!(cx.debug_bounds("cloud-sign-in-primary").is_some());
+        assert!(cx.debug_bounds("cloud-sign-in-sign-up").is_some());
+        assert!(cx.debug_bounds("cloud-sign-in-later").is_some());
+        click_selector(cx, "cloud-sign-in-later");
+        view.read_with(cx, |s, cx| assert!(!s.has_dialog("SignIn", cx)));
+    }
+
+    // AddComputer transitions cleanly to post-sign-in pairing instructions once
+    // sign-in completes through the unified dialog.
+    view.update_in(cx, |s, w, cx| {
+        s.cloud.update(cx, |c, cx| {
+            c.open_ade_sign_in(window_cloud::sign_in::Reason::AddComputer, w, cx)
+        });
+    });
+    draw(cx);
+    click_selector(cx, "cloud-sign-in-primary");
+    settle_cloud(&view, cx, "ade browser sign-in start", &|_, cx| {
+        control.starts() == 1 && account::status(cx) == Some(Status::SigningIn)
+    });
+    control.complete("alice");
+    settle_cloud(&view, cx, "ade add computer continuation", &|s, cx| {
+        account::has_account(cx) && s.has_dialog("SignIn", cx)
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-sign-in-carousel").is_none());
+    assert!(cx.debug_bounds("ade-add-done").is_some());
+    click_selector(cx, "ade-add-done");
+    view.read_with(cx, |s, cx| assert!(!s.has_dialog("SignIn", cx)));
 }
 
 #[gpui::test]

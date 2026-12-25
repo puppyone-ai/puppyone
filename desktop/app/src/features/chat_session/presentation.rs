@@ -92,6 +92,12 @@ fn agent_state_from_status(
     let models = advertised.models;
     let modes = advertised.modes.unwrap_or_default();
     let mode_selection = !modes.is_empty();
+    let selected_mode = snapshot.selected_mode_id.clone().or_else(|| {
+        modes
+            .iter()
+            .find(|mode| mode.is_default)
+            .map(|mode| mode.id.clone())
+    });
     let model_selection = !models.is_empty();
     let selected_model = snapshot.selected_model_id.clone().or_else(|| {
         models
@@ -146,7 +152,7 @@ fn agent_state_from_status(
         selected_runtime_id: Some(runtime_id.clone()),
         selected_model,
         selected_effort,
-        selected_mode: snapshot.selected_mode_id.clone(),
+        selected_mode,
         session: snapshot.session_id.as_ref().map(|id| SessionMetadata {
             id: id.clone(),
             runtime_id: Some(runtime_id),
@@ -273,7 +279,6 @@ fn status_decides(
     } else {
         t("agent.composer.placeholder.default").into()
     };
-    view.pending_submission_id = snapshot.pending_request_id.clone();
     view.steer_available = snapshot.capabilities.supports_steer;
 }
 

@@ -6,7 +6,8 @@ use super::*;
 use crate::features::chat_session::{
     AgentTheme, create_agent_chat_history_target, format_history_date,
 };
-use crate::localization::t as tr;
+use crate::features::local_agents::Offer;
+use crate::localization::{Arg, t as tr, tf};
 use crate::theme;
 use crate::theme::visuals;
 use crate::ui::agent_brand_mark::{AgentMark, monochrome_mark};
@@ -212,10 +213,8 @@ impl AgentBenchLauncher {
         }
     }
 
-    /// Keeps the launcher's setup section narrowed to this launcher's surface
-    /// and the detected Agents. It is not drawn: the Agents one install away
-    /// it finds sit in the session menu's rail (`provider_popover.rs`).
-    fn sync_setup(&mut self, cx: &mut Context<Self>) {
+    /// Reuse the same installation offers for the menu and first-chat shortcuts.
+    fn sync_setup(&mut self, cx: &mut Context<Self>) -> Vec<Offer> {
         use crate::features::local_agents::{Presentation, SetupSection};
         use crate::platform::local_agent_setup::Surface;
         let surface = if self.chat_mode {
@@ -225,7 +224,7 @@ impl AgentBenchLauncher {
         };
         if self.setup.is_none() {
             let Some(preferences) = self.preferences.clone() else {
-                return;
+                return Vec::new();
             };
             let owner = self.owner.clone();
             let host = cx.weak_entity();
@@ -239,7 +238,7 @@ impl AgentBenchLauncher {
             self.setup = Some(section);
         }
         let Some(section) = self.setup.clone() else {
-            return;
+            return Vec::new();
         };
         let observations = if self.scanning {
             vec![]
@@ -251,8 +250,68 @@ impl AgentBenchLauncher {
             s.set_observations(observations, cx);
             // Reads the companion apps once, so the rail is ready when the
             // menu opens.
-            s.offers(cx);
+            s.offers(cx)
+        })
+    }
+
+    /// Show shortcuts only until the first local chat. Selecting one previews
+    /// the same install card as the menu and leaves the selected Agent alone.
+    fn first_chat_setup(
+        &self,
+        slot: LauncherSlot,
+        offers: Vec<Offer>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let mut suggestions = offers
+            .into_iter()
+            .filter(|o| o.operation.is_none())
+            .peekable();
+        suggestions.peek()?;
+        let sessions = self.sessions.as_ref()?.upgrade()?;
+        if !sessions.read(cx).first_local_chat() {
+            return None;
+        }
+        let t = cx.palette();
+        let ink = t.ink_tertiary();
+        let buttons = suggestions.map(|offer| {
+            let id = offer.setup_id;
+            let label: SharedString = tf(
+                "puppytwo.picker.installTitle",
+                &[("agent", Arg::Text(offer.display_name.to_owned()))],
+            )
+            .into();
+            let mark = AgentMark::from_icon_key(id);
+            gpui_kit::base::Button::new((id, slot.element_key()))
+                .debug_selector(move || format!("launcher-first-setup-{id}"))
+                .accessibility_label(label.clone())
+                .h(px(26.))
+                .px(px(visuals::spacing().control))
+                .gap(px(visuals::spacing().inline))
+                .rounded(px(visuals::corners().field))
+                .text_size(px(visuals::labels().meta))
+                .text_color(ink)
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(t.hover).text_color(t.text))
+                .when_some(mark, |button, runtime| {
+                    button.child(monochrome_mark(runtime, t.dark, 14., ink, t.canvas))
+                })
+                .child(label)
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.set_picker_open(slot, true, cx);
+                    s.page_mut(slot, cx).install_preview = Some(id);
+                    cx.notify();
+                }))
         });
+        Some(
+            h_flex()
+                .mt(px(visuals::spacing().normal))
+                .w_full()
+                .flex_wrap()
+                .justify_center()
+                .gap(px(visuals::spacing().inline))
+                .children(buttons)
+                .into_any_element(),
+        )
     }
 
     /// Quiet bottom utility action button (`Terminal`, `History`).
@@ -644,10 +703,20 @@ impl AgentBenchLauncher {
             self.wake.after(FEEDBACK_DELAY);
         }
 
-        // Agents one install away live in the session menu's rail.
-        if !cloud && !remote {
-            self.sync_setup(cx);
-        }
+        let first_setup = if !cloud && !remote {
+            let offers = self.sync_setup(cx);
+            if context.ade_view
+                && chats
+                && self.chat_mode
+                && context.skin.regions.launcher.is_none()
+            {
+                self.first_chat_setup(slot, offers, cx)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
 
         // Launch refusal / failure error banner.
         let error_row = self.launch_error(slot).map(|message| {
@@ -873,6 +942,10 @@ impl AgentBenchLauncher {
             hero_card
         };
 
+        // Admission can change while a session is preparing. It gates sending,
+        // never the draft's picker or its keyboard handlers.
+        let hero_card = self.with_computer_picker(hero_card, slot, !cloud && !remote, &a, cx);
+
         // Quiet drop/attachment status notice (e.g. cross-workspace refusal).
         let notice_row = self.notice(slot).map(|message| {
             let selector = format!("launcher-notice:{message}");
@@ -1017,6 +1090,7 @@ impl AgentBenchLauncher {
                                         .children(error_row.map(|e| {
                                             div().mt(px(visuals::spacing().content)).child(e)
                                         }))
+                                        .children(first_setup)
                                         .children(recent_section)
                                         .when_some(footer, |d, footer| {
                                             d.child(div().flex_1().min_h(px(12.))).child(footer)

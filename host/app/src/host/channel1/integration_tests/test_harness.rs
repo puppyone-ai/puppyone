@@ -94,6 +94,7 @@ impl HostAgentExecutor for MockHostExecutor {
                     media: Vec::new(),
                     is_error: false,
                     text_offset: None,
+                    origin: None,
                 }],
                 state: DurableRunState::WaitingApproval,
                 error_code: None,
@@ -115,6 +116,7 @@ impl HostAgentExecutor for MockHostExecutor {
                 }],
                 is_error: false,
                 text_offset: None,
+                origin: None,
             }],
             state: DurableRunState::Succeeded,
             error_code: None,
@@ -143,6 +145,7 @@ impl HostAgentExecutor for MockHostExecutor {
                 media: Vec::new(),
                 is_error: false,
                 text_offset: None,
+                origin: None,
             }],
             state: if allow {
                 DurableRunState::Succeeded

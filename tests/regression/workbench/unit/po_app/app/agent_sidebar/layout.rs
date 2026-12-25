@@ -124,3 +124,42 @@ fn all_sidebar_layouts_use_the_same_explicit_organization() {
     assert!(projects_in(&computers, "empty organization").is_empty());
     assert!(projects_in(&computers, "").is_empty());
 }
+
+#[test]
+fn disclosure_clips_one_boundary_row_and_places_the_next_group_without_a_gap() {
+    for (openness, shown, clipped) in [
+        (0., 0, false),
+        (0.375, 2, true),
+        (0.5, 2, false),
+        (1., 4, false),
+    ] {
+        let mut b = LayoutBuilder::new(ListMode::TREE, 30., 32.);
+        b.push_row("heading".into(), 32., SidebarRowKind::TopPad);
+        let start = b.row_len();
+        for i in 0..4 {
+            b.push_row(format!("row-{i}"), 30., SidebarRowKind::TopPad);
+        }
+        b.reveal_since(
+            start,
+            motion::DisclosureFrame {
+                openness,
+                animating: true,
+                closing_ghost: true,
+            },
+        );
+        let next = b.push_row("next".into(), 32., SidebarRowKind::BottomPad);
+        let layout = b.finish();
+        let rows = &layout.rows[start..next];
+        assert_eq!(rows.len(), shown);
+        assert_eq!(
+            rows.iter().filter(|r| r.clipped).count(),
+            usize::from(clipped)
+        );
+        assert!(rows.iter().all(|r| r.closing && r.height > 0.));
+        assert_eq!(layout.rows[next].top, 32. + 120. * openness);
+        assert!(!layout.rows[next].closing);
+        if clipped {
+            assert_eq!(rows.last().unwrap().height, 15.);
+        }
+    }
+}

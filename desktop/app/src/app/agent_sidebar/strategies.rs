@@ -589,11 +589,7 @@ impl AgentSidebar {
             }
             shown_spaces = true;
             let folded = space.folded && query.is_none();
-            let space_frame = motion::DisclosureFrame {
-                openness: if folded { 0. } else { 1. },
-                animating: false,
-                closing_ghost: false,
-            };
+            let space_frame = self.motion.frame(&format!("space:{}", space.id), !folded);
             builder.push_row(
                 format!("space-heading:{}", space.id),
                 builder.group_heading_height(),
@@ -607,9 +603,10 @@ impl AgentSidebar {
                     indent: section_indent,
                 },
             );
-            if folded {
+            if folded && !space_frame.closing_ghost {
                 continue;
             }
+            let start = builder.row_len();
             if all.is_empty() {
                 builder.push_row(
                     format!("space-empty:{}", space.id),
@@ -637,6 +634,7 @@ impl AgentSidebar {
                     },
                 );
             }
+            builder.reveal_since(start, space_frame);
         }
 
         shown_spaces
@@ -685,7 +683,7 @@ impl AgentSidebar {
             .collect();
         let chats_heading = match query {
             Some(_) => shown_spaces && !cards.is_empty(),
-            None => !spaces.is_empty(),
+            None => !machine.is_remote() || !spaces.is_empty(),
         };
         if chats_heading {
             builder.push_row(

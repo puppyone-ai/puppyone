@@ -258,27 +258,43 @@ fn boot_stage(row: &model::Runtime) -> BootStage {
         },
     }
 }
+
 fn state(row: &model::Runtime) -> Result<bool, Failure> {
-    // `failure("…", 503, operation.error, operation.retryable)`: the
-    // server's reason decides the copy and the action.
-    if let Some(operation) = &row.operation
-        && let Some(error) = &operation.error
-    {
-        return Err(Failure::described_with_id(
-            Some(503),
-            Some(error),
-            Some(operation.retryable),
-            operation.id.as_deref(),
-        ));
+    let protected = matches!(row.state.as_str(), "retained" | "cleanup_pending");
+    let op = row.operation.as_ref();
+    let (status, reason, retryable) = match op.and_then(|op| op.error.as_deref()) {
+        // A lifecycle state protects the disk. It must not hide a refused meter.
+        Some(
+            code @ ("workbench_hours_exhausted"
+            | "runtime_credit_insufficient"
+            | "workbench_plan_required"),
+        ) => (402, code, false),
+        _ if protected => (409, "workbench_requires_recovery", false),
+        Some(code) => (503, code, op.is_some_and(|op| op.retryable)),
+        None => return Ok(row.state == "running" && op.is_none_or(|op| !op.pending)),
+    };
+    Err(Failure::described_with_id(
+        Some(status),
+        Some(reason),
+        Some(retryable),
+        op.and_then(|op| op.id.as_deref()),
+    ))
+}
+
+/// A new explicit start may replace a previous failure on a paused or retired
+/// machine. Never wake through protection or an admission refusal being reconciled.
+fn before_wake(row: &model::Runtime) -> Result<bool, Failure> {
+    match state(row) {
+        Err(error)
+            if matches!(row.state.as_str(), "retained" | "cleanup_pending")
+                || (matches!(row.state.as_str(), "allocating" | "resuming")
+                    && error.status == Some(402)) =>
+        {
+            Err(error)
+        }
+        Err(_) => Ok(false),
+        ready => ready,
     }
-    if matches!(row.state.as_str(), "retained" | "cleanup_pending") {
-        return Err(Failure::described(
-            Some(409),
-            Some("workbench_requires_recovery"),
-            Some(false),
-        ));
-    }
-    Ok(row.state == "running" && row.operation.as_ref().is_none_or(|op| !op.pending))
 }
 fn parse_deadline_millis(value: &str) -> Option<i64> {
     let trimmed = value.trim();
@@ -368,7 +384,7 @@ pub(super) fn wake(
         if !same(&row) {
             return Ok(Woken::Replaced);
         }
-        if state(&row).unwrap_or(false) {
+        if before_wake(&row).map_err(|_| Woken::Failed)? {
             guard.finish_ready(row.id.clone());
             return Ok(Woken::Running);
         }
@@ -495,19 +511,8 @@ fn attempt(
     } else {
         Some(decode(status["workspace"].take(), project)?)
     };
-    // Retained workspaces require recovery, never an implicit replacement.
-    if current
-        .as_ref()
-        .is_some_and(|r| matches!(r.state.as_str(), "retained" | "cleanup_pending"))
-    {
-        return Err(Failure::described(
-            Some(409),
-            Some("workbench_requires_recovery"),
-            Some(false),
-        ));
-    }
     let (row, opening_root) = match current {
-        Some(row) if !force && state(&row).unwrap_or(false) => (row, status_entries),
+        Some(row) if before_wake(&row)? && !force => (row, status_entries),
         _ => {
             progress(Phase::Connecting);
             // Coordinate with any concurrent in-process wake (e.g. cold
@@ -526,7 +531,7 @@ fn attempt(
                 let ready_entries = take_entries(&mut ready);
                 if !ready["workspace"].is_null() {
                     let ready_row = decode(ready["workspace"].take(), project)?;
-                    if state(&ready_row).unwrap_or(false) {
+                    if before_wake(&ready_row)? {
                         progress(Phase::Files);
                         stage_progress(BootStage::CheckingFiles);
                         return prepare_verified_opening(

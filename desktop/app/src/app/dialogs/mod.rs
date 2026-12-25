@@ -78,6 +78,8 @@ pub(super) enum DialogKey {
     /// ADE View's "New cloud machine" sheet (`ade-new-machine/v1.html`).
     NewCloudMachine,
     Billing,
+    AppearancePicker,
+    AccessDialog,
     /// `CloudSignInDialog`: explains what signing in unlocks before browser OAuth.
     SignIn,
     /// A project's folder that cannot be opened (`UnavailableProjectDialog`,
@@ -210,7 +212,10 @@ impl DialogLayer {
         .detach();
         let settings = cx.new(|cx| SettingsWorkspaceSurface::new(preferences, window, cx));
         cx.observe(&settings, |s, _, cx| {
-            if s.contains(DialogKey::Billing) {
+            if s.contains(DialogKey::Billing)
+                || s.contains(DialogKey::AppearancePicker)
+                || s.contains(DialogKey::AccessDialog)
+            {
                 cx.notify();
             }
         })
@@ -218,6 +223,30 @@ impl DialogLayer {
         cx.subscribe(&settings, |s, settings, event, cx| {
             use crate::features::settings::SettingsEvent;
             match event {
+                SettingsEvent::AppearancePicker(true) => {
+                    s.open_for(
+                        DialogKey::AppearancePicker,
+                        settings.downgrade(),
+                        |s, _, w, cx| s.appearance_dialog(w, cx),
+                        |s, _, _, cx| s.dismiss_appearance_picker(cx),
+                        cx,
+                    );
+                }
+                SettingsEvent::AppearancePicker(false) => {
+                    s.close(DialogKey::AppearancePicker, cx);
+                }
+                SettingsEvent::AccessDialog(true) => {
+                    s.open_for(
+                        DialogKey::AccessDialog,
+                        settings.downgrade(),
+                        |s, _, w, cx| s.render_access_dialog(w, cx),
+                        |s, _, _, cx| s.dismiss_access_dialog(cx),
+                        cx,
+                    );
+                }
+                SettingsEvent::AccessDialog(false) => {
+                    s.close(DialogKey::AccessDialog, cx);
+                }
                 SettingsEvent::Billing(true) => {
                     s.open_for(
                         DialogKey::Billing,
@@ -421,6 +450,14 @@ impl DialogLayer {
     }
     /// Closes Settings or Help; Help's draft goes with it.
     pub fn close_tasks(&mut self, cx: &mut Context<Self>) {
+        if self.close(DialogKey::AccessDialog, cx) {
+            self.settings
+                .update(cx, |s, cx| s.dismiss_access_dialog(cx));
+        }
+        if self.close(DialogKey::AppearancePicker, cx) {
+            self.settings
+                .update(cx, |s, cx| s.dismiss_appearance_picker(cx));
+        }
         if self.task() == Some(Task::Feedback) {
             self.feedback.update(cx, |f, cx| f.reset(cx));
         }

@@ -146,6 +146,7 @@ fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
             updated: Some(1_000),
             can_rename: true,
             can_delete: false,
+            can_manage_members: false,
             appearance: None,
         },
         catalog::CloudEntry {
@@ -155,6 +156,7 @@ fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
             updated: Some(2_000),
             can_rename: true,
             can_delete: true,
+            can_manage_members: false,
             appearance: None,
         },
     ];

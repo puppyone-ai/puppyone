@@ -1,0 +1,21 @@
+[package]
+name = "puppyone-web-chat"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+# Keep web-only bindings out of the desktop/mobile dependency graph.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "=0.2.129"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

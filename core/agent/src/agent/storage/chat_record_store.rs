@@ -18,6 +18,7 @@ use crate::agent::application::ports::{
     ChatEventRecord, ChatRecordStoreHealth, ChatRecords, ChatSessionPatch, ChatSessionRecord,
     ListChatSessionsQuery, LoadedChatRecord, Pending,
 };
+use crate::agent::contract::session_port::ChatComputer;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::clock;
 use crate::rusqlite::{self, Connection, OptionalExtension, TransactionBehavior, params};
@@ -30,7 +31,20 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::chat_directory::{self, ChatKey, DirectoryChanges};
 
+/// A native session can precede its first transcript write. Keep this mapping
+/// independent of the event log, scoped like the Host's session admissions.
+pub enum ComputerEdit {
+    Read,
+    Replace(crate::agent::contract::session_port::ChatComputerUpdate),
+}
+
 enum Command {
+    Computer {
+        scope: String,
+        session: String,
+        edit: ComputerEdit,
+        reply: oneshot::Sender<AgentResult<Vec<ChatComputer>>>,
+    },
     Projects {
         expected: Option<i64>,
         edits: Vec<crate::agent::contract::chat_directory::ProjectEdit>,
@@ -256,6 +270,20 @@ impl Drop for Inner {
 pub struct ChatRecordStore(Arc<Inner>);
 
 impl ChatRecordStore {
+    pub fn chat_computer(
+        &self,
+        scope: String,
+        session: String,
+        edit: ComputerEdit,
+    ) -> Pending<Vec<ChatComputer>> {
+        self.send_request(|reply| Command::Computer {
+            scope,
+            session,
+            edit,
+            reply,
+        })
+    }
+
     pub fn project_changes(&self) -> tokio::sync::watch::Receiver<i64> {
         let mut changes = self.0.changes.clone();
         changes.mark_unchanged();
@@ -510,6 +538,15 @@ impl WorkerState {
                         .map_err(|e| AgentError::new(e.to_string())),
                     None => Ok(Default::default()),
                 };
+                let _ = reply.send(result);
+            }
+            Command::Computer {
+                scope,
+                session,
+                edit,
+                reply,
+            } => {
+                let result = self.with_writer(|conn| db_computer(conn, &scope, &session, edit));
                 let _ = reply.send(result);
             }
             Command::Directory {
@@ -1028,6 +1065,70 @@ fn db_append_events(
 
     tx.commit()?;
     Ok(new_last)
+}
+
+fn db_computer(
+    conn: &mut Connection,
+    scope: &str,
+    session: &str,
+    edit: ComputerEdit,
+) -> Result<Vec<ChatComputer>, WriteError> {
+    let behavior = match &edit {
+        ComputerEdit::Read => TransactionBehavior::Deferred,
+        ComputerEdit::Replace(_) => TransactionBehavior::Immediate,
+    };
+    let tx = conn.transaction_with_behavior(behavior)?;
+    let raw: Option<String> = tx
+        .query_row(
+            "SELECT selection FROM chat_computers WHERE scope = ?1 AND session_id = ?2",
+            params![scope, session],
+            |r| r.get(0),
+        )
+        .optional()?;
+    // Read pre-collection records, including old text-only mentions. An
+    // empty scope stays inert until the user explicitly selects a new one.
+    let current = match raw {
+        Some(json) => serde_json::from_str::<Vec<ChatComputer>>(&json)
+            .or_else(|_| serde_json::from_str::<ChatComputer>(&json).map(|one| vec![one]))
+            .ok()
+            .filter(|list| ChatComputer::valid_set(list))
+            .ok_or_else(|| WriteError::Logic("Invalid saved computers.".into()))?,
+        None => vec![],
+    };
+    let ComputerEdit::Replace(update) = edit else {
+        return Ok(current);
+    };
+    if current != update.expected
+        || !ChatComputer::valid_set(&update.next)
+        || update
+            .next
+            .iter()
+            .any(|c| c.commands.is_empty() && !current.contains(c))
+    {
+        return Err(WriteError::Logic(
+            "The selected computers have changed.".into(),
+        ));
+    }
+    let next = update.next;
+    if next.is_empty() {
+        tx.execute(
+            "DELETE FROM chat_computers WHERE scope = ?1 AND session_id = ?2",
+            params![scope, session],
+        )?;
+    } else {
+        let json = match next.as_slice() {
+            [one] => serde_json::to_string(one),
+            _ => serde_json::to_string(&next),
+        }
+        .map_err(|e| WriteError::Logic(e.to_string()))?;
+        tx.execute(
+            "INSERT INTO chat_computers(scope, session_id, selection) VALUES (?1, ?2, ?3)
+             ON CONFLICT(scope, session_id) DO UPDATE SET selection = excluded.selection",
+            params![scope, session, json],
+        )?;
+    }
+    tx.commit()?;
+    Ok(next)
 }
 
 fn db_purge_session(conn: &mut Connection, session_id: &str) -> Result<(), WriteError> {

@@ -2,9 +2,13 @@ use super::*;
 use po_ui_templates::ui::{Input, Scene, Session, SessionId, State};
 
 #[test]
-fn twelve_native_styles_reuse_the_host_without_a_worker() {
+fn bundled_native_styles_reuse_the_host_without_a_worker() {
     let c = catalog().unwrap();
-    assert_eq!(c.bundles.len(), 12);
+    let mut ids: Vec<_> = super::super::TemplateStore::bundled_ids().collect();
+    ids.sort_unstable();
+    let mut installed = c.bundles.keys().map(String::as_str).collect::<Vec<_>>();
+    installed.sort_unstable();
+    assert_eq!(installed, ids);
     let default = default_bundle().unwrap();
     assert_eq!(default.sidebar.len(), 5);
     assert_eq!(default.templates.len(), 32);
@@ -46,6 +50,97 @@ fn twelve_native_styles_reuse_the_host_without_a_worker() {
         }
     }
 }
+#[test]
+fn matinee_wraps_default_with_an_independent_window_panel() {
+    use po_ui_templates::ui::{Action, Kind, View};
+    fn actions(node: &View, out: &mut Vec<Action>) {
+        out.extend(node.action);
+        for child in &node.children {
+            actions(child, out);
+        }
+    }
+    let catalog = catalog().unwrap();
+    for dark in [false, true] {
+        let skin = catalog.bundles["matinee"].appearance(dark);
+        assert!(skin.preview.is_some());
+        assert_eq!(skin.panels.len(), 2);
+        for (panel, url) in [
+            ("hongguo", "https://hongguoduanju.com/"),
+            ("douyin", "https://www.douyin.com/"),
+        ] {
+            let [leaf] = skin.panels[panel].root.children.as_slice() else {
+                panic!("Matinee panel {panel} should contain exactly one website");
+            };
+            assert_eq!(leaf.webview_url().unwrap().as_str(), url);
+        }
+        for (width, local, states, expected) in [
+            (330, 1, vec![State::Running], None),
+            (680, 0, vec![State::Running, State::Unread], Some(2)),
+            (
+                1280,
+                1,
+                vec![State::Unread, State::Waiting, State::Waiting],
+                Some(2),
+            ),
+        ] {
+            let input = Input {
+                dark,
+                width,
+                local,
+                drawer: width > 1000,
+                sessions: states
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, state)| Session::new(i as u64 + 1, "Test", "Demo", state))
+                    .collect(),
+                ..Default::default()
+            };
+            let view = Scene::render(&input, skin.native.unwrap().views);
+            view.validate(&input).unwrap();
+            let base = Scene::render(&input, Default::default());
+            assert_eq!(
+                view.root.find(&Kind::Workbench),
+                base.root.find(&Kind::Workbench)
+            );
+            assert_eq!(
+                view.root.find(&Kind::Sidebar),
+                base.root.find(&Kind::Sidebar)
+            );
+            assert_eq!(view.root.find(&Kind::Drawer), base.root.find(&Kind::Drawer));
+            assert_eq!(view.chat, base.chat);
+            assert_eq!(view.turn, base.turn);
+            let mut actual = Vec::new();
+            actions(&view.root, &mut actual);
+            let mut wanted: Vec<_> = expected
+                .into_iter()
+                .map(|id| Action::OpenChat(SessionId(id)))
+                .collect();
+            wanted.extend([Action::WindowToggle(0), Action::WindowToggle(1)]);
+            assert_eq!(actual, wanted);
+            for (bits, site) in [
+                (0, Some("douyin")),
+                (1, Some("hongguo")),
+                (2, None),
+                (3, None),
+            ] {
+                let mut data = input.clone();
+                data.window_local = bits;
+                let scene = Scene::render(&data, skin.native.unwrap().views);
+                scene
+                    .validate_with_panels(&data, |id| skin.panels.contains_key(id))
+                    .unwrap();
+                for name in ["douyin", "hongguo"] {
+                    assert_eq!(
+                        scene.root.has(&Kind::Panel(name.into())),
+                        site == Some(name)
+                    );
+                }
+                assert!(scene.root.has(&Kind::Workbench));
+            }
+        }
+    }
+}
+
 #[gpui::test]
 fn native_page_mounts_are_single_owner_and_keep_unused_controls(cx: &mut gpui::TestAppContext) {
     use gpui::{div, prelude::*};
@@ -193,6 +288,44 @@ fn native_appearance_rejects_missing_artwork_without_altering_previous_layout() 
 }
 
 #[test]
+fn a_renamed_default_grid_keeps_titlebar_placement_unless_explicitly_overridden() {
+    let mut store = super::super::TemplateStore {
+        catalog: catalog().unwrap(),
+        ..Default::default()
+    };
+    let mut copy = preset_default::style();
+    copy.id = "personal-grid";
+    install_with_regions(
+        &mut store.catalog,
+        &copy,
+        &Default::default(),
+        preset_default::regions,
+    )
+    .unwrap();
+    for dark in [false, true] {
+        store.dark = dark;
+        let mut prefs = super::super::Preferences::default();
+        let builtin = store.resolve(&prefs);
+        prefs.experimental.workbench_template = Some(copy.id.into());
+        assert!(!std::sync::Arc::ptr_eq(&builtin, &store.resolve(&prefs)));
+        assert!(store.uses_default_grid(&prefs));
+        prefs.experimental.left_sidebar_template = Some((copy.id.into(), "computer_grid".into()));
+        assert!(!store.uses_default_grid(&prefs));
+    }
+}
+
+#[test]
+fn shipped_grid_keeps_web_group_spacing_and_title_mark_in_both_modes() {
+    let catalog = catalog().unwrap();
+    for dark in [false, true] {
+        let skin = catalog.bundles["default"].appearance(dark);
+        assert_eq!(skin.resolve_path_heading().margin_top, 0.);
+        assert_eq!(skin.resolve_path_heading().height, 32.);
+        assert_eq!(skin.resolve_pane_header().header_mark, 14.);
+    }
+}
+
+#[test]
 fn sparse_and_shipped_styles_have_one_default_for_cards_launcher_and_grid() {
     use po_ui_templates::surface::Region;
     let store = super::super::TemplateStore {
@@ -258,6 +391,7 @@ fn reading_type_survives_a_renamed_copy_and_keeps_compact_controls(cx: &mut gpui
                 None,
                 Some("default"),
                 Some("official"),
+                Some("matinee"),
                 Some("my-copy"),
                 Some("sparse"),
             ] {
@@ -321,7 +455,7 @@ fn reading_type_survives_a_renamed_copy_and_keeps_compact_controls(cx: &mut gpui
                 }
             }
             for id in definitions().iter().map(|s| s.id) {
-                if id != "default" {
+                if !matches!(id, "default" | "matinee") {
                     prefs.experimental.workbench_template = Some(id.to_owned());
                     let v = ui_templates::selected_visuals(&prefs, dark, cx);
                     assert!(v.conversation.is_none(), "{id}");
@@ -596,7 +730,10 @@ fn old_component_literals_keep_all_mapped_roles_and_inherit_new_ones() {
         let grouped = legacy.into_styles(&v, dark);
         grouped.validate().unwrap();
         assert_eq!(Components::from(grouped), legacy);
-        assert_eq!(grouped.path_heading.margin_top, 16.);
+        assert_eq!(
+            grouped.path_heading,
+            ComponentStyles::for_mode(&v, dark).path_heading
+        );
         assert_eq!(grouped.computer_tile.size, 40.);
         assert!(grouped.computer_tile.badges);
         assert_eq!(grouped.composer.attachment_padding, 6.);

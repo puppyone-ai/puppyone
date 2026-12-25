@@ -70,3 +70,22 @@ pub(super) fn send_notification(title: &str, body: &str) {
         .stderr(Stdio::null())
         .spawn();
 }
+
+pub(super) fn confirm_computer_command(details: &str) -> bool {
+    crate::platform::process::command("/usr/bin/zenity")
+        .args([
+            "--question",
+            "--no-markup",
+            "--default-cancel",
+            "--timeout=90",
+            "--title=PuppyOne Computer",
+            "--ok-label=Run Once",
+            "--text",
+            details,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}

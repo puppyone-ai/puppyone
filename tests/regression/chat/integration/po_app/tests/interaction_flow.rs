@@ -82,6 +82,7 @@ struct Machine {
     current: Mutex<DurableRun>,
     wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     turns: Mutex<Vec<SubmitTurn>>,
+    computer: Mutex<Vec<crate::agent::contract::session_port::ChatComputer>>,
     controls: Mutex<Vec<(String, SessionControlAction)>>,
     refuse: Mutex<Option<SessionPortError>>,
     hold: Mutex<Option<mpsc::Receiver<()>>>,
@@ -100,6 +101,7 @@ impl Machine {
             current: Mutex::new(initial.unwrap_or_default()),
             wake: Mutex::default(),
             turns: Mutex::default(),
+            computer: Mutex::default(),
             controls: Mutex::default(),
             refuse: Mutex::default(),
             hold: Mutex::default(),
@@ -143,6 +145,19 @@ impl Machine {
 }
 
 impl AgentSessionPort for Machine {
+    fn chat_computers(
+        &self,
+        id: String,
+        update: Option<crate::agent::contract::session_port::ChatComputerUpdate>,
+    ) -> Result<Vec<crate::agent::contract::session_port::ChatComputer>, SessionPortError> {
+        assert_eq!(id, "chat");
+        let mut saved = self.computer.lock().unwrap();
+        if let Some(update) = update {
+            assert_eq!(*saved, update.expected);
+            *saved = update.next;
+        }
+        Ok(saved.clone())
+    }
     fn capabilities(&self) -> MachineCapabilities {
         self.caps.clone()
     }
@@ -179,6 +194,14 @@ impl AgentSessionPort for Machine {
             turns.len()
         };
         self.receipt()?;
+        for intent in turn.computers().filter_map(|c| c.intent.as_ref()) {
+            let mut saved = self.computer.lock().unwrap();
+            if intent.explicit {
+                saved.push(intent.selection.clone());
+            } else {
+                assert!(saved.contains(&intent.selection));
+            }
+        }
         if self.caps.supports_queue
             && self.current.lock().unwrap().state == DurableRunState::Running
         {

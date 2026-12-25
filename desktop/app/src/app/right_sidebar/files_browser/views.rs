@@ -13,7 +13,7 @@
 //!   the right.
 use super::{
     FilesBrowser,
-    reflow::GridGeometry,
+    items::{file_control, grid_tile_visuals},
     state::{collapse_breadcrumbs, format_modified_date},
 };
 use crate::features::ui_templates as parts;
@@ -26,7 +26,7 @@ use crate::{
         appearance::ActiveAppearance as _,
         components::{
             ComputerIdentity, FileTileIcon, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon,
-            TilePose, overflow_tooltip, spin_period_secs,
+            TilePose, spin_period_secs,
         },
         loading::LoadingMark,
         resource_drag::ResourceDrag,
@@ -99,7 +99,7 @@ impl FilesBrowser {
     }
     /// Only the visible record is rendered. The surrounding hit target keeps
     /// the original path, drag payload, native menu and open operation.
-    fn file_card(
+    pub(super) fn file_card(
         &self,
         name: &str,
         kind: (bool, bool),
@@ -271,54 +271,32 @@ impl FilesBrowser {
         let colors = t.drawer_colors();
         let hover_bg = colors.hover;
         let sep_color = colors.separator;
-        let disabled_fg = colors.disabled;
 
         let can_back = !tree_mode && self.nav.can_back();
         let can_fwd = !tree_mode && (self.nav.can_forward() || self.forward_file.is_some());
 
-        let back_btn = div()
-            .id("ade-files-nav-back")
-            .debug_selector(|| "ade-files-nav-back".into())
-            .w(px(drawer_metrics.controls.button))
-            .h(px(drawer_metrics.controls.button))
-            .flex_none()
-            .rounded(px(visuals::corners().field))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(can_back, |d| {
-                d.cursor(theme::clickable_cursor())
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_click(cx.listener(|s, _, _, cx| s.go_back(cx)))
-            })
-            .child(
-                Icon::new("chevron-left")
-                    .with_size(px(drawer_metrics.controls.icon))
-                    .stroke(drawer_metrics.lines.icon)
-                    .color(if can_back { t.muted } else { disabled_fg }),
-            );
-
-        let fwd_btn = div()
-            .id("ade-files-nav-forward")
-            .debug_selector(|| "ade-files-nav-forward".into())
-            .w(px(drawer_metrics.controls.button))
-            .h(px(drawer_metrics.controls.button))
-            .flex_none()
-            .rounded(px(visuals::corners().field))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(can_fwd, |d| {
-                d.cursor(theme::clickable_cursor())
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_click(cx.listener(|s, _, _, cx| s.go_forward(cx)))
-            })
-            .child(
-                Icon::new("chevron-right")
-                    .with_size(px(drawer_metrics.controls.icon))
-                    .stroke(drawer_metrics.lines.icon)
-                    .color(if can_fwd { t.muted } else { disabled_fg }),
-            );
+        let back_btn = file_control(
+            "ade-files-nav-back",
+            "chevron-left",
+            tr("ade.files.back"),
+            can_back,
+            false,
+            cx,
+        )
+        .when(can_back, |button| {
+            button.on_click(cx.listener(|s, _, _, cx| s.go_back(cx)))
+        });
+        let fwd_btn = file_control(
+            "ade-files-nav-forward",
+            "chevron-right",
+            tr("ade.files.forward"),
+            can_fwd,
+            false,
+            cx,
+        )
+        .when(can_fwd, |button| {
+            button.on_click(cx.listener(|s, _, _, cx| s.go_forward(cx)))
+        });
 
         let bar = h_flex()
             .id("ade-files-toolbar")
@@ -674,19 +652,7 @@ impl FilesBrowser {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let item_count = self.dir_cache.entries.len();
-        let card = self.skin.root(Region::FileCard);
-        let geometry = GridGeometry {
-            width: card
-                .paint
-                .width_px()
-                .map(f32::from)
-                .unwrap_or(visuals::files().tile_width),
-            pitch: card
-                .paint
-                .height_px()
-                .map(|h| f32::from(h) + 2.)
-                .unwrap_or(visuals::files().row_height),
-        };
+        let geometry = self.grid_geometry();
         self.grid_reflow.geometry = geometry;
         let cols = geometry.grid_columns(self.current_grid_width(cx));
 
@@ -732,7 +698,6 @@ impl FilesBrowser {
                 {
                     s.painted_grid_rows += range.len();
                 }
-                let t = cx.palette();
                 let icon_theme = s.preferences.read(cx).state.file_icon_theme.clone();
                 let entries = &s.dir_cache.entries;
                 let mut rows = Vec::with_capacity(range.len());
@@ -743,20 +708,13 @@ impl FilesBrowser {
                         break;
                     }
                     let end = (start + cols).min(entries.len());
-                    let mut row = h_flex()
-                        .w_full()
-                        .h(px(geometry.pitch))
-                        .pb(px(visuals::spacing().micro))
-                        .gap(px(visuals::files().column_gap))
-                        .items_start();
-
+                    let mut row = super::items::grid_row(geometry.pitch);
                     for (offset, entry) in entries[start..end].iter().enumerate() {
                         let idx = start + offset;
                         let path = entry.path.clone();
                         let path_selector = entry.selector.clone();
                         let name = entry.name.clone();
                         let folder = entry.folder;
-                        let folder_empty = entry.folder_empty;
                         let spin_period = if folder {
                             None
                         } else {
@@ -783,94 +741,51 @@ impl FilesBrowser {
                         } else {
                             s.grid_reflow.tile_offset(idx, now)
                         };
-                        let custom = s.file_card(
-                            &entry.name,
-                            (entry.folder, entry.folder_empty),
-                            s.entry_selected(&entry.path, cx),
-                            &entry.size_text,
-                            &icon_theme,
-                            Some(pose),
-                        );
-                        let content = if let Some(card) = custom {
-                            vec![card]
-                        } else {
-                            let drawer_ty = s
-                                .skin
-                                .resolve_drawer()
-                                .reading
-                                .map(|r| r.at(theme::scale().index()));
-                            let (icon_box, label) = grid_tile_visuals(
-                                entry.name.clone(),
-                                folder,
-                                folder_empty,
-                                icon_theme.clone(),
-                                pose,
-                                label_opacity,
-                                t.text,
-                                drawer_ty,
-                            );
-                            vec![icon_box, label]
-                        };
-
                         let drag = s.resource_drag(path.clone(), &name, folder, cx);
                         let hover_path = path.clone();
                         let down_path = path.clone();
                         let up_path = path.clone();
                         let context_path = path.clone();
                         row = row.child(
-                            v_flex()
-                                .id(("ade-files-tile", idx))
-                                .debug_selector(move || path_selector.clone())
-                                .w(px(geometry.width))
-                                .flex_shrink_0()
-                                .when(dx.abs() > 0.05 || dy.abs() > 0.05, |d| {
-                                    d.relative().left(px(dx)).top(px(dy))
-                                })
-                                .when(content.len() == 2, |d| {
-                                    d.items_center()
-                                        .gap(px(visuals::spacing().compact))
-                                        .pt(px(visuals::spacing().normal))
-                                        .pb(px(visuals::spacing().inline))
-                                        .px(px(visuals::spacing().micro))
-                                })
-                                .rounded(px(visuals::corners().card))
-                                .cursor(theme::clickable_cursor())
-                                .maybe_tooltip(overflow_tooltip(
-                                    name,
-                                    theme::ty().left.meta,
-                                    geometry.width - 8.,
-                                ))
-                                .on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
-                                    s.on_tile_hover(&hover_path, *hovered, spin_period, cx);
-                                }))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |s, _, _, cx| {
-                                        s.on_tile_press(&down_path, true, cx);
-                                    }),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Right,
-                                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                                        cx.stop_propagation();
-                                        s.open_entry_context_menu(
-                                            context_path.clone(),
-                                            e.position,
-                                            cx,
-                                        );
-                                    }),
-                                )
-                                .on_mouse_up(
-                                    MouseButton::Left,
-                                    cx.listener(move |s, _, _, cx| {
-                                        s.on_tile_press(&up_path, false, cx);
-                                    }),
-                                )
-                                .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.trigger_tile_open(path.clone(), folder, cx);
-                                }))
-                                .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-                                .children(content),
+                            s.grid_tile(
+                                ("ade-files-tile", idx),
+                                entry,
+                                s.entry_selected(&entry.path, cx),
+                                pose,
+                                label_opacity,
+                                &icon_theme,
+                                cx,
+                            )
+                            .debug_selector(move || path_selector.clone())
+                            .when(dx.abs() > 0.05 || dy.abs() > 0.05, |d| {
+                                d.relative().left(px(dx)).top(px(dy))
+                            })
+                            .on_hover(cx.listener(move |s, hovered: &bool, _, cx| {
+                                s.on_tile_hover(&hover_path, *hovered, spin_period, cx);
+                            }))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, _, _, cx| {
+                                    s.on_tile_press(&down_path, true, cx);
+                                }),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    s.open_entry_context_menu(context_path.clone(), e.position, cx);
+                                }),
+                            )
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(move |s, _, _, cx| {
+                                    s.on_tile_press(&up_path, false, cx);
+                                }),
+                            )
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.trigger_tile_open(path.clone(), folder, cx);
+                            }))
+                            .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone())),
                         );
                     }
                     rows.push(row.into_any_element());
@@ -965,8 +880,6 @@ impl FilesBrowser {
                 {
                     s.painted_list_rows += range.len();
                 }
-                let t = cx.palette();
-                let ty = theme::ty();
                 let icon_theme = s.preferences.read(cx).state.file_icon_theme.clone();
                 let now = Local::now();
                 let today = tr("ade.files.today");
@@ -982,7 +895,6 @@ impl FilesBrowser {
                     let path_selector = entry.selector.clone();
                     let name = entry.name.clone();
                     let folder = entry.folder;
-                    let folder_empty = entry.folder_empty;
                     let date_text = if folder {
                         String::new()
                     } else {
@@ -991,128 +903,30 @@ impl FilesBrowser {
                             .map(|ms| format_modified_date(ms, now, today, yesterday))
                             .unwrap_or_default()
                     };
-                    let size_text = entry.size_text.clone();
                     let drag = s.resource_drag(path.clone(), &name, folder, cx);
                     let context_path = path.clone();
-                    let custom = s.file_card(
-                        &name,
-                        (folder, folder_empty),
-                        s.entry_selected(&path, cx),
-                        &([date_text.clone(), size_text.clone()]
-                            .into_iter()
-                            .filter(|s| !s.is_empty())
-                            .collect::<Vec<_>>()
-                            .join("  ·  ")),
-                        &icon_theme,
-                        None,
-                    );
-                    let height = s
-                        .skin
-                        .root(Region::FileCard)
-                        .paint
-                        .height_px()
-                        .map(f32::from)
-                        .unwrap_or(visuals::files().list_height);
                     rows.push(
-                        h_flex()
-                            .id(("ade-files-row", idx))
-                            .debug_selector(move || path_selector.clone())
-                            .w_full()
-                            .h(px(height))
-                            .when(custom.is_none(), |d| {
-                                let style = s.skin.root(Region::FileCard);
-                                style.paint.apply(d, false).gap(px(style.gap_px().into()))
-                            })
-                            .items_center()
-                            .cursor(theme::clickable_cursor())
-                            .hover(move |s| s.bg(t.hover))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.activate_entry(path.clone(), folder, cx);
-                            }))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    s.open_entry_context_menu(context_path.clone(), e.position, cx);
-                                }),
-                            )
-                            .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-                            .map(|row| {
-                                if let Some(card) = custom {
-                                    row.child(card)
-                                } else {
-                                    row.child(
-                                        h_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .items_center()
-                                            .gap(px(visuals::spacing().normal))
-                                            .child(
-                                                div()
-                                                    .w(px(visuals::files().icon))
-                                                    .h(px(visuals::drawer().controls.label))
-                                                    .flex_none()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_color(t.muted)
-                                                    .child(if folder {
-                                                        FileTileIcon::folder(icon_theme.clone())
-                                                            .folder_empty(folder_empty)
-                                                            .size_px(visuals::files().icon)
-                                                            .into_any_element()
-                                                    } else {
-                                                        FileTileIcon::file(
-                                                            name.clone(),
-                                                            icon_theme.clone(),
-                                                        )
-                                                        .size_px(visuals::files().icon)
-                                                        .into_any_element()
-                                                    }),
-                                            )
-                                            .child({
-                                                let drawer_ty = s
-                                                    .skin
-                                                    .resolve_drawer()
-                                                    .reading
-                                                    .map(|r| r.at(theme::scale().index()));
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_size(px(drawer_ty
-                                                        .map_or(ty.left.content, |d| d.list_name)))
-                                                    .line_height(px(drawer_ty
-                                                        .map_or(ty.left.line_height, |d| {
-                                                            d.list_line_height
-                                                        })))
-                                                    .text_color(t.text)
-                                                    .child(name)
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .w(px(visuals::files().date_width))
-                                            .flex_none()
-                                            .truncate()
-                                            .text_size(px(ty.left.meta))
-                                            .line_height(px(ty.right.caption_line_height))
-                                            .text_color(t.muted)
-                                            .child(date_text),
-                                    )
-                                    .child(
-                                        div()
-                                            .w(px(visuals::files().size_width))
-                                            .flex_none()
-                                            .text_right()
-                                            .text_size(px(ty.left.meta))
-                                            .line_height(px(ty.right.caption_line_height))
-                                            .text_color(t.muted)
-                                            .child(size_text),
-                                    )
-                                }
-                            })
-                            .into_any_element(),
+                        s.list_row(
+                            ("ade-files-row", idx),
+                            entry,
+                            s.entry_selected(&path, cx),
+                            Some(date_text),
+                            &icon_theme,
+                            cx,
+                        )
+                        .debug_selector(move || path_selector.clone())
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.activate_entry(path.clone(), folder, cx);
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                s.open_entry_context_menu(context_path.clone(), e.position, cx);
+                            }),
+                        )
+                        .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+                        .into_any_element(),
                     );
                 }
                 rows
@@ -1467,54 +1281,6 @@ impl FilesBrowser {
                 .into_any_element(),
         )
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn grid_tile_visuals(
-    name: String,
-    folder: bool,
-    folder_empty: bool,
-    icon_theme: String,
-    pose: TilePose,
-    label_opacity: f32,
-    text_color: Rgba,
-    drawer_ty: Option<po_theme::visuals::DrawerType>,
-) -> (AnyElement, AnyElement) {
-    let art = if folder {
-        FileTileIcon::folder(icon_theme)
-            .folder_empty(folder_empty)
-            .size_px(visuals::files().tile_icon)
-            .pose(pose)
-            .into_any_element()
-    } else {
-        FileTileIcon::file(name.clone(), icon_theme)
-            .size_px(visuals::files().tile_icon)
-            .pose(pose)
-            .into_any_element()
-    };
-    let icon_box = div()
-        .h(px(visuals::drawer().files.tile_art))
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(art)
-        .into_any_element();
-    let ty = theme::ty();
-    let label = div()
-        .w_full()
-        .px(px(visuals::spacing().micro))
-        .truncate()
-        .text_center()
-        .text_size(px(drawer_ty.map_or(ty.left.meta, |d| d.tile_name)))
-        .line_height(px(
-            drawer_ty.map_or(ty.right.caption_line_height, |d| d.tile_line_height)
-        ))
-        .text_color(text_color)
-        .opacity(label_opacity)
-        .child(name)
-        .into_any_element();
-    (icon_box, label)
 }
 
 /// Paints tiles whose destination row was pushed just past `uniform_list`'s

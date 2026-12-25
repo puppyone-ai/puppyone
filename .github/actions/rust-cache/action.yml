@@ -24,6 +24,7 @@ runs:
     # Keep compiler fingerprints and dependencies. Workspace binaries, test
     # programs, coverage profiles and signing material stay out of this cache.
     - name: Compiled dependencies
+      id: compiled
       if: inputs.directory != ''
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
       with:
@@ -33,6 +34,21 @@ runs:
           ${{ inputs.directory }}/deps
           !${{ inputs.directory }}/deps/*po_*
           !${{ inputs.directory }}/deps/*puppy*
+          !${{ inputs.directory }}/deps/computer-*
           !${{ inputs.directory }}/deps/*.pdb
           !${{ inputs.directory }}/deps/*.dSYM
         key: rust-deps-v3-1.97.1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}
+
+    - name: Report compiled cache selection
+      if: inputs.directory != ''
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+        HIT: ${{ steps.compiled.outputs.cache-hit }}
+      run: |
+        case "$HIT" in
+          true) cache=exact ;;
+          false) cache=partial ;;
+          *) cache=cold ;;
+        esac
+        echo "Compiled dependencies · $RUNNER_OS / $RUNNER_ARCH / $PROFILE · $cache" >> "$GITHUB_STEP_SUMMARY"

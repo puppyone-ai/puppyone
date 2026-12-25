@@ -367,6 +367,133 @@ fn first_send_moves_the_live_picker_below_the_reply_field(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn permission_picker_moves_to_the_reply_footer_and_changes_only_future_submits(
+    cx: &mut TestAppContext,
+) {
+    use crate::agent::contract::session_port::permission;
+    let mut provider = models().providers.remove(0);
+    provider.modes = vec![
+        permission::DEFAULT.into(),
+        permission::UNTRUSTED.into(),
+        permission::NEVER.into(),
+    ];
+    let (chat, cx) = setup_on(cx, MachineCapabilities::remote_host(vec![provider]), None);
+    cx.simulate_input("First");
+    click(cx, "agent-permission");
+    assert!(cx.debug_bounds("agent-unified-model-0").is_none());
+    click(cx, "agent-permission-1");
+    assert_eq!(chat.text(cx), "First");
+    assert!(cx.debug_bounds("agent-permission-1").is_none());
+    click(cx, ACTION);
+    let card = cx.debug_bounds("agent-composer-card").unwrap();
+    let footer = cx.debug_bounds("agent-permission").unwrap();
+    let picker = cx.debug_bounds("agent-unified-picker:Alpha").unwrap();
+    assert!(footer.top() > card.bottom() && footer.right() <= picker.left());
+    click(cx, "agent-permission");
+    click(cx, "agent-permission-2");
+    assert!(chat.machine.controls.lock().unwrap().is_empty());
+    assert!(chat.ctrl.snapshot().running());
+    assert_eq!(
+        chat.machine.turns.lock().unwrap()[0].mode_id.as_deref(),
+        Some(permission::UNTRUSTED)
+    );
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    draw(cx);
+    chat.ctrl.set_draft("Second".into());
+    draw(cx);
+    click(cx, ACTION);
+    let turns = chat.machine.turns.lock().unwrap();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[1].mode_id.as_deref(), Some(permission::NEVER));
+    assert_eq!(turns[1].provider_id, turns[0].provider_id);
+    assert_eq!(turns[1].session_id.as_deref(), Some("chat"));
+    drop(turns);
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    draw(cx);
+    click(cx, "agent-permission");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("agent-permission-0").is_none());
+    assert_eq!(
+        chat.ctrl.snapshot().selected_mode_id.as_deref(),
+        Some(permission::NEVER)
+    );
+    click(cx, "agent-permission");
+    click(cx, "agent-permission-0");
+    chat.ctrl.set_draft("Third".into());
+    draw(cx);
+    click(cx, ACTION);
+    assert_eq!(
+        chat.machine.turns.lock().unwrap()[2].mode_id.as_deref(),
+        Some(permission::DEFAULT)
+    );
+}
+
+#[gpui::test]
+fn permission_picker_never_resolves_an_outstanding_approval(cx: &mut TestAppContext) {
+    use crate::agent::contract::session_port::permission;
+    let mut caps = models();
+    caps.providers[0].modes = vec!["agent".into(), permission::ACCEPT_EDITS.into()];
+    let mut pending = permissions(1);
+    pending.provider_id = Some(caps.providers[0].id.clone());
+    let (chat, cx) = setup_on(cx, caps, Some(pending));
+    assert!(cx.debug_bounds(ALLOW).is_some());
+    chat.ctrl.set_turn_mode(permission::ACCEPT_EDITS.into());
+    draw(cx);
+    assert!(chat.ctrl.snapshot().waiting_approval());
+    assert!(cx.debug_bounds(ALLOW).is_some());
+    assert!(chat.machine.controls.lock().unwrap().is_empty());
+    assert!(chat.machine.turns.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
+fn permission_picker_refuses_a_withdrawn_policy_without_consuming_the_draft(
+    cx: &mut TestAppContext,
+) {
+    use crate::agent::contract::session_port::permission;
+    let (chat, cx) = setup_on(cx, models(), None);
+    chat.ctrl.set_turn_mode(permission::ACCEPT_EDITS.into());
+    chat.ctrl.set_draft("Keep this".into());
+    assert!(chat.ctrl.submit_draft().is_err());
+    draw(cx);
+    assert_eq!(chat.text(cx), "Keep this");
+    assert!(chat.machine.turns.lock().unwrap().is_empty());
+    assert!(chat.ctrl.snapshot().selected_mode_id.is_none());
+    click(cx, ACTION);
+    assert_eq!(chat.machine.turns.lock().unwrap()[0].mode_id, None);
+}
+
+#[gpui::test]
+fn permission_picker_launcher_handoff_applies_before_the_first_submit(cx: &mut TestAppContext) {
+    use crate::agent::contract::session_port::permission;
+    use crate::features::chat_session::computers::LauncherSubmission;
+    let mut caps = models();
+    caps.providers[0].modes = vec![permission::DEFAULT.into(), permission::ON_REQUEST.into()];
+    let (chat, cx) = setup_on(cx, caps, None);
+    let mut submission = LauncherSubmission::plain("First");
+    submission.mode = Some(permission::ON_REQUEST.into());
+    chat.panel.update_in(cx, |panel, window, cx| {
+        panel.set_launcher_submission(submission, window, cx);
+    });
+    draw(cx);
+    let turns = chat.machine.turns.lock().unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].mode_id.as_deref(), Some(permission::ON_REQUEST));
+    assert!(chat.machine.controls.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
+fn permission_picker_is_absent_without_a_real_choice(cx: &mut TestAppContext) {
+    let mut caps = models();
+    caps.providers[0].modes = vec!["agent".into()];
+    let (_, cx) = setup_on(cx, caps, None);
+    assert!(cx.debug_bounds("agent-permission").is_none());
+    assert!(cx.debug_bounds("agent-unified-picker:Alpha").is_some());
+}
+
+#[gpui::test]
 fn choosing_a_model_and_effort_changes_the_actual_next_turn(cx: &mut TestAppContext) {
     check_model_and_effort(cx, models());
 }

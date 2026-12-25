@@ -37,6 +37,8 @@ pub(super) struct ControllerCore {
     /// The draft's references, for machines that take them inline.
     pub(super) references: Mutex<InlineReferences>,
     pub(super) controls: Mutex<super::turn::ControlFeedback>,
+    pub(super) saved_computer: Mutex<super::computer::SavedComputer>,
+    pub(super) computer: Mutex<Option<super::computer::ComputerTurn>>,
     /// The session's display as last read.
     pub(super) display: Mutex<FollowedDisplay>,
     /// A worker follows the display of a port that does not wake the client.
@@ -144,12 +146,13 @@ fn merge(
     merged.reconnecting = status.reconnecting;
     merged.wake_state = status.wake_state;
     merged.can_release = status.can_release && !merged.submitting;
-    // A turn this client sent shows at once, before the machine answers;
-    // it gives way to the machine's own copy once the display has it.
-    if !client_turn_pending(&merged, display) {
+    // A local request owns its preview until its receipt. Some ports
+    // also report pending submissions of their own.
+    if merged.pending_request_id.is_none() {
         merged.pending_request_id = status.pending_request_id;
-        merged.pending_prompt = status.pending_prompt;
-        merged.pending_run_id = None;
+        merged.pending_prompt = status
+            .pending_prompt
+            .or_else(|| status.agent.as_ref().and_then(|a| a.pending_prompt.clone()));
     }
     merged.diagnostic = status.diagnostic;
     merged.exceptional_state = status.exceptional_state;
@@ -161,23 +164,11 @@ fn merge(
         agent.draft = merged.draft.clone();
         agent.draft_mentions = merged.draft_mentions.clone();
         agent.submitting |= merged.submitting;
-        if merged.pending_request_id.is_some() {
-            agent.pending_prompt.clone_from(&merged.pending_prompt);
-        }
         agent.projection = display.clone();
         agent
     });
     merged.reference_previews = status.reference_previews;
     merged
-}
-
-/// The client sent a turn the display does not show yet.
-fn client_turn_pending(state: &UnifiedSessionState, display: &AgentProjection) -> bool {
-    state.pending_request_id.is_some()
-        && !state
-            .pending_run_id
-            .as_deref()
-            .is_some_and(|run| display.turns.iter().any(|turn| turn.id == run))
 }
 
 /// The chat's session client, the same for every machine.
@@ -221,6 +212,8 @@ impl UnifiedSessionController {
             state: Mutex::new(state),
             references: Mutex::default(),
             controls: Mutex::default(),
+            saved_computer: Mutex::default(),
+            computer: Mutex::default(),
             display: Mutex::default(),
             following: AtomicBool::new(false),
             follow_wanted: AtomicBool::new(false),
@@ -244,6 +237,8 @@ impl UnifiedSessionController {
         if self.snapshot().session_id.is_some() {
             return;
         }
+        self.core.revoke_computer();
+        self.core.invalidate_computer();
         let next_caps = next_port.capabilities();
         let next_provider = next_caps.providers.first().map(|p| p.id.clone());
         *self.core.port.lock().unwrap() = next_port.clone();
@@ -254,13 +249,12 @@ impl UnifiedSessionController {
         self.core.patch(|s| {
             s.capabilities = next_caps;
             s.selected_provider_id = next_provider;
+            s.selected_mode_id = None;
             s.error = None;
             s.diagnostic = None;
             s.submitting = false;
             s.last_progress_at = None;
-            s.pending_request_id = None;
-            s.pending_prompt = None;
-            s.pending_run_id = None;
+            s.clear_submission();
         });
     }
 
@@ -307,11 +301,12 @@ impl UnifiedSessionController {
             base.selected_provider_id = base.capabilities.providers.first().map(|p| p.id.clone());
         }
         let pushes = self.core.pushes.load(Ordering::SeqCst);
-        let shown = base
-            .pending_run_id
-            .clone()
-            .filter(|_| !client_turn_pending(&base, &display));
         let mut state = merge(base, status, &display, pushes);
+        self.core.reconcile_computer(&state);
+        self.restore_computer(&mut state, port);
+        // Reconcile on the snapshot. An early push must not clear the
+        // private request id that the in-flight receipt still needs.
+        let shown = state.reconcile_submission(&display);
         self.core
             .controls
             .lock()
@@ -322,9 +317,7 @@ impl UnifiedSessionController {
             // (unless another turn went out since).
             let mut own = self.core.state.lock().unwrap();
             if own.pending_run_id.as_deref() == Some(shown.as_str()) {
-                own.pending_request_id = None;
-                own.pending_prompt = None;
-                own.pending_run_id = None;
+                own.clear_submission();
             }
         }
         match state.agent.as_ref() {
@@ -423,6 +416,13 @@ impl UnifiedSessionController {
         }
     }
 
+    /// A composer choice belongs to the next submit, not to a running turn.
+    /// Capture it synchronously so an immediate Send (including a queued send)
+    /// never races a control RPC or answers a pending request.
+    pub fn set_turn_mode(&self, mode: String) {
+        self.core.patch(|s| s.selected_mode_id = Some(mode));
+    }
+
     pub fn set_controls(&self, model: Option<String>, effort: Option<String>, mode: Option<String>) {
         self.core.patch(|s| {
             if model.is_some() {
@@ -474,6 +474,7 @@ impl UnifiedSessionController {
 
     pub fn close(&self) {
         self.core.closed.store(true, Ordering::SeqCst);
+        self.core.revoke_computer();
         self.core.wake_waiting_reader();
         if let Some(unsub) = self.core.wake_subscription.lock().unwrap().take() {
             unsub();

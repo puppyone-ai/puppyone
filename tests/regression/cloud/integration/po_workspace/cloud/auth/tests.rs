@@ -1026,3 +1026,61 @@ fn unavailable_secure_storage_fails_sign_in_before_opening_browser() {
     assert!(store.load().unwrap().is_none());
     broker.shutdown();
 }
+
+#[test]
+fn tracked_cli_login_completes_the_browser_response_before_exit() {
+    use std::io::{Read, Write};
+    let (broker, browser) = Broker::new(
+        env(),
+        Arc::new(FakeRemote::default()),
+        Arc::new(MemoryStore::default()),
+    );
+    let worker = broker.sign_in_tracked().unwrap();
+    let mut event = None;
+    wait(|| {
+        event = browser.try_recv().ok();
+        event.is_some()
+    });
+    let url = url::Url::parse(&event.unwrap().url).unwrap();
+    let params = url.query_pairs().collect::<std::collections::HashMap<_, _>>();
+    let callback = url::Url::parse(&params["desktop_callback"]).unwrap();
+    let address = format!("127.0.0.1:{}", callback.port().unwrap());
+    let mut socket = std::net::TcpStream::connect(&address).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let state = &params["desktop_state"];
+    write!(socket, "GET /auth/callback?state={state}&code=alice HTTP/1.1\r\nHost: {address}\r\n\r\n").unwrap();
+    let mut response = String::new();
+    socket.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"));
+    wait(|| worker.is_finished());
+    worker.join().unwrap();
+    assert_eq!(broker.signed_in_binding().unwrap().user, "alice");
+    broker.shutdown_and_drain().recv_blocking().unwrap().unwrap();
+}
+
+#[test]
+fn terminal_profile_separates_cloud_environments_and_desktop() {
+    let cli = Broker::computer_directory(&env());
+    let other = Environment::new("http://127.0.0.1:19080/api/v1", env().web()).unwrap();
+    assert_ne!(cli, Broker::computer_directory(&other));
+    assert_ne!(cli, crate::platform::paths::data_dir());
+    assert_eq!(cli, Broker::computer_directory(&env()));
+}
+
+#[test]
+fn pinned_computer_command_does_not_rotate_or_clear_the_login_after_a_late_401() {
+    let (broker, remote, store) = setup();
+    login(&broker, "alice").unwrap();
+    let binding = binding(&broker);
+    broker.pin_computer_access(&binding).unwrap();
+    *remote.request_error.lock().unwrap() = Some(Error::InvalidCredentials);
+    assert_eq!(
+        broker
+            .request(&binding, &request(reqwest::Method::GET))
+            .err(),
+        Some(Error::SessionChanged)
+    );
+    assert_eq!(remote.requests.load(Ordering::SeqCst), 1);
+    assert_eq!(remote.refreshes.load(Ordering::SeqCst), 0);
+    assert!(store.load().unwrap().unwrap().refresh.valid());
+}

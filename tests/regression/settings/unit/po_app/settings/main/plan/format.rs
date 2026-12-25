@@ -86,7 +86,7 @@ fn a_quote_says_whether_it_pays_now_waits_or_keeps() {
 }
 
 #[test]
-fn the_status_pill_and_the_rail_follow_the_holding_and_reading() {
+fn the_status_pill_follows_the_holding() {
     let mut held = holding("pro", 1, None);
     assert_eq!(status(&held), Status::Active);
     held.status = Some("past_due".into());
@@ -99,19 +99,18 @@ fn the_status_pill_and_the_rail_follow_the_holding_and_reading() {
     assert_eq!(status(&held), Status::Updating);
     held.subscribed = false;
     assert_eq!(status(&held), Status::Free);
-    // Every cell stays; any reading above zero lights one, and what
-    // agents still hold follows what is used without passing the end.
-    assert_eq!(cells(None, None), (0, 0));
-    assert_eq!(cells(Some(0.), Some(0.)), (0, 0));
-    assert_eq!(cells(Some(0.1), None), (1, 0));
-    assert_eq!(cells(Some(50.), Some(2.)), (20, 1));
-    assert_eq!(cells(Some(140.), Some(10.)), (40, 0));
-    assert_eq!(cells(Some(95.), Some(10.)), (38, 2));
-    assert_eq!(fill(None), Fill::Calm);
-    assert_eq!(fill(Some(79.)), Fill::Calm);
-    assert_eq!(fill(Some(80.)), Fill::Near);
-    assert_eq!(fill(Some(100.)), Fill::Full);
-    assert_eq!(percent(92.6), "93%");
-    assert_eq!(percent_of(Some(20.), Some(40.)), Some(50.));
-    assert_eq!(percent_of(Some(1.), Some(0.)), None);
+}
+
+#[test]
+fn cloud_hours_light_only_available_time_and_warn_at_twenty_percent_left() {
+    assert_eq!(remaining_cells(None), 0);
+    assert_eq!(remaining_cells(Some(0.)), 0);
+    assert_eq!(remaining_cells(Some(0.1)), 1);
+    assert_eq!(remaining_cells(Some(20.)), 8);
+    assert_eq!(remaining_cells(Some(36.)), 14);
+    assert_eq!(remaining_cells(Some(100.)), 40);
+    assert_eq!(remaining_cells(Some(140.)), 40);
+    assert!(low_hours(0.));
+    assert!(low_hours(20.));
+    assert!(!low_hours(20.1));
 }

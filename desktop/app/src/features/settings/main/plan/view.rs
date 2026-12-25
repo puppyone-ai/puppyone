@@ -1,8 +1,7 @@
 //! Settings › Plan as redesigned on 2026-11-19 (puppy-issues
 //! `document/puppyone-desktop/cloud/billing.md`, "Plan page"). The page
 //! answers, in order: what
-//! the space is on and how much of it is used (the plan, then two
-//! forty-cell meters with machine-set readings), what the add-ons held are,
+//! the organization is on, how much cloud time remains, the add-ons held,
 //! and what each other plan would add. It is drawn as every Settings page
 //! is: rows with the label at the start and the value or control at the
 //! end, subsections titled in the meta size, notes under the rows they
@@ -10,7 +9,10 @@
 //! rows under the plan, the add-on or the plan row it changes.
 use super::super::super::settings_workspace_surface::SettingsWorkspaceSurface;
 use super::Target;
-use super::format::{self as f, Fill};
+use super::{
+    format as f,
+    hours::{HoursLeft, cells},
+};
 use crate::localization::{Arg, t as tr, tf};
 use crate::theme::{self, Theme};
 use crate::ui::components::{
@@ -20,7 +22,7 @@ use crate::ui::components::{
 use crate::ui::loading::{self, model::Shape};
 use crate::workspace::cloud::billing::Quote;
 use crate::workspace::cloud::pricing::{
-    self, AddOnOffer, CatalogView, PLAN_ORDER, PlanHolding, PlanId, PlanOffer,
+    self, CatalogView, PLAN_ORDER, PlanHolding, PlanId, PlanOffer,
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -28,10 +30,6 @@ use gpui_kit::{
     component::Sizable as _,
 };
 
-/// Numbers a machine set: readings, prices quoted.
-fn mono(text: impl Into<SharedString>) -> Div {
-    div().font_family(theme::mono()).child(text.into())
-}
 fn placeholder(id: &'static str, width: f32, height: f32) -> AnyElement {
     loading::placeholder(
         id,
@@ -93,15 +91,6 @@ fn facts(value: Option<String>, facts: Vec<String>, t: Theme) -> Div {
                 }),
         )
 }
-/// A meter as a row's control: the share used, the forty cells, the reading.
-fn meter(percent: String, cells: AnyElement, reading: String, ink: Hsla, t: Theme) -> Div {
-    let calm = ink == Hsla::from(t.text);
-    h_flex()
-        .gap(px(10.))
-        .child(mono(percent).text_color(if calm { t.subtle.into() } else { ink }))
-        .child(div().w(px(200.)).child(cells))
-        .child(mono(reading).min_w(px(96.)).text_right().text_color(ink))
-}
 /// The end of a change's last row: its two choices.
 fn choices(cancel: Button, confirm: Button) -> Div {
     h_flex().gap(px(8.)).child(cancel).child(confirm)
@@ -146,59 +135,6 @@ fn plan_name(id: PlanId) -> String {
     tr(&format!("native.plan.name.{}", id.key())).to_owned()
 }
 
-/// Forty cells in one row: used, held by agents still running, left. Only
-/// a reading draws used cells; without one every cell stays dark.
-fn cells(
-    id: &'static str,
-    label: &'static str,
-    percent: Option<f64>,
-    running: Option<f64>,
-    t: Theme,
-) -> AnyElement {
-    let (used, held) = f::cells(percent, running);
-    let ink = match f::fill(percent) {
-        Fill::Calm => theme::fade(t.text, 0.88),
-        Fill::Near => t.warning,
-        Fill::Full => t.danger,
-    };
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .when_some(percent, |d, value| {
-            d.role(Role::ProgressIndicator)
-                .aria_label(tr(label))
-                .aria_numeric_value(value.clamp(0., 100.))
-                .aria_min_numeric_value(0.)
-                .aria_max_numeric_value(100.)
-        })
-        .flex()
-        .w_full()
-        .h(px(14.))
-        .gap(px(2.))
-        .children((0..f::CELLS).map(|cell| {
-            div()
-                .debug_selector(move || format!("{id}-cell-{cell}"))
-                .when(cell < used, |d| {
-                    d.debug_selector(move || format!("{id}-used-{cell}"))
-                })
-                .when(cell >= used && cell < used + held, |d| {
-                    d.debug_selector(move || format!("{id}-running-{cell}"))
-                })
-                .flex_1()
-                .h_full()
-                .rounded(px(1.))
-                .bg(if cell < used {
-                    ink
-                } else if cell < used + held {
-                    theme::fade(t.text, 0.34)
-                } else {
-                    theme::fade(t.text, 0.075)
-                })
-        }))
-        .test_support()
-        .into_any_element()
-}
-
 /// Where the plans are listed for: no account, an account whose space
 /// could not be read, its owner, or someone else in the space.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -235,7 +171,7 @@ impl SettingsWorkspaceSurface {
         let snapshot = &page.snapshot;
         let mut section = SettingsSection::new(tr("settings.seats.title"));
         if signed_in && space.is_none() {
-            section = section.child(SettingsNote::new(tr("settings.space.choose")));
+            section = section.child(SettingsNote::new(tr("native.organization.choose")));
         }
         let waiting = signed_in && space.is_some();
         let member_without_summary =
@@ -293,7 +229,7 @@ impl SettingsWorkspaceSurface {
     }
 
     /// The signed-in page keeps its reading order while its first snapshot
-    /// loads: the plan, dark meters, then the plans.
+    /// loads: the plan, an empty hours meter, then the plans.
     fn plan_loading(&self, t: Theme) -> AnyElement {
         let ui = theme::ty().ui;
         let empty = |id, label| {
@@ -301,7 +237,7 @@ impl SettingsWorkspaceSurface {
                 tr(label),
                 h_flex()
                     .gap(px(10.))
-                    .child(div().w(px(200.)).child(cells(id, label, None, None, t)))
+                    .child(div().w(px(200.)).child(cells(id, None, false, t)))
                     .child(placeholder("plan-loading-reading", 96., ui.label * 1.5)),
             )
         };
@@ -318,8 +254,7 @@ impl SettingsWorkspaceSurface {
                         tr("settings.account.plan"),
                         placeholder("plan-loading-plan", 168., ui.label * 1.5),
                     ))
-                    .child(empty("plan-hours-meter", "native.plan.computerHours"))
-                    .child(empty("plan-storage-meter", "settings.plan.storageLabel")),
+                    .child(empty("plan-hours-meter", "native.plan.computerHours")),
             )
             .child(
                 SettingsSubsection::new()
@@ -547,15 +482,9 @@ impl SettingsWorkspaceSurface {
             &current,
             &holding,
             view.authoritative && !snapshot.catalog_unavailable,
-            &view.add_ons,
             actions,
             notices,
             change,
-            if sellable && current.id != PlanId::Team {
-                "native.plan.freeUpOrUpgrade"
-            } else {
-                "native.plan.freeUp"
-            },
             t,
         );
         // An error of a change shows where that change is confirmed.
@@ -595,22 +524,19 @@ impl SettingsWorkspaceSurface {
     }
 
     /// The plan held, what it costs and when it renews, and this period's
-    /// agent hours and storage as cell meters.
+    /// available cloud computer hours.
     #[allow(clippy::too_many_arguments)]
     fn current_plan(
         &self,
         offer: &PlanOffer,
         holding: &PlanHolding,
         show_price: bool,
-        add_ons: &[AddOnOffer],
         actions: Vec<AnyElement>,
         notices: Vec<AnyElement>,
         change: Option<AnyElement>,
-        storage_hint: &'static str,
         t: Theme,
     ) -> AnyElement {
         let usage = self.plan_page.snapshot.usage.as_ref();
-        let reading = pricing::resolve_allowance(usage, offer, holding, add_ons);
         let hours = pricing::resolve_agent_hours(usage);
         let computers = pricing::resolve_computer_hours(usage);
         let status = f::status(holding);
@@ -660,103 +586,27 @@ impl SettingsWorkspaceSurface {
             ));
         }
 
-        // Agent hours: used of the month's grant; what running agents hold
-        // follows in half-lit cells.
-        let hours_percent = f::percent_of(hours.used, hours.total);
-        let running = f::percent_of(hours.reserved, hours.total);
-        let hours_reading = tf(
-            "native.plan.hoursOf",
-            &[
-                (
-                    "used",
-                    hours.used.map_or_else(|| "—".to_owned(), f::hours).into(),
-                ),
-                (
-                    "total",
-                    hours
-                        .total
-                        .filter(|h| *h > 0.)
-                        .map_or_else(|| "—".to_owned(), f::hours)
-                        .into(),
-                ),
-            ],
+        let hours_meter = usage.and_then(HoursLeft::read).map_or_else(
+            || {
+                row(
+                    tr("native.plan.computerHours"),
+                    h_flex()
+                        .gap(px(theme::visuals::spacing().normal))
+                        .child(
+                            div()
+                                .w(px(200.))
+                                .child(cells("plan-hours-meter", None, false, t)),
+                        )
+                        .child("—"),
+                )
+                .into_any_element()
+            },
+            |reading| {
+                reading
+                    .view("plan-hours-meter", false, t)
+                    .into_any_element()
+            },
         );
-        let mut hours_note = vec![];
-        if let Some(reserved) = hours.reserved.filter(|h| *h > 0.) {
-            hours_note.push(tf(
-                "settings.plan.hoursReserved",
-                &[("hours", f::hours(reserved).into())],
-            ));
-        }
-        if let Some(at) = reading.resets_at.as_deref() {
-            hours_note.push(tf(
-                "settings.plan.resetsOn",
-                &[("date", f::short_date(at).into())],
-            ));
-        }
-        let hours_meter = meter(
-            hours_percent.map_or_else(|| "—".to_owned(), f::percent),
-            cells(
-                "plan-hours-meter",
-                "native.plan.computerHours",
-                hours_percent,
-                running,
-                t,
-            ),
-            hours_reading,
-            t.text.into(),
-            t,
-        )
-        .id("plan-hours-left")
-        .debug_selector(|| "plan-hours-left".into());
-
-        // Storage: what the space keeps of what its plan and packs include.
-        let storage_percent = f::percent_of(
-            reading.used_bytes.map(|b| b as f64),
-            reading.included_bytes.map(|b| b as f64),
-        );
-        let storage_reading = match (reading.used_bytes, reading.included_bytes) {
-            (Some(used), Some(limit)) => format!("{}/{}", f::storage(used), f::storage(limit)),
-            (Some(used), None) => f::storage(used),
-            _ => "—".to_owned(),
-        };
-        let fill = f::fill(storage_percent);
-        let storage_ink: Hsla = match fill {
-            Fill::Calm => t.text.into(),
-            Fill::Near => t.warning.into(),
-            Fill::Full => t.danger.into(),
-        };
-        let storage_meter = meter(
-            storage_percent.map_or_else(|| "—".to_owned(), f::percent),
-            cells(
-                "plan-storage-meter",
-                "settings.plan.storageLabel",
-                storage_percent,
-                None,
-                t,
-            ),
-            storage_reading,
-            storage_ink,
-            t,
-        );
-        let storage_note = (fill != Fill::Calm).then(|| {
-            let note = SettingsNote::new(format!(
-                "{}: {} · {}",
-                tr("settings.plan.storageLabel"),
-                tr(if fill == Fill::Full {
-                    "native.plan.full"
-                } else {
-                    "native.plan.almostFull"
-                }),
-                tr(storage_hint)
-            ));
-            if fill == Fill::Full {
-                note.danger()
-            } else {
-                note.warning()
-            }
-        });
-
         let name = plan_name(offer.id);
         v_flex()
             .gap(px(6.))
@@ -773,21 +623,24 @@ impl SettingsWorkspaceSurface {
                     ))
                     .children(notices)
                     .children(change)
-                    .child(row(tr("native.plan.computerHours"), hours_meter))
-                    .child(row(tr("settings.plan.storageLabel"), storage_meter)),
+                    .child(
+                        div()
+                            .id("plan-hours-left")
+                            .debug_selector(|| "plan-hours-left".into())
+                            .py(px(theme::visuals::spacing().inline))
+                            .child(hours_meter),
+                    ),
             )
-            .when(!hours_note.is_empty(), |d| {
-                d.child(SettingsNote::new(format!(
-                    "{}: {}",
-                    tr("native.plan.computerHours"),
-                    hours_note.join(" · ")
+            .when_some(hours.reserved.filter(|n| *n > 0.), |d, reserved| {
+                d.child(SettingsNote::new(tf(
+                    "settings.plan.hoursReserved",
+                    &[("hours", f::hours(reserved).into())],
                 )))
             })
             .children(computers.and_then(computer_hours_note))
             .when(computers.is_some_and(|c| c.exhausted), |d| {
                 d.child(SettingsNote::new(tr("native.plan.hoursExhausted")).danger())
             })
-            .children(storage_note)
             .into_any_element()
     }
 
@@ -1301,17 +1154,6 @@ enum Offer {
 /// What a paid plan gives, one line each, for its tile: Pro by its
 /// allowance, Team by what it adds to Pro.
 fn gain_list(plan: &PlanOffer) -> Vec<String> {
-    let storage = plan
-        .storage_bytes
-        .map_or_else(|| tr("settings.plan.spec.unlimited").to_owned(), f::storage);
-    let storage = tf(
-        if plan.per_person {
-            "native.plan.gain.storagePerPerson"
-        } else {
-            "native.plan.proStorage"
-        },
-        &[("storage", storage.into())],
-    );
     match plan.id {
         PlanId::Free => vec![gains(plan)],
         PlanId::Pro => vec![
@@ -1320,7 +1162,6 @@ fn gain_list(plan: &PlanOffer) -> Vec<String> {
                 "native.plan.proHours",
                 &[("hours", f::hours(plan.agent_hours).into())],
             ),
-            storage,
             tf(
                 "native.plan.proProjects",
                 &[(
@@ -1344,7 +1185,6 @@ fn gain_list(plan: &PlanOffer) -> Vec<String> {
                 "native.plan.gain.everythingIn",
                 &[("plan", plan_name(PlanId::Pro).into())],
             ),
-            storage,
             tf(
                 "native.plan.gain.projectsEach",
                 &[(
@@ -1362,16 +1202,12 @@ fn gain_list(plan: &PlanOffer) -> Vec<String> {
 }
 
 fn gains(plan: &PlanOffer) -> String {
-    let storage = plan
-        .storage_bytes
-        .map_or_else(|| tr("settings.plan.spec.unlimited").to_owned(), f::storage);
     let projects = plan.projects.map_or(0, |n| n as i64);
     match plan.id {
         PlanId::Free => tf(
             "native.plan.gains.free",
             &[
                 ("hours", f::hours(plan.agent_hours).into()),
-                ("storage", storage.into()),
                 ("projects", Arg::Number(projects)),
             ],
         ),
@@ -1379,7 +1215,6 @@ fn gains(plan: &PlanOffer) -> String {
             "native.plan.gains.pro",
             &[
                 ("hours", f::hours(plan.agent_hours).into()),
-                ("storage", storage.into()),
                 ("projects", Arg::Number(projects)),
             ],
         ),
@@ -1387,7 +1222,6 @@ fn gains(plan: &PlanOffer) -> String {
             "native.plan.gains.team",
             &[
                 ("hours", f::hours(plan.agent_hours).into()),
-                ("storage", storage.into()),
                 ("history", f::history(plan.history_days).into()),
             ],
         ),

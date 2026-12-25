@@ -43,8 +43,17 @@ impl AgentSidebar {
                 generation: s.context().generation(),
             });
         } else if host.readable_projects().next().is_some() {
-            self.open_menu(MenuTarget::RemoteMachine(device.to_owned()), at, cx);
+            self.show_remote_projects(device, at, cx);
         }
+    }
+
+    pub(in crate::app) fn show_remote_projects(
+        &mut self,
+        device: &str,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_menu(MenuTarget::RemoteProjects(device.to_owned()), at, cx);
     }
 
     pub(super) fn project_menu(

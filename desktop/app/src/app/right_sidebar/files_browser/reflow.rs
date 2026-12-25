@@ -37,7 +37,7 @@ fn ease(t: f32) -> f32 {
 
 /// Layout and animation must project the same row and column coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct GridGeometry {
+pub(in crate::app) struct GridGeometry {
     pub width: f32,
     pub pitch: f32,
 }
@@ -53,7 +53,7 @@ impl GridGeometry {
     /// Fixed-spacing Plan A (`ade-files-resize/v1.html`) column count:
     /// `10px` horizontal padding each side, `82px` fixed tile width, `4px` column
     /// gap (`86px` pitch). Extra width stays on the right instead of stretching tiles.
-    pub(super) fn grid_columns(self, pane_width: f32) -> usize {
+    pub(in crate::app) fn grid_columns(self, pane_width: f32) -> usize {
         if !pane_width.is_finite() || pane_width <= 0. {
             return 4;
         }

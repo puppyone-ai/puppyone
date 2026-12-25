@@ -1,31 +1,19 @@
 'use client';
 
+import { PersonalComputer, DirectoryRetry } from '../computer/PersonalComputer';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGrid, List, Maximize2, Plus } from 'lucide-react';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useAdeI18n } from '../i18n';
 import { ComputerMark } from '../computer/ComputerMark';
 import { AdeLoadingArea } from '../loading/AdeLoadingMark';
+import { AgentMonoMark } from '../agentMarks';
 import { compactTime } from '../sidebar/sidebarHelpers';
 import type { MachineRow } from '../store/machineCatalog';
 import type { AdeCreatingMachine, CloudMachineCatalogItem } from '../types';
 import { HOME_SCREEN_ASPECT, resolveHomeGridMetrics } from './homeLayout';
 import { HomeGlass } from './HomeGlass';
-
-const AGENT_GLYPH_MAP: Record<string, string> = {
-  claude: 'C',
-  codex: 'X',
-  'github-copilot': 'G',
-};
-
-function AgentGlyphBadge({ agentKey }: { agentKey: string }) {
-  const short = AGENT_GLYPH_MAP[agentKey] ?? 'P';
-  return (
-    <span className="ade-home-agent-glyph" data-agent={agentKey} aria-hidden="true">
-      {short}
-    </span>
-  );
-}
 
 function resolveActivityMarkLabel(
   mark: 'waiting' | 'running' | 'failed' | 'unread' | null,
@@ -75,7 +63,7 @@ function CardActivityList({
               onSelect(activity.cardId, activity.sessionId);
             }}
           >
-            <AgentGlyphBadge agentKey={activity.agentKey} />
+            <AgentMonoMark brand={activity.agentKey} />
             {activity.mark && (
               <span className="ade-home-activity-dot" data-mark={activity.mark} aria-hidden="true" />
             )}
@@ -307,6 +295,8 @@ function HomeGridEmptyOrRows({
                 width={metrics.cardWidth}
                 onOpenStatus={onNewMachine}
               />
+            ) : item.kind === 'personal' ? (
+              <PersonalComputer key={item.key} host={item.host} view="home" width={metrics.cardWidth} />
             ) : (
               <MachineHomeCard
                 key={item.key}
@@ -386,6 +376,7 @@ export function HomeGridView({
   const {
     home,
     homeState,
+    personalHostsLoading,
     machineRows,
     machinesLoading,
     catalogSettled,
@@ -479,8 +470,9 @@ export function HomeGridView({
         data-cols={metrics.cols}
         onScroll={e => home.setScrollTop(e.currentTarget.scrollTop)}
       >
+        <DirectoryRetry />
         <HomeGridEmptyOrRows
-          machinesLoading={machinesLoading}
+          machinesLoading={machinesLoading || personalHostsLoading}
           machinesError={machinesError}
           catalogSettled={catalogSettled}
           machineRows={machineRows}

@@ -63,7 +63,7 @@ async function create(projects: ProjectInfo[] = []) {
   api.list.mockResolvedValue(projects);
   await mutate(['projects', orgs[0]!.id, userId], projects, { revalidate: false });
   const view = render(<AdeWorkspaceShell initialView={projects.length > 0 ? 'computer' : 'home'} />);
-  fireEvent.click(within(sidebar()).getByText(/New cloud machine/));
+  fireEvent.click(await within(await screen.findByLabelText('Agent sidebar')).findByText(/New cloud machine/));
   const modal = within(screen.getByRole('dialog'));
   fireEvent.change(modal.getByRole('textbox'), { target: { value: 'Bondi' } });
   fireEvent.click(modal.getByText('Turn on Bondi'));
@@ -79,7 +79,7 @@ it('shows one non-enterable first machine whether the list or POST arrives first
   await create();
   const firstRow = progress();
   expect(firstRow).toBeTruthy();
-  expect(screen.queryByText('No cloud computers here yet.')).toBeNull();
+  expect(screen.queryByText('No computers here yet.')).toBeNull();
   await act(async () => { await mutate(catalogKey, [bondi], { revalidate: false }); });
   expect(within(sidebar()).getAllByText('Bondi')).toHaveLength(1);
   expect(active()).toBe('');
@@ -206,7 +206,7 @@ it('never offers another organization when the current membership cannot create'
   orgs = [Object.assign({}, team, { role: 'viewer', can_create_projects: false }), org];
   api.list.mockResolvedValue([]);
   render(<AdeWorkspaceShell initialView="home" />);
-  fireEvent.click(within(sidebar()).getByText(/New cloud machine/));
+  fireEvent.click(await within(await screen.findByLabelText('Agent sidebar')).findByText(/New cloud machine/));
   const modal = within(screen.getByRole('dialog'));
   expect(modal.queryByRole('combobox')).toBeNull();
   expect(modal.getByText(/can’t create a computer/)).toBeTruthy();

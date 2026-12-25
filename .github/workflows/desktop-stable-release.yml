@@ -27,7 +27,6 @@ permissions:
   contents: read
 
 env:
-  NSIS_PARITY: ${{ vars.DESKTOP_NSIS_PARITY }}
   INTERNAL_TAG: ${{ inputs.promotion_source_tag }}
 
 jobs:
@@ -800,7 +799,7 @@ jobs:
     name: Previous public Windows release to exact Stable installer
     needs: build-windows
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.windows_signing == 'authenticode' && 75 || 30 }}
     env:
       PYTHONUTF8: '1'
     steps:
@@ -822,6 +821,24 @@ jobs:
           HOSTED_RUNNER: ${{ runner.environment }}
           CANDIDATE_SHA256: ${{ needs.build-windows.outputs.installer_digest }}
         run: python -B tests/smoke/installation/windows/product_upgrade.py upgrade "$env:RUNNER_TEMP/candidate"
+
+      - name: Compile only the Rust updater probe for Authenticode releases
+        if: inputs.windows_signing == 'authenticode'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup override set 1.97.1
+          cargo fetch --locked
+          python3 -B tools/fetch-pdfium.py --target win-x64
+          python3 -B tools/ci_test_binary.py build windows-update
+      - name: Verify signed public product to signed Stable through the real Rust updater
+        if: inputs.windows_signing == 'authenticode'
+        env:
+          HOSTED_RUNNER: ${{ runner.environment }}
+          CANDIDATE_SHA256: ${{ needs.build-windows.outputs.installer_digest }}
+          PUPPYONE_CI_UPDATE_PROBE: '1'
+        run: python -B tests/smoke/installation/windows/product_upgrade.py signed-update "$env:RUNNER_TEMP/candidate"
 
   publish:
     name: Publish complete macOS and Windows release set

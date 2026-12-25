@@ -1,19 +1,18 @@
 'use client';
 
 import React from 'react';
-import { LockKeyhole, MoreHorizontal, Users } from 'lucide-react';
+import { LockKeyhole, MoreHorizontal } from 'lucide-react';
 import type { AdeSidebarCardMark } from '@/lib/workspacePreferences';
 import { memberAvatarColor, memberAvatarInitial } from '../livery/liveryEngine';
 import { CardMark } from './CardMark';
 import { PlatformMark } from '../chatApps/chatParts';
 import { slackMessage } from '../chatApps/api';
 import { useSlackOrigin } from '../store/adeRuntime';
-import { AgentTileGlyph } from '../agentMarks';
+import { SessionRow, TwoLineBody } from './SessionList';
 import { StatusMark } from './StatusMark';
 import {
   cardDisplayTitle,
   cardProviders,
-  compactTime,
   resolveCardStatus,
   type CardDropPosition,
   type ContextMenuState,
@@ -274,22 +273,13 @@ export function SidebarCardRow(props: SidebarCardRowProps) {
           )}
         </>
       )}
-      <div
-        role="button"
-        tabIndex={0}
-        className="ade-card-row"
+      <SessionRow
         {...rowLayoutAttrs(placement, twoLine, compactTwoLine, inRail)}
-        data-selected={selected ? 'true' : 'false'}
+        selected={selected}
         data-menu-open={menuOpen ? 'true' : 'false'}
         data-unread={card.unread ? 'true' : 'false'}
         data-draft={meta.isBlank ? 'true' : 'false'}
-        onClick={onSelect}
-        onKeyDown={e => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelect();
-          }
-        }}
+        onSelect={onSelect}
         onContextMenu={e => {
           e.preventDefault();
           onOpenMenu({ kind: 'card', cardId: card.id, x: e.clientX, y: e.clientY });
@@ -307,7 +297,7 @@ export function SidebarCardRow(props: SidebarCardRowProps) {
           titleSlot={titleSlot}
         />
         {moreButton}
-      </div>
+      </SessionRow>
     </div>
   );
 }
@@ -350,7 +340,7 @@ function CardRowBody({
   if (twoLine) {
     return (
       <TwoLineBody
-        card={card}
+        updatedAt={card.updatedAt} providers={cardProviders(card)}
         status={status}
         compact={compactTwoLine}
         dark={dark}
@@ -372,7 +362,7 @@ function CardRowBody({
   }
   return (
     <>
-      <CardMark card={card} styleMode={cardMarkStyle} dark={dark} selected={selected} />
+      <CardMark card={card} styleMode={cardMarkStyle} selected={selected} />
       {titleSlot}
       <CardRowTrailingBadges
         isTeammateOwned={meta.isTeammateOwned}
@@ -381,82 +371,6 @@ function CardRowBody({
         status={status}
         dark={dark}
       />
-    </>
-  );
-}
-
-const STATUS_WORDS = {
-  running: 'sb.statusRunning',
-  waiting: 'sb.statusWaiting',
-  failed: 'sb.statusFailed',
-} as const;
-
-/**
- * Rust `card_row.rs::render_two_line_card_row`: line 1 is the status lane and
- * the title; line 2 the time, each chat's provider logo, and the status words
- * (only "Needs approval" and "Failed" carry colour).
- */
-function TwoLineBody({
-  card,
-  status,
-  compact,
-  dark,
-  titleSlot,
-  isSharedTeam,
-  owner,
-}: {
-  card: AdeCard;
-  status: SidebarStatusPriority | null;
-  compact: boolean;
-  dark: boolean;
-  titleSlot: React.ReactNode;
-  isSharedTeam: boolean;
-  owner: React.ReactNode;
-}) {
-  const { t, lang } = useAdeI18n();
-  const time = compactTime(card.updatedAt, lang, t);
-  const providers = cardProviders(card);
-  const words = status && status !== 'unread' ? STATUS_WORDS[status] : null;
-  const parts: React.ReactNode[] = [];
-  if (time) parts.push(<span key="time" className="ade-two-meta-time">{time}</span>);
-  if (providers.length > 0) {
-    parts.push(
-      <span key="logos" className="ade-two-meta-logos">
-        {providers.map((provider, index) => (
-          <AgentTileGlyph key={`${provider}-${index}`} brand={provider} dark={dark} size={12} />
-        ))}
-      </span>,
-    );
-  }
-  const tail: React.ReactNode[] = [];
-  if (words) {
-    tail.push(
-      <span key="status" className="ade-two-meta-status" data-kind={status ?? undefined}>
-        {t(words)}
-      </span>,
-    );
-  }
-  if (isSharedTeam) tail.push(<Users key="team" size={11} strokeWidth={1.7} aria-hidden="true" />);
-  return (
-    <>
-      <span className="ade-two-lead" data-compact={compact ? 'true' : undefined}>
-        {status && <StatusMark kind={status} size={compact ? 10 : 16} dark={dark} />}
-      </span>
-      <span className="ade-two-copy">
-        <span className="ade-two-title">
-          {titleSlot}
-          {owner}
-        </span>
-        <span className="ade-two-meta">
-          {parts}
-          {tail.map((node, index) => (
-            <React.Fragment key={index}>
-              {(parts.length > 0 || index > 0) && <span className="ade-two-meta-sep">·</span>}
-              {node}
-            </React.Fragment>
-          ))}
-        </span>
-      </span>
     </>
   );
 }

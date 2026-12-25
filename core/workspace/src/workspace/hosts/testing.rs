@@ -70,7 +70,9 @@ impl super::exec::Execution for Plain {
             == crate::platform::conventions::HostShellKind::CmdExe
         {
             let args = match run {
-                super::exec::Run::Command(command) => vec!["/C".into(), command.clone()],
+                super::exec::Run::Command(command) | super::exec::Run::Scoped(command) => {
+                    vec!["/C".into(), command.clone()]
+                }
                 super::exec::Run::Shell => Vec::new(),
                 super::exec::Run::Agent(_) | super::exec::Run::SignIn(_) => {
                     return Err("launcher_unavailable");
@@ -86,7 +88,9 @@ impl super::exec::Execution for Plain {
             return Ok(super::exec::Prepared { program, args, env });
         }
         let args = match run {
-            super::exec::Run::Command(command) => vec!["-c".into(), command.clone()],
+            super::exec::Run::Command(command) | super::exec::Run::Scoped(command) => {
+                vec!["-c".into(), command.clone()]
+            }
             super::exec::Run::Shell => Vec::new(),
             super::exec::Run::Agent(_) | super::exec::Run::SignIn(_) => {
                 return Err("launcher_unavailable");
@@ -121,6 +125,19 @@ pub struct Fake {
 }
 #[cfg(test)]
 impl Fake {
+    pub(crate) fn device_exec(&self, grant: Option<String>) {
+        self.host.set_device_grant(grant);
+    }
+    #[cfg(unix)]
+    pub(crate) fn enforce(&self) {
+        self.host.enforce(FOLDER);
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn disconnect(&self) {
+        self.host.close_all();
+    }
+
     /// Exercise the production SSH byte bridge on both ends of a routed socket.
     pub(crate) fn ssh_stream(
         &self,
@@ -132,30 +149,8 @@ impl Fake {
         bytes(client)
     }
 }
-impl Cloud for Fake {
-    fn catalog(&self) -> Result<Value, HostError> {
-        let mut capabilities = vec![
-            "folder.read",
-            "folder.write",
-            "folder.shell",
-            "folder.git",
-            "folder.someday",
-        ];
-        if self.host.agent_sessions.is_some() {
-            capabilities.push("folder.agent");
-        }
-        Ok(json!({"devices": [{
-            "id": self.device, "name": "Studio Mac", "platform": "darwin", "state": "active",
-            "revision": 1, "online": *self.online.lock().unwrap(), "last_seen_at": null,
-            "folders": [{"id": FOLDER, "name": "notes", "state": "active", "revision": 3,
-                "capabilities": capabilities}]
-        }, {"id": "not-a-uuid", "name": "x", "folders": []}]}))
-    }
-    fn revoke(&self, device: &str) -> Result<Value, HostError> {
-        self.revoked.lock().unwrap().push(device.to_owned());
-        Ok(json!({ "revoked": true }))
-    }
-    fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
+impl Fake {
+    fn issue(&self, device: &str, public_key: &str, key_id: String) -> Result<Value, HostError> {
         assert_eq!(device, self.device);
         let key = PublicKey::from_openssh(public_key).unwrap();
         let now = std::time::SystemTime::now()
@@ -170,10 +165,59 @@ impl Cloud for Fake {
         )
         .unwrap();
         builder.cert_type(CertType::User).unwrap();
-        builder.key_id(format!("user:{ACCOUNT}")).unwrap();
+        builder.key_id(key_id).unwrap();
         builder.valid_principal(device).unwrap();
         let certificate = builder.sign(&self.ca).unwrap().to_openssh().unwrap();
         Ok(json!({"certificate": certificate, "host_key": self.host_key, "gateway_url": ""}))
+    }
+}
+
+impl Cloud for Fake {
+    fn catalog(&self) -> Result<Value, HostError> {
+        let mut capabilities = vec![
+            "folder.read",
+            "folder.write",
+            "folder.shell",
+            "folder.git",
+            "folder.someday",
+        ];
+        if self.host.agent_sessions.is_some() {
+            capabilities.push("folder.agent");
+        }
+        Ok(json!({"devices": [{
+            "exec_grant":self.host.device_grant.borrow().clone(),
+            "id": self.device, "name": "Studio Mac", "platform": "darwin", "state": "active",
+            "revision": 1, "online": *self.online.lock().unwrap(), "last_seen_at": null,
+            "folders": [{"id": FOLDER, "name": "notes", "state": "active", "revision": 3,
+                "capabilities": capabilities}]
+        }, {"id": "not-a-uuid", "name": "x", "folders": []}]}))
+    }
+    fn revoke(&self, device: &str) -> Result<Value, HostError> {
+        self.revoked.lock().unwrap().push(device.to_owned());
+        Ok(json!({ "revoked": true }))
+    }
+    fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
+        self.issue(device, public_key, format!("user:{ACCOUNT}"))
+    }
+
+    fn device_certificate(&self, device: &str, grant: &str, key: &str) -> Result<Value, HostError> {
+        self.issue(device, key, format!("device-exec-v1:{ACCOUNT}:{grant}"))
+    }
+    fn exec_certificate(
+        &self,
+        device: &str,
+        folder: &str,
+        public_key: &str,
+    ) -> Result<Value, HostError> {
+        self.issue(device, public_key, format!("exec-v1:{ACCOUNT}:{folder}"))
+    }
+    fn read_certificate(
+        &self,
+        device: &str,
+        folder: &str,
+        public_key: &str,
+    ) -> Result<Value, HostError> {
+        self.issue(device, public_key, format!("read-v1:{ACCOUNT}:{folder}"))
     }
     fn origin(&self) -> url::Url {
         url::Url::parse("https://api.puppyone.ai").unwrap()
@@ -188,11 +232,28 @@ impl Cloud for Fake {
             }
         }
         let refuse = *self.refuse.lock().unwrap();
-        let folder = url.path().strip_prefix("/api/v1/hosts/folders/")
-            .and_then(|s| s.strip_suffix("/tunnel"))
-            .ok_or_else(|| HostError::new("folder_unavailable"))?
-            .to_owned();
-        let host = self.host.clone();
+        let (host, folder) = if url.path() == format!("/api/v1/hosts/devices/{}/tunnel", self.device)
+        {
+            let id = self
+                .host
+                .device_grant
+                .borrow()
+                .clone()
+                .ok_or_else(|| HostError::new("not_allowed"))?;
+            (
+                self.host
+                    .device_endpoint(&id)
+                    .ok_or_else(|| HostError::new("not_allowed"))?,
+                id,
+            )
+        } else {
+            let id = url
+                .path()
+                .strip_prefix("/api/v1/hosts/folders/")
+                .and_then(|s| s.strip_suffix("/tunnel"))
+                .ok_or_else(|| HostError::new("folder_unavailable"))?;
+            (self.host.clone(), id.to_owned())
+        };
         let (near, far) = tokio::io::duplex(256 * 1024);
         let client = runtime().block_on(async move {
             tokio::spawn(async move {
@@ -248,6 +309,7 @@ pub fn fake_computer(
         folders,
         Some(Arc::new(Plain)),
     );
+    host.enable_computer_cli();
     host.git = Some(Arc::new(super::git::GitService::new(Arc::new(
         super::git::PlainGit,
     ))));

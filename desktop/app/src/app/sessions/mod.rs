@@ -949,6 +949,15 @@ impl Sessions {
             .is_some_and(|c| self.started(c))
     }
 
+    /// Wait for history to load. Blank drafts do not count as started chats.
+    pub(in crate::app) fn first_local_chat(&self) -> bool {
+        self.loaded
+            && self.active_machine().is_local()
+            && !self.library.cards.iter().any(|card| {
+                card.machine.is_local() && card.sessions.iter().any(|session| self.started(session))
+            })
+    }
+
     /// Whether card `card` is listed: one of its sessions has started.
     pub fn listed(&self, card: &Card) -> bool {
         self.machine_visible(&card.machine)
@@ -1012,15 +1021,6 @@ impl Sessions {
         }
     }
 
-    /// Latest coarse P3 status for a remote physical computer's card, if any.
-    pub fn remote_session_state(
-        &self,
-        card: &Card,
-    ) -> Option<crate::workspace::hosts::status_client::RemoteSessionState> {
-        let front = self.focused(card).or(card.sessions.first())?;
-        self.remote_hint(&remote_key(front)?)
-    }
-
     fn remote_hint(
         &self,
         key: &RemoteSessionKey,
@@ -1041,15 +1041,7 @@ impl Sessions {
             return local_mark;
         }
         let key = remote_key(self.library.session(session)?)?;
-        use crate::workspace::hosts::status_client::RemoteSessionState;
-        match self.remote_hint(&key) {
-            Some(RemoteSessionState::NeedsApproval | RemoteSessionState::NeedsAnswer) => {
-                Some(Mark::Waiting)
-            }
-            Some(RemoteSessionState::Running) => Some(Mark::Running),
-            Some(RemoteSessionState::Failed) => Some(Mark::Failed),
-            _ => self.remote_unread.contains(&key).then_some(Mark::Unread),
-        }
+        Mark::from_remote(self.remote_hint(&key), self.remote_unread.contains(&key))
     }
 
     /// A card's most pressing mark.

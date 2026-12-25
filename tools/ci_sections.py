@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 
+import ci_plan
 import verify
 import workspace_tests
 from source_identity import source_hashes, verify_source_receipt
@@ -110,24 +111,38 @@ def combine(parts, expected, hashes, *, full, prior=None):
             'releaseBinarySha256': digest}
 
 
-MATRIX = ('mac', 'windows', 'linux', 'linux_packages', 'packages', 'host', 'mobile',
-          'ios', 'android', 'bridge', 'diagnostics', 'full', 'cross', 'receipt')
+MATRIX = ('mac', 'windows', 'linux', 'packages', 'host', 'full', 'cross', 'receipt')
+CONDITIONAL = ('linux_packages', 'bridge', 'mobile')
 
 
 def matrix_evidence(plan):
+    # A desktop push attests mechanism tests. Actual installed products and
+    # the public-to-candidate upgrade are separate CD gates, never implied here.
     require(all(plan.get(key) is True for key in MATRIX) and not plan.get('reuse')
-            and plan.get('quick') is False and plan.get('sections') == list(SECTIONS)
-            and plan.get('installer') in ('light', 'full'), 'incomplete release matrix')
-    return {'schema': 1, 'required': list(MATRIX), 'installer': plan['installer']}
+            and all(type(plan.get(key)) is bool for key in CONDITIONAL)
+            and plan['mobile'] == plan['bridge']
+            and all(plan.get(k) is False for k in ('ios', 'android', 'diagnostics', 'nightly', 'quick'))
+            and plan.get('sections') == list(SECTIONS) and plan.get('installer') == 'light',
+            'incomplete desktop release matrix')
+    return {'schema': 2, 'required': [*MATRIX, *(k for k in CONDITIONAL if plan[k])],
+            'installer': 'light'}
 
 
 def validate_matrix(proof):
-    require(isinstance(proof, dict) and proof.get('schema') == 1
-            and proof.get('required') == list(MATRIX) and proof.get('installer') in ('light', 'full'),
-            'missing full platform evidence')
-    if proof['installer'] == 'light':
-        require(os.getenv('NSIS_PARITY') == 'approved-v1', 'light installer policy revoked')
+    require(isinstance(proof, dict) and proof.get('schema') == 2 and proof.get('installer') == 'light'
+            and isinstance(proof.get('required'), list), 'missing desktop evidence')
+    required = proof['required']
+    require(required == [*MATRIX, *(key for key in CONDITIONAL if key in required)]
+            and ('mobile' in required) == ('bridge' in required), 'invalid desktop evidence')
     return proof
+
+
+def verify_scope(proof, base, head):
+    # Never let a conditional skip be its own proof. Compute it independently
+    # from the whole frozen diff, including both paths of any rename.
+    files = ci_plan.changed_files(base, head, False)
+    expected = ci_plan.plan('push', 'qubits', files, full=True, release_base=base, head=head)
+    require(validate_matrix(proof) == matrix_evidence(expected), 'release diff and checks disagree')
 
 
 def validate_candidate(receipt, run_id):
@@ -161,6 +176,7 @@ def join(full, prior=None):
             report['platformMatrix'] = validate_matrix(json.loads((OUT / 'prior-matrix.json').read_text()))
         else:
             report['platformMatrix'] = matrix_evidence(json.loads(os.environ['RELEASE_PLAN']))
+            verify_scope(report['platformMatrix'], os.environ['RELEASE_BASE'], report['baseCommit'])
         report['sourceTree'] = subprocess.check_output(
             ['git', 'rev-parse', 'HEAD^{tree}'], cwd=ROOT, text=True).strip()
         if os.environ.get('GITHUB_REF') == 'refs/heads/qubits':

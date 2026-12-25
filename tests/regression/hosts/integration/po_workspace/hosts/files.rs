@@ -534,3 +534,57 @@ fn a_watch_reports_changes_coalesced() {
         }
     }
 }
+
+#[test]
+fn transfer_remove_requires_read_and_write_and_never_removes_a_tree_or_a_link() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let path = root.join("entry");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("inside"), b"keep").unwrap();
+    let request = Request::RemoveIfRevision {
+        path: "entry".into(),
+        expected_revision: revision(b"keep"),
+    };
+    assert!(request.mutating());
+    let both = service(root, vec![Capability::Read, Capability::Write]);
+    assert!(both.run("f", &request).is_err());
+    assert!(path.join("inside").exists());
+    std::fs::rename(&path, root.join("tree")).unwrap();
+    std::fs::write(&path, b"keep").unwrap();
+    for cap in [Capability::Read, Capability::Write] {
+        assert!(service(root, vec![cap]).run("f", &request).is_err());
+        assert!(path.exists());
+    }
+    std::fs::hard_link(&path, root.join("alias")).unwrap();
+    assert!(both.run("f", &request).is_err());
+    assert!(path.exists());
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(root.join("alias"), &path).unwrap();
+        assert!(both.run("f", &request).is_err());
+        assert!(path.is_symlink());
+        assert!(root.join("alias").exists());
+    }
+}
+
+#[test]
+fn transfer_remove_restores_a_replacement_if_a_local_edit_races_the_claim() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("entry");
+    std::fs::write(&path, b"before").unwrap();
+    let parent = Dir::open_ambient_dir(temp.path(), cap_std::ambient_authority()).unwrap();
+    let outcome = crate::workspace::local::transfer::remove_matching(
+        &parent,
+        Path::new("entry"),
+        &revision(b"before"),
+        || {
+            std::fs::rename(&path, temp.path().join("old")).unwrap();
+            std::fs::write(&path, b"replacement").unwrap();
+            Ok(())
+        },
+    );
+    assert_eq!(outcome, Err("conflict"));
+    assert_eq!(std::fs::read(path).unwrap(), b"replacement");
+}

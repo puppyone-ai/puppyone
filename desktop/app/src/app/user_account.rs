@@ -8,12 +8,12 @@ use crate::{
     cloud::auth::Status,
     features::{cloud::account as auth, flags},
     localization::t as tr,
+    theme,
+    ui::appearance::ActiveAppearance,
     ui::components::{Menu, MenuItem, MenuVariant, PersonMark},
     workspace::cloud::machines::{mark_initial, mark_tone},
 };
-use gpui::*;
-
-const MENU_WIDTH: f32 = 220.;
+use gpui::{prelude::*, *};
 
 /// Public window-level projection of the process-wide user account kernel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,8 +66,7 @@ pub(in crate::app) fn sign_out(cx: &App) {
     auth::sign_out(cx);
 }
 
-/// Populates the shared Account menu (email fact row → Account → Settings → Sign out)
-/// reused identically by IDE View's Header and ADE View's left sidebar footer.
+/// The IDE header shows these rows directly. The ADE footer opens them from Account.
 pub(in crate::app) fn fill_account_menu(
     menu: Menu,
     email: String,
@@ -79,8 +78,6 @@ pub(in crate::app) fn fill_account_menu(
 ) -> Menu {
     let menu = menu
         .variant(MenuVariant::Project)
-        .min_w(px(MENU_WIDTH))
-        .max_w(px(320.))
         .item(MenuItem::new(email).fact(true).color(muted))
         .separator();
     let menu = if let Some(billing) = billing {
@@ -105,6 +102,7 @@ pub(in crate::app) fn fill_account_menu(
 /// permission. A computer's focus never determines the selected membership.
 pub(in crate::app) fn organization_items(
     cx: &App,
+    include_current: bool,
     on_create: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Vec<MenuItem> {
     use crate::features::cloud;
@@ -116,31 +114,66 @@ pub(in crate::app) fn organization_items(
         return Vec::new();
     };
     let active = store.active_organization();
-    let mut items = vec![MenuItem::new(tr("native.organization.list")).fact(true)];
+    let mut items = Vec::new();
+    if include_current {
+        items.push(MenuItem::new(tr("native.organization.list")).fact(true));
+    }
     for org in store.machines() {
         let org_id = org.id.clone();
         let key = authority.to_owned();
         let selected = active.is_some_and(|m| m.id == org_id);
+        if selected && !include_current {
+            continue;
+        }
         let mut row = MenuItem::new(cloud::machine_name(org))
             .selector(format!("account-organization-{org_id}"))
-            .icon_element(cloud::machine_mark(org).into_any_element())
             .selected(selected)
             .on_click(move |_, cx| {
                 cloud::switch_organization(&key, &org_id, cx);
             });
+        row = if include_current {
+            row.icon_element(cloud::machine_mark(org).into_any_element())
+        } else {
+            row.icon("users").color(cx.palette().text)
+        };
         if let Some(plan) = &org.plan_id {
-            row =
-                row.detail(tr(&format!("native.plan.name.{}", PlanKey::of(plan).key())).to_owned());
+            let name = tr(&format!("native.plan.name.{}", PlanKey::of(plan).key())).to_owned();
+            row = if include_current {
+                row.detail(name)
+            } else {
+                row.trailing(
+                    div()
+                        .text_size(px(theme::ty().left.meta))
+                        .text_color(cx.palette().muted)
+                        .child(name),
+                )
+            };
         }
         if selected {
             row = row.trailing(crate::ui::components::Icon::new("check"));
         }
         items.push(row);
     }
-    items.push(
-        MenuItem::new(tr("native.organization.create"))
-            .icon("plus")
-            .on_click(on_create),
-    );
+    if !include_current && !items.is_empty() {
+        let title = tr("native.organization.switch");
+        items.insert(
+            0,
+            MenuItem::new(title).fact(true).label_view(
+                div()
+                    .text_size(px(theme::ty().left.meta))
+                    .text_color(cx.palette().muted)
+                    .child(title)
+                    .into_any_element(),
+            ),
+        );
+    }
+    let create = MenuItem::new(tr("native.organization.create"))
+        .icon("plus")
+        .on_click(on_create);
+    items.push(if include_current {
+        create
+    } else {
+        create.color(cx.palette().text)
+    });
     items
 }

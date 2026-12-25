@@ -11,13 +11,13 @@ SPEC.loader.exec_module(INSTALL)
 
 
 class InstallationTests(unittest.TestCase):
-    def test_both_installed_files_must_match(self):
+    def test_installed_app_cli_and_pdfium_must_match(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             staged, installed = root / 'staged', root / 'installed'
             for directory in (staged, installed):
                 directory.mkdir()
-                for name in ('puppy-one-rust.exe', 'pdfium.dll'):
+                for name in ('puppy-one-rust.exe', 'computer.exe', 'pdfium.dll'):
                     (directory / name).write_bytes(name.encode())
             INSTALL.verify(staged, installed)
             for file in installed.iterdir():

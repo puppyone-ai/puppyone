@@ -409,6 +409,8 @@ pub struct StartTurn {
     pub preconditions: CommandPreconditions,
     pub prompt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<super::session_port::ComputerReferences>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,

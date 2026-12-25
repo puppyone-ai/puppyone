@@ -1,14 +1,15 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { CircleAlert, Columns2, GripVertical, Rows2, X } from 'lucide-react';
+import { Columns2, Rows2, X } from 'lucide-react';
+import { chatCore } from '@/features/agent/runtime/core/chatCore';
 import { runActive, runStopping } from '@/features/agent/runtime/types';
 import { MAX_CARD_PANES, type DropEdge } from '../store/paneTree';
 import { extractFileMentions } from './fileMentions';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { PlaceTray } from './PlaceTray';
 import { AdeComposer } from './AdeComposer';
-import { AdeTranscript } from './AdeTranscript';
+import { ChatPane, ChatLauncher, Conversation } from './ChatPane';
 import { slackMessage } from '../chatApps/api';
 import type { AdeCard, AdeSessionRef } from '../types';
 import { useAdeI18n } from '../i18n';
@@ -16,7 +17,6 @@ import { isComposingKey } from '../keys';
 import { parseCliAgentId, type CliProviderId } from '../byo/api';
 import { useByoStore, useByoProject } from '../byo/byoStore';
 import { cliReadiness } from '../byo/readiness';
-import { AgentMonoMark } from '../agentMarks';
 import { providerOf, type CardProvider } from '../sidebar/sidebarHelpers';
 
 const MIN_SPLIT_RIGHT_WIDTH = 561;
@@ -44,105 +44,68 @@ function detectDropEdge(rect: DOMRect, clientX: number, clientY: number): DropEd
   return 'bottom';
 }
 
-function PaneHeaderBar({
+function paneTitle(blank: boolean, title: string, slackChannel?: string) {
+  if (blank) return undefined;
+  return slackChannel ? slackMessage(title) : title;
+}
+
+function PaneActions({
   cardId,
   sessionId,
-  paneTitle,
-  slackChannel,
   isBlank,
   paneCount,
   canSplitRight,
   canSplitDown,
-  brand,
-  trailingChrome,
   onRequestClose,
 }: {
   cardId: string;
   sessionId: string;
-  paneTitle: string;
-  slackChannel?: string;
   isBlank: boolean;
   paneCount: number;
   canSplitRight: boolean;
   canSplitDown: boolean;
-  brand: CardProvider;
-  trailingChrome?: React.ReactNode;
   onRequestClose: () => void;
 }) {
   const { t } = useAdeI18n();
   const { library } = useAdeRuntime();
 
   return (
-    <header
-      className="ade-pane-header"
-      data-has-trailing={trailingChrome ? 'true' : 'false'}
-      data-multi-pane={paneCount > 1 ? 'true' : 'false'}
-    >
+    <>
       {!isBlank && (
-        <div className="ade-pane-identity">
-          <div
-            className="ade-pane-grip"
-            draggable
-            title={t('pane.drag')}
-            onDragStart={e => {
-              e.dataTransfer.effectAllowed = 'move';
-              e.dataTransfer.setData(
-                'application/x-puppyone-ade-pane',
-                JSON.stringify({ cardId, sessionId }),
-              );
-            }}
-          >
-            <span className="ade-pane-mark-rest">
-              <AgentMonoMark brand={brand} />
-            </span>
-            <GripVertical size={14} strokeWidth={1.8} className="ade-pane-mark-hover" />
-          </div>
-          <span className="ade-pane-title">{slackChannel ? slackMessage(paneTitle) : paneTitle}</span>
-          {slackChannel && <span className="ade-slack-channel" title={`Slack · ${slackChannel}`}>{slackChannel}</span>}
-        </div>
-      )}
-
-      <div className="ade-pane-header-spacer" />
-
-      <div className="ade-pane-actions" data-has-trailing={trailingChrome ? 'true' : 'false'}>
-        {!isBlank && (
-          <>
-            <button
-              type="button"
-              className="ade-pane-action-btn"
-              title={t('pane.splitRight')}
-              aria-label={t('pane.splitRight')}
-              disabled={!canSplitRight}
-              onClick={() => library.splitSession(cardId, sessionId, 'horizontal')}
-            >
-              <Columns2 size={14} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className="ade-pane-action-btn"
-              title={t('pane.splitDown')}
-              aria-label={t('pane.splitDown')}
-              disabled={!canSplitDown}
-              onClick={() => library.splitSession(cardId, sessionId, 'vertical')}
-            >
-              <Rows2 size={14} strokeWidth={1.75} />
-            </button>
-          </>
-        )}
-        {(paneCount > 1 || !isBlank) && (
+        <>
           <button
             type="button"
             className="ade-pane-action-btn"
-            aria-label={t('pane.close')}
-            onClick={onRequestClose}
+            title={t('pane.splitRight')}
+            aria-label={t('pane.splitRight')}
+            disabled={!canSplitRight}
+            onClick={() => library.splitSession(cardId, sessionId, 'horizontal')}
           >
-            <X size={14} strokeWidth={1.8} />
+            <Columns2 size={14} strokeWidth={1.75} />
           </button>
-        )}
-      </div>
-
-      {trailingChrome}
-    </header>
+          <button
+            type="button"
+            className="ade-pane-action-btn"
+            title={t('pane.splitDown')}
+            aria-label={t('pane.splitDown')}
+            disabled={!canSplitDown}
+            onClick={() => library.splitSession(cardId, sessionId, 'vertical')}
+          >
+            <Rows2 size={14} strokeWidth={1.75} />
+          </button>
+        </>
+      )}
+      {(paneCount > 1 || !isBlank) && (
+        <button
+          type="button"
+          className="ade-pane-action-btn"
+          aria-label={t('pane.close')}
+          onClick={onRequestClose}
+        >
+          <X size={14} strokeWidth={1.8} />
+        </button>
+      )}
+    </>
   );
 }
 
@@ -168,86 +131,13 @@ function usePaneDimensions(paneRef: React.RefObject<HTMLElement>) {
   return size;
 }
 
-/** What this pane talks to: the asker's own computer, named, before the first message. */
-function LauncherHeading({ projectId }: { projectId: string }) {
-  const { t } = useAdeI18n();
-  const { getIdentity, machines } = useAdeRuntime();
-  const name = getIdentity(projectId).name || machines.find(m => m.id === projectId)?.name || '';
-  return (
-    <div className="ade-launcher-intro">
-      <h1 className="ade-launcher-heading">{t('whatDoYouWant')}</h1>
-      {name && <p className="ade-launcher-sub">{t('pc.intro', { computer: name })}</p>}
-    </div>
-  );
-}
-
-function PaneLauncherStage({
-  projectId,
-  isTeamSpace,
-  visibility,
-  error,
-  notice,
-  composerProps,
-  onSelectProject,
-  onNoticeChange,
-  sessionId,
-  focused,
-}: {
-  projectId: string;
-  /** The focused pane's composer takes the caret when it appears (Desktop `focus_active`). */
-  sessionId: string;
-  focused: boolean;
-  isTeamSpace: boolean;
-  visibility: React.ComponentProps<typeof AdeComposer>['visibility'];
-  error: string | null;
-  notice: string | null;
-  composerProps: Omit<
-    React.ComponentProps<typeof AdeComposer>,
-    'isEmptyTeamDraft' | 'visibility' | 'tucked' | 'hideInlineNotice' | 'onNoticeChange'
-  >;
-  onSelectProject: (nextId: string) => void;
-  onNoticeChange: (next: string | null) => void;
-}) {
-  const { t } = useAdeI18n();
-  return (
-    <div className="ade-launcher-stage">
-      <div className="ade-launcher-spacer" />
-      <div className="ade-launcher-column">
-        <LauncherHeading projectId={projectId} />
-        <PlaceTray projectId={projectId} onSelectProject={onSelectProject} />
-        <AdeComposer
-          {...composerProps}
-          focusKey={focused ? sessionId : null}
-          isEmptyTeamDraft={isTeamSpace}
-          visibility={visibility}
-          tucked
-          hideInlineNotice
-          onNoticeChange={onNoticeChange}
-        />
-      </div>
-      {/* Lower flex-1 spacer holds notices/errors so optical center NEVER shifts (Rust view.rs:784-810) */}
-      <div className="ade-launcher-spacer ade-launcher-spacer-bottom">
-        <div className="ade-launcher-below">
-          {notice && <div className="ade-composer-notice">{notice}</div>}
-          {error && (
-            <div className="ade-launcher-error">
-              <CircleAlert size={13} strokeWidth={1.85} style={{ color: 'var(--po-danger)', flexShrink: 0 }} />
-              <span>{error}</span>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /** The chat's Agent, as its sidebar row names it; a CLI picked in the composer wins. */
 function paneBrandOf(
   session: AdeSessionRef,
   transcript: ReturnType<ReturnType<typeof useAdeRuntime>['pool']['getTranscript']>,
 ): CardProvider {
   const cli = transcript.providerKind === 'byo' ? parseCliAgentId(transcript.personalAgentId) : null;
-  return cli ?? providerOf(session.agentId);
+  return cli ?? providerOf(session.agentId, session.providerId);
 }
 
 function derivePaneSessionFlags(
@@ -365,6 +255,7 @@ function useLoadRemoteSessionOnce(
   const loadedRemoteKeyRef = useRef<string | null>(null);
   const launcher = useRef<string | null>(null);
   useEffect(() => {
+    void chatCore.warm();
     if (!session.remoteSessionId) {
       launcher.current = session.id;
       loadedRemoteKeyRef.current = null;
@@ -686,30 +577,26 @@ export function AdePane({
   });
 
   return (
-    <section
+    <ChatPane
       ref={paneRef}
-      className="ade-pane"
-      data-focused={focused ? 'true' : 'false'}
-      data-blank={isBlank ? 'true' : 'false'}
+      focused={focused}
+      blank={isBlank}
+      header={{
+        title: paneTitle(isBlank, session.title || t('newChat'), origin?.channel),
+        provider: paneBrand,
+        drag: { cardId: card.id, sessionId: session.id },
+        secondary: origin?.channel && <span className="ade-slack-channel" title={`Slack · ${origin.channel}`}>{origin.channel}</span>,
+        multiPane: paneCount > 1,
+        trailing: trailingChrome,
+        actions: <PaneActions
+          cardId={card.id} sessionId={session.id} isBlank={isBlank} paneCount={paneCount}
+          canSplitRight={canSplitRight} canSplitDown={canSplitDown} onRequestClose={handleRequestClose} />,
+      }}
       onMouseDown={() => library.focusSessionPane(card.id, session.id)}
       onDragOver={handleDragOver}
       onDragLeave={() => setDropState(null)}
       onDrop={handleDrop}
     >
-      <PaneHeaderBar
-        cardId={card.id}
-        sessionId={session.id}
-        paneTitle={session.title || t('newChat')}
-        slackChannel={origin?.channel}
-        isBlank={isBlank}
-        paneCount={paneCount}
-        canSplitRight={canSplitRight}
-        canSplitDown={canSplitDown}
-        brand={paneBrand}
-        trailingChrome={trailingChrome}
-        onRequestClose={handleRequestClose}
-      />
-
       {confirmCloseOpen && (
         <PaneCloseConfirmBar
           onKeepOpen={() => setClosingRun(null)}
@@ -721,27 +608,16 @@ export function AdePane({
       )}
 
       {isBlank ? (
-        <PaneLauncherStage
-          projectId={session.projectId}
-          isTeamSpace={isTeamSpace}
-          visibility={transcript.draftVisibility}
-          error={transcript.error}
-          notice={launcherNotice}
-          composerProps={{ ...composerCommon, disabled: !canRun }}
-          sessionId={session.id}
-          focused={focused}
-          onSelectProject={moveDraft}
-          onNoticeChange={setLauncherNotice}
-        />
+        <ChatLauncher error={transcript.error} notice={launcherNotice}
+          target={<PlaceTray projectId={session.projectId} onSelectProject={moveDraft} />}>
+          <AdeComposer {...composerCommon} disabled={!canRun} focusKey={focused ? session.id : null}
+            isEmptyTeamDraft={false} visibility="private" tucked hideInlineNotice onNoticeChange={setLauncherNotice} />
+        </ChatLauncher>
       ) : (
-        <div className="ade-conversation-stage">
-          {transcript.pending && session.remoteSessionId === null && (
-            <PlaceTray
-              projectId={session.projectId}
-              onSelectProject={moveDraft}
-            />
-          )}
-          <AdeTranscript
+          <Conversation
+            lead={transcript.pending && session.remoteSessionId === null && (
+              <PlaceTray projectId={session.projectId} onSelectProject={moveDraft} />
+            )}
             projectId={session.projectId}
             transcript={transcript}
             slack={origin}
@@ -776,7 +652,6 @@ export function AdePane({
               />
             }
           />
-        </div>
       )}
 
       {dropState && (
@@ -786,6 +661,6 @@ export function AdePane({
           data-refused={dropState.refused ? 'true' : 'false'}
         />
       )}
-    </section>
+    </ChatPane>
   );
 }

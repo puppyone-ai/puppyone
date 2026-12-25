@@ -27,11 +27,13 @@ on:
       packages:
         type: boolean
         required: true
-      installer:
-        type: string
-        default: full
-  # Pushes and PRs enter through rust-tests.yml. Keep manual diagnostics.
+  # The expensive signed product pair is a manual diagnostic only.
   workflow_dispatch:
+    inputs:
+      signed_product_pair:
+        description: Build and exercise both complete test-signed Windows products
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,7 +50,7 @@ jobs:
       PYTHONUTF8: "1"
       CARGO_INCREMENTAL: "0"
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name != 'schedule' }}
       matrix:
         include: ${{ fromJSON((github.workflow == 'Rust cross-platform CI' || (inputs.linux && inputs.windows)) && '[{"label":"linux","os":"ubuntu-24.04"},{"label":"windows","os":"windows-2025"}]' || inputs.linux && '[{"label":"linux","os":"ubuntu-24.04"}]' || '[{"label":"windows","os":"windows-2025"}]') }}
     defaults:
@@ -100,15 +102,15 @@ jobs:
           python3 -B tools/check-ui-boundaries.py
       - name: Verify platform-specific installer contracts
         run: python3 -B tools/run_python_tests.py release
-      - name: Check workspace compilation (all targets & test features)
+      - name: Check default workspace compilation (all targets)
         if: "!inputs.quick"
         run: |
           cargo check --locked --workspace --all-targets
-          cargo check --locked --workspace --all-targets --features native-probes,live-tests
+          # Clippy below checks all targets with the additional features.
       - name: Run strict clippy (all targets)
         if: "!inputs.quick"
         run: |
-          cargo clippy --locked --offline --keep-going --workspace --all-targets --features native-probes,live-tests -- -D warnings
+          cargo clippy --locked --offline --workspace --all-targets --features native-probes,live-tests -- -D warnings
       - name: Install WebView tooling dependencies (whiteboard bridge and SDK tests run node)
         run: npm ci
       - name: Run impacted PR tests
@@ -128,7 +130,9 @@ jobs:
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="python3 $PWD/.github/scripts/desktop-app-tests.py"
           fi
-          cargo test --locked --offline --workspace --no-fail-fast
+          options=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then options+=(--no-fail-fast); fi
+          cargo test --locked --offline --workspace "${options[@]}"
           # Keep the dedicated, non-unified Host configuration from the Windows gate.
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             cargo test --locked --offline -p puppyone-host
@@ -182,7 +186,7 @@ jobs:
 
   windows-nsis-fixtures:
     name: Build the signed Windows upgrade fixtures
-    if: (inputs.packages && inputs.installer != 'light') || github.workflow == 'Rust cross-platform CI'
+    if: github.event_name == 'workflow_dispatch' && github.workflow == 'Rust cross-platform CI' && inputs.signed_product_pair
     runs-on: windows-2025
     outputs:
       digest: ${{ steps.pair.outputs.digest }}
@@ -284,7 +288,7 @@ jobs:
   windows-nsis-smoke:
     name: Windows NSIS install, update & uninstall smoke
     needs: [windows-webview-probes, windows-nsis-fixtures]
-    if: (inputs.packages && inputs.installer != 'light') || github.workflow == 'Rust cross-platform CI'
+    if: github.event_name == 'workflow_dispatch' && github.workflow == 'Rust cross-platform CI' && inputs.signed_product_pair
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -317,7 +321,7 @@ jobs:
           JOBS: ${{ toJSON(needs) }}
           PROBES: ${{ github.workflow == 'Rust cross-platform CI' || (inputs.windows && (!inputs.quick || inputs.packages)) }}
           INSTALL: ${{ github.workflow == 'Rust cross-platform CI' || inputs.packages }}
-          FULL: ${{ github.workflow == 'Rust cross-platform CI' || (inputs.packages && inputs.installer != 'light') }}
+          FULL: ${{ github.event_name == 'workflow_dispatch' && github.workflow == 'Rust cross-platform CI' && inputs.signed_product_pair }}
           LINUX: ${{ github.workflow == 'Rust cross-platform CI' || inputs.linux_packages }}
         run: |
           python3 - <<'PY'
@@ -340,7 +344,7 @@ jobs:
     env:
       PYTHONUTF8: "1"
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name != 'schedule' }}
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
     defaults:

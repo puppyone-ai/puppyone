@@ -2,7 +2,8 @@
 use super::capabilities::MachineCapabilities;
 use super::interaction::QuestionAnswerEntry;
 use crate::agent::contract::dto::{
-    AccountState, ActivityMedia, LocalConnectionsSnapshot, PromptMention, Question,
+    AccountState, Activity, ActivityMedia, Approval, LocalConnectionsSnapshot, PromptMention,
+    Question,
 };
 use crate::agent::contract::protocol::StageFile;
 use serde::{Deserialize, Serialize};
@@ -132,6 +133,185 @@ impl InlineAttachment {
     }
 }
 
+/// Non-secret selection scoped to one private local chat. A folder revision
+/// is a ceiling on what the next turn may request, never a grant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatComputer {
+    pub account: String,
+    pub device: String,
+    pub registration: String,
+    pub alias: String,
+    pub reads: Vec<(String, i64)>,
+    pub commands: Vec<(String, i64)>,
+}
+
+impl ChatComputer {
+    pub fn valid(&self) -> bool {
+        let id = |s: &str| !s.is_empty() && s.len() <= 512 && !s.chars().any(char::is_control);
+        self.account.len() == 64
+            && self.account.bytes().all(|b| b.is_ascii_hexdigit())
+            && id(&self.device)
+            && id(&self.registration)
+            && id(&self.alias)
+            && self.alias.len() <= 256
+            && self
+                .alias
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+            && self.reads.len() <= 256
+            && self.commands.len() <= 256
+            && self
+                .reads
+                .iter()
+                .chain(&self.commands)
+                .all(|(folder, _)| id(folder))
+    }
+}
+
+/// Compare the complete set, including registration and grant revisions.
+/// Never merge a stale window's selection back into a live chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatComputerUpdate {
+    pub expected: Vec<ChatComputer>,
+    pub next: Vec<ChatComputer>,
+}
+
+impl ChatComputer {
+    pub fn valid_set(list: &[Self]) -> bool {
+        list.len() <= MAX_CHAT_COMPUTERS
+            && list.iter().enumerate().all(|(i, c)| {
+                c.valid()
+                    && list[..i].iter().all(|p| {
+                        p.account == c.account
+                            && p.device != c.device
+                            && p.alias.to_lowercase() != c.alias.to_lowercase()
+                    })
+            })
+    }
+}
+
+// Bound per-turn IPC listeners and the serialized admission payload.
+pub const MAX_CHAT_COMPUTERS: usize = 16;
+
+/// Only an explicit picker action may replace a previous selection.
+/// The Host consumes this field before handing the invocation to the engine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComputerIntent {
+    pub selection: ChatComputer,
+    pub explicit: bool,
+}
+
+/// Only a formatting hint for a Provider. Never interpreted as an authorization.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerShell {
+    #[default]
+    Project,
+    PowerShell,
+    Posix,
+    Multiple,
+}
+
+impl ComputerShell {
+    pub fn guidance(self) -> &'static str {
+        match self {
+            Self::Project => "Use POSIX sh in the selected sandboxed project.",
+            Self::PowerShell => {
+                "The target runs Windows PowerShell in the user's home. Use PowerShell syntax."
+            }
+            Self::Posix => {
+                "Use POSIX shell syntax. The starting directory is the target user's home."
+            }
+            Self::Multiple => {
+                "Several scopes are available. Use a command valid across them or ask the user to select a specific scope under @."
+            }
+        }
+    }
+}
+
+/// Invocation for one turn. No credentials travel through Channel 1.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComputerReference {
+    #[serde(default)]
+    pub shell: ComputerShell,
+    pub alias: String,
+    pub endpoint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<Box<ComputerIntent>>,
+}
+
+/// Preserve the original one-device adapter payload. Multiple devices
+/// each have an independent endpoint, shell and revocable lease.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ComputerReferences {
+    One(ComputerReference),
+    Many(Vec<ComputerReference>),
+}
+
+impl ComputerReferences {
+    pub fn entries(&self) -> &[ComputerReference] {
+        match self {
+            Self::One(r) => std::slice::from_ref(r),
+            Self::Many(v) => v,
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        let refs = self.entries();
+        !refs.is_empty()
+            && refs.len() <= MAX_CHAT_COMPUTERS
+            && refs.iter().enumerate().all(|(i, r)| {
+                r.intent.is_none() && r.valid() && refs[..i].iter().all(|p| !r.conflicts_with(p))
+            })
+    }
+
+    pub fn find(&self, alias: &str) -> Option<&ComputerReference> {
+        self.entries().iter().find(|r| r.alias == alias)
+    }
+}
+
+impl ComputerReference {
+    fn conflicts_with(&self, other: &Self) -> bool {
+        self.alias.to_lowercase() == other.alias.to_lowercase() || self.endpoint == other.endpoint
+    }
+
+    pub fn valid(&self) -> bool {
+        !self.alias.is_empty()
+            && self.alias.len() <= 256
+            && self
+                .alias
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+            && self
+                .intent
+                .as_ref()
+                .is_none_or(|i| i.selection.alias == self.alias && i.selection.valid())
+            && Self::valid_endpoint(&self.endpoint)
+    }
+
+    pub fn valid_endpoint(endpoint: &str) -> bool {
+        let path = std::path::Path::new(endpoint);
+        endpoint.len() <= 4096
+            && !endpoint.chars().any(char::is_control)
+            && path.is_absolute()
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|name| name.strip_prefix("po-turn-"))
+                .is_some_and(|id| {
+                    !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                })
+    }
+}
+
 /// One typed part of a user's turn submission (`SubmitTurn`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -144,6 +324,7 @@ pub enum InputPart {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display_name: Option<String>,
     },
+    Computer(ComputerReference),
     Attachment(InlineAttachment),
     /// A draft reference the machine staged itself
     /// ([`super::AttachmentCapabilities::staging`]), by its id.
@@ -180,6 +361,26 @@ pub struct SubmitTurn {
 }
 
 impl SubmitTurn {
+    pub fn computers(&self) -> impl Iterator<Item = &ComputerReference> {
+        self.parts.iter().filter_map(|part| match part {
+            InputPart::Computer(reference) => Some(reference),
+            _ => None,
+        })
+    }
+
+    pub fn provider_computers(&self) -> Option<ComputerReferences> {
+        let mut refs = self.computers().cloned().collect::<Vec<_>>();
+        match refs.len() {
+            0 => None,
+            1 => refs.pop().map(ComputerReferences::One),
+            _ => Some(ComputerReferences::Many(refs)),
+        }
+    }
+
+    pub fn computer(&self) -> Option<&ComputerReference> {
+        self.computers().next()
+    }
+
     /// Joins text & mention parts into the canonical user prompt text.
     pub fn prompt_text(&self) -> String {
         let mut out = String::new();
@@ -193,7 +394,9 @@ impl SubmitTurn {
                     out.push('@');
                     out.push_str(relative_path);
                 }
-                InputPart::Attachment(_) | InputPart::StagedReference { .. } => {}
+                InputPart::Computer(_)
+                | InputPart::Attachment(_)
+                | InputPart::StagedReference { .. } => {}
             }
         }
         out
@@ -229,9 +432,24 @@ impl SubmitTurn {
                 "SubmitTurn requires a non-empty request_id.",
             ));
         }
+        let mut computers: Vec<&ComputerReference> = Vec::new();
         let mut image_count = 0usize;
         let mut has_content = !self.prompt_text().trim().is_empty();
         for part in &self.parts {
+            if let InputPart::Computer(reference) = part {
+                if caps.machine_kind != super::MachineKind::Local
+                    || self.visibility == Some(super::SessionVisibility::Project)
+                    || computers.len() >= MAX_CHAT_COMPUTERS
+                    || (!computers.is_empty() && !caps.supports_chat_computers())
+                    || computers.iter().any(|r| r.conflicts_with(reference))
+                    || !reference.valid()
+                {
+                    return Err(SessionPortError::invalid_input(
+                        "Select distinct computers in a private local chat.",
+                    ));
+                }
+                computers.push(reference);
+            }
             if let InputPart::StagedReference { .. } = part {
                 if !caps.attachments.staging {
                     return Err(SessionPortError::unsupported(
@@ -342,6 +560,28 @@ impl DurableRunState {
     }
 }
 
+/// A transcript event that is not a tool. Keep the native sequence for
+/// interleaving events at the same assistant-text boundary.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DurableActivity {
+    pub activity: Activity,
+    pub text_offset: u64,
+}
+
+/// Native step identity and presentation metadata. Independent of provider
+/// controlled input, so a tool argument can never become an approval request.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ToolOrigin {
+    pub kind: String,
+    pub label_code: Option<String>,
+    pub sequence: i64,
+    pub created_at_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Approval>,
+}
+
 /// Unified tool execution record inside a [`DurableRun`].
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -365,6 +605,8 @@ pub struct DurableToolCall {
     /// all come before the text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_offset: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Box<ToolOrigin>>,
 }
 
 /// Visual or rich-document artifact kind emitted by an Agent turn.
@@ -492,6 +734,8 @@ pub struct DurableRun {
     pub error_message: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<DurableToolCall>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activities: Vec<DurableActivity>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<Question>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

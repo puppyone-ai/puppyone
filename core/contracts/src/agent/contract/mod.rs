@@ -3,6 +3,7 @@
 //! nothing here interprets a Harness or renders anything.
 pub mod activity_semantics;
 pub mod chat_directory;
+pub mod chat_replay;
 pub mod constants;
 pub mod display_metrics;
 pub mod display_schema;

@@ -235,7 +235,7 @@ fun ChatScreen(store: Store, id: String) {
 @Composable
 private fun EmptyChat(ch: Chat, c: Computer) {
     Column(Modifier.fillMaxWidth().padding(top = 80.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        AgentMark(ch.agent, 40.dp)
+        AgentMark(ch.agent, 40.dp, MarkRole.Brand)
         Text("${ch.agent.label} works in ${ch.folderName}", style = MaterialTheme.typography.titleMedium)
         Text("on ${c.name}", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

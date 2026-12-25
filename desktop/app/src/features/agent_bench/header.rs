@@ -652,45 +652,8 @@ impl AgentBench {
     }
 }
 
-/// Native window drag region for empty space in a Row-1 AgentBench header
-/// (matches `app::chrome::window_frame::title_bar::drag_area`).
 pub(super) fn window_drag_area(id: impl Into<ElementId>) -> Stateful<Div> {
-    let conventions = crate::platform::conventions::Conventions::current();
-    div()
-        .id(id)
-        .window_control_area(WindowControlArea::Drag)
-        .cursor(CursorStyle::Arrow)
-        .h_full()
-        .when(!conventions.native_nonclient_window_controls, |d| {
-            d.on_mouse_down(MouseButton::Left, |e, window, _| {
-                if e.click_count == 2 {
-                    window.zoom_window();
-                } else {
-                    start_window_move(window);
-                }
-            })
-            .on_mouse_down(MouseButton::Right, |e, window, _| {
-                window.show_window_menu(e.position);
-            })
-        })
-}
-
-/// The window follows the pointer. The test platform has no window to
-/// move: tests count the requests instead.
-fn start_window_move(window: &mut Window) {
-    #[cfg(test)]
-    {
-        let _ = window;
-        WINDOW_MOVES.with(|n| n.set(n.get() + 1));
-    }
-    #[cfg(not(test))]
-    window.start_window_move();
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Window moves asked for by a press on window drag space (tests).
-    pub static WINDOW_MOVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    crate::features::window_chrome::drag_area(div().id(id).h_full())
 }
 
 /// `.desktop-terminal-chat-tab-status > i`: 5px accent dot, 1px surface ring,

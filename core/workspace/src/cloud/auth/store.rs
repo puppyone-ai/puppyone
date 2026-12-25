@@ -17,10 +17,16 @@ pub(super) struct Keychain {
 }
 
 impl Keychain {
-    pub fn new() -> Self {
+    pub fn new(cli_profile: Option<&std::path::Path>) -> Self {
         // Separate native profile and service; never inspect Electron credentials.
         Self {
-            account: profile_account(std::env::var_os("PUPPYONE_RUST_DATA_DIR").as_deref()),
+            account: match cli_profile {
+                Some(path) => format!(
+                    "computer-v1/{}",
+                    blake3::hash(path.as_os_str().as_encoded_bytes())
+                ),
+                None => profile_account(std::env::var_os("PUPPYONE_RUST_DATA_DIR").as_deref()),
+            },
             backend: credentials::system(),
         }
     }

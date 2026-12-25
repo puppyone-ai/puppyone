@@ -6,6 +6,8 @@
 //! works where this computer cannot share its own. The folders this
 //! computer opened recently are kept for restoring a window ([`recents`]).
 mod agent_scope;
+mod attachment;
+pub(crate) use attachment::AttachmentRoot;
 mod bootstrap;
 mod computer_access;
 mod host_engine;
@@ -38,10 +40,9 @@ pub use host_engine::{
     LocalHostEndpoint, connect_window as connect_host_window, run as run_host_engine,
     start as start_host, stop_for_update as stop_host_for_update,
 };
-pub use computer_access::{SharedRow, connection_status, no_folders, permission_labels, presence, shared_rows};
-#[cfg(test)]
-pub use link::HostStatus;
-pub use link::{HostLink, SharedFolder, global as host_link, read as read_link, start_at_login};
+pub(crate) use computer_access::this_machine_label;
+pub use computer_access::{SharedRow, connection_status, mention_alias, no_folders, permission_labels, presence, shared_rows};
+pub use link::{HostLink, HostStatus, SharedFolder, global as host_link, read as read_link, start_at_login};
 pub use recents::Recent;
 pub use tools::{HostTools, Target, Tool, remote_terminal};
 
@@ -96,6 +97,18 @@ struct AccountHosts {
 }
 impl Global for AccountHosts {}
 
+/// Stable across reconnects so a chat can remember the selected computer.
+/// Live operations must also use `current`, which checks login instance and epoch.
+pub(crate) fn saved_account_key(cx: &App) -> Option<String> {
+    let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
+    let key = serde_json::json!([binding.environment.api(), binding.user]);
+    Some(
+        blake3::hash(key.to_string().as_bytes())
+            .to_hex()
+            .to_string(),
+    )
+}
+
 fn account_key(binding: &crate::cloud::auth::model::Binding) -> String {
     serde_json::json!([
         binding.environment.api(),
@@ -115,6 +128,19 @@ pub fn current(cx: &App) -> Option<&HostCatalog> {
         && catalog.loaded()
         && catalog.authority.as_ref() == Some(&account_key(&binding)))
     .then_some(catalog)
+}
+
+/// A picker should distinguish an empty list from a catalog that cannot be read yet.
+pub fn catalog_notice(cx: &App) -> Option<&'static str> {
+    if crate::features::cloud::account::broker_and_binding(cx).is_none() {
+        Some("native.billing.signComputer")
+    } else if read(cx).is_some_and(|c| c.reading()) {
+        Some("agent.computer.loading")
+    } else if read(cx).is_some_and(|c| c.error()) {
+        Some("hosts.access.network")
+    } else {
+        None
+    }
 }
 
 /// The signed-in account's Hosts pool, or `None` when signed out.

@@ -39,7 +39,7 @@ final class ComputerPageNavigationUITests: XCTestCase {
 
     func testBackAndASwipeFromTheLeftEdgeGoHome() {
         openComputer("todo", named: "To-Do-List")
-        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        swipeFromLeftEdge()
         XCTAssertTrue(home.waitForExistence(timeout: 5), "A swipe in from the left edge did not go Home")
 
         openComputer("todo", named: "To-Do-List")
@@ -99,6 +99,64 @@ final class ComputerPageNavigationUITests: XCTestCase {
         openComputer("mac", named: "ThinkPad")
         XCTAssertTrue(app.buttons["tab-Files"].exists)
         XCTAssertFalse(app.buttons["tab-Screen"].exists, "Your own computer has a Screen tab")
+    }
+
+    func testRemoteCornerInPortraitAndFullScreen() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Screen"].tap()
+        let input = app.buttons["screen-input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        let pad = app.descendants(matching: .any)["screen-trackpad"]
+        XCTAssertTrue(pad.waitForExistence(timeout: 3))
+        pad.swipeUp()
+        pad.swipeRight()
+        attach("Pointer at upper right")
+        app.buttons["screen-fullscreen"].tap()
+        // Rotation starts after presentation. The portrait view can still exist behind the cover.
+        let hidden = pad.wait(for: \.isHittable, toEqual: false, timeout: 5)
+        settle()
+        attach("Full screen with pointer at upper right")
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        XCTAssertTrue(hidden)
+    }
+
+    func testScreenTrackpadAndKeyboardStayInsideComputerPage() {
+        openComputer("todo", named: "To-Do-List")
+        app.buttons["tab-Screen"].tap()
+        XCTAssertTrue(app.buttons["screen-input"].waitForExistence(timeout: 5))
+        app.buttons["screen-input"].tap()
+        let any = app.descendants(matching: .any)
+        let pad = any["screen-trackpad"]
+        XCTAssertTrue(pad.waitForExistence(timeout: 3))
+        XCTAssertFalse(any["screen-box"].exists)
+        XCTAssertTrue(app.buttons["computer-settings"].exists)
+        XCTAssertTrue(app.buttons["screen-left"].isHittable)
+        XCTAssertTrue(app.buttons["screen-right"].isHittable)
+        for tab in ["Chats", "Files", "Screen"] {
+            XCTAssertTrue(app.buttons["tab-\(tab)"].isHittable)
+        }
+        attach("Screen with outside border and arrow")
+        pad.swipeUp()
+        app.buttons["screen-keyboard"].tap()
+        let field = app.textFields["screen-text"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["screen-return"].exists)
+        field.typeText("draft")
+        XCTAssertFalse(app.buttons["screen-return"].exists)
+        XCTAssertTrue(app.buttons["screen-type"].exists)
+        app.buttons["screen-hide-keyboard"].tap()
+        XCTAssertTrue(pad.waitForExistence(timeout: 3))
+        app.buttons["screen-keyboard"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertEqual(field.value as? String, "draft")
+        app.buttons["screen-type"].tap()
+        XCTAssertTrue(app.buttons["screen-return"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["tab-Screen"].isSelected)
+        app.buttons["tab-Files"].tap()
+        app.buttons["tab-Screen"].tap()
+        XCTAssertTrue(any["screen-box"].waitForExistence(timeout: 3))
+        XCTAssertFalse(pad.exists)
     }
 
     /// The stream does not establish ownership: even a sole running session must be addressed explicitly.
@@ -432,14 +490,14 @@ final class ComputerPageNavigationUITests: XCTestCase {
         drag(from: CGVector(dx: 0.42, dy: 0.48), to: CGVector(dx: 0.95, dy: 0.48))
         XCTAssertTrue(archived.waitForExistence(timeout: 3), "Middle swipe skipped workspace")
         XCTAssertTrue(up.exists)
-        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        swipeFromLeftEdge()
         XCTAssertTrue(app.buttons["notes"].waitForExistence(timeout: 3), "Edge swipe skipped the computer root")
         XCTAssertFalse(up.exists)
         app.buttons["workspace"].tap()
         XCTAssertTrue(up.waitForExistence(timeout: 3))
         up.tap()
         XCTAssertTrue(app.buttons["notes"].waitForExistence(timeout: 3))
-        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5))
+        swipeFromLeftEdge()
         XCTAssertTrue(home.waitForExistence(timeout: 4))
     }
 
@@ -551,6 +609,12 @@ final class ComputerPageNavigationUITests: XCTestCase {
         let back = bar.buttons.matching(NSPredicate(format: "label IN %@", ["Computers", "To-Do-List", "ThinkPad", "Back"])).firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 3), "No Back on the page")
         back.tap()
+    }
+
+    private func swipeFromLeftEdge() {
+        // Give UIKit multiple frames to recognize the edge pan even on a busy
+        // simulator. A single continuous gesture must still pop exactly once.
+        drag(from: CGVector(dx: 0.015, dy: 0.5), to: CGVector(dx: 0.9, dy: 0.5), slow: true)
     }
 
     private func drag(from start: CGVector, to end: CGVector, slow: Bool = false) {

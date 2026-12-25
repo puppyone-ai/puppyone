@@ -69,9 +69,14 @@ fn ade_right_sidebar_html_editor_keeps_right_sash_grabbable_and_divider_uncovere
         f32::from(right_sash.origin.x) < seam && f32::from(right_sash.right()) > seam,
         "right-sash must straddle editor/drawer seam {seam}: {right_sash:?}"
     );
+    assert_eq!(right_sash.size.width, px(crate::theme::metric::PANE_SASH));
+    assert_eq!(
+        right_divider.size.width,
+        px(crate::theme::metric::SHELL_DIVIDER_WIDTH)
+    );
     assert!(
         (f32::from(right_divider.origin.x) - seam).abs() <= 0.5,
-        "visible 1px divider sits on the exact seam pixel {seam}: {right_divider:?}"
+        "visible hairline sits on the drawer seam {seam}: {right_divider:?}"
     );
 
     // 2. Right sash registers as pointer-only passthrough (never a visual hole).

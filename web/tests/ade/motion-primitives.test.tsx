@@ -149,6 +149,24 @@ describe('Rust-parity ADE motion primitives', () => {
     expect(screen.queryByTestId('fold-body')).toBeNull();
   });
 
+  it('interrupts a fold for search without replaying it when the filter clears', () => {
+    const group = (open: boolean, search = false) => (
+      <DisclosureReveal open={open} suspendAnimation={search}><button>Chat</button></DisclosureReveal>
+    );
+    const { container, rerender } = render(group(true));
+    const clip = container.querySelector<HTMLElement>('.ade-disclosure-clip')!;
+    Object.defineProperty(clip.firstElementChild!, 'scrollHeight', { value: 136 });
+    rerender(group(false));
+    expect(clip.inert).toBe(true);
+    expect(clip.dataset.animating).toBe('true');
+    rerender(group(true, true));
+    expect(clip.inert).toBe(false);
+    expect(clip.dataset.animating).toBe('false');
+    expect(clip.style.height).toBe('auto');
+    rerender(group(false));
+    expect(container.querySelector('.ade-disclosure-clip')).toBeNull();
+  });
+
   it('renders layered v1.2.3 moving parts for 48px Grid tiles and static img for 18px List icons', () => {
     const folder = render(<AdeFileTileIcon name="Docs" type="folder" childrenCount={3} dark={false} size={48} />);
     expect(folder.container.querySelector('.ade-tile-part-flap')).toBeTruthy();

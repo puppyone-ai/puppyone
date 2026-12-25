@@ -8,6 +8,6 @@
 pub mod provider_catalog;
 
 pub use provider_catalog::{
-    acp_specs, builtin_specs, claude, codex, copilot, cursor, hermes, install, lab_installations,
-    opencode_native, pi, puppyone_agent, workbuddy,
+    acp_specs, builtin_specs, claude, codex, copilot, cursor, external_brands, hermes, install,
+    lab_installations, lookup_mark, mark_specs, opencode_native, pi, puppyone_agent, workbuddy,
 };

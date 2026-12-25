@@ -115,35 +115,61 @@ impl Receipt {
     }
 }
 
-pub(crate) fn usage_summary(snapshot: &PlanSnapshot) -> Vec<(&'static str, String, f64, f64)> {
-    let mut rows = Vec::new();
-    if snapshot.can_manage_billing != Some(true) || snapshot.error {
-        return rows;
-    }
-    let hours = pricing::resolve_agent_hours(snapshot.usage.as_ref());
-    if let (Some(used), Some(total)) = (hours.used, hours.total.filter(|n| *n > 0.)) {
-        rows.push((
-            "native.plan.computerHours",
-            format!("{} / {} h", f::hours(used), f::hours(total)),
-            used,
-            total,
-        ));
-    }
-    if let Some(storage) = snapshot.usage.as_ref().map(|u| &u.storage)
-        && let Some(total) = storage.limit_bytes.filter(|n| *n > 0)
+pub(crate) struct OrganizationPlan {
+    pub detail: String,
+    pub hours: Option<super::hours::HoursLeft>,
+}
+
+/// Discard stale personal and organization scopes before rendering owner facts.
+pub(crate) fn usage_summary(snapshot: &PlanSnapshot, org: &str) -> Option<OrganizationPlan> {
+    use crate::localization::{t as tr, tf};
+    if snapshot.can_manage_billing != Some(true)
+        || snapshot.error
+        || snapshot.loading
+        || snapshot.organization.as_deref() != Some(org)
+        || snapshot.summary.as_ref()?.org_id != org
     {
-        rows.push((
-            "settings.plan.storageLabel",
-            format!(
-                "{} / {}",
-                f::storage(storage.logical_bytes),
-                f::storage(total)
-            ),
-            storage.logical_bytes as f64,
-            total as f64,
-        ));
+        return None;
     }
-    rows
+    let holding = pricing::resolve_holding(snapshot.summary.as_ref(), snapshot.catalog.as_ref());
+    let mut facts = vec![tr(&format!("native.plan.name.{}", holding.plan()?.key())).to_owned()];
+    if holding.subscribed {
+        if let Some(cents) = holding.monthly_cents {
+            facts.push(tf(
+                "native.organization.monthlyPrice",
+                &[(
+                    "amount",
+                    f::currency_amount(cents, &holding.currency).into(),
+                )],
+            ));
+        }
+        let status = f::status(&holding);
+        if matches!(status, f::Status::Attention | f::Status::Updating) {
+            facts.push(tr(&format!("settings.plan.status.{}", status.key())).to_owned());
+        } else if let Some(date) = holding
+            .renews_at
+            .as_deref()
+            .map(f::short_date)
+            .filter(|date| !date.is_empty())
+        {
+            facts.push(tf(
+                if status == f::Status::Ending {
+                    "settings.plan.endsOn"
+                } else {
+                    "settings.plan.renewsOn"
+                },
+                &[("date", date.into())],
+            ));
+        }
+    }
+    Some(OrganizationPlan {
+        detail: facts.join(" · "),
+        hours: snapshot
+            .usage
+            .as_ref()
+            .filter(|u| u.runtime.org_id == org)
+            .and_then(super::hours::HoursLeft::read),
+    })
 }
 
 fn storage_full(snapshot: &PlanSnapshot) -> bool {

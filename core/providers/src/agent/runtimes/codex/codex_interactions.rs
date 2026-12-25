@@ -54,19 +54,15 @@ pub fn codex_resolve_approval(adapter: &Inner, request: &Value) -> AgentResult<(
             "Approval correlation did not match the active Codex turn.",
         ));
     }
-    let decision = field(request, "decision");
-    if !pending
-        .available_decisions
-        .iter()
-        .any(|d| Some(d.as_str()) == decision)
-    {
+    let decision = field(request, "decision")
+        .ok_or_else(|| AgentError::new("Missing approval decision."))?;
+    if !pending.available_decisions.iter().any(|d| d == decision) {
         return Err(AgentError::new(
             "Codex did not offer that approval decision.",
         ));
     }
-    adapter
-        .require_connection()?
-        .respond(pending.rpc_id.clone(), json!({ "decision": decision }))?;
+    let connection = adapter.require_connection()?;
+    connection.respond(pending.rpc_id.clone(), json!({"decision":decision}))?;
     adapter
         .pending_approvals
         .borrow_mut()
@@ -139,6 +135,10 @@ pub fn codex_handle_server_request(adapter: &Inner, message: &Value) {
     };
     if method == "item/tool/requestUserInput" {
         codex_handle_question_request(adapter, id, params);
+        return;
+    }
+    if method == "mcpServer/elicitation/request" {
+        let _ = connection.respond(id, json!({"action":"cancel","content":null}));
         return;
     }
     if method != "item/commandExecution/requestApproval"
@@ -363,7 +363,7 @@ pub fn codex_clear_pending_approvals_for_turn(
         .collect();
     for pending in pending {
         if respond {
-            respond_if_open(adapter, &pending.rpc_id, json!({ "decision": "cancel" }));
+            respond_if_open(adapter, &pending.rpc_id, json!({"decision":"cancel"}));
         }
         adapter
             .pending_approvals
@@ -378,7 +378,7 @@ pub fn codex_clear_pending_approvals(adapter: &Inner, decision: &str, respond: b
     let pending = std::mem::take(&mut *adapter.pending_approvals.borrow_mut());
     for pending in pending {
         if respond {
-            respond_if_open(adapter, &pending.rpc_id, json!({ "decision": decision }));
+            respond_if_open(adapter, &pending.rpc_id, json!({"decision":decision}));
         }
         adapter.emit(resolved_event(&pending, decision, "adapter-closed"));
     }

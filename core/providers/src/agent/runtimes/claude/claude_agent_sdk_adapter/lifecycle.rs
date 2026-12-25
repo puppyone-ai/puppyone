@@ -56,14 +56,7 @@ impl ClaudeAgentSdkAdapter {
                 non_empty(selection.session_id)
             },
             resume,
-            permission_mode: Some(
-                if selection.mode.as_deref() == Some("plan") {
-                    "plan"
-                } else {
-                    "default"
-                }
-                .into(),
-            ),
+            permission_mode: Some(selection.permission_mode.into()),
             can_use_tool: Some(self.can_use_tool()),
             spawn_claude_code_process: Some(inner.spawn.clone()),
             stderr: Some(Rc::new(move |data: &str| {
@@ -130,6 +123,7 @@ impl ClaudeAgentSdkAdapter {
             "modes": [
                 { "id": "agent", "displayName": "Agent", "description": "Claude Code's standard permission flow.", "isDefault": true },
                 { "id": "plan", "displayName": "Plan", "description": "Read-only planning with Claude Code's native plan mode.", "isDefault": false },
+                { "id": crate::agent::contract::session_port::permission::ACCEPT_EDITS, "displayName": "Accept edits", "isDefault": false },
             ],
             "commands": normalize_commands(initialized.get("commands")),
             "capabilities": claude_capabilities_for_runtime(inner.readiness.get("version")),
@@ -150,7 +144,7 @@ impl ClaudeAgentSdkAdapter {
                 QuerySelection {
                     model: None,
                     effort: None,
-                    mode: Some("agent".into()),
+                    permission_mode: "default",
                     resume: None,
                     session_id: None,
                     project_instructions: None,

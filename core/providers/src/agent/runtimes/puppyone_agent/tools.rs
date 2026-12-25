@@ -20,6 +20,28 @@ fn relative(value: &Value) -> Result<&Path, String> {
     }
     Ok(path)
 }
+pub(super) fn bash(
+    root: &Path,
+    args: &Value,
+    cancel: &AtomicBool,
+    computer_context: Option<&str>,
+) -> Result<String, String> {
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("Turn stopped".into());
+    }
+    let command = args["command"].as_str().ok_or("Command is required")?;
+    if command.len() > 64000 {
+        return Err("Command is too long".into());
+    }
+    crate::platform::process::run_chat_shell_command(
+        command,
+        root,
+        std::time::Duration::from_secs(120),
+        cancel,
+        computer_context,
+    )
+    .map(|b| String::from_utf8_lossy(&b).chars().take(64000).collect())
+}
 pub fn execute(
     root: &Path,
     name: &str,
@@ -30,17 +52,7 @@ pub fn execute(
         return Err("Turn stopped".into());
     }
     if name == "bash" {
-        let command = args["command"].as_str().ok_or("Command is required")?;
-        if command.len() > 64000 {
-            return Err("Command is too long".into());
-        }
-        return crate::platform::process::run_sanitized_shell_command(
-            command,
-            root,
-            std::time::Duration::from_secs(120),
-            cancel,
-        )
-        .map(|b| String::from_utf8_lossy(&b).chars().take(64000).collect());
+        return bash(root, args, cancel, None);
     }
     let dir =
         Dir::open_ambient_dir(root, cap_std::ambient_authority()).map_err(|e| e.to_string())?;

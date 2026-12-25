@@ -24,6 +24,7 @@ pub mod session_activity;
 pub mod session_controls;
 pub mod stream_presentation;
 pub mod tool_evidence;
+pub mod tool_progress;
 pub mod transcript_rows;
 pub mod turn_feedback;
 pub mod turn_timeline;

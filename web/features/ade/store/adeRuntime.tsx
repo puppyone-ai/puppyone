@@ -1,5 +1,6 @@
 'use client';
 
+import { overviewEnabled } from './overview';
 import type { WorkspaceLocation } from '@/features/workspace/navigation/routes';
 
 import React, {
@@ -16,16 +17,18 @@ import React, {
 } from 'react';
 import { useTheme } from 'next-themes';
 import { ByoStore, ByoStoreContext } from '../byo/byoStore';
+import { usePersonalHosts } from './personalHosts';
 import { authorizedComputers, buildMachineCatalog, type MachineRow } from './machineCatalog';
 import { MachineCreationController, type MachineCreateInput } from './machineCreation';
-import { AdeHomeStore, type AdeWorkspaceView, type HomeDetailSurface, type HomePresentationState } from './homeStore';
+import type { AdeHomeStore, AdeWorkspaceView, HomeDetailSurface, HomePresentationState } from './homeStore';
 import {
   computeMachineSummary,
   deriveSessionStatus,
   projectMachineActivities,
   type MachineActivityItem,
 } from './machineActivity';
-import { AdeScreenRuntime, type ScreenRuntimeSnapshot } from '../screen/screenRuntime';
+import type { AdeScreenRuntime, ScreenRuntimeSnapshot } from '../screen/screenRuntime';
+import { useScopedAdeStores } from './useScopedAdeStores';
 import { useAdeNavigation } from './useAdeNavigation';
 import { useAuth } from '@/contexts/SupabaseAuthProvider';
 import { useOrganization } from '@/contexts/OrganizationContext';
@@ -36,8 +39,8 @@ import {
   type ProjectInfo,
 } from '@/lib/projectsApi';
 import type { OrgMember, OrganizationInfo } from '@/lib/organizationsApi';
-import { AdeLibraryStore, type AdeLibraryState } from './libraryStore';
-import { AdeMachinePool, type MachinePoolSnapshot } from './machinePool';
+import type { AdeLibraryStore, AdeLibraryState } from './libraryStore';
+import type { AdeMachinePool, MachinePoolSnapshot } from './machinePool';
 import type {
   AdeCard,
   AdeCreatingMachine,
@@ -81,6 +84,8 @@ export interface AdeRuntimeContextValue {
   /** Entry targets only. Render the full list from machineRows. */
   machines: CloudMachineCatalogItem[];
   machineRows: MachineRow[];
+  personalHostsFailed: boolean;
+  personalHostsLoading: boolean;
   machinesLoading: boolean;
   catalogSettled: boolean;
   machinesError: string | null;
@@ -292,51 +297,6 @@ function useHomeDiscovery(pool: AdeMachinePool, machines: CloudMachineCatalogIte
   }, [catalog, pool]);
 }
 
-function useScopedAdeStores(scopeKey: string, userId: string | null, initialView: AdeWorkspaceView) {
-  const storesRef = useRef<{
-    key: string;
-    library: AdeLibraryStore;
-    pool: AdeMachinePool;
-    creations: Map<string | null, MachineCreationController>;
-    home: AdeHomeStore;
-    screen: AdeScreenRuntime;
-  } | null>(null);
-  if (!storesRef.current || storesRef.current.key !== scopeKey) {
-    storesRef.current?.creations.forEach(controller => controller.dispose());
-    storesRef.current?.screen.dispose();
-    storesRef.current?.pool.dispose();
-    const library = new AdeLibraryStore(scopeKey);
-    const pool = new AdeMachinePool(library);
-    const home = new AdeHomeStore(initialView);
-    const screen = new AdeScreenRuntime(pool, userId);
-    storesRef.current = {
-      key: scopeKey,
-      library,
-      pool,
-      creations: new Map(),
-      home,
-      screen,
-    };
-  }
-  storesRef.current.pool.setCurrentUserId(userId);
-  // React StrictMode runs cleanup + setup synchronously on first mount. Only a
-  // real unmount should permanently dispose the pool, screen and subscriptions.
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      queueMicrotask(() => {
-        if (mounted.current) return;
-        storesRef.current?.creations.forEach(controller => controller.dispose());
-        storesRef.current?.screen.dispose();
-        storesRef.current?.pool.dispose();
-      });
-    };
-  }, []);
-  return storesRef.current;
-}
-
 function resolveVisiblePreviewPath(
   activeProjectId: string | null,
   homeState: HomePresentationState,
@@ -368,10 +328,11 @@ export function resolveSpaceAccess(
   if (!org || !userId) return { orgId: null, spaceName: null, isSpaceOwner: null };
   const members = machine.orgId ? orgMembersCache[machine.orgId] : undefined;
   const me = members && userId ? members.find(m => m.user_id === userId) : undefined;
+  const role = org.role || me?.role;
   return {
     orgId: machine.orgId || null,
     spaceName: org?.name ?? null,
-    isSpaceOwner: org.role ? org.role === 'owner' : me ? me.role === 'owner' : null,
+    isSpaceOwner: role ? role === 'owner' : null,
   };
 }
 
@@ -410,6 +371,70 @@ function useAdeNotices() {
   return { notices, pushNotice, dismissNotice };
 }
 
+function useActiveComputer({
+  authToken, libraryState, homeState, pool, poolState, machines, visibleIds, orgId, pushNotice,
+}: {
+  authToken: string | null;
+  libraryState: AdeLibraryState;
+  homeState: HomePresentationState;
+  pool: AdeMachinePool;
+  poolState: MachinePoolSnapshot;
+  machines: CloudMachineCatalogItem[];
+  visibleIds: ReadonlySet<string>;
+  orgId: string | null;
+  pushNotice: AdeRuntimeContextValue['pushNotice'];
+}) {
+  // Determine the active chat context strictly without falling back to machines[0] in Home.
+  const activeProjectId = useMemo(() => {
+    if (homeState.view !== 'home' && homeState.routeError) return null;
+    const id = homeState.view === 'home' ? homeState.chat?.projectId : libraryState.active.projectId;
+    return id && visibleIds.has(id) ? id : null;
+  }, [homeState.chat?.projectId, homeState.routeError, homeState.view, libraryState.active.projectId, visibleIds]);
+
+  useEffect(() => {
+    if (!authToken || !activeProjectId) return;
+    void pool.syncMachineSessions(activeProjectId);
+    // Only peek workbench passively when in single-computer mode (or when active chat exists);
+    // Home pure grid never pokes workbench automatically (S01 / P01).
+    if (homeState.view === 'computer') {
+      void pool.peekWorkbench(activeProjectId);
+    }
+  }, [activeProjectId, authToken, homeState.view, pool]);
+
+  const activeMachine = useMemo(
+    () => (activeProjectId ? machines.find(m => m.id === activeProjectId) ?? null : null),
+    [activeProjectId, machines],
+  );
+  const focusedScreenMachine = useMemo(
+    () => (homeState.focusedProjectId ? machines.find(m => m.id === homeState.focusedProjectId) ?? null : null),
+    [homeState.focusedProjectId, machines],
+  );
+  // Reuse the account + organization keyed directory used by member settings.
+  const includeMembers = Boolean(authToken && (activeMachine?.isTeamSpace || focusedScreenMachine?.isTeamSpace));
+  const { members } = useOrganization({ includeMembers });
+  const orgMembersCache = useMemo<Record<string, OrgMember[]>>(
+    () => includeMembers && orgId && members ? { [orgId]: members } : {},
+    [includeMembers, members, orgId],
+  );
+  const visiblePreviewPath = useMemo(
+    () => resolveVisiblePreviewPath(activeProjectId, homeState, libraryState.drawer),
+    [activeProjectId, homeState, libraryState.drawer],
+  );
+
+  const activeComputeStatus = activeProjectId
+    ? poolState.compute[activeProjectId]?.status ?? 'cold'
+    : 'cold';
+  usePresenceHeartbeat({
+    authToken,
+    activeProjectId,
+    activeComputeStatus,
+    previewPath: visiblePreviewPath,
+    pool,
+  });
+  useRecoveryLifecycle({ authToken, activeProjectId, pool, pushNotice });
+  return { activeMachine, orgMembersCache };
+}
+
 export function AdeRuntimeProvider({
   initialView,
   initialProjectId,
@@ -439,8 +464,7 @@ export function AdeRuntimeProvider({
   } = useOrganizationProjects(currentOrg, session ? userId : null);
 
   // Scope stores by userId only so switching orgs/machines never wipes open streams/splits.
-  const scopeKey = userId ?? 'anon';
-  const { library, pool, creations, home, screen } = useScopedAdeStores(scopeKey, userId, resolvedInitialView);
+  const { library, pool, creations, home, screen } = useScopedAdeStores(userId, resolvedInitialView);
   const orgId = currentOrg?.id ?? null;
   // Retain per-org operations (including retry checkpoints) while the shared
   // pool keeps the account's existing terminals and conversations alive.
@@ -474,9 +498,18 @@ export function AdeRuntimeProvider({
     setSearchRequestTick(t => t + 1);
   }, [library]);
 
-  const { machines, machineRows } = useVisibleCatalog({
+  const { hosts, failed: personalHostsFailed, loading: hostsLoading, refresh: refreshHosts } =
+    usePersonalHosts(session ? userId : null);
+  const { machines, machineRows: cloudRows } = useVisibleCatalog({
     projects, orgs, poolState, creation: creatingMachine,
   });
+  // A deep link may already render the named project. Publish its switcher
+  // separately, once the other source has rows (or confirms there are none).
+  const waitingForIcons = !overviewEnabled && hostsLoading && !hosts.length && !!machines.length && !creatingMachine;
+  const machineRows = useMemo<MachineRow[]>(() => waitingForIcons ? [] : [
+    ...hosts.map(host => ({ kind: 'personal' as const, key: `device:${userId}:${host.deviceId}:${host.registrationId}`, host })),
+    ...cloudRows,
+  ], [cloudRows, hosts, userId, waitingForIcons]);
   const catalogSettled = !projectsLoading && !orgsLoading;
   const visibleIds = useMemo(() => new Set(machines.map(m => m.id)), [machines]);
   const libraryState = useMemo(() => ({
@@ -494,7 +527,7 @@ export function AdeRuntimeProvider({
       home.reset();
     }
   }, [creation, home, orgId, screen]);
-  useHomeDiscovery(pool, machines, Boolean(userId && homeState.view === 'home'));
+  useHomeDiscovery(pool, machines, Boolean(overviewEnabled && userId && homeState.view === 'home'));
 
   const {
     goHome,
@@ -544,54 +577,9 @@ export function AdeRuntimeProvider({
 
   const authToken = session?.access_token ?? null;
 
-  // Determine the active chat context strictly without falling back to machines[0] in Home.
-  const activeProjectId = useMemo(() => {
-    const id = homeState.view === 'home' ? homeState.chat?.projectId
-      : homeState.routeError ? null : libraryState.active.projectId;
-    return id && visibleIds.has(id) ? id : null;
-  }, [homeState.chat?.projectId, homeState.routeError, homeState.view, libraryState.active.projectId, visibleIds]);
-
-  useEffect(() => {
-    if (!authToken || !activeProjectId) return;
-    void pool.syncMachineSessions(activeProjectId);
-    // Only peek workbench passively when in single-computer mode (or when active chat exists);
-    // Home pure grid never pokes workbench automatically (S01 / P01).
-    if (homeState.view === 'computer') {
-      void pool.peekWorkbench(activeProjectId);
-    }
-  }, [activeProjectId, authToken, homeState.view, pool]);
-
-  const activeMachine = useMemo(
-    () => (activeProjectId ? machines.find(m => m.id === activeProjectId) ?? null : null),
-    [activeProjectId, machines],
-  );
-  const focusedScreenMachine = useMemo(
-    () => (homeState.focusedProjectId ? machines.find(m => m.id === homeState.focusedProjectId) ?? null : null),
-    [homeState.focusedProjectId, machines],
-  );
-  // Reuse the account + organization keyed directory used by member settings.
-  const includeMembers = Boolean(authToken && (activeMachine?.isTeamSpace || focusedScreenMachine?.isTeamSpace));
-  const { members } = useOrganization({ includeMembers });
-  const orgMembersCache = useMemo<Record<string, OrgMember[]>>(
-    () => includeMembers && orgId && members ? { [orgId]: members } : {},
-    [includeMembers, members, orgId],
-  );
-  const visiblePreviewPath = useMemo(
-    () => resolveVisiblePreviewPath(activeProjectId, homeState, libraryState.drawer),
-    [activeProjectId, homeState, libraryState.drawer],
-  );
-
-  const activeComputeStatus = activeProjectId
-    ? poolState.compute[activeProjectId]?.status ?? 'cold'
-    : 'cold';
-  usePresenceHeartbeat({
-    authToken,
-    activeProjectId,
-    activeComputeStatus,
-    previewPath: visiblePreviewPath,
-    pool,
+  const { activeMachine, orgMembersCache } = useActiveComputer({
+    authToken, libraryState, homeState, pool, poolState, machines, visibleIds, orgId, pushNotice,
   });
-  useRecoveryLifecycle({ authToken, activeProjectId, pool, pushNotice });
 
   useEffect(() => {
     if (!libraryState.arrivedMachineId) return;
@@ -666,8 +654,10 @@ export function AdeRuntimeProvider({
   );
 
   const refreshMachines = useCallback(async () => {
-    await refreshProjectList();
-  }, [refreshProjectList]);
+    refreshHosts();
+    if (orgsError) await refreshOrgs();
+    else await refreshProjectList();
+  }, [refreshHosts, refreshProjectList, orgsError, refreshOrgs]);
 
   const deleteCloudMachine = useCallback(
     async (projectId: string) => {
@@ -705,8 +695,10 @@ export function AdeRuntimeProvider({
       refreshOrgs,
       machines,
       machineRows,
-      machinesLoading: !isAuthReady || !session || orgsLoading || projectsLoading,
-      catalogSettled,
+      personalHostsFailed,
+      personalHostsLoading: hostsLoading,
+      machinesLoading: !isAuthReady || !session || orgsLoading || projectsLoading || waitingForIcons,
+      catalogSettled: catalogSettled && !hostsLoading,
       machinesError: orgsError ?? projectsError ?? null,
       refreshMachines,
       activeMachine,
@@ -749,8 +741,8 @@ export function AdeRuntimeProvider({
       activeCard, activeMachine, catalogSettled, creatingMachine, currentOrg, dark, deleteCloudMachine,
       dismissNotice, enterComputer, getIdentity, getMachineActivities, getMachineSummary, getPresence,
       getSessionStatus, getSpaceAccess, goHome, home, homeState, isAuthReady, library, libraryState,
-      machines, machineRows, newChatPickerOpen, newMachineOpen, notices, openChatCard, openChatResource,
-      moveDraft, openNewChat, orgs, orgsError, orgsLoading, pool, poolState, projectsError, projectsLoading,
+      machines, machineRows, personalHostsFailed, hostsLoading, newChatPickerOpen, newMachineOpen, notices, openChatCard, openChatResource,
+      moveDraft, openNewChat, orgs, orgsError, orgsLoading, pool, poolState, projectsError, projectsLoading, waitingForIcons,
       pushNotice, refreshMachines, refreshOrgs, requestSidebarSearch, retryRouteSession, screen,
       screenState, creation, createMachine, searchRequestTick, session, settingsTab, signOut, switchOrg,
       userAvatarUrl, userEmail, userId, userName,

@@ -180,45 +180,19 @@ pub fn quote_timing(quote: Option<&Quote>, holding: &PlanHolding) -> QuoteTiming
     }
 }
 
-/// `percentOf`.
-pub fn percent_of(used: Option<f64>, total: Option<f64>) -> Option<f64> {
-    match (used, total) {
-        (Some(used), Some(total)) if total > 0. => Some((used / total * 100.).clamp(0., 100.)),
-        _ => None,
-    }
-}
-/// A meter is forty cells, 2.5% each.
 pub const CELLS: usize = 40;
-/// How many cells are used and how many are held by agents still running
-/// (`percent`s of the allowance); any reading above zero lights at least
-/// one, and the two never pass the end together.
-pub fn cells(used: Option<f64>, running: Option<f64>) -> (usize, usize) {
-    let count = |percent: Option<f64>| match percent.map(|p| p.clamp(0., 100.)) {
-        None => 0,
-        Some(0.) => 0,
-        Some(p) => ((p / 100. * CELLS as f64).round() as usize).max(1),
-    };
-    let used = count(used);
-    (used, count(running).min(CELLS - used))
-}
-/// How full a meter reads: its used cells turn warning from 80% and danger
-/// once nothing is left.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fill {
-    Calm,
-    Near,
-    Full,
-}
-pub fn fill(percent: Option<f64>) -> Fill {
+
+/// Show at least one cell for positive time, even for a fraction of a minute.
+pub fn remaining_cells(percent: Option<f64>) -> usize {
     match percent {
-        Some(p) if p >= 100. => Fill::Full,
-        Some(p) if p >= 80. => Fill::Near,
-        _ => Fill::Calm,
+        Some(p) if p > 0. => ((p / 100. * CELLS as f64).round() as usize).clamp(1, CELLS),
+        _ => 0,
     }
 }
-/// A percentage as a meter prints it.
-pub fn percent(value: f64) -> String {
-    format!("{}%", value.round() as i64)
+
+/// The existing 80% usage warning, expressed in available time.
+pub fn low_hours(percent: f64) -> bool {
+    percent <= 20.
 }
 /// History kept: days, whole years, or no limit.
 pub fn history(days: Option<u64>) -> String {

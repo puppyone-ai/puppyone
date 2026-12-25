@@ -601,6 +601,35 @@ fn left_sidebar_feature_messages_resolve_in_every_product_locale() {
 }
 
 #[test]
+fn computer_ownership_and_access_refer_to_the_organization() {
+    let keys = [
+        "ade.newMachine.for",
+        "ade.newMachine.organizationInvite",
+        "puppytwo.computer.teammates",
+        "puppytwo.computer.organizationWide",
+        "native.organization.settings",
+        "native.organization.name",
+        "native.organization.choose",
+    ];
+    for (code, _) in Locale::choices() {
+        let locale = Locale { code: code.into() };
+        for key in keys {
+            let value = locale.text(key);
+            assert_ne!(value, key, "{code} lacks {key}");
+            assert!(!value.trim().is_empty(), "{code} has empty {key}");
+            match code {
+                "en" => assert!(
+                    value.to_lowercase().contains("organization"),
+                    "{key}: {value}"
+                ),
+                "zh-Hans" => assert!(value.contains("组织"), "{key}: {value}"),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
 fn ade_new_machine_messages_resolve_in_every_product_locale() {
     let keys = [
         "ade.newMachine.title",

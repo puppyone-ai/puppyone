@@ -6,6 +6,7 @@
 //! `workspace/cloud`), `po-agent`, and `po-app` (`features/chat_session`,
 //! `features/desktop_agent`, `features/cloud`, `app/agent_bench`) speak one
 //! typed vocabulary with zero reverse dependencies.
+mod activities;
 pub mod artifact_policy;
 mod capabilities;
 #[cfg(any(test, feature = "test-support"))]
@@ -13,6 +14,7 @@ pub mod conformance;
 mod controls;
 mod display_feed;
 mod interaction;
+pub mod permission;
 mod port;
 mod session_state;
 mod stream;
@@ -29,6 +31,7 @@ pub use crate::agent::contract::provider_catalog::{
     is_registered_provider, local_chat_recipes, lookup_provider, provider_billing_mode,
     register_provider, register_providers, resolve_provider_id, resolve_provider_id_or_keep,
 };
+pub use activities::turn_activities;
 pub use artifact_policy::{
     ArtifactCategory, ArtifactPolicy, ChatBlockPresentation, ChatInlinePresentation,
     ClickTargetSurface, CsvPreviewSummary, extract_csv_preview,
@@ -66,10 +69,12 @@ pub use stream::{
 };
 pub use types::{
     ALLOWED_IMAGE_MIMES, ArtifactKind, ArtifactSource, AttachmentKind, BackgroundProcessInfo,
-    BackgroundProcessOutput, BackgroundProcessState, DurableRun, DurableRunState, DurableToolCall,
-    HostManagedComputeInfo, HostModelConnectionInfo, InlineAttachment, InputPart,
-    ModelConnectionsRead, ProviderAccountStatus, ReplyPhase, RunArtifact, RunEvent, RunEventKind,
-    SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
-    SessionPortErrorCode, SessionSummary, SessionVisibility, StageReferenceInput, SubmitTurn,
+    BackgroundProcessOutput, BackgroundProcessState, ChatComputer, ChatComputerUpdate,
+    ComputerIntent, ComputerReference, ComputerReferences, ComputerShell, DurableActivity,
+    DurableRun, DurableRunState, DurableToolCall, HostManagedComputeInfo, HostModelConnectionInfo,
+    InlineAttachment, InputPart, MAX_CHAT_COMPUTERS, ModelConnectionsRead, ProviderAccountStatus,
+    ReplyPhase, RunArtifact, RunEvent, RunEventKind, SessionCommand, SessionCommandOutcome,
+    SessionControlAction, SessionPortError, SessionPortErrorCode, SessionSummary,
+    SessionVisibility, StageReferenceInput, SubmitTurn, ToolOrigin,
 };
 pub use wake::{ComputeWakeState, TeamSessionMeta};

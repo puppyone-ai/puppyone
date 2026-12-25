@@ -2,15 +2,47 @@ use super::*;
 use crate::features::ui_templates::{Catalog, TemplateStore, watch};
 
 #[test]
-fn clean_install_is_a_data_only_catalog_with_an_editable_default() {
+fn native_install_seeds_the_public_matinee_source_without_legacy_packages() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    prepare_sources(root).unwrap();
+    assert_eq!(
+        names(&root.join("styles")),
+        TemplateStore::bundled_ids().map(str::to_owned).collect()
+    );
+    assert!(!root.join("ui-templates").exists());
+    let source = root.join("styles/matinee");
+    for name in [
+        "main.rs",
+        "theme.rs",
+        "panels/hongguo.rs",
+        "panels/douyin.rs",
+    ] {
+        assert_eq!(
+            fs::read(source.join(name)).unwrap(),
+            fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../styles/matinee")
+                    .join(name)
+            )
+            .unwrap()
+        );
+    }
+    let draft = source.join("panels/hongguo.rs");
+    fs::write(&draft, "// my panel").unwrap();
+    prepare_sources(root).unwrap();
+    assert_eq!(fs::read_to_string(draft).unwrap(), "// my panel");
+}
+
+#[test]
+fn legacy_install_is_a_data_only_catalog_with_an_editable_default() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     install(root, None).unwrap();
     let ids = names(&root.join("styles"));
-    assert_eq!(
-        ids,
-        TemplateStore::bundled_ids().map(str::to_owned).collect()
-    );
+    let mut historical: BTreeSet<_> = presets::catalog().unwrap().bundles.into_keys().collect();
+    historical.insert("default".to_owned());
+    assert_eq!(ids, historical);
     assert_eq!(ids.len(), 12);
     assert!(root.join("styles/default/main.rs").is_file());
     assert!(root.join("styles/board/chat/activity.rs").is_file());

@@ -100,6 +100,28 @@ pub trait AgentSessionPort: Send + Sync {
     /// Advertises this machine's provider, attachment, and collaboration profile.
     fn capabilities(&self) -> MachineCapabilities;
 
+    /// Read a private session selection or remove exactly the displayed one.
+    fn chat_computer(
+        &self,
+        _session_id: String,
+        _remove: Option<super::ChatComputer>,
+    ) -> Result<Option<super::ChatComputer>, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "Chat computers require local Host support.",
+        ))
+    }
+
+    /// Private local Host only. A missing update is a read.
+    fn chat_computers(
+        &self,
+        _session_id: String,
+        _update: Option<super::ChatComputerUpdate>,
+    ) -> Result<Vec<super::ChatComputer>, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "Chat computers require local Host support.",
+        ))
+    }
+
     /// Lists recent sessions on this machine.
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError>;
 
@@ -263,6 +285,7 @@ enum Piece {
     Text { start: usize, end: usize },
     /// `tools[index]`.
     Tool(usize),
+    Activity(usize),
 }
 
 /// A run's text and steps in the order they were written, with the reply
@@ -276,6 +299,31 @@ struct TextLayout {
 /// recoverable display notice. Do this before splitting the reply: a
 /// non-step must not break a paragraph or change its stable message id.
 fn transcript_step(tool: &DurableToolCall) -> bool {
+    // An old ACP host encoded empty reasoning as an unnamed call. Require
+    // the boundary signature so unnamed real calls remain inspectable.
+    if tool.origin.is_none()
+        && tool.name.trim().is_empty()
+        && !tool.is_error
+        && tool.state != "waiting"
+        && tool.output_text.is_empty()
+        && tool.media.is_empty()
+        && tool.input.get("boundary") == Some(&Value::Bool(true))
+        && tool.input.get("delta").and_then(Value::as_str) == Some("")
+        && !["tool", "command", "input", "path"]
+            .iter()
+            .any(|k| tool.input.get(*k).is_some())
+    {
+        return false;
+    }
+    if tool.origin.as_ref().is_some_and(|o| o.kind == "permission") {
+        return false;
+    }
+    if tool.state == "waiting" && tool.origin.as_ref().is_some_and(|o| o.approval.is_some())
+        && tool.output_text.is_empty() && tool.media.is_empty() && !tool.is_error
+    {
+        // The actionable approval dock already owns this pending operation.
+        return false;
+    }
     if tool.call_id.starts_with("provider-notice:")
         && tool.is_error
         && tool.name == "An Agent content item could not be displayed."
@@ -309,30 +357,56 @@ fn text_layout(run: &DurableRun) -> TextLayout {
         .iter()
         .enumerate()
         .filter(|(_, t)| transcript_step(t));
-    if !visible.clone().any(|(_, tool)| tool.text_offset.is_some()) {
+    if run.activities.is_empty() && !visible.clone().any(|(_, tool)| tool.text_offset.is_some()) {
         return TextLayout {
             pieces: visible.map(|(index, _)| Piece::Tool(index)).collect(),
             tail: 0,
         };
     }
     let at = |offset: Option<u64>| {
-        let mut at = offset.map_or(text.len(), |offset| {
-            usize::try_from(offset)
-                .unwrap_or(usize::MAX)
-                .min(text.len())
-        });
-        while !text.is_char_boundary(at) {
-            at -= 1;
-        }
-        at
+        offset.map_or(text.len(), |n| {
+            super::super::chat_replay::tool_boundary(text, n)
+        })
     };
-    let mut steps: Vec<(usize, usize)> = visible
-        .map(|(index, tool)| (at(tool.text_offset), index))
+    let mut steps: Vec<_> = visible
+        .map(|(index, tool)| {
+            (
+                at(tool.text_offset),
+                tool.origin.as_ref().map_or(i64::MAX, |o| o.sequence),
+                Piece::Tool(index),
+            )
+        })
         .collect();
-    steps.sort_unstable();
+    for (index, record) in run.activities.iter().enumerate() {
+        let a = &record.activity;
+        if !crate::agent::contract::activity_semantics::is_transcript_activity(a)
+            || crate::agent::contract::activity_semantics::is_tool_activity(a)
+            || matches!(a.kind.as_str(), "usage" | "permission" | "question")
+        {
+            continue;
+        }
+        // A boundary only signals thinking. Once superseded it must not
+        // fragment a reply, replay a spinner, or create a history row.
+        if a.kind == "reasoning"
+            && a.detail
+                .text("delta")
+                .unwrap_or(&a.output)
+                .trim()
+                .is_empty()
+            && (run.state.is_terminal() || record.text_offset < text.len() as u64)
+        {
+            continue;
+        }
+        steps.push((
+            at(Some(record.text_offset)),
+            a.sequence,
+            Piece::Activity(index),
+        ));
+    }
+    steps.sort_by_key(|&(offset, sequence, _)| (offset, sequence));
     let mut pieces = Vec::with_capacity(steps.len() * 2);
     let mut cursor = 0;
-    for (offset, index) in steps {
+    for (offset, _, piece) in steps {
         if offset > cursor {
             pieces.push(Piece::Text {
                 start: cursor,
@@ -340,7 +414,7 @@ fn text_layout(run: &DurableRun) -> TextLayout {
             });
             cursor = offset;
         }
-        pieces.push(Piece::Tool(index));
+        pieces.push(piece);
     }
     TextLayout {
         pieces,
@@ -469,6 +543,12 @@ fn presentation_state(run: Option<&DurableRun>) -> &'static str {
 }
 
 fn tool_kind(tool: &DurableToolCall) -> &'static str {
+    match tool.origin.as_ref().map(|o| o.kind.as_str()) {
+        Some("command") => return "command",
+        Some("file-change") => return "file-change",
+        Some("tool") => return "tool",
+        _ => {}
+    }
     match tool.name.as_str() {
         "bash" => "command",
         "write" | "edit" => "file-change",
@@ -483,7 +563,9 @@ fn map_tool_status(tool: &DurableToolCall, run: DurableRunState) -> &'static str
     match tool.state.as_str() {
         // The last event need not include a final tool patch. Keep the
         // evidence, but don't spin forever or invent a successful result.
-        "waiting" | "approved" | "executing" | "running" if run.is_terminal() => {
+        "waiting" | "approved" | "executing" | "running" | "pending" | "blocked"
+            if run.is_terminal() =>
+        {
             if run == DurableRunState::Stopped {
                 "interrupted"
             } else {
@@ -491,9 +573,13 @@ fn map_tool_status(tool: &DurableToolCall, run: DurableRunState) -> &'static str
             }
         }
         "waiting" | "approved" | "executing" | "running" => "running",
-        "rejected" => "cancelled",
+        "pending" => "pending",
+        "blocked" => "blocked",
+        "interrupted" => "interrupted",
+        "rejected" | "cancelled" | "canceled" => "cancelled",
         "failed" | "error" => "failed",
-        _ => "completed",
+        "completed" | "succeeded" | "done" => "completed",
+        _ => "unknown",
     }
 }
 
@@ -585,6 +671,27 @@ pub fn project_durable_runs(runs: &[DurableRun], current_user_id: Option<&str>) 
                     next_at += 1;
                     continue;
                 }
+                Piece::Activity(index) => {
+                    let mut a = run.activities[index].activity.clone();
+                    a.id = format!("{}:activity:{}", run.id, a.id);
+                    a.turn_id = Some(run.id.clone());
+                    a.sequence = next_at as i64;
+                    a.updated_sequence = Some(a.sequence);
+                    if run.state.is_terminal()
+                        && matches!(a.status.as_str(), "running" | "pending" | "in-progress")
+                    {
+                        a.status = if run.state == DurableRunState::Stopped {
+                            "interrupted"
+                        } else {
+                            "unknown"
+                        }
+                        .into();
+                    }
+                    part_ids.push(a.id.clone());
+                    activities.push(json!(a));
+                    next_at += 1;
+                    continue;
+                }
                 Piece::Tool(index) => &run.tools[index],
             };
             let at = next_at;
@@ -602,6 +709,8 @@ pub fn project_durable_runs(runs: &[DurableRun], current_user_id: Option<&str>) 
                 "itemId": tool.call_id,
                 "kind": tool_kind(tool),
                 "label": tool.name,
+                "labelCode": tool.origin.as_ref().and_then(|o| o.label_code.as_deref()),
+                "createdAtMs": tool.origin.as_ref().and_then(|o| o.created_at_ms),
                 "status": map_tool_status(tool, run.state),
                 "detail": Value::Object(detail),
                 "output": tool.output_text,
@@ -613,11 +722,20 @@ pub fn project_durable_runs(runs: &[DurableRun], current_user_id: Option<&str>) 
             }
             part_ids.push(part_id);
             activities.push(act);
+        }
 
-            if Some(&run.id) == current.map(|c| &c.id)
-                && run.accepts_answers()
-                && tool.state == "waiting"
-            {
+        if Some(&run.id) == current.map(|c| &c.id) && run.accepts_answers() {
+            for tool in run.tools.iter().filter(|t| t.state == "waiting") {
+                let at = next_at;
+                next_at += 1;
+                if let Some(request) = tool.origin.as_ref().and_then(|o| o.approval.as_ref()) {
+                    let mut request = request.clone();
+                    request.request_id = tool.call_id.clone();
+                    request.turn_id = run.id.clone();
+                    request.sequence = at as i64;
+                    approvals.push(json!(request));
+                    continue;
+                }
                 approvals.push(json!({
                     "requestId": tool.call_id,
                     "turnId": run.id,

@@ -7,6 +7,8 @@ on:
     branches: [qubits, main]
     paths: &web_paths
       - 'web/**'
+      - 'vendor/russh/**'
+      - 'core/contracts/src/agent/contract/chat_replay.rs'
       - 'contracts/host-agent-session-v2.json'
       - '.github/workflows/web-client.yml'
   push:
@@ -39,6 +41,20 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Verify shipped bindings and rebuild from shared Rust
+        run: |
+          set -euo pipefail
+          npm run wasm:check
+          rustup toolchain install 1.97.1 --profile minimal --target wasm32-unknown-unknown
+          name=wasm-bindgen-0.2.129-x86_64-unknown-linux-musl
+          curl -fsSL --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.129/$name.tar.gz" -o "$RUNNER_TEMP/bindgen.tar.gz"
+          echo "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e  $RUNNER_TEMP/bindgen.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/bindgen.tar.gz" -C "$RUNNER_TEMP" "$name/wasm-bindgen"
+          RUSTUP_TOOLCHAIN=1.97.1 WASM_BINDGEN="$RUNNER_TEMP/$name/wasm-bindgen" npm run wasm:build
+          git diff --exit-code -- packages/chat-wasm
+          # ring includes C code. The module can differ between LLVM versions.
+          RUSTUP_TOOLCHAIN=1.97.1 WASM_BINDGEN="$RUNNER_TEMP/$name/wasm-bindgen" npm run host-wasm:build
+          npm run wasm:check
       - run: npm ci
       - name: Check standalone dependencies, UI snapshot and HTTP contracts
         run: |
@@ -65,3 +81,6 @@ jobs:
           trap 'kill "$server" 2>/dev/null || true' EXIT
           curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health
           curl -fsS -o /dev/null http://127.0.0.1:3000/login
+          asset=$(basename .next/static/media/chat_core_bg.*.wasm)
+          curl -fsS "http://127.0.0.1:3000/_next/static/media/$asset" -o "$RUNNER_TEMP/served.wasm"
+          cmp packages/chat-wasm/chat_core_bg.wasm "$RUNNER_TEMP/served.wasm"

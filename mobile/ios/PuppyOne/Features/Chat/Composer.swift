@@ -45,7 +45,7 @@ struct Composer: View {
     private var leadingControls: some View {
         HStack(spacing: 0) {
             if computer.isPersonalHost {
-                Button(action: pickModel) { ChatAgentMark(kind: chat.agent) }
+                Button(action: pickModel) { AgentMark(kind: chat.agent) }
                     .accessibilityLabel("Switch model")
                     .accessibilityValue(chat.replyModelLabel ?? chat.model ?? chat.agent.name)
                     .accessibilityIdentifier("chat-model")
@@ -96,8 +96,6 @@ struct ComposerBar<Leading: View, Header: View>: View {
     var stop: (() -> Void)? = nil
     /// No Send button (a search box filters as you type).
     var sends = true
-    /// Shown instead of Send while the box is empty (Screen: the keyboard, to type into the computer).
-    var idle: AnyView?
     @ViewBuilder var header: Header
     // The vertical body TextField occupies 22 pt for one line at the default text size.
     @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 22
@@ -122,8 +120,6 @@ struct ComposerBar<Leading: View, Header: View>: View {
                     .frame(minHeight: rowHeight)
                 if let stop {
                     StopCircle(action: stop).frame(minHeight: rowHeight)
-                } else if let idle, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    idle.buttonStyle(ComposerButtonStyle()).frame(minHeight: rowHeight)
                 } else if sends {
                     SendCircle(enabled: canSend, action: send).frame(minHeight: rowHeight)
                 }

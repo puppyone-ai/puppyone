@@ -5,12 +5,10 @@ struct ScreenComposer: View {
     let c: Computer
     @Bindable var draft: ComputerDraft
     var focus: FocusState<Bool>.Binding
-    var keyboard: () -> Void
 
     var body: some View {
         let recipients = store.recipients(on: c.id)
         let target = recipients.first { $0.id == draft.recipient }
-        let canType = store.inputEnabled(c.id)
         ComposerBar(text: $draft.instruction,
                     placeholder: target.map { String(localized: "Tell \($0.agent.name) what to do…") } ?? String(localized: "Choose a chat…"),
                     typing: focus, identifier: "screen-box", leading: menu(recipients, target),
@@ -18,9 +16,7 @@ struct ScreenComposer: View {
                     send: {
                         store.queueInstruction(draft, on: c.id)
                         if draft.instruction.isEmpty { focus.wrappedValue = false }
-                    }, idle: canType ? AnyView(Button(action: keyboard) {
-                        Image(systemName: "keyboard").font(.system(size: 18)).foregroundStyle(PO.ink)
-                    }.accessibilityLabel("Type on \(c.name)").accessibilityIdentifier("screen-keyboard")) : nil) {
+                    }) {
             if let target {
                 Text("\(target.agent.name) · \(target.t)").lineLimit(1).font(PO.stamp).foregroundStyle(PO.muted)
                     .padding(.leading, 14).padding(.top, 6)

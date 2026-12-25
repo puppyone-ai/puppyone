@@ -12,7 +12,7 @@
 use super::header::window_drag_area;
 use super::*;
 use crate::theme::visuals;
-use crate::ui::agent_brand_mark::{LauncherIdentity, navigation_mark};
+use crate::ui::agent_brand_mark::{LauncherIdentity, navigation_mark, navigation_mark_with_ink};
 use crate::ui::components::{Icon, IconButton};
 use gpui_kit::component::Sizable as _;
 
@@ -66,6 +66,7 @@ fn drag_pill(icon: Option<&str>, title: SharedString, grab: Point<Pixels>, cx: &
             t.text,
             &t,
             visuals::components().pane_header.mark,
+            None,
         ))
         .child(div().min_w_0().truncate().child(title))
 }
@@ -87,11 +88,20 @@ const PANE_ACTION_ICON: f32 = 13.;
 
 /// Provider marks share their ink with sidebar rows. Shell and placeholder
 /// symbols keep the pane's own foreground.
-fn agent_mark(icon_key: Option<&str>, color: Rgba, t: &Theme, edge: f32) -> AnyElement {
+fn agent_mark(
+    icon_key: Option<&str>,
+    color: Rgba,
+    t: &Theme,
+    edge: f32,
+    tint: Option<Rgba>,
+) -> AnyElement {
+    let color = tint.unwrap_or(color);
     match icon_key.map(LauncherIdentity::brand) {
-        Some(LauncherIdentity::Brand(runtime)) => {
-            navigation_mark(runtime, edge, t).into_any_element()
+        Some(LauncherIdentity::Brand(runtime)) => match tint {
+            Some(ink) => navigation_mark_with_ink(runtime, edge, t, ink),
+            None => navigation_mark(runtime, edge, t),
         }
+        .into_any_element(),
         Some(LauncherIdentity::Shell) => Icon::new("square-terminal")
             .with_size(px(edge))
             .stroke(1.6)
@@ -343,11 +353,17 @@ impl AgentBench {
                 // or the top-right Computer trigger never disturbs the mark.
                 let drag_title = title.clone();
                 let mark_key = icon.clone();
-                let grip = move |header_color| {
+                let grip = move |tint: Option<Rgba>| {
                     // Reserve the grip while waiting so the title stays put
                     // and a pane can still be dragged by its hover handle.
                     let mark = show_mark.then(|| {
-                        agent_mark(mark_key.as_deref(), header_color, &t, metrics.header_mark)
+                        agent_mark(
+                            mark_key.as_deref(),
+                            header_color,
+                            &t,
+                            metrics.header_mark,
+                            tint,
+                        )
                     });
                     let drag = PaneDrag {
                         tab,
@@ -390,7 +406,7 @@ impl AgentBench {
                                     Icon::new("grip-vertical")
                                         .with_size(px(PANE_ACTION_ICON))
                                         .stroke(PANE_ACTION_STROKE)
-                                        .color(header_color),
+                                        .color(tint.unwrap_or(header_color)),
                                 ),
                         )
                         .on_drag(drag, |drag, grab, _, cx| {
@@ -424,8 +440,7 @@ impl AgentBench {
                     crate::features::ui_templates::pane_title(&t)
                 }
                 .text_color(header_color)
-                .when(chat_header, |d| d.font_weight(FontWeight::MEDIUM))
-                .child(name_text.clone());
+                .when(chat_header, |d| d.font_weight(FontWeight::MEDIUM));
                 let name = if chat_header {
                     let menu = IconButton::new(
                         ("pane-menu", group),
@@ -450,11 +465,13 @@ impl AgentBench {
                             );
                         },
                     ));
-                    h_flex()
-                        .min_w_0()
+                    // Keep the ink on the actual SDK title_view. A nested
+                    // colour would silently defeat the author's text_color.
+                    name.flex()
+                        .flex_row()
                         .items_center()
                         .gap(px(visuals::spacing().tight))
-                        .child(name)
+                        .child(div().min_w_0().truncate().child(name_text.clone()))
                         .child(
                             div()
                                 .flex_none()
@@ -462,7 +479,7 @@ impl AgentBench {
                                 .child(menu),
                         )
                 } else {
-                    name
+                    name.child(name_text.clone())
                 };
                 let location = location.map(|place| {
                     // A narrow pane can fit a machine name, but not a string of

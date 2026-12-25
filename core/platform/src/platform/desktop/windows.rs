@@ -124,3 +124,20 @@ pub(super) fn show_about_panel() {
 
 #[allow(dead_code)]
 pub(super) fn send_notification(_title: &str, _body: &str) {}
+
+pub(super) fn confirm_computer_command(details: &str) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, MessageBoxW,
+    };
+    let text = wide_nul(OsStr::new(details));
+    let title = wide_nul(OsStr::new("PuppyOne Computer"));
+    // SAFETY: both NUL-terminated buffers live through the modal call.
+    unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(text.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+        ) == IDYES
+    }
+}

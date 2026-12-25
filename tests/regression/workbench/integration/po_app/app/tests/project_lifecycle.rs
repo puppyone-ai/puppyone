@@ -381,9 +381,11 @@ fn restore_last_releases_to_files_home_or_the_fresh_ade_grid(cx: &mut TestAppCon
         gpui_kit::base::Root::new(view, w, cx)
     });
     let fresh_view = fresh_view.unwrap();
+    vcx2.update(|_, cx| cx.set_reduce_motion(true));
     draw(vcx2);
     assert!(vcx2.debug_bounds("home-arc-dock").is_none());
-    assert!(vcx2.debug_bounds("agent-sidebar-computer-grid").is_some());
+    // The opening scene owns the window until the first-run action.
+    assert!(vcx2.debug_bounds("agent-sidebar-computer-grid").is_none());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while fresh_view.read_with(vcx2, |s, cx| {
         s.restoring(cx) || s.agent.sessions.read(cx).shown().is_none()
@@ -401,6 +403,12 @@ fn restore_last_releases_to_files_home_or_the_fresh_ade_grid(cx: &mut TestAppCon
         assert!(!s.home_visible(cx));
     });
     draw(vcx2);
+    assert!(vcx2.debug_bounds("ade-intro").is_some());
+    let start = vcx2.debug_bounds("ade-get-started").expect("first launch");
+    vcx2.simulate_click(start.center(), gpui::Modifiers::none());
+    vcx2.run_until_parked();
+    draw(vcx2);
+    assert!(vcx2.debug_bounds("ade-intro").is_none());
     assert!(vcx2.debug_bounds("agent-sidebar-computer-grid").is_some());
     assert!(vcx2.debug_bounds("home-arc-dock").is_none());
 }
@@ -421,7 +429,10 @@ fn check_ade_launch(cx: &mut TestAppContext, explicit: bool) {
     let data = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(project.path()).unwrap();
-    let mut saved = Preferences::default();
+    let mut saved = Preferences {
+        ade_onboarding_completed: true,
+        ..Default::default()
+    };
     if !explicit {
         saved.remember_project(&root, 1);
     }

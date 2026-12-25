@@ -136,6 +136,7 @@ pub(super) fn shared_preferences(fixture: bool, cx: &mut App) -> Entity<Preferen
         return shared.0.clone();
     }
     let store = cx.new(PreferencesStore::new);
+    crate::features::ui_templates::restore_appearance(&store, cx);
     cx.set_global(SharedPreferences(store.clone()));
     store
 }
@@ -290,6 +291,18 @@ impl WindowFrame {
             },
             #[cfg(test)]
             frames: 0,
+        }
+    }
+
+    /// Capture and count frames for every surface, including the startup scene.
+    pub(super) fn begin_render(&mut self, window: &mut Window, cx: &mut Context<Shell>) {
+        crate::platform::watchdog::activity("shell.render");
+        #[cfg(test)]
+        {
+            self.frames += 1;
+        }
+        if !self.captured && std::env::var_os("PUPPYONE_SCREENSHOT").is_some() {
+            cx.defer_in(window, |s, w, cx| s.capture_tick(w, cx));
         }
     }
 

@@ -1494,6 +1494,65 @@ fn native_discovery_skips_recorded_and_deleted_conversations() {
     });
 }
 
+#[test]
+fn chat_computer_is_separate_from_history_and_removed_on_delete() {
+    use super::chat_record_store::ComputerEdit;
+    use crate::agent::contract::session_port::ChatComputer;
+    run(async {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("chats.sqlite");
+        let (id, _, _) = record_conversation(&db_path, "Hello").await;
+        let store = ChatRecordStore::open(db_path);
+        let saved = ChatComputer {
+            account: "a".repeat(64),
+            device: "target".into(),
+            registration: "r1".into(),
+            alias: "Desk".into(),
+            reads: vec![("project".into(), 4)],
+            commands: vec![],
+        };
+        let edit = |session: &str, action| {
+            store.chat_computer("chat:/workspace".into(), session.into(), action)
+        };
+        use crate::agent::contract::session_port::ChatComputerUpdate;
+        let replace = |expected, next| ComputerEdit::Replace(ChatComputerUpdate { expected, next });
+        assert!(
+            edit(&id, replace(vec![], vec![saved.clone()]))
+                .await
+                .is_err()
+        );
+        let mut a = saved;
+        a.commands.push(("project".into(), 4));
+        let b = ChatComputer {
+            alias: "Other".into(),
+            device: "other".into(),
+            ..a.clone()
+        };
+        let both = vec![a.clone(), b.clone()];
+        edit(&id, replace(vec![], vec![a.clone()])).await.unwrap();
+        // Singletons still decode from the legacy object format.
+        assert_eq!(
+            edit(&id, ComputerEdit::Read).await.unwrap(),
+            vec![a.clone()]
+        );
+        edit(&id, replace(vec![a.clone()], both.clone()))
+            .await
+            .unwrap();
+        assert!(edit(&id, replace(vec![a], vec![])).await.is_err());
+        assert_eq!(edit(&id, ComputerEdit::Read).await.unwrap(), both);
+        assert_eq!(
+            edit(&id, replace(both, vec![b.clone()])).await.unwrap(),
+            vec![b]
+        );
+        assert!(edit("fork", ComputerEdit::Read).await.unwrap().is_empty());
+        store
+            .soft_delete_session(id.clone(), "2026-12-23T10:00:00Z".into())
+            .await
+            .unwrap();
+        assert!(edit(&id, ComputerEdit::Read).await.unwrap().is_empty());
+    });
+}
+
 /// Archive and delete reach a recorded conversation that is not open, and a
 /// failure to write the record is reported instead of swallowed.
 #[test]

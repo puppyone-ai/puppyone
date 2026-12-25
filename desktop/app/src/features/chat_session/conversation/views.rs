@@ -71,11 +71,7 @@ impl UnifiedChatConversation {
                 .first()
                 .map(|q| q.as_ref().clone());
             docks.question_resolving = true;
-            docks.approval = agent
-                .projection
-                .approvals
-                .first()
-                .map(|a| a.as_ref().clone());
+            docks.approvals = agent.projection.approvals.clone();
             docks.approval_resolving = true;
         }
         if let (Some(sync), Some(approval)) = (&chat_sync, &view.approval)
@@ -121,6 +117,16 @@ impl UnifiedChatConversation {
         } = chat;
         let caps = &snapshot.capabilities;
         let mut composer = ComposerInput::of(agent, view, |id| self.session.reference_preview(id));
+        composer.computers = self.computer.bar(Some(snapshot));
+        if let Some(mode) = &snapshot.selected_mode_id
+            && let Some(control) = composer
+                .session_controls
+                .iter_mut()
+                .find(|c| c.id == crate::features::chat_session::AgentSessionControlId::Mode)
+        {
+            control.value = Some(mode.clone());
+        }
+        composer.configuration_disabled |= view.read_only;
         let teammate = snapshot.is_teammate_readonly();
         if self.creative {
             composer.hide_placeholder = true;
@@ -169,7 +175,8 @@ impl UnifiedChatConversation {
     /// Shows the conversation, with this computer's files for a session
     /// in a workspace here.
     pub(super) fn sync_transcript(&mut self, chat: &ChatRead, cx: &mut Context<Self>) {
-        let mut transcript = TranscriptInput::of(&chat.agent, &chat.view);
+        let mut transcript =
+            TranscriptInput::of(&chat.agent, &chat.view, chat.session.pending_transcript());
         let root = self.session.workspace_root().unwrap_or_default();
         if !root.is_empty() {
             let root_path = PathBuf::from(&root);

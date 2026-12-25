@@ -96,7 +96,9 @@ def capture(options, task, *, appearance=None, developer=False):
             raise RuntimeError(f"Unexpected Home state for {base}: {geometry}")
         if geometry["dark"] != (mode == "dark"):
             raise RuntimeError(f"Wrong appearance for {base}: {geometry}")
-        expected = "default.neutral" if name == "default" else f"style:{name}"
+        # A layout-only style inherits Default's colours even with a native root.
+        own_palette = name != "default" and (STYLES / name / "theme.rs").is_file()
+        expected = f"style:{name}" if own_palette else "default.neutral"
         if geometry["palette"] != expected:
             raise RuntimeError(f"Expected {expected}, got {geometry['palette']} for {base}")
         # Native roots carry their source id, with no guest module digest.

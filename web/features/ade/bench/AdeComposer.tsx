@@ -6,7 +6,7 @@ import { AdeSpinner } from '../loading/AdeLoadingMark';
 import type { ImageAttachmentMime, SessionVisibility } from '@/features/agent/runtime/types';
 import type { StagedImageAttachment } from '../types';
 import { useAdeI18n, adeT } from '../i18n';
-import type { CliProviderId } from '../byo/api';
+import { cliEntry, type CliProviderId } from '../byo/api';
 import { listProjectAgentConfigs, type ProjectAgentConfig } from './hostedAgents';
 import { ByoStatusStrip, ComposerSessionMenu } from './AdeAgentPicker';
 import { deleteMention, extractFileMentions, insertMention, removeMention } from './fileMentions';
@@ -110,7 +110,7 @@ function ComposerPrimaryButton({
         disabled={isStopping || isBusy}
         onClick={onStop}
       >
-        {isStopping ? <AdeSpinner size={13} ariaLabel={t('composer.stopping')} /> : <span className="ade-stop-square" />}
+        {isStopping ? <AdeSpinner size={14} ariaLabel={t('composer.stopping')} /> : <span className="ade-stop-square" />}
       </button>
     );
   }
@@ -119,11 +119,11 @@ function ComposerPrimaryButton({
       <button
         type="button"
         className="ade-composer-primary-btn"
-        data-active="true"
+        data-busy="true"
         aria-label={t('composer.starting')}
         disabled
       >
-        <AdeSpinner size={13} ariaLabel={t('composer.starting')} />
+        <AdeSpinner size={14} ariaLabel={t('composer.starting')} />
       </button>
     );
   }
@@ -221,6 +221,8 @@ function ComposerAttachmentShelf({
 }
 
 export interface AdeComposerProps {
+  /** Provider controls share a footer with any conversation-level actions. */
+  controls?: React.ReactNode;
   projectId?: string;
   draft: string;
   attachments: readonly StagedImageAttachment[];
@@ -282,65 +284,12 @@ function shouldSubmitTextarea(e: React.KeyboardEvent<HTMLTextAreaElement>): bool
 }
 
 function ComposerToolbarRow({
-  fileInputRef,
-  menuRef,
-  disabled,
-  atAttachmentLimit,
-  isEmptyTeamDraft,
-  visibility,
-  dark,
-  sessionMenuOpen,
-  projectId,
-  hostedAgents,
-  providerKind,
-  selectedAgentId,
-  selectedPersonalAgentId,
-  selectedModel,
-  reasoningEffort,
-  isRunning,
-  isStopping,
-  isBusy,
-  canSend,
-  onFilesPicked,
-  onVisibilityChange,
-  onToggleMenu,
-  onCloseMenu,
-  onSelectHosted,
-  onSelectByo,
-  onSelectModel,
-  onSelectReasoningEffort,
-  onSubmit,
-  onStop,
-}: {
+  fileInputRef, disabled, atAttachmentLimit, onFilesPicked, ...primary
+}: React.ComponentProps<typeof ComposerPrimaryButton> & {
   fileInputRef: React.RefObject<HTMLInputElement>;
-  menuRef: React.RefObject<HTMLDivElement>;
   disabled: boolean;
   atAttachmentLimit: boolean;
-  isEmptyTeamDraft: boolean;
-  visibility: SessionVisibility;
-  dark: boolean;
-  sessionMenuOpen: boolean;
-  projectId: string | undefined;
-  hostedAgents: readonly ProjectAgentConfig[];
-  providerKind: 'hosted' | 'byo';
-  selectedAgentId: string | null;
-  selectedPersonalAgentId: CliProviderId | null;
-  selectedModel: string | null;
-  reasoningEffort: string | null;
-  isRunning: boolean;
-  isStopping: boolean;
-  isBusy: boolean;
-  canSend: boolean;
   onFilesPicked: (files: FileList) => void;
-  onVisibilityChange: (visibility: SessionVisibility) => void;
-  onToggleMenu: () => void;
-  onCloseMenu: () => void;
-  onSelectHosted: (agentId: string | null) => void;
-  onSelectByo: (cli: CliProviderId) => void;
-  onSelectModel: (model: string | null) => void;
-  onSelectReasoningEffort: (effort: string) => void;
-  onSubmit: () => void;
-  onStop: () => void;
 }) {
   const { t } = useAdeI18n();
   const attachTitle = atAttachmentLimit
@@ -372,39 +321,8 @@ function ComposerToolbarRow({
           <Plus size={16} strokeWidth={1.75} />
         </button>
 
-        {isEmptyTeamDraft && (
-          <VisibilityToggle visibility={visibility} onChange={onVisibilityChange} />
-        )}
       </div>
-
-      <div className="ade-composer-toolbar-right" ref={menuRef}>
-        <ComposerSessionMenu
-          projectId={projectId}
-          dark={dark}
-          open={sessionMenuOpen}
-          hostedAgents={hostedAgents}
-          providerKind={providerKind}
-          selectedAgentId={selectedAgentId}
-          selectedCli={selectedPersonalAgentId}
-          selectedModel={selectedModel}
-          reasoningEffort={reasoningEffort}
-          onToggle={onToggleMenu}
-          onClose={onCloseMenu}
-          onSelectHosted={onSelectHosted}
-          onSelectCli={onSelectByo}
-          onSelectModel={onSelectModel}
-          onSelectReasoningEffort={onSelectReasoningEffort}
-        />
-
-        <ComposerPrimaryButton
-          isRunning={isRunning}
-          isStopping={isStopping}
-          isBusy={isBusy}
-          canSend={canSend}
-          onSubmit={onSubmit}
-          onStop={onStop}
-        />
-      </div>
+      <ComposerPrimaryButton {...primary} />
     </div>
   );
 }
@@ -415,7 +333,6 @@ function normalizeComposerProps(props: AdeComposerProps) {
     disabled: props.disabled ?? false,
     tucked: props.tucked ?? false,
     hideInlineNotice: props.hideInlineNotice ?? false,
-    placeholder: props.placeholder ?? null,
     selectedAgentId: props.selectedAgentId ?? null,
     providerKind: props.providerKind ?? ('hosted' as const),
     selectedPersonalAgentId: props.selectedPersonalAgentId ?? null,
@@ -424,7 +341,16 @@ function normalizeComposerProps(props: AdeComposerProps) {
   };
 }
 
-/** Exact port of Rust `composer_frame` + `composer_prompt` + `composer_toolbar`. */
+function composerPlaceholder(props: AdeComposerProps, agents: ProjectAgentConfig[], t: ReturnType<typeof useAdeI18n>['t']) {
+  if (props.placeholder != null) return props.placeholder;
+  if (!props.tucked) return t('device.reply');
+  const agent = props.providerKind === 'byo' && props.selectedPersonalAgentId
+    ? cliEntry(props.selectedPersonalAgentId).label
+    : agents.find(item => item.id === props.selectedAgentId)?.name || t('picker.puppyoneAgent');
+  return t('launcher.ask', { agent });
+}
+
+/** One input geometry for all providers, including drafts and split panes. */
 export function AdeComposer(props: AdeComposerProps) {
   const {
     projectId,
@@ -456,7 +382,6 @@ export function AdeComposer(props: AdeComposerProps) {
     disabled,
     tucked,
     hideInlineNotice,
-    placeholder,
     selectedAgentId,
     providerKind,
     selectedPersonalAgentId,
@@ -475,15 +400,17 @@ export function AdeComposer(props: AdeComposerProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const hostedAgents = useHostedAgents(projectId, sessionMenuOpen);
   const closeSessionMenu = useCallback(() => setSessionMenuOpen(false), []);
-  useAdeMenuDismiss({ rootRef: menuRef, open: sessionMenuOpen, onDismiss: closeSessionMenu, autoFocus: false });
+  useAdeMenuDismiss({ rootRef: menuRef, open: sessionMenuOpen, onDismiss: closeSessionMenu, autoFocus: tucked });
 
   const mentions = useMemo(() => extractFileMentions(draft), [draft]);
 
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    if (globalThis.CSS?.supports?.('field-sizing', 'content')) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(Math.round(19.5 * 7), Math.max(39, el.scrollHeight))}px`;
+    // CSS clamps the height to seven lines at the current text scale.
+    el.style.height = `${el.scrollHeight}px`;
   }, [draft]);
 
   const ingestImageFiles = useCallback(
@@ -534,8 +461,6 @@ export function AdeComposer(props: AdeComposerProps) {
   );
 
   const canSend = !disabled && !props.sendBlocked && !isBusy && !isRunning && (draft.trim().length > 0 || attachments.length > 0);
-  const hasShelfItems = attachments.length > 0 || mentions.length > 0;
-
   return (
     <div className="ade-composer-outer" data-tucked={tucked ? 'true' : 'false'}>
       {providerKind === 'byo' && selectedPersonalAgentId && projectId && (
@@ -568,12 +493,11 @@ export function AdeComposer(props: AdeComposerProps) {
 
         <textarea
           ref={textareaRef}
-          rows={2}
+          rows={1}
           className="ade-composer-textarea"
-          data-has-attachments={hasShelfItems ? 'true' : 'false'}
           value={draft}
           disabled={disabled}
-          placeholder={placeholder ?? t('askPlaceholder')}
+          placeholder={composerPlaceholder(props, hostedAgents, t)}
           onChange={e => onDraftChange(e.target.value)}
           onPaste={handlePaste}
           onKeyDown={e => {
@@ -586,37 +510,40 @@ export function AdeComposer(props: AdeComposerProps) {
 
         <ComposerToolbarRow
           fileInputRef={fileInputRef}
-          menuRef={menuRef}
           disabled={disabled}
           atAttachmentLimit={attachments.length >= MAX_ATTACHMENTS}
-          isEmptyTeamDraft={isEmptyTeamDraft}
-          visibility={visibility}
-          dark={dark}
-          sessionMenuOpen={sessionMenuOpen}
-          projectId={projectId}
-          hostedAgents={hostedAgents}
-          providerKind={providerKind}
-          selectedAgentId={selectedAgentId}
-          selectedPersonalAgentId={selectedPersonalAgentId}
-          selectedModel={selectedModel}
-          reasoningEffort={reasoningEffort}
           isRunning={isRunning}
           isStopping={isStopping}
           isBusy={isBusy}
           canSend={canSend}
           onFilesPicked={list => void ingestImageFiles(list)}
-          onVisibilityChange={onVisibilityChange}
-          onToggleMenu={() => setSessionMenuOpen(o => !o)}
-          onCloseMenu={closeSessionMenu}
-          onSelectHosted={agentId => onSelectHostedAgent?.(agentId)}
-          onSelectByo={cli => onSelectByoAgent?.(cli)}
-          onSelectModel={m => onSelectModel?.(m)}
-          onSelectReasoningEffort={eff => onSelectReasoningEffort?.(eff)}
           onSubmit={onSubmit}
           onStop={onStop}
         />
       </div>
-
+      <div className="ade-composer-controls">
+        {isEmptyTeamDraft && <VisibilityToggle visibility={visibility} onChange={onVisibilityChange} />}
+        {props.controls ?? <div className="ade-composer-model" ref={menuRef}>
+          <ComposerSessionMenu
+            launcher={tucked}
+            projectId={projectId}
+            dark={dark}
+            open={sessionMenuOpen}
+            hostedAgents={hostedAgents}
+            providerKind={providerKind}
+            selectedAgentId={selectedAgentId}
+            selectedCli={selectedPersonalAgentId}
+            selectedModel={selectedModel}
+            reasoningEffort={reasoningEffort}
+            onToggle={() => setSessionMenuOpen(o => !o)}
+            onClose={closeSessionMenu}
+            onSelectHosted={agentId => onSelectHostedAgent?.(agentId)}
+            onSelectCli={cli => onSelectByoAgent?.(cli)}
+            onSelectModel={m => onSelectModel?.(m)}
+            onSelectReasoningEffort={eff => onSelectReasoningEffort?.(eff)}
+          />
+        </div>}
+      </div>
       {!hideInlineNotice && notice && <div className="ade-composer-notice">{notice}</div>}
     </div>
   );

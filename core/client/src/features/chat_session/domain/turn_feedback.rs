@@ -32,8 +32,16 @@ pub fn turn_feedback(projection: &AgentProjection) -> TurnFeedback<'_> {
         return Waiting;
     }
     let activity = |kind: &str, status: &str| match kind {
-        "user" | "usage" | "permission" | "question" => None,
+        "user" | "usage" | "permission" | "question" | "notification" | "system" => None,
         "error" | "warning" => Some(Attention),
+        "reasoning"
+            if matches!(
+                status,
+                "completed" | "cancelled" | "interrupted" | "unknown"
+            ) =>
+        {
+            None
+        }
         "reasoning"
             if matches!(
                 status,

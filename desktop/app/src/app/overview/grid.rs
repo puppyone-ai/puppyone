@@ -744,15 +744,10 @@ impl Scene<'_> {
                             .cursor(theme::clickable_cursor())
                             .hover(move |s| s.bg(t.hover).text_color(t.text))
                             .when(!show_add_label, |d| {
-                                d.tooltip(tooltip(tr("hosts.settings.add")))
+                                d.tooltip(tooltip(tr("puppytwo.place.newCloudMachine")))
                             })
-                            .on_click(activate(cx, |s, at, _, cx| {
-                                if !s.panes.read(cx).explorer().open {
-                                    s.panes.update(cx, |p, cx| p.toggle_explorer(cx));
-                                }
-                                s.agent
-                                    .sidebar
-                                    .update(cx, |side, cx| side.add_computer(at, cx));
+                            .on_click(activate(cx, |s, _, window, cx| {
+                                s.open_new_cloud_machine(window, cx);
                             }))
                             .child(
                                 Icon::product(ProductIcon::Add)
@@ -760,7 +755,7 @@ impl Scene<'_> {
                                     .stroke(visuals::sidebar().detail_stroke)
                                     .color(t.muted),
                             )
-                            .when(show_add_label, |d| d.child(tr("hosts.settings.add"))),
+                            .when(show_add_label, |d| d.child(tr("puppytwo.place.newCloudMachine"))),
                     )
                     .when(count > 1, |d| d.child(self.layout_toggle(cx))),
             )

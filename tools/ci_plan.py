@@ -68,14 +68,6 @@ def changed_files(base, head, pull_request):
     return [os.fsdecode(item) for item in data.split(b'\0') if item]
 
 
-# This is intentionally a narrow allowlist, not a list of known hazards. A new
-# source area, either side of a rename, or missing history keeps the full pair.
-LIGHT_PATHS = ('desktop/app/src/features/chat_session/', 'desktop/app/src/features/settings/',
-               'desktop/ui/src/', 'desktop/ui-templates/src/', 'styles/', 'assets/native-locales/',
-               'mobile/ios/', 'mobile/android/', 'tests/regression/chat/', 'tests/regression/editor/',
-               'tests/regression/settings/', 'tests/regression/ui/')
-
-
 def version_only(path, base, head):
     if path not in ('package.json', 'package-lock.json'):
         return False
@@ -95,41 +87,48 @@ def version_only(path, base, head):
         return False
 
 
-def installer_mode(files, *, approved, force, base=None, head=None):
-    if force or not approved or not files:
-        return 'full'
+def impacted(files, base=None, head=None):
+    # A known empty diff (e.g. after promoting the same tree) is different
+    # from unavailable history. An unknown diff keeps every functional check.
+    if files is None:
+        return ALL | {'windows-package', 'linux-package'}
+    targets = set()
     for path in files:
-        if path in ('README.md', 'DEVELOPMENT.md', 'TESTING.md') or version_only(path, base, head):
+        if version_only(path, base, head):
             continue
-        if (not path.startswith(LIGHT_PATHS) or '..' in path.split('/')
-                or re.search(r'install|updat|signing|host|nsis|build\.rs|cargo\.', path, re.I)):
-            return 'full'
-    return 'light'
+        affected = classify(path)
+        targets.update(affected)
+        if affected == ALL and not path.startswith(('core/', 'vendor/', 'contracts/', 'tests/regression/')):
+            # No known owner, including changes to the planner and lockfiles.
+            targets.update(('windows-package', 'linux-package'))
+        if (path.startswith(('host/', 'core/platform/src/platform/updates/',
+                             'desktop/app/src/features/updates/', 'tools/release/nsis/'))
+                and 'windows' in affected):
+            targets.update(('windows', 'windows-package'))
+    return targets
 
 
 def plan(event, branch, files, *, full=False, packages=False, reuse=None, release_base=None,
-         light_approved=False, head=None):
+         head=None):
     nightly = event == 'schedule'
     pr = event == 'pull_request'
+    manual = event == 'workflow_dispatch'
     candidate = (event == 'push' and (branch == 'main' or branch.startswith('release/') or full)
-                 or event == 'workflow_dispatch' and full)
-    targets = set().union(*(classify(p) for p in files)) if files else ALL.copy()
-    if nightly or event == 'workflow_dispatch':
-        targets = ALL.copy()
-    if packages or nightly or not files:
-        targets.update(('windows', 'linux', 'windows-package', 'linux-package'))
-    # A frozen candidate owns the entire promotion diff, not just the final
-    # version bump. Its Build includes every gate the release PR would select.
-    release = candidate and event == 'push' and branch in ('qubits', 'main')
-    # An unproven promotion must not reduce the required Build to PR quick tests.
+                 or manual and full)
     promotion_fallback = pr and branch == 'main' and not reuse
     exhaustive = candidate or nightly or promotion_fallback
-    if exhaustive:
+    targets = impacted(files, release_base, head)
+    if nightly or manual:
         targets.update(ALL | {'windows-package', 'linux-package'})
-    elif any(p.startswith(('host/', 'core/platform/src/platform/updates/',
-                           'desktop/app/src/features/updates/', 'tools/release/nsis/'))
-             and 'windows' in classify(p) for p in files or ()):
-        targets.update(('windows', 'windows-package'))
+    if packages:
+        targets.update(('windows', 'linux', 'windows-package', 'linux-package'))
+    if exhaustive:
+        # Always check the real desktop, Host and updater. Packaging Linux
+        # depends on its own inputs. The two phone builds have their own
+        # push workflow; shared Rust must still compile for both phones.
+        targets.update(DESKTOP | {'host', 'windows-package'})
+        if candidate and not manual:
+            targets.difference_update(('ios', 'android'))
     # Preserve the Host workflow's shared dependency coverage even when a
     # narrower installer or desktop routing rule determines the other jobs.
     host = 'host' in targets or any(
@@ -156,14 +155,9 @@ def plan(event, branch, files, *, full=False, packages=False, reuse=None, releas
             host = False
         else:
             modes = ['release']
-    installer = 'none'
-    if 'windows-package' in targets:
-        installer = installer_mode(files, approved=light_approved,
-                                   force=packages or nightly or not release or branch != 'qubits',
-                                   base=release_base, head=head)
     return {
-        'installer': installer,
-        'diagnostics': (exhaustive or 'diagnostics' in targets) and reuse not in ('full', 'promotion'),
+        'installer': 'light' if 'windows-package' in targets else 'none',
+        'diagnostics': nightly or manual,
         'quick_scope': ('NAMED' if selected else 'FULL') if quick and (mac or windows or linux) else 'NONE',
         'reuse': reuse or '', 'release_base': release_base or '',
         'pr_packages': selected if quick and not reuse else [],
@@ -196,6 +190,7 @@ def main():
     parser.add_argument('--event', default=os.getenv('GITHUB_EVENT_NAME', 'pull_request'))
     parser.add_argument('--branch', default=os.getenv('GITHUB_REF_NAME', 'qubits'))
     parser.add_argument('--full', action='store_true')
+    parser.add_argument('--phone-apps-only', action='store_true')
     parser.add_argument('paths', nargs='*')
     args = parser.parse_args()
     if args.gate:
@@ -213,8 +208,12 @@ def main():
     paths = args.paths or changed_files(base, head, args.event == 'pull_request')
     branch = os.getenv('GITHUB_BASE_REF') if args.event == 'pull_request' else None
     selected = plan(args.event, branch or args.branch, paths, full=full, release_base=release_base,
-                    packages=os.getenv('PACKAGES') == 'true', reuse=os.getenv('PRIOR_MODE'), head=head,
-                    light_approved=os.getenv('NSIS_PARITY') == 'approved-v1')
+                    packages=os.getenv('PACKAGES') == 'true', reuse=os.getenv('PRIOR_MODE'), head=head)
+    if args.phone_apps_only:
+        if args.event != 'push' or args.branch != 'qubits' or not full:
+            raise ValueError('Only a frozen qubits push splits native mobile apps')
+        affected = impacted(paths, release_base, head)
+        selected = {'ios': 'ios' in affected, 'android': 'android' in affected, 'bridge': False}
     print(json.dumps(selected, indent=2))
     if os.getenv('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
@@ -223,7 +222,7 @@ def main():
     if os.getenv('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
             print('### Selected test plan', file=out)
-            print('Changed files', len(paths) if paths else 'unknown or empty — conservative selection', file=out)
+            print('Changed files', len(paths) if paths is not None else 'unknown — conservative selection', file=out)
             for key, value in selected.items():
                 print(f'- {key} · {value}', file=out)
 

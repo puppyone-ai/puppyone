@@ -1,12 +1,9 @@
-//! Appearance's Style (ADE View) and Colors (IDE View): one package is one
-//! whole look. Official and installed packages render as full-width preview
-//! cards (one curated row of 4 by default, expandable to all installed styles),
-//! with "+ New style" in the section header and the chosen style's variants
-//! beneath the cards.
+//! Appearance styles, palette and layout. One package supplies one look.
 use super::super::{
     preference_types::{LeftSidebarLayout, Preferences, WorkspaceView},
     settings_workspace_surface::SettingsWorkspaceSurface,
 };
+use super::AppearancePicker;
 use super::choice_card::{Caption, choice_card, picture_frame};
 use super::workspace_view_settings_view::view_picture;
 use crate::{
@@ -17,22 +14,17 @@ use crate::{
     localization::{t as tr, tf},
     theme::{self, Theme},
     ui::appearance::ActiveAppearance as _,
-    ui::components::{Icon, SettingsSubsection},
+    ui::components::{Button, ButtonVariant, Icon, SettingRow},
 };
 use gpui::{prelude::*, *};
-use gpui_kit::{
-    base::{h_flex, v_flex},
-    component::Sizable as _,
-};
+use gpui_kit::base::{h_flex, v_flex};
 
-/// Four recommended styles and two actions share a 3 × 2 grid.
-const CARD_GAP: f32 = 8.;
-const PICTURE: f32 = 90.;
+const CARD_GAP: f32 = 12.;
 /// Sidebar cards for custom packages; Official uses an equal-width grid.
 const SIDEBAR_CARD: f32 = 118.;
 const SIDEBAR_PICTURE: f32 = 56.;
 /// Default curated presets shown alongside Official in the collapsed first row.
-const FEATURED_STYLES: [&str; 3] = ["board", "paper", "soda"];
+const FEATURED_STYLES: [&str; 4] = ["board", "paper", "soda", "celadon"];
 
 /// The official sidebars; their cards keep the old segment selectors.
 const LAYOUTS: [(LeftSidebarLayout, &str, &str); 6] = [
@@ -85,23 +77,6 @@ fn current(prefs: &Preferences, styles: &[Style]) -> (Option<String>, Option<Str
         Some(id) if styles.iter().any(|s| s.id == id) => (Some(id), None),
         Some(id) => (None, Some(id)),
         None => (None, None),
-    }
-}
-
-/// Wear `style`: its whole look if it has one, its sidebar if it has any
-/// (keeping the one already chosen from it), Official for the rest.
-fn wear(prefs: &mut Preferences, style: &Style) {
-    let exp = &mut prefs.experimental;
-    exp.workbench_template = style.themed.then(|| style.id.clone());
-    let kept = exp
-        .left_sidebar_template
-        .as_ref()
-        .is_some_and(|(package, view)| *package == style.id && style.views.contains(view));
-    if !kept {
-        exp.left_sidebar_template = style
-            .views
-            .first()
-            .map(|view| (style.id.clone(), view.clone()));
     }
 }
 
@@ -220,44 +195,56 @@ fn layout_picture(layout: LeftSidebarLayout, pack: &str, dark: bool, t: Theme) -
     picture_frame(SIDEBAR_PICTURE, t).child(h_flex().size_full().bg(p.sidebar).child(content))
 }
 
-/// Select which package styles to display after `Official`:
-/// - when `expanded`, all styles in catalog order;
-/// - when collapsed, up to 3 styles (total 4 cards with Official), always
-///   including the currently active package first, then `FEATURED_STYLES`, then
-///   remaining packages in catalog order.
+/// Keep cards in place on selection. A non-featured active package takes
+/// the final slot, so returning from the gallery never hides the choice.
 fn visible_styles<'a>(
     styles: &'a [Style],
     selected: Option<&str>,
     expanded: bool,
 ) -> Vec<&'a Style> {
-    if expanded || styles.len() <= FEATURED_STYLES.len() {
+    if expanded {
         return styles.iter().collect();
     }
-    let mut picked: Vec<&'a Style> = Vec::with_capacity(FEATURED_STYLES.len());
-    let mut push_unique = |style: &'a Style| {
-        if picked.len() < FEATURED_STYLES.len() && !picked.iter().any(|s| s.id == style.id) {
-            picked.push(style);
-        }
-    };
-    if let Some(active) = selected
-        && let Some(style) = styles.iter().find(|s| s.id == active)
-    {
-        push_unique(style);
-    }
-    for id in FEATURED_STYLES {
-        if let Some(style) = styles.iter().find(|s| s.id == id) {
-            push_unique(style);
-        }
-    }
+    let mut shown: Vec<_> = FEATURED_STYLES
+        .iter()
+        .filter_map(|id| styles.iter().find(|style| &style.id == id))
+        .collect();
     for style in styles {
-        push_unique(style);
+        if shown.len() == FEATURED_STYLES.len() {
+            break;
+        }
+        if !shown.iter().any(|s| s.id == style.id) {
+            shown.push(style);
+        }
     }
-    picked
+    if let Some(active) = styles.iter().find(|s| Some(s.id.as_str()) == selected)
+        && !shown.iter().any(|s| s.id == active.id)
+    {
+        shown.pop();
+        shown.push(active);
+    }
+    shown
 }
 
-/// A real rendered window preview thumbnail, filling its 16:10 frame cleanly.
-fn preview_picture(image: std::sync::Arc<RenderImage>, height: f32, t: Theme) -> Div {
-    picture_frame(height, t).child(img(image).size_full().object_fit(ObjectFit::Cover))
+/// Inset the real workspace image so its edges remain visible even if
+/// the style and the settings sheet have the same background.
+fn preview_picture(
+    image: std::sync::Arc<RenderImage>,
+    height: f32,
+    tint: Option<Rgba>,
+    t: Theme,
+) -> Div {
+    let mat = theme::mix(tint.unwrap_or(t.sidebar), t.muted, 0.53);
+    picture_frame(height, t)
+        .rounded(px(7.))
+        .bg(mat)
+        .p(px(if height > 100. { 10. } else { 6. }))
+        .child(
+            img(image)
+                .size_full()
+                .rounded(px(4.))
+                .object_fit(ObjectFit::Cover),
+        )
 }
 
 /// Fallback for custom packages that supply a raw wallpaper texture without a
@@ -381,101 +368,57 @@ fn tinted_picture(paper: Rgba, height: f32, t: Theme) -> Div {
     )
 }
 
-/// A theme as a tiny window: sidebar, page, an accent line and a text line.
-fn colour_chip(p: &Theme) -> Div {
-    div()
-        .relative()
-        .flex_shrink_0()
-        .w(px(22.))
-        .h(px(16.))
-        .rounded(px(4.))
-        .overflow_hidden()
-        .bg(p.canvas)
-        .border_1()
-        .border_color(theme::alpha(p.text, 0.18))
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .top_0()
-                .bottom_0()
-                .w(px(8.))
-                .bg(p.sidebar),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(11.))
-                .top(px(4.))
-                .w(px(7.))
-                .h(px(2.))
-                .rounded_full()
-                .bg(p.accent),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(11.))
-                .top(px(8.))
-                .w(px(5.))
-                .h(px(2.))
-                .rounded_full()
-                .bg(theme::alpha(p.text, 0.55)),
-        )
-}
-
-/// A colour choice: its chip and name, lit like a card when chosen.
-fn colour_pill(
-    id: &str,
-    name: String,
-    active: bool,
-    dark: bool,
-    t: Theme,
-) -> gpui_kit::base::Button {
-    let hover_border = theme::mix(t.accent, t.border, 0.42);
-    let hover_bg = theme::mix(t.selected, t.panel, 0.72);
+fn colour_pill(id: &str, name: String, active: bool, t: Theme) -> gpui_kit::base::Button {
     let selector = format!("style-colors-{id}");
+    let day = theme::pack_theme(id, false);
+    let night = theme::pack_theme(id, true);
+    let swatch = div()
+        .relative()
+        .size(px(22.))
+        .rounded_full()
+        .bg(linear_gradient(
+            132.,
+            linear_color_stop(theme::mix(night.sidebar, day.sidebar, 0.42), 0.49),
+            linear_color_stop(day.sidebar, 0.51),
+        ))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .border_1()
+                .border_color(theme::alpha(day.text, 0.16)),
+        )
+        .child(
+            div()
+                .absolute()
+                .right(px(1.))
+                .bottom(px(1.))
+                .size(px(9.))
+                .rounded_full()
+                .border_1()
+                .border_color(day.canvas)
+                .bg(day.accent),
+        );
     gpui_kit::base::Button::new(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
         .accessibility_label(name.clone())
         .selected(active)
+        .tooltip(crate::ui::components::tooltip(name))
         .flex()
         .items_center()
-        .gap(px(7.))
-        .h(px(28.))
-        .pl(px(5.))
-        .pr(px(10.))
+        .justify_center()
+        .size(px(29.))
+        .rounded_full()
         .border_1()
-        .rounded(px(7.))
+        .border_color(if active {
+            t.text
+        } else {
+            theme::alpha(t.text, 0.)
+        })
         .cursor(theme::clickable_cursor())
-        .text_size(px(theme::ty().ui.hint))
-        .when(active, |b| {
-            b.border_color(hover_border)
-                .bg(hover_bg)
-                .text_color(t.text)
-                .font_weight(FontWeight::MEDIUM)
-        })
-        .when(!active, |b| {
-            b.border_color(t.border_subtle)
-                .bg(theme::alpha(t.panel_raised, 0.82))
-                .text_color(t.muted)
-                .hover(move |s| s.border_color(hover_border).bg(hover_bg).text_color(t.text))
-        })
-        .child(colour_chip(&theme::pack_theme(id, dark)))
-        .child(name)
-}
-
-/// A labelled line of choices inside the variants panel.
-fn variant_row(label: SharedString, body: impl IntoElement, t: Theme) -> Div {
-    v_flex()
-        .gap(px(7.))
-        .child(
-            div()
-                .text_size(px(theme::ty().ui.meta))
-                .text_color(t.subtle)
-                .child(label),
-        )
-        .child(body)
+        .hover(move |s| s.border_color(t.muted))
+        .child(swatch)
 }
 
 /// A quiet note under the cards, red for problems.
@@ -489,211 +432,267 @@ fn note(text: impl Into<SharedString>, color: Rgba) -> Div {
         .child(text.into())
 }
 
+/// One catalog backs the compact row, the chooser and the preview. The
+/// built-in style keeps its slot even when it has no bundled thumbnail.
+struct Catalog {
+    default: Option<Style>,
+    styles: Vec<Style>,
+    selected: Option<String>,
+    missing: Option<String>,
+}
+impl Catalog {
+    fn read(state: &Preferences, cx: &mut App) -> Self {
+        let mut styles = ui_templates::global(cx).read(cx).styles();
+        let default = styles
+            .iter()
+            .position(|s| s.id == "default")
+            .map(|i| styles.remove(i));
+        let (selected, missing) = current(state, &styles);
+        Self {
+            default,
+            styles,
+            selected,
+            missing,
+        }
+    }
+    fn active(&self) -> Option<&Style> {
+        self.styles
+            .iter()
+            .find(|s| Some(s.id.as_str()) == self.selected.as_deref())
+    }
+}
+
+fn preview(style: Option<&Style>, pack: &str, height: f32, dark: bool, t: Theme) -> Div {
+    if let Some(image) = style.and_then(|s| s.preview.clone()) {
+        return preview_picture(image, height, style.and_then(|s| s.tint), t);
+    }
+    if let Some(s) = style.filter(|s| s.id != "default") {
+        if let Some(image) = s.picture.clone() {
+            return wallpaper_picture(image, height, dark, t);
+        }
+        if s.colors {
+            return view_picture(
+                WorkspaceView::Agent,
+                &sub_theme_catalog::style_id(&s.id),
+                dark,
+                height,
+                t,
+            );
+        }
+        if let Some(tint) = s.tint {
+            return tinted_picture(tint, height, t);
+        }
+    } else if let Some(image) = ui_templates::official_preview(dark) {
+        return preview_picture(image, height, None, t);
+    }
+    view_picture(WorkspaceView::Agent, pack, dark, height, t)
+}
+
 impl SettingsWorkspaceSurface {
-    /// Preview cards followed by the two actions, the selected source and its variants.
+    pub(super) fn style_preview(
+        &self,
+        state: &Preferences,
+        height: f32,
+        t: Theme,
+        cx: &mut App,
+    ) -> Div {
+        let dark = cx.is_dark();
+        let pack = sub_theme_catalog::worn(state, dark, cx);
+        if state.workspace_view == WorkspaceView::Files {
+            return view_picture(WorkspaceView::Files, &pack, dark, height, t);
+        }
+        let catalog = Catalog::read(state, cx);
+        preview(
+            catalog.active().or(catalog.default.as_ref()),
+            &pack,
+            height,
+            dark,
+            t,
+        )
+    }
+
+    pub(super) fn style_gallery(
+        &self,
+        state: &Preferences,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let catalog = Catalog::read(state, cx);
+        self.style_grid(&catalog, state, true, t, cx)
+    }
+
+    fn style_grid(
+        &self,
+        catalog: &Catalog,
+        state: &Preferences,
+        expanded: bool,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let dark = cx.is_dark();
+        let templates = ui_templates::global(cx);
+        let store = templates.read(cx);
+        let pack = sub_theme_catalog::effective(state.sub_theme_ids.get(dark));
+        let visible = visible_styles(&catalog.styles, catalog.selected.as_deref(), expanded);
+        let items = std::iter::once(catalog.default.as_ref()).chain(visible.into_iter().map(Some));
+        let height = if expanded { 98. } else { 82. };
+        let choices = items.map(|style| {
+            let id = style.map_or("default", |s| s.id.as_str());
+            let official = id == "default";
+            let label = if official {
+                tr("settings.appearance.style.official").to_owned()
+            } else {
+                store
+                    .creative_name(id)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| display_name(id))
+            };
+            let tag = if store.switching_style() == Some(id) {
+                Some(tr("creative.opening").into())
+            } else if store.creative_native(id) {
+                Some("GPUI".into())
+            } else {
+                (!official && style.is_some_and(|s| !s.themed && !s.colors))
+                    .then(|| tr("settings.appearance.style.sidebarOnly").into())
+            };
+            let prefix = if expanded { "gallery" } else { "style" };
+            let selector = format!("{prefix}-{}", if official { "official" } else { id });
+            let active = catalog.selected.as_deref().unwrap_or("default") == id;
+            let chosen = id.to_owned();
+            choice_card(
+                selector,
+                Caption::new(label).tag(tag),
+                active,
+                None,
+                preview(style, &pack, height, dark, t),
+                t,
+            )
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if expanded {
+                    s.dismiss_appearance_picker(cx);
+                }
+                ui_templates::wear_style(&chosen, &s.preferences, cx)
+            }))
+        });
+        div()
+            .w_full()
+            .grid()
+            .grid_cols(if expanded { 4 } else { 5 })
+            .gap(px(CARD_GAP))
+            .children(choices)
+    }
+
     pub(super) fn style_section(
         &self,
         state: &Preferences,
         t: Theme,
         cx: &mut Context<Self>,
     ) -> Div {
+        let catalog = Catalog::read(state, cx);
         let dark = cx.is_dark();
+        let pack = sub_theme_catalog::effective(state.sub_theme_ids.get(dark));
         let templates = ui_templates::global(cx);
-        let mut styles = templates.read(cx).styles();
-        let default = styles
-            .iter()
-            .position(|s| s.id == "default")
-            .map(|i| styles.remove(i));
-        let (selected, missing) = current(state, &styles);
-        // Official's colours are the chosen Sub Theme; a style may bring its own.
-        let pack = sub_theme_catalog::effective(state.sub_theme_ids.get(dark));
-        let worn = sub_theme_catalog::worn(state, dark, cx);
-        let can_expand = styles.len() > FEATURED_STYLES.len();
-        let total_styles = styles.len() + 1;
-
-        let prefs = self.preferences.clone();
-        let reset = templates.clone();
-        let official_picture = match default
-            .and_then(|s| s.preview)
-            .or_else(|| ui_templates::official_preview(dark))
-        {
-            Some(image) => preview_picture(image, PICTURE, t),
-            None => view_picture(WorkspaceView::Agent, &pack, dark, PICTURE, t),
-        };
-        let official = choice_card(
-            "style-official",
-            Caption::new(tr("settings.appearance.style.official")),
-            selected.is_none(),
-            None,
-            official_picture,
-            t,
-        )
-        .on_click(move |_, _, cx| {
-            reset.update(cx, |s, cx| s.select_author(None, cx));
-            prefs.update(cx, |p, cx| {
-                p.change(
-                    |p| {
-                        p.experimental.workbench_template = None;
-                        p.experimental.left_sidebar_template = None;
-                    },
-                    cx,
-                )
-            })
-        });
-        let shown = visible_styles(&styles, selected.as_deref(), self.styles_expanded);
-        let packages = shown.into_iter().map(|style| {
-            let prefs = self.preferences.clone();
-            let colors = style.colors.then(|| sub_theme_catalog::style_id(&style.id));
-            let picture = match (&style.preview, &style.picture, &colors, style.tint) {
-                (Some(image), ..) => preview_picture(image.clone(), PICTURE, t),
-                (None, Some(image), ..) => wallpaper_picture(image.clone(), PICTURE, dark, t),
-                (None, None, Some(colors), _) => {
-                    view_picture(WorkspaceView::Agent, colors, dark, PICTURE, t)
-                }
-                (None, None, None, Some(tint)) => tinted_picture(tint, PICTURE, t),
-                (None, None, None, None) => {
-                    view_picture(WorkspaceView::Agent, &pack, dark, PICTURE, t)
-                }
-            };
-            let tag = (!style.themed && !style.colors)
-                .then(|| tr("settings.appearance.style.sidebarOnly").into());
-            let chosen = style.clone();
-            let reset = templates.clone();
-            choice_card(
-                format!("style-{}", style.id),
-                Caption::new(
-                    templates
-                        .read(cx)
-                        .creative_name(&style.id)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| display_name(&style.id)),
-                )
-                .tag(tag),
-                selected.as_deref() == Some(style.id.as_str()),
-                None,
-                picture,
-                t,
-            )
-            .on_click(move |_, _, cx| {
-                reset.update(cx, |s, cx| s.select_author(None, cx));
-                prefs.update(cx, |p, cx| p.change(|p| wear(p, &chosen), cx))
-            })
-        });
-
-        let toggle_all = can_expand.then(|| {
-            let expanded = self.styles_expanded;
-            let label: SharedString = if expanded {
-                tr("settings.appearance.style.showLess").into()
-            } else {
-                tf(
-                    "settings.appearance.style.showAll",
-                    &[("count", total_styles.to_string().into())],
-                )
-                .into()
-            };
-            let icon = if expanded {
-                "chevron-up"
-            } else {
-                "chevron-down"
-            };
-            choice_card(
-                "style-toggle-all",
-                Caption::new(label),
-                false,
-                None,
-                picture_frame(PICTURE, t)
-                    .justify_center()
-                    .child(Icon::new(icon).with_size(px(23.)).color(t.subtle)),
-                t,
-            )
-            .on_click(cx.listener(|s, _, _, cx| {
-                s.styles_expanded = !s.styles_expanded;
-                cx.notify();
-            }))
-        });
-
-        let new_style = choice_card(
-            "style-new",
-            Caption::new(tr("settings.appearance.style.new")),
-            false,
-            None,
-            picture_frame(PICTURE, t)
-                .justify_center()
-                .child(Icon::new("plus").with_size(px(26.)).color(t.accent)),
-            t,
-        )
-        .on_click(cx.listener(move |surface, _, window, cx| {
-            surface.styles_expanded = false;
-            window.dispatch_action(Box::new(sub_theme_catalog::NewCreative), cx);
-            cx.notify();
-        }));
-
-        let header = div()
+        let header = h_flex()
+            .w_full()
+            .justify_between()
             .text_size(px(theme::ty().ui.meta))
-            .line_height(px(18.))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(t.subtle)
-            .child(tr("settings.appearance.style.title"));
-        let grid = div()
-            .w_full()
-            .grid()
-            .grid_cols(3)
-            .gap(px(CARD_GAP))
-            .child(official)
-            .children(packages)
-            .children(toggle_all)
-            .child(new_style);
-
-        let variants = match &selected {
-            None => Some(self.official_variants(state, &pack, dark, t, cx)),
-            Some(id) => styles
-                .iter()
-                .find(|s| &s.id == id)
-                .filter(|s| s.views.len() > 1)
-                .map(|s| self.package_sidebars(state, s, &worn, dark, t, cx)),
+            .text_color(t.muted)
+            .child(tr("settings.appearance.style.title"))
+            .when(catalog.styles.len() > FEATURED_STYLES.len(), |h| {
+                h.child(
+                    Button::new("style-toggle-all")
+                        .variant(ButtonVariant::Ghost)
+                        .label(tf(
+                            "settings.appearance.style.showAll",
+                            &[("count", (catalog.styles.len() + 1).to_string().into())],
+                        ))
+                        .trailing(Icon::new("chevron-right"))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.show_appearance_picker(AppearancePicker::Styles, cx)
+                        })),
+                )
+            });
+        let mut section = v_flex().w_full().gap(px(6.)).child(
+            v_flex()
+                .w_full()
+                .px(px(10.))
+                .gap(px(8.))
+                .child(header)
+                .child(self.style_grid(&catalog, state, false, t, cx)),
+        );
+        let store = templates.read(cx);
+        let sidebar = match catalog.active() {
+            None => {
+                section = section.child(self.colors_picker(state, &pack, dark, t));
+                let layout = store.settings_layout(state);
+                let (_, key, _) = LAYOUTS
+                    .iter()
+                    .find(|(l, _, _)| *l == layout)
+                    .expect("all sidebar layouts");
+                let name = tr(&format!("settings.experimental.leftSidebarLayout.{key}")).to_owned();
+                let icon = match layout {
+                    LeftSidebarLayout::ComputerGrid => "layout-grid",
+                    LeftSidebarLayout::Tree => "list-tree",
+                    LeftSidebarLayout::ComputerRail => "panel-left",
+                    LeftSidebarLayout::MachineSections => "rows-3",
+                    LeftSidebarLayout::TwoLine => "list",
+                    LeftSidebarLayout::Arc => "monitor",
+                };
+                Some((name, icon))
+            }
+            Some(style) if style.views.len() > 1 => {
+                let view = state
+                    .experimental
+                    .left_sidebar_template
+                    .as_ref()
+                    .filter(|(id, view)| id == &style.id && style.views.contains(view))
+                    .map_or(&style.views[0], |(_, view)| view);
+                Some((display_name(view), "panel-left"))
+            }
+            Some(_) => None,
         };
-        let missing = missing.map(|id| {
-            note(
-                tf(
-                    "settings.appearance.style.missing",
-                    &[("name", display_name(&id).into())],
-                ),
-                t.danger,
+        section
+            .when_some(sidebar, |s, (label, icon)| {
+                s.child(
+                    SettingRow::new(tr("settings.experimental.leftSidebarLayout.title")).control(
+                        Button::new("appearance-sidebar")
+                            .variant(ButtonVariant::Ghost)
+                            .icon(icon)
+                            .label(label)
+                            .trailing(Icon::new("chevron-right"))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.show_appearance_picker(AppearancePicker::Sidebar, cx)
+                            })),
+                    ),
+                )
+            })
+            .children(catalog.missing.map(|id| {
+                note(
+                    tf(
+                        "settings.appearance.style.missing",
+                        &[("name", display_name(&id).into())],
+                    ),
+                    t.danger,
+                )
+            }))
+            .children(
+                store
+                    .diagnostic()
+                    .map(|error| note(error.to_owned(), t.danger)),
             )
-        });
-        let problem = templates
-            .read(cx)
-            .diagnostic()
-            .map(|error| note(error.to_owned(), t.danger));
-
-        v_flex()
-            .w_full()
-            .px(px(10.))
-            .gap(px(10.))
-            .child(header)
-            .child(grid)
-            .children(missing)
-            .children(problem)
-            .children(variants)
     }
 
-    /// Standalone Colors subsection for IDE View (where ADE's Style picker is hidden).
-    pub(super) fn ide_colors(&self, state: &Preferences, t: Theme, cx: &App) -> SettingsSubsection {
+    pub(super) fn ide_colors(&self, state: &Preferences, t: Theme, cx: &App) -> Div {
         let dark = cx.is_dark();
-        let pack = sub_theme_catalog::effective(state.sub_theme_ids.get(dark));
-        SettingsSubsection::new()
-            .title(tr("settings.appearance.style.colors"))
-            .child(
-                div()
-                    .w_full()
-                    .px(px(10.))
-                    .py(px(4.))
-                    .child(self.colors_picker(state, &pack, dark, t)),
-            )
+        self.colors_picker(
+            state,
+            &sub_theme_catalog::effective(state.sub_theme_ids.get(dark)),
+            dark,
+            t,
+        )
     }
 
-    /// Official colour pills (shared between Official's variants in ADE and
-    /// the standalone Colors subsection in IDE).
     fn colors_picker(&self, state: &Preferences, pack: &str, dark: bool, t: Theme) -> Div {
         let requested = state.sub_theme_ids.get(dark).to_owned();
         let colours: Vec<_> = theme::pack_choices()
@@ -711,12 +710,21 @@ impl SettingsWorkspaceSurface {
                 &[("id", requested.clone().into())],
             )
         });
+        let selected_name = colours
+            .iter()
+            .find(|(id, _)| *id == lit)
+            .map(|(_, n)| n.clone());
         let pills = h_flex()
+            .min_w_0()
+            .justify_end()
+            .text_size(px(theme::ty().ui.meta))
+            .text_color(t.muted)
+            .children(selected_name)
             .flex_wrap()
             .gap(px(6.))
             .children(colours.into_iter().map(|(id, name)| {
                 let prefs = self.preferences.clone();
-                colour_pill(&id, name, id == lit, dark, t).on_click(move |_, _, cx| {
+                colour_pill(&id, name, id == lit, t).on_click(move |_, _, cx| {
                     let id = id.clone();
                     prefs.update(cx, |p, cx| p.change(|p| p.sub_theme_ids.set(dark, id), cx))
                 })
@@ -758,26 +766,24 @@ impl SettingsWorkspaceSurface {
 
         v_flex()
             .gap(px(6.))
-            .child(pills)
+            .child(SettingRow::new(tr("settings.appearance.style.colors")).control(pills))
             .children(missing.map(|m| note(m, t.danger)))
             .children(font_override)
     }
 
-    /// Official's own variants: its colours and sidebars.
-    fn official_variants(
-        &self,
-        state: &Preferences,
-        pack: &str,
-        dark: bool,
-        t: Theme,
-        cx: &mut App,
-    ) -> Div {
+    pub(super) fn sidebar_choices(&self, state: &Preferences, t: Theme, cx: &mut App) -> Div {
+        let dark = cx.is_dark();
+        let catalog = Catalog::read(state, cx);
+        let pack = sub_theme_catalog::worn(state, dark, cx);
+        if let Some(style) = catalog.active() {
+            return self.package_sidebars(state, style, &pack, dark, t, cx);
+        }
         let templates = ui_templates::global(cx);
         let layout = templates.read(cx).settings_layout(state);
         let sidebars = div()
             .w_full()
             .grid()
-            .grid_cols(LAYOUTS.len() as u16)
+            .grid_cols(3)
             .gap(px(CARD_GAP))
             .children(LAYOUTS.into_iter().map(|(choice, key, slug)| {
                 let prefs = self.preferences.clone();
@@ -788,7 +794,7 @@ impl SettingsWorkspaceSurface {
                     ))),
                     layout == choice,
                     None,
-                    layout_picture(choice, pack, dark, t),
+                    layout_picture(choice, &pack, dark, t),
                     t,
                 )
                 .on_click(move |_, _, cx| {
@@ -804,17 +810,11 @@ impl SettingsWorkspaceSurface {
                 })
             }));
 
-        variants_panel(t)
-            .child(variant_row(
-                tr("settings.appearance.style.colors").into(),
-                self.colors_picker(state, pack, dark, t),
-                t,
-            ))
-            .child(variant_row(
-                tr("settings.appearance.style.sidebar").into(),
-                sidebars,
-                t,
-            ))
+        v_flex()
+            .w_full()
+            .gap(px(14.))
+            .child(sidebars)
+            .child(self.ade_sidebar(state, cx))
     }
 
     /// A package's own sidebars, when it brings more than one.
@@ -851,27 +851,12 @@ impl SettingsWorkspaceSurface {
                 })
             })
         });
-        variants_panel(t).child(variant_row(
-            tr("settings.appearance.style.sidebar").into(),
-            h_flex()
-                .flex_wrap()
-                .gap(px(6.))
-                .children(cards.collect::<Vec<_>>()),
-            t,
-        ))
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap(px(8.))
+            .children(cards.collect::<Vec<_>>())
     }
-}
-
-/// The panel under the cards that holds the chosen style's variants.
-fn variants_panel(t: Theme) -> Div {
-    v_flex()
-        .w_full()
-        .gap(px(14.))
-        .p(px(12.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(t.border_subtle)
-        .bg(theme::alpha(t.text, 0.025))
 }
 
 #[cfg(test)]

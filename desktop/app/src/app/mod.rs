@@ -9,6 +9,7 @@ use crate::{
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
 mod active_context;
+mod ade_intro;
 pub(crate) mod agent_bench;
 mod agent_sidebar;
 mod appearance;
@@ -22,6 +23,7 @@ mod cloud_computer_ui;
 mod cloud_members_ui;
 pub(crate) mod coachmarks;
 mod command;
+mod computer_guide;
 mod context;
 mod create_machine;
 mod dialogs;
@@ -29,6 +31,7 @@ mod editor_area;
 mod editor_start;
 mod editor_workbench;
 mod explorer;
+mod transfer;
 mod file_mode;
 mod file_sheet;
 mod header;
@@ -77,6 +80,7 @@ pub struct Shell {
     agent: agent_bench::AgentCore,
     /// First-class Context core: per-project Explorer session and view.
     explorer: explorer::ExplorerPane,
+    transfers: Entity<transfer::Transfers>,
     /// First-class Context core: editor area (main canvas in Files view, Context Drawer Preview in Agent view).
     editor: Entity<editor_area::EditorArea>,
     /// First-class Context core auxiliaries: Git source control, Cloud history, and remote host tools.
@@ -86,6 +90,7 @@ pub struct Shell {
     /// The Header, its popovers, the project rail and the introductions.
     chrome: Entity<chrome::WindowChrome>,
     home: Entity<home::Homepage>,
+    intro: ade_intro::Intro,
     /// The window's Cloud: catalog, association, publication, Agents, Share.
     cloud: Entity<window_cloud::WindowCloud>,
     /// Window dialogs, bottom to top, and the Settings and Help content.
@@ -273,6 +278,7 @@ impl Shell {
         })
         .detach();
         let mut s = Self {
+            transfers: transfer::Transfers::attach(&explorer_session, &docs, &agent.sidebar, &sidebar, cx),
             session: session::WindowSession::new(docs, project, key.clone()),
             agent,
             explorer: explorer::ExplorerPane {
@@ -290,6 +296,7 @@ impl Shell {
             dialogs,
             file: None,
             applied_view: initial_view,
+            intro: ade_intro::Intro::for_launch(plan.restore_last),
             frame: WindowFrame::new(focus),
         };
         s.wire(&s.session.docs.clone(), Self::woke, window, cx);
@@ -304,6 +311,7 @@ impl Shell {
         s.wire(&s.panes.clone(), Self::pane_event, window, cx);
         s.wire(&s.explorer.session.clone(), Self::explorer_session_event, window, cx);
         s.wire(&s.explorer.view.clone(), Self::explorer_event, window, cx);
+        s.wire(&s.transfers, |s, err, _, cx| s.show_error(err.0, cx), window, cx);
         s.wire(&s.prefs.store.clone(), Self::preferences_event, window, cx);
         s.wire_core_preferences(cx);
         cx.observe_in(&s.editor, window, |s, _, w, cx| s.sync_window_title(w, cx))
@@ -479,6 +487,7 @@ impl Shell {
     }
     fn modal(&self, cx: &App) -> bool {
         !self.dialogs.read(cx).is_empty()
+            || self.transfers.read(cx).choosing()
             || (self.files(cx).error.is_some() && !self.files(cx).cloud_conflict())
     }
     fn show_error(&mut self, error: impl Into<String>, cx: &mut Context<Self>) {
@@ -608,13 +617,12 @@ impl Shell {
 }
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::platform::watchdog::activity("shell.render");
-        #[cfg(test)]
-        {
-            self.frame.frames += 1;
-        }
+        self.frame.begin_render(window, cx);
         let size = window.viewport_size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
+        if let Some(page) = ade_intro::page(self, window, cx) {
+            return page;
+        }
         let (t, file, home) = (cx.palette(), self.file_mode(), self.home_visible(cx));
         let is_agent = self.is_agent_view(cx);
         let rail = self.active_rail_width(cx);
@@ -668,9 +676,6 @@ impl Render for Shell {
             window.request_animation_frame();
         }
         self.sync_web_hosts(crossing, window, cx);
-        if !self.frame.captured && std::env::var_os("PUPPYONE_SCREENSHOT").is_some() {
-            cx.defer_in(window, |s, w, cx| s.capture_tick(w, cx));
-        }
         let weak = cx.weak_entity();
         let mut root = on_shell_actions(
             div()
@@ -699,7 +704,7 @@ impl Render for Shell {
                     .unwrap_or_else(|| Empty.into_any_element()),
             );
             if !opening && html_chat_shown {
-                root = root.children(panes::edges(&self.panes, &panes, w, 0., false, window, cx));
+                root = root.children(panes::edges(&self.panes, &panes, w, 0., window, cx));
             }
             return root.child(self.dialogs.clone());
         }
@@ -783,7 +788,9 @@ impl Render for Shell {
                 cx,
             )
         };
-        root.children(layers).child(self.dialogs.clone())
+        root.children(layers)
+            .child(self.transfers.clone())
+            .child(self.dialogs.clone())
     }
 }
 

@@ -1,6 +1,7 @@
 //! Port of `settings/main/*` and the `SettingsView.tsx` page switch.
 mod account_settings_view;
 mod appearance_settings_view;
+pub(super) use appearance_settings_view::AppearancePicker;
 mod choice_card;
 mod cloud_computer_settings_view;
 mod create_new_settings_view;
@@ -12,6 +13,7 @@ mod machine_livery_view;
 mod machine_settings_view;
 mod other_app_imports_settings_view;
 mod other_computers_settings_view;
+pub(super) use other_computers_settings_view::{AccessDialog, AccessPage};
 pub(crate) mod plan;
 mod privacy_settings_view;
 mod repository_settings_views;

@@ -10,44 +10,14 @@ struct ComputerScreen: View {
     var body: some View {
         let status = store.screenStatus(c.id)
         VStack(alignment: .leading, spacing: 0) {
-            TabStrip(tab: .screen) {
-                HStack(spacing: 10) {
-                    if status.live {
-                        Circle().fill(PO.ok).frame(width: 7, height: 7)
-                        ViewThatFits(in: .horizontal) {
-                            if let resolution = status.resolution {
-                                Text("\(status.label) · \(resolution)").monospacedDigit().fixedSize()
-                            }
-                            Text(status.label)
-                        }
-                        Button(action: openFullScreen) {
-                            ViewThatFits(in: .horizontal) {
-                                Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right").fixedSize()
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            }
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Full screen")
-                        .accessibilityIdentifier("screen-fullscreen")
-                    } else {
-                        Text(status.label).lineLimit(2)
-                    }
-                }
-            }
+            ScreenStrip(status: status, feed: store.screenFeed(c.id), openFullScreen: openFullScreen)
             VStack(spacing: 12) {
                 if c.isPersonalHost && !c.status.isUp {
                     Notice(title: c.paused ? "Access paused" : "Computer offline", text: nil)
                 } else {
-                    ScreenWithControl(cid: c.id, radius: 20)
+                    ScreenWithControl(cid: c.id)
                         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(PO.edge))
-                }
-                if let feed = store.screenFeed(c.id), feed.displays.count > 1 {
-                    Menu("Choose display") {
-                        ForEach(feed.displays, id: \.self) { id in Button(id) { feed.selectDisplay(id) } }
-                    }
                 }
                 if !store.capabilities.liveScreen && c.status == .asleep && store.capabilities.computerActions {
                     Button("Wake") { store.wakeComputer(c.id) }.buttonStyle(QuietButtonStyle())
@@ -64,14 +34,97 @@ struct ComputerScreen: View {
                     .accessibilityIdentifier("screen-message")
                 }
                 if status.live && store.canEnableInput(c.id) {
-                    let mine = store.inputEnabled(c.id)
-                    Button(mine ? "Disable Input" : "Enable Input") { store.toggleInput(c.id) }
+                    Button("Enable Input") { store.toggleInput(c.id) }
                         .buttonStyle(InkButtonStyle(height: 50))
                         .accessibilityIdentifier("screen-input")
-                    if mine {
-                        Text("You can click and type. Agents may still interact with this screen.")
-                            .font(PO.note).foregroundStyle(PO.muted)
+                    Text("Agents may still interact with this screen.")
+                        .font(PO.note).foregroundStyle(PO.muted)
+                }
+            }
+            .padding(.horizontal, 16).padding(.top, 4)
+        }
+    }
+}
+
+private struct ScreenStrip: View {
+    let status: ScreenStatus
+    let feed: ScreenFeed?
+    let openFullScreen: () -> Void
+    var stop: (() -> Void)?
+
+    var body: some View {
+        TabStrip(tab: .screen) {
+            HStack(spacing: 10) {
+                if let stop {
+                    Button(action: stop) {
+                        ViewThatFits(in: .horizontal) {
+                            Label("Disable Input", systemImage: "stop.circle").fixedSize()
+                            Image(systemName: "stop.circle")
+                        }
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
+                    .accessibilityLabel("Disable Input")
+                    .accessibilityIdentifier("screen-input")
+                } else if status.live {
+                    Circle().fill(PO.ok).frame(width: 7, height: 7)
+                    ViewThatFits(in: .horizontal) {
+                        if let resolution = status.resolution {
+                            Text("\(status.label) · \(resolution)").monospacedDigit().fixedSize()
+                        }
+                        Text(status.label)
+                    }
+                } else {
+                    Text(status.label).lineLimit(2)
+                }
+                if let feed, feed.displays.count > 1 {
+                    Menu {
+                        ForEach(feed.displays, id: \.self) { id in
+                            Button(id) { feed.selectDisplay(id) }
+                        }
+                    } label: {
+                        Image(systemName: "display.2").frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Choose display")
+                }
+                if status.live {
+                    Button(action: openFullScreen) {
+                        ViewThatFits(in: .horizontal) {
+                            Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right").fixedSize()
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Full screen")
+                    .accessibilityIdentifier("screen-fullscreen")
+                }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+struct ControlledScreen: View {
+    @Environment(AppStore.self) private var store
+    let c: Computer
+    let feed: ScreenFeed
+    let openFullScreen: () -> Void
+    @State private var typing = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScreenStrip(status: store.screenStatus(c.id), feed: feed, openFullScreen: {
+                typing = false
+                openFullScreen()
+            }, stop: { feed.releaseInput() })
+            VStack(spacing: 12) {
+                ScreenWithControl(cid: c.id)
+                    .layoutPriority(1)
+                if typing {
+                    Spacer(minLength: 0)
+                    ScreenKeyboard(feed: feed, name: c.name) { typing = false }
+                } else {
+                    ScreenTrackpad(feed: feed) { typing = true }
                 }
             }
             .padding(.horizontal, 16).padding(.top, 4)

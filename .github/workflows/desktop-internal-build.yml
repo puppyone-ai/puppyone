@@ -1,21 +1,55 @@
 name: Desktop Internal Release
+run-name: Internal · ${{ inputs.publish_release && 'Publish with live acceptance' || 'Rehearsal only (no promotion)' }} · ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: Publish the verified bundle to GitHub Releases and Cloudflare R2
+        description: Run protected live acceptance and publish Internal (off = rehearsal only, ineligible for Stable)
         type: boolean
         default: false
 
 permissions:
   contents: read
 
-env:
-  NSIS_PARITY: ${{ vars.DESKTOP_NSIS_PARITY }}
-
 jobs:
+  staging-preflight:
+    name: Check staging access before starting expensive builds
+    if: inputs.publish_release && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/qubits')
+    environment: staging-live-tests
+    runs-on: ${{ vars.CLOUD_SCREEN_RUNNER || 'macos-15' }}
+    permissions: {}
+    timeout-minutes: 3
+    steps:
+      # Never check out candidate code or pass secret values to this runner.
+      - name: Require the four protected live inputs
+        env:
+          EMAIL_OK: ${{ secrets.STAGING_ACCOUNT_EMAIL != '' }}
+          PASSWORD_OK: ${{ secrets.STAGING_ACCOUNT_PASSWORD != '' }}
+          URL_OK: ${{ secrets.STAGING_SUPABASE_URL != '' }}
+          KEY_OK: ${{ secrets.STAGING_SUPABASE_ANON_KEY != '' }}
+        run: |
+          if [[ "$EMAIL_OK:$PASSWORD_OK:$URL_OK:$KEY_OK" != true:true:true:true ]]; then
+            echo '::error::Missing staging-live-tests credentials. Check the four staging inputs before retrying.'
+            exit 1
+          fi
+
+      - name: Check the same Screen runner and relay used by live acceptance
+        env:
+          CONTAINER: ${{ vars.CLOUD_SCREEN_DOCKER_CONTAINER }}
+        run: |
+          if [[ -z "$CONTAINER" ]] || ! command -v docker >/dev/null ||
+             [[ "$(docker inspect --type container --format '{{.State.Running}}' -- "$CONTAINER")" != true ]]; then
+            echo "::error::Provision the Screen runner and running relay before compiling Internal."
+            exit 1
+          fi
+
   freeze:
+    needs: staging-preflight
+    if: >-
+      !cancelled() && (needs.staging-preflight.result == 'success' ||
+      (needs.staging-preflight.result == 'skipped' && (!inputs.publish_release ||
+       (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/qubits'))))
     name: Pin the exact push before speculative compilation
     runs-on: ubuntu-24.04
     permissions:
@@ -24,6 +58,7 @@ jobs:
     outputs:
       built_at: ${{ steps.identity.outputs.built_at }}
       run: ${{ steps.pin.outputs.run }}
+      gate_group: ${{ steps.pin.outputs.group }}
     steps:
       - name: Reject other branches and tags before checkout
         run: '[[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/qubits ]]'
@@ -36,6 +71,21 @@ jobs:
         run: python3 -B tools/ci_components.py pin
       - id: identity
         run: echo "built_at=$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.22.3
+      - name: Check Internal version before compiling
+        env:
+          BUILT_AT: ${{ steps.identity.outputs.built_at }}
+        run: |
+          node scripts/prepare-desktop-build.mjs --channel internal --build-number "$GITHUB_RUN_NUMBER" \
+            --built-at "$BUILT_AT" --commit "$GITHUB_SHA" --target macos-arm64 --github-output "$RUNNER_TEMP/internal-identity"
+          node scripts/verify-desktop-release-version.mjs --channel internal \
+            --candidate-version "$(sed -n 's/^version=//p' "$RUNNER_TEMP/internal-identity")"
+          if [[ "${{ inputs.publish_release }}" != true ]]; then
+            echo "### Rehearsal only — no publication or Stable promotion" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   mac-app:
     needs: freeze
@@ -82,10 +132,15 @@ jobs:
       STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
 
   resolve:
-    name: Resolve shared Internal release identity
-    needs: freeze
+    name: Verify pinned acceptance after component compilation
+    needs: [freeze, mac-app, mac-sdk]
+    # Let Actions queue this read-only job behind the pinned desktop CI.
+    # Publication jobs never participate in candidate cancellation.
+    concurrency:
+      group: ${{ needs.freeze.outputs.gate_group }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 175
+    timeout-minutes: 5
     permissions:
       actions: read
       contents: read
@@ -96,10 +151,10 @@ jobs:
       PINNED_PUSH: ${{ needs.freeze.outputs.run }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - name: Wait for the pinned validation, never substitute an earlier green run
+      - name: Check the pinned validation after leaving the queue
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B tools/ci_components.py wait
+        run: python3 -B tools/ci_components.py verify
       - name: Verify green source branch
         id: source_ci
         env:
@@ -151,10 +206,10 @@ jobs:
     timeout-minutes: 240
     permissions:
       actions: read
-      attestations: write
       contents: read
-      id-token: write
     outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      viewer_id: ${{ steps.viewers.outputs.artifact-id }}
       artifact_name: ${{ steps.release.outputs.artifact_name }}
       release_name: ${{ steps.release.outputs.release_name }}
       release_tag: ${{ steps.release.outputs.tag }}
@@ -399,18 +454,8 @@ jobs:
             --tag "${RELEASE_TAG}" \
             --commit "${GITHUB_SHA}"
 
-      - name: Attest published binaries and checksums
-        if: ${{ inputs.publish_release }}
-        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4
-        with:
-          subject-path: |
-            artifacts/desktop-release-bundle/assets/*
-            artifacts/desktop-release-bundle/release.json
-            artifacts/desktop-release-bundle/build-info.json
-            artifacts/desktop-release-bundle/SHA256SUMS
-            artifacts/viewer-packs/*
-
       - name: Upload build-once release bundle
+        id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ steps.release.outputs.artifact_name }}
@@ -419,6 +464,7 @@ jobs:
           retention-days: 30
 
       - name: Upload build-once viewer packs
+        id: viewers
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ steps.release.outputs.artifact_name }}-viewer-packs
@@ -428,15 +474,14 @@ jobs:
 
   build-windows:
     name: Build unsigned Windows x64 Rust release once
-    needs: [resolve, win-app, win-sdk]
+    needs: [freeze, win-app, win-sdk]
     runs-on: windows-2025
     timeout-minutes: 120
     permissions:
       actions: read
-      attestations: write
       contents: read
-      id-token: write
     outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_name: ${{ steps.release.outputs.artifact_name }}-windows-x64
       release_name: ${{ steps.release.outputs.release_name }}
       release_tag: ${{ steps.release.outputs.tag }}
@@ -469,7 +514,7 @@ jobs:
           node scripts/prepare-desktop-build.mjs \
             --channel internal \
             --build-number "${GITHUB_RUN_NUMBER}" \
-            --built-at "${{ needs.resolve.outputs.built_at }}" \
+            --built-at "${{ needs.freeze.outputs.built_at }}" \
             --commit "${GITHUB_SHA}" \
             --target windows-x64 \
             --github-output "${GITHUB_OUTPUT}"
@@ -524,7 +569,7 @@ jobs:
         env:
           APP_DIGEST: ${{ needs.win-app.outputs.digest }}
           SDK_DIGEST: ${{ needs.win-sdk.outputs.digest }}
-          COMPONENT_TIMESTAMP: ${{ needs.resolve.outputs.built_at }}
+          COMPONENT_TIMESTAMP: ${{ needs.freeze.outputs.built_at }}
         run: python -B tools/ci_components.py restore
 
       - name: Build unsigned Windows Rust Internal package
@@ -643,17 +688,8 @@ jobs:
           --commit "$env:GITHUB_SHA"
           --target windows-x64
 
-      - name: Attest published Windows Internal binaries and checksums
-        if: ${{ inputs.publish_release }}
-        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4
-        with:
-          subject-path: |
-            artifacts/desktop-release-bundle/assets/*
-            artifacts/desktop-release-bundle/release.json
-            artifacts/desktop-release-bundle/build-info.json
-            artifacts/desktop-release-bundle/SHA256SUMS
-
       - name: Upload build-once Windows Internal release bundle
+        id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ steps.release.outputs.artifact_name }}-windows-x64
@@ -661,9 +697,60 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  attest:
+    name: Attest verified Internal bundles after both installations and live acceptance
+    needs: [build, build-windows, live]
+    if: inputs.publish_release && needs.live.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+    steps:
+      - name: Require immutable artifact IDs before downloading
+        env:
+          MAC: ${{ needs.build.outputs.artifact_id }}
+          PACKS: ${{ needs.build.outputs.viewer_id }}
+          WINDOWS: ${{ needs.build-windows.outputs.artifact_id }}
+        run: '[[ "$MAC:$PACKS:$WINDOWS" =~ ^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          merge-multiple: true
+          path: artifacts/desktop-release-bundle
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.build.outputs.viewer_id }}
+          merge-multiple: true
+          path: artifacts/viewer-packs
+      - name: Attest published binaries and checksums
+        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4
+        with:
+          subject-path: |
+            artifacts/desktop-release-bundle/assets/*
+            artifacts/desktop-release-bundle/release.json
+            artifacts/desktop-release-bundle/build-info.json
+            artifacts/desktop-release-bundle/SHA256SUMS
+            artifacts/viewer-packs/*
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.build-windows.outputs.artifact_id }}
+          merge-multiple: true
+          path: artifacts/windows-bundle
+      - name: Attest published Windows Internal binaries and checksums
+        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4
+        with:
+          subject-path: |
+            artifacts/windows-bundle/assets/*
+            artifacts/windows-bundle/release.json
+            artifacts/windows-bundle/build-info.json
+            artifacts/windows-bundle/SHA256SUMS
+
   publish:
     name: Publish GitHub and R2 release
-    needs: [build, build-windows, live]
+    needs: [build, build-windows, live, attest]
     if: inputs.publish_release && needs.live.result == 'success'
     permissions:
       contents: write
@@ -700,3 +787,18 @@ jobs:
       target_id: windows-x64
       verify_tag: false
     secrets: inherit
+
+  promotion-ready:
+    name: Internal published · ${{ needs.build.outputs.release_tag }} · CI ${{ needs.freeze.outputs.run }}
+    needs: [freeze, build, build-windows, live, attest, publish, publish-windows]
+    if: inputs.publish_release && success()
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Record the matching published pair for Stable
+        env:
+          MAC_TAG: ${{ needs.build.outputs.release_tag }}
+          WINDOWS_TAG: ${{ needs.build-windows.outputs.release_tag }}
+        run: |
+          [[ -n "$MAC_TAG" && "$MAC_TAG" == "$WINDOWS_TAG" ]]
+          echo "### $MAC_TAG · $GITHUB_SHA · both installations, live checks and distribution passed" >> "$GITHUB_STEP_SUMMARY"
