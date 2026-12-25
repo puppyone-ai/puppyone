@@ -111,6 +111,17 @@ pub trait AgentSessionPort: Send + Sync {
         ))
     }
 
+    /// Private local Host only. A missing update is a read.
+    fn chat_computers(
+        &self,
+        _session_id: String,
+        _update: Option<super::ChatComputerUpdate>,
+    ) -> Result<Vec<super::ChatComputer>, SessionPortError> {
+        Err(SessionPortError::unsupported(
+            "Chat computers require local Host support.",
+        ))
+    }
+
     /// Lists recent sessions on this machine.
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError>;
 
@@ -353,15 +364,9 @@ fn text_layout(run: &DurableRun) -> TextLayout {
         };
     }
     let at = |offset: Option<u64>| {
-        let mut at = offset.map_or(text.len(), |offset| {
-            usize::try_from(offset)
-                .unwrap_or(usize::MAX)
-                .min(text.len())
-        });
-        while !text.is_char_boundary(at) {
-            at -= 1;
-        }
-        at
+        offset.map_or(text.len(), |n| {
+            super::super::chat_replay::tool_boundary(text, n)
+        })
     };
     let mut steps: Vec<_> = visible
         .map(|(index, tool)| {

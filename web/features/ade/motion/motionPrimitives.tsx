@@ -76,6 +76,8 @@ export interface CollapsiblePaneFrameProps extends Omit<HTMLAttributes<HTMLDivEl
   resizeHandle?: ReactNode;
   /** Keeps the gutter mounted while its drag previews a collapse (it holds the pointer capture). */
   keepResizeHandle?: boolean;
+  /** Preserve a visited file browser's navigation and scroll position. */
+  keepMounted?: boolean;
   /**
    * What the collapsed pane keeps on screen, at `collapsedWidth` (the web
    * sidebar's rail). The frame then closes to that width instead of 0, the
@@ -178,6 +180,7 @@ export function CollapsiblePaneFrame({
   frameRef,
   resizeHandle,
   keepResizeHandle = false,
+  keepMounted,
   collapsedContent,
   collapsedWidth = 0,
   className,
@@ -238,7 +241,7 @@ export function CollapsiblePaneFrame({
   };
 
   const phase = paneFramePhase(resizing, snapshot);
-  const contentMounted = open || snapshot.transitioning || resizing || keepResizeHandle;
+  const contentMounted = [open, snapshot.transitioning, resizing, keepResizeHandle].some(Boolean);
   const hasCollapsedLayer = collapsedContent !== undefined && collapsedWidth > 0;
   const mergedStyle = paneFrameStyle(style, open, width, hasCollapsedLayer ? collapsedWidth : 0);
 
@@ -264,9 +267,10 @@ export function CollapsiblePaneFrame({
       onTransitionEnd={handleTransitionEnd}
     >
       <div className="ade-collapsible-viewport">
-        {contentMounted && (
+        {(contentMounted || keepMounted) && (
           <div
             className="ade-collapsible-content"
+            style={contentMounted ? undefined : { visibility: 'hidden' }}
             aria-hidden={!open ? true : undefined}
           >
             {children}
@@ -317,6 +321,7 @@ export function DisclosureReveal({
   const clipRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const prevOpenRef = useRef(open);
+  const wasSuspended = useRef(suspendAnimation);
   const progressRef = useRef(open ? 1 : 0);
   const rafRef = useRef(0);
 
@@ -327,7 +332,11 @@ export function DisclosureReveal({
   useIsoLayoutEffect(() => {
     const prevOpen = prevOpenRef.current;
     prevOpenRef.current = open;
-    if (prevOpen === open) return;
+    // Search forces rows open. Both entering and leaving it should snap,
+    // as should enabling reduced motion during an in-flight transition.
+    const snap = skipMotion || wasSuspended.current;
+    wasSuspended.current = suspendAnimation;
+    if (prevOpen === open && !snap) return;
 
     if (rafRef.current) {
       window.cancelAnimationFrame(rafRef.current);
@@ -336,8 +345,10 @@ export function DisclosureReveal({
 
     const clipEl = clipRef.current;
     const innerEl = innerRef.current;
+    // Retracting rows must leave the tab order before the clip is unmounted.
+    if (clipEl) clipEl.inert = !open;
 
-    if (skipMotion || !clipEl || !innerEl || typeof window.requestAnimationFrame !== 'function') {
+    if (snap || !clipEl || !innerEl || typeof window.requestAnimationFrame !== 'function') {
       progressRef.current = open ? 1 : 0;
       if (clipEl) {
         clipEl.style.height = open ? 'auto' : '0px';
@@ -404,7 +415,7 @@ export function DisclosureReveal({
         rafRef.current = 0;
       }
     };
-  }, [open, skipMotion]);
+  }, [open, skipMotion, suspendAnimation]);
 
   if (!rendered) return null;
 

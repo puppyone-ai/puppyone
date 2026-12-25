@@ -314,7 +314,8 @@ pub(super) fn resolve(
     let themed = super::native::is_developer_id(id)
         || native.is_some()
         || family.is_some()
-        || !light.templates.is_empty();
+        || !light.templates.is_empty()
+        || !light.panels.is_empty();
     let old = old.bundles.get(id);
     let mut total = 0;
     let mut assets = BTreeMap::new();

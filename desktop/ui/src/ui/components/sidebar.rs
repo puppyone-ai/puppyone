@@ -371,19 +371,28 @@ pub fn selected_gradient(t: Theme) -> Background {
 #[derive(IntoElement)]
 pub struct RowActionButton {
     button: IconButton,
-    quiet: bool,
+    ink: Option<Rgba>,
 }
 impl RowActionButton {
     pub fn new(id: impl Into<ElementId>, icon: impl Into<Icon>) -> Self {
         Self {
             button: IconButton::new(id, icon).with_size(px(metric::TREE_ROW_ACTION_SIZE)),
-            quiet: false,
+            ink: None,
         }
     }
-    /// Rests in the tertiary ink (a heading's secondary actions) and
-    /// darkens on hover, instead of fading the whole button.
-    pub fn quiet(mut self) -> Self {
-        self.quiet = true;
+    /// Keep the action's slot while idle. Keyboard focus reveals the same
+    /// action as hovering anywhere in its heading, including the button.
+    pub fn reveal_on_group_hover(mut self, group: SharedString) -> Self {
+        self.button = self
+            .button
+            .opacity(0.)
+            .group_hover(group, |s| s.opacity(1.))
+            .focus_visible(|s| s.opacity(1.));
+        self
+    }
+    /// Override the resting ink for actions that inherit a header's colour.
+    pub fn color(mut self, ink: Rgba) -> Self {
+        self.ink = Some(ink);
         self
     }
     /// The horizontal "⋯" more-actions trigger, matching the app's Lucide
@@ -438,11 +447,7 @@ impl RenderOnce for RowActionButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.palette();
         self.button
-            .color(if self.quiet {
-                t.ink_tertiary()
-            } else {
-                t.muted
-            })
+            .color(self.ink.unwrap_or(t.muted))
             .rounded(px(metric::TOOLBAR_ACTION_RADIUS))
     }
 }

@@ -6,7 +6,9 @@ export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'no-store', 'X-Puppyone-Service': 'puppyone-cloud-web' };
 
 export function GET() {
+  const revision = process.env.WEB_SOURCE_SHA;
   return Response.json({
+    ...(revision && /^[a-f0-9]{40}$/.test(revision) ? { webRevision: revision } : {}),
     schemaVersion: 1,
     service: 'puppyone-cloud-web',
     status: 'ok',

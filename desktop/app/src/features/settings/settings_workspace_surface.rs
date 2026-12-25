@@ -24,6 +24,7 @@ pub enum SettingsEvent {
     RequestSignIn,
     Billing(bool),
     AppearancePicker(bool),
+    AccessDialog(bool),
     ComparePlans,
     DesignStyle(PathBuf, String),
     Close,
@@ -78,6 +79,8 @@ pub struct SettingsWorkspaceSurface {
     pub(super) create_new_menu: Option<super::main::CreateNewMenu>,
     /// Computer access: the computer whose actions are open (id, name,
     /// this computer, where), and the catalog and host it follows.
+    pub(super) access_page: super::main::AccessPage,
+    pub(super) access_dialog: Option<super::main::AccessDialog>,
     pub(super) computers: Vec<Subscription>,
     /// Host Server draft of `.puppyone/config.json`, the saved document it
     /// was derived from, and its branch fields.
@@ -100,6 +103,16 @@ pub struct SettingsWorkspaceSurface {
 }
 impl EventEmitter<SettingsEvent> for SettingsWorkspaceSurface {}
 impl SettingsWorkspaceSurface {
+    pub(super) fn show_access_page(
+        &mut self,
+        page: super::main::AccessPage,
+        cx: &mut Context<Self>,
+    ) {
+        self.access_page = page;
+        self.content_scroll.set_offset(Point::default());
+        cx.notify();
+    }
+
     pub fn select_page(&mut self, page: Page, cx: &mut Context<Self>) {
         let page = match page {
             Page::Privacy => Page::General,
@@ -109,6 +122,10 @@ impl SettingsWorkspaceSurface {
         // Account is global. Opening it never changes the selected organization.
         if page != Page::Space {
             self.space_page.focus_invite = None;
+        }
+        if self.page == Page::OtherComputers {
+            self.dismiss_access_dialog(cx);
+            self.show_access_page(Default::default(), cx);
         }
         if self.page != page {
             self.dismiss_appearance_picker(cx);
@@ -421,6 +438,8 @@ impl SettingsWorkspaceSurface {
             patterns,
             copied: None,
             create_new_menu: None,
+            access_page: Default::default(),
+            access_dialog: None,
             computers: Vec::new(),
             hosting_draft: Default::default(),
             hosting_base: None,

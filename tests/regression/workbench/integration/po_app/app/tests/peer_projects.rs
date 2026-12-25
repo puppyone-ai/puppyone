@@ -543,7 +543,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
             assert!(cx.debug_bounds("agent-sidebar-directory-issue").is_none());
             assert_eq!(peer.flat_reads.load(SeqCst), 0);
             assert_eq!(all.len(), 9);
-            assert!(cx.debug_bounds("agent-sidebar-group-search").is_some());
+            assert!(cx.debug_bounds("agent-sidebar-group-search").is_none());
             const CODE: &str =
                 "agent-sidebar-path-remote-aaaa0000-0000-4111-8111-000000000001-code";
             click(cx, CODE);
@@ -951,7 +951,9 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
             assert_eq!(turns.len(), 1);
             assert_eq!(turns[0].provider_id, Some(format!("on-{i}")));
             assert_eq!(turns[0].model_id, Some(format!("large-{i}")));
-            assert_eq!(turns[0].mode_id.as_deref(), Some("review"));
+            // An advertised mode is not an explicit choice. The first turn
+            // must leave the host's permission policy untouched.
+            assert_eq!(turns[0].mode_id, None);
         }
         assert!(fleet.endpoints[here].turns.lock().unwrap().is_empty());
         // Screen and Files share one chat. A focus notification with no

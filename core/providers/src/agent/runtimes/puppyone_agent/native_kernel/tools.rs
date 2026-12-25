@@ -402,6 +402,7 @@ pub fn execute(
     name: &str,
     input: &Value,
     cancel: &AtomicBool,
+    computer_context: Option<&str>,
 ) -> ToolOutcome {
     let tool = canonical_tool_name(name);
     let result = (|| -> Result<(String, Value), String> {
@@ -443,12 +444,7 @@ pub fn execute(
                 ))
             }
             "bash" => Ok((
-                workspace::execute(
-                    root,
-                    "bash",
-                    &json!({ "command": input["command"] }),
-                    cancel,
-                )?,
+                workspace::bash(root, input, cancel, computer_context)?,
                 json!({}),
             )),
             "write" => {

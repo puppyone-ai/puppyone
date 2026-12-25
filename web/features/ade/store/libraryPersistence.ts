@@ -52,7 +52,8 @@ export function makeLibraryId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
-export const GRID_SIDEBAR_WIDTH = 290;
+// styles/default/panes.rs DEFAULT_AGENT_WIDTH. Saved pane widths take precedence.
+export const GRID_SIDEBAR_WIDTH = 250;
 export const ADE_DRAWER_WIDTH = 360;
 
 export function createInitialDrawer(open = true, width = ADE_DRAWER_WIDTH): AdeDrawerState {

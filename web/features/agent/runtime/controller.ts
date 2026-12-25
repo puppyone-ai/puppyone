@@ -1,7 +1,8 @@
+import { reduceLiveBatch } from './liveBatch';
 import { WebAgentClient } from './client';
 import { readConversation, saveConversation, type SavedConversation } from './persistence';
 import { isMissingReceipt } from './errors';
-import { AgentProtocolError, pendingQuestion, runActive, type QuestionResolution, type AgentRun, type AgentSession, type Submission, type AgentEvent } from './types';
+import { AgentProtocolError, pendingQuestion, runActive, type QuestionResolution, type AgentRun, type AgentSession, type Submission } from './types';
 
 export type AgentWorkspaceState = SavedConversation & {
   draft: string; loading: boolean; submitting: boolean; resolving: string | null;
@@ -191,29 +192,6 @@ export class WebAgentController {
     catch (cause) { if (revision === this.revision) this.patch({ error: asError(cause) }); }
     finally { if (revision === this.revision) this.patch({ resolving: null }); }
   }
-  private async applyBatch(runId: string, events: AgentEvent[], signal: AbortSignal) {
-    let run = this.state.runs.find(row => row.id === runId);
-    if (!run) return;
-    for (const event of events) {
-      if (!runActive(run)) break;
-      if (event.id <= run.sequence) continue;
-      if (event.event === 'reset') {
-        const next = this.client.owned(event.data as AgentRun);
-        if (next.id !== runId || next.sequence !== event.id) throw new AgentProtocolError('Cloud Agent reset identity changed.');
-        run = next; continue;
-      }
-      if (event.id !== run.sequence + 1 || !['text', 'text_reset'].includes(event.event)) {
-        run = await this.client.snapshot(runId, signal, run.session_id); continue;
-      }
-      const data = event.data as { delta?: string; text?: string };
-      if (!data || typeof data[event.event === 'text' ? 'delta' : 'text'] !== 'string') {
-        run = await this.client.snapshot(runId, signal, run.session_id); continue;
-      }
-      run = { ...run, sequence: event.id, snapshot: { ...run.snapshot, reply_phase: 'streaming',
-        text: event.event === 'text_reset' ? data.text ?? '' : ((run.snapshot.text ?? '') + (data.delta ?? '')).slice(-200000) } };
-    }
-    if (!signal.aborted) this.accept(run);
-  }
   observe(onPublication: () => void) {
     this.observer?.abort();
     const observer = new AbortController(); this.observer = observer;
@@ -232,19 +210,27 @@ export class WebAgentController {
         const run = this.state.runs.at(-1);
         if (this.state.loading || blocked(this.state.error) || !run || !runActive(run)) { await delay(200, signal); continue; }
         const revision = this.revision;
+        const stale = () => signal.aborted || revision !== this.revision;
         try {
           for await (const batch of this.client.events(run.id, run.sequence, signal, run.session_id)) {
-            if (signal.aborted || revision !== this.revision) break;
-            await this.applyBatch(run.id, batch, signal);
+            if (stale()) break;
+            const current = this.state.runs.find(row => row.id === run.id);
+            if (!current || current.session_id !== run.session_id) break;
+            const result = await reduceLiveBatch(this.client, current, batch, signal);
+            if (stale()) break;
+            this.accept(result);
             publication(); this.patch({ reconnecting: false }); failures = 0;
           }
-          if (signal.aborted || revision !== this.revision) continue;
+          if (stale()) continue;
           // EOF is transport state, never a run terminal fact.
-          this.accept(await this.client.snapshot(run.id, signal, run.session_id)); publication();
+          const snapshot = await this.client.snapshot(run.id, signal, run.session_id);
+          if (stale()) continue;
+          this.accept(snapshot); publication();
           this.patch({ reconnecting: false }); failures = 0;
           await delay(250, signal);
         } catch (cause) {
           if (signal.aborted) break;
+          if (revision !== this.revision) continue;
           if (blocked(cause)) { this.patch({ error: asError(cause), reconnecting: false }); continue; }
           this.patch({ reconnecting: true });
           await delay(Math.min(30_000, 1000 * 2 ** Math.min(failures++, 5)), signal);

@@ -1,11 +1,11 @@
 //! `agentBrandCatalog`: visual identity of Agent products and invite-only
 //! external Agent brands.
 //!
-//! All executable Agent Providers are read dynamically from
-//! [`crate::provider_catalog::all_providers`]; this file only carries static
-//! metadata for external invite-only brands that have no local/cloud runtime.
-use crate::provider_catalog::{ProviderSpec, all_providers, lookup_provider};
+//! Provider and invite artwork come from the shared catalog.
+use crate::provider_catalog::{ProviderSpec, all_providers};
 use gpui::{prelude::*, *};
+use po_provider_catalog::external_brands::{EXTERNAL_BRANDS, ExternalBrand};
+use po_provider_catalog::lookup_mark;
 use std::borrow::Cow;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,144 +23,6 @@ pub struct Brand {
     pub disc_monochrome: bool,
     sort_order: u16,
 }
-
-#[derive(Clone, Copy)]
-struct ExternalBrand {
-    id: &'static str,
-    name: &'static str,
-    aliases: &'static [&'static str],
-    scale: f32,
-    light: &'static str,
-    dark: Option<&'static str>,
-    tile_full_bleed: bool,
-    monochrome_svg: Option<&'static str>,
-    disc_monochrome: bool,
-    sort_order: u16,
-}
-
-/// Invite-only external Agent brands that are not executable Agent Providers.
-const EXTERNAL_BRANDS: &[ExternalBrand] = &[
-    ExternalBrand {
-        id: "chatgpt",
-        name: "ChatGPT",
-        aliases: &["chatgpt"],
-        scale: 1.,
-        light: "chatgpt.png",
-        dark: None,
-        tile_full_bleed: false,
-        monochrome_svg: Some("agents/chatgpt-mark.svg"),
-        disc_monochrome: true,
-        sort_order: 0,
-    },
-    ExternalBrand {
-        id: "manus",
-        name: "Manus",
-        aliases: &["manus"],
-        scale: 1.,
-        light: "manus.svg",
-        dark: None,
-        tile_full_bleed: true,
-        monochrome_svg: None,
-        disc_monochrome: false,
-        sort_order: 5,
-    },
-    ExternalBrand {
-        id: "muse",
-        name: "Muse",
-        aliases: &["muse"],
-        scale: 1.,
-        light: "muse.png",
-        dark: None,
-        tile_full_bleed: false,
-        monochrome_svg: None,
-        disc_monochrome: false,
-        sort_order: 6,
-    },
-    ExternalBrand {
-        id: "viktor",
-        name: "Viktor",
-        aliases: &["viktor"],
-        scale: 1.,
-        light: "viktor.png",
-        dark: None,
-        tile_full_bleed: false,
-        monochrome_svg: None,
-        disc_monochrome: false,
-        sort_order: 11,
-    },
-    ExternalBrand {
-        id: "grok-bot",
-        name: "Grok Bot",
-        aliases: &["grok"],
-        scale: 1.,
-        light: "grok-bot.webp",
-        dark: None,
-        tile_full_bleed: true,
-        monochrome_svg: None,
-        disc_monochrome: false,
-        sort_order: 12,
-    },
-    ExternalBrand {
-        id: "replit",
-        name: "Replit Agent",
-        aliases: &["replit"],
-        scale: 1.,
-        light: "replit.svg",
-        dark: None,
-        tile_full_bleed: false,
-        monochrome_svg: None,
-        disc_monochrome: false,
-        sort_order: 13,
-    },
-    ExternalBrand {
-        id: "gemini",
-        name: "Gemini",
-        aliases: &["gemini"],
-        scale: 1.,
-        light: "gemini.svg",
-        dark: None,
-        tile_full_bleed: false,
-        monochrome_svg: None,
-        disc_monochrome: false,
-        sort_order: 14,
-    },
-    ExternalBrand {
-        id: "devin",
-        name: "Devin",
-        aliases: &["devin"],
-        scale: 1.,
-        light: "devin.svg",
-        dark: None,
-        tile_full_bleed: false,
-        monochrome_svg: None,
-        disc_monochrome: false,
-        sort_order: 16,
-    },
-    ExternalBrand {
-        id: "copilot-studio",
-        name: "Microsoft Copilot Studio",
-        aliases: &["copilot-studio"],
-        scale: 1.,
-        light: "copilot-studio.svg",
-        dark: None,
-        tile_full_bleed: false,
-        monochrome_svg: None,
-        disc_monochrome: false,
-        sort_order: 17,
-    },
-    ExternalBrand {
-        id: "jules",
-        name: "Jules",
-        aliases: &["jules"],
-        scale: 1.,
-        light: "jules.svg",
-        dark: None,
-        tile_full_bleed: false,
-        monochrome_svg: None,
-        disc_monochrome: false,
-        sort_order: 18,
-    },
-];
 
 fn brand_from_external(ext: &ExternalBrand) -> Brand {
     Brand {
@@ -196,6 +58,65 @@ fn brand_from_spec(spec: &ProviderSpec) -> Brand {
     }
 }
 
+/// Fixed compositions use the product artwork, including before runtime discovery.
+pub mod illustration {
+    use super::*;
+    use po_provider_catalog::{builtin_specs, claude, codex, cursor, external_brands::GEMINI};
+    use std::sync::LazyLock;
+
+    #[derive(Clone, Copy)]
+    pub struct Chip {
+        id: &'static str,
+        pub border: u32,
+    }
+
+    const CLAUDE: Chip = Chip {
+        id: claude::CANONICAL_ID,
+        border: 0xd97757,
+    };
+    const CODEX: Chip = Chip {
+        id: codex::CANONICAL_ID,
+        border: 0x999999,
+    };
+    const CURSOR: Chip = Chip {
+        id: cursor::CANONICAL_ID,
+        border: 0x999999,
+    };
+    const GOOGLE: Chip = Chip {
+        id: GEMINI.id,
+        border: 0x3186ff,
+    };
+
+    pub const DEVICE_LEFT: &[Chip] = &[CLAUDE, CODEX];
+    pub const DEVICE_RIGHT: &[Chip] = &[CODEX, GOOGLE];
+    pub const TEAM: &[Chip] = &[CLAUDE, CURSOR];
+    pub const WELCOME_DESKTOP: &[&str] = &[CLAUDE.id, CODEX.id, "antigravity"];
+    pub const WELCOME_CLOUD: &[&str] = &[CURSOR.id, GOOGLE.id];
+    pub const WELCOME_LAPTOP: &[&str] = &[CODEX.id, CLAUDE.id];
+
+    impl Chip {
+        pub fn source(self, dark: bool) -> ImageSource {
+            source(self.id, dark)
+        }
+    }
+
+    pub fn source(id: &str, dark: bool) -> ImageSource {
+        static PRODUCTS: LazyLock<Vec<ProviderSpec>> = LazyLock::new(builtin_specs);
+        if let Some(spec) = PRODUCTS.iter().find(|s| s.matches_key(id)) {
+            return brand_asset_source(spec.brand.artwork(dark));
+        }
+        if let Some(brand) = EXTERNAL_BRANDS.iter().find(|b| b.id == id) {
+            let file = if dark {
+                brand.dark.unwrap_or(brand.light)
+            } else {
+                brand.light
+            };
+            return brand_asset_source(file);
+        }
+        ImageSource::from(SharedString::default())
+    }
+}
+
 /// All known brands (registered Agent Providers + invite-only external brands),
 /// ordered in `AGENT_BRAND_IDS` resolution order.
 pub fn all_brands() -> Vec<Brand> {
@@ -215,7 +136,7 @@ pub fn get(id: &str) -> Option<Brand> {
     if needle.is_empty() {
         return None;
     }
-    if let Some(spec) = lookup_provider(needle) {
+    if let Some(spec) = lookup_mark(needle) {
         return Some(brand_from_spec(&spec));
     }
     EXTERNAL_BRANDS

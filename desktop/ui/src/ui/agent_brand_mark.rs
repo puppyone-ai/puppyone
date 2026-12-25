@@ -3,10 +3,11 @@
 //!
 //! Reads every mark's assets, optical scales, backing surface, and monochrome
 //! SVGs strictly from [`crate::provider_catalog::ProviderSpec`].
-use crate::provider_catalog::{ProviderId, ProviderSpec, lookup_provider};
+use crate::provider_catalog::{ProviderId, ProviderSpec};
 use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
+use po_provider_catalog::lookup_mark;
 
 /// Thin handle identifying an Agent product's visual mark via its canonical
 /// [`ProviderId`].
@@ -16,7 +17,7 @@ pub struct AgentMark(ProviderId);
 impl AgentMark {
     /// The mark an `iconKey`, canonical ID, or legacy alias names.
     pub fn from_icon_key(key: &str) -> Option<Self> {
-        lookup_provider(key).map(|spec| Self(spec.id))
+        lookup_mark(key).map(|spec| Self(spec.id))
     }
 
     /// Resolves a mark from a [`ProviderId`].
@@ -30,19 +31,12 @@ impl AgentMark {
     }
 
     fn spec(&self) -> Option<ProviderSpec> {
-        lookup_provider(self.0.as_str())
+        lookup_mark(self.0.as_str())
     }
 }
 
 fn asset_file(spec: &ProviderSpec, dark: bool) -> &str {
-    if dark {
-        spec.brand
-            .dark_asset
-            .as_deref()
-            .unwrap_or(spec.brand.light_asset.as_ref())
-    } else {
-        spec.brand.light_asset.as_ref()
-    }
+    spec.brand.artwork(dark)
 }
 
 fn asset_source(spec: &ProviderSpec, dark: bool) -> ImageSource {
@@ -79,7 +73,9 @@ pub fn svg_path(runtime: AgentMark, dark: bool) -> Option<String> {
 /// Sidebar and pane marks use one theme ink, even when the catalogue only
 /// supplies colour artwork. Keep the original assets for launchers and menus.
 pub fn navigation_mark(runtime: AgentMark, size: f32, theme: &crate::theme::Theme) -> Div {
-    navigation_mark_with_ink(runtime, size, theme, theme.ink_tertiary())
+    // Match the Web host list and pane title: a 50% muted mask over the
+    // actual surface, including selected rows in both colour schemes.
+    navigation_mark_with_ink(runtime, size, theme, crate::theme::alpha(theme.muted, 0.5))
 }
 
 /// The same mask and metrics as the sidebar, with an explicit SDK tint.
@@ -99,13 +95,7 @@ pub fn navigation_mark_with_ink(
         return slot;
     };
     let brand = &spec.brand;
-    let asset = asset_file(&spec, theme.dark);
-    let path = brand
-        .monochrome_svg
-        .as_deref()
-        .or_else(|| (asset.ends_with(".svg") && !brand.monochrome_on_canvas).then_some(asset));
-    if let Some(path) = path {
-        // GPUI paints the SVG alpha mask in the specified ink, ignoring gradients.
+    if let Some(path) = brand.navigation_svg(theme.dark) {
         let glyph = if std::path::Path::new(path).is_absolute() {
             svg().external_path(SharedString::from(path.to_owned()))
         } else if path.starts_with("agents/") {
@@ -118,11 +108,7 @@ pub fn navigation_mark_with_ink(
     let ImageSource::Resource(resource) = asset_source(&spec, theme.dark) else {
         return slot;
     };
-    let scale = if brand.tile_full_bleed {
-        brand.optical_scale
-    } else {
-        1.
-    };
+    let scale = brand.navigation_scale();
     let key = (resource, u32::from(ink));
     slot.child(
         img(move |window: &mut Window, cx: &mut App| window.use_asset::<NavigationImage>(&key, cx))
@@ -298,17 +284,11 @@ fn mark_at(
                 if let Some(svg_file) = spec.brand.launcher_svg.as_deref() {
                     svg()
                         .path(SharedString::from(svg_file.to_owned()))
-                        .size(px(size * spec.brand.launcher_svg_scale))
+                        .size(px(size * spec.brand.launcher_scale(compact)))
                         .text_color(color)
                         .into_any_element()
                 } else {
-                    let scale = if compact {
-                        spec.brand
-                            .compact_optical_scale
-                            .unwrap_or(spec.brand.optical_scale)
-                    } else {
-                        spec.brand.optical_scale
-                    };
+                    let scale = spec.brand.launcher_scale(compact);
                     brand_image(runtime, dark, size * scale)
                         .grayscale(gray)
                         .flex_shrink_0()

@@ -1,14 +1,20 @@
+import { providerMark } from '@/lib/providerMarks';
 import { numberToHex } from '../computer/computerShapes';
 import type { AdeCard, SessionGroup, SidebarStatusPriority } from '../types';
 import type { AdeMessageKey, AdeParams } from '../i18n';
 
+export type ComputerMenuTarget =
+  | { kind: 'machine'; projectId: string }
+  | { kind: 'host'; registrationId: string };
+
 export type ContextMenuState =
-  | { kind: 'machine'; projectId: string; x: number; y: number }
+  | (ComputerMenuTarget & { x: number; y: number })
   | { kind: 'card'; cardId: string; x: number; y: number }
   | { kind: 'space'; spaceId: string; x: number; y: number }
   | null;
 
 function menuTarget(menu: NonNullable<ContextMenuState>): string {
+  if (menu.kind === 'host') return `host:${menu.registrationId}`;
   if (menu.kind === 'machine') return `machine:${menu.projectId}`;
   if (menu.kind === 'card') return `card:${menu.cardId}`;
   return `space:${menu.spaceId}`;
@@ -72,14 +78,16 @@ export function machineNameSoftColor(color: number, dark: boolean): string {
 
 /** The provider of each of a card's chats, in pane order (one logo per chat). */
 export function cardProviders(card: AdeCard): CardProvider[] {
-  return card.sessions.map(session => providerOf(session.agentId));
+  return card.sessions.map(session => providerOf(session.agentId, session.providerId));
 }
 
-export type CardProvider = 'hosted' | 'codex' | 'claude' | 'copilot';
+export type CardProvider = string;
 
-/** A chat's provider: one of the member's CLIs, or PuppyOne's hosted Agent. */
-export function providerOf(agentId: string | null): CardProvider {
-  return agentId === 'codex' || agentId === 'claude' || agentId === 'copilot' ? agentId : 'hosted';
+/** Hosted chat ids can also be opaque server ids. Known icon aliases take priority. */
+export function providerOf(agentId: string | null, providerId?: string | null): CardProvider {
+  const explicit = providerId?.trim();
+  if (explicit && explicit !== 'default') return explicit;
+  return agentId && providerMark(agentId) ? agentId : 'hosted';
 }
 
 /**

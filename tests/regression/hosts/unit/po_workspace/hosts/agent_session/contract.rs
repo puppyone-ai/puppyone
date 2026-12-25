@@ -127,6 +127,7 @@ fn response_kind_name(response: &AgentSessionResponse) -> &'static str {
         AgentSessionResponse::Projects { .. } => "projects",
         AgentSessionResponse::LocalDirectory { .. } => "local_directory",
         AgentSessionResponse::ChatComputer { .. } => "chat_computer",
+        AgentSessionResponse::ChatComputers { .. } => "chat_computers",
         AgentSessionResponse::Capabilities { .. } => "capabilities",
         AgentSessionResponse::Sessions { .. } => "sessions",
         AgentSessionResponse::Runs { .. } => "runs",
@@ -1178,6 +1179,10 @@ mod unit_tests {
                 session_id: SESSION_ID.into(),
                 remove: None,
             },
+            AgentSessionRequest::ChatComputers {
+                session_id: SESSION_ID.into(),
+                update: None,
+            },
         ];
         assert_eq!(
             requests.each_ref().map(|r| r.op_name()),
@@ -1210,6 +1215,10 @@ mod unit_tests {
                 },
             ),
             WireResponse::ok(3, AgentSessionResponse::ChatComputer { selection: None }),
+            WireResponse::ok(
+                4,
+                AgentSessionResponse::ChatComputers { selections: vec![] },
+            ),
             WireResponse::push(WirePush::ProjectDirectoryChanged),
         ] {
             assert_eq!(

@@ -393,7 +393,7 @@ private fun VersionInfo.agent(): Agent? {
 @Composable
 private fun WhoMark(v: VersionInfo, size: Dp) {
     val a = v.agent()
-    if (a != null) AgentMark(a, size) else Avatar(v.who, size)
+    if (a != null) AgentMark(a, size, MarkRole.Navigation) else Avatar(v.who, size)
 }
 
 /** The History tab: every saved version, newest first, by day. */

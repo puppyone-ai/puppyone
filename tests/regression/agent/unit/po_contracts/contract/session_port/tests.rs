@@ -2087,12 +2087,10 @@ fn computer_is_local_only_and_never_part_of_the_display_prompt() {
     use crate::agent::contract::protocol::{AgentRequest, StartTurn};
     let dir = std::env::temp_dir().join("po-turn-test");
     let computer = ComputerReference {
+        shell: Default::default(),
         intent: None,
         alias: "CNM".into(),
-        executable: dir
-            .join(ComputerReference::binary_name())
-            .to_string_lossy()
-            .into_owned(),
+        endpoint: dir.to_string_lossy().into_owned(),
     };
     let mut turn = SubmitTurn {
         request_id: "r1".into(),
@@ -2128,11 +2126,24 @@ fn computer_is_local_only_and_never_part_of_the_display_prompt() {
         root_path: std::env::temp_dir().to_string_lossy().into_owned(),
         session_id: "chat-1".into(),
         prompt: decoded.prompt_text(),
-        computer: Some(computer.clone()),
+        computer: Some(ComputerReferences::One(computer.clone())),
         ..Default::default()
     })
     .to_value()
     .unwrap();
     assert_eq!(request["computer"], json!(computer));
+    let mut caps = local;
+    caps.supported_ops.push("chat_computers".into());
+    assert!(turn.validate_for(&caps).is_err());
+    let InputPart::Computer(other) = turn.parts.last_mut().unwrap() else {
+        panic!()
+    };
+    other.alias = "Ding".into();
+    other.endpoint = std::env::temp_dir()
+        .join("po-turn-ding")
+        .to_string_lossy()
+        .into_owned();
+    turn.validate_for(&caps).unwrap();
+    assert_eq!(turn.provider_computers().unwrap().entries().len(), 2);
     assert_eq!(request["prompt"], "Compare @CNM");
 }

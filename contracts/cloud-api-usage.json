@@ -18,7 +18,7 @@
       "method": "GET",
       "path": "/api/v1/ai/balance",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:1012",
+        "core/workspace/src/cloud/auth/service.rs:1024",
         "core/workspace/src/workspace/model_connections/configuration.rs:365",
         "core/workspace/src/workspace/model_connections/managed.rs:467",
         "desktop/app/src/features/model_connections/managed/mod.rs:385"
@@ -66,7 +66,7 @@
       "method": "POST",
       "path": "/api/v1/ai/model-tokens",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:255"
+        "desktop/app/src/features/hosts/link.rs:256"
       ]
     },
     {
@@ -238,9 +238,9 @@
       "method": "GET",
       "path": "/api/v1/hosts",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:869",
-        "core/workspace/src/workspace/hosts/remote.rs:488",
-        "desktop/app/src/features/hosts/link.rs:1200"
+        "core/workspace/src/cloud/auth/service.rs:881",
+        "core/workspace/src/workspace/hosts/remote.rs:499",
+        "desktop/app/src/features/hosts/link.rs:1201"
       ]
     },
     {
@@ -268,14 +268,14 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:66"
+        "core/workspace/src/workspace/hosts/service.rs:65"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/access/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:409"
+        "core/workspace/src/workspace/hosts/remote.rs:419"
       ]
     },
     {
@@ -366,29 +366,29 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/device-challenge",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:776"
+        "core/workspace/src/workspace/hosts/connector.rs:803"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1006",
-        "core/workspace/src/workspace/hosts/service.rs:1110"
+        "core/workspace/src/workspace/hosts/service.rs:1123",
+        "core/workspace/src/workspace/hosts/service.rs:1232"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1192"
+        "core/workspace/src/workspace/hosts/service.rs:1314"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:1220"
+        "desktop/app/src/features/hosts/link.rs:1221"
       ]
     },
     {
@@ -409,7 +409,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:466"
+        "core/workspace/src/workspace/hosts/remote.rs:477"
       ]
     },
     {
@@ -430,7 +430,7 @@
       "method": "GET",
       "path": "/api/v1/hosts/ssh-authority",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:806"
+        "core/workspace/src/workspace/hosts/connector.rs:833"
       ]
     },
     {
@@ -845,21 +845,28 @@
       ]
     },
     {
+      "path": "/api/v1/hosts/devices/{param}/tunnel",
+      "sources": [
+        "core/workspace/src/workspace/hosts/remote.rs:910",
+        "core/workspace/src/workspace/hosts/testing.rs:255"
+      ]
+    },
+    {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:878"
+        "core/workspace/src/workspace/hosts/remote.rs:912"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/signal",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:978"
+        "core/workspace/src/cloud/auth/service.rs:990"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/stream",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:931"
+        "core/workspace/src/cloud/auth/service.rs:943"
       ]
     }
   ]

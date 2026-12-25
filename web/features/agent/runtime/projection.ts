@@ -46,6 +46,6 @@ export function runStatus(run?: AgentRun): string | null {
 
 function toolStatus(tool: AgentTool, active: boolean): MessagePart['toolStatus'] {
   if (tool.state === 'completed') return tool.result?.isError ? 'error' : 'completed';
-  if (tool.state === 'rejected' || !active) return 'error';
+  if (tool.state === 'rejected' || tool.state === 'failed' || tool.state === 'unknown' || !active) return 'error';
   return 'running';
 }

@@ -18,17 +18,16 @@ pub(crate) struct Resolved {
     pub(crate) alias: String,
     label: String,
     folders: Vec<(String, Target)>,
-    reads: Vec<(String, Target)>,
 }
 
 impl Choice {
-    fn snapshot(&self) -> ChatComputer {
+    pub(super) fn snapshot(&self) -> ChatComputer {
         ChatComputer {
             account: self.account.clone(),
             device: self.device.clone(),
             registration: self.registration.clone(),
             alias: self.alias.clone(),
-            reads: self.reads.iter().map(Target::folder_revision).collect(),
+            reads: Vec::new(), // Legacy wire field. No file grants go to a turn.
             commands: self.targets.iter().map(Target::folder_revision).collect(),
         }
     }
@@ -38,7 +37,8 @@ impl Peer {
     // Rebuild from live targets only. Never accept a new registration, folder,
     // revision or action just because the alias still matches.
     pub(super) fn restore(&self, saved: &ChatComputer) -> Option<Choice> {
-        if self.status.is_some()
+        if saved.commands.is_empty()
+            || self.status.is_some()
             || self.account != saved.account
             || self.id != saved.device
             || self.registration != saved.registration
@@ -48,13 +48,9 @@ impl Peer {
         }
         let mut choice = self.choice(None);
         choice
-            .reads
-            .retain(|t| saved.reads.contains(&t.folder_revision()));
-        choice
             .targets
             .retain(|t| saved.commands.contains(&t.folder_revision()));
-        (choice.reads.len() == saved.reads.len() && choice.targets.len() == saved.commands.len())
-            .then_some(choice)
+        (choice.targets.len() == saved.commands.len()).then_some(choice)
     }
 }
 
@@ -64,41 +60,70 @@ impl DraftComputer {
         state: &UnifiedSessionState,
         window: &mut Window,
         cx: &mut Context<UnifiedChatConversation>,
-    ) -> Result<Option<ComputerSelection>, &'static str> {
+    ) -> Result<Vec<ComputerSelection>, &'static str> {
+        let unavailable = || t("agent.computer.unavailable");
         if !local(state) {
-            return if self.selected.is_some() {
-                Err(t("agent.computer.unavailable"))
+            return if !self.selected.is_empty() {
+                Err(unavailable())
             } else {
-                Ok(None)
+                Ok(vec![])
             };
         }
-        let explicit = self.resolve(&state.draft, &state.draft_mentions, cx)?;
-        let (resolved, intent) = if let (Some(resolved), Some(choice)) = (explicit, &self.selected)
-        {
-            let intent = state
-                .capabilities
-                .supports_chat_computer()
-                .then(|| ComputerIntent {
-                    selection: choice.snapshot(),
-                    explicit: true,
-                });
-            (resolved, intent)
-        } else if let Some(saved) = &state.chat_computer {
-            let (peer, choice) = rows(cx)
-                .into_iter()
-                .find_map(|p| p.restore(saved).map(|c| (p, c)))
-                .ok_or_else(|| t("agent.computer.unavailable"))?;
-            (
-                Self::resolve_choice(peer, &choice, cx)?,
-                Some(ComputerIntent {
-                    selection: saved.clone(),
-                    explicit: false,
-                }),
-            )
+        let multi = state.capabilities.supports_chat_computers();
+        let mut selections = Vec::new();
+        let explicit = if self.selected.is_empty() && !state.chat_computers.is_empty() {
+            vec![]
         } else {
-            return Ok(None);
+            self.resolve(&state.draft, &state.draft_mentions, cx)?
         };
-        Ok(Some(resolved.for_turn(intent, window, cx)))
+        if !explicit.is_empty() {
+            if (!multi && explicit.len() > 1)
+                || (multi && state.session_id.is_some() && !state.chat_computers.is_empty())
+            {
+                return Err(unavailable());
+            }
+            for (resolved, choice) in explicit.into_iter().zip(&self.selected) {
+                let intent = (multi || state.capabilities.supports_chat_computer()).then(|| {
+                    ComputerIntent {
+                        selection: choice.snapshot(),
+                        explicit: true,
+                    }
+                });
+                selections.push(resolved.for_turn(intent, window, cx));
+            }
+        } else if !state.chat_computers.is_empty() {
+            let catalog = rows(cx);
+            for saved in &state.chat_computers {
+                let Some((peer, choice)) = catalog
+                    .iter()
+                    .find_map(|p| p.restore(saved).map(|c| (p, c)))
+                else {
+                    // A missing peer cannot turn into authority on some other
+                    // device. Explicit requests for that peer must stop here.
+                    if state
+                        .draft
+                        .to_lowercase()
+                        .contains(&saved.alias.to_lowercase())
+                    {
+                        return Err(unavailable());
+                    }
+                    continue;
+                };
+                let resolved = Self::resolve_choice(peer, &choice, cx)?;
+                selections.push(resolved.for_turn(
+                    Some(ComputerIntent {
+                        selection: saved.clone(),
+                        explicit: false,
+                    }),
+                    window,
+                    cx,
+                ));
+            }
+            if selections.is_empty() {
+                return Err(unavailable());
+            }
+        }
+        Ok(selections)
     }
 
     pub(crate) fn resolve(
@@ -106,55 +131,58 @@ impl DraftComputer {
         text: &str,
         files: &[PromptMention],
         cx: &App,
-    ) -> Result<Option<Resolved>, &'static str> {
-        let typed = mention(text, files).map(|r| &text[r.start + 1..r.end]);
-        if let Some(choice) = &self.selected {
-            let Some(peer) = rows(cx).into_iter().find(|p| p.contains(choice)) else {
-                return Err(t("agent.computer.unavailable"));
-            };
-            if self.selected_range(text).is_none() {
-                return Err(t("agent.computer.unavailable"));
+    ) -> Result<Vec<Resolved>, &'static str> {
+        if self.selected.is_empty() && !text.contains('@') {
+            return Ok(vec![]);
+        }
+        let catalog = rows(cx);
+        if let Some(range) = mention(text, files) {
+            let name = &text[range.start + 1..range.end];
+            if !name.is_empty()
+                && self.text_only.as_deref() != Some(name)
+                && !self
+                    .selected
+                    .iter()
+                    .any(|c| c.alias.eq_ignore_ascii_case(name))
+                && catalog.iter().any(|c| c.alias.eq_ignore_ascii_case(name))
+            {
+                return Err(t("agent.computer.select"));
             }
-            return Self::resolve_choice(peer, choice, cx).map(Some);
         }
-        if let Some(name) = typed
-            && !name.is_empty()
-            && self.text_only.as_deref() != typed
-            && rows(cx).iter().any(|c| c.alias.eq_ignore_ascii_case(name))
-        {
-            return Err(t("agent.computer.select"));
-        }
-        Ok(None)
+        self.selected
+            .iter()
+            .map(|choice| {
+                let peer = catalog
+                    .iter()
+                    .find(|p| p.contains(choice))
+                    .ok_or_else(|| t("agent.computer.unavailable"))?;
+                Self::resolve_choice(peer, choice, cx)
+            })
+            .collect()
     }
 
-    fn resolve_choice(peer: Peer, choice: &Choice, cx: &App) -> Result<Resolved, &'static str> {
+    fn resolve_choice(peer: &Peer, choice: &Choice, cx: &App) -> Result<Resolved, &'static str> {
         let hosts = hosts::current(cx)
             .and_then(|catalog| catalog.hosts())
             .ok_or_else(|| t("agent.computer.unavailable"))?;
-        let reads = peer
+        let folders: Vec<_> = peer
             .folders
             .iter()
             .filter_map(|f| {
-                let target = f.read.as_ref()?;
+                let target = f.command.as_ref()?;
                 choice
-                    .reads
+                    .targets
                     .contains(target)
                     .then(|| (f.name.clone(), target.clone()))
             })
             .collect();
-        let folders = peer
-            .folders
-            .into_iter()
-            .filter_map(|f| {
-                let target = f.command?;
-                choice.targets.contains(&target).then_some((f.name, target))
-            })
-            .collect();
+        if folders.is_empty() {
+            return Err(t("agent.computer.unavailable"));
+        }
         Ok(Resolved {
             hosts,
             alias: choice.alias.clone(),
-            reads,
-            label: peer.label,
+            label: peer.label.clone(),
             folders,
         })
     }
@@ -168,7 +196,7 @@ impl Resolved {
         cx: &mut Context<UnifiedChatConversation>,
     ) -> ComputerSelection {
         let access = match self.folders.as_slice() {
-            [] => CommandAccess::MentionOnly,
+            [] => unreachable!("empty selections are rejected before a turn"),
             [(_, target)] => CommandAccess::Folder(target.clone()),
             _ => {
                 let (labels, folders): (Vec<_>, Vec<_>) = self.folders.into_iter().unzip();
@@ -208,7 +236,6 @@ impl Resolved {
         ComputerSelection {
             intent,
             hosts: self.hosts,
-            reads: self.reads,
             access,
             alias: self.alias,
         }

@@ -454,7 +454,7 @@ impl FilesBrowser {
         if let Some(measured) = self.grid_width {
             return measured;
         }
-        (self.panes.read(cx).right_content_width() - crate::theme::metric::PEER_DIVIDER_WIDTH)
+        (self.panes.read(cx).right_content_width() - crate::theme::metric::DRAWER_CONTENT_INSET)
             .max(0.)
     }
 

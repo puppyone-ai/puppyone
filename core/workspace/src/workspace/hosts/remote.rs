@@ -82,6 +82,8 @@ pub struct Device {
     pub last_seen_at: Option<String>,
     #[serde(default)]
     pub folders: Vec<Folder>,
+    #[serde(default)]
+    pub exec_grant: Option<String>,
 }
 /// A folder a computer offers, with what it allows.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -305,6 +307,14 @@ pub trait Cloud: Send + Sync {
     fn catalog(&self) -> Result<Value, HostError>;
     /// `POST /hosts/devices/{device}/ssh-certificate`.
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError>;
+    fn device_certificate(
+        &self,
+        _device: &str,
+        _grant: &str,
+        _key: &str,
+    ) -> Result<Value, HostError> {
+        Err(HostError::new("not_allowed"))
+    }
     /// Older issuers cannot authorize Computer CLI. Never retry with a desktop key.
     fn exec_certificate(
         &self,
@@ -449,6 +459,7 @@ impl BrokerCloud {
                 let field = match purpose {
                     Purpose::Read => "read_folder_id",
                     Purpose::Exec => "exec_folder_id",
+                    Purpose::Device => "exec_grant",
                 };
                 body[field] = json!(id);
                 format!("{}:{device}:{id}:{public_key}", purpose.prefix())
@@ -506,6 +517,9 @@ impl Cloud for BrokerCloud {
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
         self.issue(device, public_key, None)
     }
+    fn device_certificate(&self, device: &str, grant: &str, key: &str) -> Result<Value, HostError> {
+        self.issue(device, key, Some((grant, super::computer::Purpose::Device)))
+    }
 
     fn exec_certificate(
         &self,
@@ -545,11 +559,20 @@ impl Cloud for BrokerCloud {
         url::Url::parse(&api.origin().ascii_serialization()).expect("origin")
     }
     fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
-        let folder = url
+        let device_scope;
+        let folder = if let Some(id) = url
             .path()
-            .strip_prefix("/api/v1/hosts/folders/")
-            .and_then(|rest| rest.strip_suffix("/tunnel"))
-            .unwrap_or("");
+            .strip_prefix("/api/v1/hosts/devices/")
+            .and_then(|p| p.strip_suffix("/tunnel"))
+        {
+            device_scope = format!("device-exec-v1:{id}");
+            &device_scope
+        } else {
+            url.path()
+                .strip_prefix("/api/v1/hosts/folders/")
+                .and_then(|rest| rest.strip_suffix("/tunnel"))
+                .unwrap_or("")
+        };
         let headers = super::status_client::caller_headers_for_account(
             &self.broker,
             &self.binding,
@@ -813,9 +836,14 @@ impl Hosts {
         target: Option<&super::computer::Target>,
     ) -> Result<(Access, Option<RelayRoute>), HostError> {
         let devices = self.catalog().await?;
-        let mut owners = devices
-            .iter()
-            .filter(|d| d.folders.iter().any(|f| f.id == folder));
+        let computer = target.is_some_and(|t| t.purpose == Purpose::Device);
+        let mut owners = devices.iter().filter(|d| {
+            if computer {
+                d.exec_grant.as_deref() == Some(folder)
+            } else {
+                d.folders.iter().any(|f| f.id == folder)
+            }
+        });
         let device = owners
             .next()
             .ok_or_else(|| HostError::new("folder_unavailable"))?;
@@ -823,22 +851,26 @@ impl Hosts {
             return Err(HostError::new("device_offline"));
         }
         if owners.next().is_some()
-            || device
-                .resolve_folder(Some(folder), Capability::Read)
-                .is_none()
+            || !computer
+                && device
+                    .resolve_folder(Some(folder), Capability::Read)
+                    .is_none()
         {
             return Err(HostError::new("folder_unavailable"));
         }
         if target.is_some_and(|selected| !selected.matches(device, folder)) {
             return Err(HostError::new("folder_unavailable"));
         }
-        self.bind_folder(&device.id, folder)?;
+        if !computer {
+            self.bind_folder(&device.id, folder)?;
+        }
         let key = new_key();
         let (id, line) = (device.registration().to_owned(), public_line(&key));
         use super::computer::Purpose;
         let scoped = target.map(|t| (folder.to_owned(), t.purpose));
         let issued = self
             .blocking(move |cloud| match scoped {
+                Some((grant, Purpose::Device)) => cloud.device_certificate(&id, &grant, &line),
                 Some((folder, Purpose::Exec)) => cloud.exec_certificate(&id, &folder, &line),
                 Some((folder, Purpose::Read)) => cloud.read_certificate(&id, &folder, &line),
                 None => cloud.certificate(&id, &line),
@@ -874,8 +906,13 @@ impl Hosts {
             .filter(|v| !v.is_empty())
             .and_then(|v| url::Url::parse(v).ok())
             .unwrap_or_else(|| self.cloud.origin());
+        let path = if computer {
+            format!("/api/v1/hosts/devices/{}/tunnel", device.registration())
+        } else {
+            format!("/api/v1/hosts/folders/{folder}/tunnel")
+        };
         let mut url = base
-            .join(&format!("/api/v1/hosts/folders/{folder}/tunnel"))
+            .join(&path)
             .map_err(|_| HostError::new("tunnel_unavailable"))?;
         let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
         url.set_scheme(scheme)

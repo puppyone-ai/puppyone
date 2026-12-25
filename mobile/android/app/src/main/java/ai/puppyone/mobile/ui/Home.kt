@@ -231,7 +231,7 @@ fun ChatItem(store: Store, ch: Chat, dim: Boolean = false) {
                 .padding(start = 16.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Box(Modifier.alpha(if (dim) 0.5f else 1f)) { AgentMark(ch.agent, 24.dp) }
+            Box(Modifier.alpha(if (dim) 0.5f else 1f)) { AgentMark(ch.agent, 24.dp, MarkRole.Navigation) }
             Text(ch.t, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f),
                 color = if (dim) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f) else MaterialTheme.colorScheme.onSurface)
             when (ch.st) {

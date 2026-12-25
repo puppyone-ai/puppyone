@@ -7,6 +7,7 @@
 //!    target window highlight, and blinking `LIVE` dot.
 //! 3. `team`: NeXT cube cloud computer with Agent chips, collaborator avatars,
 //!    marching dashed links, and live named collaborator cursors.
+use crate::ui::agent_brands::illustration::{self, Chip};
 use crate::{
     localization::t as tr,
     theme::{self, Theme},
@@ -81,52 +82,6 @@ impl SignInPalette {
             btn,
             btn_text: t.text_inverse,
             live_dot,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum AgentBrand {
-    Claude,
-    Codex,
-    Cursor,
-    Gemini,
-}
-
-impl AgentBrand {
-    fn asset(self, dark: bool) -> &'static str {
-        match self {
-            Self::Claude => "agents/claude-code.svg",
-            Self::Codex => {
-                if dark {
-                    "agents/codex-dark.png"
-                } else {
-                    "agents/codex-light.png"
-                }
-            }
-            Self::Cursor => {
-                if dark {
-                    "agents/cursor-dark.svg"
-                } else {
-                    "agents/cursor.svg"
-                }
-            }
-            Self::Gemini => "agents/gemini.svg",
-        }
-    }
-
-    fn border_color(self) -> Rgba {
-        let (r, g, b) = match self {
-            Self::Claude => (0xd9, 0x77, 0x57),
-            Self::Codex => (0x8e, 0xa2, 0xff),
-            Self::Cursor => (0x99, 0x99, 0x99),
-            Self::Gemini => (0x31, 0x86, 0xff),
-        };
-        Rgba {
-            r: r as f32 / 255.,
-            g: g as f32 / 255.,
-            b: b as f32 / 255.,
-            a: 0.6,
         }
     }
 }
@@ -801,35 +756,35 @@ impl Painter<'_> {
     }
 }
 
+const CHIP_SIZE: f32 = 24.;
+
 fn agent_chip(
     p: SignInPalette,
-    brand: AgentBrand,
-    cx: f32,
-    cy: f32,
-    chip_size: f32,
+    brand: Chip,
+    [cx, cy]: XY,
     scale: f32,
     opacity: f32,
     hop_y: f32,
 ) -> Div {
-    let s = chip_size * scale;
-    let icon_s = chip_size * 0.66 * scale;
-    let left = (cx - chip_size * 0.5) * scale;
-    let top = (cy - chip_size * 0.5 + hop_y) * scale;
+    let s = CHIP_SIZE * scale;
+    let icon_s = CHIP_SIZE * 0.66 * scale;
+    let left = (cx - CHIP_SIZE * 0.5) * scale;
+    let top = (cy - CHIP_SIZE * 0.5 + hop_y) * scale;
     div()
         .absolute()
         .left(px(left))
         .top(px(top))
         .size(px(s))
-        .rounded(px(chip_size * 0.27 * scale))
+        .rounded(px(CHIP_SIZE * 0.27 * scale))
         .bg(p.chip)
         .border_1()
-        .border_color(brand.border_color())
+        .border_color(theme::alpha(theme::brand_backing(brand.border), 0.6))
         .opacity(opacity)
         .flex()
         .items_center()
         .justify_center()
         .child(
-            img(SharedString::from(brand.asset(p.dark)))
+            img(brand.source(p.dark))
                 .size(px(icon_s))
                 .object_fit(ObjectFit::Contain),
         )
@@ -837,16 +792,14 @@ fn agent_chip(
 
 fn chip_row(
     p: SignInPalette,
-    cx: f32,
-    cy: f32,
-    brands: &[AgentBrand],
-    chip_size: f32,
+    [cx, cy]: XY,
+    brands: &[Chip],
     delay: f32,
     scale: f32,
     moment: Option<f32>,
     motion: Option<f32>,
 ) -> Vec<Div> {
-    let step = chip_size + 6.;
+    let step = CHIP_SIZE + 6.;
     brands
         .iter()
         .enumerate()
@@ -854,7 +807,7 @@ fn chip_row(
             let x = cx + (i as f32 - (brands.len() - 1) as f32 * 0.5) * step;
             let op = fade_opacity(moment, delay + i as f32 * 0.1);
             let hop = chip_hop(motion, i);
-            agent_chip(p, brand, x, cy, chip_size, scale, op, hop)
+            agent_chip(p, brand, [x, cy], scale, op, hop)
         })
         .collect()
 }
@@ -895,10 +848,8 @@ pub(super) fn render_slide(
             root = root
                 .children(chip_row(
                     p,
-                    84.,
-                    74.,
-                    &[AgentBrand::Claude, AgentBrand::Codex],
-                    24.,
+                    [84., 74.],
+                    illustration::DEVICE_LEFT,
                     1.0,
                     scale,
                     moment,
@@ -906,10 +857,8 @@ pub(super) fn render_slide(
                 ))
                 .children(chip_row(
                     p,
-                    287.,
-                    96.,
-                    &[AgentBrand::Codex, AgentBrand::Gemini],
-                    24.,
+                    [287., 96.],
+                    illustration::DEVICE_RIGHT,
                     1.2,
                     scale,
                     moment,
@@ -935,10 +884,8 @@ pub(super) fn render_slide(
         Slide::Team => {
             root = root.children(chip_row(
                 p,
-                190.,
-                66.,
-                &[AgentBrand::Claude, AgentBrand::Cursor],
-                24.,
+                [190., 66.],
+                illustration::TEAM,
                 0.9,
                 scale,
                 moment,

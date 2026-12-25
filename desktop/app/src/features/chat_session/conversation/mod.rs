@@ -558,10 +558,8 @@ impl Render for UnifiedChatConversation {
             let picker = show_dock
                 .then(|| self.computer_picker(&chat.session, &theme, cx))
                 .flatten();
-            let editor =
-                self.computer
-                    .wrap(self.composer.clone().into_any_element(), picker, false);
-            self.computer_footer(editor, &chat.session, &theme, cx)
+            let editor = self.composer.clone().into_any_element();
+            self.computer.wrap(editor, picker, false)
         };
         let announcer = self.setup.announcement.clone().map(|text| {
             let selector = format!("agent-announcer:{text}");

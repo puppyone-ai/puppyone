@@ -60,8 +60,10 @@ export function buildScreenSignalUrl(projectId: string): string {
 }
 
 /** Desktop `encode_input_command`: compact DataChannel JSON. */
-export function encodeInputCommand(cmd: RfbCommand): string {
+export function encodeInputCommand(cmd: RfbCommand | { kind: 'control'; enabled: boolean }): string {
   switch (cmd.kind) {
+    case 'control':
+      return JSON.stringify({ t: 'control', enabled: cmd.enabled });
     case 'pointer':
       return JSON.stringify({ t: 'p', m: cmd.mask, x: cmd.x, y: cmd.y });
     case 'key':
@@ -72,9 +74,11 @@ export function encodeInputCommand(cmd: RfbCommand): string {
 }
 
 function iceServers(list: IceServerSpec[] | undefined): RTCIceServer[] {
-  return (list ?? [])
-    .filter(s => (Array.isArray(s.urls) ? s.urls.length > 0 : Boolean(s.urls)))
-    .map(s => ({ urls: s.urls, username: s.username, credential: s.credential }));
+  return (list ?? []).flatMap(server => {
+    const urls = (Array.isArray(server.urls) ? server.urls : [server.urls])
+      .filter(url => /^turns?:/i.test(url));
+    return urls.length ? [{ urls, username: server.username, credential: server.credential }] : [];
+  });
 }
 
 function defaultVideo(): HTMLVideoElement {
@@ -110,7 +114,12 @@ export class WebRtcScreenClient implements ScreenTransportClient {
     deps: WebRtcDeps = {},
   ) {
     this.video = (deps.video ?? defaultVideo)();
-    this.pc = (deps.peer ?? (config => new RTCPeerConnection(config)))({ iceServers: iceServers(ticket.ice_servers) });
+    const servers = iceServers(ticket.ice_servers);
+    if (!servers.length) throw new Error('No TURN relay available');
+    this.pc = (deps.peer ?? (config => new RTCPeerConnection(config)))({
+      iceServers: servers,
+      iceTransportPolicy: 'relay',
+    });
     this.pc.addTransceiver('video', { direction: 'recvonly' });
     this.dc = this.pc.createDataChannel('input');
     this.ws = (deps.socket ?? ((url, protocols) => new WebSocket(url, protocols)))(buildScreenSignalUrl(projectId), [

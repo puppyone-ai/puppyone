@@ -35,14 +35,10 @@ pub(super) fn launcher_token_renderer(
             token,
             &a,
             crate::agent::contract::dto::ReferenceStatus::Ready,
-            move |remove, w, cx| {
+            move |w, cx| {
                 let _ = launcher.update(cx, |this, cx| {
-                    if remove {
-                        this.remove_attachment(slot, &id, w, cx);
-                        this.on_input_changed(slot, cx);
-                    } else if let Some(page) = this.pages.get_mut(&slot) {
-                        page.computer.change();
-                    }
+                    this.remove_attachment(slot, &id, w, cx);
+                    this.on_input_changed(slot, cx);
                     if let Some(input) = this.pages.get(&slot).and_then(|p| p.input.as_ref()) {
                         input.focus_handle(cx).focus(w, cx);
                     }

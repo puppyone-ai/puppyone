@@ -18,6 +18,8 @@ struct MinimalAcpEntry<'a> {
     name: String,
     #[serde(default)]
     icon: Option<String>,
+    #[serde(default)]
+    icon_aliases: Vec<String>,
     #[serde(borrow)]
     distribution: Distribution<'a>,
 }
@@ -114,7 +116,18 @@ pub fn builtin_acp_products() -> impl Iterator<Item = BuiltinAcpProduct> {
             },
             sign_in_args: command.map_or(&[], |cmd| cmd.sign_in_args.as_slice()),
             brand: ProviderBrandSpec {
+                icon_aliases: Cow::Owned(
+                    entry
+                        .icon_aliases
+                        .iter()
+                        .map(|key| Cow::Borrowed(key.as_str()))
+                        .collect(),
+                ),
                 light_asset: Cow::Owned(icon),
+                // A solid silhouette avoids inheriting opacity from a colour logo's filters.
+                monochrome_svg: agent
+                    .file("monochrome.svg")
+                    .map(|_| Cow::Owned(format!("{}/monochrome.svg", agent.asset_dir()))),
                 brand_display_name: Some(Cow::Borrowed(&entry.name)),
                 ..Default::default()
             },

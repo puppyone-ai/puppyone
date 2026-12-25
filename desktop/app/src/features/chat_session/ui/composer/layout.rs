@@ -17,6 +17,7 @@ pub(crate) struct ComposerSlots {
     pub editor: AnyElement,
     pub leading: [Option<AnyElement>; 3],
     pub permission: Option<AnyElement>,
+    pub computers: Option<AnyElement>,
     pub picker: Option<AnyElement>,
     pub primary: AnyElement,
 }
@@ -50,6 +51,7 @@ impl ComposerSlots {
             .child(row);
 
         let controls = (self.permission.is_some()
+            || self.computers.is_some()
             || visibility.is_some()
             || sync.is_some()
             || self.picker.is_some())
@@ -59,6 +61,7 @@ impl ComposerSlots {
                 .mt(px(spacing.inline))
                 .gap(px(spacing.tight))
                 .children(self.permission)
+                .children(self.computers)
                 .children(visibility)
                 .children(sync)
                 .child(div().flex_1())
@@ -80,6 +83,20 @@ impl ComposerSlots {
                     .into_any_element(),
                 None => permission,
             });
+        }
+        if let Some(computers) = self.computers {
+            self.leading[0] = Some(
+                gpui_kit::base::h_flex()
+                    .min_w_0()
+                    .gap(px(visuals::spacing().tight))
+                    .children(
+                        self.leading[0]
+                            .take()
+                            .map(|controls| div().flex_shrink_0().child(controls)),
+                    )
+                    .child(computers)
+                    .into_any_element(),
+            );
         }
         let root = skin.root(Region::Composer);
         let mut frame = root.paint.apply(frame, false).gap(px(root.gap_px() as f32));

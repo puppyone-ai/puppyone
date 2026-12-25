@@ -230,13 +230,14 @@ fn agent(t: &Theme, side: f32, agent: &Orbiting, drift: f32) -> impl IntoElement
     let diameter = side * agent.size / 100.;
     let mark = diameter * 0.52;
     let mark: AnyElement = match agent_brands::get(agent.id) {
-        // ChatGPT's artwork is white; it takes the surface's ink.
-        Some(brand) if brand.id == "chatgpt" => svg()
-            .path("agents/chatgpt-mark.svg")
-            .size(px(mark))
-            .text_color(t.text)
-            .into_any_element(),
-        Some(brand) => agent_brands::image(&brand, t.dark, mark).into_any_element(),
+        Some(brand) => match agent_brands::disc_mark(&brand) {
+            Some(path) => svg()
+                .path(SharedString::from(path.to_owned()))
+                .size(px(mark))
+                .text_color(t.text)
+                .into_any_element(),
+            None => agent_brands::image(&brand, t.dark, mark).into_any_element(),
+        },
         None => div().into_any_element(),
     };
     div()

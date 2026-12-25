@@ -3217,21 +3217,12 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     draw(cx);
     assert!(cx.debug_bounds("computer-disabled").is_none());
     let panel = cx.debug_bounds("computer-picker").unwrap();
-    assert!(panel.size.width <= gpui::px(250.) && panel.size.height <= gpui::px(124.));
+    assert!(panel.size.width <= gpui::px(300.) && panel.size.height <= gpui::px(208.));
     assert!(cx.debug_bounds("select-computer-0").is_none());
-    // A Home-only computer can be mentioned without opening a browser.
+    // A Home-only computer opens the file browser, never an empty command grant.
     cx.simulate_keystrokes("down enter");
     draw(cx);
-    assert!(cx.debug_bounds("computer-picker").is_none());
-    assert!(cx.debug_bounds("agent-mention:@Laptop:ready").is_some());
-    assert!(input.read_with(cx, |i, cx| i.current_text(cx)).starts_with("@Laptop"));
-    cx.simulate_keystrokes("backspace");
-    draw(cx);
-    cx.simulate_input("@");
-    draw(cx);
-    let home = cx.debug_bounds("computer-folders-1").unwrap();
-    cx.simulate_click(home.center(), gpui::Modifiers::default());
-    draw(cx);
+    assert!(cx.debug_bounds("chat-computer").is_none());
     assert!(cx.debug_bounds("browse-computer-0").is_some());
     assert!(cx.debug_bounds("select-computer-0").is_none());
     let back = cx.debug_bounds("computer-back").unwrap();
@@ -3242,12 +3233,11 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     draw(cx);
     assert!(cx.debug_bounds("select-computer-1").is_none());
     assert!(cx.debug_bounds("computer-picker").is_none());
-    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_some());
-    // Deleting the computer removes its per-turn selection. Mentioning it again
-    // in the middle of a sentence must keep the cursor beside the chip.
-    cx.simulate_keystrokes("backspace");
+    assert!(cx.debug_bounds("chat-computer").is_some());
+    let remove = cx.debug_bounds("remove-chat-computer").unwrap();
+    cx.simulate_click(remove.center(), gpui::Modifiers::default());
     draw(cx);
-    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_none());
+    assert!(cx.debug_bounds("chat-computer").is_none());
     assert!(
         input
             .read_with(cx, |i, cx| i.current_text(cx))
@@ -3269,23 +3259,20 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     cx.run_until_parked();
     draw(cx);
     draw(cx);
-    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_some());
+    assert!(cx.debug_bounds("chat-computer").is_some());
     let remove = cx.debug_bounds("remove-token:@sales.csv").unwrap();
     cx.simulate_click(remove.center(), gpui::Modifiers::default());
     draw(cx);
     assert!(cx.debug_bounds("remove-token:@sales.csv").is_none());
-    assert!(cx.debug_bounds("agent-mention:@Studio-PC:ready").is_some());
+    assert!(cx.debug_bounds("chat-computer").is_some());
     let text = input.read_with(cx, |i, cx| i.current_text(cx));
-    assert_eq!(text.trim(), "@Studio-PC");
+    assert_eq!(text.trim(), "");
     launcher.read_with(cx, |l, cx| {
         let state = &l.pages[&LauncherSlot::Tab(tab)].computer;
-        assert_eq!(
-            state.resolve(&text, &[], cx).unwrap().unwrap().alias,
-            "Studio-PC"
-        );
+        assert_eq!(state.resolve(&text, &[], cx).unwrap()[0].alias, "Studio-PC");
         assert!(
             crate::features::chat_session::computers::DraftComputer::default()
-                .resolve(&text, &[], cx)
+                .resolve("@Studio-PC", &[], cx)
                 .is_err()
         );
     });
@@ -3385,7 +3372,7 @@ fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mu
                     .computer
                     .resolve(&sub.text, &[], cx)
                     .unwrap()
-                    .is_none()
+                    .is_empty()
             );
             true
         });

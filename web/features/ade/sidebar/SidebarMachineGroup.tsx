@@ -4,9 +4,11 @@ import React from 'react';
 import { ChevronRight, MoreHorizontal, Plus } from 'lucide-react';
 import type { AdeSidebarCardMark, AdeSidebarLayoutMode } from '@/lib/workspacePreferences';
 import { isCardListed } from '../store/libraryStore';
+import type { ComputerTarget } from '../computer/useComputerTarget';
 import { useAdeRuntime, useMachineChats } from '../store/adeRuntime';
 import { ComputerMark } from '../computer/ComputerMark';
 import { AdeInlineLoading, AdeSpinner } from '../loading/AdeLoadingMark';
+import { SessionGroup as SessionListGroup } from './SessionList';
 import { DisclosureReveal } from '../motion/motionPrimitives';
 import { StatusMark } from './StatusMark';
 import { SidebarCardRow } from './SidebarCardRow';
@@ -351,13 +353,15 @@ function buildMachineTreeSections({
   return { spaceSections, showChatsHeading, isEmptyMachine };
 }
 
-export function SidebarSpaceHeaderRow({
+export function SavedSessionGroup({
   machine,
   space,
   spaceCards,
   isExpanded,
   machineCap,
-  placement = 'tree',
+  tree = false,
+  children,
+  searching,
   menuOpen,
   renamingId,
   renameDraft,
@@ -372,8 +376,9 @@ export function SidebarSpaceHeaderRow({
   spaceCards: readonly AdeCard[];
   isExpanded: boolean;
   machineCap: GuideCap;
-  /** `section`: no guide; `machine-aligned` lines its name up with the computer logo. */
-  placement?: 'tree' | 'section' | 'section-aligned';
+  tree?: boolean;
+  children: React.ReactNode;
+  searching: boolean;
   menuOpen: boolean;
   renamingId: string | null;
   renameDraft: string;
@@ -387,115 +392,57 @@ export function SidebarSpaceHeaderRow({
   const { library, dark, getSessionStatus, openNewChat } = useAdeRuntime();
   const statusCounts = computeSpaceStatusCounts(spaceCards, getSessionStatus);
 
-  return (
-    <div
-      className="ade-space-row"
-      data-placement={placement}
-      data-menu-open={menuOpen ? 'true' : 'false'}
-      onDragOver={e => e.preventDefault()}
-      onDrop={e => {
+  const openOptions = (x: number, y: number) => onOpenMenu({ kind: 'space', spaceId: space.id, x, y });
+  const commit = () => {
+    library.renameSessionGroup(space.id, renameDraft);
+    onSetRenamingId(null);
+  };
+  return <SessionListGroup name={space.name} count={spaceCards.length} searching={searching}
+    disclosure={{ expanded: isExpanded, toggle: () => library.toggleSessionGroupFold(space.id) }}
+    guide={tree && <span className="ade-guide-machine" data-cap={machineCap} aria-hidden="true" />}
+    onNewChat={() => openNewChat(machine.id, space.id)} addLabel={t('sb.newChatInSpace')}
+    status={<FoldedStatusChips counts={statusCounts} dark={dark} className="ade-space-status-chips" />}
+    menuOpen={menuOpen}
+    menu={<button {...menuTriggerProps} type="button" className="ade-row-icon-btn" aria-label={t('sb.spaceOptions')}
+      onClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        openOptions(rect.right, rect.bottom + 4);
+      }}>
+      <MoreHorizontal size={13} strokeWidth={1.9} />
+    </button>}
+    editor={renamingId === space.id && <input type="text" className="ade-inline-rename" autoFocus
+      value={renameDraft} onChange={e => onSetRenameDraft(e.target.value)} onBlur={commit}
+      onKeyDown={e => {
+        if (isComposingKey(e)) return;
+        if (e.key === 'Enter') commit();
+        else if (e.key === 'Escape') onSetRenamingId(null);
+      }} />}
+    headingProps={{
+      onDragOver: e => e.preventDefault(),
+      onDrop: e => {
         e.preventDefault();
         const pane = parsePaneDragPayload(e);
-        if (pane) {
-          library.extractPaneToCard(pane.cardId, pane.sessionId, space.id);
-          return;
-        }
-        if (dragCardId) {
+        if (pane) library.extractPaneToCard(pane.cardId, pane.sessionId, space.id);
+        else if (dragCardId) {
           library.moveCardToSpace(dragCardId, space.id);
           onSetDragCardId(null);
         }
-      }}
-      onContextMenu={e => {
+      },
+      onContextMenu: e => {
         e.preventDefault();
-        onOpenMenu({ kind: 'space', spaceId: space.id, x: e.clientX, y: e.clientY });
-      }}
-    >
-      {placement === 'tree' && (
-        <span className="ade-guide-machine" data-cap={machineCap} aria-hidden="true" />
-      )}
-      <div className="ade-space-inner-row">
-        <button
-          type="button"
-          className="ade-space-header-btn"
-          onClick={() => library.toggleSessionGroupFold(space.id)}
-        >
-          {renamingId === space.id ? (
-            <input
-              type="text"
-              className="ade-inline-rename"
-              autoFocus
-              value={renameDraft}
-              onClick={e => e.stopPropagation()}
-              onChange={e => onSetRenameDraft(e.target.value)}
-              onBlur={() => {
-                library.renameSessionGroup(space.id, renameDraft);
-                onSetRenamingId(null);
-              }}
-              onKeyDown={e => {
-                if (isComposingKey(e)) return;
-                if (e.key === 'Enter') {
-                  library.renameSessionGroup(space.id, renameDraft);
-                  onSetRenamingId(null);
-                } else if (e.key === 'Escape') {
-                  onSetRenamingId(null);
-                }
-              }}
-            />
-          ) : (
-            <span className="ade-space-name">{space.name}</span>
-          )}
-          {!isExpanded && spaceCards.length > 0 && (
-            <span className="ade-machine-count">{spaceCards.length}</span>
-          )}
-          <ChevronRight
-            size={11}
-            strokeWidth={2}
-            className="ade-space-chevron"
-            data-folded={isExpanded ? 'false' : 'true'}
-          />
-        </button>
-
-        {!isExpanded && (
-          <FoldedStatusChips counts={statusCounts} dark={dark} className="ade-space-status-chips" />
-        )}
-
-        <div className="ade-space-hover-actions">
-          <button
-            type="button"
-            className="ade-row-icon-btn"
-            aria-label={t('sb.newChatInSpace')}
-            onClick={e => {
-              e.stopPropagation();
-              openNewChat(machine.id, space.id);
-            }}
-          >
-            <Plus size={13} strokeWidth={1.8} />
-          </button>
-          <button
-            {...menuTriggerProps}
-            type="button"
-            className="ade-row-icon-btn"
-            aria-label={t('sb.spaceOptions')}
-            onClick={e => {
-              e.stopPropagation();
-              const rect = e.currentTarget.getBoundingClientRect();
-              onOpenMenu({ kind: 'space', spaceId: space.id, x: rect.right, y: rect.bottom + 4 });
-            }}
-          >
-            <MoreHorizontal size={13} strokeWidth={1.9} />
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+        openOptions(e.clientX, e.clientY);
+      },
+    }}>
+    {children}
+  </SessionListGroup>;
 }
 
-export interface SidebarMachineGroupProps {
-  machine: CloudMachineCatalogItem;
-  isFirst: boolean;
+export interface SidebarSessionProps {
+  selectedCloudCardId?: string | null;
+  closeSearch: () => void;
+  target: ComputerTarget | null;
   normalizedQuery: string;
   cardMarkStyle: AdeSidebarCardMark;
-  layoutMode?: AdeSidebarLayoutMode;
   openMenu: ContextMenuState;
   renamingId: string | null;
   renameDraft: string;
@@ -510,7 +457,14 @@ export interface SidebarMachineGroupProps {
   onOpenMenu: (menu: ContextMenuState) => void;
 }
 
+interface SidebarMachineGroupProps extends SidebarSessionProps {
+  machine: CloudMachineCatalogItem;
+  isFirst: boolean;
+  layoutMode?: AdeSidebarLayoutMode;
+}
+
 export function SidebarMachineGroup({
+  target, selectedCloudCardId,
   machine,
   isFirst,
   normalizedQuery,
@@ -531,7 +485,7 @@ export function SidebarMachineGroup({
 }: SidebarMachineGroupProps) {
   const { t } = useAdeI18n();
   const { library, libraryState, homeState, dark, userId, getSessionStatus, openChatCard } = useAdeRuntime();
-  const inHome = homeState.view === 'home';
+  const inHome = !target && homeState.view === 'home';
   const machineSpaces = libraryState.spaces.filter(s => s.projectId === machine.id);
   const allCards = libraryState.cards.filter(c => c.projectId === machine.id && isCardListed(c));
   const hasVisibleChats = allCards.length > 0;
@@ -547,9 +501,6 @@ export function SidebarMachineGroup({
     const spaceMatch = machineSpaces.some(sp => sp.name.toLowerCase().includes(normalizedQuery));
     if (!spaceMatch) return null;
   }
-
-  const cardSelected = (cardId: string) =>
-    inHome ? homeState.chat?.cardId === cardId : libraryState.active.cardId === cardId;
 
   const looseCards = matchingCards.filter(c => c.spaceId === null);
   const { spaceSections, showChatsHeading, isEmptyMachine } = buildMachineTreeSections({
@@ -587,7 +538,7 @@ export function SidebarMachineGroup({
       machine={machine}
       inSpace={inSpace}
       placement={{ kind: 'tree', machineCap, spaceCap }}
-      selected={cardSelected(card.id)}
+      selected={card.id === selectedCloudCardId}
       menuOpen={openMenu?.kind === 'card' && openMenu.cardId === card.id}
       dark={dark}
       userId={userId}
@@ -640,8 +591,7 @@ export function SidebarMachineGroup({
             const headerCap = resolveGuideCap(isFirstRow, headerIsLast);
 
             return (
-              <div key={`sp-${section.space.id}`} className="ade-space-group">
-                <SidebarSpaceHeaderRow
+              <SavedSessionGroup key={section.space.id} tree searching={!!normalizedQuery}
                   machine={machine}
                   space={section.space}
                   spaceCards={section.cards}
@@ -654,13 +604,8 @@ export function SidebarMachineGroup({
                   onSetRenamingId={onSetRenamingId}
                   onSetRenameDraft={onSetRenameDraft}
                   onSetDragCardId={onSetDragCardId}
-                  onOpenMenu={onOpenMenu}
-                />
-                <DisclosureReveal
-                  open={section.isExpanded && hasSpaceBody}
-                  suspendAnimation={Boolean(normalizedQuery)}
-                >
-                  {section.cards.length > 0 ? (
+                  onOpenMenu={onOpenMenu}>
+                  {hasSpaceBody && (section.cards.length > 0 ? (
                     section.cards.map((card, cardIdx) => {
                       const isLastChild = cardIdx === section.cards.length - 1;
                       const machineCap: GuideCap = isLastSection && isLastChild ? 'last' : 'middle';
@@ -693,9 +638,8 @@ export function SidebarMachineGroup({
                       <span className="ade-guide-space" data-cap="only" aria-hidden="true" />
                       <div className="ade-empty-machine-row">{t('sb.dragHere')}</div>
                     </div>
-                  )}
-                </DisclosureReveal>
-              </div>
+                  ))}
+              </SavedSessionGroup>
             );
           })}
 

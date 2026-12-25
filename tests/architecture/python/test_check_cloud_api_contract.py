@@ -34,6 +34,14 @@ class CloudApiContractExtractorTests(unittest.TestCase):
             calls = CONTRACT.extract_from_rust_file(file, "service.rs")
             self.assertIn(("POST", "/api/v1/hosts/devices"), {(c.method, c.path) for c in calls})
 
+    def test_device_ssh_is_a_websocket_tunnel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "remote.rs"
+            file.write_text('fn url() { format!("/api/v1/hosts/devices/{}/tunnel", id) }')
+            calls = CONTRACT.extract_from_rust_file(file, "remote.rs")
+            self.assertIn(("websocket", "/api/v1/hosts/devices/{param}/tunnel"),
+                          {(c.transport, c.path) for c in calls})
+
     def _build_fixture_repo(self, root: Path) -> None:
         (root / "package.json").write_text(json.dumps({"version": "0.6.0"}), encoding="utf-8")
         sample = root / "core" / "workspace" / "src" / "sample_cloud.rs"

@@ -1,5 +1,6 @@
 //! Render only this entity on animation frames, leaving the shell idle.
 use super::art::{CABLES, DEVICES, SLOT, Stroke, XY};
+use crate::ui::agent_brands::illustration;
 use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     theme,
@@ -345,24 +346,11 @@ impl Render for Board {
                 .size_full(),
             );
 
-            let claude = "agents/claude-code.svg";
-            let codex = if dark {
-                "agents/codex-dark.png"
-            } else {
-                "agents/codex-light.png"
-            };
-            let cursor = if dark {
-                "agents/cursor-dark.svg"
-            } else {
-                "agents/cursor.svg"
-            };
-            let antigravity = "agents/acp/antigravity/icon.svg";
-            let gemini = "agents/gemini.svg";
             // Only the 20 × 20 artwork floats. No backing plates or outlines.
             for (x, y, delay, logos) in [
-                (325., 222., 2.3, &[claude, codex, antigravity][..]),
-                (700., 72., 2.6, &[cursor, gemini][..]),
-                (705., 692., 2.9, &[codex, claude][..]),
+                (325., 222., 2.3, illustration::WELCOME_DESKTOP),
+                (700., 72., 2.6, illustration::WELCOME_CLOUD),
+                (705., 692., 2.9, illustration::WELCOME_LAPTOP),
             ] {
                 for (i, &src) in logos.iter().enumerate() {
                     let at = fit.point([
@@ -377,7 +365,7 @@ impl Render for Board {
                             .size(px(20. * fit.scale))
                             .opacity(fade(t, delay + i as f32 * 0.12, 0.8))
                             .child(
-                                img(SharedString::from(src))
+                                img(illustration::source(src, dark))
                                     .size_full()
                                     .object_fit(ObjectFit::Contain),
                             ),

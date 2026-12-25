@@ -118,20 +118,19 @@ fn this_computer_shares_a_folder_through_the_apps_person() {
     assert_eq!(status["folders"][0]["execution"]["terminal"], false);
     assert_eq!(status["supported"]["write"], true);
     assert_eq!(status["supported"]["execution"]["terminal"], false);
-    let denied = host.call(
-        "registrySetExecution",
-        &json!({"accountId": ACCOUNT, "deviceId": DEVICE, "folderId": folder, "terminal": true}),
-    ).unwrap_err();
+    let denied = host
+        .registry_set_execution(
+            &owner,
+            &folder,
+            Execution {
+                terminal: true,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
     assert_eq!(denied, "sandbox_unavailable");
     assert_eq!(host.status()["folders"][0]["execution"]["terminal"], false);
-    assert_eq!(
-        host.call(
-            "registryRemove",
-            &json!({"deviceId": DEVICE, "folderId": folder})
-        )
-        .unwrap(),
-        json!(true)
-    );
+    assert!(host.registry_remove(DEVICE, &folder).unwrap().is_some());
     assert_eq!(app.0.lock().unwrap().last().unwrap().0, "DELETE");
     assert!(host.status()["folders"].as_array().unwrap().is_empty());
     assert!(HostService::has_state(&temp.path().join("host")));
@@ -283,6 +282,10 @@ fn personal_sign_in_announces_once_without_a_path_and_removal_blocks_automatic_r
         None,
         FolderAccess::personal(true, false),
         super::super::access::AgentAuthority::PersonalOwner,
+        super::super::process::HostModules {
+            execute: Some(Arc::new(super::super::testing::Plain)),
+            ..Default::default()
+        },
     );
     host.configure(API).unwrap();
     let params = json!({"name":"Mac", "accountId": ACCOUNT, "generation":"g1"});
@@ -379,6 +382,10 @@ fn signed_personal_home_serves_owner_files_and_agent_without_restoring_a_removed
         None,
         FolderAccess::for_host(true, false, AgentAuthority::PersonalOwner, true),
         AgentAuthority::PersonalOwner,
+        super::super::process::HostModules {
+            execute: Some(Arc::new(super::super::testing::Plain)),
+            ..Default::default()
+        },
     );
     Arc::get_mut(&mut host).unwrap().personal_home = Some(root.clone());
     let app = Arc::new(App::default());
@@ -443,5 +450,89 @@ fn signed_personal_home_serves_owner_files_and_agent_without_restoring_a_removed
         host.call("ensurePresence", &params).unwrap()["folders"],
         json!([])
     );
+    host.dispose();
+}
+
+#[test]
+fn device_exec_needs_explicit_local_consent_and_rotates_without_a_project_or_sandbox() {
+    verify_consent(false);
+}
+
+#[test]
+fn execute_only_consent_does_not_enable_folder_screen_or_agent_access() {
+    verify_consent(true);
+}
+
+fn verify_consent(minimal: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let host = HostService::with_access(
+        temp.path().join("host"),
+        vec![],
+        "0.4.0",
+        Some(Arc::new(|_| Arc::new(Unreachable))),
+        Arc::new(|| Box::new(MemoryKeys::default())),
+        None,
+        FolderAccess::personal(!minimal, false),
+        super::super::access::AgentAuthority::PersonalOwner,
+        super::super::process::HostModules {
+            execute: Some(Arc::new(super::super::testing::Plain)),
+            host_version: Some("0.1.3"),
+            screen: !minimal,
+            agent_runtime: !minimal,
+            files: (!minimal).then_some(super::super::process::FilesModule {
+                available: || true,
+                control: |_, _, _| Err("unused fixture".into()),
+            }),
+            ..Default::default()
+        },
+    );
+    host.configure(API).unwrap();
+    let change = |on: bool| host.call("setDeviceExec", &json!({"enabled": on}));
+    assert!(change(true).is_err());
+    host.set_person(Some(Arc::new(App::default())));
+    let state = host
+        .call(
+            "ensurePresence",
+            &json!({"name":"Mac", "accountId": ACCOUNT, "generation":"g1"}),
+        )
+        .unwrap();
+    assert_eq!(state["appVersion"], "0.4.0");
+    assert_eq!(state["hostVersion"], "0.1.3");
+    if minimal {
+        assert_eq!(state["folders"], json!([]));
+        assert_eq!(state["supported"]["read"], false);
+        assert!(state["screenMode"].is_null());
+        assert!(
+            host.call("setScreenAccess", &json!({"mode":"view"}))
+                .is_err()
+        );
+        assert!(host.call("registryList", &json!({})).is_err());
+    }
+    if !host.device_exec_available() {
+        assert!(change(true).is_err());
+        return;
+    }
+    assert_eq!(state["deviceExec"], false);
+    assert_eq!(change(true).unwrap()["deviceExec"], true);
+    let old = host.sharing().device_exec.unwrap().1;
+    let ssh = host
+        .services()
+        .unwrap()
+        .ssh
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap();
+    if minimal {
+        assert!(ssh.git.is_none() && ssh.execution.is_none());
+        assert!(ssh.agent_sessions.is_none() && ssh.agent_bridge_dir.is_none());
+    }
+    assert!(ssh.device_endpoint(&old).is_some());
+    assert_eq!(change(false).unwrap()["deviceExec"], false);
+    assert!(ssh.device_endpoint(&old).is_none());
+    change(true).unwrap();
+    assert_ne!(host.sharing().device_exec.unwrap().1, old);
+    host.stop_sharing().unwrap();
+    assert!(host.sharing().device_exec.is_none());
     host.dispose();
 }

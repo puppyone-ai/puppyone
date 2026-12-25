@@ -41,6 +41,42 @@ describe('cloud CLI picker and status strip (Host capabilities)', () => {
     vi.restoreAllMocks();
   });
 
+  it('uses a single clean model label and preserves provider, model and effort actions in the launcher', async () => {
+    serveCapabilities([codexSignedOut, copilotReady]);
+    const change = vi.fn();
+    const select = vi.fn();
+    const effort = vi.fn();
+    const close = vi.fn();
+    const { container } = render(<ComposerSessionMenu launcher projectId="p1" dark={false} open
+      hostedAgents={[]} providerKind="byo" selectedAgentId={null} selectedCli="copilot" selectedModel={null}
+      reasoningEffort={null} onToggle={vi.fn()} onClose={close} onSelectHosted={vi.fn()}
+      onSelectCli={change} onSelectModel={select} onSelectReasoningEffort={effort} />);
+    const other = await screen.findByRole('menuitemradio', { name: 'Claude Sonnet 4.5' });
+    expect(container.querySelector('.ade-session-trigger-label')?.textContent).toBe('GPT-5');
+    expect(container.querySelector('.ade-session-trigger-model')?.textContent).toBe('Medium');
+    expect(screen.getByRole('menuitemradio', { name: /GitHub Copilot/ }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'High' }));
+    expect(effort).toHaveBeenCalledWith('high');
+    fireEvent.click(other);
+    expect(select).toHaveBeenCalledWith('claude-sonnet-4.5');
+    expect(close).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Codex/ }));
+    expect(change).toHaveBeenCalledWith('codex');
+  });
+
+  it('shows only Auto while a cloud computer is unreachable and does not request wake', async () => {
+    api.raw.mockImplementation(async () => ({ online: false }));
+    render(<ComposerSessionMenu launcher projectId="sleep" dark={false} open
+      hostedAgents={[]} providerKind="hosted" selectedAgentId={null} selectedCli={null} selectedModel={null}
+      reasoningEffort="medium" onToggle={vi.fn()} onClose={vi.fn()} onSelectHosted={vi.fn()}
+      onSelectCli={vi.fn()} onSelectModel={vi.fn()} onSelectReasoningEffort={vi.fn()} />);
+    expect((await screen.findByRole('status')).textContent).toContain('Cannot reach');
+    expect(screen.getByRole('menuitemradio', { name: 'Auto' })).toBeTruthy();
+    expect(screen.queryByText('gpt-5')).toBeNull();
+    expect(screen.queryByText('Medium')).toBeNull();
+    expect(api.raw.mock.calls.some(([path]) => path.includes('wake=true'))).toBe(false);
+  });
+
   it('lists Codex, Claude Code and GitHub Copilot from Host capabilities, and the ready one’s models', async () => {
     serveCapabilities([codexSignedOut, claudeMissing, copilotReady]);
     const onSelectCli = vi.fn();

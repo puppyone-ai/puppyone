@@ -123,6 +123,32 @@ export class ScreenInputState {
   private control = false;
   private alt = false;
   private heldKeys = new Map<string, number>();
+  private scroll = { x: 0, y: 0 };
+
+  /** Accumulate trackpad fractions. Each wheel notch is a press and release
+   * at the current point, preserving any held buttons. */
+  wheel(event: Pick<WheelEvent, 'deltaMode' | 'deltaX' | 'deltaY'>, pos: [number, number]): RfbCommand[] {
+    this.lastPos = pos;
+    const [x, y] = pos;
+    const out: RfbCommand[] = [];
+    const step = 24;
+    let scale = 1;
+    if (event.deltaMode === 1) scale = step;
+    if (event.deltaMode === 2) scale = 240;
+    const axis = (key: 'x' | 'y', delta: number, negative: number, positive: number) => {
+      const pixels = this.scroll[key] + delta * scale;
+      this.scroll[key] = pixels % step;
+      const bit = pixels < 0 ? negative : positive;
+      const count = Math.min(16, Math.trunc(Math.abs(pixels) / step));
+      for (let i = 0; i < count; i += 1) {
+        out.push({ kind: 'pointer', mask: this.buttons | bit, x, y });
+        out.push({ kind: 'pointer', mask: this.buttons, x, y });
+      }
+    };
+    axis('y', event.deltaY, 8, 16);
+    axis('x', event.deltaX, 32, 64);
+    return out;
+  }
 
   private syncModifiers(
     mods: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean },
@@ -174,6 +200,7 @@ export class ScreenInputState {
   }
 
   releaseAll(): RfbCommand[] {
+    this.scroll = { x: 0, y: 0 };
     const out: RfbCommand[] = [];
     const held = [...this.heldKeys.values()].reverse();
     this.heldKeys.clear();

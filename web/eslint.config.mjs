@@ -17,7 +17,7 @@ const config = [
   },
   ...compat.extends('next/core-web-vitals'),
   {
-    // FlatCompat's legacy TS override is rooted in frontend; include root packages too.
+    // FlatCompat's legacy TS override is rooted in web; include root packages too.
     files: ['**/*.{ts,tsx,mts,cts}'],
     languageOptions: { parser: typescriptParser },
   },

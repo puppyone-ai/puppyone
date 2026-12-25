@@ -110,7 +110,7 @@ fn the_device_connection_serves_ssh_tunnels_for_shared_folders() {
     });
     let ca = new_key();
     let key = identity.key(&owner).unwrap();
-    let ssh = HostSsh::new(
+    let mut ssh = HostSsh::new(
         Arc::new(HostIdentity {
             account: ACCOUNT.into(),
             device: DEVICE.into(),
@@ -134,7 +134,10 @@ fn the_device_connection_serves_ssh_tunnels_for_shared_folders() {
         move |s| seen.lock().unwrap().push(s.state),
         |_| {},
     );
-    connector.connect(owner.clone(), ssh);
+    ssh.enable_computer_cli(None);
+    let grant = uuid::Uuid::new_v4().to_string();
+    ssh.set_device_grant(Some(grant.clone()));
+    connector.connect(owner.clone(), ssh.clone());
     let read = runtime().block_on(async move {
         let mut cloud = tokio_tungstenite::accept_async(cloud_end).await.unwrap();
         let hello: Value = match cloud.next().await.unwrap().unwrap() {
@@ -145,12 +148,33 @@ fn the_device_connection_serves_ssh_tunnels_for_shared_folders() {
         assert_eq!(hello["app_version"], "0.4.0");
         cloud
             .send(Message::Text(
-                json!({"type": "ready", "epoch": hello["epoch"]})
+                json!({"type": "ready", "epoch": hello["epoch"],"device_exec":1})
                     .to_string()
                     .into(),
             ))
             .await
             .unwrap();
+        for expected in [Some(grant.clone()), None] {
+            let message = cloud.next().await.unwrap().unwrap();
+            let frame: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            assert_eq!(frame, json!({"type":"exec_grant","grant":expected}));
+            if expected.is_some() {
+                ssh.set_device_grant(None);
+            }
+        }
+        cloud
+            .send(Message::Text(
+                json!({"type":"tunnel_open","stream":"stale","exec_grant":grant})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        let refused = cloud.next().await.unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(refused.to_text().unwrap()).unwrap()["type"],
+            "tunnel_refused"
+        );
         cloud
             .send(Message::Text(
                 json!({"type": "tunnel_open", "stream": "s1", "folder_id": folder})

@@ -7,7 +7,7 @@ pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
             height: v.drawer.controls.header,
             leading: v.spacing.group,
             trailing: v.spacing.group,
-            mark: 17.,
+            mark: 14.,
             title_gap: v.spacing.tight,
             secondary: true,
             location: Location::Pane,
@@ -45,7 +45,7 @@ pub fn components(v: &Visuals, _dark: bool) -> ComponentStyles {
         },
         path_heading: PathHeading {
             height: 32.,
-            margin_top: v.spacing.normal,
+            margin_top: 0.,
             inset: v.spacing.normal,
             padding: v.sidebar.row_inset,
         },

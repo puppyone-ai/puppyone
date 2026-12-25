@@ -1,5 +1,10 @@
 'use client';
 
+import { overviewEnabled } from '../store/overview';
+import type { ComputerTarget } from '../computer/useComputerTarget';
+import { usePersonal } from '../personal/navigation';
+import { DirectoryRetry } from '../computer/PersonalComputer';
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGrid, Plus, Search, SquarePen, X } from 'lucide-react';
 import { useWorkspacePreferences } from '@/lib/workspacePreferences';
@@ -13,6 +18,7 @@ import {
   SidebarMachineHeading,
 } from './SidebarMachineGroup';
 import {
+  HostSection,
   SidebarComputerGridLayout,
   SidebarComputerRailLayout,
   SidebarSectionsLayout,
@@ -40,7 +46,7 @@ import { SidebarTopBar, newChatShortcut, useNewChat } from './SidebarChrome';
 function HistoryStatus() {
   const { t } = useAdeI18n();
   const { homeState, machines, poolState, pool } = useAdeRuntime();
-  if (homeState.view !== 'home') return null;
+  if (!overviewEnabled || homeState.view !== 'home') return null;
   const failed = machines.filter(m => poolState.sessionsError?.[m.id]);
   if (failed.length) {
     return (
@@ -80,7 +86,6 @@ function SidebarSearchRow({
   open,
   query,
   inputRef,
-  firstMatchCardId,
   onQueryChange,
   onSelectFirst,
   onClose,
@@ -88,9 +93,8 @@ function SidebarSearchRow({
   open: boolean;
   query: string;
   inputRef: React.RefObject<HTMLInputElement>;
-  firstMatchCardId: string | null;
   onQueryChange: (next: string) => void;
-  onSelectFirst: (cardId: string) => void;
+  onSelectFirst?: () => void;
   onClose: () => void;
 }) {
   const { t } = useAdeI18n();
@@ -109,8 +113,8 @@ function SidebarSearchRow({
           if (isComposingKey(e)) return;
           if (e.key === 'Escape') {
             onClose();
-          } else if (e.key === 'Enter' && firstMatchCardId) {
-            onSelectFirst(firstMatchCardId);
+          } else if (e.key === 'Enter' && onSelectFirst) {
+            onSelectFirst();
             onClose();
           }
         }}
@@ -131,6 +135,50 @@ function SidebarSearchRow({
   );
 }
 
+function useSessionSearch(target: ComputerTarget | null, singleComputer: boolean) {
+  const { searchRequestTick, machines, machineRows, libraryState, openChatCard } = useAdeRuntime();
+  const [query, setQuery] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const lastSearch = useRef(searchRequestTick);
+  const closeSearch = useCallback(() => setQuery(null), []);
+  const scopeKey = singleComputer ? target?.key : undefined;
+  useEffect(closeSearch, [scopeKey, closeSearch]);
+  const normalizedQuery = query?.trim().toLowerCase() ?? '';
+  const offline = target?.offline;
+  useEffect(() => {
+    if (lastSearch.current === searchRequestTick) return;
+    lastSearch.current = searchRequestTick;
+    if (singleComputer && offline) return;
+    setQuery('');
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [searchRequestTick, offline, singleComputer]);
+
+  const firstMatch = useMemo(() => {
+    if (!normalizedQuery) return;
+    if (target?.kind === 'personal') {
+      const { directory, select } = target.workspace;
+      const row = directory?.sessions.find(item => item.title?.toLowerCase().includes(normalizedQuery));
+      if (row) return () => select(row);
+      if (singleComputer) return;
+    }
+    const scope = singleComputer && target?.kind === 'cloud' ? [target.machine] : machines;
+    for (const machine of scope) {
+      const spaces = libraryState.spaces.filter(space => space.projectId === machine.id);
+      const card = libraryState.cards.find(item => item.projectId === machine.id && isCardListed(item)
+        && cardMatchesQuery(item, spaces, normalizedQuery));
+      if (card) return () => openChatCard(card.id);
+    }
+  }, [target, normalizedQuery, singleComputer, machines, libraryState.spaces, libraryState.cards, openChatCard]);
+
+  const hasAnySearchMatch = !normalizedQuery || !!firstMatch ||
+    machineRows.some(row => row.kind === 'personal' && row.host.name.toLowerCase().includes(normalizedQuery)) ||
+    libraryState.spaces.some(sp => sp.name.toLowerCase().includes(normalizedQuery));
+  const searchRow = <SidebarSearchRow open={query !== null} query={query ?? ''} inputRef={inputRef}
+    onQueryChange={setQuery} onSelectFirst={firstMatch} onClose={closeSearch} />;
+  return { searchRow, closeSearch, normalizedQuery, hasAnySearchMatch };
+}
+
 function SidebarEmptyNotices({
   machinesCount,
   machinesLoading,
@@ -149,6 +197,7 @@ function SidebarEmptyNotices({
   onNewMachine: () => void;
 }) {
   const { t } = useAdeI18n();
+  const { personalHostsLoading, personalHostsFailed } = useAdeRuntime();
   if (machinesLoading && machinesCount === 0) {
     return <AdeSidebarSkeleton />;
   }
@@ -165,7 +214,7 @@ function SidebarEmptyNotices({
   if (!machinesLoading && !machinesError && machinesCount === 0) {
     return (
       <div className="ade-sidebar-empty">
-        <span>{t('sb.noMachines')}</span>
+        {!personalHostsLoading && !personalHostsFailed && <span>{t('sb.noMachines')}</span>}
         <button type="button" className="ade-inline-link" onClick={onNewMachine}>
           {t('sb.newMachinePlus')}
         </button>
@@ -335,6 +384,7 @@ function SidebarScrollBody({
         data-sections={sections ? 'true' : undefined}
         onScroll={onScroll}
       >
+        <DirectoryRetry />
         <SidebarEmptyNotices
           machinesCount={machineRows.length}
           machinesLoading={machinesLoading}
@@ -353,17 +403,19 @@ function SidebarScrollBody({
         )}
 
         {tree &&
-          machineRows.map((row, mIdx) => row.kind === 'creation' ? (
-            <CreatingMachineRow key={row.key} creating={row.creation} />
-          ) : (
-            <SidebarMachineGroup
-              key={row.key}
-              machine={row.machine}
-              isFirst={mIdx === 0}
-              layoutMode="default"
-              {...sharedLayoutProps}
-            />
-          ))}
+          machineRows.map((row, mIdx) => {
+            if (row.kind === 'creation') return <CreatingMachineRow key={row.key} creating={row.creation} />;
+            if (row.kind === 'personal') return <HostSection key={row.key} host={row.host} options={sharedLayoutProps} />;
+            return (
+              <SidebarMachineGroup
+                key={row.key}
+                machine={row.machine}
+                isFirst={mIdx === 0}
+                layoutMode="default"
+                {...sharedLayoutProps}
+              />
+            );
+          })}
 
         {showNewMachineRow && (
           <button
@@ -384,6 +436,7 @@ function SidebarScrollBody({
 function HomeNavRow() {
   const { t } = useAdeI18n();
   const { homeState, goHome } = useAdeRuntime();
+  if (!overviewEnabled) return null;
   const isHome = homeState.view === 'home';
   return (
     <div className="ade-home-nav-wrap">
@@ -420,24 +473,29 @@ function NewChatRow({ onNewChat }: { onNewChat: () => void }) {
   );
 }
 
-export function AgentSidebar() {
+function useSidebarControls(layout: ReturnType<typeof computerLayout>) {
+  const { library } = useAdeRuntime();
+  const controls = <SidebarTopBar onCollapse={() => library.setSidebarCollapsed(true)} />;
+  return layout === 'computer_grid' ? { inline: controls } : { above: controls };
+}
+
+export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
   const { t } = useAdeI18n();
   const {
     library,
-    libraryState,
     pool,
     machines,
     machineRows,
-    activeMachine,
-    searchRequestTick,
+    libraryState, homeState,
     deleteCloudMachine,
-    openChatCard,
     pushNotice,
   } = useAdeRuntime();
+  const { unavailableCloud = [] } = usePersonal();
+  const personal = target?.kind === 'personal';
   const { leftSidebarCardMark, leftSidebarLayout } = useWorkspacePreferences();
 
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const chosenLayout = computerLayout(leftSidebarLayout, machineRows.length + unavailableCloud.length);
+  const { normalizedQuery, closeSearch, searchRow, hasAnySearchMatch } = useSessionSearch(target, !!chosenLayout);
   const [menu, setMenu] = useState<ContextMenuState>(null);
   const openMenu = useCallback((next: ContextMenuState) => setMenu(current => toggleMenu(current, next)), []);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -456,7 +514,6 @@ export function AgentSidebar() {
   const [pinnedHeader, setPinnedHeader] = useState<{ machineId: string; pushY: number } | null>(
     null,
   );
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollRafRef = useRef<number>(0);
 
@@ -468,17 +525,10 @@ export function AgentSidebar() {
       setShareTarget(null);
     } else if (deleteTarget && !deleting) {
       setDeleteTarget(null);
-    } else if (searchOpen) {
-      setSearchOpen(false);
-      setSearchQuery('');
+    } else {
+      closeSearch();
     }
-  }, [accountMenuOpen, deleteTarget, deleting, menu, searchOpen, shareTarget]);
-
-  useEffect(() => {
-    if (searchRequestTick === 0) return;
-    setSearchOpen(true);
-    window.setTimeout(() => searchInputRef.current?.focus(), 0);
-  }, [searchRequestTick]);
+  }, [accountMenuOpen, closeSearch, deleteTarget, deleting, menu, shareTarget]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -547,33 +597,16 @@ export function AgentSidebar() {
     [dragCardId, library],
   );
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-  const matchingCardsAll = useMemo(() => {
-    if (!normalizedQuery) return [];
-    const results: AdeCard[] = [];
-    for (const machine of machines) {
-      const machineSpaces = libraryState.spaces.filter(s => s.projectId === machine.id);
-      const cards = libraryState.cards.filter(c => c.projectId === machine.id && isCardListed(c));
-      for (const card of cards) {
-        if (cardMatchesQuery(card, machineSpaces, normalizedQuery)) results.push(card);
-      }
-    }
-    return results;
-  }, [libraryState.cards, libraryState.spaces, machines, normalizedQuery]);
-
-  const hasAnySearchMatch =
-    !normalizedQuery ||
-    matchingCardsAll.length > 0 ||
-    libraryState.spaces.some(sp => sp.name.toLowerCase().includes(normalizedQuery));
-
   const pinnedMachine = useMemo(
     () => (pinnedHeader ? machines.find(m => m.id === pinnedHeader.machineId) ?? null : null),
     [machines, pinnedHeader],
   );
   const customizeTarget = customize ? machines.find(m => m.id === customize.projectId) ?? null : null;
 
+  const cloudCard = homeState.view === 'home' ? homeState.chat?.cardId : libraryState.active.cardId;
   const sharedLayoutProps = {
-    normalizedQuery,
+    selectedCloudCardId: personal ? null : cloudCard,
+    target, closeSearch, normalizedQuery,
     cardMarkStyle: leftSidebarCardMark,
     openMenu: menu,
     renamingId,
@@ -589,45 +622,20 @@ export function AgentSidebar() {
     onOpenMenu: openMenu,
   };
 
-  const openSearch = () => {
-    setSearchOpen(true);
-    window.setTimeout(() => searchInputRef.current?.focus(), 0);
-  };
-  const searchRow = (
-    <SidebarSearchRow
-      open={searchOpen}
-      query={searchQuery}
-      inputRef={searchInputRef}
-      firstMatchCardId={matchingCardsAll[0]?.id ?? null}
-      onQueryChange={setSearchQuery}
-      onSelectFirst={cardId => openChatCard(cardId)}
-      onClose={() => {
-        setSearchOpen(false);
-        setSearchQuery('');
-      }}
-    />
-  );
-  // A first computer in progress already has a tile, but no chat list yet.
-  let chosenLayout: 'computer_grid' | 'computer_rail' | null = null;
-  if (machineRows.length > 0 && (leftSidebarLayout === 'computer_grid' || leftSidebarLayout === 'computer_rail')) {
-    chosenLayout = leftSidebarLayout;
-  }
+  const controls = useSidebarControls(chosenLayout);
 
   return (
     <aside className="ade-sidebar" data-layout={leftSidebarLayout} aria-label={t('sb.label')}>
-      <SidebarTopBar
-        showSearch={leftSidebarLayout !== 'computer_rail' || machines.length === 0}
-        onSearch={openSearch}
-        onCollapse={() => library.setSidebarCollapsed(true)}
-      />
+      {controls.above}
 
-      <HistoryStatus />
+      {!personal && <HistoryStatus />}
 
+      {chosenLayout && !personal && <DirectoryRetry />}
       {chosenLayout === 'computer_grid' && (
         <SidebarComputerGridLayout
           {...sharedLayoutProps}
+          controls={controls.inline}
           search={searchRow}
-          onSearch={openSearch}
           scrollRef={scrollRef}
           onScroll={handleScroll}
         />
@@ -637,7 +645,6 @@ export function AgentSidebar() {
         <SidebarComputerRailLayout
           {...sharedLayoutProps}
           search={searchRow}
-          onSearch={openSearch}
           scrollRef={scrollRef}
           onScroll={handleScroll}
         />
@@ -646,7 +653,7 @@ export function AgentSidebar() {
       {chosenLayout === null && (
         <>
           <HomeNavRow />
-          {machines.length > 0 && <NewChatRow onNewChat={handleNewChat} />}
+          {(personal || machines.length > 0) && <NewChatRow onNewChat={handleNewChat} />}
           {searchRow}
           <SidebarScrollBody
             scrollRef={scrollRef}
@@ -714,7 +721,13 @@ export function AgentSidebar() {
         }}
       />
 
-      <span className="sr-only" data-active-machine={activeMachine?.id ?? ''} />
+      <span className="sr-only" data-active-machine={target?.kind === 'cloud' ? target.machine.id : ''} />
     </aside>
   );
+}
+
+function computerLayout(value: ReturnType<typeof useWorkspacePreferences>['leftSidebarLayout'], count: number) {
+  if (!count) return null;
+  if (value === 'computer_grid' || value === 'computer_rail') return value;
+  return null;
 }

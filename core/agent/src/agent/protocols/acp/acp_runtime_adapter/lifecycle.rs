@@ -4,6 +4,13 @@ use crate::agent::protocols::acp::acp_client::BACKGROUND_AUTHENTICATE_TIMEOUT_MS
 use crate::agent::transports::jsonl_rpc_connection::rpc_error_code;
 
 impl AcpRuntimeAdapter {
+    // A prewarmed process cannot adopt a chat-specific environment.
+    fn has_computer_context(&self) -> bool {
+        self.0.readiness["environment"]
+            .get(crate::platform::process::COMPUTER_CONTEXT_ENV)
+            .is_some()
+    }
+
     /// Returns `true` only when metadata inspection launches the exact same
     /// process arguments and environment as a real session (for instance
     /// OpenCode uses `OPENCODE_DB=":memory:"` for metadata and therefore must
@@ -12,7 +19,8 @@ impl AcpRuntimeAdapter {
         let inner = &self.0;
         let metadata_args = (inner.process_args)("metadata", &inner.workspace_root, inner.managed);
         let session_args = (inner.process_args)("session", &inner.workspace_root, inner.managed);
-        metadata_args == session_args
+        !self.has_computer_context()
+            && metadata_args == session_args
             && inner.environment("metadata") == inner.environment("session")
     }
 
@@ -128,6 +136,7 @@ impl AcpRuntimeAdapter {
         );
         let mut adopted_precreated = false;
         if inner.connection.borrow().is_none()
+            && !self.has_computer_context()
             && let Some(standby) = inner.standby.as_ref()
         {
             let executable_path = js::str_or_empty(inner.readiness.get("executablePath"));

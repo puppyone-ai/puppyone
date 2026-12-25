@@ -4,15 +4,11 @@ import React, { useMemo, useState } from 'react';
 import { useCopyFeedback } from './useCopyFeedback';
 import { slackMessage, type SlackOrigin } from '../chatApps/api';
 import { useTranscriptScroll } from './useTranscriptScroll';
-import { StreamingProse } from './StreamingProse';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
+import { ReplyMarkdown } from './ReplyMarkdown';
 import {
   ArrowDown,
   Check,
   CircleAlert,
-  FileText,
   LockKeyhole,
   ShieldAlert,
   Users,
@@ -31,24 +27,21 @@ import {
 } from '@/features/agent/runtime/types';
 import { memberAvatarColor, memberAvatarInitial } from '../livery/liveryEngine';
 import { useAdeRuntime } from '../store/adeRuntime';
+import { ToolActivity } from './ToolActivity';
+import { transcriptSteps } from './toolSteps';
+import { useToolProgress } from './useToolProgress';
 import { replyParts } from '@/features/agent/runtime/replyParts';
 import { QuestionDock } from '@/features/agent/components/QuestionDock';
 import { HostArtifact } from './HostArtifact';
 import { wakeProgress } from '../computer/power';
 import { AdeFileChipCard } from './AdeArtifactCard';
 import {
-  AssistantCodeBlock,
   LiveThinkingTail,
-  SemanticToolList,
   formatMessageTimestamp,
-  looksLikeWorkspaceFilePath,
-  stripLineAnchor,
 } from './AdeTranscriptParts';
 import {
   ThinkingBlock,
   TurnTimelineRibbon,
-  WorkspaceMarkdownImage,
-  WorkspaceMarkdownLink,
   extractReasoningFromRun,
   extractTouchedFiles,
 } from './AdeTranscriptExtras';
@@ -65,6 +58,7 @@ export interface AdeTranscriptProps {
   ownerUserId: string | null;
   ownerName: string | null;
   visibility: SessionVisibility;
+  loadingPlaceholder?: React.ReactNode;
   footerComposer?: React.ReactNode;
   onLoadEarlier: () => void;
   onApprove: (runId: string, callId: string, allow: boolean) => void;
@@ -109,12 +103,13 @@ function AssistantRunBlock({
   onOpenUrl?: (url: string) => void;
   onOpenHtmlArtifact: (html: string, title: string) => void;
 }) {
-  const tools = useMemo(() => run.tools ?? [], [run.tools]);
+  const active = runActive(run);
+  const tools = useMemo(() => transcriptSteps(run.tools ?? [], active, run.state === 'stopped'), [run.tools, active, run.state]);
+  const progress = useToolProgress(tools, active);
   const touchedFiles = useMemo(() => extractTouchedFiles(tools), [tools]);
   const { reasoning, cleanText: text } = useMemo(() => extractReasoningFromRun(run), [run]);
   const parts = useMemo(() => replyParts(run.snapshot.text ?? '', text, tools), [run.snapshot.text, text, tools]);
   const copy = useCopyFeedback(text, 'tr.copyResponse');
-  const active = runActive(run);
   const durationSec = Math.max(
     0,
     Math.round(((Date.parse(run.updated_at) || Date.now()) - (Date.parse(run.created_at) || Date.now())) / 1000),
@@ -122,86 +117,14 @@ function AssistantRunBlock({
 
   return (
     <div className="ade-assistant-turn" data-copied={copy.copied ? 'true' : 'false'}>
-      <TurnTimelineRibbon run={run} active={active} />
+      <TurnTimelineRibbon run={run} tools={tools} active={active} />
       {reasoning && <ThinkingBlock reasoning={reasoning} durationSec={durationSec} />}
       {parts.map((part, index) => 'tools' in part ? (
-        <SemanticToolList key={`tools:${part.tools[0]?.call_id}`} tools={part.tools} active={active} onOpenFile={onOpenFile} />
+        <ToolActivity key={`tools:${part.tools[0]?.call_id}`} steps={part.tools} progress={progress} onOpenFile={onOpenFile} />
       ) : (
-        <StreamingProse key={`prose:${index}`} streaming={replyStreaming(run) && index === parts.length - 1}>
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkBreaks]}
-            components={{
-              pre({ children }) {
-                return <>{children}</>;
-              },
-              a({ href, children }) {
-                return (
-                  <WorkspaceMarkdownLink
-                    href={href}
-                    onOpenFile={onOpenFile}
-                    onOpenUrl={onOpenUrl}
-                  >
-                    {children}
-                  </WorkspaceMarkdownLink>
-                );
-              },
-              img({ src, alt }) {
-                return (
-                  <WorkspaceMarkdownImage
-                    projectId={projectId}
-                    src={typeof src === 'string' ? src : undefined}
-                    alt={alt}
-                    onOpenFile={onOpenFile}
-                  />
-                );
-              },
-              table({ children }) {
-                return (
-                  <div className="ade-md-table-wrap">
-                    <table className="ade-md-table">{children}</table>
-                  </div>
-                );
-              },
-              code({ className, children, ...rest }) {
-                const textVal = String(children ?? '');
-                const isBlock = Boolean(className) || textVal.includes('\n');
-                if (!isBlock) {
-                  if (looksLikeWorkspaceFilePath(textVal)) {
-                    const clean = stripLineAnchor(textVal);
-                    return (
-                      <button
-                        type="button"
-                        className="ade-inline-file-chip"
-                        title={textVal.trim()}
-                        onClick={() => onOpenFile(clean)}
-                      >
-                        <FileText size={11.5} strokeWidth={1.75} />
-                        <span>{textVal.trim()}</span>
-                      </button>
-                    );
-                  }
-                  return (
-                    <code className="ade-inline-code" {...rest}>
-                      {children}
-                    </code>
-                  );
-                }
-                return (
-                  <AssistantCodeBlock
-                    className={className}
-                    dark={dark}
-                    streaming={replyStreaming(run) && index === parts.length - 1}
-                    onOpenHtmlArtifact={onOpenHtmlArtifact}
-                  >
-                    {children}
-                  </AssistantCodeBlock>
-                );
-              },
-            }}
-          >
-            {part.text}
-          </ReactMarkdown>
-        </StreamingProse>
+        <ReplyMarkdown key={`prose:${index}`} text={part.text} dark={dark} projectId={projectId}
+          streaming={replyStreaming(run) && index === parts.length - 1}
+          onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} onOpenHtmlArtifact={onOpenHtmlArtifact} />
       ))}
       {run.state === 'failed' && (
         <div role="alert" className="ade-status-card" data-tone="danger">{run.snapshot.error_message || adeT('tr.failed')}</div>
@@ -719,6 +642,11 @@ function TranscriptBottomDock({
   );
 }
 
+function LoadingConversation({ placeholder }: { placeholder?: React.ReactNode }) {
+  const { t } = useAdeI18n();
+  return placeholder ?? <AdeLoadingArea label={t('tr.loadingConversation')} size="md" />;
+}
+
 export function AdeTranscript({
   slack,
   projectId,
@@ -729,6 +657,7 @@ export function AdeTranscript({
   ownerUserId,
   ownerName,
   visibility,
+  loadingPlaceholder,
   footerComposer,
   onLoadEarlier,
   onApprove,
@@ -745,7 +674,7 @@ export function AdeTranscript({
 
   const meta = deriveTranscriptMeta(transcript, currentUserId, ownerUserId, ownerName, visibility);
   const tail = meta.lastRun;
-  const { scrollRef, handleScroll, scrollToBottom, atBottom, unreadWhileScrolled, fadeOpacity } = useTranscriptScroll(tail);
+  const { scrollRef, handleScroll, handleDisclosure, scrollToBottom, atBottom, unreadWhileScrolled, fadeOpacity } = useTranscriptScroll(tail);
 
   return (
     <div className="ade-transcript-host">
@@ -776,7 +705,7 @@ export function AdeTranscript({
           style={{ opacity: fadeOpacity }}
           aria-hidden="true"
         />
-        <div ref={scrollRef} className="ade-transcript-scroll" onScroll={handleScroll}>
+        <div ref={scrollRef} className="ade-transcript-scroll" onScroll={handleScroll} onClickCapture={handleDisclosure}>
           <div className="ade-transcript-column">
             {transcript.hasEarlier && (
               <button
@@ -791,7 +720,7 @@ export function AdeTranscript({
 
             {transcript.loading && !meta.hasRuns && (
               <div className="ade-transcript-loading">
-                <AdeLoadingArea label={t('tr.loadingConversation')} size="md" />
+                <LoadingConversation placeholder={loadingPlaceholder} />
               </div>
             )}
 

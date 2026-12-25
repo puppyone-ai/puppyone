@@ -169,6 +169,32 @@ impl ChatComputer {
     }
 }
 
+/// Compare the complete set, including registration and grant revisions.
+/// Never merge a stale window's selection back into a live chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatComputerUpdate {
+    pub expected: Vec<ChatComputer>,
+    pub next: Vec<ChatComputer>,
+}
+
+impl ChatComputer {
+    pub fn valid_set(list: &[Self]) -> bool {
+        list.len() <= MAX_CHAT_COMPUTERS
+            && list.iter().enumerate().all(|(i, c)| {
+                c.valid()
+                    && list[..i].iter().all(|p| {
+                        p.account == c.account
+                            && p.device != c.device
+                            && p.alias.to_lowercase() != c.alias.to_lowercase()
+                    })
+            })
+    }
+}
+
+// Bound per-turn IPC listeners and the serialized admission payload.
+pub const MAX_CHAT_COMPUTERS: usize = 16;
+
 /// Only an explicit picker action may replace a previous selection.
 /// The Host consumes this field before handing the invocation to the engine.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,23 +204,83 @@ pub struct ComputerIntent {
     pub explicit: bool,
 }
 
+/// Only a formatting hint for a Provider. Never interpreted as an authorization.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputerShell {
+    #[default]
+    Project,
+    PowerShell,
+    Posix,
+    Multiple,
+}
+
+impl ComputerShell {
+    pub fn guidance(self) -> &'static str {
+        match self {
+            Self::Project => "Use POSIX sh in the selected sandboxed project.",
+            Self::PowerShell => {
+                "The target runs Windows PowerShell in the user's home. Use PowerShell syntax."
+            }
+            Self::Posix => {
+                "Use POSIX shell syntax. The starting directory is the target user's home."
+            }
+            Self::Multiple => {
+                "Several scopes are available. Use a command valid across them or ask the user to select a specific scope under @."
+            }
+        }
+    }
+}
+
 /// Invocation for one turn. No credentials travel through Channel 1.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComputerReference {
+    #[serde(default)]
+    pub shell: ComputerShell,
     pub alias: String,
-    pub executable: String,
+    pub endpoint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Box<ComputerIntent>>,
 }
 
-impl ComputerReference {
-    pub fn binary_name() -> String {
-        format!("computer{}", std::env::consts::EXE_SUFFIX)
+/// Preserve the original one-device adapter payload. Multiple devices
+/// each have an independent endpoint, shell and revocable lease.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ComputerReferences {
+    One(ComputerReference),
+    Many(Vec<ComputerReference>),
+}
+
+impl ComputerReferences {
+    pub fn entries(&self) -> &[ComputerReference] {
+        match self {
+            Self::One(r) => std::slice::from_ref(r),
+            Self::Many(v) => v,
+        }
     }
 
     pub fn valid(&self) -> bool {
-        let path = std::path::Path::new(&self.executable);
+        let refs = self.entries();
+        !refs.is_empty()
+            && refs.len() <= MAX_CHAT_COMPUTERS
+            && refs.iter().enumerate().all(|(i, r)| {
+                r.intent.is_none() && r.valid() && refs[..i].iter().all(|p| !r.conflicts_with(p))
+            })
+    }
+
+    pub fn find(&self, alias: &str) -> Option<&ComputerReference> {
+        self.entries().iter().find(|r| r.alias == alias)
+    }
+}
+
+impl ComputerReference {
+    fn conflicts_with(&self, other: &Self) -> bool {
+        self.alias.to_lowercase() == other.alias.to_lowercase() || self.endpoint == other.endpoint
+    }
+
+    pub fn valid(&self) -> bool {
         !self.alias.is_empty()
             && self.alias.len() <= 256
             && self
@@ -205,18 +291,24 @@ impl ComputerReference {
                 .intent
                 .as_ref()
                 .is_none_or(|i| i.selection.alias == self.alias && i.selection.valid())
-            && self.executable.len() <= 4096
-            && !self.executable.chars().any(char::is_control)
+            && Self::valid_endpoint(&self.endpoint)
+    }
+
+    pub fn valid_endpoint(endpoint: &str) -> bool {
+        let path = std::path::Path::new(endpoint);
+        endpoint.len() <= 4096
+            && !endpoint.chars().any(char::is_control)
             && path.is_absolute()
             && path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n == Self::binary_name())
-            && path
-                .parent()
-                .and_then(|dir| dir.file_name())
-                .and_then(|n| n.to_str())
-                .is_some_and(|name| name.starts_with("po-turn-"))
+                .and_then(|name| name.strip_prefix("po-turn-"))
+                .is_some_and(|id| {
+                    !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                })
     }
 }
 
@@ -269,11 +361,24 @@ pub struct SubmitTurn {
 }
 
 impl SubmitTurn {
-    pub fn computer(&self) -> Option<&ComputerReference> {
-        self.parts.iter().find_map(|part| match part {
+    pub fn computers(&self) -> impl Iterator<Item = &ComputerReference> {
+        self.parts.iter().filter_map(|part| match part {
             InputPart::Computer(reference) => Some(reference),
             _ => None,
         })
+    }
+
+    pub fn provider_computers(&self) -> Option<ComputerReferences> {
+        let mut refs = self.computers().cloned().collect::<Vec<_>>();
+        match refs.len() {
+            0 => None,
+            1 => refs.pop().map(ComputerReferences::One),
+            _ => Some(ComputerReferences::Many(refs)),
+        }
+    }
+
+    pub fn computer(&self) -> Option<&ComputerReference> {
+        self.computers().next()
     }
 
     /// Joins text & mention parts into the canonical user prompt text.
@@ -327,21 +432,23 @@ impl SubmitTurn {
                 "SubmitTurn requires a non-empty request_id.",
             ));
         }
-        let mut computer = false;
+        let mut computers: Vec<&ComputerReference> = Vec::new();
         let mut image_count = 0usize;
         let mut has_content = !self.prompt_text().trim().is_empty();
         for part in &self.parts {
             if let InputPart::Computer(reference) = part {
                 if caps.machine_kind != super::MachineKind::Local
                     || self.visibility == Some(super::SessionVisibility::Project)
-                    || computer
+                    || computers.len() >= MAX_CHAT_COMPUTERS
+                    || (!computers.is_empty() && !caps.supports_chat_computers())
+                    || computers.iter().any(|r| r.conflicts_with(reference))
                     || !reference.valid()
                 {
                     return Err(SessionPortError::invalid_input(
-                        "Select one computer in a local chat.",
+                        "Select distinct computers in a private local chat.",
                     ));
                 }
-                computer = true;
+                computers.push(reference);
             }
             if let InputPart::StagedReference { .. } = part {
                 if !caps.attachments.staging {

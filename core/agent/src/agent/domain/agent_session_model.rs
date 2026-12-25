@@ -130,6 +130,9 @@ pub struct AgentSession {
     pub owner_id: u64,
     pub sender: Sender,
     state: RefCell<SessionState>,
+    // Private to this adapter generation. Never serialized into a Chat or the provider request.
+    pub(crate) computer_cli:
+        RefCell<Option<po_workspace::workspace::hosts::computer::cli::ChatSession>>,
 }
 
 pub type SessionRef = Rc<AgentSession>;
@@ -196,6 +199,7 @@ pub fn create_agent_session_record(input: SessionRecordInput) -> AgentResult<Ses
         || (title_source == TitleSource::ProvisionalPrompt && is_low_signal_prompt(&title));
     let now = clock::now_iso();
     Ok(Rc::new(AgentSession {
+        computer_cli: RefCell::new(None),
         actor,
         instance_id: uuid::Uuid::new_v4().to_string(),
         owner_id: input.owner_id,

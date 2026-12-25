@@ -3,6 +3,15 @@ use super::*;
 use crate::agent::contract::session_port::permission;
 
 impl CodexAppServerAdapter {
+    // A running provider cannot adopt a new chat's process environment.
+    fn has_computer_context(&self) -> bool {
+        self.0
+            .environment
+            .as_ref()
+            .and_then(|env| env.get(crate::platform::process::COMPUTER_CONTEXT_ENV))
+            .is_some()
+    }
+
     fn bind_thread(&self, id: String, result: &Value) {
         *self.0.thread_id.borrow_mut() = Some(id);
         *self.0.initial_approval.borrow_mut() = result
@@ -22,7 +31,7 @@ impl CodexAppServerAdapter {
         if inner.connection.borrow().is_some() {
             return Ok(());
         }
-        let claimed = if allow_standby {
+        let claimed = if allow_standby && !self.has_computer_context() {
             inner
                 .standby
                 .as_ref()
@@ -67,7 +76,6 @@ impl CodexAppServerAdapter {
                         Some(redact_secret_text(&error.message));
                 }
                 ConnectionEvent::Exit(info) => {
-                    inner.clear_computer();
                     codex_clear_pending_approvals(&inner, "cancel", false);
                     (inner.on_exit)(info);
                 }
@@ -249,6 +257,7 @@ impl CodexAppServerAdapter {
         let inspection = self.inspect_on_connected().await?;
         if self.0.thread_id.borrow().is_none()
             && self.0.standby.is_some()
+            && !self.has_computer_context()
             && !requires_runtime_setup(&inspection["account"])
         {
             self.0.park_on_dispose.set(true);
@@ -330,7 +339,7 @@ impl CodexAppServerAdapter {
         let base = Obj::new().set("cwd", self.0.workspace_root.as_str());
         if self.0.spawner.is_none() {
             // Keep the local provider's own sandbox and approval policy.
-            return base.opt("config", self.0.computer_config());
+            return base;
         }
         let inner_sandbox = if self.0.outer_seatbelt() {
             // macOS Seatbelt forbids nested `sandbox-exec`; the entire codex
@@ -456,7 +465,6 @@ impl CodexAppServerAdapter {
             }
             return Ok(());
         }
-        inner.clear_computer();
         codex_clear_pending_approvals(inner, "cancel", true);
         codex_clear_pending_questions(inner, true);
         if inner.park_on_dispose.replace(false)

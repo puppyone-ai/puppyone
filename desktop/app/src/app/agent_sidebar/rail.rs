@@ -304,7 +304,7 @@ impl AgentSidebar {
                 Icon::product(ProductIcon::Add)
                     .with_size(px(visuals::sidebar().rail_icon))
                     .stroke(visuals::sidebar().action_stroke)
-                    .color(t.ink_tertiary())
+                    .color(t.subtle)
                     .group_hover_color(group, t.text),
             )
     }
@@ -401,9 +401,7 @@ impl AgentSidebar {
     }
 
     /// A computer tile: the skin's `computer_tile` geometry (and colours, if
-    /// it names any). Natively a computer is selected and hovered the way a
-    /// conversation row below it is, with the sidebar's one row material, not
-    /// a deeper grey of its own.
+    /// it names any). The active computer keeps its selection on hover.
     fn tile_frame(
         &self,
         id: SharedString,
@@ -414,17 +412,14 @@ impl AgentSidebar {
     ) -> Stateful<Div> {
         use po_ui_templates::surface::Region;
         let root = self.card_skin.root(Region::ComputerTile);
-        let rest = (selected && self.dock.is_none()).then(|| {
-            root.states
-                .selected
-                .map(gpui::rgba)
-                .unwrap_or_else(|| theme::sidebar_nav_row_bg(true, false, t))
-        });
+        let rest = (selected && self.dock.is_none())
+            .then(|| root.states.selected.map(gpui::rgba).unwrap_or(t.selected));
         let hover = root
             .states
             .hover
             .map(gpui::rgba)
-            .unwrap_or_else(|| theme::sidebar_nav_row_bg(selected, true, t));
+            .or(rest)
+            .unwrap_or(t.hover);
         let frame = div()
             .id(id)
             .debug_selector(move || selector.clone())
@@ -727,7 +722,7 @@ impl AgentSidebar {
                 })
             };
             let tip = m.display_name.to_string();
-            let quiet = self.dock.is_some() && !selected;
+            let quiet = !selected && m.remote_online != Some(false);
             let mark = ComputerMark::from_identity(&m.identity);
             let mark = match (self.dock.is_some(), selected) {
                 (true, true) => mark.size(tile.mark + 2.),
@@ -1022,7 +1017,7 @@ impl AgentSidebar {
                             .small()
                             .stroke(visuals::sidebar().action_stroke),
                     )
-                    .quiet()
+                    .color(t.ink_secondary())
                     .label(tr("puppytwo.sidebar.search"))
                     .no_tooltip()
                     .on_click(cx.listener(|s, _, window, cx| s.focus_search(window, cx))),
@@ -1107,7 +1102,6 @@ impl AgentSidebar {
             .child(
                 Icon::new("square-pen")
                     .with_size(px(visuals::sidebar().rail_icon))
-                    .stroke(visuals::sidebar().action_stroke)
                     .color(t.sidebar_text)
                     .group_hover_color(new_btn_group, t.text),
             );
@@ -1121,7 +1115,7 @@ impl AgentSidebar {
                     "agent-sidebar-rail-more-{}",
                     m.key
                 )))
-                .quiet()
+                .color(t.ink_secondary())
                 .label(tr("puppytwo.sidebar.more"))
                 .no_tooltip()
                 .on_click(cx.listener(move |s, e: &ClickEvent, _, cx| {

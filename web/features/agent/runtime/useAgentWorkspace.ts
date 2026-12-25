@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { chatCore } from './core/chatCore';
 import { WebAgentClient } from './client';
 import { WebAgentController, EMPTY_STATE } from './controller';
 
@@ -18,6 +19,10 @@ export function useAgentWorkspace(projectId: string | undefined, agentId: string
   [isAuthReady, userId, projectId, agentId, key]);
   const state = useSyncExternalStore(controller?.subscribe ?? emptySubscribe,
     controller?.getSnapshot ?? emptySnapshot, emptySnapshot);
-  useEffect(() => active ? controller?.observe(() => publication.current()) : undefined, [controller, active]);
+  useEffect(() => {
+    if (!active || !controller) return;
+    void chatCore.warm();
+    return controller.observe(() => publication.current());
+  }, [controller, active]);
   return { controller, state };
 }

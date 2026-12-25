@@ -1,4 +1,4 @@
-import { WebAgentClient } from '@/features/agent/runtime/client';
+import type { WebAgentClient } from '@/features/agent/runtime/client';
 import { AgentProtocolError, pendingQuestion, runActive, runCanApprove, type AgentRun } from '@/features/agent/runtime/types';
 import { adeT } from '../i18n';
 import type { AdeSessionRef, TranscriptSessionState } from '../types';
@@ -29,8 +29,7 @@ export function canFollowPersistedHistory(error: unknown) {
   return status !== 401 && status !== 403;
 }
 
-export async function readSessionRuns(project: string, session: string, signal: AbortSignal, ref?: AdeSessionRef) {
-  const client = new WebAgentClient(project);
+export async function readSessionRuns(client: WebAgentClient, session: string, signal: AbortSignal, ref?: AdeSessionRef) {
   const history = await client.history(session, signal);
   const runs = sortRuns(history.runs);
   const identity = history.session ? history.session.provider_id?.trim() || await client.liveProvider(session, signal)
@@ -127,13 +126,15 @@ export function controlFeedback(current: TranscriptSessionState, run: AgentRun) 
 }
 
 export async function sendRunControl(
-  target: AgentRun,
-  resolving: string,
-  send: (client: WebAgentClient) => Promise<AgentRun>,
-  pending: () => boolean,
+  client: WebAgentClient,
+  { target, resolving, send, pending }: {
+    target: AgentRun;
+    resolving: string;
+    send: (client: WebAgentClient) => Promise<AgentRun>;
+    pending: () => boolean;
+  },
   accept: (run: AgentRun) => void,
 ) {
-  const client = new WebAgentClient(target.project_id);
   let failure: unknown;
   try {
     const run = await send(client);

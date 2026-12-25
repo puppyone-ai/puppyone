@@ -79,12 +79,12 @@ impl UnifiedSessionController {
     /// machine takes it (staged on the machine, inline image, workspace
     /// mention).
     pub fn submit_draft(&self) -> Result<String, SessionPortError> {
-        self.submit_draft_with_computer(None)
+        self.submit_draft_with_computers(Vec::new())
     }
 
-    pub fn submit_draft_with_computer(
+    pub fn submit_draft_with_computers(
         &self,
-        computer: Option<super::ComputerSelection>,
+        computers: Vec<super::ComputerSelection>,
     ) -> Result<String, SessionPortError> {
         let snapshot = self.snapshot();
         let mut parts = Vec::new();
@@ -95,7 +95,7 @@ impl UnifiedSessionController {
         }
         let (references, inline) = self.take_reference_parts();
         parts.extend(references);
-        self.submit_with_draft(parts, snapshot, inline, computer)
+        self.submit_with_draft(parts, snapshot, inline, computers)
     }
 
     /// Answers the pending question as the dock resolved it.
@@ -134,7 +134,7 @@ impl UnifiedSessionController {
     /// Sends `parts` as the next turn, with a fresh request id the machine
     /// dedupes on; the turn shows through the display.
     pub fn submit(&self, parts: Vec<InputPart>) -> Result<String, SessionPortError> {
-        self.submit_with_draft(parts, self.snapshot(), None, None)
+        self.submit_with_draft(parts, self.snapshot(), None, Vec::new())
     }
 
     fn submit_with_draft(
@@ -142,7 +142,7 @@ impl UnifiedSessionController {
         parts: Vec<InputPart>,
         snap: UnifiedSessionState,
         inline: Option<InlineReferences>,
-        computer: Option<super::ComputerSelection>,
+        computers: Vec<super::ComputerSelection>,
     ) -> Result<String, SessionPortError> {
         let port = self.core.current_port();
         let visibility =
@@ -165,20 +165,17 @@ impl UnifiedSessionController {
             visibility,
             parts,
         };
-        let validation = if snap.computer_pending
-            && !computer
-                .as_ref()
-                .and_then(|c| c.intent.as_ref())
-                .is_some_and(|i| i.explicit)
-        {
+        let multi = snap.capabilities.supports_chat_computers();
+        let validation = if snap.computer_pending {
             Err(SessionPortError::conflict(crate::localization::t(
                 "agent.computer.loading",
             )))
-        } else if computer.is_none() && (snap.chat_computer.is_some() || snap.computer_failed) {
+        } else if snap.computer_failed || (computers.is_empty() && !snap.chat_computers.is_empty())
+        {
             Err(SessionPortError::conflict(crate::localization::t(
                 "agent.computer.unavailable",
             )))
-        } else if computer.is_some()
+        } else if (!computers.is_empty())
             && (snap.capabilities.machine_kind
                 != crate::agent::contract::session_port::MachineKind::Local
                 || snap.shared
@@ -241,14 +238,18 @@ impl UnifiedSessionController {
         let core = self.core.clone();
         let sent_id = request_id.clone();
         self.dispatch(move || {
-            let selected = computer
-                .as_ref()
-                .and_then(|c| c.intent.as_ref())
-                .map(|i| i.selection.clone());
+            let selected = computers
+                .iter()
+                .filter_map(|c| c.intent.as_ref())
+                .filter(|i| i.explicit)
+                .map(|i| i.selection.clone())
+                .collect::<Vec<_>>();
             let sent = (|| {
-                if let Some(selection) = computer {
-                    let reference = core.open_computer(&sent_id, selection)?;
-                    turn.parts.push(InputPart::Computer(reference));
+                if !computers.is_empty() {
+                    let references =
+                        core.open_computers(&sent_id, computers, port.clone(), multi)?;
+                    turn.parts
+                        .extend(references.into_iter().map(InputPart::Computer));
                 }
                 port.submit(turn)
             })();
@@ -261,15 +262,18 @@ impl UnifiedSessionController {
                     return;
                 }
                 s.submitting = false;
-                if let Some(selection) = selected {
+                if !selected.is_empty() {
                     // A receipt confirms the Host has compared or saved the
                     // selection. Only a failed or ambiguous receipt needs a read.
                     match &sent {
                         Ok(run) if !run.session_id.is_empty() => {
-                            core.remember_computer(run.session_id.clone(), selection)
+                            core.remember_computer(run.session_id.clone(), selected)
                         }
                         _ => core.invalidate_computer(),
                     }
+                }
+                if multi && sent.is_err() {
+                    core.invalidate_computer();
                 }
                 match sent {
                     Ok(run) => {

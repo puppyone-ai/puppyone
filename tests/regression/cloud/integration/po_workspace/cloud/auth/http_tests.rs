@@ -862,8 +862,15 @@ fn a_host_tunnel_offers_the_token_as_a_subprotocol_and_carries_bytes() {
         .host_tunnel(&session("someone-else"), &url, &control.fence())
         .err();
     assert_eq!(refused, Some(Error::Http(403)));
-    // Only a folder's tunnel in the PuppyOne host family.
+    // Both SSH scopes use byte tunnels. Never send credentials to a command route.
+    assert!(super::service::tunnel_address(
+        &url::Url::parse(
+            "wss://gateway.puppyone.ai/api/v1/hosts/devices/6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f/tunnel"
+        )
+        .unwrap()
+    ));
     for address in [
+        "wss://api.puppyone.ai/api/v1/hosts/devices/6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f/exec",
         "wss://api.example.com/api/v1/hosts/folders/6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f/tunnel",
         "ws://api.puppyone.ai/api/v1/hosts/folders/6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f/tunnel",
         "wss://api.puppyone.ai/api/v1/hosts/folders/../tunnel",

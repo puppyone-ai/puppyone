@@ -1,4 +1,5 @@
-import { WebAgentClient } from '@/features/agent/runtime/client';
+import type { ComputerWorkspace } from './computerWorkspace';
+import type { WebAgentClient } from '@/features/agent/runtime/client';
 import { AgentProtocolError } from '@/features/agent/runtime/types';
 import { AgentComputeGate, startFailure } from '../byo/byoTurn';
 import { getAgentComputeStatus, parseCliAgentId, vmIsRunning } from '../byo/api';
@@ -39,9 +40,9 @@ export class AgentAdmission {
     }
   }
 
-  async submit(params: SubmissionAttempt, prompt: string, beforePost: () => void) {
+  async submit(computer: ComputerWorkspace, params: SubmissionAttempt, prompt: string, beforePost: () => void) {
     const { state, projectId } = params;
-    const client = new WebAgentClient(projectId, state.providerKind === 'byo' ? '' : params.agentId ?? '');
+    const client = computer.chat(state.providerKind === 'byo' ? '' : params.agentId ?? '');
     const send = async () => {
       const id = await this.open(projectId);
       beforePost();
@@ -65,10 +66,10 @@ export function providerMatches(expected: string, received: string) {
   return canonical(expected) === canonical(received);
 }
 
-export async function recoverReceipt(attempt: Pick<SubmissionAttempt, 'projectId' | 'remoteSessionId' | 'requestId'>,
+export async function recoverReceipt(client: WebAgentClient, attempt: Pick<SubmissionAttempt, 'remoteSessionId' | 'requestId'>,
   provider?: string | null) {
   try {
-    const run = await new WebAgentClient(attempt.projectId).receipt(attempt.requestId);
+    const run = await client.receipt(attempt.requestId);
     if (attempt.remoteSessionId && run.session_id !== attempt.remoteSessionId) {
       throw new AgentProtocolError('Cloud Agent returned a different session.');
     }

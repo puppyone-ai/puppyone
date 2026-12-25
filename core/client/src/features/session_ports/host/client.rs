@@ -1158,6 +1158,27 @@ pub fn inspection_from_capabilities(
 }
 
 impl AgentSessionPort for HostClient {
+    fn chat_computers(
+        &self,
+        session_id: String,
+        update: Option<crate::agent::contract::session_port::ChatComputerUpdate>,
+    ) -> Result<Vec<crate::agent::contract::session_port::ChatComputer>, SessionPortError> {
+        if self.shared.connector.machine_kind() != MachineKind::Local {
+            return Err(SessionPortError::permission_denied("Local IPC required."));
+        }
+        self.with_client(|client| async move {
+            match client
+                .request(AgentSessionRequest::ChatComputers { session_id, update })
+                .await?
+            {
+                AgentSessionResponse::ChatComputers { selections } => Ok(selections),
+                _ => Err(SessionPortError::unavailable(
+                    "Unexpected chat computers response.",
+                )),
+            }
+        })
+    }
+
     fn chat_computer(
         &self,
         session_id: String,

@@ -35,8 +35,12 @@ pub const AGENT_SESSION_V1_OPS: &[&str] = &[
 /// Common Channel 1 v2 catalog (including Cloud). Personal directory operations
 /// are opt-in extensions. An exact guest grant gets only a read-only folder
 /// projection, never local_directory or the owner's computer-wide directory.
-pub const PERSONAL_DIRECTORY_OPS: &[&str] =
-    &["project_directory", "local_directory", "chat_computer"];
+pub const PERSONAL_DIRECTORY_OPS: &[&str] = &[
+    "project_directory",
+    "local_directory",
+    "chat_computer",
+    "chat_computers",
+];
 
 /// Common Channel 1 v2 operation catalog advertised in
 /// [`MachineCapabilities::supported_ops`].
@@ -96,6 +100,10 @@ pub enum AgentSessionRequest {
     ChatComputer {
         session_id: String,
         remove: Option<crate::agent::contract::session_port::ChatComputer>,
+    },
+    ChatComputers {
+        session_id: String,
+        update: Option<crate::agent::contract::session_port::ChatComputerUpdate>,
     },
     // --- v1 operations ---
     /// The machine's manifest. With `runtime_id`, only that runtime is
@@ -231,7 +239,8 @@ impl AgentSessionRequest {
         hint: Option<&'a str>,
     ) -> Option<Result<&'a str, SessionPortError>> {
         let explicit = match self {
-            Self::ChatComputer { session_id, .. }
+            Self::ChatComputers { session_id, .. }
+            | Self::ChatComputer { session_id, .. }
             | Self::GetRuns { session_id }
             | Self::ForkSession { session_id, .. }
             | Self::RenameSession { session_id, .. }
@@ -266,6 +275,7 @@ impl AgentSessionRequest {
             Self::ProjectDirectory { .. } => "project_directory",
             Self::LocalDirectory { .. } => "local_directory",
             Self::ChatComputer { .. } => "chat_computer",
+            Self::ChatComputers { .. } => "chat_computers",
             Self::Capabilities { .. } => "capabilities",
             Self::ListSessions { .. } => "list_sessions",
             Self::GetRuns { .. } => "get_runs",
@@ -319,6 +329,9 @@ pub enum AgentSessionResponse {
     },
     ChatComputer {
         selection: Option<crate::agent::contract::session_port::ChatComputer>,
+    },
+    ChatComputers {
+        selections: Vec<crate::agent::contract::session_port::ChatComputer>,
     },
     // --- v1 responses ---
     Capabilities {

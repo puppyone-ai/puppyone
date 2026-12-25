@@ -24,8 +24,7 @@ beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); vi.useFakeTimers();
   api.raw.mockReset(); api.stream.mockReset();
   library = new AdeLibraryStore('recovery');
-  pool = new AdeMachinePool(library);
-  pool.setCurrentUserId('owner');
+  pool = new AdeMachinePool(library, 'owner');
 });
 afterEach(() => { pool.dispose(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 

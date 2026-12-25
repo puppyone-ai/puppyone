@@ -11,6 +11,8 @@ use gpui::{prelude::*, *};
 use std::rc::Rc;
 mod view;
 mod web;
+mod window;
+pub(crate) use window::WindowPanels;
 
 pub(crate) struct TemplatePanelItem {
     view: Entity<PanelView>,
@@ -30,6 +32,34 @@ struct PanelView {
     presented: bool,
     page: Option<web::Page>,
 }
+impl PanelView {
+    fn new(
+        package: String,
+        panel: String,
+        new_chat: Option<OpenChat>,
+        presented: bool,
+        counts: CardActivity,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let catalog = ui_templates::global(cx);
+        cx.observe(&catalog, |view, _, cx| {
+            view.reconcile_page(cx);
+            cx.notify();
+        })
+        .detach();
+        Self {
+            catalog,
+            package,
+            panel,
+            focus: cx.focus_handle(),
+            details: false,
+            counts,
+            new_chat,
+            presented,
+            page: None,
+        }
+    }
+}
 impl TemplatePanelItem {
     pub(crate) fn create(
         package: String,
@@ -38,24 +68,15 @@ impl TemplatePanelItem {
         new_chat: Option<OpenChat>,
         cx: &mut App,
     ) -> Self {
-        let catalog = ui_templates::global(cx);
         let view = cx.new(|cx| {
-            cx.observe(&catalog, |view: &mut PanelView, _, cx| {
-                view.reconcile_page(cx);
-                cx.notify();
-            })
-            .detach();
-            PanelView {
-                catalog,
-                package: package.clone(),
-                panel: panel.clone(),
-                focus: cx.focus_handle(),
-                details: false,
-                counts: CardActivity::default(),
+            PanelView::new(
+                package.clone(),
+                panel.clone(),
                 new_chat,
-                presented: false,
-                page: None,
-            }
+                false,
+                CardActivity::default(),
+                cx,
+            )
         });
         Self {
             view,

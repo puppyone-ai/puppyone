@@ -1,5 +1,6 @@
 package ai.puppyone.mobile
 
+import ai.puppyone.mobile.model.Agent
 import ai.puppyone.mobile.model.Chat
 import ai.puppyone.mobile.model.ChatState
 import ai.puppyone.mobile.model.Decision
@@ -29,8 +30,10 @@ object Notifications {
     private const val DONE = "done"
     private val last = mutableMapOf<String, String>()
 
-    private fun largeIcon(ctx: Context, resource: Int): Icon = Icon.createWithResource(ctx, resource).apply {
-        if (resource == R.drawable.agent_codex) {
+    private fun largeIcon(ctx: Context, agent: Agent): Icon = Icon.createWithResource(
+        ctx, agent.artwork?.launcher ?: R.drawable.ms_terminal,
+    ).apply {
+        if (agent.artwork?.template != false) {
             setTint(if (ctx.resources.configuration.isNightModeActive) Color.WHITE else Color.BLACK)
         }
     }
@@ -78,7 +81,7 @@ object Notifications {
                     last[ch.id] = key
                     val b = Notification.Builder(ctx, WORK)
                         .setSmallIcon(R.drawable.ic_stat_puppy)
-                        .setLargeIcon(largeIcon(ctx, ch.agent.icon))
+                        .setLargeIcon(largeIcon(ctx, ch.agent))
                         .setContentTitle(ch.t)
                         .setContentText("${ch.agent.label} · ${c.name} · $step")
                         .setOngoing(true)
@@ -106,7 +109,7 @@ object Notifications {
                     if (!store.notifyNeedsMe || (store.pushReady && !store.foreground)) continue
                     nm.notify(id, Notification.Builder(ctx, NEEDS)
                         .setSmallIcon(R.drawable.ic_stat_puppy)
-                        .setLargeIcon(largeIcon(ctx, ch.agent.icon))
+                        .setLargeIcon(largeIcon(ctx, ch.agent))
                         .setContentTitle("${ch.agent.label} wants to run")
                         .setContentText(ask.cmd)
                         .setSubText(c.name)
@@ -129,7 +132,7 @@ object Notifications {
         last.remove(ch.id)
         ctx.getSystemService(NotificationManager::class.java).notify(ch.id.hashCode(), Notification.Builder(ctx, DONE)
             .setSmallIcon(R.drawable.ic_stat_puppy)
-            .setLargeIcon(largeIcon(ctx, ch.agent.icon))
+            .setLargeIcon(largeIcon(ctx, ch.agent))
             .setContentTitle("${ch.agent.label} finished")
             .setContentText(ch.t)
             .setContentIntent(open(ctx, ch.id))

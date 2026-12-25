@@ -146,7 +146,7 @@ impl AgentSidebar {
             .filter(|r| r.org.as_deref() == Some(&org.id))
             .and_then(|r| r.snapshot.as_ref());
         #[cfg(feature = "dev-capture")]
-        let sample = fixture.as_ref().map(|_| account_fixture());
+        let sample = fixture.as_ref().map(|_| crate::lab::account_fixture());
         #[cfg(feature = "dev-capture")]
         let snapshot = sample.as_ref().or(snapshot);
         let plan = snapshot.and_then(|s| usage_summary(s, &org.id));
@@ -327,33 +327,5 @@ impl AgentSidebar {
                     .on_click(switch_page),
             )
         }
-    }
-}
-
-#[cfg(feature = "dev-capture")]
-fn account_fixture() -> cloud::PlanSnapshot {
-    use serde_json::json;
-    cloud::PlanSnapshot {
-        organization: Some("o1".into()),
-        can_manage_billing: Some(true),
-        catalog: Some(serde_json::from_value(json!({
-            "schema_version":"1.0","runtime":{"unit_seconds":60},
-            "plans":[{"id":"enterprise_v2","name":"Team","price_per_seat_cents":4000,"currency":"USD"}]
-        })).unwrap()),
-        summary: Some(
-            serde_json::from_value(json!({
-                "org_id":"o1", "plan_id":"enterprise_v2", "seat_quantity":3, "status":"active",
-                "current_period_end":"2027-01-01T12:00:00Z"
-            }))
-            .unwrap(),
-        ),
-        usage: Some(
-            serde_json::from_value(json!({
-                "runtime":{"org_id":"o1","allowance":{"consumed_units":14760,"granted_units":18000,
-                    "reserved_units":0,"resets_at":"2027-01-01T12:00:00Z","unit_seconds":60}}
-            }))
-            .unwrap(),
-        ),
-        ..Default::default()
     }
 }

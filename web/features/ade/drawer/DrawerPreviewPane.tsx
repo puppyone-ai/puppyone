@@ -10,7 +10,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { EditorPaneMenuContribution } from '@puppyone/shared-ui';
-import { useCloudProjectFiles } from '@/features/cloud-files/useCloudProjectFiles';
+import { createCloudProjectFiles } from '@/features/cloud-files/cloudDataPort';
 import { CloudFileDocument } from '@/features/editor-host/CloudFileDocument';
 import { EditorDocumentControls } from '@/features/editor-host/EditorDocumentControls';
 import { EditorSurfaceRoot } from '@/features/editor-host/EditorSurfaceRoot';
@@ -71,15 +71,15 @@ export function DrawerPreviewPane({
   onNavigateDir?: (dir: string) => void;
 }) {
   const { t, lang } = useAdeI18n();
-  const { library, getIdentity, machines, userId, dark, poolState } = useAdeRuntime();
+  const { library, getIdentity, machines, pool, dark, poolState } = useAdeRuntime();
   const [contribution, setContribution] = useState<EditorPaneMenuContribution | null>(null);
   useStartEditing(target, contribution);
   const machine = machines.find(item => item.id === target.projectId) ?? null;
   // The drawer computer's own service; a file of another computer gets that computer's.
   const drawerFiles = useAdeCloudFiles(target.projectId);
-  const otherFiles = useCloudProjectFiles(
-    userId,
-    target.inlineHtml || drawerFiles ? null : target.projectId,
+  const otherFiles = target.inlineHtml || drawerFiles ? null : pool.projectFiles(
+    target.projectId,
+    createCloudProjectFiles,
     machine?.name ?? '',
     machine?.canWrite ?? false,
     poolState.workspaces[target.projectId]?.generation ?? null,

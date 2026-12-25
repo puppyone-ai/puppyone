@@ -30,28 +30,7 @@ pub(crate) fn register_ui_test_providers() {
             cloud: None,
             ..Default::default()
         },
-        ProviderSpec {
-            id: ProviderId::new("codex"),
-            display_name: Cow::Borrowed("Codex"),
-            icon_key: Cow::Borrowed("codex"),
-            billing: ProviderBillingMode::BringOwn,
-            aliases: Cow::Borrowed(&[]),
-            capabilities: ProviderCapabilities::default(),
-            brand: ProviderBrandSpec {
-                light_asset: Cow::Borrowed("codex-light.png"),
-                dark_asset: Some(Cow::Borrowed("codex-dark.png")),
-                brand_light_asset: Some(Cow::Borrowed("chatgpt.png")),
-                brand_dark_asset: Some(None),
-                brand_monochrome_svg: Some(Cow::Borrowed("agents/chatgpt-mark.svg")),
-                brand_aliases: Cow::Borrowed(&[Cow::Borrowed("codex"), Cow::Borrowed("openai")]),
-                brand_sort_order: 2,
-                ..Default::default()
-            },
-            cli_version_range: None,
-            chat_variants: Cow::Borrowed(&[]),
-            cloud: None,
-            ..Default::default()
-        },
+        po_provider_catalog::codex::provider_spec(),
         ProviderSpec {
             id: ProviderId::new("cursor"),
             display_name: Cow::Borrowed("Cursor"),

@@ -1,13 +1,12 @@
-//! A provider launches the installed desktop binary under a per-turn CLI
-//! name. The client owns the local endpoint, account and selected target.
-//! The CLI never loads the desktop account or an SSH private key.
-mod files;
-pub mod stdio;
-use super::{Hosts, Output, Target};
+//! Private per-turn transport behind Computer CLI. Only the owner of the
+//! live lease can dispatch a command to the selected remote Host.
+mod session;
+use super::{ComputerShell, Hosts, Output, Target};
 use crate::agent::contract::session_port::ComputerReference;
 use crate::platform::{fs, local_ipc};
 use crate::workspace::hosts::remote::runtime;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
+pub use session::{ChatSession, Listing, managed, write_list};
 use std::{
     io::{self, Write},
     path::Path,
@@ -19,6 +18,23 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+/// Both the standalone binary and the private turn endpoint use this exact grammar.
+pub fn parse_execute(args: &[String]) -> Option<(&str, &str)> {
+    let [op, name, script] = args else {
+        return None;
+    };
+    (op == "execute"
+        && !name.trim().is_empty()
+        && !name.starts_with('-')
+        && !name.chars().any(char::is_control)
+        && valid_command(script))
+    .then_some((name.as_str(), script.as_str()))
+}
+
+pub(super) fn valid_command(script: &str) -> bool {
+    !script.trim().is_empty() && !script.contains('\0') && script.len() <= 65536
+}
+
 const MAX_FRAME: usize = 256 * 1024;
 const STDOUT: u8 = 1;
 const STDERR: u8 = 2;
@@ -26,12 +42,11 @@ const EXIT: u8 = 3;
 const UNKNOWN: &str = "Computer command outcome unknown. Do not retry automatically.";
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
 
-/// A mention names a computer. Only a specific project can authorize exec.
+/// A mention names a computer. The target Host controls the authorized scope.
 /// For an ambiguous selection the client returns an index into the pinned
 /// candidates. Neither the agent nor a later catalog update can add a target.
 pub enum CommandAccess {
     Folder(Target),
-    MentionOnly,
     Ask {
         folders: Vec<Target>,
         request: oneshot::Sender<oneshot::Sender<usize>>,
@@ -50,12 +65,9 @@ impl CommandAccess {
     // Poll lazily on the first valid exec. Even concurrent callers share
     // one decision, including cancellation, until the lease is dropped.
     async fn resolve(self) -> Result<Target, &'static str> {
-        let denied = "No project was selected for this turn. Do not run this command elsewhere.";
+        let denied = "No scope was selected for this turn. Do not run this command elsewhere.";
         match self {
             Self::Folder(target) => Ok(target),
-            Self::MentionOnly => Err(
-                "No shared project allows Terminal for this selection. No command was sent. Files access is separate. Do not run this command elsewhere.",
-            ),
             Self::Ask { folders, request } => {
                 let (reply, answer) = oneshot::channel();
                 request.send(reply).map_err(|_| denied)?;
@@ -65,6 +77,9 @@ impl CommandAccess {
         }
     }
 }
+
+/// Recheck the chat's current selection just before dispatch.
+pub type CheckAttachment = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync>;
 
 /// Owned by exactly one submitting chat. Stop also drops in-flight SSH I/O.
 pub struct Lease {
@@ -88,28 +103,43 @@ impl Lease {
         access: impl Into<CommandAccess>,
         alias: String,
     ) -> io::Result<Self> {
-        Self::open_with_files(hosts, access, alias, Vec::new()).await
+        Self::open_checked(hosts, access.into(), alias, None).await
     }
 
-    pub async fn open_with_files(
+    pub async fn open_checked(
         hosts: Arc<Hosts>,
-        access: impl Into<CommandAccess>,
+        access: CommandAccess,
         alias: String,
-        reads: Vec<(String, Target)>,
+        check: Option<CheckAttachment>,
     ) -> io::Result<Self> {
-        let reads = Arc::new(reads);
-        let folder = access.into().resolve().boxed().shared();
+        let shell = match &access {
+            CommandAccess::Folder(target) => target.shell,
+            CommandAccess::Ask { folders, .. } => folders
+                .first()
+                .filter(|first| folders.iter().all(|t| t.shell == first.shell))
+                .map_or(ComputerShell::Multiple, |t| t.shell),
+        };
+        let platform = match &access {
+            CommandAccess::Folder(target) => target.platform.clone(),
+            CommandAccess::Ask { folders, .. } => folders
+                .first()
+                .map(|t| t.platform.clone())
+                .unwrap_or_default(),
+        };
+        let listing = Arc::new(Listing::selected(&alias, &platform, shell));
+        let folder = access.resolve().boxed().shared();
         let directory = tempfile::Builder::new()
             .prefix("po-turn-")
             .rand_bytes(20)
             .tempdir()?;
         let dir = directory.path();
         fs::set_private_dir_permissions(dir)?;
-        let binary = dir.join(ComputerReference::binary_name());
+
         let reference = ComputerReference {
+            shell,
             intent: None,
             alias: alias.clone(),
-            executable: binary
+            endpoint: dir
                 .to_str()
                 .ok_or_else(|| io::Error::other("Invalid CLI path"))?
                 .to_owned(),
@@ -117,7 +147,6 @@ impl Lease {
         if !reference.valid() {
             return Err(io::Error::other("Invalid computer selection"));
         }
-        crate::platform::process::link_current_executable(&binary)?;
         let mut token = [0u8; 32];
         getrandom::fill(&mut token).map_err(|_| io::Error::other("IPC unavailable"))?;
         fs::open_private_create_new(&dir.join("token"))?.write_all(&token)?;
@@ -133,12 +162,13 @@ impl Lease {
                         _ = requests.join_next(), if !requests.is_empty() => {}
                         stream = listener.accept(), if requests.len() < 8 => {
                             let Ok(mut stream) = stream else { break };
-                            let (hosts, folder, alias) = (hosts.clone(), folder.clone(), alias.clone());
-                            let reads = reads.clone();
+                            let (hosts, folder) = (hosts.clone(), folder.clone());
+                            let check = check.clone();
+                            let listing = listing.clone();
                             requests.spawn(async move {
                                 let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
                                 if let Ok(Ok(args)) = ready {
-                                    let _ = respond(&mut stream, &hosts, folder, &reads, &alias, &args).await;
+                                    let _ = respond(&mut stream, &hosts, folder, &listing, &args, check).await;
                                 }
                             });
                         }
@@ -185,36 +215,23 @@ async fn respond(
     stream: &mut local_ipc::Stream,
     hosts: &Hosts,
     folder: TurnFolder,
-    reads: &[(String, Target)],
-    alias: &str,
+    listing: &Listing,
     args: &[String],
+    check: Option<CheckAttachment>,
 ) -> io::Result<()> {
-    let code = match args {
-        [op] if op == "list" => {
-            frame(stream, STDOUT, format!("{alias}\n").as_bytes()).await?;
-            0
-        }
-        [op, name, rest @ ..]
-            if name == alias && matches!(op.as_str(), "folders" | "ls" | "read") =>
+    // Listing a Chat must never open a tunnel or trigger a scope choice.
+    if matches!(args, [op] if op == "ls") {
+        if let Some(check) = check
+            && !check().await
         {
-            let result = tokio::select! {
-                _ = stream.read_u8() => return Ok(()),
-                result = files::request(hosts, reads, op, rest) => result,
-            };
-            match result {
-                Ok(data) => {
-                    frame(stream, STDOUT, &data).await?;
-                    0
-                }
-                Err(reason) => {
-                    frame(stream, STDERR, reason.as_bytes()).await?;
-                    125
-                }
-            }
+            return exit_status(stream, 125).await;
         }
-        [op, name, sep, argv @ ..]
-            if op == "exec" && name == alias && sep == "--" && !argv.is_empty() =>
-        {
+        frame(stream, STDOUT, &serde_json::to_vec(listing)?).await?;
+        return exit_status(stream, 0).await;
+    }
+    let alias = &listing.name;
+    let code = match parse_execute(args) {
+        Some((name, script)) if name == alias => {
             let target = tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
                 result = folder => result,
@@ -226,9 +243,26 @@ async fn respond(
                     return exit_status(stream, 125).await;
                 }
             };
+            // Recheck after any delayed project/Provider approval and
+            // immediately before the SSH dispatch. Never reuse a stale grant.
+            if let Some(check) = check {
+                let allowed = tokio::select! {
+                    _ = stream.read_u8() => return Ok(()),
+                    allowed = check() => allowed,
+                };
+                if !allowed {
+                    frame(
+                        stream,
+                        STDERR,
+                        b"Chat computer access changed. No command sent.",
+                    )
+                    .await?;
+                    return exit_status(stream, 125).await;
+                }
+            }
             let result = tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
-                result = hosts.computer_exec(&target, argv) => result,
+                result = hosts.computer_ssh(&target, script) => result,
             };
             match result {
                 Ok(mut command) => loop {
@@ -259,8 +293,7 @@ async fn respond(
             frame(
                 stream,
                 STDERR,
-                format!("Usage: computer list | computer folders {alias} | computer ls {alias} FOLDER [PATH] | computer read {alias} FOLDER PATH | computer exec {alias} -- PROGRAM [ARGS...]\n")
-                    .as_bytes(),
+                format!("Usage: computer execute {alias} 'COMMAND'\n").as_bytes(),
             )
             .await?;
             2
@@ -272,37 +305,6 @@ async fn respond(
 async fn exit_status(stream: &mut local_ipc::Stream, code: u32) -> io::Result<()> {
     stream.write_u8(EXIT).await?;
     stream.write_u32(code).await
-}
-
-/// Run before single-instance routing, window setup or account initialization.
-pub fn dispatch() -> Option<i32> {
-    let mut args = std::env::args_os();
-    let path = std::path::PathBuf::from(args.next()?);
-    if path.file_stem()? != "computer" {
-        if args.next().as_deref() != Some(stdio::SWITCH.as_ref()) {
-            return None;
-        }
-        let Some(dir) = args.next() else {
-            return Some(2);
-        };
-        return Some(if stdio::run(dir.into()).is_ok() { 0 } else { 1 });
-    }
-    let dir = path.parent()?;
-    if !dir.file_name()?.to_str()?.starts_with("po-turn-") {
-        return None;
-    }
-    let Ok(argv) = args
-        .map(|arg| arg.into_string())
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        eprintln!("Computer arguments must be UTF-8.");
-        return Some(2);
-    };
-    let result = runtime().block_on(invoke(dir, &argv, &mut io::stdout(), &mut io::stderr()));
-    Some(result.unwrap_or_else(|err| {
-        eprintln!("{err}");
-        125
-    }))
 }
 
 #[derive(Debug)]

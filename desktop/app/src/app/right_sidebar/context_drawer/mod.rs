@@ -612,10 +612,9 @@ impl ContextDrawer {
 
 impl Render for ContextDrawer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Reserve the 1px leading seam column owned by `right-sash-divider` so
-        // OS-native child views inside the drawer (HTML, Whiteboard, PDF, etc.)
-        // never paint over the visible vertical divider on macOS or Windows.
-        let seam_inset = px(metric::PEER_DIVIDER_WIDTH);
+        // Native child views must stay clear of the divider even when
+        // its painted width is less than a whole logical pixel.
+        let seam_inset = px(metric::DRAWER_CONTENT_INSET);
         let empty_remote = if let Some(sessions) =
             self.sessions.as_ref().and_then(WeakEntity::upgrade)
             && let Machine::Remote(_) = sessions.read(cx).active_machine()

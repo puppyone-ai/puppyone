@@ -174,3 +174,49 @@ async fn one_read_does_not_confer_other_actions_even_on_a_writable_host() {
     device.folders[0].revision += 1;
     assert!(!target.matches(&device, FOLDER));
 }
+
+#[tokio::test]
+async fn device_exec_is_opt_in_single_use_and_never_inherits_folder_authority() {
+    let root = tempfile::tempdir().unwrap();
+    let cloud = fake(root.path().into());
+    let hosts = Hosts::new(cloud.clone());
+    assert!(Target::device(&hosts.catalog().await.unwrap()[0]).is_none());
+    let grant = uuid::Uuid::new_v4().to_string();
+    cloud.device_exec(Some(grant.clone()));
+    let mut device = hosts.catalog().await.unwrap().remove(0);
+    device.folders.clear();
+    let target = Target::device(&device).unwrap();
+    assert_ne!(target.folder_revision().0, grant);
+    assert!(hosts.connect(&grant, None).await.is_err());
+    let (access, _) = hosts.connect(&grant, Some(&target)).await.unwrap();
+    assert!(access.files().await.is_err());
+    assert!(access.agent_session().await.is_err());
+    assert!(access.terminal("shell", 80, 24).await.is_err());
+    assert!(access.exec("puppyone-agent claude").await.is_err());
+    let _first = access.exec("echo relay").await.unwrap();
+    assert!(access.exec("echo again").await.is_err());
+    assert!(cloud.tunnels.lock().unwrap()[0].ends_with(&format!(
+        "/api/v1/hosts/devices/{}/tunnel",
+        device.registration()
+    )));
+    if crate::platform::process::unprivileged_user() {
+        let mut command = hosts.computer_ssh(&target, "echo relay").await.unwrap();
+        let mut stdout = Vec::new();
+        loop {
+            match command.next_output().await.unwrap() {
+                Output::Stdout(data) => stdout.extend(data),
+                Output::Exit(code) => {
+                    assert_eq!(code, 0);
+                    break;
+                }
+                Output::Stderr(_) => panic!("unexpected stderr"),
+            }
+        }
+        assert_eq!(String::from_utf8(stdout).unwrap().trim(), "relay");
+    }
+    let (open, _) = hosts.connect(&grant, Some(&target)).await.unwrap();
+    cloud.device_exec(None);
+    assert!(open.exec("echo denied").await.is_err());
+    cloud.device_exec(Some(uuid::Uuid::new_v4().to_string()));
+    assert!(hosts.computer_ssh(&target, "echo stale").await.is_err());
+}

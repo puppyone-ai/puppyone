@@ -20,7 +20,7 @@ pub fn view() -> Sidebar {
                             machine_header()
                                 .h(px(32.))
                                 .after_title([More])
-                                .trailing([Search, NewChat]),
+                                .trailing([NewChat]),
                         )
                         .child(search_box())
                         .child(chat_list(SelectedMachine, SingleLine).flex_1()),

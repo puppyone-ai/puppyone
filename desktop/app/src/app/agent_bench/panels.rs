@@ -10,6 +10,20 @@ use crate::{
 };
 
 impl AgentBenchLauncher {
+    fn available_panels(&self, cx: &mut App) -> Vec<(String, String)> {
+        let catalog = ui_templates::global(cx);
+        let Some(prefs) = &self.preferences else {
+            return Vec::new();
+        };
+        let state = &prefs.read(cx).state;
+        if state.workspace_view != crate::features::settings::WorkspaceView::Agent {
+            return Vec::new();
+        }
+        catalog
+            .read(cx)
+            .panels(state.experimental.workbench_template.as_deref())
+    }
+
     fn panel_target(&self, group: Id, tab: Id, cx: &App) -> bool {
         self.is_untouched_blank_launcher(group, tab, cx)
             && !self.has_cloud_attachments(LauncherSlot::of(group, Some(tab)))
@@ -21,7 +35,7 @@ impl AgentBenchLauncher {
         width: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let panels = ui_templates::global(cx).read(cx).panels();
+        let panels = self.available_panels(cx);
         if panels.is_empty() || !self.panel_target(group, tab, cx) {
             return None;
         }
@@ -78,10 +92,8 @@ impl AgentBenchLauncher {
             return;
         };
         if !self.panel_target(group, tab, cx)
-            || ui_templates::global(cx)
-                .read(cx)
-                .panel(package, id)
-                .is_none()
+            // The picker may still be open after the active appearance changed.
+            || !self.available_panels(cx).iter().any(|(owner, name)| owner == package && name == id)
         {
             return;
         }

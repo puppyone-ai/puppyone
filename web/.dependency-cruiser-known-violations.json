@@ -1,8 +1,8 @@
 [
   {
     "type": "dependency",
-    "from": "frontend/components/agent/views/SyncDetailView.tsx",
-    "to": "frontend/features/files/components/PanelShell.tsx",
+    "from": "web/components/agent/views/SyncDetailView.tsx",
+    "to": "web/features/files/components/PanelShell.tsx",
     "unresolvedTo": "@/features/files/components/PanelShell",
     "dependencyTypes": [
       "aliased",
@@ -18,8 +18,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/AppSidebar.tsx",
-    "to": "frontend/features/history/components/items/index.ts",
+    "from": "web/components/AppSidebar.tsx",
+    "to": "web/features/history/components/items/index.ts",
     "unresolvedTo": "@/features/history/components/items",
     "dependencyTypes": [
       "aliased",
@@ -35,8 +35,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/editors/markdown/MarkdownEditor.tsx",
-    "to": "frontend/features/files/editor/preserveMarkdownScroll.ts",
+    "from": "web/components/editors/markdown/MarkdownEditor.tsx",
+    "to": "web/features/files/editor/preserveMarkdownScroll.ts",
     "unresolvedTo": "@/features/files/editor/preserveMarkdownScroll",
     "dependencyTypes": [
       "aliased",
@@ -52,8 +52,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/editors/table/components/ImportModal.tsx",
-    "to": "frontend/features/workspace/navigation/index.ts",
+    "from": "web/components/editors/table/components/ImportModal.tsx",
+    "to": "web/features/workspace/navigation/index.ts",
     "unresolvedTo": "@/features/workspace/navigation",
     "dependencyTypes": [
       "aliased",
@@ -69,8 +69,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/project/ProjectAuxiliaryActions.tsx",
-    "to": "frontend/features/workspace/responsive.tsx",
+    "from": "web/components/project/ProjectAuxiliaryActions.tsx",
+    "to": "web/features/workspace/responsive.tsx",
     "unresolvedTo": "@/features/workspace/responsive",
     "dependencyTypes": [
       "aliased",
@@ -86,8 +86,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/project/ProjectAuxiliaryActions.tsx",
-    "to": "frontend/features/workspace/session.tsx",
+    "from": "web/components/project/ProjectAuxiliaryActions.tsx",
+    "to": "web/features/workspace/session.tsx",
     "unresolvedTo": "@/features/workspace/session",
     "dependencyTypes": [
       "aliased",
@@ -103,8 +103,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/project/ProjectHeaderBreadcrumbs.tsx",
-    "to": "frontend/features/workspace/navigation/index.ts",
+    "from": "web/components/project/ProjectHeaderBreadcrumbs.tsx",
+    "to": "web/features/workspace/navigation/index.ts",
     "unresolvedTo": "@/features/workspace/navigation",
     "dependencyTypes": [
       "aliased",
@@ -120,8 +120,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/project/ProjectSettingsDialog.tsx",
-    "to": "frontend/features/workspace/navigation/index.ts",
+    "from": "web/components/project/ProjectSettingsDialog.tsx",
+    "to": "web/features/workspace/navigation/index.ts",
     "unresolvedTo": "@/features/workspace/navigation",
     "dependencyTypes": [
       "aliased",
@@ -137,8 +137,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/project/ProjectWorkspaceShell.tsx",
-    "to": "frontend/features/workspace/regions.tsx",
+    "from": "web/components/project/ProjectWorkspaceShell.tsx",
+    "to": "web/features/workspace/regions.tsx",
     "unresolvedTo": "@/features/workspace/regions",
     "dependencyTypes": [
       "aliased",
@@ -154,8 +154,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/ProjectsHeader.tsx",
-    "to": "frontend/features/workspace/navigation/index.ts",
+    "from": "web/components/ProjectsHeader.tsx",
+    "to": "web/features/workspace/navigation/index.ts",
     "unresolvedTo": "@/features/workspace/navigation",
     "dependencyTypes": [
       "aliased",
@@ -171,8 +171,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/ProjectsHeader.tsx",
-    "to": "frontend/features/workspace/regions.tsx",
+    "from": "web/components/ProjectsHeader.tsx",
+    "to": "web/features/workspace/regions.tsx",
     "unresolvedTo": "@/features/workspace/regions",
     "dependencyTypes": [
       "aliased",
@@ -188,8 +188,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/ProjectsHeader.tsx",
-    "to": "frontend/features/workspace/session.tsx",
+    "from": "web/components/ProjectsHeader.tsx",
+    "to": "web/features/workspace/session.tsx",
     "unresolvedTo": "@/features/workspace/session",
     "dependencyTypes": [
       "aliased",
@@ -205,8 +205,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/RightAuxiliaryPanel/ResizablePanel.tsx",
-    "to": "frontend/features/workspace/usePaneMotion.ts",
+    "from": "web/components/RightAuxiliaryPanel/ResizablePanel.tsx",
+    "to": "web/features/workspace/usePaneMotion.ts",
     "unresolvedTo": "@/features/workspace/usePaneMotion",
     "dependencyTypes": [
       "aliased",
@@ -223,8 +223,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/FileNavigationRegion.tsx",
-    "to": "frontend/features/workspace/responsive.tsx",
+    "from": "web/components/sidebar/FileNavigationRegion.tsx",
+    "to": "web/features/workspace/responsive.tsx",
     "unresolvedTo": "@/features/workspace/responsive",
     "dependencyTypes": [
       "aliased",
@@ -240,8 +240,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/ProjectNavigationRegion.tsx",
-    "to": "frontend/features/workspace/layoutStore.tsx",
+    "from": "web/components/sidebar/ProjectNavigationRegion.tsx",
+    "to": "web/features/workspace/layoutStore.tsx",
     "unresolvedTo": "@/features/workspace/layoutStore",
     "dependencyTypes": [
       "aliased",
@@ -257,8 +257,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/ProjectNavigationRegion.tsx",
-    "to": "frontend/features/workspace/responsive.tsx",
+    "from": "web/components/sidebar/ProjectNavigationRegion.tsx",
+    "to": "web/features/workspace/responsive.tsx",
     "unresolvedTo": "@/features/workspace/responsive",
     "dependencyTypes": [
       "aliased",
@@ -274,8 +274,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/ResponsiveDrawer.tsx",
-    "to": "frontend/features/workspace/layoutStore.tsx",
+    "from": "web/components/sidebar/ResponsiveDrawer.tsx",
+    "to": "web/features/workspace/layoutStore.tsx",
     "unresolvedTo": "@/features/workspace/layoutStore",
     "dependencyTypes": [
       "aliased",
@@ -291,8 +291,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/ResponsiveDrawer.tsx",
-    "to": "frontend/features/workspace/regions.tsx",
+    "from": "web/components/sidebar/ResponsiveDrawer.tsx",
+    "to": "web/features/workspace/regions.tsx",
     "unresolvedTo": "@/features/workspace/regions",
     "dependencyTypes": [
       "aliased",
@@ -308,8 +308,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/ResponsiveDrawer.tsx",
-    "to": "frontend/features/workspace/usePaneMotion.ts",
+    "from": "web/components/sidebar/ResponsiveDrawer.tsx",
+    "to": "web/features/workspace/usePaneMotion.ts",
     "unresolvedTo": "@/features/workspace/usePaneMotion",
     "dependencyTypes": [
       "aliased",
@@ -325,8 +325,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/ResponsiveDrawer.tsx",
-    "to": "frontend/features/workspace/useSidebarOverlay.ts",
+    "from": "web/components/sidebar/ResponsiveDrawer.tsx",
+    "to": "web/features/workspace/useSidebarOverlay.ts",
     "unresolvedTo": "@/features/workspace/useSidebarOverlay",
     "dependencyTypes": [
       "aliased",
@@ -342,8 +342,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/ResponsiveDrawer.tsx",
-    "to": "frontend/features/workspace/useSidebarSwipe.ts",
+    "from": "web/components/sidebar/ResponsiveDrawer.tsx",
+    "to": "web/features/workspace/useSidebarSwipe.ts",
     "unresolvedTo": "@/features/workspace/useSidebarSwipe",
     "dependencyTypes": [
       "aliased",
@@ -359,8 +359,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
-    "to": "frontend/features/workspace/layoutStore.tsx",
+    "from": "web/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
+    "to": "web/features/workspace/layoutStore.tsx",
     "unresolvedTo": "@/features/workspace/layoutStore",
     "dependencyTypes": [
       "aliased",
@@ -376,8 +376,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
-    "to": "frontend/features/workspace/regions.tsx",
+    "from": "web/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
+    "to": "web/features/workspace/regions.tsx",
     "unresolvedTo": "@/features/workspace/regions",
     "dependencyTypes": [
       "aliased",
@@ -393,8 +393,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
-    "to": "frontend/features/workspace/responsive.tsx",
+    "from": "web/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
+    "to": "web/features/workspace/responsive.tsx",
     "unresolvedTo": "@/features/workspace/responsive",
     "dependencyTypes": [
       "aliased",
@@ -410,8 +410,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
-    "to": "frontend/features/workspace/usePaneMotion.ts",
+    "from": "web/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
+    "to": "web/features/workspace/usePaneMotion.ts",
     "unresolvedTo": "@/features/workspace/usePaneMotion",
     "dependencyTypes": [
       "aliased",
@@ -427,8 +427,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
-    "to": "frontend/features/workspace/useSidebarOverlay.ts",
+    "from": "web/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
+    "to": "web/features/workspace/useSidebarOverlay.ts",
     "unresolvedTo": "@/features/workspace/useSidebarOverlay",
     "dependencyTypes": [
       "aliased",
@@ -444,8 +444,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
-    "to": "frontend/features/workspace/useSidebarSwipe.ts",
+    "from": "web/components/sidebar/WorkspaceAuxiliaryRegion.tsx",
+    "to": "web/features/workspace/useSidebarSwipe.ts",
     "unresolvedTo": "@/features/workspace/useSidebarSwipe",
     "dependencyTypes": [
       "aliased",
@@ -461,8 +461,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceFileColumn.tsx",
-    "to": "frontend/features/workspace/layoutStore.tsx",
+    "from": "web/components/sidebar/WorkspaceFileColumn.tsx",
+    "to": "web/features/workspace/layoutStore.tsx",
     "unresolvedTo": "@/features/workspace/layoutStore",
     "dependencyTypes": [
       "aliased",
@@ -478,8 +478,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceFilesButton.tsx",
-    "to": "frontend/features/workspace/responsive.tsx",
+    "from": "web/components/sidebar/WorkspaceFilesButton.tsx",
+    "to": "web/features/workspace/responsive.tsx",
     "unresolvedTo": "@/features/workspace/responsive",
     "dependencyTypes": [
       "aliased",
@@ -495,8 +495,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceInspectorRegion.tsx",
-    "to": "frontend/features/workspace/layoutStore.tsx",
+    "from": "web/components/sidebar/WorkspaceInspectorRegion.tsx",
+    "to": "web/features/workspace/layoutStore.tsx",
     "unresolvedTo": "@/features/workspace/layoutStore",
     "dependencyTypes": [
       "aliased",
@@ -512,8 +512,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceInspectorRegion.tsx",
-    "to": "frontend/features/workspace/regions.tsx",
+    "from": "web/components/sidebar/WorkspaceInspectorRegion.tsx",
+    "to": "web/features/workspace/regions.tsx",
     "unresolvedTo": "@/features/workspace/regions",
     "dependencyTypes": [
       "aliased",
@@ -529,8 +529,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceInspectorRegion.tsx",
-    "to": "frontend/features/workspace/responsive.tsx",
+    "from": "web/components/sidebar/WorkspaceInspectorRegion.tsx",
+    "to": "web/features/workspace/responsive.tsx",
     "unresolvedTo": "@/features/workspace/responsive",
     "dependencyTypes": [
       "aliased",
@@ -546,8 +546,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceInspectorRegion.tsx",
-    "to": "frontend/features/workspace/usePaneMotion.ts",
+    "from": "web/components/sidebar/WorkspaceInspectorRegion.tsx",
+    "to": "web/features/workspace/usePaneMotion.ts",
     "unresolvedTo": "@/features/workspace/usePaneMotion",
     "dependencyTypes": [
       "aliased",
@@ -563,8 +563,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceInspectorRegion.tsx",
-    "to": "frontend/features/workspace/useSidebarOverlay.ts",
+    "from": "web/components/sidebar/WorkspaceInspectorRegion.tsx",
+    "to": "web/features/workspace/useSidebarOverlay.ts",
     "unresolvedTo": "@/features/workspace/useSidebarOverlay",
     "dependencyTypes": [
       "aliased",
@@ -580,8 +580,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceNavigationButton.tsx",
-    "to": "frontend/features/workspace/responsive.tsx",
+    "from": "web/components/sidebar/WorkspaceNavigationButton.tsx",
+    "to": "web/features/workspace/responsive.tsx",
     "unresolvedTo": "@/features/workspace/responsive",
     "dependencyTypes": [
       "aliased",
@@ -597,8 +597,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceProjectRail.tsx",
-    "to": "frontend/features/workspace/navigation/index.ts",
+    "from": "web/components/sidebar/WorkspaceProjectRail.tsx",
+    "to": "web/features/workspace/navigation/index.ts",
     "unresolvedTo": "@/features/workspace/navigation",
     "dependencyTypes": [
       "aliased",
@@ -614,8 +614,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/sidebar/WorkspaceProjectRail.tsx",
-    "to": "frontend/features/workspace/responsive.tsx",
+    "from": "web/components/sidebar/WorkspaceProjectRail.tsx",
+    "to": "web/features/workspace/responsive.tsx",
     "unresolvedTo": "@/features/workspace/responsive",
     "dependencyTypes": [
       "aliased",
@@ -631,8 +631,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/components/UserMenuPanel.tsx",
-    "to": "frontend/features/workspace/navigation/index.ts",
+    "from": "web/components/UserMenuPanel.tsx",
+    "to": "web/features/workspace/navigation/index.ts",
     "unresolvedTo": "@/features/workspace/navigation",
     "dependencyTypes": [
       "aliased",
@@ -648,8 +648,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/fileIcons.tsx",
-    "to": "frontend/components/ui/CountBadge.tsx",
+    "from": "web/lib/fileIcons.tsx",
+    "to": "web/components/ui/CountBadge.tsx",
     "unresolvedTo": "@/components/ui/CountBadge",
     "dependencyTypes": [
       "aliased",
@@ -665,8 +665,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/fileIcons.tsx",
-    "to": "frontend/components/ui/TreeDisclosureMarker.tsx",
+    "from": "web/lib/fileIcons.tsx",
+    "to": "web/components/ui/TreeDisclosureMarker.tsx",
     "unresolvedTo": "@/components/ui/TreeDisclosureMarker",
     "dependencyTypes": [
       "aliased",
@@ -682,8 +682,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/hooks/useActivity.ts",
-    "to": "frontend/contexts/SupabaseAuthProvider.tsx",
+    "from": "web/lib/hooks/useActivity.ts",
+    "to": "web/contexts/SupabaseAuthProvider.tsx",
     "unresolvedTo": "@/contexts/SupabaseAuthProvider",
     "dependencyTypes": [
       "aliased",
@@ -699,8 +699,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/hooks/useEntrypointRequestContext.ts",
-    "to": "frontend/contexts/SupabaseAuthProvider.tsx",
+    "from": "web/lib/hooks/useEntrypointRequestContext.ts",
+    "to": "web/contexts/SupabaseAuthProvider.tsx",
     "unresolvedTo": "@/contexts/SupabaseAuthProvider",
     "dependencyTypes": [
       "aliased",
@@ -716,8 +716,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/hooks/useManualSave.ts",
-    "to": "frontend/features/files/useManualSave.ts",
+    "from": "web/lib/hooks/useManualSave.ts",
+    "to": "web/features/files/useManualSave.ts",
     "unresolvedTo": "@/features/files/useManualSave",
     "dependencyTypes": [
       "aliased",
@@ -733,8 +733,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/hooks/useOnboarding.ts",
-    "to": "frontend/contexts/OnboardingContext.tsx",
+    "from": "web/lib/hooks/useOnboarding.ts",
+    "to": "web/contexts/OnboardingContext.tsx",
     "unresolvedTo": "@/contexts/OnboardingContext",
     "dependencyTypes": [
       "aliased",
@@ -750,8 +750,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/viewers/registry.tsx",
-    "to": "frontend/components/editors/audio/AudioPreview.tsx",
+    "from": "web/lib/viewers/registry.tsx",
+    "to": "web/components/editors/audio/AudioPreview.tsx",
     "unresolvedTo": "@/components/editors/audio/AudioPreview",
     "dependencyTypes": [
       "aliased",
@@ -767,8 +767,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/viewers/registry.tsx",
-    "to": "frontend/components/editors/binary/BinaryPlaceholder.tsx",
+    "from": "web/lib/viewers/registry.tsx",
+    "to": "web/components/editors/binary/BinaryPlaceholder.tsx",
     "unresolvedTo": "@/components/editors/binary/BinaryPlaceholder",
     "dependencyTypes": [
       "aliased",
@@ -784,8 +784,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/viewers/registry.tsx",
-    "to": "frontend/components/editors/code/MonacoCodeViewer.tsx",
+    "from": "web/lib/viewers/registry.tsx",
+    "to": "web/components/editors/code/MonacoCodeViewer.tsx",
     "unresolvedTo": "@/components/editors/code/MonacoCodeViewer",
     "dependencyTypes": [
       "aliased",
@@ -801,8 +801,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/viewers/registry.tsx",
-    "to": "frontend/components/editors/html/HtmlArtifactPreview.tsx",
+    "from": "web/lib/viewers/registry.tsx",
+    "to": "web/components/editors/html/HtmlArtifactPreview.tsx",
     "unresolvedTo": "@/components/editors/html/HtmlArtifactPreview",
     "dependencyTypes": [
       "aliased",
@@ -818,8 +818,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/viewers/registry.tsx",
-    "to": "frontend/components/editors/image/ImagePreview.tsx",
+    "from": "web/lib/viewers/registry.tsx",
+    "to": "web/components/editors/image/ImagePreview.tsx",
     "unresolvedTo": "@/components/editors/image/ImagePreview",
     "dependencyTypes": [
       "aliased",
@@ -835,8 +835,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/viewers/registry.tsx",
-    "to": "frontend/components/editors/markdown/index.ts",
+    "from": "web/lib/viewers/registry.tsx",
+    "to": "web/components/editors/markdown/index.ts",
     "unresolvedTo": "@/components/editors/markdown",
     "dependencyTypes": [
       "aliased",
@@ -852,8 +852,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/viewers/registry.tsx",
-    "to": "frontend/components/editors/pdf/PdfPreview.tsx",
+    "from": "web/lib/viewers/registry.tsx",
+    "to": "web/components/editors/pdf/PdfPreview.tsx",
     "unresolvedTo": "@/components/editors/pdf/PdfPreview",
     "dependencyTypes": [
       "aliased",
@@ -869,8 +869,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/viewers/registry.tsx",
-    "to": "frontend/components/editors/spreadsheet/CsvTableViewer.tsx",
+    "from": "web/lib/viewers/registry.tsx",
+    "to": "web/components/editors/spreadsheet/CsvTableViewer.tsx",
     "unresolvedTo": "@/components/editors/spreadsheet/CsvTableViewer",
     "dependencyTypes": [
       "aliased",
@@ -886,8 +886,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/viewers/registry.tsx",
-    "to": "frontend/components/editors/text/index.ts",
+    "from": "web/lib/viewers/registry.tsx",
+    "to": "web/components/editors/text/index.ts",
     "unresolvedTo": "@/components/editors/text",
     "dependencyTypes": [
       "aliased",
@@ -903,8 +903,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/viewers/registry.tsx",
-    "to": "frontend/components/editors/video/VideoPreview.tsx",
+    "from": "web/lib/viewers/registry.tsx",
+    "to": "web/components/editors/video/VideoPreview.tsx",
     "unresolvedTo": "@/components/editors/video/VideoPreview",
     "dependencyTypes": [
       "aliased",
@@ -920,8 +920,8 @@
   },
   {
     "type": "dependency",
-    "from": "frontend/lib/viewers/registry.tsx",
-    "to": "frontend/components/loading/index.ts",
+    "from": "web/lib/viewers/registry.tsx",
+    "to": "web/components/loading/index.ts",
     "unresolvedTo": "@/components/loading",
     "dependencyTypes": [
       "aliased",
@@ -937,8 +937,8 @@
   },
   {
     "type": "cycle",
-    "from": "frontend/features/files/editor/EditorSessionProvider.tsx",
-    "to": "frontend/features/files/editor/session.ts",
+    "from": "web/features/files/editor/EditorSessionProvider.tsx",
+    "to": "web/features/files/editor/session.ts",
     "unresolvedTo": "./session",
     "dependencyTypes": [
       "local",
@@ -950,14 +950,14 @@
     },
     "cycle": [
       {
-        "name": "frontend/features/files/editor/session.ts",
+        "name": "web/features/files/editor/session.ts",
         "dependencyTypes": [
           "local",
           "import"
         ]
       },
       {
-        "name": "frontend/features/files/useManualSave.ts",
+        "name": "web/features/files/useManualSave.ts",
         "dependencyTypes": [
           "local",
           "type-only",
@@ -965,7 +965,7 @@
         ]
       },
       {
-        "name": "frontend/features/files/editor/EditorSessionProvider.tsx",
+        "name": "web/features/files/editor/EditorSessionProvider.tsx",
         "dependencyTypes": [
           "local",
           "import"
@@ -975,8 +975,8 @@
   },
   {
     "type": "cycle",
-    "from": "frontend/features/files/editor/session.ts",
-    "to": "frontend/features/files/useManualSave.ts",
+    "from": "web/features/files/editor/session.ts",
+    "to": "web/features/files/useManualSave.ts",
     "unresolvedTo": "../useManualSave",
     "dependencyTypes": [
       "local",
@@ -989,7 +989,7 @@
     },
     "cycle": [
       {
-        "name": "frontend/features/files/useManualSave.ts",
+        "name": "web/features/files/useManualSave.ts",
         "dependencyTypes": [
           "local",
           "type-only",
@@ -997,7 +997,7 @@
         ]
       },
       {
-        "name": "frontend/features/files/editor/session.ts",
+        "name": "web/features/files/editor/session.ts",
         "dependencyTypes": [
           "local",
           "import"

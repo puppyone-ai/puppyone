@@ -1,5 +1,7 @@
 'use client';
 
+import { PersonalComputer } from '../computer/PersonalComputer';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useAdeRuntime } from '../store/adeRuntime';
@@ -61,7 +63,7 @@ export function HomeFocusView({
   const others = useMemo(
     () =>
       machineRows.filter(
-        row => row.kind === 'creation' || row.machine.id !== projectId,
+        row => row.kind !== 'machine' || row.machine.id !== projectId,
       ),
     [machineRows, projectId],
   );
@@ -155,6 +157,9 @@ export function HomeFocusView({
             }}
           >
             {others.map(row => {
+              if (row.kind === 'personal') {
+                return <PersonalComputer key={row.key} host={row.host} view="mini" width={stripLayout.tileWidth} />;
+              }
               if (row.kind === 'creation') {
                 return (
                   <button

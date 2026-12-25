@@ -1,9 +1,35 @@
 //! The launcher and an open chat share the picker and the same explicit,
-//! per-turn computer choice. Inline file tokens stay in the prompt.
+//! chat computer list. Inline file tokens stay in the prompt.
 use super::*;
 use crate::features::chat_session::{AgentTheme, computers::Pick, prompt_content, prompt_document};
 
 impl AgentBenchLauncher {
+    pub(super) fn computer_controls(
+        &self,
+        slot: LauncherSlot,
+        theme: &AgentTheme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use crate::features::chat_session::computers::ComputerAction;
+        let page = self.pages.get(&slot)?;
+        let field = page.input.clone()?;
+        page.computer
+            .bar(None)
+            .render(theme, cx, move |this, action, window, cx| {
+                let draft = &mut this.page_mut(slot, cx).computer;
+                match action {
+                    ComputerAction::Open(id) => {
+                        draft.change();
+                        draft.show_peer(Some(id));
+                    }
+                    ComputerAction::Remove(selected) => draft.remove(&selected.device),
+                    ComputerAction::Retry => return,
+                }
+                field.focus_handle(cx).focus(window, cx);
+                cx.notify();
+            })
+    }
+
     pub(super) fn with_computer_picker(
         &self,
         editor: AnyElement,
@@ -15,15 +41,15 @@ impl AgentBenchLauncher {
         let Some(page) = self.pages.get(&slot) else {
             return editor;
         };
-        if !page.computer.menu_open() {
-            return editor;
-        }
         let Some(input) = page.input.clone() else {
             return editor;
         };
+        if !page.computer.menu_open() {
+            return editor;
+        }
         let text = input.read(cx).current_text(cx);
         let picker = page.computer.picker(
-            &text,
+            (&text, &[]),
             input.clone(),
             local,
             theme,
@@ -58,7 +84,7 @@ impl AgentBenchLauncher {
                         let (mut text, mut files) = prompt_document(input.read(cx), cx);
                         if local && page.computer.choose(choice, &mut text, &mut files, cx) {
                             let content = prompt_content(&text, &files);
-                            let caret = page.computer.after_token(&text);
+                            let caret = page.computer.caret_after_choice(&text);
                             input.update(cx, |field, cx| {
                                 field.set_content(content, window, cx);
                                 field.place_caret(caret, cx);

@@ -2,15 +2,16 @@
 
 /**
  * The web sidebar's own chrome. A browser tab has no title bar and no traffic
- * lights, so the sidebar's 48px band carries the product mark, search and the
+ * lights, so the sidebar's 48px band carries the product mark and the
  * hide control, and a hidden sidebar leaves a rail of the same computer tiles
  * behind instead of vanishing: computers stay one click away and the mark
  * stays where it was, turning into the show control on hover.
  */
 import React, { useCallback, useState } from 'react';
-import { PanelLeft, Search, SquarePen } from 'lucide-react';
+import { PanelLeft, SquarePen } from 'lucide-react';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useAdeI18n } from '../i18n';
+import { useComputerTarget } from '../computer/useComputerTarget';
 import { ComputerTiles } from './SidebarLayouts';
 import { SidebarAccountFooter } from './SidebarMenus';
 
@@ -33,25 +34,14 @@ export function newChatShortcut(): string {
 /** New chat following L07: active/open chat computer, picker in pure Home grid, or create when empty. */
 export function useNewChat(): () => void {
   const { openNewChat } = useAdeRuntime();
+  const target = useComputerTarget();
   return useCallback(() => {
-    openNewChat();
-  }, [openNewChat]);
+    if (target) target.newChat?.();
+    else openNewChat();
+  }, [target, openNewChat]);
 }
 
-/**
- * The open sidebar's 48px band: the mark over the first computer tile, then
- * search and the hide control flush with the ✎ below them (the in-sidebar
- * rail layout keeps search in its computer header).
- */
-export function SidebarTopBar({
-  showSearch,
-  onSearch,
-  onCollapse,
-}: {
-  showSearch: boolean;
-  onSearch: () => void;
-  onCollapse: () => void;
-}) {
+export function SidebarTopBar({ onCollapse }: { onCollapse: () => void }) {
   const { t } = useAdeI18n();
   return (
     <div className="ade-sidebar-top">
@@ -59,17 +49,6 @@ export function SidebarTopBar({
         <PuppyOneMark />
         <span className="ade-sidebar-brand-name">{PRODUCT_NAME}</span>
       </span>
-      {showSearch && (
-        <button
-          type="button"
-          className="ade-chrome-toggle-btn"
-          aria-label={t('sb.searchChats')}
-          title={t('sb.searchShortcut')}
-          onClick={onSearch}
-        >
-          <Search size={15} strokeWidth={1.7} />
-        </button>
-      )}
       <button
         type="button"
         className="ade-chrome-toggle-btn"
@@ -86,8 +65,9 @@ export function SidebarTopBar({
 /** The hidden sidebar: mark (show control on hover), ✎, computer tiles, account. */
 export function CollapsedSidebarRail({ onExpand }: { onExpand?: () => void } = {}) {
   const { t } = useAdeI18n();
-  const { library, machines } = useAdeRuntime();
+  const { library, machineRows } = useAdeRuntime();
   const newChat = useNewChat();
+  const target = useComputerTarget();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
   return (
@@ -107,11 +87,12 @@ export function CollapsedSidebarRail({ onExpand }: { onExpand?: () => void } = {
         </button>
       </div>
 
-      {machines.length > 0 && (
+      {machineRows.some(row => row.kind !== 'creation') && (
         <>
           <button
             type="button"
             className="ade-chrome-toggle-btn ade-collapsed-rail-new"
+            disabled={!!target && !target.newChat}
             aria-label={t('newChat')}
             title={`${t('newChat')} (${newChatShortcut()})`}
             onClick={newChat}
@@ -126,7 +107,7 @@ export function CollapsedSidebarRail({ onExpand }: { onExpand?: () => void } = {
         className="ade-collapsed-rail-tiles"
         role="tablist"
         aria-orientation="vertical"
-        aria-label={t('sb.cloudComputers')}
+        aria-label={t('sb.computers')}
       >
         <ComputerTiles kind="grid" />
       </div>

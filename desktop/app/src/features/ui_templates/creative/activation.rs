@@ -279,7 +279,7 @@ fn select(id: &str, prefs: &Entity<PreferencesStore>, restoring: bool, cx: &mut 
                         return None;
                     }
                     match result {
-                        Ok(Launch::Ready(window)) => activate(item.clone(), window, &prefs, cx),
+                        Ok(Launch::Ready(window)) => activate(item.clone(), *window, &prefs, cx),
                         Ok(Launch::Confirm(signature)) if !restoring => {
                             front(handle, cx);
                             let details = format!(

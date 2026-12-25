@@ -117,7 +117,7 @@ impl UnifiedChatConversation {
         } = chat;
         let caps = &snapshot.capabilities;
         let mut composer = ComposerInput::of(agent, view, |id| self.session.reference_preview(id));
-        self.computer.decorate(&composer.draft, &mut composer.draft_mentions);
+        composer.computers = self.computer.bar(Some(snapshot));
         if let Some(mode) = &snapshot.selected_mode_id
             && let Some(control) = composer
                 .session_controls

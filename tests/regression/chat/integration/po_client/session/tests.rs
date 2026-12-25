@@ -416,13 +416,12 @@ fn computer_lease_is_revoked_on_refusal_and_close_without_polluting_the_draft() 
     let (chat, answer) = held_chat();
     let send = || {
         chat.set_draft("compare @CNM".into());
-        chat.submit_draft_with_computer(Some(super::ComputerSelection {
+        chat.submit_draft_with_computers(vec![super::ComputerSelection {
             intent: None,
-            reads: vec![],
             hosts: hosts.clone(),
             access: Target::resolve(&device, FOLDER).unwrap().into(),
             alias: "CNM".into(),
-        }))
+        }])
         .unwrap();
         wait_for("lease", || chat.core.computer.lock().unwrap().is_some());
         assert_eq!(

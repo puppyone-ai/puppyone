@@ -35,8 +35,7 @@ use super::chat_directory::{self, ChatKey, DirectoryChanges};
 /// independent of the event log, scoped like the Host's session admissions.
 pub enum ComputerEdit {
     Read,
-    Select(ChatComputer),
-    Remove(ChatComputer),
+    Replace(crate::agent::contract::session_port::ChatComputerUpdate),
 }
 
 enum Command {
@@ -44,7 +43,7 @@ enum Command {
         scope: String,
         session: String,
         edit: ComputerEdit,
-        reply: oneshot::Sender<AgentResult<Option<ChatComputer>>>,
+        reply: oneshot::Sender<AgentResult<Vec<ChatComputer>>>,
     },
     Projects {
         expected: Option<i64>,
@@ -276,7 +275,7 @@ impl ChatRecordStore {
         scope: String,
         session: String,
         edit: ComputerEdit,
-    ) -> Pending<Option<ChatComputer>> {
+    ) -> Pending<Vec<ChatComputer>> {
         self.send_request(|reply| Command::Computer {
             scope,
             session,
@@ -1073,48 +1072,63 @@ fn db_computer(
     scope: &str,
     session: &str,
     edit: ComputerEdit,
-) -> Result<Option<ChatComputer>, WriteError> {
-    let key = params![scope, session];
-    let encode = |selection: &ChatComputer| {
-        if !selection.valid() {
-            return Err(WriteError::Logic("Invalid chat computer.".into()));
-        }
-        serde_json::to_string(selection).map_err(|e| WriteError::Logic(e.to_string()))
+) -> Result<Vec<ChatComputer>, WriteError> {
+    let behavior = match &edit {
+        ComputerEdit::Read => TransactionBehavior::Deferred,
+        ComputerEdit::Replace(_) => TransactionBehavior::Immediate,
     };
-    match edit {
-        ComputerEdit::Read => {
-            let raw: Option<String> = conn
-                .query_row(
-                    "SELECT selection FROM chat_computers WHERE scope = ?1 AND session_id = ?2",
-                    key,
-                    |r| r.get(0),
-                )
-                .optional()?;
-            raw.map(|json| {
-                serde_json::from_str::<ChatComputer>(&json)
-                    .ok()
-                    .filter(ChatComputer::valid)
-                    .ok_or_else(|| WriteError::Logic("Invalid saved computer.".into()))
-            })
-            .transpose()
-        }
-        ComputerEdit::Select(selection) => {
-            conn.execute(
-                "INSERT INTO chat_computers(scope, session_id, selection) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(scope, session_id) DO UPDATE SET selection = excluded.selection",
-                params![scope, session, encode(&selection)?],
-            )?;
-            Ok(Some(selection))
-        }
-        ComputerEdit::Remove(expected) => {
-            if conn.execute(
-                "DELETE FROM chat_computers WHERE scope = ?1 AND session_id = ?2 AND selection = ?3",
-                params![scope, session, encode(&expected)?])? == 0 {
-                return Err(WriteError::Logic("The selected computer has changed.".into()));
-            }
-            Ok(None)
-        }
+    let tx = conn.transaction_with_behavior(behavior)?;
+    let raw: Option<String> = tx
+        .query_row(
+            "SELECT selection FROM chat_computers WHERE scope = ?1 AND session_id = ?2",
+            params![scope, session],
+            |r| r.get(0),
+        )
+        .optional()?;
+    // Read pre-collection records, including old text-only mentions. An
+    // empty scope stays inert until the user explicitly selects a new one.
+    let current = match raw {
+        Some(json) => serde_json::from_str::<Vec<ChatComputer>>(&json)
+            .or_else(|_| serde_json::from_str::<ChatComputer>(&json).map(|one| vec![one]))
+            .ok()
+            .filter(|list| ChatComputer::valid_set(list))
+            .ok_or_else(|| WriteError::Logic("Invalid saved computers.".into()))?,
+        None => vec![],
+    };
+    let ComputerEdit::Replace(update) = edit else {
+        return Ok(current);
+    };
+    if current != update.expected
+        || !ChatComputer::valid_set(&update.next)
+        || update
+            .next
+            .iter()
+            .any(|c| c.commands.is_empty() && !current.contains(c))
+    {
+        return Err(WriteError::Logic(
+            "The selected computers have changed.".into(),
+        ));
     }
+    let next = update.next;
+    if next.is_empty() {
+        tx.execute(
+            "DELETE FROM chat_computers WHERE scope = ?1 AND session_id = ?2",
+            params![scope, session],
+        )?;
+    } else {
+        let json = match next.as_slice() {
+            [one] => serde_json::to_string(one),
+            _ => serde_json::to_string(&next),
+        }
+        .map_err(|e| WriteError::Logic(e.to_string()))?;
+        tx.execute(
+            "INSERT INTO chat_computers(scope, session_id, selection) VALUES (?1, ?2, ?3)
+             ON CONFLICT(scope, session_id) DO UPDATE SET selection = excluded.selection",
+            params![scope, session, json],
+        )?;
+    }
+    tx.commit()?;
+    Ok(next)
 }
 
 fn db_purge_session(conn: &mut Connection, session_id: &str) -> Result<(), WriteError> {

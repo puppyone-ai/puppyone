@@ -5,6 +5,7 @@ use super::{
     protocol::Capability,
     remote::{Device, Hosts},
 };
+use crate::agent::contract::session_port::ComputerShell;
 use russh::ChannelMsg;
 pub mod cli;
 
@@ -12,6 +13,7 @@ pub mod cli;
 pub(super) enum Purpose {
     Read,
     Exec,
+    Device,
 }
 
 impl Purpose {
@@ -19,6 +21,7 @@ impl Purpose {
         match self {
             Self::Read => "read-v1",
             Self::Exec => "exec-v1",
+            Self::Device => "device-exec-v1",
         }
     }
 }
@@ -30,12 +33,44 @@ pub struct Target {
     registration: String,
     folder: String,
     revision: i64,
+    shell: ComputerShell,
+    platform: String,
     pub(super) purpose: Purpose,
 }
 
 impl Target {
     pub fn folder_revision(&self) -> (String, i64) {
-        (self.folder.clone(), self.revision)
+        if self.purpose == Purpose::Device {
+            (format!("device:{}", self.folder), 1)
+        } else {
+            (self.folder.clone(), self.revision)
+        }
+    }
+
+    pub fn device(device: &Device) -> Option<Self> {
+        let id = device.exec_grant.as_deref()?;
+        if device.managed_by.is_some()
+            || device.id.starts_with("vm:")
+            || !device.online
+            || device.state != "active"
+            || device.inbound_paused == Some(true)
+            || uuid::Uuid::parse_str(id).ok()?.to_string() != id
+        {
+            return None;
+        }
+        Some(Self {
+            device: device.id.clone(),
+            platform: device.platform.clone(),
+            registration: device.registration().into(),
+            folder: id.into(),
+            revision: 1,
+            shell: if matches!(device.platform.as_str(), "win32" | "windows") {
+                ComputerShell::PowerShell
+            } else {
+                ComputerShell::Posix
+            },
+            purpose: Purpose::Device,
+        })
     }
 
     pub fn resolve(device: &Device, folder: &str) -> Option<Self> {
@@ -51,6 +86,7 @@ impl Target {
             return None;
         }
         let action = match purpose {
+            Purpose::Device => return Self::device(device).filter(|t| t.folder == folder),
             Purpose::Read => Capability::Read,
             Purpose::Exec => Capability::Shell,
         };
@@ -60,9 +96,11 @@ impl Target {
         }
         Some(Self {
             device: device.id.clone(),
+            platform: device.platform.clone(),
             registration: device.registration().to_owned(),
             folder: path.id.clone(),
             revision: path.revision,
+            shell: ComputerShell::Project,
             purpose,
         })
     }
@@ -74,6 +112,7 @@ impl Target {
 
 // Both the POSIX sandbox and WSL use sh -c. Pass argv literally, even when
 // the provider supplied whitespace, quotes or command substitutions.
+#[cfg(test)]
 fn command(args: &[String]) -> Result<String, HostError> {
     if args.first().is_none_or(|s| s.is_empty()) {
         return Err(HostError::new("invalid_request"));
@@ -109,34 +148,21 @@ pub enum Output {
 }
 
 impl Hosts {
-    /// A delegated reader gets exactly one Files request on its own connection.
-    async fn computer_read(
-        &self,
-        target: &Target,
-        request: super::protocol::Request,
-    ) -> Result<serde_json::Value, HostError> {
-        use super::protocol::Request;
-        if target.purpose != Purpose::Read
-            || !matches!(request, Request::List { .. } | Request::Read { .. })
-        {
-            return Err(HostError::new("not_allowed"));
-        }
-        let (access, _) = self.connect(&target.folder, Some(target)).await?;
-        access.files().await?.request(&request).await
+    #[cfg(test)]
+    async fn computer_exec(&self, target: &Target, argv: &[String]) -> Result<Command, HostError> {
+        self.computer_ssh(target, &command(argv)?).await
     }
 
-    /// One connection per non-interactive command. No implicit retries.
-    pub async fn computer_exec(
-        &self,
-        target: &Target,
-        argv: &[String],
-    ) -> Result<Command, HostError> {
-        if target.purpose != Purpose::Exec {
+    /// SSH Exec carries a single literal command. Only the target chooses its shell.
+    pub async fn computer_ssh(&self, target: &Target, cmd: &str) -> Result<Command, HostError> {
+        if !cli::valid_command(cmd) {
+            return Err(HostError::new("invalid_request"));
+        }
+        if !matches!(target.purpose, Purpose::Exec | Purpose::Device) {
             return Err(HostError::new("not_allowed"));
         }
-        let cmd = command(argv)?;
         let (access, _) = self.connect(&target.folder, Some(target)).await?;
-        let channel = access.exec(&cmd).await?;
+        let channel = access.exec(cmd).await?;
         channel.eof().await.map_err(|_| HostError::lost(true))?;
         Ok(Command {
             channel,

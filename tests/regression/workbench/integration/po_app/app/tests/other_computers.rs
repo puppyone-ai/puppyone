@@ -112,6 +112,19 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     });
     cx.run_until_parked();
     draw(cx);
+    // Keep all fixture computers visible while testing navigation.
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            p.begin_drag(
+                crate::app::panes::Side::Start,
+                point(px(p.explorer().width), px(100.)),
+                cx,
+            );
+            p.move_drag(point(px(380.), px(100.)), cx);
+            p.end_drag(true, cx);
+        })
+    });
+    draw(cx);
     // Registered peers remain selectable without a path or an online lease.
     for registered in [
         "agent-sidebar-grid-machine-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",

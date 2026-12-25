@@ -350,6 +350,11 @@ impl AgentBenchLauncher {
                 .child(input)
                 .into_any_element(),
             leading: [attach, None, None],
+            computers: if local {
+                self.computer_controls(slot, &a, cx)
+            } else {
+                None
+            },
             permission: if local || remote.is_some() || cloud {
                 self.render_draft_permission(slot, chats, cloud_project, controls, cx)
             } else {
@@ -366,6 +371,7 @@ impl AgentBenchLauncher {
         };
         slots
             .mount(composer_frame(&a, focused), skin)
+            .debug_selector(|| "launcher-composer-card".into())
             .drag_over::<ResourceDrag>(move |s, _, _, _| {
                 s.border_color(drop_border).bg(drop_surface)
             })

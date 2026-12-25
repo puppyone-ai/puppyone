@@ -1,7 +1,8 @@
+import { reduceLiveBatch } from '@/features/agent/runtime/liveBatch';
 import { apiRawRequest } from '@/lib/apiClient';
 import { workspaceEndpoint } from '@/lib/workspaceFiles';
-import { WebAgentClient } from '@/features/agent/runtime/client';
-import { AgentProtocolError, runActive, type AgentEvent, type AgentRun, type AgentSession } from '@/features/agent/runtime/types';
+import type { WebAgentClient } from '@/features/agent/runtime/client';
+import { AgentProtocolError, runActive, type AgentRun, type AgentSession } from '@/features/agent/runtime/types';
 import { chatAppsApi, type SlackOrigin } from '../chatApps/api';
 import type { ComputeState, MachinePresence, WorkbenchMemberPresence } from '../types';
 import {
@@ -89,60 +90,6 @@ export async function runWorkbenchWakeFlow(params: {
   }
 }
 
-function nextTextFrame(run: AgentRun, event: AgentEvent) {
-  return event.id === run.sequence + 1 && (event.event === 'text' || event.event === 'text_reset');
-}
-
-function applyText(run: AgentRun, event: AgentEvent): AgentRun {
-  const payload = event.data as { delta?: string; text?: string };
-  const reset = event.event === 'text_reset';
-  const value = reset ? payload?.text : payload?.delta;
-  if (typeof value !== 'string') throw new AgentProtocolError('Cloud Agent returned invalid text.');
-  const text = reset ? value : ((run.snapshot.text ?? '') + value).slice(-200_000);
-  return { ...run, sequence: event.id, snapshot: { ...run.snapshot, text, reply_phase: 'streaming' } };
-}
-
-async function applyEventBatch(params: {
-  client: WebAgentClient;
-  runId: string;
-  batch: AgentEvent[];
-  cursor: number;
-  signal: AbortSignal;
-  getRun: () => AgentRun | undefined;
-  acceptRun: (run: AgentRun) => void;
-}): Promise<number> {
-  const { client, runId, batch, cursor, signal, getRun, acceptRun } = params;
-  let run = getRun();
-  if (!run) return cursor;
-  for (const event of batch) {
-    // The parser can yield several frames from a single network chunk.
-    if (!runActive(run)) break;
-    if (event.id <= run.sequence) continue;
-    if (event.event === 'reset') {
-      const next = client.owned(event.data as AgentRun);
-      if (next.id !== runId || next.session_id !== run.session_id || next.sequence !== event.id) {
-        throw new AgentProtocolError('Cloud Agent reset identity changed.');
-      }
-      run = next;
-      continue;
-    }
-    if (!nextTextFrame(run, event)) {
-      const snap = await client.snapshot(runId, signal, run.session_id);
-      if (signal.aborted) return cursor;
-      if (snap.sequence < run.sequence) throw new Error('Cloud Agent snapshot is behind the live stream.');
-      run = snap;
-      if (!runActive(run) || event.id <= run.sequence) continue;
-      // The read may cover exactly the missing prefix. Apply the current frame once.
-      if (!nextTextFrame(run, event)) {
-        throw new Error('Cloud Agent snapshot has not caught up yet.');
-      }
-    }
-    run = applyText(run, event);
-  }
-  acceptRun(run);
-  return getRun()?.sequence ?? cursor;
-}
-
 /** After a disconnect the VM can sleep before the terminal frame arrives. Only
  * a matching, closed history turn can finish this observer. Never adopt its cursor. */
 async function persistedEnd(client: WebAgentClient, current: AgentRun | undefined, signal: AbortSignal) {
@@ -162,8 +109,8 @@ function hostAsleep(error: unknown) {
   return ['cloud_computer_no_host', 'device_unavailable', 'host_run_not_found'].includes(getErrorCode(error) ?? '');
 }
 
-export async function runSseObservationLoop(params: {
-  projectId: string;
+interface Observation {
+  client: WebAgentClient;
   remoteSessionId: string;
   runId: string;
   initialSequence: number;
@@ -173,9 +120,22 @@ export async function runSseObservationLoop(params: {
   setReconnecting: (reconnecting: boolean) => void;
   setError: (error: string) => void;
   onFinished: () => void;
-}): Promise<void> {
+}
+
+function observationCursor({ getRun, acceptRun, signal, setReconnecting, onFinished }: Observation, run: AgentRun) {
+  if (signal.aborted) return null;
+  acceptRun(run);
+  if (signal.aborted) return null;
+  setReconnecting(false);
+  const current = getRun();
+  if (current && runActive(current)) return current.sequence;
+  onFinished();
+  return null;
+}
+
+export async function runSseObservationLoop(params: Observation): Promise<void> {
   const {
-    projectId,
+    client,
     remoteSessionId,
     runId,
     initialSequence,
@@ -186,7 +146,6 @@ export async function runSseObservationLoop(params: {
     setError,
     onFinished,
   } = params;
-  const client = new WebAgentClient(projectId);
   let cursor = initialSequence;
   let failures = 0;
   let checkHistory = false;
@@ -201,25 +160,19 @@ export async function runSseObservationLoop(params: {
       }
       for await (const batch of client.events(runId, cursor, signal, remoteSessionId)) {
         if (signal.aborted) break;
-        cursor = await applyEventBatch({ client, runId, batch, cursor, signal, getRun, acceptRun });
-        if (signal.aborted) return;
-        setReconnecting(false);
-        if (!runActive(getRun())) {
-          onFinished();
-          return;
-        }
+        const initial = getRun();
+        if (!initial || initial.id !== runId || initial.session_id !== remoteSessionId) return;
+        const result = await reduceLiveBatch(client, initial, batch, signal);
+        const next = observationCursor(params, result);
+        if (next === null) return;
+        cursor = next;
         failures = 0;
       }
       if (signal.aborted) break;
       const snap = await client.snapshot(runId, signal, remoteSessionId);
-      if (signal.aborted) return;
-      acceptRun(snap);
-      cursor = getRun()?.sequence ?? cursor;
-      setReconnecting(false);
-      if (!runActive(getRun())) {
-        onFinished();
-        break;
-      }
+      const next = observationCursor(params, snap);
+      if (next === null) return;
+      cursor = next;
       await delay(250, signal);
     } catch (error) {
       if (signal.aborted) break;
@@ -235,16 +188,15 @@ export async function runSseObservationLoop(params: {
   }
 }
 
-export async function fetchProjectSessionBundle(projectId: string): Promise<{
+export async function fetchProjectSessionBundle(client: WebAgentClient, signal: AbortSignal): Promise<{
   defaultAgentId: string | null;
   sessions: AgentSession[];
   origins: Map<string, SlackOrigin> | null;
 }> {
-  const client = new WebAgentClient(projectId);
   const [agentIds, hostSessions, origins] = await Promise.all([
-    client.projectAgents().catch(() => [] as string[]),
-    client.projectSessions(),
-    chatAppsApi.origins(projectId).catch(() => null),
+    client.projectAgents(signal).catch(() => [] as string[]),
+    client.projectSessions(signal),
+    chatAppsApi.origins(client.projectId).catch(() => null),
   ]);
   const deduped = new Map<string, AgentSession>();
   for (const item of hostSessions) deduped.set(item.id, item);

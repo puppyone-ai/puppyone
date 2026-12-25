@@ -62,12 +62,27 @@ private struct BusyLight: View {
 }
 
 struct AgentMark: View {
+    enum Role { case launcher, navigation, brand }
     var kind: AgentKind
     var size: CGFloat = 20
+    var role: Role = .launcher
+
     var body: some View {
-        if kind.hasAsset {
-            Image(kind.asset).resizable().scaledToFit().frame(width: size, height: size)
-                .foregroundStyle(PO.ink)
+        if let mark = kind.artwork {
+            let asset = switch role {
+            case .navigation: mark.navigation
+            case .launcher: mark.launcher
+            case .brand: mark.brand
+            }
+            let scale = switch role {
+            case .navigation: mark.navigationScale
+            case .launcher: size < 16 ? mark.compactScale : mark.scale
+            case .brand: CGFloat(1)
+            }
+            let tint = role == .navigation || (role == .launcher && mark.template)
+            Image(asset).renderingMode(tint ? .template : .original)
+                .resizable().scaledToFit().frame(width: size, height: size)
+                .scaleEffect(scale).foregroundStyle(PO.ink)
         } else {
             Image(systemName: "terminal").font(.system(size: size * 0.8, weight: .medium)).frame(width: size, height: size)
         }

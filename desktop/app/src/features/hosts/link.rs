@@ -42,6 +42,7 @@ pub struct SharedFolder {
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {
     pub screen_mode: Option<String>,
+    pub device_exec: Option<bool>,
     #[serde(default)]
     pub screen_viewing: bool,
     #[serde(default)]
@@ -1348,7 +1349,7 @@ impl HostLink {
         // them on the UI thread. A later Stop always wins against a late grant.
         let probe = cx
             .background_executor()
-            .spawn(async move { puppyone_stream::desktop::permission(mode == "control", true) });
+            .spawn(async move { po_host_screen::permission(mode == "control", true) });
         cx.spawn(async move |this, cx| {
             let granted = probe.await;
             let _ = this.update(cx, |s, cx| {
@@ -1380,6 +1381,24 @@ impl HostLink {
             },
         );
     }
+    pub fn set_device_exec(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if enabled && !self.may_share(cx) {
+            return;
+        }
+        self.call(
+            "setDeviceExec",
+            json!({"enabled": enabled}),
+            cx,
+            |s, res, cx| {
+                super::global(cx).update(cx, |catalog, cx| {
+                    catalog.action_error = res.is_err().then_some("hosts.exec.error");
+                    cx.notify();
+                });
+                s.refresh(cx);
+            },
+        );
+    }
+
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         if !paused && !self.may_share(cx) {
             return;

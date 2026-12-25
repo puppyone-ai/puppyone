@@ -614,8 +614,9 @@ pub mod metric {
     /// The window skeleton's lines (the Header's bottom, the pane edges, the
     /// project rail's edge): one device pixel on a 2× display.
     pub const SHELL_DIVIDER_WIDTH: f32 = 0.5;
-    /// Vertical divider between peer canvas panes (ADE View's right Context
-    /// Drawer edge, which shares the editor canvas ground).
+    /// Keep native drawer content clear of the seam even on 1× displays.
+    pub const DRAWER_CONTENT_INSET: f32 = 1.;
+    /// Vertical divider between peer canvas panes in the computer overview.
     pub const PEER_DIVIDER_WIDTH: f32 = 1.;
     /// Without the Header: how far the document scrolled up under the tools
     /// fades into the window's top.

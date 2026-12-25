@@ -319,11 +319,10 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     use crate::features::chat_session::computers::LauncherSubmission;
     use crate::features::{cloud::account, flags, hosts};
     let mut caps = super::combined::models();
-    caps.supported_ops.push("chat_computer".into());
+    caps.supported_ops.push("chat_computers".into());
     let (chat, cx) = setup_on(cx, caps, None);
     cx.update(|_,cx| {
-        let (broker,browser) = crate::cloud::auth::account_fixture();
-        account::install_fixture(broker,browser,cx);
+        account::install_signed_in_fixture(cx);
         flags::open_host_devices_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Desk","state":"active","online":true,
@@ -341,16 +340,19 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     cx.simulate_keystrokes("enter");
     draw(cx);
     assert!(chat.machine.turns.lock().unwrap().is_empty());
-    assert!(cx.debug_bounds("agent-mention:@Desk:ready").is_some());
-    click(cx, "agent-mention:@Desk:ready");
-    assert!(cx.debug_bounds("computer-peer-0").is_some());
-    click(cx, "computer-peer-0");
-    click(cx, "remove-token:@Desk");
-    assert_eq!(chat.text(cx).trim(), "compare");
-    cx.simulate_input("@");
+    assert!(cx.debug_bounds("chat-computer").is_some());
+    click(cx, "chat-computer");
+    assert!(cx.debug_bounds("select-computer-0").is_some());
+    click(cx, "select-computer-0");
+    click(cx, "remove-chat-computer");
+    assert!(cx.debug_bounds("chat-computer").is_none());
+    // Removing the grant does not rewrite the text.
+    assert_eq!(chat.text(cx).trim(), "compare @Desk");
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("compare @Desk");
     draw(cx);
     click(cx, "computer-peer-0");
-    assert!(cx.debug_bounds("agent-mention:@Desk:ready").is_some());
+    assert!(cx.debug_bounds("chat-computer").is_some());
     assert!(cx.debug_bounds("computer-picker").is_none());
     let mut submission = LauncherSubmission::plain(&chat.text(cx));
     submission.computer = chat.panel.read_with(cx, |panel, _| panel.computer.clone());
@@ -369,7 +371,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
         .push(|run| run.state = DurableRunState::Succeeded);
     chat.until(cx, |_| {
         let s = chat.ctrl.snapshot();
-        !s.running() && s.chat_computer.is_some()
+        !s.running() && !s.chat_computers.is_empty()
     });
     draw(cx);
     assert!(cx.debug_bounds("chat-computer").is_some());
@@ -378,26 +380,17 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
         let original = chat.ctrl.snapshot();
         for change in 0..3 {
             let mut stale = original.clone();
-            let saved = stale.chat_computer.as_mut().unwrap();
+            let saved = &mut stale.chat_computers[0];
             match change {
                 0 => saved.account = "0".repeat(64),
                 1 => saved.registration = "replaced".into(),
-                _ => saved.reads[0].1 += 1,
+                _ => saved.commands[0].1 += 1,
             }
             assert!(panel.computer.selection(&stale, window, cx).is_err());
         }
         let mut narrower = original;
-        narrower.chat_computer.as_mut().unwrap().commands.clear();
-        let selection = panel
-            .computer
-            .selection(&narrower, window, cx)
-            .unwrap()
-            .unwrap();
-        assert!(matches!(
-            selection.access,
-            crate::workspace::hosts::computer::cli::CommandAccess::MentionOnly
-        ));
-        assert_eq!(selection.reads.len(), 1);
+        narrower.chat_computers[0].commands.clear();
+        assert!(panel.computer.selection(&narrower, window, cx).is_err());
     });
     cx.simulate_input("continue");
     draw(cx);
@@ -406,7 +399,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     let turns = chat.machine.turns.lock().unwrap();
     let next = turns[1].computer().unwrap();
     assert_eq!(turns[1].prompt_text(), "continue");
-    assert_ne!(first.executable, next.executable);
+    assert_ne!(first.endpoint, next.endpoint);
     assert!(!next.intent.as_ref().unwrap().explicit);
     assert_eq!(
         first.intent.unwrap().selection,
@@ -417,13 +410,13 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
         .push(|run| run.state = DurableRunState::Succeeded);
     chat.until(cx, |_| {
         let s = chat.ctrl.snapshot();
-        !s.running() && s.chat_computer.is_some()
+        !s.running() && !s.chat_computers.is_empty()
     });
     draw(cx);
     click(cx, "remove-chat-computer");
     chat.until(cx, |_| {
         let s = chat.ctrl.snapshot();
-        s.chat_computer.is_none() && !s.computer_pending
+        s.chat_computers.is_empty() && !s.computer_pending
     });
     cx.simulate_input("local");
     draw(cx);
@@ -438,8 +431,7 @@ fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut Tes
     use crate::workspace::hosts::computer::cli::CommandAccess;
     let (chat, cx) = history(cx);
     cx.update(|_, cx| {
-        let (broker, browser) = crate::cloud::auth::account_fixture();
-        account::install_fixture(broker, browser, cx);
+        account::install_signed_in_fixture(cx);
         flags::open_host_devices_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
@@ -461,17 +453,22 @@ fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut Tes
     });
     let access = |cx: &mut VisualTestContext| {
         chat.panel.update_in(cx, |panel, window, cx| {
-            panel.computer.selection(&chat.ctrl.snapshot(), window, cx).unwrap().unwrap().access
+            panel
+                .computer
+                .selection(&chat.ctrl.snapshot(), window, cx)
+                .unwrap()
+                .remove(0)
+                .access
         })
     };
     let card = cx.debug_bounds(CARD).unwrap();
     cx.simulate_input(" @");
     draw(cx);
     assert_eq!(cx.debug_bounds(CARD), Some(card));
-    cx.simulate_keystrokes("down down up enter");
+    cx.simulate_keystrokes("down up enter");
     draw(cx);
     assert!(cx.debug_bounds("computer-picker").is_none());
-    assert!(cx.debug_bounds("agent-mention:@Studio-Mac:ready").is_some());
+    assert!(cx.debug_bounds("chat-computer").is_some());
     assert!(chat.machine.turns.lock().unwrap().is_empty());
     cx.simulate_input("检查状态");
     draw(cx);
@@ -487,17 +484,17 @@ fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut Tes
     cx.run_until_parked();
     assert_eq!(answer.try_recv(), Ok(1));
 
-    click(cx, "agent-mention:@Studio-Mac:ready");
+    click(cx, "chat-computer");
     cx.simulate_keystrokes("enter");
     draw(cx);
-    assert_eq!(chat.text(cx).trim(), "继续 @CNM检查状态");
-    assert!(matches!(access(cx), CommandAccess::MentionOnly));
+    assert_eq!(chat.text(cx).trim(), "继续 @Studio-Mac检查状态");
+    assert!(matches!(access(cx), CommandAccess::Folder(_)));
     assert!(chat.machine.turns.lock().unwrap().is_empty());
     cx.simulate_keystrokes("enter");
     chat.until(cx, |_| !chat.machine.turns.lock().unwrap().is_empty());
     let turns = chat.machine.turns.lock().unwrap();
     assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].computer().unwrap().alias, "CNM");
+    assert_eq!(turns[0].computer().unwrap().alias, "Studio-Mac");
 }
 
 #[gpui::test]
@@ -514,4 +511,96 @@ fn computer_picker_in_reply_never_submits_an_empty_result(cx: &mut TestAppContex
     draw(cx);
     assert!(cx.debug_bounds("computer-picker").is_none());
     assert_eq!(chat.text(cx), "继续 @missing");
+}
+
+#[gpui::test]
+fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAppContext) {
+    use crate::features::{cloud::account, flags, hosts};
+    let mut caps = super::combined::models();
+    use crate::agent::contract::session_port::permission;
+    caps.providers[0].modes = vec![permission::DEFAULT.into(), permission::UNTRUSTED.into()];
+    caps.supported_ops.push("chat_computers".into());
+    let (chat, cx) = history_on(cx, false, caps);
+    cx.update(|_, cx| {
+        account::install_signed_in_fixture(cx);
+        flags::open_host_devices_rollout(cx);
+        let data = json!({"devices":[
+            {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","platform":"windows",
+            "state":"active","online":true,"exec_grant":"11111111-1111-4111-8111-111111111111"},
+            {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Ding","platform":"darwin",
+            "state":"active","online":true,"exec_grant":"22222222-2222-4222-8222-222222222222"}
+        ]});
+        let pool = hosts::account_hosts(cx).unwrap();
+        hosts::global(cx).update(cx, |h, cx| {
+            h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
+            h.install(pool, h.devices().to_vec(), cx);
+        });
+    });
+    chat.until(cx, |_| !chat.ctrl.snapshot().computer_pending);
+    let original_card = cx.debug_bounds(CARD);
+    assert!(cx.debug_bounds("chat-computers").is_none());
+    for (i, name) in ["CNM", "Ding"].iter().enumerate() {
+        cx.simulate_input(&format!(" @{name}"));
+        draw(cx);
+        cx.simulate_keystrokes("enter");
+        chat.until(cx, |_| {
+            let state = chat.ctrl.snapshot();
+            !state.computer_pending && state.chat_computers.len() == i + 1
+        });
+    }
+    draw(cx);
+    let card = cx.debug_bounds(CARD).unwrap();
+    let chip = cx.debug_bounds("chat-computer-1").unwrap();
+    assert_eq!(Some(card), original_card);
+    assert!(chip.top() >= card.bottom());
+    let first = cx.debug_bounds("chat-computer").unwrap();
+    let model = cx.debug_bounds("agent-unified-picker:Alpha").unwrap();
+    assert!(chip.left() >= first.right() && chip.right() <= model.left());
+    assert!((chip.center().y - model.center().y).abs() <= px(1.));
+    let permission = cx.debug_bounds("agent-permission").unwrap();
+    assert!(permission.right() <= first.left());
+    cx.simulate_resize(size(px(340.), px(625.)));
+    draw(cx);
+    let strip = cx.debug_bounds("chat-computers").unwrap();
+    let narrow_permission = cx.debug_bounds("agent-permission").unwrap();
+    let narrow_model = cx.debug_bounds("agent-unified-picker:Alpha").unwrap();
+    assert!(strip.size.width > px(0.));
+    assert!(narrow_permission.right() <= strip.left() && strip.right() <= narrow_model.left());
+    assert!(narrow_model.right() <= px(340.));
+    cx.simulate_resize(size(px(538.), px(625.)));
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| {
+        chat.ctrl.snapshot().active_computers.len() == 2 && !chat.ctrl.snapshot().submitting
+    });
+    let refs = chat.machine.turns.lock().unwrap()[0]
+        .computers()
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(refs.len(), 2);
+    assert_eq!(refs[0].alias, "CNM");
+    assert_eq!(refs[1].alias, "Ding");
+    assert_ne!(refs[0].shell, refs[1].shell);
+    assert!(
+        refs.iter()
+            .all(|r| std::path::Path::new(&r.endpoint).exists())
+    );
+    click(cx, "remove-chat-computer");
+    chat.until(cx, |_| {
+        let state = chat.ctrl.snapshot();
+        !state.computer_pending && state.active_computers.len() == 1
+    });
+    assert!(!std::path::Path::new(&refs[0].endpoint).exists());
+    assert!(std::path::Path::new(&refs[1].endpoint).exists());
+    chat.machine
+        .push(|run| run.state = DurableRunState::Succeeded);
+    chat.until(cx, |_| !chat.ctrl.snapshot().running());
+    cx.simulate_input("继续");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    chat.until(cx, |_| chat.machine.turns.lock().unwrap().len() == 2);
+    let turns = chat.machine.turns.lock().unwrap();
+    assert_eq!(turns[1].computers().count(), 1);
+    assert_eq!(turns[1].computer().unwrap().alias, "Ding");
+    assert_ne!(turns[1].computer().unwrap().endpoint, refs[1].endpoint);
 }

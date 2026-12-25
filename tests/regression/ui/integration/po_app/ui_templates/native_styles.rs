@@ -51,8 +51,7 @@ fn bundled_native_styles_reuse_the_host_without_a_worker() {
     }
 }
 #[test]
-fn matinee_keeps_default_mounts_and_offers_only_an_explicit_chat_action() {
-    use po_ui_templates::surface::Slot;
+fn matinee_wraps_default_with_an_independent_window_panel() {
     use po_ui_templates::ui::{Action, Kind, View};
     fn actions(node: &View, out: &mut Vec<Action>) {
         out.extend(node.action);
@@ -69,7 +68,9 @@ fn matinee_keeps_default_mounts_and_offers_only_an_explicit_chat_action() {
             ("hongguo", "https://hongguoduanju.com/"),
             ("douyin", "https://www.douyin.com/"),
         ] {
-            let leaf = skin.panels[panel].root.find(Slot::WebView).unwrap();
+            let [leaf] = skin.panels[panel].root.children.as_slice() else {
+                panic!("Matinee panel {panel} should contain exactly one website");
+            };
             assert_eq!(leaf.webview_url().unwrap().as_str(), url);
         }
         for (width, local, states, expected) in [
@@ -114,8 +115,28 @@ fn matinee_keeps_default_mounts_and_offers_only_an_explicit_chat_action() {
                 .into_iter()
                 .map(|id| Action::OpenChat(SessionId(id)))
                 .collect();
-            wanted.push(Action::Toggle(0));
+            wanted.extend([Action::WindowToggle(0), Action::WindowToggle(1)]);
             assert_eq!(actual, wanted);
+            for (bits, site) in [
+                (0, Some("douyin")),
+                (1, Some("hongguo")),
+                (2, None),
+                (3, None),
+            ] {
+                let mut data = input.clone();
+                data.window_local = bits;
+                let scene = Scene::render(&data, skin.native.unwrap().views);
+                scene
+                    .validate_with_panels(&data, |id| skin.panels.contains_key(id))
+                    .unwrap();
+                for name in ["douyin", "hongguo"] {
+                    assert_eq!(
+                        scene.root.has(&Kind::Panel(name.into())),
+                        site == Some(name)
+                    );
+                }
+                assert!(scene.root.has(&Kind::Workbench));
+            }
         }
     }
 }
@@ -264,6 +285,44 @@ fn native_appearance_rejects_missing_artwork_without_altering_previous_layout() 
     bad.files.clear();
     assert!(install(&mut c, &bad, &Default::default()).is_err());
     assert!(c == before);
+}
+
+#[test]
+fn a_renamed_default_grid_keeps_titlebar_placement_unless_explicitly_overridden() {
+    let mut store = super::super::TemplateStore {
+        catalog: catalog().unwrap(),
+        ..Default::default()
+    };
+    let mut copy = preset_default::style();
+    copy.id = "personal-grid";
+    install_with_regions(
+        &mut store.catalog,
+        &copy,
+        &Default::default(),
+        preset_default::regions,
+    )
+    .unwrap();
+    for dark in [false, true] {
+        store.dark = dark;
+        let mut prefs = super::super::Preferences::default();
+        let builtin = store.resolve(&prefs);
+        prefs.experimental.workbench_template = Some(copy.id.into());
+        assert!(!std::sync::Arc::ptr_eq(&builtin, &store.resolve(&prefs)));
+        assert!(store.uses_default_grid(&prefs));
+        prefs.experimental.left_sidebar_template = Some((copy.id.into(), "computer_grid".into()));
+        assert!(!store.uses_default_grid(&prefs));
+    }
+}
+
+#[test]
+fn shipped_grid_keeps_web_group_spacing_and_title_mark_in_both_modes() {
+    let catalog = catalog().unwrap();
+    for dark in [false, true] {
+        let skin = catalog.bundles["default"].appearance(dark);
+        assert_eq!(skin.resolve_path_heading().margin_top, 0.);
+        assert_eq!(skin.resolve_path_heading().height, 32.);
+        assert_eq!(skin.resolve_pane_header().header_mark, 14.);
+    }
 }
 
 #[test]
@@ -671,7 +730,10 @@ fn old_component_literals_keep_all_mapped_roles_and_inherit_new_ones() {
         let grouped = legacy.into_styles(&v, dark);
         grouped.validate().unwrap();
         assert_eq!(Components::from(grouped), legacy);
-        assert_eq!(grouped.path_heading.margin_top, 16.);
+        assert_eq!(
+            grouped.path_heading,
+            ComponentStyles::for_mode(&v, dark).path_heading
+        );
         assert_eq!(grouped.computer_tile.size, 40.);
         assert!(grouped.computer_tile.badges);
         assert_eq!(grouped.composer.attachment_padding, 6.);

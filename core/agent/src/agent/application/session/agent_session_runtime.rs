@@ -267,12 +267,19 @@ impl AgentSessionRuntime {
                 spawn_local(async move { journal.persist_now(&session).await });
             }) as Rc<dyn Fn(PersistedSessionIdentity)>
         };
-        let readiness = Obj::from(internal_readiness)
+        let mut readiness = Obj::from(internal_readiness)
             .set("workspaceRoot", workspace_root.as_str())
             .build();
         let sandbox_folder_root = session
             .is_sandboxed()
             .then(|| std::path::PathBuf::from(&workspace_root));
+        // Bind the child process to this Chat only. An absent sibling must
+        // not prevent ordinary chat startup or enable personal CLI access.
+        let cli = if sandbox_folder_root.is_none() && crate::platform::process::supports_chat_cli() {
+            po_workspace::workspace::hosts::computer::cli::ChatSession::open(&mut readiness).ok()
+        } else {
+            None
+        };
         let adapter = self.0.registry.create_adapter(
             &session.runtime_id(),
             AdapterOptions::with_typed_callbacks(
@@ -287,6 +294,7 @@ impl AgentSessionRuntime {
         session
             .actor
             .dispatch(json!({ "type": "adapter.attached" }))?;
+        *session.computer_cli.borrow_mut() = cli;
         Ok(adapter)
     }
 
@@ -619,6 +627,9 @@ impl AgentSessionRuntime {
                         || control.execution.uncertain_turn_id.as_deref() == Some(turn)
                 });
                 let started = if active_turn_ended {
+                    if let Some(cli) = session.computer_cli.borrow().as_ref() {
+                        let _ = cli.clear();
+                    }
                     session.active_turn_started_at_ms()
                 } else {
                     None

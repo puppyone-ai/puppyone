@@ -14,17 +14,17 @@ export function write(rootPath, path, value) {
 export function fixture(t) {
   const path = mkdtempSync(join(tmpdir(), 'puppyone-readability-'));
   t.after(() => rmSync(path, { recursive: true, force: true }));
-  mkdirSync(join(path, 'frontend'));
+  mkdirSync(join(path, 'web'));
   // Read-only access to this worktree's tools; fixtures never install dependencies.
-  symlinkSync(join(root, 'node_modules'), join(path, 'frontend/node_modules'), 'dir');
+  symlinkSync(join(root, 'node_modules'), join(path, 'web/node_modules'), 'dir');
   for (const file of [
     'eslint.config.mjs', '.dependency-cruiser.cjs', 'tsconfig.dependencies.json',
     'scripts/readability/run-eslint.mjs', 'scripts/readability/run-dependencies.mjs',
     'scripts/readability/check-baselines.mjs', 'scripts/readability/baselines.mjs',
-  ]) write(path, `frontend/${file}`, readFileSync(join(root, file), 'utf8'));
-  write(path, 'frontend/tsconfig.json', { compilerOptions: { baseUrl: '.', jsx: 'preserve' } });
-  write(path, 'frontend/eslint-suppressions.json', {});
-  write(path, 'frontend/.dependency-cruiser-known-violations.json', []);
+  ]) write(path, `web/${file}`, readFileSync(join(root, file), 'utf8'));
+  write(path, 'web/tsconfig.json', { compilerOptions: { baseUrl: '.', jsx: 'preserve' } });
+  write(path, 'web/eslint-suppressions.json', {});
+  write(path, 'web/.dependency-cruiser-known-violations.json', []);
   return path;
 }
 
@@ -35,5 +35,5 @@ export function command(path, executable, args) {
 }
 
 export function gate(path, script, ...args) {
-  return command(path, process.execPath, [`frontend/scripts/readability/${script}.mjs`, ...args]);
+  return command(path, process.execPath, [`web/scripts/readability/${script}.mjs`, ...args]);
 }

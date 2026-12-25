@@ -20,7 +20,7 @@ struct AgentLiveActivity: Widget {
             let s = ctx.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Image(ctx.attributes.agent == "puppy" ? "agent-puppy" : "agent-\(ctx.attributes.agent)")
+                    activityMark(ctx.attributes.agent)
                         .resizable().scaledToFit().frame(width: 28, height: 28).padding(.leading, 6)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
@@ -55,7 +55,7 @@ struct AgentLiveActivity: Widget {
                     .padding(.horizontal, 6)
                 }
             } compactLeading: {
-                Image("agent-\(ctx.attributes.agent)").resizable().scaledToFit().frame(width: 20, height: 20)
+                activityMark(ctx.attributes.agent).resizable().scaledToFit().frame(width: 20, height: 20)
             } compactTrailing: {
                 if s.state == "approval" {
                     Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
@@ -66,7 +66,7 @@ struct AgentLiveActivity: Widget {
                         .foregroundStyle(agentColor(ctx.attributes.agent)).frame(maxWidth: 44)
                 }
             } minimal: {
-                Image("agent-\(ctx.attributes.agent)").resizable().scaledToFit().frame(width: 20, height: 20)
+                activityMark(ctx.attributes.agent).resizable().scaledToFit().frame(width: 20, height: 20)
             }
             .keylineTint(agentColor(ctx.attributes.agent))
         }
@@ -79,7 +79,7 @@ private struct LockScreenView: View {
         let s = ctx.state
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image("agent-\(ctx.attributes.agent)").resizable().scaledToFit().frame(width: 22, height: 22)
+                activityMark(ctx.attributes.agent).resizable().scaledToFit().frame(width: 22, height: 22)
                 Text(s.state == "approval" ? "\(ctx.attributes.agentName) wants to run" : s.title).font(.headline).lineLimit(1)
                 Spacer()
                 Mark(shape: ctx.attributes.computerShape, color: ctx.attributes.computerColor, size: 16)
@@ -116,6 +116,11 @@ private struct Mark: View {
         }
         .frame(width: size, height: size)
     }
+}
+
+private func activityMark(_ id: String) -> Image {
+    guard let mark = ProviderMark.resolve(id) else { return Image(systemName: "terminal") }
+    return Image(mark.launcher).renderingMode(mark.template ? .template : .original)
 }
 
 private func agentColor(_ a: String) -> Color {

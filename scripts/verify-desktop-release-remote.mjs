@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
+import { assertReleaseCredentialScope, createAuthorizationHeaders } from "./release-support/desktop-release-auth.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   collectRemoteReleaseEntries,
-  createAuthorizationHeaders,
   REMOTE_VERIFICATION_DEFAULTS,
   verifyRemoteReleaseEntries,
 } from "./release-support/desktop-release-remote-verifier.mjs";
@@ -52,7 +52,9 @@ export function parseRemoteVerificationArguments(argv) {
 export async function runRemoteReleaseVerification(argv = process.argv.slice(2)) {
   const { targets, options, collection } = parseRemoteVerificationArguments(argv);
   const entries = await collectRemoteReleaseEntries(targets, collection);
-  return verifyRemoteReleaseEntries(entries, { ...options, headers: createAuthorizationHeaders(process.env) });
+  const headers = createAuthorizationHeaders(process.env);
+  for (const entry of entries) assertReleaseCredentialScope(entry.url, headers);
+  return verifyRemoteReleaseEntries(entries, { ...options, headers });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

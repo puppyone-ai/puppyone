@@ -34,7 +34,18 @@ pub fn personal_host(
     let authority = super::access::AgentAuthority::PersonalOwner;
     let access = super::access::FolderAccess::for_host(true, sandbox.is_some(), authority, true);
     let mut host = super::service::HostService::with_access(
-        dir, app_data, version, gateways, keys, sandbox, access, authority,
+        dir,
+        app_data,
+        version,
+        gateways,
+        keys,
+        sandbox,
+        access,
+        authority,
+        super::process::HostModules {
+            execute: Some(Arc::new(Plain)),
+            ..Default::default()
+        },
     );
     Arc::get_mut(&mut host)
         .expect("new fixture host is unshared")
@@ -127,10 +138,15 @@ pub struct Fake {
 }
 #[cfg(test)]
 impl Fake {
+    pub(crate) fn device_exec(&self, grant: Option<String>) {
+        self.host.set_device_grant(grant);
+    }
+    #[cfg(unix)]
     pub(crate) fn enforce(&self) {
         self.host.enforce(FOLDER);
     }
 
+    #[cfg(unix)]
     pub(crate) fn disconnect(&self) {
         self.host.close_all();
     }
@@ -189,6 +205,7 @@ impl Cloud for Fake {
         }));
         Ok(json!({"devices": [sibling, {
             "device_id": address.unwrap_or_else(|| self.device.clone()),
+            "exec_grant":self.host.device_grant.borrow().clone(),
             "id": self.device, "name": "Studio Mac", "platform": "darwin", "state": "active",
             "revision": 1, "online": *self.online.lock().unwrap(), "last_seen_at": null,
             "folders": [{"id": FOLDER, "name": "notes", "state": "active", "revision": 3,
@@ -203,6 +220,9 @@ impl Cloud for Fake {
         self.issue(device, public_key, format!("user:{ACCOUNT}"))
     }
 
+    fn device_certificate(&self, device: &str, grant: &str, key: &str) -> Result<Value, HostError> {
+        self.issue(device, key, format!("device-exec-v1:{ACCOUNT}:{grant}"))
+    }
     fn exec_certificate(
         &self,
         device: &str,
@@ -232,11 +252,28 @@ impl Cloud for Fake {
             }
         }
         let refuse = *self.refuse.lock().unwrap();
-        let folder = url.path().strip_prefix("/api/v1/hosts/folders/")
-            .and_then(|s| s.strip_suffix("/tunnel"))
-            .ok_or_else(|| HostError::new("folder_unavailable"))?
-            .to_owned();
-        let host = self.host.clone();
+        let (host, folder) = if url.path() == format!("/api/v1/hosts/devices/{}/tunnel", self.device)
+        {
+            let id = self
+                .host
+                .device_grant
+                .borrow()
+                .clone()
+                .ok_or_else(|| HostError::new("not_allowed"))?;
+            (
+                self.host
+                    .device_endpoint(&id)
+                    .ok_or_else(|| HostError::new("not_allowed"))?,
+                id,
+            )
+        } else {
+            let id = url
+                .path()
+                .strip_prefix("/api/v1/hosts/folders/")
+                .and_then(|s| s.strip_suffix("/tunnel"))
+                .ok_or_else(|| HostError::new("folder_unavailable"))?;
+            (self.host.clone(), id.to_owned())
+        };
         let (near, far) = tokio::io::duplex(256 * 1024);
         let client = runtime().block_on(async move {
             tokio::spawn(async move {
@@ -292,7 +329,7 @@ pub fn fake_computer(
         folders,
         Some(Arc::new(Plain)),
     );
-    host.enable_computer_cli();
+    host.enable_computer_cli(Some(Arc::new(Plain)));
     host.git = Some(Arc::new(super::git::GitService::new(Arc::new(
         super::git::PlainGit,
     ))));

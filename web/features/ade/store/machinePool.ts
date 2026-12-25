@@ -4,7 +4,8 @@ import { apiRawRequest } from '@/lib/apiClient';
 import { adeT } from '../i18n';
 import { chatAppsApi } from '../chatApps/api';
 import { workspaceEndpoint, type LiveWorkspace } from '@/lib/workspaceFiles';
-import { WebAgentClient } from '@/features/agent/runtime/client';
+import { ComputerWorkspace } from './computerWorkspace';
+import type { WebAgentClient } from '@/features/agent/runtime/client';
 import {
   pendingQuestion,
   type QuestionResolution,
@@ -25,7 +26,7 @@ import type { AdeLibraryStore } from './libraryStore';
 
 import {
   BoundedProjectQueue,
-  TRANSCRIPT_LRU_MAX,
+  TranscriptCache,
   delay,
   createEmptyTranscript,
   formatError,
@@ -33,7 +34,6 @@ import {
   getErrorCode,
   loadByoPrefs,
   loadModelPrefs,
-  loadPersistedSwrCache,
   mergeRun,
   remainingDraft,
   submissionAttempt,
@@ -41,7 +41,6 @@ import {
   type SubmissionAttempt, type SubmissionTarget, type SentDraft,
   saveByoPrefs,
   saveModelPrefs,
-  savePersistedSwrCache,
   type MachinePoolSnapshot,
   type WorkbenchStatusPayload,
 } from './machinePoolHelpers';
@@ -76,7 +75,7 @@ export class AdeMachinePool {
     revision: 0,
   };
   private readonly sessionSyncQueue = new BoundedProjectQueue<AgentSession[]>(4);
-  private transcriptLru = loadPersistedSwrCache();
+  private readonly cache: TranscriptCache;
   private wakeInFlight = new Map<string, Promise<string | null>>();
   private readonly readWorkbench = createWorkbenchReader((projectId, payload) =>
     this.recordWorkbenchPayload(projectId, payload),
@@ -93,12 +92,15 @@ export class AdeMachinePool {
   private disposed = false;
   private unsubMachine: () => void;
   private presenceUnsupported = false;
-  private currentUserId: string | null = null;
+  private readonly computers = new Map<string, ComputerWorkspace>();
   private onCommittedCallbacks = new Set<(projectId: string) => void>();
   private unsubRemovedSessions: () => void;
 
-  constructor(private readonly library: AdeLibraryStore) {
+  constructor(private readonly library: AdeLibraryStore, private readonly currentUserId: string | null = null) {
+    this.cache = new TranscriptCache(currentUserId);
     this.unsubMachine = library.onMachineRemoved(project => {
+      this.computers.get(project)?.dispose();
+      this.computers.delete(project);
       this.admission.gate.cancel(project);
       this.setAgentCompute(project, { status: 'cold' });
       this.wakeControllers.get(project)?.abort();
@@ -109,8 +111,18 @@ export class AdeMachinePool {
     });
   }
 
-  setCurrentUserId(userId: string | null) {
-    this.currentUserId = userId;
+  private computer(projectId: string) {
+    const current = this.computers.get(projectId);
+    if (current) return current;
+    if (this.disposed || this.library.machineRemoved(projectId)) throw new Error('Computer no longer available.');
+    const next = new ComputerWorkspace(this.currentUserId, projectId);
+    this.computers.set(projectId, next);
+    return next;
+  }
+
+  projectFiles(projectId: string, ...args: Parameters<ComputerWorkspace['files']>) {
+    if (!this.currentUserId || this.disposed || this.library.machineRemoved(projectId)) return null;
+    return this.computer(projectId).files(...args);
   }
 
   abortSessions(sessionLocalIds: readonly string[]) {
@@ -160,6 +172,8 @@ export class AdeMachinePool {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    for (const computer of this.computers.values()) computer.dispose();
+    this.computers.clear();
     this.unsubRemovedSessions();
     this.unsubMachine();
     for (const ctrl of this.wakeControllers.values()) ctrl.abort();
@@ -204,22 +218,6 @@ export class AdeMachinePool {
 
   private setCompute(projectId: string, state: ComputeState) {
     this.emit({ compute: { ...this.snapshot.compute, [projectId]: state } });
-  }
-
-  // sessionStorage survives sign-out. Session ids alone are not globally unique.
-  private transcriptKey(projectId: string, remoteSessionId: string) {
-    return JSON.stringify([this.currentUserId, projectId, remoteSessionId]);
-  }
-
-  private cacheRuns(projectId: string, remoteSessionId: string, runs: AgentRun[]) {
-    const key = this.transcriptKey(projectId, remoteSessionId);
-    this.transcriptLru.delete(key);
-    this.transcriptLru.set(key, runs);
-    if (this.transcriptLru.size > TRANSCRIPT_LRU_MAX) {
-      const oldest = this.transcriptLru.keys().next().value;
-      if (oldest) this.transcriptLru.delete(oldest);
-    }
-    savePersistedSwrCache(this.transcriptLru);
   }
 
   getTranscript(localSessionId: string): TranscriptSessionState {
@@ -336,9 +334,10 @@ export class AdeMachinePool {
     return this.sessionSyncQueue.run(projectId, async () => {
       if (skip()) return [];
       this.emit({ sessionsLoading: { ...this.snapshot.sessionsLoading, [projectId]: true }, sessionsError: { ...this.snapshot.sessionsError, [projectId]: false } });
+      const computer = this.computer(projectId);
       try {
-        const { defaultAgentId, sessions, origins } = await fetchProjectSessionBundle(projectId);
-        if (this.disposed || this.library.machineRemoved(projectId)) return [];
+        const { defaultAgentId, sessions, origins } = await fetchProjectSessionBundle(computer.chat(), computer.signal);
+        if (computer.signal.aborted) return [];
         this.library.mergeRemoteSessions(projectId, sessions, this.currentUserId);
         this.emit({
           ...(origins && { slackOrigins: { ...this.snapshot.slackOrigins, [projectId]: new Map([...this.snapshot.slackOrigins?.[projectId] ?? [], ...origins]) } }),
@@ -349,7 +348,7 @@ export class AdeMachinePool {
         });
         return sessions;
       } catch {
-        if (!this.disposed) this.emit({ sessionsLoading: { ...this.snapshot.sessionsLoading, [projectId]: false }, sessionsLoaded: { ...this.snapshot.sessionsLoaded, [projectId]: true }, sessionsError: { ...this.snapshot.sessionsError, [projectId]: true } });
+        if (!computer.signal.aborted) this.emit({ sessionsLoading: { ...this.snapshot.sessionsLoading, [projectId]: false }, sessionsLoaded: { ...this.snapshot.sessionsLoaded, [projectId]: true }, sessionsError: { ...this.snapshot.sessionsError, [projectId]: true } });
         return [];
       }
     });
@@ -368,7 +367,7 @@ export class AdeMachinePool {
     this.historyLoads.get(localSessionId)?.abort();
     const load = new AbortController();
     this.historyLoads.set(localSessionId, load);
-    const cached = this.transcriptLru.get(this.transcriptKey(projectId, remoteSessionId));
+    const cached = this.cache.get(projectId, remoteSessionId);
     this.patchTranscript(localSessionId, {
       sessionId: remoteSessionId, runs: cached ?? [], loading: !cached, reconnecting: false, error: null,
       binding: 'restoring', retryable: undefined,
@@ -377,9 +376,9 @@ export class AdeMachinePool {
     try {
       const ref = this.sessionRef({ localSessionId, projectId, remoteSessionId });
       for (let backoff = 2000; !load.signal.aborted; backoff = Math.min(30_000, backoff * 2)) {
-        const { runs, binding, offline } = await readSessionRuns(projectId, remoteSessionId, load.signal, ref);
+        const { runs, binding, offline } = await readSessionRuns(this.computer(projectId).chat(), remoteSessionId, load.signal, ref);
         if (load.signal.aborted) return;
-        this.cacheRuns(projectId, remoteSessionId, runs);
+        this.cache.put(projectId, remoteSessionId, runs);
         this.patchTranscript(localSessionId, {
           sessionId: remoteSessionId, runs, loading: false, hasEarlier: runs.length === 100,
           ...binding, reconnecting: offline,
@@ -393,8 +392,7 @@ export class AdeMachinePool {
       if (!load.signal.aborted) {
         const denied = [401, 403, 404].includes(getErrorStatus(error) ?? 0);
         if (denied) {
-          this.transcriptLru.delete(this.transcriptKey(projectId, remoteSessionId));
-          savePersistedSwrCache(this.transcriptLru);
+          this.cache.drop(projectId, remoteSessionId);
         }
         this.patchTranscript(localSessionId, { loading: false, binding: 'unverified', reconnecting: false,
           error: formatError(error), ...(denied ? { runs: [] } : {}) });
@@ -413,14 +411,14 @@ export class AdeMachinePool {
     this.historyLoads.set(localSessionId, load);
     this.patchTranscript(localSessionId, { loading: true });
     try {
-      const client = new WebAgentClient(projectId);
+      const client = this.computer(projectId).chat();
       const earlier = await client.runs(remoteSessionId, load.signal, oldest);
       if (load.signal.aborted) return;
       const latest = this.snapshot.transcripts[localSessionId];
       if (latest?.sessionId !== remoteSessionId) return;
       let merged = latest.runs;
       for (const run of earlier) merged = mergeRun(merged, run);
-      this.cacheRuns(projectId, remoteSessionId, merged);
+      this.cache.put(projectId, remoteSessionId, merged);
       this.patchTranscript(localSessionId, {
         runs: merged,
         loading: false,
@@ -553,7 +551,7 @@ export class AdeMachinePool {
   private submitTurn(params: SubmissionAttempt, prompt: string) {
     const id = params.localSessionId;
     this.patchTranscript(id, { waking: true });
-    return this.admission.submit(params, prompt, () => {
+    return this.admission.submit(this.computer(params.projectId), params, prompt, () => {
       if (!this.owningCard(params) || !this.snapshot.transcripts[id]?.submitting) throw new Error('Submission cancelled.');
       this.library.recovery.remember(params);
       this.patchTranscript(id, { waking: false });
@@ -573,7 +571,7 @@ export class AdeMachinePool {
     this.patchTranscript(id, { submitting: true });
     try {
       const provider = this.library.recovery.provider(session) ?? session.providerId;
-      const run = await recoverReceipt({ projectId, remoteSessionId, requestId }, provider);
+      const run = await recoverReceipt(this.computer(projectId).chat(), { remoteSessionId, requestId }, provider);
       if (!this.owningCard(target)) return true;
       if (!run) {
         this.library.recovery.missing(session);
@@ -684,7 +682,7 @@ export class AdeMachinePool {
 
     let checkingReceipt = Boolean(retry && ref && this.library.recovery.pending(ref));
     try {
-      const receipt = checkingReceipt ? await recoverReceipt(params, params.state.personalAgentId ?? 'puppyone-agent') : null;
+      const receipt = checkingReceipt ? await recoverReceipt(this.computer(params.projectId).chat(), params, params.state.personalAgentId ?? 'puppyone-agent') : null;
       checkingReceipt = false;
       if (retry && !this.owningCard(params)) return false;
       const run = receipt ?? await this.submitTurn(params, effectivePrompt);
@@ -733,7 +731,7 @@ export class AdeMachinePool {
     const { localSessionId, projectId, state } = attempt;
     const latest = this.getTranscript(localSessionId);
     const runs = mergeRun(latest.runs, run);
-    this.cacheRuns(projectId, run.session_id, runs);
+    this.cache.put(projectId, run.session_id, runs);
     const { draft, attachments } = remainingDraft(latest, state);
     this.library.recovery.forget(localSessionId);
     if (!draft) this.library.recovery.setDraft(localSessionId, '');
@@ -802,7 +800,7 @@ export class AdeMachinePool {
     const pending = () => !this.disposed && this.snapshot.transcripts[id]?.resolving === resolving &&
       this.snapshot.transcripts[id]?.runs.at(-1)?.id === target.id;
     try {
-      await sendRunControl(target, resolving, send, pending, run => {
+      await sendRunControl(this.computer(target.project_id).chat(), { target, resolving, send, pending }, run => {
         this.acceptObservedRun(id, run);
         if (runActive(this.snapshot.transcripts[id]?.runs.at(-1))) return;
         this.sseControllers.get(id)?.abort();
@@ -833,7 +831,7 @@ export class AdeMachinePool {
       this.library.recovery.forget(localSessionId);
     }
     const merged = [...current.runs.slice(0, -1), run];
-    this.cacheRuns(run.project_id, run.session_id, merged);
+    this.cache.put(run.project_id, run.session_id, merged);
     this.patchTranscript(localSessionId, { runs: merged, reconnecting: false, ...controlFeedback(current, run) });
     if (run.publication?.status === 'committed' && !this.publishedRuns.has(run.id)) {
       this.publishedRuns.add(run.id);
@@ -852,7 +850,7 @@ export class AdeMachinePool {
     const controller = new AbortController();
     this.sseControllers.set(localSessionId, controller);
     void runSseObservationLoop({
-      projectId,
+      client: this.computer(projectId).chat(),
       remoteSessionId,
       runId,
       initialSequence,

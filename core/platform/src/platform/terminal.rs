@@ -293,7 +293,11 @@ impl Terminal {
                 }
                 command.cwd(super::paths::process_cwd(&root));
                 if !prepared.replace_environment {
-                    command.env("PATH", super::environment::search_path());
+                    let path = super::environment::search_path();
+                    let cli = shell
+                        .then(|| super::environment::computer_cli_path(&path))
+                        .flatten();
+                    command.env("PATH", cli.unwrap_or(path));
                 }
                 if let Some(launch) = &launch {
                     command.args(&launch.arguments);

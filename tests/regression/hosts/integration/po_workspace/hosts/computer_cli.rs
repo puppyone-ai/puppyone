@@ -9,26 +9,30 @@ async fn only_the_selected_alias_and_current_turn_can_execute() {
     let device = hosts.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
     let lease = Lease::open(hosts, target, "CNM".into()).await.unwrap();
-    let dir = Path::new(&lease.reference.executable)
-        .parent()
-        .unwrap()
-        .to_owned();
+    let dir = Path::new(&lease.reference.endpoint).to_owned();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert_eq!(
-        invoke(&dir, &["list".into()], &mut out, &mut err)
-            .await
-            .unwrap(),
-        0
-    );
-    assert_eq!(out, b"CNM\n");
-    let mut args = ["exec", "other", "--", "echo", "ok"].map(str::to_owned);
+    for obsolete in [
+        vec!["list"],
+        vec!["bash", "CNM", "--", "true"],
+        vec!["execute", "-oProxyCommand", "echo"],
+        vec!["ls", "CNM", "Home"],
+        vec!["folders", "CNM"],
+        vec!["read", "CNM", "Home", "notes"],
+        vec!["exec", "CNM", "--", "true"],
+        vec!["bash", "CNM", "--", "echo", "two"],
+        vec!["bash", "CNM", "--", " "],
+    ] {
+        let args: Vec<_> = obsolete.into_iter().map(str::to_owned).collect();
+        assert_eq!(invoke(&dir, &args, &mut out, &mut err).await.unwrap(), 2);
+    }
+    let mut args = ["execute", "other", "echo ok"].map(str::to_owned);
     assert_eq!(invoke(&dir, &args, &mut out, &mut err).await.unwrap(), 2);
     assert!(cloud.tunnels.lock().unwrap().is_empty());
     args[1] = "CNM".into();
     #[cfg(unix)]
     {
         assert_eq!(invoke(&dir, &args, &mut out, &mut err).await.unwrap(), 0);
-        assert_eq!(out, b"CNM\nok\n");
+        assert_eq!(out, b"ok\n");
     }
     drop(lease);
     let failure = invoke(&dir, &args, &mut out, &mut err).await.unwrap_err();
@@ -60,7 +64,7 @@ async fn stalled_request_does_not_block_a_second_caller_and_both_end_with_the_tu
     )
     .await
     .unwrap();
-    let dir = Path::new(&lease.reference.executable).parent().unwrap();
+    let dir = Path::new(&lease.reference.endpoint);
     let mut stalled = local_ipc::connect(&lease.endpoint).await.unwrap();
     let mut out = Vec::new();
     let code = timeout(
@@ -70,7 +74,7 @@ async fn stalled_request_does_not_block_a_second_caller_and_both_end_with_the_tu
     .await
     .unwrap()
     .unwrap();
-    assert_eq!((code, out), (0, b"Mac\n".to_vec()));
+    assert_eq!((code, out), (2, Vec::new()));
     drop(lease);
     assert!(
         timeout(Duration::from_secs(2), stalled.read_u8())
@@ -95,13 +99,10 @@ async fn dropping_the_lease_stops_two_concurrent_remote_processes() {
     .await
     .unwrap();
     let launch = |name: &'static str| {
-        let dir = Path::new(&lease.reference.executable)
-            .parent()
-            .unwrap()
-            .to_owned();
+        let dir = Path::new(&lease.reference.endpoint).to_owned();
         tokio::spawn(async move {
             let script = format!("echo started > {name}; sleep 2; echo late > {name}.late");
-            let args = ["exec", "Mac", "--", "sh", "-c", &script].map(str::to_owned);
+            let args = ["execute", "Mac", &script].map(str::to_owned);
             invoke(&dir, &args, &mut Vec::new(), &mut Vec::new()).await
         })
     };
@@ -134,28 +135,24 @@ async fn dropping_the_lease_stops_two_concurrent_remote_processes() {
 }
 
 #[tokio::test]
-async fn mentioning_a_computer_without_a_project_never_opens_a_tunnel() {
+async fn removing_a_computer_before_dispatch_prevents_a_tunnel() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let lease = Lease::open(
-        Hosts::new(cloud.clone()),
-        CommandAccess::MentionOnly,
+    let hosts = Hosts::new(cloud.clone());
+    let device = hosts.catalog().await.unwrap().remove(0);
+    let lease = Lease::open_checked(
+        hosts,
+        CommandAccess::Folder(Target::resolve(&device, FOLDER).unwrap()),
         "CNM".into(),
+        Some(Arc::new(|| Box::pin(async { false }))),
     )
     .await
     .unwrap();
-    let dir = Path::new(&lease.reference.executable).parent().unwrap();
+    let dir = Path::new(&lease.reference.endpoint);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert_eq!(
-        invoke(dir, &["list".into()], &mut out, &mut err)
-            .await
-            .unwrap(),
-        0
-    );
-    assert_eq!(out, b"CNM\n");
-    let args = ["exec", "CNM", "--", "echo", "ok"].map(str::to_owned);
+    let args = ["execute", "CNM", "echo ok"].map(str::to_owned);
     assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 125);
-    assert!(String::from_utf8(err).unwrap().contains("Terminal"));
+    assert!(String::from_utf8(err).unwrap().contains("No command sent"));
     assert!(cloud.tunnels.lock().unwrap().is_empty());
 }
 
@@ -171,12 +168,9 @@ async fn folder_question_waits_for_exec_and_cancellation_is_final_for_the_turn()
         request,
     };
     let lease = Lease::open(hosts, access, "CNM".into()).await.unwrap();
-    let dir = Path::new(&lease.reference.executable).parent().unwrap();
+    let dir = Path::new(&lease.reference.endpoint);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    invoke(dir, &["list".into()], &mut out, &mut err)
-        .await
-        .unwrap();
-    let mut args = ["exec", "other", "--", "echo", "ok"].map(str::to_owned);
+    let mut args = ["execute", "other", "echo ok"].map(str::to_owned);
     assert_eq!(invoke(dir, &args, &mut out, &mut err).await.unwrap(), 2);
     assert!(matches!(
         question.try_recv(),
@@ -212,8 +206,8 @@ async fn simultaneous_commands_use_one_explicit_project_choice() {
         request,
     };
     let lease = Lease::open(hosts, access, "CNM".into()).await.unwrap();
-    let dir = Path::new(&lease.reference.executable).parent().unwrap();
-    let args = ["exec", "CNM", "--", "echo", "ok"].map(str::to_owned);
+    let dir = Path::new(&lease.reference.endpoint);
+    let args = ["execute", "CNM", "echo ok"].map(str::to_owned);
     let run = || async {
         let mut out = Vec::new();
         let code = invoke(dir, &args, &mut out, &mut Vec::new()).await.unwrap();
@@ -231,147 +225,74 @@ async fn simultaneous_commands_use_one_explicit_project_choice() {
     assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
 }
 
-#[cfg(unix)]
 #[tokio::test]
-async fn stdio_uses_only_the_approved_arguments_once_and_revokes_on_drop() {
-    use serde_json::json;
+async fn chat_cli_lists_only_live_selections_and_never_borrows_another_chats_lease() {
+    use crate::agent::contract::session_port::ComputerReferences;
+    use session::Managed;
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
     let hosts = Hosts::new(cloud.clone());
     let device = hosts.catalog().await.unwrap().remove(0);
-    let target = Target::resolve(&device, FOLDER).unwrap();
-    let lease = Lease::open(hosts, target, "CNM".into()).await.unwrap();
-    let server = stdio::Session::new().unwrap();
-    let approved = json!({"computer":"CNM","argv":["echo","ok"]});
-    let call = stdio::Call::parse_tool(stdio::TOOL, &approved).unwrap();
-    let run = |args: serde_json::Value| {
-        let dir = server.directory().to_owned();
-        tokio::task::spawn_blocking(move || {
-            let response = stdio::request(
-                &dir,
-                &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                    "name":"computer_exec","arguments":args
-                }}),
-            )
-            .unwrap();
-            response["result"].clone()
-        })
+    let lease = |name: &str| {
+        Lease::open(
+            hosts.clone(),
+            Target::resolve(&device, FOLDER).unwrap(),
+            name.into(),
+        )
     };
-    assert_eq!(run(approved.clone()).await.unwrap()["isError"], true);
-    let first = server.handoff(&call, &lease.reference).unwrap();
-    assert!(server.handoff(&call, &lease.reference).is_err());
-    for wrong in [
-        json!({"computer":"other","argv":["echo","ok"]}),
-        json!({"computer":"CNM","argv":["echo","different"]}),
-        json!({"computer":"CNM","argv":["echo","ok"],"executable":"/tmp/other"}),
-    ] {
-        assert_eq!(run(wrong).await.unwrap()["isError"], true);
-    }
-    assert!(cloud.tunnels.lock().unwrap().is_empty());
-    let (a, b) = tokio::join!(run(approved.clone()), run(approved.clone()));
-    let replies = [a.unwrap(), b.unwrap()];
-    assert_eq!(replies.iter().filter(|r| r["isError"] == false).count(), 1);
-    let reply = replies.iter().find(|r| r["isError"] == false).unwrap();
-    let result: serde_json::Value =
-        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(result["stdout"], "ok\n");
-    assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
-    drop(first);
-    let cancelled = server.handoff(&call, &lease.reference).unwrap();
-    drop(cancelled);
-    assert_eq!(run(approved.clone()).await.unwrap()["isError"], true);
-    let _stale = server.handoff(&call, &lease.reference).unwrap();
-    drop(lease);
-    assert_eq!(run(approved).await.unwrap()["isError"], true);
-    assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn approved_file_requests_work_without_terminal_and_stay_in_the_selected_folder() {
-    use crate::workspace::hosts::{
-        files::{Folders, Grant},
-        protocol::Capability,
-        testing::{DEVICE, fake_computer},
-    };
-    use serde_json::json;
-    struct ReadOnly(std::path::PathBuf);
-    impl Folders for ReadOnly {
-        fn resolve(&self, folder: &str) -> Option<Grant> {
-            (folder == FOLDER).then(|| Grant {
-                root: self.0.clone(),
-                active: true,
-                capabilities: vec![Capability::Read],
-            })
-        }
-    }
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("sample.txt"), "fixture").unwrap();
-    let cloud = fake_computer(
-        DEVICE,
-        Arc::new(ReadOnly(
-            crate::platform::paths::canonical_user_path(root.path()).unwrap(),
-        )),
-        None,
+    let first = lease("CNM").await.unwrap();
+    let second = lease("Ding").await.unwrap();
+    let a = ChatSession::new().unwrap();
+    let b = ChatSession::new().unwrap();
+    let load = |ctx: &ChatSession| Managed::load(ctx.directory()).unwrap();
+    assert!(load(&a).list().await.unwrap().is_empty());
+    let both = ComputerReferences::Many(vec![first.reference.clone(), second.reference.clone()]);
+    a.bind(&both).unwrap();
+    b.bind(&ComputerReferences::One(second.reference.clone()))
+        .unwrap();
+    let rows = load(&a).list().await.unwrap();
+    assert_eq!(
+        rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+        vec!["CNM", "Ding"]
     );
-    let hosts = Hosts::new(cloud.clone());
-    let device = hosts.catalog().await.unwrap().remove(0);
-    let read = Target::readable(&device, FOLDER).unwrap();
-    let lease = Lease::open_with_files(
-        hosts,
-        CommandAccess::MentionOnly,
-        "CNM".into(),
-        vec![("Home".into(), read)],
-    )
-    .await
-    .unwrap();
-    let dir = Path::new(&lease.reference.executable).parent().unwrap();
-    for args in [
-        vec!["ls", "Other", "Home"],
-        vec!["ls", "CNM", "Other"],
-        vec!["read", "CNM", "Home", "../x"],
-        vec!["exec", "CNM", "--", "ls"],
-    ] {
-        let args: Vec<_> = args.into_iter().map(str::to_owned).collect();
-        assert_ne!(
-            invoke(dir, &args, &mut vec![], &mut vec![]).await.unwrap(),
+    let mut rendered = vec![];
+    write_list(&rows, true, &mut rendered).unwrap();
+    let rendered = String::from_utf8(rendered).unwrap();
+    for hidden in ["po-turn-", "endpoint", "token", "registration", FOLDER] {
+        assert!(!rendered.contains(hidden));
+    }
+    let rows = load(&b).list().await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].name, "Ding");
+    assert!(
+        load(&b)
+            .execute("CNM", "hostname", &mut vec![], &mut vec![])
+            .await
+            .is_err()
+    );
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    let old = load(&a);
+    drop(first);
+    assert!(
+        old.execute("CNM", "hostname", &mut vec![], &mut vec![])
+            .await
+            .is_err()
+    );
+    assert_eq!(load(&a).list().await.unwrap().len(), 1);
+    a.clear().unwrap();
+    assert!(load(&a).list().await.unwrap().is_empty());
+    assert_eq!(load(&b).list().await.unwrap().len(), 1);
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    #[cfg(unix)]
+    {
+        let mut out = vec![];
+        assert_eq!(
+            load(&b)
+                .execute("Ding", "printf good", &mut out, &mut vec![])
+                .await
+                .unwrap(),
             0
         );
+        assert_eq!(out, b"good");
     }
-    let mut out = vec![];
-    assert_eq!(
-        invoke(
-            dir,
-            &["folders".into(), "CNM".into()],
-            &mut out,
-            &mut vec![]
-        )
-        .await
-        .unwrap(),
-        0
-    );
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&out).unwrap(),
-        json!({"folders":["Home"]})
-    );
-    assert!(cloud.tunnels.lock().unwrap().is_empty());
-    let server = stdio::Session::new().unwrap();
-    for (operation, path, expected) in [
-        ("list", "", "sample.txt"),
-        ("read", "sample.txt", "fixture"),
-    ] {
-        let args = json!({"computer":"CNM","operation":operation,"folder":"Home","path":path});
-        let call = stdio::Call::parse_tool(stdio::FILES, &args).unwrap();
-        assert!(stdio::Call::parse_tool(stdio::TOOL, &args).is_none());
-        let _approval = server.handoff(&call, &lease.reference).unwrap();
-        let directory = server.directory().to_owned();
-        tokio::task::spawn_blocking(move || {
-            let message=json!({"id":7,"method":"tools/call","params":{"name":stdio::FILES,"arguments":args}});
-            let reply=stdio::request(&directory,&message).unwrap();
-            assert_eq!(reply["result"]["isError"],false,"{reply}");
-            assert!(reply.to_string().contains(expected));
-            assert!(!reply.to_string().contains("display_path"));
-            assert_eq!(stdio::request(&directory,&message).unwrap()["result"]["isError"],true);
-        }).await.unwrap();
-    }
-    assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
 }

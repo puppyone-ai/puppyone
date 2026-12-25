@@ -72,6 +72,18 @@ pub struct Broker {
     browser: async_channel::Sender<BrowserEvent>,
 }
 impl Broker {
+    /// One explicit browser sign-in, isolated from all persistent accounts.
+    pub fn temporary(
+        environment: Environment,
+    ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
+        Ok(Self::build(
+            environment,
+            Arc::new(Http::new()?),
+            Arc::new(super::store::SessionOnly::default()),
+            None,
+        ))
+    }
+
     pub fn native(
         environment: Environment,
     ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
@@ -1121,7 +1133,7 @@ impl Broker {
     }
 }
 
-/// Folder tunnels and device screen signaling over WSS (WS only for loopback
+/// Folder and device SSH tunnels and device screen signaling over WSS (WS only for loopback
 /// development), with no credentials, query or fragment of its own.
 pub(super) fn tunnel_address(url: &url::Url) -> bool {
     let secure = match url.scheme() {
@@ -1141,7 +1153,10 @@ pub(super) fn tunnel_address(url: &url::Url) -> bool {
         .or_else(|| {
             url.path()
                 .strip_prefix("/api/v1/hosts/devices/")
-                .and_then(|s| s.strip_suffix("/screen"))
+                .and_then(|s| {
+                    s.strip_suffix("/screen")
+                        .or_else(|| s.strip_suffix("/tunnel"))
+                })
         });
     super::model::endpoint(&origin, true).is_ok()
         && resource.is_some_and(|f| {

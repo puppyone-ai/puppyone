@@ -27,7 +27,7 @@ beforeEach(() => {
   library = new AdeLibraryStore('destructive');
   pool = new AdeMachinePool(library);
   ports.runtime = {
-    library, pool, getIdentity: (id: string) => library.resolveIdentity(id), getSessionStatus: () => null,
+    library, pool, poolState: pool.getSnapshot(), getIdentity: (id: string) => library.resolveIdentity(id), getSessionStatus: () => null,
     machines: [alpha], activeMachine: alpha, libraryState: library.getSnapshot(),
   };
   ports.files.listDir.mockReset().mockResolvedValue({ nodes: [
@@ -84,6 +84,16 @@ it('dismissing a chat survives restart and sync without hiding the same session 
   restored.mergeRemoteSessions('bravo', [session]);
   const copies = restored.getSnapshot().cards.filter(c => c.sessions.some(s => s.remoteSessionId === session.id));
   expect(copies.map(c => c.projectId)).toEqual(['bravo']);
+});
+
+it('keeps a disabled screen unavailable from the computer menu', () => {
+  ports.runtime.machines = [{ ...alpha, canRun: true }];
+  ports.runtime.poolState = { ...pool.getSnapshot(), sandbox: {
+    alpha: { features: [{ id: 'screen_stream', reason: 'user_disabled', installed: true, enabled: false }] },
+  } };
+  menu({ kind: 'machine', projectId: 'alpha', x: 0, y: 0 });
+  expect(screen.getByRole('menuitem', { name: 'Open screen' }).hasAttribute('disabled')).toBe(true);
+  expect(screen.getByRole('menuitem', { name: 'Open files' }).hasAttribute('disabled')).toBe(false);
 });
 
 it('does not expose machine deletion without permission', () => {

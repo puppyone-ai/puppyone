@@ -39,7 +39,8 @@ export type AgentTool = {
   /** Byte position in UTF-8 assistant text, not a JavaScript string index. */
   text_offset?: number;
   call_id: string; name: string; input: Record<string, unknown>;
-  state: 'waiting' | 'approved' | 'rejected' | 'executing' | 'completed';
+  state: 'waiting' | 'approved' | 'rejected' | 'executing' | 'completed' | 'pending' | 'blocked' | 'failed' | 'unknown';
+  origin?: { kind?: string; approval?: unknown; sequence?: number };
   result?: { content?: AgentToolContentPart[]; isError?: boolean;
     details?: { code?: string; recoverable?: boolean; [key: string]: unknown } } | null;
 };

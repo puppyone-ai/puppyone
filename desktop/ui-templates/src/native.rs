@@ -22,6 +22,7 @@ pub struct Ui {
     pub sidebar: Option<Div>,
     pub workbench: Option<AnyElement>,
     pub drawer: Option<Div>,
+    pub panels: BTreeMap<String, AnyElement>,
     pub dark: bool,
 }
 impl Ui {
@@ -38,6 +39,10 @@ impl Ui {
     /// The visible drawer with its current native width.
     pub fn context_drawer(&mut self) -> Option<Div> {
         self.drawer.take()
+    }
+    /// Take a panel from this appearance once. Unused panels are never mounted.
+    pub fn panel(&mut self, name: &str) -> Option<AnyElement> {
+        self.panels.remove(name)
     }
     pub fn is_dark(&self) -> bool {
         self.dark

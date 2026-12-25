@@ -8,26 +8,6 @@ func chatModelHint(_ label: String) -> String {
     return String(parts[1])
 }
 
-/// Normalize transparent margins in the source marks without changing shared assets.
-struct ChatAgentMark: View {
-    let kind: AgentKind
-    var size: CGFloat = 22
-
-    private var scale: CGFloat {
-        switch kind.asset {
-        case "agent-pi": 1.5
-        case "agent-puppy": 1.4
-        default: 1
-        }
-    }
-
-    var body: some View {
-        AgentMark(kind: kind, size: size * scale)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-}
-
 private extension HostAgent {
     var mark: AgentKind { AgentKind(agentId: id).mark(iconKey: iconKey) }
 }
@@ -42,7 +22,7 @@ struct HostAgentMenu: View {
     var body: some View {
         Button { showing = true } label: {
             if let picked = picker.picked {
-                ChatAgentMark(kind: picked.mark)
+                AgentMark(kind: picked.mark)
             } else if picker.loading {
                 Ring()
             } else {
@@ -114,7 +94,7 @@ struct HostModelSheet: View {
                 } else if let chat {
                     if let active {
                         HStack(spacing: 14) {
-                            ChatAgentMark(kind: active.mark)
+                            AgentMark(kind: active.mark)
                             Text(active.label).font(PO.label).foregroundStyle(PO.ink)
                         }
                         .padding(.horizontal, 16).frame(minHeight: 48)

@@ -9,7 +9,6 @@ use super::{
     access::FolderAccess,
     connector::{Connector, Gateway, HttpGateway, Status as Connection},
     exec::{FolderSandbox, Mechanism},
-    git::{GitService, SandboxedGit},
     identity::{DeviceIdentity, KeyStore, Owner},
     registry::{Execution, Registry, Shared},
     remote::runtime,
@@ -102,6 +101,9 @@ pub fn is_host_route(route: &str) -> bool {
 struct Sharing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     screen: Option<super::screen::Grant>,
+    // Owned by the exact account + registration in active. Never inferred from Home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    device_exec: Option<(Owner, String)>,
     deployment: Option<String>,
     #[serde(default)]
     paused: bool,
@@ -182,8 +184,10 @@ pub struct HostService {
     sharing: Mutex<Option<Sharing>>,
     services: Mutex<Option<Arc<Services>>>,
     sandbox: Option<Arc<FolderSandbox>>,
+    git: Option<Arc<super::git::GitService>>,
     supported: FolderAccess,
     authority: super::access::AgentAuthority,
+    modules: super::process::HostModules,
     personal_home: Option<PathBuf>,
     channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
@@ -226,6 +230,29 @@ impl HostService {
             sandbox,
             supported,
             super::access::AgentAuthority::Guest,
+            Default::default(),
+        )
+    }
+
+    /// Register a cloud device before the chat store is available. Keep the
+    /// same module selection for the initial share and the serving Host.
+    pub fn for_enrollment(
+        dir: PathBuf,
+        app_version: &str,
+        options: &super::process::HostProcessOptions,
+    ) -> Arc<Self> {
+        Self::with_access(
+            dir,
+            vec![],
+            app_version,
+            options.gateways.clone(),
+            options.keys.clone(),
+            None,
+            options
+                .modules
+                .folder_access(options.agent_authority, false, false),
+            options.agent_authority,
+            options.modules.clone(),
         )
     }
 
@@ -239,13 +266,24 @@ impl HostService {
         sandbox: Option<Mechanism>,
         supported: FolderAccess,
         authority: super::access::AgentAuthority,
+        modules: super::process::HostModules,
     ) -> Arc<Self> {
         let sandbox = sandbox.map(|mechanism| {
-            let mut sandbox =
-                FolderSandbox::detect(crate::platform::paths::home_dir(), app_data, search_path());
-            sandbox.mechanism = Some(mechanism);
-            Arc::new(sandbox)
+            Arc::new(FolderSandbox::with_mechanism(
+                Some(mechanism),
+                crate::platform::paths::home_dir(),
+                app_data,
+                search_path(),
+            ))
         });
+        let git = modules
+            .git
+            .zip(sandbox.clone())
+            .and_then(|(create, sandbox)| create(sandbox));
+        let mut supported = supported;
+        if modules.git.is_some() && git.is_none() {
+            supported.execution.git = false;
+        }
         let machine_id = (authority == super::access::AgentAuthority::PersonalOwner)
             .then(|| {
                 let root = dir
@@ -269,8 +307,10 @@ impl HostService {
             sharing: Mutex::new(None),
             services: Mutex::new(None),
             sandbox,
+            git,
             supported,
             authority,
+            modules,
             personal_home: (authority == super::access::AgentAuthority::PersonalOwner
                 && supported.allows(super::protocol::Capability::Agent)
                 && !crate::platform::paths::isolated_host()
@@ -493,6 +533,7 @@ impl HostService {
         {
             let _ = self.save(|s| {
                 if active {
+                    s.device_exec = None;
                     s.active = None
                 }
                 if s.screen.as_ref().is_some_and(|grant| &grant.owner == owner) {
@@ -521,7 +562,13 @@ impl HostService {
         if sharing.paused || services.connector.is_active() {
             return;
         }
-        let Some(owner) = sharing.active.filter(|o| services.registry.has_active(o)) else {
+        let Some(owner) = sharing.active.filter(|o| {
+            (self.supported.read && services.registry.has_active(o))
+                || sharing
+                    .device_exec
+                    .as_ref()
+                    .is_some_and(|(who, _)| who == o && self.device_exec_available())
+        }) else {
             let presence = services.presence.lock().unwrap().clone();
             if let Some(owner) = presence {
                 services.connector.announce(owner);
@@ -549,21 +596,25 @@ impl HostService {
                 registry: services.registry.clone(),
                 owner: services.owner.clone(),
             }),
-            self.sandbox
-                .clone()
-                .map(|s| s as Arc<dyn super::exec::Execution>)
+            self.modules
+                .terminal
+                .zip(self.sandbox.clone())
+                .map(|(create, sandbox)| create(sandbox))
                 .or_else(|| self.owner_sign_in()),
         );
         if self.authority == super::access::AgentAuthority::PersonalOwner {
-            ssh.enable_computer_cli();
+            ssh.enable_computer_cli(self.modules.execute.clone());
+            if let Some((who, id)) = sharing.device_exec
+                && who == owner
+                && self.device_exec_available()
+            {
+                ssh.set_device_grant(Some(id));
+            }
         }
-        ssh.git = self
-            .sandbox
-            .clone()
-            .map(|sandbox| Arc::new(GitService::new(Arc::new(SandboxedGit(sandbox)))));
+        ssh.git = self.git.clone();
         if let Some(endpoint) = self.channel1.lock().unwrap().clone() {
             ssh.agent_sessions = Some(endpoint);
-        } else {
+        } else if self.modules.agent_runtime {
             // Phase 1: Host forwards Channel 1 (`puppyone-agent-session`) to
             // the running Window process over the local agent bridge socket
             // instead of starting a second Agent runtime.
@@ -601,13 +652,14 @@ impl HostService {
             if let Some(previous) = current {
                 previous.connector.stop();
                 if let Some(ssh) = previous.ssh.lock().unwrap().take() {
-                    ssh.close_all();
+                    ssh.shutdown();
                 }
             }
             if self.sharing().deployment.as_ref() != Some(&deployment) {
                 self.save(|s| {
                     s.deployment = Some(deployment.clone());
                     s.screen = None;
+                    s.device_exec = None;
                     s.active = None;
                 })?;
             }
@@ -618,10 +670,62 @@ impl HostService {
         Ok(self.status_value(false))
     }
     fn screen_available(&self) -> bool {
+        self.modules.screen && self.personal_device_available()
+    }
+    fn personal_device_available(&self) -> bool {
         self.sharing_available()
             && self.authority == super::access::AgentAuthority::PersonalOwner
             && !crate::platform::paths::isolated_host()
     }
+    fn device_exec_available(&self) -> bool {
+        self.modules.execute.is_some()
+            && self.personal_device_available()
+            && crate::platform::process::unprivileged_user()
+    }
+
+    fn set_device_exec(&self, enabled: bool) -> Result<Value, String> {
+        let _serial = self.serial.lock().unwrap();
+        let services = self.services()?;
+        let grant = if enabled {
+            if !self.device_exec_available() || self.sharing().paused {
+                return Err(SHARING_UNAVAILABLE.into());
+            }
+            let (_, session) = self.session(&services)?;
+            let owner = services
+                .presence
+                .lock()
+                .unwrap()
+                .clone()
+                .filter(|o| o.account_id == session.user_id)
+                .ok_or("Sign in on this computer first.")?;
+            if self.sharing().active.as_ref().is_some_and(|o| o != &owner) {
+                return Err(SHARING_UNAVAILABLE.into());
+            }
+            Some((owner, uuid::Uuid::new_v4().to_string()))
+        } else {
+            None
+        };
+        self.save(|s| {
+            if let Some((owner, _)) = &grant {
+                s.active = Some(owner.clone());
+            }
+            s.device_exec = grant.clone();
+        })?;
+        let ssh = services.ssh.lock().unwrap().clone();
+        if let Some(ssh) = ssh {
+            ssh.set_device_grant(grant.and_then(|(o, id)| {
+                (o.device_id == ssh.identity.device && o.account_id == ssh.identity.account)
+                    .then_some(id)
+            }));
+        } else if enabled {
+            // Upgrade an announcement-only socket without requiring a shared folder.
+            services.connector.stop();
+            self.connect_active(&services);
+        }
+        self.emit("status", self.status_value(false));
+        Ok(self.status())
+    }
+
     fn set_screen(&self, mode: &str) -> Result<Value, String> {
         let _serial = self.serial.lock().unwrap();
         let grant = match mode {
@@ -688,7 +792,17 @@ impl HostService {
         let mut status = json!({
             "hostProtocol": super::control::HOST_PROTOCOL,
             "appVersion": self.app_version,
+            "hostVersion": self.modules.host_version,
+            "hostProfile": self.modules.profile(),
+            "hostModules": self.modules.installed(),
+            "hostDeployment": match self.authority {
+                super::access::AgentAuthority::PersonalOwner => "personal",
+                super::access::AgentAuthority::CloudOwner => "cloud",
+                super::access::AgentAuthority::Guest => "guest",
+            },
             "screenMode": screen_mode,
+            "deviceExec": self.device_exec_available().then(|| sharing.device_exec.as_ref()
+                .is_some_and(|(owner,_)| Some(owner) == registered.as_ref().or(sharing.active.as_ref()))),
             "screenViewing": services.as_ref().is_some_and(|s|s.connector.viewing()),
             "machineId": self.machine_id, // legacy IPC
             "stableDeviceId": self.machine_id, "registrationId": device,
@@ -710,7 +824,9 @@ impl HostService {
         });
         if folders {
             let rows = match (&services, &sharing.active) {
-                (Some(services), Some(owner)) => services.registry.list(owner),
+                (Some(services), Some(owner)) if self.supported.read => {
+                    services.registry.list(owner)
+                }
                 _ => vec![],
             };
             status["folders"] = rows
@@ -911,6 +1027,7 @@ impl HostService {
             self.save(|s| {
                 s.active = None;
                 s.screen = None;
+                s.device_exec = None;
             })?;
         }
         if let Some(stale) = sharing.active.as_ref().or(previous.as_ref())
@@ -1027,7 +1144,7 @@ impl HostService {
         *services.owner.lock().unwrap() = None;
         services.connector.stop();
         if let Some(ssh) = services.ssh.lock().unwrap().take() {
-            ssh.close_all();
+            ssh.shutdown();
         }
     }
 
@@ -1057,16 +1174,21 @@ impl HostService {
             // Enrolled before, its folder already kept.
             return self.connect(&owner).map(|_| owner);
         };
-        let everything = Execution {
-            terminal: true,
-            git: true,
-            agent: true,
+        // Persist only the services this build was configured to offer. A
+        // missing sandbox or Git executable affects availability, not consent.
+        let grants = Execution {
+            terminal: self.modules.terminal.is_some(),
+            git: self.modules.git.is_some(),
+            agent: self.modules.agent_runtime,
         };
         services
             .registry
-            .adopt(&owner, root, &folder, folder_name, everything)?;
+            .adopt(&owner, root, &folder, folder_name, grants)?;
         self.connect(&owner)?;
         Ok(owner)
+    }
+    pub fn registry_list(&self, owner: &Owner) -> Result<Vec<super::registry::Row>, String> {
+        Ok(self.services()?.registry.list(owner))
     }
     pub fn registry_has_active(&self, owner: &Owner) -> Result<bool, String> {
         Ok(self.services()?.registry.has_active(owner))
@@ -1122,7 +1244,7 @@ impl HostService {
     }
     /// Only the signed-in desktop on the sharing computer can finish an
     /// owner grant. Never accept an account, path or role from the remote UI.
-    fn enable_owner_path(&self, owner: &Owner, folder: &str) -> Result<bool, String> {
+    pub fn enable_owner_path(&self, owner: &Owner, folder: &str) -> Result<bool, String> {
         let services = self.services()?;
         let (_, session) = self.session(&services)?;
         let _serial = self.serial.lock().unwrap();
@@ -1197,15 +1319,19 @@ impl HostService {
                 )
                 .map(|_| ())
         });
-        if self.sharing().active.as_ref() == Some(&owner) && !services.registry.has_active(&owner) {
+        if self.sharing().active.as_ref() == Some(&owner)
+            && !services.registry.has_active(&owner)
+            && self.sharing().device_exec.is_none()
+        {
             *services.owner.lock().unwrap() = None;
             services.connector.stop();
             if let Some(ssh) = services.ssh.lock().unwrap().take() {
-                ssh.close_all();
+                ssh.shutdown();
             }
             self.save(|s| {
                 s.active = None;
                 s.screen = None;
+                s.device_exec = None;
             })?;
             self.connect_active(&services);
         }
@@ -1219,7 +1345,7 @@ impl HostService {
         if self.sharing().active.as_ref() != Some(owner) {
             services.connector.stop();
             if let Some(ssh) = services.ssh.lock().unwrap().take() {
-                ssh.close_all();
+                ssh.shutdown();
             }
             self.save(|s| s.active = Some(owner.clone()))?;
             if self.authority == super::access::AgentAuthority::PersonalOwner {
@@ -1242,6 +1368,7 @@ impl HostService {
         self.save(|s| {
             s.active = None;
             s.screen = None;
+            s.device_exec = None;
         })?;
         self.emit("status", self.status_value(false));
         Ok(true)
@@ -1253,7 +1380,7 @@ impl HostService {
             if paused {
                 services.connector.stop();
                 if let Some(ssh) = services.ssh.lock().unwrap().as_ref() {
-                    ssh.close_all();
+                    ssh.shutdown();
                 }
             } else {
                 self.connect_active(&services);
@@ -1291,7 +1418,7 @@ impl HostService {
             services.connector.stop();
             let ssh = services.ssh.lock().unwrap().take();
             if let Some(ssh) = ssh {
-                ssh.close_all();
+                ssh.shutdown();
             }
         }
     }
@@ -1304,6 +1431,32 @@ impl HostService {
         let text = |key: &str| params[key].as_str().unwrap_or_default().to_owned();
         fn value<T: Serialize>(result: Result<T, String>) -> Result<Value, String> {
             result.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+        }
+        // Do not expose retained folder grants when Files was not selected.
+        if self.modules.files.is_none()
+            && self.modules.execute.is_some()
+            && !matches!(
+                method,
+                "configure"
+                    | "status"
+                    | "ensurePresence"
+                    | "reconnect"
+                    | "rotateDeviceKey"
+                    | "identityExisting"
+                    | "setDeviceExec"
+                    | "setScreenAccess"
+                    | "stopSharing"
+                    | "setPaused"
+                    | "execStopAll"
+            )
+        {
+            return Err(SHARING_UNAVAILABLE.into());
+        }
+        if method == "setDeviceExec" {
+            return self.set_device_exec(params["enabled"].as_bool().ok_or("Invalid setting.")?);
+        }
+        if method == "setScreenAccess" && !self.modules.screen {
+            return Err(SHARING_UNAVAILABLE.into());
         }
         if method == "setScreenAccess" {
             return self.set_screen(&text("mode"));
@@ -1336,39 +1489,10 @@ impl HostService {
             "rotateDeviceKey" => self.rotate_device_key(&text("deviceId")),
             "identityExisting" => value(self.identity_existing(&text("accountId"))),
             "identityRegister" => value(self.identity_register(&text("name"), &text("platform"))),
-            "registryList" => {
-                let services = self.services()?;
-                Ok(serde_json::to_value(services.registry.list(&owner()?)).unwrap_or_default())
+            method if method.starts_with("registry") => {
+                let files = self.modules.files.ok_or(SHARING_UNAVAILABLE)?;
+                (files.control)(self, method, params)
             }
-            "registryHasActive" => value(self.registry_has_active(&owner()?)),
-            "registryRegister" => self.registry_register(
-                &text("deviceId"),
-                Path::new(&text("rootPath")),
-                &text("name"),
-                params["writable"] == true,
-            ),
-            "registryEnableOwnerPath" => {
-                value(self.enable_owner_path(&owner()?, &text("folderId")))
-            }
-            "registrySetAccess" => value(self.registry_set_access(
-                &owner()?,
-                &text("folderId"),
-                &text("name"),
-                params["writable"] == true,
-            )),
-            "registrySetExecution" => value(self.registry_set_execution(
-                &owner()?,
-                &text("folderId"),
-                Execution {
-                    terminal: params["terminal"] == true,
-                    git: params["git"] == true,
-                    agent: params["agent"] == true,
-                },
-            )),
-            "registryRemove" => value(
-                self.registry_remove(&text("deviceId"), &text("folderId"))
-                    .map(|r| r.is_some()),
-            ),
             "connect" => self.connect(&owner()?),
             "stopSharing" => value(self.stop_sharing()),
             "setPaused" => self.set_paused(params["paused"] == true),

@@ -14,6 +14,9 @@ type MockEvents = {
   onDisconnected: (reason: string, beforeFrame: boolean) => void;
 };
 
+// Exercise the dormant overview independently of the default computer-first shell.
+vi.mock('@/features/ade/store/overview', () => ({ overviewEnabled: true }));
+
 const mocks = vi.hoisted(() => ({
   userId: 'u1',
   navigate: vi.fn(),
@@ -426,7 +429,7 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
     expect(container.querySelector('[data-home-view="focus"]')?.getAttribute('data-focused-machine')).toBe('proj-b');
 
     // 7. Clicking Computer C in left sidebar leaves Home for C's dedicated workspace; clicking Home restores A1 + B!
-    const railTabs = within(screen.getByLabelText('Agent sidebar')).getByRole('tablist', { name: 'Cloud Computers' });
+    const railTabs = within(screen.getByLabelText('Agent sidebar')).getByRole('tablist', { name: 'Computers' });
     fireEvent.click(within(railTabs).getByRole('tab', { name: 'Computer C' }));
     expect(container.querySelector('[data-ade-view="computer"]')).not.toBeNull();
     expect(container.querySelector('[data-home-view]')).toBeNull();
@@ -591,7 +594,7 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
     expect(container.querySelector('.ade-composer-textarea')).toBeNull();
 
     // Return to Computer A -> single-computer drawer mounts again with exact preserved width!
-    const railTabs = within(screen.getByLabelText('Agent sidebar')).getByRole('tablist', { name: 'Cloud Computers' });
+    const railTabs = within(screen.getByLabelText('Agent sidebar')).getByRole('tablist', { name: 'Computers' });
     fireEvent.click(within(railTabs).getByRole('tab', { name: 'Computer A' }));
     expect(container.querySelector('.ade-drawer')).not.toBeNull();
     expect(screen.getByRole('separator', { name: 'Resize right drawer' }).getAttribute('aria-valuenow')).toBe(savedDrawerWidth);
@@ -607,7 +610,7 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
     expect(mocks.navigate).not.toHaveBeenCalled();
 
     // Explicitly entering Computer C pushes ONCE to /projects/proj-c/data (and router commits new route props).
-    const railTabs = within(screen.getByLabelText('Agent sidebar')).getByRole('tablist', { name: 'Cloud Computers' });
+    const railTabs = within(screen.getByLabelText('Agent sidebar')).getByRole('tablist', { name: 'Computers' });
     fireEvent.click(within(railTabs).getByRole('tab', { name: 'Computer C' }));
     expect(container.querySelector('[data-ade-view="computer"]')).not.toBeNull();
     expect(mocks.navigate).toHaveBeenCalledWith('/projects/proj-c/data');

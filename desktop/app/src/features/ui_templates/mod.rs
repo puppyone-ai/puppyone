@@ -194,6 +194,15 @@ struct Handle(Entity<TemplateStore>);
 impl Global for Handle {}
 
 #[cfg(test)]
+pub(crate) fn install_bundled_for_test(cx: &mut App) {
+    global(cx).update(cx, |s, cx| {
+        s.catalog = native::catalog().unwrap();
+        s.register_themes();
+        cx.notify();
+    });
+}
+
+#[cfg(test)]
 pub(crate) fn install_for_test(cx: &mut App, root: &std::path::Path) {
     global(cx).update(cx, |s, cx| {
         s.catalog = watch::Revision::default()
@@ -329,7 +338,12 @@ impl TemplateStore {
                 .views("default")
                 .and_then(|views| views.get("computer_grid"))
                 .or_else(|| builtin("computer_grid"))
-                .is_some_and(|grid| Arc::ptr_eq(grid, &self.resolve(prefs)))
+                .is_some_and(|grid| {
+                    // A personal copy re-installs the same view in a new Arc.
+                    // Preserve its title bar until the sidebar itself changes.
+                    let resolved = self.resolve(prefs);
+                    Arc::ptr_eq(grid, &resolved) || grid == &resolved
+                })
     }
 
     pub(crate) fn resolve(&self, prefs: &Preferences) -> Arc<SidebarView> {
