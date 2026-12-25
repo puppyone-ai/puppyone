@@ -21,7 +21,10 @@ describe('Web computer workspace', () => {
     await screen.findByText('Existing response');
     const sidebar = () => screen.getByLabelText('Agent sidebar');
     const group = () => within(sidebar()).getByRole('button', { name: /^Chats/, expanded: true });
+    const scrollStyle = () => sidebar().querySelector<HTMLElement>('.ade-sidebar-scroll')!.style;
     const assertLayout = () => {
+      expect(scrollStyle().getPropertyValue('--ade-under-header')).toBe('8px');
+      expect(scrollStyle().getPropertyValue('--ade-under-account')).toBe('10px');
       expect(sidebar().querySelectorAll('[role=tab][aria-selected=true]')).toHaveLength(1);
       expect(sidebar().querySelector('.ade-session-list .ade-space-row .ade-space-chevron')).toBeTruthy();
       expect(sidebar().querySelector('.ade-card-row [data-navigation]')).toBeTruthy();
@@ -34,6 +37,8 @@ describe('Web computer workspace', () => {
     fireEvent.click(group());
     fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
     const input = await within(sidebar()).findByRole('textbox');
+    expect(scrollStyle().getPropertyValue('--ade-under-header')).toBe('0px');
+    expect(scrollStyle().getPropertyValue('--ade-under-account')).toBe('0px');
     fireEvent.change(input, { target: { value: 'older' } });
     expect(group()).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Alpha Machine' }));

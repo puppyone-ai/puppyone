@@ -503,12 +503,48 @@
   overflow: hidden;
 }
 
+/* Same edge curve as Rust scroll_edge::paint. Mask only scrolling rows
+   so the sidebar's actual background shows through in every theme. */
 .ade-sidebar-scroll {
+  --ade-fade-top: 0px;
+  --ade-fade-bottom: 0px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: 8px 0 12px;
+  margin-block: calc(-1 * var(--ade-under-header)) calc(-1 * var(--ade-under-account));
+  scroll-padding-block: calc(var(--ade-under-header) + 12px) calc(var(--ade-under-account) + 12px);
+  mask-image: linear-gradient(to bottom,
+    transparent,
+    rgb(0 0 0 / 22%) calc(var(--ade-fade-top) * .46),
+    black var(--ade-fade-top),
+    black calc(100% - var(--ade-fade-bottom)),
+    rgb(0 0 0 / 22%) calc(100% - var(--ade-fade-bottom) * .46),
+    transparent);
 }
+.ade-sidebar-scroll-content { display: flow-root; }
+
+/* Reserve the overlap at rest. Sticky guards take clicks on the faded
+   slivers while wheel events still scroll the list. */
+.ade-sidebar-scroll::before,
+.ade-sidebar-scroll::after {
+  content: '';
+  display: block;
+  position: sticky;
+  z-index: 1;
+}
+.ade-sidebar-scroll::before { top: 0; height: var(--ade-under-header); }
+.ade-sidebar-scroll::after { bottom: 0; height: var(--ade-under-account); }
+.ade-session-list > .ade-sidebar-scroll-content { padding-bottom: 12px; }
+/* Keep the fixed buttons above the overlap, leaving their blank margins
+   available for scrolling. */
+.ade-sidebar > .ade-sidebar-footer,
+:is(.ade-grid-layout, .ade-rail-column) > .ade-chosen-header {
+  z-index: 1;
+  pointer-events: none;
+}
+.ade-sidebar > .ade-sidebar-footer > *,
+:is(.ade-grid-layout, .ade-rail-column) > .ade-chosen-header > * { pointer-events: auto; }
 
 .ade-sidebar-empty {
   padding: 20px 18px;

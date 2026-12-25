@@ -4,6 +4,7 @@ import { overviewEnabled } from '../store/overview';
 import { HomeNavTile } from './HomeNavTile';
 export { HomeNavTile } from './HomeNavTile';
 import { PersonalSessions } from '../personal/PersonalSessions';
+import { SidebarScroll } from './SidebarScroll';
 import { SessionGroup } from './SessionList';
 import { UnavailableCloudTiles } from '../personal/StartupSidebar';
 import { PersonalComputer } from '../computer/PersonalComputer';
@@ -504,7 +505,6 @@ export interface ChosenLayoutSlots {
   /** The search field, shown under the header while open. */
   search: React.ReactNode;
   scrollRef: React.RefObject<HTMLDivElement>;
-  onScroll: () => void;
 }
 
 /** Cloud sessions in the shared single-computer column. */
@@ -649,14 +649,14 @@ function ComputerColumn({ inRail, props }: { inRail: boolean; props: ComputerCol
       more={target.menu && { target: target.menu, open: openMenu, onToggle: onOpenMenu }} />}
     {inHome && <ComputerHeader name={t('home.title')} onNewChat={() => openNewChat()} />}
     {props.search}
-    <div key={target?.key ?? 'home'} ref={props.scrollRef}
-      className="ade-sidebar-scroll ade-session-list" onScroll={props.onScroll}>
+    <SidebarScroll key={target?.key ?? 'home'} scrollRef={props.scrollRef}
+      sessions underControls={!!target && !props.search}>
       {inHome && <HomeCrossComputerList rowStyle={rowStyle} inRail={inRail} props={props} />}
       {target?.kind === 'personal' && <PersonalSessions workspace={target.workspace}
         query={props.normalizedQuery} twoLine={rowStyle === 'twoLine'} compact={inRail} onNewChat={onNewChat} />}
       {target?.kind === 'cloud' && <ChosenComputerList machine={target.machine}
         rowStyle={rowStyle} inRail={inRail} props={props} onNewChat={onNewChat} />}
-    </div>
+    </SidebarScroll>
   </>;
 }
 

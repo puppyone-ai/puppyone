@@ -3,6 +3,7 @@
 import { overviewEnabled } from '../store/overview';
 import type { ComputerTarget } from '../computer/useComputerTarget';
 import { usePersonal } from '../personal/navigation';
+import { SidebarScroll } from './SidebarScroll';
 import { DirectoryRetry } from '../computer/PersonalComputer';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -83,14 +84,12 @@ function computePinnedMachineHeader(
 }
 
 function SidebarSearchRow({
-  open,
   query,
   inputRef,
   onQueryChange,
   onSelectFirst,
   onClose,
 }: {
-  open: boolean;
   query: string;
   inputRef: React.RefObject<HTMLInputElement>;
   onQueryChange: (next: string) => void;
@@ -98,7 +97,6 @@ function SidebarSearchRow({
   onClose: () => void;
 }) {
   const { t } = useAdeI18n();
-  if (!open) return null;
   return (
     <div className="ade-sidebar-search">
       <Search size={14} strokeWidth={1.8} style={{ color: 'var(--po-text-subtle)', flexShrink: 0 }} />
@@ -174,7 +172,7 @@ function useSessionSearch(target: ComputerTarget | null, singleComputer: boolean
   const hasAnySearchMatch = !normalizedQuery || !!firstMatch ||
     machineRows.some(row => row.kind === 'personal' && row.host.name.toLowerCase().includes(normalizedQuery)) ||
     libraryState.spaces.some(sp => sp.name.toLowerCase().includes(normalizedQuery));
-  const searchRow = <SidebarSearchRow open={query !== null} query={query ?? ''} inputRef={inputRef}
+  const searchRow = query !== null && <SidebarSearchRow query={query} inputRef={inputRef}
     onQueryChange={setQuery} onSelectFirst={firstMatch} onClose={closeSearch} />;
   return { searchRow, closeSearch, normalizedQuery, hasAnySearchMatch };
 }
@@ -378,12 +376,7 @@ function SidebarScrollBody({
         </div>
       )}
 
-      <div
-        ref={scrollRef}
-        className="ade-sidebar-scroll"
-        data-sections={sections ? 'true' : undefined}
-        onScroll={onScroll}
-      >
+      <SidebarScroll scrollRef={scrollRef} sections={sections} onScroll={tree ? onScroll : undefined}>
         <DirectoryRetry />
         <SidebarEmptyNotices
           machinesCount={machineRows.length}
@@ -427,7 +420,7 @@ function SidebarScrollBody({
             <span>{t('newCloudMachine')}</span>
           </button>
         )}
-      </div>
+      </SidebarScroll>
     </div>
   );
 }
@@ -637,7 +630,6 @@ export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
           controls={controls.inline}
           search={searchRow}
           scrollRef={scrollRef}
-          onScroll={handleScroll}
         />
       )}
 
@@ -646,7 +638,6 @@ export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
           {...sharedLayoutProps}
           search={searchRow}
           scrollRef={scrollRef}
-          onScroll={handleScroll}
         />
       )}
 
