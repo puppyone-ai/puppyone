@@ -1,7 +1,7 @@
 name: Web Client
 
-# Qubits deploys a reviewed commit through the Cloud image publisher. No staging
-# credentials or registry writes are needed to build this release candidate.
+# Both Railway environments build a validated web/ commit. No deployment
+# credential is available to the client checks.
 on:
   pull_request:
     branches: [qubits, main]
@@ -36,6 +36,7 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
@@ -56,6 +57,20 @@ jobs:
           RUSTUP_TOOLCHAIN=1.97.1 WASM_BINDGEN="$RUNNER_TEMP/$name/wasm-bindgen" npm run host-wasm:build
           npm run wasm:check
       - run: npm ci
+      - name: Check Web readability against the PuppyOne base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$BASE" || "$BASE" == 0000000000000000000000000000000000000000 ]]; then
+            BASE=$(git rev-parse HEAD^)
+          fi
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$BASE^{commit}" || git fetch --no-tags --depth=1 origin "$BASE"
+          npm run lint:baselines -- "$BASE"
+          npm run test:readability-gates
+          npm run lint
+          npm run lint:dependencies
       - name: Check standalone dependencies, UI snapshot and HTTP contracts
         run: |
           npm run test:deployment-contract

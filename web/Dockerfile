@@ -1,5 +1,4 @@
-# Hosted frontend image, built by the `images` job in
-# .github/workflows/_environment-release.yml.
+# Railway builds this image from the verified PuppyOne web/ directory.
 #
 # Next.js inlines NEXT_PUBLIC_* values at build time, so this image is built
 # once per commit *per environment* (the environment's public endpoints are

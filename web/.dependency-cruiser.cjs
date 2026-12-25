@@ -4,29 +4,29 @@ module.exports = {
       // The vendored Desktop UI keeps Electron's own import cycles: it is never
       // edited here (desktop-ui:check), so they are fixed upstream or not at all.
       name: 'no-circular', severity: 'error',
-      from: { pathNot: '^frontend/packages/desktop-ui/(src|shared|locales)/' }, to: { circular: true },
+      from: { pathNot: '^web/packages/desktop-ui/(src|shared|locales)/' }, to: { circular: true },
     },
     {
       name: 'lib-no-application', severity: 'error',
-      from: { path: '^frontend/lib/' },
-      to: { path: '^frontend/(components|contexts|features|app)/' },
+      from: { path: '^web/lib/' },
+      to: { path: '^web/(components|contexts|features|app)/' },
     },
     {
       name: 'components-no-features', severity: 'error',
-      from: { path: '^frontend/components/' }, to: { path: '^frontend/features/' },
+      from: { path: '^web/components/' }, to: { path: '^web/features/' },
     },
     {
       name: 'features-no-routes', severity: 'error',
-      from: { path: '^frontend/features/' }, to: { path: '^frontend/app/' },
+      from: { path: '^web/features/' }, to: { path: '^web/app/' },
     },
     {
       name: 'packages-no-application', severity: 'error',
-      from: { path: '^(frontend/(shared-ui|packages)/|packages/)' },
-      to: { path: '^frontend/', pathNot: '^frontend/(shared-ui|packages|node_modules)/' },
+      from: { path: '^(web/(shared-ui|packages)/|packages/)' },
+      to: { path: '^web/', pathNot: '^web/(shared-ui|packages|node_modules)/' },
     },
     {
       name: 'no-unresolved-local', severity: 'error', from: {},
-      to: { couldNotResolve: true, path: '^(\\.|@/|@puppyone/|frontend/|packages/)' },
+      to: { couldNotResolve: true, path: '^(\\.|@/|@puppyone/|web/|packages/)' },
     },
   ],
   options: {

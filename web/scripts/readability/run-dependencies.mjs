@@ -4,12 +4,12 @@ import { fileURLToPath } from 'node:url';
 import { violationKey } from './baselines.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const baselinePath = 'frontend/.dependency-cruiser-known-violations.json';
+const baselinePath = 'web/.dependency-cruiser-known-violations.json';
 const baseline = JSON.parse(readFileSync(`${root}/${baselinePath}`, 'utf8'));
-const inputs = ['frontend', 'packages'].filter(path => existsSync(`${root}/${path}`));
+const inputs = ['web', 'packages'].filter(path => existsSync(`${root}/${path}`));
 const result = spawnSync(process.execPath, [
-  'frontend/node_modules/dependency-cruiser/bin/dependency-cruise.mjs',
-  '--config', 'frontend/.dependency-cruiser.cjs', '--ignore-known', baselinePath,
+  'web/node_modules/dependency-cruiser/bin/dependency-cruise.mjs',
+  '--config', 'web/.dependency-cruiser.cjs', '--ignore-known', baselinePath,
   '--output-type', 'json', ...inputs,
 ], { cwd: root, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
 if (result.error) throw result.error;
