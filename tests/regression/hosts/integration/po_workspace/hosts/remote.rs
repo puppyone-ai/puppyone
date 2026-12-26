@@ -397,3 +397,27 @@ fn only_confirmed_offline_reports_the_other_computer_as_offline() {
         assert_eq!(State::of(&HostError::new(code)), expected);
     }
 }
+
+#[test]
+fn cached_channels_are_fenced_by_grant_and_registration_changes_on_the_same_route() {
+    let temp = tempfile::tempdir().unwrap();
+    let cloud = fake(temp.path().to_owned());
+    let hosts = Hosts::new(cloud);
+    runtime().block_on(async {
+        for scenario in 0..3 {
+            let before = hosts.access(FOLDER).await.unwrap();
+            let mut devices = hosts.catalog().await.unwrap();
+            assert!(Arc::ptr_eq(&before, &hosts.access(FOLDER).await.unwrap()));
+            match scenario {
+                0 => devices[0].folders[0]
+                    .capabilities
+                    .retain(|c| *c != Capability::Shell),
+                1 => devices[0].registration_id = uuid::Uuid::new_v4().to_string(),
+                _ => devices[0].folders[0].revision += 1,
+            }
+            hosts.observe_catalog(&devices);
+            let slot = hosts.slots.lock().unwrap()[FOLDER].clone();
+            assert!(slot.open.lock().await.is_none());
+        }
+    });
+}

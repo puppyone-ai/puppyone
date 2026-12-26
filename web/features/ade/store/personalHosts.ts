@@ -8,6 +8,7 @@ export interface PersonalHost {
   platform: 'darwin' | 'win32' | 'linux';
   status: 'online' | 'offline' | 'paused' | 'loading';
   lastSeenAt?: number;
+  screenDisabled?: boolean;
   folders: { id: string; name: string; writable: boolean; terminal: boolean; home?: boolean; agent?: boolean }[];
 }
 
@@ -55,10 +56,13 @@ export function personalHosts(payload: unknown): PersonalHost[] {
       hosts.set(deviceId, null);
       continue;
     }
-    const folders = readFolders(item.folders);
+    const disabled = new Set(Array.isArray(item.client_disabled) ? item.client_disabled : []);
+    const folders = disabled.has('files') ? [] : readFolders(item.folders, disabled);
     hosts.set(deviceId, {
       deviceId, registrationId: item.id, name: item.name.trim(),
       platform: item.platform,
+      ...(disabled.has('screen')
+        ? { screenDisabled: true } : {}),
       status: hostStatus(item),
       lastSeenAt: lastSeenAt(item.last_seen_at),
       folders,
@@ -172,7 +176,7 @@ export function usePersonalHosts(owner: string | null) {
   return { hosts: current?.hosts ?? icons, failed: !!current?.failed, loading: !!owner && !current, refresh };
 }
 
-function readFolders(raw: unknown) {
+function readFolders(raw: unknown, disabled: ReadonlySet<unknown>) {
   const folders: PersonalHost['folders'] = [];
   for (const folder of Array.isArray(raw) ? raw : []) {
     if (!record(folder) || !uuid(folder.id) || folder.state !== 'active'
@@ -181,8 +185,8 @@ function readFolders(raw: unknown) {
     folders.push({
       id: folder.id, name: folder.name.trim(), home: folder.is_home === true,
       writable: folder.capabilities.includes('folder.write'),
-      agent: folder.capabilities.includes('folder.write') && folder.capabilities.includes('folder.agent'),
-      terminal: folder.capabilities.includes('folder.shell'),
+      agent: !disabled.has('agent') && folder.capabilities.includes('folder.write') && folder.capabilities.includes('folder.agent'),
+      terminal: !disabled.has('terminal') && folder.capabilities.includes('folder.write') && folder.capabilities.includes('folder.shell'),
     });
   }
   return folders;

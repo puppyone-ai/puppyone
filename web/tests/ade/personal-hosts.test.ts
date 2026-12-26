@@ -49,6 +49,19 @@ describe('Web personal computer inventory', () => {
     expect(personalHosts({ devices: [{ ...mac, online: false }] })[0].status).toBe('offline');
   });
 
+  it('only narrows grants during a rollout, including with an unfiltered inventory', () => {
+    const full = { ...read, capabilities: ['folder.read', 'folder.write', 'folder.agent', 'folder.shell'] };
+    const project = (keys: string[], folder = full) =>
+      personalHosts({ devices: [{ ...mac, folders: [folder], client_disabled: keys }] })[0];
+    expect(project(['screen.control'])).not.toHaveProperty('screenDisabled');
+    expect(project(['terminal', 'screen'])).toMatchObject({
+      screenDisabled: true, folders: [{ agent: true, terminal: false, writable: true }],
+    });
+    expect(project(['agent']).folders[0]).toMatchObject({ agent: false, terminal: true });
+    expect(project(['files']).folders).toEqual([]);
+    expect(project([], { ...read, capabilities: ['folder.read', 'folder.shell'] }).folders[0].terminal).toBe(false);
+  });
+
   it('isolates account changes, clears revoked hosts on focus and stops at sign-out', async () => {
     const api = vi.mocked(apiRawRequest);
     let finish!: (value: unknown) => void;

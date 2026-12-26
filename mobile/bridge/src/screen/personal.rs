@@ -3,7 +3,7 @@ use super::*;
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::cloud::sandbox::ConnectedScreen;
 use po_workspace::workspace::cloud::screen::{H264Decoder, H264Sink, StreamStats, webrtc};
-use po_workspace::workspace::screen::{ScreenFailure, ScreenPort, ScreenTarget};
+use po_workspace::workspace::screen::{ScreenClient, ScreenFailure, ScreenPort};
 
 #[derive(uniffi::Record)]
 pub struct VideoSize {
@@ -20,7 +20,7 @@ pub trait VideoOutput: Send + Sync {
 pub(super) struct Personal {
     account: Binding,
     device: String,
-    registration: String,
+    client: ScreenClient,
     output: Arc<dyn VideoOutput>,
     pub(super) display: Mutex<Option<String>>,
     pub(super) displays: Mutex<Vec<String>>,
@@ -42,12 +42,13 @@ impl Personal {
             .broker
             .signed_in_binding()
             .ok_or(MobileError::Configuration)?;
-        let registration = shared.places.lock().unwrap().peers.registration(&device)
-            .ok_or_else(|| MobileError::Failed { reason: "Computer unavailable.".into() })?.to_owned();
+        let client = shared.places.lock().unwrap().peers.peer(&device)
+            .and_then(|p| ScreenClient::for_device(p.device))
+            .ok_or_else(|| MobileError::Failed { reason: "Computer unavailable.".into() })?;
         let peer = Self {
             account,
             device,
-            registration,
+            client,
             output,
             display: Mutex::default(),
             displays: Mutex::default(),
@@ -69,7 +70,8 @@ impl Personal {
                 .lock()
                 .unwrap()
                 .peers
-                .registration(&self.device) == Some(self.registration.as_str())
+                .peer(&self.device)
+                .is_some_and(|p| ScreenClient::for_device(p.device).as_ref() == Some(&self.client))
     }
 }
 
@@ -137,12 +139,11 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
     if !peer.current(&inner.shared) {
         return inner.set(ScreenState::Unavailable);
     }
-    let target = ScreenTarget::Personal {
-        broker: inner.shared.broker.clone(),
-        binding: peer.account.clone(),
-        device: peer.registration.clone(),
-        display: peer.display.lock().unwrap().clone(),
-    };
+    let target = peer.client.target(
+        inner.shared.broker.clone(),
+        peer.account.clone(),
+        peer.display.lock().unwrap().clone(),
+    );
     let stop = cancel.clone();
     let session = blocking(move || target.connect(true, &stop)).await;
     if !inner.current(run) {

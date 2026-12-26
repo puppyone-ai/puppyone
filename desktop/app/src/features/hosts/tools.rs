@@ -765,8 +765,7 @@ async fn run_terminal(
         outlet.notify();
     };
     let opened = async {
-        let access = target.hosts.access(&target.folder).await?;
-        access.session(&launcher, 80, 24).await
+        target.hosts.terminal(&target.folder, &launcher, 80, 24).await
     };
     let mut session = match opened.await {
         Ok(channel) => channel,

@@ -1,7 +1,10 @@
 //! Machine-level screens. A file root is neither required nor accepted here.
 use super::{
     cloud::sandbox::{ConnectedScreen, IceServerSpec, SandboxTarget, ScreenConnectError},
-    hosts::{remote::runtime, status_client::{caller_headers_for_account, note_caller_refusal}},
+    hosts::{
+        remote::runtime,
+        status_client::{caller_headers_for_account, note_caller_refusal},
+    },
 };
 use crate::cloud::auth::{Broker, Cancellation, HostTunnel, ScreenSocket, model::Binding};
 use futures_util::{SinkExt, StreamExt};
@@ -9,6 +12,39 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio_tungstenite::tungstenite::Message;
+
+/// Personal screen routing shared by desktop and mobile. Pin the current registration
+/// and rollout at selection; only the authenticated probe can offer control.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenClient {
+    registration: String,
+    allow_control: bool,
+}
+
+impl ScreenClient {
+    pub fn for_device(device: &super::hosts::remote::Device) -> Option<Self> {
+        use super::machine::{Availability, Operation};
+        Some(Self {
+            registration: device.screen_registration()?.to_owned(),
+            allow_control: device.availability(Operation::Control) == Availability::ProbeRequired,
+        })
+    }
+
+    pub fn target(
+        &self,
+        broker: Arc<Broker>,
+        binding: Binding,
+        display: Option<String>,
+    ) -> ScreenTarget {
+        ScreenTarget::Personal {
+            broker,
+            binding,
+            device: self.registration.clone(),
+            display,
+            allow_control: self.allow_control,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub enum ScreenTarget {
@@ -19,6 +55,7 @@ pub enum ScreenTarget {
         binding: Binding,
         device: String,
         display: Option<String>,
+        allow_control: bool,
     },
 }
 #[derive(Clone, Default, Debug, Deserialize, PartialEq, Eq)]
@@ -89,6 +126,7 @@ impl ScreenPort for ScreenTarget {
                 binding,
                 device,
                 display,
+                allow_control,
             } => {
                 let device = uuid::Uuid::parse_str(device)
                     .map_err(|_| Failed)?
@@ -109,7 +147,7 @@ impl ScreenPort for ScreenTarget {
                 return runtime().block_on(async {
                     tokio::select! {
                         _=cancel.cancelled()=>Err(Failed),
-                        r=tokio::time::timeout(Duration::from_secs(15),admit(socket,display.as_deref(),cancel.clone()))=>r.unwrap_or(Err(Offline))
+                        r=tokio::time::timeout(Duration::from_secs(15),admit(socket,display.as_deref(),*allow_control,cancel.clone()))=>r.unwrap_or(Err(Offline))
                     }
                 });
             }
@@ -142,6 +180,7 @@ async fn read(socket: &mut HostTunnel) -> Result<Value, ScreenFailure> {
 async fn admit(
     mut socket: HostTunnel,
     display: Option<&str>,
+    allow_control: bool,
     cancel: Cancellation,
 ) -> Result<ScreenSession, ScreenFailure> {
     use ScreenFailure::*;
@@ -149,7 +188,8 @@ async fn admit(
     if hello["type"] != "displays" || !hello["ticket"].is_string() {
         return Err(Failed);
     }
-    let caps: ScreenCapabilities = serde_json::from_value(hello.clone()).map_err(|_| Failed)?;
+    let mut caps: ScreenCapabilities = serde_json::from_value(hello.clone()).map_err(|_| Failed)?;
+    caps.control &= allow_control;
     let selected = caps.select(display).ok_or(NoDesktop)?;
     let selection = json!({"type":"select","ticket":hello["ticket"],"display":selected.id,"control":caps.control});
     socket
@@ -197,10 +237,13 @@ async fn admit(
 
 impl ScreenCapabilities {
     pub fn select(&self, id: Option<&str>) -> Option<&DisplayInfo> {
-        match id {
-            Some(id) => self.displays.iter().find(|d| d.id == id),
-            None => self.displays.first(),
-        }
+        let requested = id.unwrap_or(&self.displays.first()?.id);
+        let mut matching = self
+            .displays
+            .iter()
+            .filter(|d| !requested.trim().is_empty() && d.id == requested);
+        let selected = matching.next()?;
+        matching.next().is_none().then_some(selected)
     }
 }
 #[cfg(test)]

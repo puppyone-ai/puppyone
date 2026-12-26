@@ -307,3 +307,81 @@ fn one_device_id_follows_a_profile_across_clients_and_new_registrations() {
     pc.set_managed([next].into());
     assert!(pc.connection_for(&id, &projects).is_none());
 }
+
+mod effective_capabilities {
+    use super::{Availability::*, Operation::*};
+    use crate::workspace::hosts::{
+        computer::Target,
+        protocol::Capability,
+        remote::{Device, parse_catalog},
+    };
+    use serde_json::json;
+    const REG: &str = "c0000000-0000-4000-8000-000000000001";
+    const PATH: &str = "c0000000-0000-4000-8000-000000000002";
+
+    fn catalog(disabled: &[&str]) -> Device {
+        parse_catalog(&json!({"devices":[{
+            "id":REG, "name":"B", "online":true, "state":"active",
+            "exec_grant":"c0000000-0000-4000-8000-000000000003",
+            "client_disabled":disabled, "folders":[{"id":PATH,"name":"notes","state":"active",
+            "capabilities":["folder.read","folder.write","folder.git","folder.agent","folder.shell","unknown"]}]
+        }]})).unwrap().remove(0)
+    }
+
+    #[test]
+    fn operation_matrix_only_narrows_catalog_grants() {
+        for op in [
+            Read(PATH),
+            Write(PATH),
+            Agent(PATH),
+            Terminal(PATH),
+            Git(PATH),
+            ProjectExec(PATH),
+            DeviceExec,
+            View,
+            Control,
+        ] {
+            let on = catalog(&[]);
+            let off = catalog(&[op.module().key()]);
+            assert_eq!(
+                on.availability(op),
+                if matches!(op, View | Control) {
+                    ProbeRequired
+                } else {
+                    Ready
+                }
+            );
+            assert_eq!(off.availability(op), Disabled);
+        }
+        let peer = catalog(&["exec", "agent", "screen.control"]);
+        assert_eq!(peer.screen_registration(), Some(REG));
+        assert_eq!(peer.availability(Control), Disabled);
+        assert!(peer.resolve_folder(Some(PATH), Capability::Agent).is_none());
+        assert!(peer.resolve_folder(Some(PATH), Capability::Shell).is_some());
+        assert!(Target::device(&peer).is_none() && Target::resolve(&peer, PATH).is_none());
+        let peer = catalog(&["files"]);
+        assert_eq!(peer.availability(Git(PATH)), Unavailable);
+        assert!(Target::device(&peer).is_some());
+        assert_eq!(peer.screen_registration(), Some(REG));
+    }
+
+    #[test]
+    fn explicit_target_never_drifts_or_elevates() {
+        let mut peer = catalog(&[]);
+        assert_eq!(peer.availability(Agent("absent")), Unavailable);
+        peer.folders[0].is_home = true;
+        assert_eq!(peer.availability(ProjectExec(PATH)), NotGranted);
+        peer.folders.push(peer.folders[0].clone());
+        assert_eq!(peer.availability(Read(PATH)), Unavailable);
+        assert!(peer.resolve_folder(Some(PATH), Capability::Read).is_none());
+        assert!(peer.resolve_folder(None, Capability::Read).is_none());
+        peer.inbound_paused = Some(true);
+        assert_eq!(peer.availability(DeviceExec), Paused);
+        assert!(peer.screen_registration().is_none());
+        peer.inbound_paused = None;
+        peer.online = false;
+        assert_eq!(peer.availability(View), Offline);
+        peer.id = "vm:cloud".into();
+        assert_eq!(peer.availability(View), WrongTarget);
+    }
+}

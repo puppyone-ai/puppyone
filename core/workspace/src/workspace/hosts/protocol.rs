@@ -179,6 +179,14 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<Strin
     Option::<String>::deserialize(d).map(Some)
 }
 impl Request {
+    pub fn required_capability(&self) -> Capability {
+        match self {
+            Self::List { .. } | Self::Read { .. } => Capability::Read,
+            Self::Git(_) => Capability::Git,
+            _ => Capability::Write,
+        }
+    }
+
     pub fn mutating(&self) -> bool {
         match self {
             Self::List { .. } | Self::Read { .. } => false,

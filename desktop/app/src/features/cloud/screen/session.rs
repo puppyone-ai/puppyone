@@ -9,7 +9,7 @@ use super::{
 use crate::{
     cloud::auth::Cancellation,
     workspace::cloud::sandbox::{CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxSettings},
-    workspace::screen::{ScreenFailure as ScreenConnectError, ScreenPort, ScreenTarget},
+    workspace::screen::{ScreenFailure as ScreenConnectError, ScreenClient, ScreenPort, ScreenTarget},
 };
 use gpui::{
     Bounds, ClipboardItem, Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent,
@@ -88,12 +88,20 @@ impl CloudScreen {
             else {
                 return;
             };
-            ScreenTarget::Personal {
-                broker,
-                binding,
-                device: peer.registration().to_owned(),
-                display: self.display_id.clone(),
-            }
+            let Some(client) = ScreenClient::for_device(peer) else {
+                let failure = match peer.availability(crate::workspace::machine::Operation::View) {
+                    crate::workspace::machine::Availability::Offline => ScreenConnectError::Offline,
+                    _ => ScreenConnectError::Disabled,
+                };
+                self.teardown_session(cx);
+                self.forget_bound_frame(cx);
+                self.capabilities = None;
+                self.failure = Some(failure);
+                self.phase = StreamPhase::Failed;
+                cx.notify();
+                return;
+            };
+            client.target(broker, binding, self.display_id.clone())
         } else {
             match (self.local_port(cx), self.target.clone()) {
                 // Computer Mode's virtual desktop, not the user's own display.

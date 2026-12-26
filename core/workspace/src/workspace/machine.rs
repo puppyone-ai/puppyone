@@ -2,6 +2,8 @@
 //! ConnectionTarget is a client-relative navigation address. Keep its legacy
 //! local / remote:<id> / cloud:<project> serialization for saved workspaces.
 //! Only MachineRegistry resolves an address to an admitted connection.
+mod capabilities;
+pub use capabilities::{Availability, Module, Operation};
 mod registry;
 pub use registry::{LocalMachine, MachineRegistry, MachineRoute, PeerPresence, PeerView};
 

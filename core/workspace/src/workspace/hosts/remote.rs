@@ -84,6 +84,9 @@ pub struct Device {
     pub folders: Vec<Folder>,
     #[serde(default)]
     pub exec_grant: Option<String>,
+    /// Deployment rollout narrows the catalog; never a grant.
+    #[serde(default)]
+    pub client_disabled: Vec<String>,
 }
 /// A folder a computer offers, with what it allows.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -176,7 +179,8 @@ impl Device {
 
     /// Only active, readable projects belong in the computer picker.
     pub fn readable_projects(&self) -> impl Iterator<Item = &Folder> {
-        self.shared_paths().filter(|_| self.online)
+        self.shared_paths()
+            .filter(|_| self.online && self.inbound_paused != Some(true))
     }
 
     /// Navigation has no implicit preference for a more powerful grant. Once
@@ -196,15 +200,27 @@ impl Device {
     /// Resolve once for the file tree, tools and Agent. Explicit requests never
     /// drift to a sibling folder when an earlier grant disappears.
     pub fn resolve_folder(&self, requested: Option<&str>, need: Capability) -> Option<&Folder> {
-        if !self.online || self.state != "active" {
-            return None;
-        }
-        let mut eligible = self
-            .folders
-            .iter()
-            .filter(|f| f.state == "active" && f.access().allows(need));
+        use crate::workspace::machine::Operation;
+        let eligible_folder = |folder: &&Folder| {
+            if self.managed_by.is_some() || self.id.starts_with("vm:") {
+                return self.online
+                    && self.state == "active"
+                    && folder.state == "active"
+                    && folder.access().allows(need);
+            }
+            let id = &folder.id;
+            self.availability(match need {
+                Capability::Read => Operation::Read(id),
+                Capability::Write => Operation::Write(id),
+                Capability::Agent => Operation::Agent(id),
+                Capability::Git => Operation::Git(id),
+                Capability::Shell => Operation::Terminal(id),
+            })
+            .ready()
+        };
+        let mut eligible = self.folders.iter().filter(eligible_folder);
         match requested {
-            Some(id) => eligible.find(|f| !id.is_empty() && f.id.eq_ignore_ascii_case(id)),
+            Some(id) => self.exact_folder(id).filter(eligible_folder),
             None => eligible
                 .clone()
                 .find(|f| f.access().execution.agent)
@@ -273,7 +289,22 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, HostError> {
                 .retain(|f| uuid(&f.id) && !f.name.trim().is_empty());
             let personal_home =
                 d.managed_by.is_none() && d.folders.iter().filter(|f| f.is_home).count() == 1;
+            if d.client_disabled.iter().any(|key| key == "files") {
+                d.folders.clear();
+            }
+            if d.client_disabled.iter().any(|key| key == "exec") {
+                d.exec_grant = None;
+            }
             for folder in &mut d.folders {
+                folder.capabilities.retain(|cap| {
+                    let key = match cap {
+                        Capability::Agent => "agent",
+                        Capability::Shell => "terminal",
+                        Capability::Git => "git",
+                        _ => return true,
+                    };
+                    !d.client_disabled.iter().any(|disabled| disabled == key)
+                });
                 folder.is_home &= personal_home;
                 folder.id = folder.id.to_lowercase();
                 folder.name = folder.name.trim().chars().take(120).collect();
@@ -670,12 +701,45 @@ pub enum FolderEvent {
 /// so shared computers with many folders never exhaust `MAX_TUNNELS_PER_DEVICE` (16).
 pub const IDLE_TUNNEL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-struct SlotEntry {
+/// Immutable identity of an authorized folder connection. A live relay route alone
+/// cannot justify reuse after a new registration, revision or rollout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FolderScope {
+    registration: String,
+    device: String,
+    revision: i64,
+    access: super::access::FolderAccess,
     route: Option<RelayRoute>,
+}
+impl FolderScope {
+    fn resolve(device: &Device, folder: &str) -> Option<Self> {
+        let grant = device.resolve_folder(Some(folder), Capability::Read)?;
+        Some(Self {
+            registration: device.registration().to_owned(),
+            device: device.id.clone(),
+            revision: grant.revision,
+            access: grant.access(),
+            route: device
+                .routes
+                .as_ref()
+                .and_then(|routes| routes.first())
+                .cloned(),
+        })
+    }
+}
+
+struct SlotEntry {
+    scope: FolderScope,
     access: Arc<Access>,
     last_used: Instant,
 }
-type Slot = Arc<tokio::sync::Mutex<Option<SlotEntry>>>;
+#[derive(Default)]
+struct FolderSlot {
+    // Catalog changes must fence an in-progress dial without waiting for its lock.
+    latest: Mutex<Option<FolderScope>>,
+    open: tokio::sync::Mutex<Option<SlotEntry>>,
+}
+type Slot = Arc<FolderSlot>;
 /// The access side's connections, one per folder.
 pub struct Hosts {
     cloud: Arc<dyn Cloud>,
@@ -729,7 +793,7 @@ impl Hosts {
         let mut evicted = 0;
         let now = Instant::now();
         for (_folder, slot) in entries {
-            let mut guard = slot.lock().await;
+            let mut guard = slot.open.lock().await;
             let should_evict = guard.as_ref().is_some_and(|entry| {
                 entry.access.is_closed()
                     || (now.saturating_duration_since(entry.last_used) >= max_idle
@@ -781,19 +845,20 @@ impl Hosts {
             bindings.clone()
         };
         for (folder, slot) in slots {
-            let Ok(mut current) = slot.try_lock() else {
-                continue;
-            };
-            let Some(old) = current.as_ref() else {
-                continue;
-            };
-            let keep = devices
+            let mut owners = devices
                 .iter()
-                .find(|d| bindings.get(&folder) == Some(&d.id))
-                .is_some_and(|d| {
-                    d.resolve_folder(Some(&folder), Capability::Read).is_some()
-                        && d.routes.as_ref().and_then(|routes| routes.first()) == old.route.as_ref()
-                });
+                .filter(|d| d.folders.iter().any(|f| f.id == folder));
+            let latest = owners
+                .next()
+                .filter(|d| bindings.get(&folder).is_none_or(|bound| bound == &d.id))
+                .filter(|_| owners.next().is_none())
+                .and_then(|d| FolderScope::resolve(d, &folder));
+            let mut snapshot = slot.latest.lock().unwrap();
+            *snapshot = latest;
+            let Ok(mut current) = slot.open.try_lock() else {
+                continue;
+            };
+            let keep = current.as_ref().map(|old| &old.scope) == snapshot.as_ref();
             if !keep && let Some(stale) = current.take() {
                 runtime().spawn(async move {
                     stale.access.close().await;
@@ -828,7 +893,16 @@ impl Hosts {
         &self,
         folder: &str,
         target: Option<&super::computer::Target>,
-    ) -> Result<(Access, Option<RelayRoute>), HostError> {
+    ) -> Result<(Access, Option<FolderScope>), HostError> {
+        self.connect_for(folder, target, Capability::Read).await
+    }
+
+    async fn connect_for(
+        &self,
+        folder: &str,
+        target: Option<&super::computer::Target>,
+        need: Capability,
+    ) -> Result<(Access, Option<FolderScope>), HostError> {
         let devices = self.catalog().await?;
         let computer = target.is_some_and(|t| t.purpose == Purpose::Device);
         let mut owners = devices.iter().filter(|d| {
@@ -844,11 +918,11 @@ impl Hosts {
         if !device.online {
             return Err(HostError::new("device_offline"));
         }
+        let scope = (!computer)
+            .then(|| FolderScope::resolve(device, folder))
+            .flatten();
         if owners.next().is_some()
-            || !computer
-                && device
-                    .resolve_folder(Some(folder), Capability::Read)
-                    .is_none()
+            || (!computer && scope.as_ref().is_none_or(|s| !s.access.allows(need)))
         {
             return Err(HostError::new("folder_unavailable"));
         }
@@ -914,13 +988,14 @@ impl Hosts {
         let mut socket = self.blocking(move |cloud| cloud.tunnel(&url)).await?;
         ready(&mut socket).await?;
         let access = Access::connect(bytes(socket), folder, key, certificate, host_key).await?;
-        Ok((
-            access,
-            device.routes.as_ref().and_then(|r| r.first()).cloned(),
-        ))
+        Ok((access, scope))
     }
     /// The folder's open connection, or a new one.
     pub async fn access(&self, folder: &str) -> Result<Arc<Access>, HostError> {
+        self.access_for(folder, Capability::Read).await
+    }
+
+    async fn access_for(&self, folder: &str, need: Capability) -> Result<Arc<Access>, HostError> {
         if !uuid(folder) {
             return Err(HostError::new("invalid_request"));
         }
@@ -932,15 +1007,29 @@ impl Hosts {
             .entry(folder.clone())
             .or_default()
             .clone();
-        let mut current = slot.lock().await;
+        let mut current = slot.open.lock().await;
         if let Some(open) = current.as_mut().filter(|e| !e.access.is_closed()) {
+            if slot.latest.lock().unwrap().as_ref() != Some(&open.scope) {
+                if let Some(stale) = current.take() {
+                    stale.access.close().await;
+                }
+                return Err(HostError::new("folder_unavailable"));
+            }
+            if !open.scope.access.allows(need) {
+                return Err(HostError::new("folder_unavailable"));
+            }
             open.last_used = Instant::now();
             return Ok(open.access.clone());
         }
-        let (access, route) = self.connect(&folder, None).await?;
+        let (access, scope) = self.connect_for(&folder, None, need).await?;
+        let scope = scope.ok_or_else(|| HostError::new("folder_unavailable"))?;
+        if slot.latest.lock().unwrap().as_ref() != Some(&scope) {
+            access.close().await;
+            return Err(HostError::new("folder_unavailable"));
+        }
         let access = Arc::new(access);
         *current = Some(SlotEntry {
-            route,
+            scope,
             access: access.clone(),
             last_used: Instant::now(),
         });
@@ -954,7 +1043,23 @@ impl Hosts {
         &self,
         folder: &str,
     ) -> Result<super::agent_session::RemoteAgentSessionClient, HostError> {
-        self.access(folder).await?.agent_session().await
+        self.access_for(folder, Capability::Agent)
+            .await?
+            .agent_session()
+            .await
+    }
+
+    pub async fn terminal(
+        &self,
+        folder: &str,
+        launcher: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<super::ssh::RemoteSession, HostError> {
+        self.access_for(folder, Capability::Shell)
+            .await?
+            .session(launcher, cols, rows)
+            .await
     }
     /// Display only. Never interpret a peer's native path on this computer.
     pub fn display_path(&self, device: &str, folder: &str) -> Option<String> {
@@ -980,7 +1085,7 @@ impl Hosts {
         let slot = self.slots.lock().unwrap().remove(&folder.to_lowercase());
         if let Some(slot) = slot {
             runtime().spawn(async move {
-                if let Some(entry) = slot.lock().await.take() {
+                if let Some(entry) = slot.open.lock().await.take() {
                     entry.access.close().await;
                 }
             });
@@ -1003,10 +1108,15 @@ impl Hosts {
         };
         let mut last = HostError::new("network_unavailable");
         for attempt in 0..attempts {
-            let outcome = match self.files(folder).await {
-                Ok(files) => files.request(request).await,
-                Err(error) => Err(error),
-            };
+            let outcome = async {
+                self.access_for(folder, request.required_capability())
+                    .await?
+                    .files()
+                    .await?
+                    .request(request)
+                    .await
+            }
+            .await;
             match outcome {
                 Ok(value) => {
                     if matches!(request, Request::List { path } if path.is_empty()) {

@@ -30,7 +30,7 @@ async fn machine_screen_requires_paid_seat_before_display_selection() {
                 .unwrap();
         });
         let socket = socket(addr).await;
-        let result = admit(socket, None, Cancellation::default()).await;
+        let result = admit(socket, None, true, Cancellation::default()).await;
         assert_eq!(result.err(), Some(expected));
         server.await.unwrap();
     }
@@ -76,7 +76,7 @@ async fn machine_screen_socket_admits_one_display_and_cancels_signaling() {
     });
     let socket = socket(addr).await;
     let cancel = Cancellation::default();
-    let session = admit(socket, Some("B"), cancel.clone()).await.unwrap();
+    let session = admit(socket, Some("B"), true, cancel.clone()).await.unwrap();
     let ConnectedScreen::WebRtc { signal, .. } = session.transport else {
         panic!("personal screen must use WebRTC")
     };

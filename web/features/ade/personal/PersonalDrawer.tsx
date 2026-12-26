@@ -56,7 +56,7 @@ function PersonalDrawerHeader({ workspace, refresh, toggleSearch, searching }: {
     filesActive={drawer === 'files'}
     screenActive={drawer === 'screen'}
     onFiles={() => reveal('files')}
-    onScreen={screenRelay ? () => reveal('screen') : undefined}
+    onScreen={screenRelay && !host.screenDisabled ? () => reveal('screen') : undefined}
     folderPicker={files && host.folders.length > 1 ? <FolderPicker workspace={workspace} /> : null}
     fileMenu={files ? { view: libraryState.drawer.filesView, select: mode => library.setFilesView(mode) } : undefined}
     primary={files && toggleSearch ? <DrawerSearchButton active={searching} onClick={toggleSearch} /> : null}
@@ -78,6 +78,9 @@ function DrawerPlaceholder({ workspace }: { workspace: HostWorkspace }) {
     <span>{host.name}</span>
     <span>{t(drawer === 'files' ? 'dr.files' : 'dr.screen')}</span>
   </div>;
+  if (drawer === 'screen' && host.screenDisabled) {
+    return <div className="ade-drawer-empty" role="status">{t('device.screenDisabled')}</div>;
+  }
   if (drawer === 'screen' ? caller : client && folder) return null;
   if (error || (!folder && drawer === 'files')) {
     return <div className="ade-drawer-empty" role="status">{t(error ?? 'device.empty')}</div>;
@@ -101,7 +104,7 @@ export function PersonalDrawer({ workspace }: { workspace: HostWorkspace }) {
         <PersonalFiles client={client} rootName={folder.name} revision={revision}
           file={file} select={select} query={query} search={search} />
       </div>}
-      {drawer === 'screen' && caller && <PersonalScreen caller={caller} registration={host.registrationId} />}
+      {drawer === 'screen' && !host.screenDisabled && caller && <PersonalScreen caller={caller} registration={host.registrationId} />}
       <DrawerPlaceholder workspace={workspace} />
   </DrawerFrame>;
 }
