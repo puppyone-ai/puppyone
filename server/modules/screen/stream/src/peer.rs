@@ -8,7 +8,7 @@ use crate::signaling::{IncomingSignal, OutgoingSignal};
 use crate::video::{VideoSender, VIDEO_HZ};
 use anyhow::Result;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
 use std::time::{Duration, Instant};
@@ -169,11 +169,8 @@ async fn session(
     let force_idr = Arc::new(AtomicBool::new(true));
     let peer_connected = Arc::new(AtomicBool::new(false));
     let running = Arc::new(AtomicBool::new(true));
-    let target_bitrate = Arc::new(AtomicU32::new(opts.bitrate_kbps));
-    let abr = Arc::new(Mutex::new(BitrateController::new(
+    let abr = Arc::new(Mutex::new(BitrateController::before_first_frame(
         opts.bitrate_kbps,
-        1024,
-        768,
     )));
     let telemetry_dc: Arc<Mutex<Option<Arc<RTCDataChannel>>>> = Arc::new(Mutex::new(None));
 
@@ -302,7 +299,6 @@ async fn session(
     // Read RTCP packets: PLI triggers immediate IDR; ReceiverReport & NACK drive AIMD ABR.
     let pli_flag = Arc::clone(&force_idr);
     let rtcp_abr = Arc::clone(&abr);
-    let rtcp_bitrate = Arc::clone(&target_bitrate);
     tokio::spawn(async move {
         let mut rtcp_buf = vec![0u8; 1500];
         while let Ok((pkts, _)) = rtp_sender.read(&mut rtcp_buf).await {
@@ -317,15 +313,13 @@ async fn session(
                 } else if let Some(rr) = pkt.as_any().downcast_ref::<ReceiverReport>() {
                     if let Some(report) = rr.reports.first() {
                         if let Ok(mut ctrl) = rtcp_abr.lock() {
-                            let next = ctrl.on_receiver_report(report.fraction_lost, now);
-                            rtcp_bitrate.store(next, Ordering::Release);
+                            ctrl.on_receiver_report(report.fraction_lost, now);
                         }
                     }
                 } else if let Some(nack) = pkt.as_any().downcast_ref::<TransportLayerNack>() {
                     let count: usize = nack.nacks.iter().map(|p| p.packet_list().len()).sum();
                     if let Ok(mut ctrl) = rtcp_abr.lock() {
-                        let next = ctrl.on_nack_burst(count, now);
-                        rtcp_bitrate.store(next, Ordering::Release);
+                        ctrl.on_nack_burst(count, now);
                     }
                 }
             }
@@ -344,11 +338,10 @@ async fn session(
         let _ = pc.add_ice_candidate(cand).await;
     }
 
-    // Start dedicated event-driven capture + libx264 encode thread feeding RTP samples.
+    // Keep capture and platform encoding off the signaling and ICE runtime.
     let capture_run = Arc::clone(&running);
     let capture_conn = Arc::clone(&peer_connected);
     let capture_idr = Arc::clone(&force_idr);
-    let capture_bitrate = Arc::clone(&target_bitrate);
     let capture_abr = Arc::clone(&abr);
     let capture_dc = Arc::clone(&telemetry_dc);
     let capture_track = Arc::clone(&video_track);
@@ -363,7 +356,6 @@ async fn session(
             capture_run,
             capture_conn,
             capture_idr,
-            capture_bitrate,
             capture_abr,
             capture_dc,
             capture_track,
@@ -427,7 +419,6 @@ fn capture_and_encode_loop(
     running: Arc<AtomicBool>,
     peer_connected: Arc<AtomicBool>,
     force_idr: Arc<AtomicBool>,
-    target_bitrate: Arc<AtomicU32>,
     abr: Arc<Mutex<BitrateController>>,
     telemetry_dc: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
     video_track: Arc<TrackLocalStaticRTP>,
@@ -458,7 +449,6 @@ fn capture_and_encode_loop(
         .lock()
         .map(|mut c| c.update_dims(first.width, first.height))
         .unwrap_or(opts.bitrate_kbps);
-    target_bitrate.store(init_br, Ordering::Release);
 
     let mut encoder = H264Encoder::open(first.width, first.height, opts.fps, init_br)?;
     let _ = signal_tx.send(OutgoingSignal::Ready {
@@ -497,16 +487,10 @@ fn capture_and_encode_loop(
     let mut needs_refinement = false;
     let mut previous = SentFrame::default();
     let mut stats_window_start = Instant::now();
-    let mut stats_frames: u32 = 0;
+    let mut timings = crate::quality::FrameTimes::default();
 
     while running.load(Ordering::Acquire) && !signal_tx.is_closed() {
         let tick_start = Instant::now();
-
-        // Sync adaptive bitrate target from RTCP AIMD controller (live x264_encoder_reconfig).
-        let desired_br = target_bitrate.load(Ordering::Acquire);
-        if desired_br != encoder.bitrate_kbps() {
-            encoder.set_bitrate(desired_br);
-        }
 
         let idr_pending = force_idr.load(Ordering::Acquire);
         let refine_due = needs_refinement
@@ -534,6 +518,7 @@ fn capture_and_encode_loop(
         };
 
         if should_grab {
+            let capture_start = Instant::now();
             let frame = match pending_first.take() {
                 Some(f) => f,
                 None => match source.grab(&mut scratch) {
@@ -548,13 +533,18 @@ fn capture_and_encode_loop(
                 },
             };
 
+            let capture_time = capture_start.elapsed();
             let resized = encoder.dims() != (frame.width, frame.height);
-            if resized {
-                if let Ok(mut ctrl) = abr.lock() {
-                    let next = ctrl.update_dims(frame.width, frame.height);
-                    target_bitrate.store(next, Ordering::Release);
-                    encoder.set_bitrate(next);
+            let rate = abr.lock().ok().map(|mut control| {
+                if resized {
+                    control.update_dims(frame.width, frame.height)
+                } else {
+                    control.current_kbps()
                 }
+            });
+            // Release the lock before invoking a platform encoder.
+            if let Some(target) = rate {
+                encoder.set_bitrate(target);
             }
 
             let idr = force_idr.swap(false, Ordering::AcqRel) || resized;
@@ -567,7 +557,10 @@ fn capture_and_encode_loop(
             let do_keepalive = now.saturating_duration_since(last_sent) >= idle_keepalive;
 
             if idr || changed || do_refine || do_keepalive {
+                let encode_start = Instant::now();
                 let annex_b = encoder.encode_frame(&frame, idr, do_refine)?;
+                let encode_time = encode_start.elapsed();
+                let write_start = Instant::now();
                 // Return the surface to the capture pool before waiting on
                 // the network. A paused or skipped write forces an IDR retry.
                 previous.recycle(frame.pixels, !annex_b.is_empty(), &mut scratch);
@@ -581,7 +574,7 @@ fn capture_and_encode_loop(
                     force_idr.store(true, Ordering::Release);
                 } else {
                     last_sent = now;
-                    stats_frames += 1;
+                    timings.sent(capture_time, encode_time, write_start.elapsed());
                     if changed {
                         last_motion = now;
                         needs_refinement = true;
@@ -596,23 +589,31 @@ fn capture_and_encode_loop(
 
         // Emit 1Hz compact encoder telemetry over DataChannel `"input"` for client HUD.
         if stats_window_start.elapsed() >= Duration::from_secs(1) {
-            let secs = stats_window_start.elapsed().as_secs_f32().max(0.1);
-            let enc_fps = ((stats_frames as f32) / secs).round() as u32;
-            let loss_permille = abr.lock().map(|c| c.last_loss_permille()).unwrap_or(0);
-            if access != crate::Access::VirtualDesktop {
-                fps = next_fps(fps, opts.fps, loss_permille);
+            let loss = abr.lock().ok().and_then(|mut control| control.take_loss());
+            if let Some(sample) = loss {
+                fps = next_fps(fps, opts.fps, sample);
                 active_interval = Duration::from_secs_f64(1. / fps as f64);
             }
-            let (w, h) = encoder.dims();
-            let br = encoder.bitrate_kbps();
-            if let Some(dc) = telemetry_dc.lock().ok().and_then(|g| g.clone()) {
-                let msg = format!(
-                    r#"{{"t":"s","br":{br},"fps":{enc_fps},"loss":{loss_permille},"w":{w},"h":{h}}}"#
-                );
-                let _ = rt.block_on(dc.send_text(msg));
-            }
+            let msg = timings.report(
+                stats_window_start.elapsed(),
+                encoder.dims(),
+                encoder.bitrate_kbps(),
+                fps,
+                loss.unwrap_or(0),
+            );
             stats_window_start = Instant::now();
-            stats_frames = 0;
+            if let Some(dc) = telemetry_dc.lock().ok().and_then(|g| g.clone()) {
+                // Statistics are optional. Never block capture on a congested
+                // data channel or enqueue stale reports behind user input.
+                rt.spawn(async move {
+                    let _ = tokio::time::timeout(Duration::from_millis(200), async {
+                        if dc.buffered_amount().await < 4096 {
+                            let _ = dc.send_text(msg).await;
+                        }
+                    })
+                    .await;
+                });
+            }
         }
 
         // Rate-limit active capture to target FPS without adding idle polling overhead.
