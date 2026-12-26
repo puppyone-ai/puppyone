@@ -6902,7 +6902,7 @@ fn ade_view_collapsed_sidebar_and_header_never_leak_ide_project_context_rail_or_
                         path: folder.clone(),
                         name: folder_name.clone(),
                         opened_at: 1,
-                        host_folder: None,
+                        shared_folder_id: None,
                         fs_identity: None,
                     });
                 },
@@ -9032,8 +9032,9 @@ fn community_panel_webview_requires_consent_and_follows_split_visibility(cx: &mu
     cx.run_until_parked();
     draw(cx);
     let (group, tab) = bench.read_with(cx, |b, _| b.active_blank_launcher().unwrap());
-    let hosts = |cx: &mut VisualTestContext| cx.update(|w, _| crate::web_host::live_host_count(w));
-    let before = hosts(cx);
+    let servers =
+        |cx: &mut VisualTestContext| cx.update(|w, _| crate::web_host::live_host_count(w));
+    let before = servers(cx);
     wear_panel_style(&view, cx, Some("desk"));
     launcher.update_in(cx, |s, w, cx| {
         s.open_panel(group, tab, "desk", "reader", w, cx)
@@ -9049,14 +9050,14 @@ fn community_panel_webview_requires_consent_and_follows_split_visibility(cx: &mu
         settle(cx);
     };
     settle(cx);
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
     assert!(cx.debug_bounds("panel-web-frame").is_none());
     click(cx, "panel-web-load");
     let rect = cx
         .debug_bounds("panel-web-frame")
         .expect("webview after a click");
     assert!(rect.size.height > px(200.) && rect.size.width > px(120.));
-    assert_eq!(hosts(cx), before + 1);
+    assert_eq!(servers(cx), before + 1);
     // A closed Files preview used to mask every native web view in Agent.
     settle(cx);
     assert_eq!(cx.update(|w, _| crate::web_host::visible_host_count(w)), 1);
@@ -9070,32 +9071,32 @@ fn community_panel_webview_requires_consent_and_follows_split_visibility(cx: &mu
     assert_eq!(bench.read_with(cx, |b, _| b.active_tab()), Some(chat));
     cx.update(|_, cx| install_for_test(cx, dir.path()));
     settle(cx);
-    assert_eq!(hosts(cx), before + 1);
+    assert_eq!(servers(cx), before + 1);
     assert_eq!(cx.update(|w, _| crate::web_host::visible_host_count(w)), 1);
     click(cx, "panel-web-reload");
-    assert_eq!(hosts(cx), before + 1);
+    assert_eq!(servers(cx), before + 1);
     click(cx, "panel-web-stop");
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
 
     // Even a same-origin address change is a new request from the package.
     click(cx, "panel-web-load");
     publish("https://example.com/changed");
     cx.update(|_, cx| install_for_test(cx, dir.path()));
     settle(cx);
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
     click(cx, "panel-web-load");
-    assert_eq!(hosts(cx), before + 1);
+    assert_eq!(servers(cx), before + 1);
     bench.update(cx, |b, cx| b.set_content_visible(false, cx));
     settle(cx);
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
     bench.update(cx, |b, cx| b.set_content_visible(true, cx));
     settle(cx);
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
     click(cx, "panel-web-load");
-    assert_eq!(hosts(cx), before + 1);
+    assert_eq!(servers(cx), before + 1);
     bench.update(cx, |b, cx| b.close_tab(tab, cx));
     settle(cx);
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
 }
 
 #[gpui::test]

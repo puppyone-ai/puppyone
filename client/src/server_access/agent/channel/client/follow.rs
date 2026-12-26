@@ -77,7 +77,7 @@ impl Follow {
         let run = match receipt {
             Some(run) => run,
             None => {
-                // History-only runs may not have a submission receipt on this Host.
+                // History-only runs may not have a submission receipt on this Server.
                 let Ok(runs) = client.get_runs(self.session.clone()).await else {
                     return;
                 };

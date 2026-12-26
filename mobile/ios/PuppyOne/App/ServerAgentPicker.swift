@@ -115,7 +115,7 @@ extension AppStore {
     func chooseServerModel(_ chat: ChatModel, from picker: ServerAgentPicker, model: AgentModelInfo, effort: String?) -> Bool {
         let place = Place(cid: chat.c, folder: chat.f)
         guard signedIn, !signingOut, !chat.teammate, chat.st == .done,
-              let computer = directory.computer(chat.c), computer.isPersonalHost, computer.canSend(in: chat.f),
+              let computer = directory.computer(chat.c), computer.isPersonalComputer, computer.canSend(in: chat.f),
               picker.matches(place, registration: computer.registration),
               let agent = picker.agents.ready.first(where: { $0.id == chat.a }),
               let current = agent.models.first(where: { $0.id == model.id }),
@@ -129,7 +129,7 @@ extension AppStore {
     }
 
     func followAgents(_ picker: ServerAgentPicker, at place: Place, refresh: Bool = false) {
-        guard signedIn, !signingOut, let c = directory.computer(place.cid), c.isPersonalHost,
+        guard signedIn, !signingOut, let c = directory.computer(place.cid), c.isPersonalComputer,
               c.canSend(in: place.folder) else {
             picker.stop(clear: true)
             return

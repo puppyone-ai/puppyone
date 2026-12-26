@@ -155,12 +155,12 @@ impl services::Transport for Cloud {
 /// The cloud computer's Host: Claude Code and Codex signed in, GitHub Copilot
 /// not; each turn answers with the Agent and model it ran.
 #[derive(Default)]
-struct CloudHost {
+struct TestCloudServer {
     probes: Mutex<usize>,
     turns: Mutex<Vec<SubmitTurn>>,
 }
 
-impl TestAgent for CloudHost {
+impl TestAgent for TestCloudServer {
     fn providers(&self) -> Vec<ProviderCapability> {
         *self.probes.lock().unwrap() += 1;
         ["claude", "codex"]
@@ -195,19 +195,19 @@ impl TestAgent for CloudHost {
 
 fn port_on(
     cloud: &Arc<Cloud>,
-    host: &Arc<CloudHost>,
+    host: &Arc<TestCloudServer>,
     agent: &str,
 ) -> (CloudComputerSessionPort, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = ServerConnections::new(fake_with_agent(root, host.clone()));
+    let servers = ServerConnections::new(fake_with_agent(root, host.clone()));
     let client = Client::new(cloud.clone());
     let reach: Reach = {
-        let hosts = hosts.clone();
-        Arc::new(move || reach(&client, &hosts, "proj-1", Pace::FAST))
+        let servers = servers.clone();
+        Arc::new(move || reach(&client, &servers, "proj-1", Pace::FAST))
     };
     let port = CloudComputerSessionPort::new(
-        hosts,
+        servers,
         reach,
         AgentChoice {
             agent: agent.into(),
@@ -233,7 +233,7 @@ fn say(text: &str) -> SubmitTurn {
 #[test]
 fn a_cloud_computers_cli_runs_on_its_host() {
     let cloud = Cloud::new(Some(2));
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let (port, _temp) = port_on(&cloud, &host, "codex");
 
     let offered = port.capabilities();
@@ -282,7 +282,7 @@ fn a_cloud_computers_cli_runs_on_its_host() {
 #[test]
 fn the_chat_runs_the_agent_it_was_opened_with() {
     let cloud = Cloud::new(Some(0));
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let (port, _temp) = port_on(&cloud, &host, "claude");
     port.choose(Some("claude-model".into()), Some("high".into()));
     let mut turn = say("hi");
@@ -297,18 +297,18 @@ fn the_chat_runs_the_agent_it_was_opened_with() {
 #[test]
 fn a_cloud_follow_up_is_verified_against_the_woken_host_before_sending() {
     let cloud = Cloud::new(Some(0));
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = ServerConnections::new(fake_with_agent(root, host.clone()));
+    let servers = ServerConnections::new(fake_with_agent(root, host.clone()));
     let reach_host: Reach = {
         let client = Client::new(cloud);
-        let hosts = hosts.clone();
-        Arc::new(move || reach(&client, &hosts, "proj-1", Pace::FAST))
+        let servers = servers.clone();
+        Arc::new(move || reach(&client, &servers, "proj-1", Pace::FAST))
     };
     let reopen = |agent: &str| {
         CloudComputerSessionPort::new(
-            hosts.clone(),
+            servers.clone(),
             reach_host.clone(),
             AgentChoice {
                 agent: agent.into(),
@@ -345,7 +345,7 @@ fn a_cloud_follow_up_is_verified_against_the_woken_host_before_sending() {
 #[test]
 fn a_cloud_computer_without_a_host_says_so() {
     let cloud = Cloud::new(None);
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let (port, _temp) = port_on(&cloud, &host, "codex");
     let error = port.submit(say("hi")).unwrap_err();
     assert_eq!(error.code, SessionPortErrorCode::Unavailable);
@@ -356,14 +356,14 @@ fn a_cloud_computer_without_a_host_says_so() {
     assert!(host.turns.lock().unwrap().is_empty());
 }
 
-fn access_on(cloud: &Arc<Cloud>, host: &Arc<CloudHost>) -> (Access, tempfile::TempDir) {
+fn access_on(cloud: &Arc<Cloud>, host: &Arc<TestCloudServer>) -> (Access, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = ServerConnections::new(fake_with_agent(root, host.clone()));
+    let servers = ServerConnections::new(fake_with_agent(root, host.clone()));
     (
         Access {
             client: Client::new(cloud.clone()),
-            hosts,
+            servers,
         },
         temp,
     )
@@ -388,7 +388,7 @@ fn drive(agents: &mut ComputerAgents, step: Step, access: &Access) -> Option<Sig
 fn choosing_a_cli_gets_its_computer_ready() {
     crate::localization::set_current("en");
     let cloud = Cloud::new(Some(1));
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let (access, _temp) = access_on(&cloud, &host);
     let mut agents = ComputerAgents::new(Pace::FAST);
 
@@ -432,7 +432,7 @@ fn choosing_a_cli_gets_its_computer_ready() {
 fn a_cli_signs_in_in_a_terminal_on_its_computer() {
     crate::localization::set_current("en");
     let cloud = Cloud::new(Some(0));
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let (access, _temp) = access_on(&cloud, &host);
     let mut agents = ComputerAgents::new(Pace::FAST);
 
@@ -450,7 +450,7 @@ fn a_cli_signs_in_in_a_terminal_on_its_computer() {
     let sign_in = drive(&mut agents, step, &access).expect("the sign-in opens");
     assert_eq!(sign_in.agent, "github-copilot");
     assert_eq!(sign_in.launcher, "github-copilot --sign-in");
-    assert_eq!(sign_in.host.device_id, DEVICE);
+    assert_eq!(sign_in.endpoint.device_id, DEVICE);
     assert_eq!(agents.readiness("proj-1", "copilot"), Readiness::SigningIn);
     let row = status_row_for(&agents, "proj-1", "copilot", "Studio", false).unwrap();
     assert_eq!(row.tone, StatusTone::Waiting);
@@ -470,10 +470,10 @@ fn a_cli_signs_in_in_a_terminal_on_its_computer() {
     assert_eq!(agents.readiness("proj-1", "codex"), Readiness::Ready);
     // A chat run there since is listed the next time the computer answers.
     let port = CloudComputerSessionPort::new(
-        access.hosts.clone(),
+        access.servers.clone(),
         {
             let access = access.clone();
-            Arc::new(move || reach(&access.client, &access.hosts, "proj-1", Pace::FAST))
+            Arc::new(move || reach(&access.client, &access.servers, "proj-1", Pace::FAST))
         },
         AgentChoice {
             agent: "codex".into(),
@@ -494,7 +494,7 @@ fn a_cli_signs_in_in_a_terminal_on_its_computer() {
 fn a_turn_of_a_cli_not_signed_in_asks_for_its_sign_in() {
     crate::localization::set_current("en");
     let cloud = Cloud::new(Some(0));
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let (port, _temp) = port_on(&cloud, &host, "copilot");
     let told = Arc::new(Mutex::new(Vec::<String>::new()));
     let port = port.on_signed_out({
@@ -534,12 +534,12 @@ fn a_turn_of_a_cli_not_signed_in_asks_for_its_sign_in() {
 fn a_computer_without_a_host_is_said_once() {
     crate::localization::set_current("en");
     let cloud = Cloud::new(None);
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let (access, _temp) = access_on(&cloud, &host);
     let mut agents = ComputerAgents::new(Pace::FAST);
     let step = agents.select_agent("proj-1", Some("codex".into()), Some(access.clone()));
     drive(&mut agents, step, &access);
-    assert_eq!(agents.readiness("proj-1", "codex"), Readiness::NoHost);
+    assert_eq!(agents.readiness("proj-1", "codex"), Readiness::NoServer);
     let row = status_row(&agents, "proj-1", "Studio", false).unwrap();
     assert_eq!(row.tone, StatusTone::Failed);
     assert_eq!(row.text, crate::localization::t("cloud.computer.noHost"));
@@ -555,7 +555,7 @@ fn a_computer_without_a_host_is_said_once() {
 #[test]
 fn reading_the_computer_wakes_nothing() {
     let cloud = Cloud::new(Some(0));
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let (access, _temp) = access_on(&cloud, &host);
     let mut agents = ComputerAgents::new(Pace::FAST);
     let step = agents.probe_status("proj-1", Some(access.clone()));
@@ -585,7 +585,7 @@ fn built_in_agent_runs_on_the_cloud_computers_host_without_cli_sign_in_and_lists
     assert_eq!(cloud_computer_agent("cloud-pi"), Some(built_in.clone()));
 
     let cloud = Cloud::new(Some(0));
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let (access, _temp) = access_on(&cloud, &host);
 
     // Built-in Agent never triggers CLI terminal sign-in and is Ready once reached.
@@ -601,11 +601,11 @@ fn built_in_agent_runs_on_the_cloud_computers_host_without_cli_sign_in_and_lists
     );
 
     let reach_fn: Reach = {
-        let Access { client, hosts } = access.clone();
-        Arc::new(move || reach(&client, &hosts, "proj-1", Pace::FAST))
+        let Access { client, servers } = access.clone();
+        Arc::new(move || reach(&client, &servers, "proj-1", Pace::FAST))
     };
     let port = CloudComputerSessionPort::new(
-        access.hosts.clone(),
+        access.servers.clone(),
         reach_fn,
         AgentChoice {
             agent: built_in.clone(),
@@ -634,7 +634,7 @@ fn built_in_agent_runs_on_the_cloud_computers_host_without_cli_sign_in_and_lists
 #[test]
 fn cloud_computer_port_disables_team_visibility_takeover_and_multi_sender() {
     let cloud = Cloud::new(Some(0));
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let (port, _temp) = port_on(&cloud, &host, &built_in_agent());
     let collab = port.capabilities().collaboration;
     assert!(!collab.team_visibility, "team_visibility must be false");
@@ -680,10 +680,10 @@ fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_h
     let host = Arc::new(ReasoningCloudHost::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = ServerConnections::new(fake_with_agent(root, host.clone()));
+    let servers = ServerConnections::new(fake_with_agent(root, host.clone()));
     let access = Access {
         client: Client::new(cloud.clone()),
-        hosts: hosts.clone(),
+        servers: servers.clone(),
     };
     let mut agents = ComputerAgents::new(Pace::FAST);
     let step = agents.select_agent("proj-1", Some("codex".into()), Some(access.clone()));
@@ -728,10 +728,10 @@ fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_h
 
     let client = Client::new(cloud);
     let reach_fn: Reach = {
-        let hosts = hosts.clone();
-        Arc::new(move || reach(&client, &hosts, "proj-1", Pace::FAST))
+        let servers = servers.clone();
+        Arc::new(move || reach(&client, &servers, "proj-1", Pace::FAST))
     };
-    let port = CloudComputerSessionPort::new(hosts, reach_fn, choice)
+    let port = CloudComputerSessionPort::new(servers, reach_fn, choice)
         .with_offered(agents.project("proj-1").unwrap().offered.clone());
     let run = port.submit(say("Analyze architecture")).unwrap();
     assert_eq!(run.state, DurableRunState::Succeeded);
@@ -784,12 +784,12 @@ fn probe_reads_backend_catalog_without_waking_and_prefers_host_capabilities() {
     let cloud = Arc::new(CatalogCloud {
         opened: Mutex::new(0),
     });
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let access = Access {
         client: Client::new(cloud.clone()),
-        hosts: ServerConnections::new(fake_with_agent(root, host)),
+        servers: ServerConnections::new(fake_with_agent(root, host)),
     };
     let mut agents = ComputerAgents::new(Pace::FAST);
 
@@ -805,7 +805,7 @@ fn probe_reads_backend_catalog_without_waking_and_prefers_host_capabilities() {
     // Once Host reports capabilities, Host display_name / icon_key take precedence.
     agents.seed_reached(
         "proj-1",
-        CloudComputerHost {
+        CloudComputerEndpoint {
             device_id: DEVICE.into(),
             folder_id: "folder-1".into(),
             name: "Studio".into(),
@@ -949,14 +949,14 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
         event_after_queries: Mutex::new(Vec::new()),
     });
 
-    let host = Arc::new(CloudHost::default());
+    let host = Arc::new(TestCloudServer::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = ServerConnections::new(fake_with_agent(root, host));
+    let servers = ServerConnections::new(fake_with_agent(root, host));
     let client = Client::new(cloud.clone());
     let access = Access {
         client: client.clone(),
-        hosts: hosts.clone(),
+        servers: servers.clone(),
     };
 
     // 1. ComputerAgents::probe_status loads session list from DB without waking.
@@ -966,7 +966,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
     assert_eq!(*cloud.opened.lock().unwrap(), 0, "probe must not wake");
     let computer = agents.project("proj-1").unwrap();
     assert_eq!(computer.state, ComputerState::Asleep);
-    assert_eq!(computer.host_device_id.as_deref(), Some(DEVICE));
+    assert_eq!(computer.server_device_id.as_deref(), Some(DEVICE));
     assert_eq!(computer.chats.len(), 1);
     assert_eq!(computer.chats[0].id, "sess-sleep-1");
     assert_eq!(computer.chats[0].title.as_deref(), Some("Nightly audit"));
@@ -974,11 +974,11 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
     // 2. CloudComputerSessionPort lists sessions and reads display without waking.
     let reach_fn: Reach = {
         let client = client.clone();
-        let hosts = hosts.clone();
-        Arc::new(move || reach(&client, &hosts, "proj-1", Pace::FAST))
+        let servers = servers.clone();
+        Arc::new(move || reach(&client, &servers, "proj-1", Pace::FAST))
     };
     let port = CloudComputerSessionPort::new(
-        hosts,
+        servers,
         reach_fn,
         AgentChoice {
             agent: built_in_agent(),
@@ -986,7 +986,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
             effort: None,
         },
     )
-    .with_cloud_history(client, "proj-1".into(), computer.host_device_id.clone());
+    .with_cloud_history(client, "proj-1".into(), computer.server_device_id.clone());
 
     let listed = port.list_sessions(20).unwrap();
     assert_eq!(listed.len(), 1);
@@ -1171,7 +1171,7 @@ fn reached_catalog_is_scoped_by_machine_and_path_and_keeps_an_unavailable_choice
     };
     ensure_test_catalog();
     let mut agents = ComputerAgents::new(Pace::FAST);
-    let host = CloudComputerHost {
+    let host = CloudComputerEndpoint {
         device_id: DEVICE.into(),
         folder_id: "workspace".into(),
         name: "Studio".into(),
@@ -1186,7 +1186,7 @@ fn reached_catalog_is_scoped_by_machine_and_path_and_keeps_an_unavailable_choice
         availability: AgentAvailability::SignInRequired,
         can_sign_in: true,
     }]);
-    let other = CloudComputerHost {
+    let other = CloudComputerEndpoint {
         folder_id: "other".into(),
         ..host.clone()
     };

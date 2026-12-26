@@ -1,4 +1,4 @@
-//! Repository facts for Settings → Git / Host Server. Owns the background
+//! Repository facts for Settings → Git / Cloud hosting. Owns the background
 //! read so views stay free of platform access (`RepositorySettingsViews.tsx`).
 use super::workspace_config::{self, WorkspaceConfig};
 use crate::{

@@ -149,8 +149,8 @@ impl Shell {
                 .unwrap_or(true)
         });
         crate::features::cloud::account::observe(window, cx, Self::account_changed).detach();
-        let hosts = crate::features::computers::global(cx);
-        cx.observe_in(&hosts, window, |s, _, window, cx| {
+        let directory = crate::features::computers::global(cx);
+        cx.observe_in(&directory, window, |s, _, window, cx| {
             s.guard_device_binding(window, cx);
             s.restore_device(window, cx);
             s.sync_host_tools(cx);

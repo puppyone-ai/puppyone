@@ -59,7 +59,7 @@ impl std::fmt::Display for StewardError {
         match self {
             Self::Malformed(reason) => write!(f, "the CLI manifest is malformed: {reason}"),
             Self::UnsupportedSchema(version) => {
-                write!(f, "the CLI manifest's schema {version} is newer than this Host")
+                write!(f, "the CLI manifest's schema {version} is newer than this Server")
             }
         }
     }

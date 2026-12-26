@@ -40,8 +40,8 @@ fn only_explicit_noninteractive_commands_parse() {
 #[tokio::test]
 async fn ambiguous_paused_managed_and_unauthorized_targets_fail_closed() {
     let dir = tempfile::tempdir().unwrap();
-    let hosts = ServerConnections::new(fake(dir.path().to_owned()));
-    let mut devices = hosts.catalog().await.unwrap();
+    let servers = ServerConnections::new(fake(dir.path().to_owned()));
+    let mut devices = servers.catalog().await.unwrap();
     assert!(commands::select(&devices, DEVICE, |_| None).is_ok());
     let mut other = devices[0].clone();
     other.id = uuid::Uuid::new_v4().to_string();
@@ -93,7 +93,7 @@ async fn ambiguous_paused_managed_and_unauthorized_targets_fail_closed() {
 async fn cli_confirms_and_runs_one_literal_ssh_command_over_ssh() {
     let dir = tempfile::tempdir().unwrap();
     let cloud = fake(dir.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
+    let servers = ServerConnections::new(cloud.clone());
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let args = [
         "execute",
@@ -106,7 +106,7 @@ exit 13"#,
     .map(str::to_owned);
     let action = Action::parse(&args).unwrap();
     assert!(
-        commands::execute(&hosts, action, &mut out, &mut err, |prompt| {
+        commands::execute(&servers, action, &mut out, &mut err, |prompt| {
             assert!(
                 prompt.contains(DEVICE)
                     && prompt.contains(FOLDER)
@@ -118,7 +118,7 @@ exit 13"#,
         .is_err()
     );
     assert!(cloud.tunnels.lock().unwrap().is_empty());
-    let code = commands::execute(&hosts, action, &mut out, &mut err, |_| true)
+    let code = commands::execute(&servers, action, &mut out, &mut err, |_| true)
         .await
         .unwrap();
     assert_eq!(code, 13);
@@ -131,7 +131,7 @@ exit 13"#,
 async fn computer_ls_lists_devices_without_command_access_or_tunnels() {
     let dir = tempfile::tempdir().unwrap();
     let cloud = fake(dir.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
+    let servers = ServerConnections::new(cloud.clone());
     for json in [false, true] {
         let mut args = vec!["ls".to_string()];
         if json {
@@ -140,7 +140,7 @@ async fn computer_ls_lists_devices_without_command_access_or_tunnels() {
         let action = Action::parse(&args).unwrap();
         let (mut out, mut err) = (vec![], vec![]);
         assert_eq!(
-            commands::execute(&hosts, action, &mut out, &mut err, |_| panic!(
+            commands::execute(&servers, action, &mut out, &mut err, |_| panic!(
                 "Listing cannot prompt for execution"
             ))
             .await

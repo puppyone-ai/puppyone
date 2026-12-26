@@ -40,7 +40,7 @@ fn phone(host: Arc<Fake>) -> Mobile {
     });
     let access = Access {
         client: agents::capture_access(&shared).unwrap().client,
-        hosts: ServerConnections::new(host),
+        servers: ServerConnections::new(host),
     };
     shared
         .agents

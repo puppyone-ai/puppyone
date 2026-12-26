@@ -1,4 +1,4 @@
-//! The Host remembers the selection. Only the submitting client holds the
+//! The Server remembers the selection. Only the submitting client holds the
 //! short-lived CLI lease, account credentials and target connection.
 use super::{UnifiedSessionController, UnifiedSessionState, client::ControllerCore};
 use crate::agent::contract::session_port::{
@@ -13,7 +13,7 @@ use std::sync::{Arc, atomic::Ordering};
 
 pub struct ComputerSelection {
     pub intent: Option<ComputerIntent>,
-    pub hosts: Arc<ServerConnections>,
+    pub servers: Arc<ServerConnections>,
     pub access: CommandAccess,
     pub alias: String,
 }
@@ -184,7 +184,7 @@ impl UnifiedSessionController {
 
 /// A CLI request can arrive before the submission receipt, or after
 /// somebody changed the selection from another window. Use the session
-/// confirmed by the receipt and fail closed on any Host read error.
+/// confirmed by the receipt and fail closed on any Server read error.
 fn live_check(
     port: Arc<dyn AgentSessionPort>,
     receipt: tokio::sync::watch::Receiver<Option<String>>,
@@ -236,7 +236,7 @@ impl ControllerCore {
                 .map(|expected| live_check(port.clone(), receipt.clone(), expected));
             let lease = runtime()
                 .block_on(Lease::open_checked(
-                    selection.hosts,
+                    selection.servers,
                     selection.access,
                     selection.alias,
                     check,

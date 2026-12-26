@@ -411,14 +411,14 @@ fn computer_lease_is_revoked_on_refusal_and_close_without_polluting_the_draft() 
     };
     use po_server_runtime::testing::{FOLDER, fake};
     let dir = tempfile::tempdir().unwrap();
-    let hosts = ServerConnections::new(fake(dir.path().to_owned()));
-    let device = runtime().block_on(hosts.catalog()).unwrap().remove(0);
+    let servers = ServerConnections::new(fake(dir.path().to_owned()));
+    let device = runtime().block_on(servers.catalog()).unwrap().remove(0);
     let (chat, answer) = held_chat();
     let send = || {
         chat.set_draft("compare @CNM".into());
         chat.submit_draft_with_computers(vec![super::ComputerSelection {
             intent: None,
-            hosts: hosts.clone(),
+            servers: servers.clone(),
             access: Target::resolve(&device, FOLDER).unwrap().into(),
             alias: "CNM".into(),
         }])

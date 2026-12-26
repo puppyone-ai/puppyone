@@ -8,12 +8,12 @@
 //! that computer's chat, like one on any other computer of the person's:
 //! Channel 1 through the Cloud's relay
 //! ([`LazyRemoteAgentSessionPort`](super::remote::LazyRemoteAgentSessionPort)).
-//! [`CloudComputerSessionPort`] first wakes the computer and finds its Host
+//! [`CloudComputerSessionPort`] first wakes the computer and finds its Server
 //! ([`reach()`]), then runs the chosen Agent there. A CLI signs in on the
 //! computer in a terminal there
 //! ([`sign_in_launcher`](crate::server_access::protocol::sign_in_launcher)).
 //! [`ComputerAgents`] keeps what the apps know of each computer's Agents
-//! (reached or not, what its Host runs, which sign-in is open) and
+//! (reached or not, what its Server runs, which sign-in is open) and
 //! [`status_row`] says it under the composer.
 mod agents;
 mod catalog;
@@ -35,7 +35,7 @@ pub use catalog::{
 };
 pub use history::{map_run_state, session_record_to_summary};
 pub use port::{AgentChoice, CloudComputerSessionPort, SignedOut};
-pub use reach::{CloudComputerHost, HOST_PHASE, Reach, is_no_host, reach, reach_with};
+pub use reach::{CloudComputerEndpoint, SERVER_PHASE, Reach, is_missing_server, reach, reach_with};
 pub use status::{StatusAction, StatusRow, StatusTone, status_row, status_row_for};
 pub use wake::{
     Pace, WakeError, format_api_error, format_wake_error, open_and_wait_until_running_detailed,

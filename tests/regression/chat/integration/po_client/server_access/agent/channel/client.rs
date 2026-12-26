@@ -41,7 +41,7 @@ fn saved_chat() -> (
         host.clone(),
         "folder".into(),
         Arc::new(|_| Some("/workspace".into())),
-        MachineKind::RemoteHost,
+        MachineKind::RemoteComputer,
         None,
     );
     (port, tx, host)
@@ -62,10 +62,12 @@ fn opening_is_not_a_draft_even_before_the_first_reply_and_empty_history_is_concl
     let (port, replies, host) = saved_chat();
     // A stale capability snapshot must not supply the missing identity.
     *port.shared.cached_capabilities.lock().unwrap() =
-        Some(MachineCapabilities::remote_host(vec![ProviderCapability {
-            id: "puppyone-agent".into(),
-            ..Default::default()
-        }]));
+        Some(MachineCapabilities::remote_computer(vec![
+            ProviderCapability {
+                id: "puppyone-agent".into(),
+                ..Default::default()
+            },
+        ]));
     let (wake, _changes) = Wake::channel();
     let (notify, changed) = std::sync::mpsc::channel();
     let unsubscribe = port
@@ -232,7 +234,7 @@ fn a_foreign_receipt_is_not_adopted_or_retried() {
 struct DroppedReply(AtomicU64);
 impl Channel1Connector for DroppedReply {
     fn machine_kind(&self) -> MachineKind {
-        MachineKind::RemoteHost
+        MachineKind::RemoteComputer
     }
     fn connect(&self) -> BoxFuture<'static, Result<AgentSessionClient, SessionPortError>> {
         let attempt = self.0.fetch_add(1, Ordering::SeqCst);
@@ -838,7 +840,13 @@ fn unsupported_personal_directory_is_visible_and_retried_without_downgrading() {
         }
     }
     let host = Arc::new(Peer(0.into()));
-    let port = AgentClient::duplex_service(host.clone(), "folder".into(), Arc::new(|_| Some("/workspace".into())), MachineKind::RemoteHost, None);
+    let port = AgentClient::duplex_service(
+        host.clone(),
+        "folder".into(),
+        Arc::new(|_| Some("/workspace".into())),
+        MachineKind::RemoteComputer,
+        None,
+    );
     let err = port.projects(vec![]).unwrap_err();
     assert_eq!(err.code, SessionPortErrorCode::Unsupported);
     assert_eq!(err.message, crate::localization::t("hosts.groups.unsupported"));

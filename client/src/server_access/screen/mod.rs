@@ -177,7 +177,7 @@ impl ScreenPort for ScreenTarget {
                 url.set_scheme(if url.scheme() == "https" { "wss" } else { "ws" })
                     .map_err(|_| Failed)?;
                 let socket = broker
-                    .host_tunnel_with_headers(binding, &url, &headers, cancel)
+                    .server_tunnel_with_headers(binding, &url, &headers, cancel)
                     .map_err(|error| {
                         note_caller_refusal(binding, &error);
                         Signaling(error)

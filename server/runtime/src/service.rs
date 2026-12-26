@@ -64,7 +64,7 @@ pub trait Person: Send + Sync {
     /// Refused unless `user_id` is still the one signed in.
     fn model_token(&self, user_id: &str) -> Result<Value, String> {
         let _ = user_id;
-        Err("PuppyOne compute is not available to this computer's Host.".into())
+        Err("PuppyOne compute is not available to this computer's Server.".into())
     }
 }
 pub use po_transport::control::{is_registration_route, platform};
@@ -269,7 +269,7 @@ impl ServerService {
                 crate::platform::paths::local_machine_id(root).ok()
             })
             .flatten();
-        let isolated_profile = crate::platform::paths::isolated_host();
+        let isolated_profile = crate::platform::paths::isolated_server();
         Arc::new(Self {
             machine_id,
             dir,
@@ -412,7 +412,7 @@ impl ServerService {
             .lock()
             .unwrap()
             .clone()
-            .ok_or_else(|| "PuppyOne Host is not configured for a Cloud deployment.".into())
+            .ok_or_else(|| "PuppyOne Server is not configured for a Cloud deployment.".into())
     }
     fn build(self: &Arc<Self>, deployment: &str) -> Arc<Services> {
         let gateway = (self.gateways)(deployment);
@@ -681,9 +681,9 @@ impl ServerService {
         });
         let screen_mode = self.screen_mode(&sharing, registered.as_ref());
         let mut status = json!({
-            "hostProtocol": super::control::HOST_PROTOCOL,
+            "hostProtocol": super::control::SERVER_PROTOCOL,
             "appVersion": self.app_version,
-            "hostVersion": self.modules.host_version,
+            "hostVersion": self.modules.server_version,
             "hostProfile": self.modules.profile(),
             "hostModules": self.modules.installed(),
             "hostDeployment": match self.authority {
@@ -773,7 +773,7 @@ impl ServerService {
                 return registration
                     .as_str()
                     .map(str::to_owned)
-                    .ok_or_else(|| "Invalid Host registration.".to_owned());
+                    .ok_or_else(|| "Invalid Server registration.".to_owned());
             }
             reply["device_id"]
                 .as_str()

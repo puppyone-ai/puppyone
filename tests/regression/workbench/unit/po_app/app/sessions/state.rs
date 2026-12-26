@@ -58,7 +58,7 @@ fn opening_a_remote_chat_does_not_erase_its_directory_identity() {
         occurred_at: String::new(),
         title: None,
     };
-    library.reconcile_remote_host_sessions("studio", &[status], |_| false);
+    library.reconcile_remote_server_sessions("studio", &[status], |_| false);
     let mut opening = tab(
         Some(ItemKind::Chat),
         Some(ItemStatus::Starting),

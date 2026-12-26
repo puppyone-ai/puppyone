@@ -96,7 +96,7 @@ impl AgentEngineDriver {
         };
         if !matches_runtime(&inspection, runtime_id) {
             return Err(SessionPortError::unavailable(
-                "The Host inspected another runtime.",
+                "The Server inspected another runtime.",
             ));
         }
         if refresh {

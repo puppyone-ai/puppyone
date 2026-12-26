@@ -36,12 +36,12 @@ pub fn records_location(config: &ServerConfig, keys: Keys) -> Result<RecordsLoca
     }
     let state = state_dir(&config.data_dir);
     let (deployment, owner) = ServerService::active_device(&state)
-        .ok_or("This Host is not an active device of any account yet; provision it first.")?;
+        .ok_or("This Server is not an active device of any account yet; provision it first.")?;
     if let Some(told) = &config.deployment
         && told.trim_end_matches('/') != deployment.trim_end_matches('/')
     {
         return Err(format!(
-            "This Host was provisioned for {deployment}, not {told}."
+            "This Server was provisioned for {deployment}, not {told}."
         ));
     }
     let identity = Arc::new(DeviceIdentity::new(
@@ -61,7 +61,7 @@ pub fn records_location(config: &ServerConfig, keys: Keys) -> Result<RecordsLoca
                 headers
             }
             Err(error) => {
-                po_platform::diagnosticln!("PuppyOne Host could not sign a records request: {error}");
+                po_platform::diagnosticln!("PuppyOne Server could not sign a records request: {error}");
                 Vec::new()
             }
         }

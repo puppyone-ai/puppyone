@@ -495,7 +495,7 @@ fn verify_consent(minimal: bool) {
         super::super::access::AgentAuthority::PersonalOwner,
         super::super::process::ServerModules {
             execute: Some(Arc::new(super::super::testing::Plain)),
-            host_version: Some("0.1.3"),
+            server_version: Some("0.1.3"),
             screen: (!minimal).then_some(test_screen),
             agent_runtime: !minimal,
             files: (!minimal).then_some(super::super::process::FilesModule {

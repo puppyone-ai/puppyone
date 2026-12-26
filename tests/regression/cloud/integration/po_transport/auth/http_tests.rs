@@ -844,7 +844,7 @@ fn a_host_tunnel_offers_the_token_as_a_subprotocol_and_carries_bytes() {
     let control = Control::new();
     let mut socket = Http::new()
         .unwrap()
-        .host_tunnel(&session("synthetic-access"), &url, &control.fence())
+        .server_tunnel(&session("synthetic-access"), &url, &control.fence())
         .unwrap();
     runtime.block_on(async {
         socket
@@ -860,7 +860,7 @@ fn a_host_tunnel_offers_the_token_as_a_subprotocol_and_carries_bytes() {
     );
     let refused = Http::new()
         .unwrap()
-        .host_tunnel(&session("someone-else"), &url, &control.fence())
+        .server_tunnel(&session("someone-else"), &url, &control.fence())
         .err();
     assert_eq!(refused, Some(Error::Http(403)));
     // Both SSH scopes use byte tunnels. Never send credentials to a command route.

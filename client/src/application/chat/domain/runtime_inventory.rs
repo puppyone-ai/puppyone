@@ -1,4 +1,4 @@
-//! Map a Host advertisement to the same provider catalog on the launcher
+//! Map a Server advertisement to the same provider catalog on the launcher
 //! and in a conversation. No connection, preferences or machine policy here.
 use crate::agent::contract::dto::{
     Model, ModelCapabilities, RuntimeCatalogEntry, RuntimeDescriptor, RuntimeInspection,
@@ -73,7 +73,7 @@ pub fn runtime_inventory(
         };
         (Some(descriptor), Some(readiness), models, modes)
     } else {
-        // The Host's word on why the asked runtime has no provider here.
+        // The Server's word on why the asked runtime has no provider here.
         let readiness = caps
             .runtime_readiness
             .as_deref()

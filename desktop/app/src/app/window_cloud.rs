@@ -628,7 +628,7 @@ impl WindowCloud {
             DialogKey::ComputerSharing => self
                 .computer_sharing
                 .is_some()
-                .then(|| self.host_sharing_dialog(cx).into_any_element()),
+                .then(|| self.computer_sharing_dialog(cx).into_any_element()),
             DialogKey::CreateSpace => self
                 .create_space
                 .as_ref()

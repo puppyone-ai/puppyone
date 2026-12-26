@@ -157,7 +157,7 @@ impl SettingsWorkspaceSurface {
         let status = state.sharing.as_ref();
         let online = status.is_some_and(|s| s.state == "online" && !s.paused);
         let paused = status.is_some_and(|s| s.paused);
-        // Connection status already shows the spinner text while the Host starts.
+        // Connection status already shows the spinner text while the Server starts.
         // Keep the same explanatory line and card height through sign-in.
         let detail = match (state.access, status) {
             (Access::Checking, None) => "hosts.settings.verified",

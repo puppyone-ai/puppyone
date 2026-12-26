@@ -220,7 +220,7 @@ async fn complete_managed(
             "This conversation is too large. Start a new conversation. Reference: {request_id}"
         ));
     }
-    if let Some((access, binding)) = account.host() {
+    if let Some((access, binding)) = account.server() {
         return complete_host(
             account,
             access,

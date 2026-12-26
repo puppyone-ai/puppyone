@@ -2,7 +2,7 @@
 //! the menu's card, the status row, and the store driving core against a
 //! Cloud fake and the computer's Host on a real `russh` loopback.
 use super::picker_rows::build_cloud_menu_notice;
-use super::testing::{CloudHost, computer, install};
+use super::testing::{TestCloudServer, computer, install};
 use super::*;
 use crate::agent::contract::session_port::{
     AgentSessionPort, InputPart, ProviderCapability, SessionPortErrorCode, SubmitTurn,
@@ -11,14 +11,14 @@ use crate::features::cloud::hosted_installation;
 use crate::localization::{Arg, tf};
 use core::prelude::v1::test;
 use gpui::{AppContext as _, Entity, TestAppContext};
-use po_client::server_access::agent::cloud_computer::{CloudComputerHost, ComputerState};
+use po_client::server_access::agent::cloud_computer::{CloudComputerEndpoint, ComputerState};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 const PROJECT: &str = "proj-computer";
 
-fn host() -> CloudComputerHost {
-    CloudComputerHost {
+fn host() -> CloudComputerEndpoint {
+    CloudComputerEndpoint {
         device_id: "device-1".into(),
         folder_id: "folder-1".into(),
         name: "Cloud computer".into(),
@@ -29,7 +29,7 @@ fn offered(id: &str) -> ProviderCapability {
     ProviderCapability {
         id: id.into(),
         display_name: id.into(),
-        models: vec![CloudHost::model(id)],
+        models: vec![TestCloudServer::model(id)],
         ..ProviderCapability::default()
     }
 }
@@ -215,7 +215,7 @@ fn the_menu_card_and_status_row_say_what_the_chosen_cli_waits_on() {
 
     // A computer made before cloud computers ran a Host.
     let mut store = ComputerAgentStore::default();
-    store.lab_set_state(PROJECT, ComputerState::NoHost);
+    store.lab_set_state(PROJECT, ComputerState::NoServer);
     assert_eq!(
         row(&store).map(|r| (r.tone, r.actions)),
         Some((StatusTone::Failed, vec![StatusAction::CheckAgain]))
@@ -264,7 +264,7 @@ fn choosing_a_cli_wakes_its_computer_and_offers_the_hosts_models(cx: &mut TestAp
             .value
             .clone()
     });
-    assert_eq!(model, Some(CloudHost::model("codex")));
+    assert_eq!(model, Some(TestCloudServer::model("codex")));
     // Claude Code is kept there but nobody signed it in.
     assert_eq!(
         store.read_with(cx, |s, _| s.readiness(PROJECT, "claude")),
@@ -333,7 +333,7 @@ fn replacing_the_picked_device_or_folder_does_not_redirect_a_turn(cx: &mut TestA
             store.update(cx, |s, _| {
                 s.seed_reached(
                     PROJECT,
-                    CloudComputerHost {
+                    CloudComputerEndpoint {
                         device_id: device.into(),
                         folder_id: folder.into(),
                         ..host()

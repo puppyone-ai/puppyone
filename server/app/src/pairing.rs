@@ -121,20 +121,20 @@ async fn setup(root: PathBuf, name: Option<&str>, screen: bool) -> Result<(), St
         || {},
     )
     .await
-    .map_err(|_| "Start the standalone Host for this data directory first.")?;
+    .map_err(|_| "Start the standalone Server for this data directory first.")?;
     let status = peer.call("status", json!({})).await?;
     if status["hostProfile"] != crate::modules().profile()
-        || status["hostProtocol"] != control::HOST_PROTOCOL
+        || status["hostProtocol"] != control::SERVER_PROTOCOL
         || status
             .get("hostModules")
             .is_some_and(|installed| *installed != json!(crate::modules().installed()))
     {
-        return Err("This command requires a compatible standalone Host.".into());
+        return Err("This command requires a compatible standalone Server.".into());
     }
     let id =
         serde_json::from_value(status["machineId"].clone()).map_err(|_| "No device identity.")?;
-    if !paths::verify_host_machine(&root, id) {
-        return Err("The Host identity changed.".into());
+    if !paths::verify_server_machine(&root, id) {
+        return Err("The Server identity changed.".into());
     }
     machine.get_or_init(|| json!(id));
     if screen && !cfg!(feature = "screen") || !screen && !cfg!(feature = "execute") {
@@ -169,7 +169,7 @@ async fn setup(root: PathBuf, name: Option<&str>, screen: bool) -> Result<(), St
         .as_str()
         .is_some_and(|api| api != environment.api())
     {
-        return Err("The Host and sign-in use different Cloud deployments.".into());
+        return Err("The Server and sign-in use different Cloud deployments.".into());
     }
     let (broker, browser) = Broker::temporary(environment).map_err(|e| e.to_string())?;
     let thread = broker.sign_in_tracked().map_err(|e| e.to_string())?;
@@ -221,14 +221,14 @@ async fn setup(root: PathBuf, name: Option<&str>, screen: bool) -> Result<(), St
     if screen {
         let saved = peer.call("setScreenAccess", json!({"mode":"view"})).await?;
         if saved["screenMode"] != "view" {
-            return Err("The Host did not confirm view-only screen sharing.".into());
+            return Err("The Server did not confirm view-only screen sharing.".into());
         }
         println!("Paired {name} ({id}) for viewing. Use --revoke-screen to stop.");
         return Ok(());
     }
     let saved = peer.call("setDeviceExec", json!({"enabled":true})).await?;
     if saved["deviceExec"] != true {
-        return Err("The Host did not confirm the grant.".into());
+        return Err("The Server did not confirm the grant.".into());
     }
     println!("Paired {name} ({id}). Use --revoke-execute to stop command access.");
     Ok(())

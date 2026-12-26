@@ -120,7 +120,7 @@ impl Mobile {
                             .client
                             .status(&intent.computer)
                             .ok()??
-                            .host_device_id?
+                            .server_device_id?
                             .to_lowercase()
                     };
                     let body = intent.signed(&key, &binding.user, revision, &device);
@@ -157,7 +157,7 @@ impl Mobile {
         .await
     }
 
-    /// Activity tokens are never app tokens. Resolve the Host without opening
+    /// Activity tokens are never app tokens. Resolve the Server without opening
     /// compute; the server also verifies the account owns this exact session.
     pub async fn update_activity(
         &self,

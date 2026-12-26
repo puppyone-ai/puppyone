@@ -27,8 +27,8 @@ impl Transport for Cloud {
 }
 
 /// The computer's Host: Codex signed in there, the others not.
-struct CloudHost;
-impl TestAgent for CloudHost {
+struct TestCloudServer;
+impl TestAgent for TestCloudServer {
     fn providers(&self) -> Vec<ProviderCapability> {
         vec![ProviderCapability {
             id: "codex".into(),
@@ -99,7 +99,7 @@ fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile:
     let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
     let access = Access {
         client: computers::Client::new(Arc::new(Cloud)),
-        hosts: ServerConnections::new(fake_with_agent(root, Arc::new(CloudHost))),
+        servers: ServerConnections::new(fake_with_agent(root, Arc::new(TestCloudServer))),
     };
     let core = AgentsCore::new(Pace::FAST);
     core.set_access_provider(Arc::new(move || Some(access.clone())));
@@ -261,7 +261,7 @@ fn a_chat_says_how_reaching_its_computer_goes() {
     let phases = phases.lock().unwrap().clone();
     assert!(
         phases.contains(&Some(
-            po_client::server_access::agent::cloud_computer::HOST_PHASE.to_owned()
+            po_client::server_access::agent::cloud_computer::SERVER_PHASE.to_owned()
         )),
         "got {phases:?}"
     );
@@ -346,7 +346,7 @@ fn built_in_agent_chat_runs_on_host_and_lists_sessions_without_hub() {
         .core
         .chats("proj-1")
         .iter()
-        .filter_map(|chat| crate::places::host_session_info("proj-1", chat))
+        .filter_map(|chat| crate::places::server_session_info("proj-1", chat))
         .collect();
     assert!(
         infos
@@ -439,7 +439,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_transcript_without_waking() 
     let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
     let access = Access {
         client: computers::Client::new(cloud.clone()),
-        hosts: ServerConnections::new(fake_with_agent(root, Arc::new(CloudHost))),
+        servers: ServerConnections::new(fake_with_agent(root, Arc::new(TestCloudServer))),
     };
     let core = AgentsCore::new(Pace::FAST);
     core.set_access_provider(Arc::new(move || Some(access.clone())));

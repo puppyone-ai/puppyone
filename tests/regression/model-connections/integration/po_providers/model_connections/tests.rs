@@ -1013,7 +1013,7 @@ fn a_host_reads_again_what_the_app_changed() {
         None,
         Duration::from_secs(5),
     );
-    let changes = app.host_changes();
+    let changes = app.server_changes();
     let ticks = || *changes.borrow();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)

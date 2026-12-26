@@ -42,7 +42,9 @@ pub const DEFAULT_MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 #[serde(rename_all = "snake_case")]
 pub enum MachineKind {
     Local,
-    RemoteHost,
+    // Existing clients and Server versions exchange this spelling.
+    #[serde(rename = "remote_host")]
+    RemoteComputer,
     Cloud,
 }
 
@@ -54,7 +56,7 @@ impl MachineKind {
     }
 }
 
-/// Rich per-model metadata advertised by a Host's [`ProviderCapability`],
+/// Rich per-model metadata advertised by a Server's [`ProviderCapability`],
 /// including supported reasoning effort levels and the model's default effort.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -375,7 +377,7 @@ pub enum AgentCatalogMode {
     Detailed,
 }
 
-/// Public Host evidence. An installation alone does not imply a valid login.
+/// Public Server evidence. An installation alone does not imply a valid login.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentAvailability {
@@ -395,7 +397,7 @@ pub struct AgentListing {
     pub display_name: String,
     pub icon_key: Option<String>,
     pub availability: AgentAvailability,
-    /// The target Host has an allowlisted interactive sign-in launcher.
+    /// The target Server has an allowlisted interactive sign-in launcher.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_sign_in: bool,
 }
@@ -408,7 +410,7 @@ pub struct MachineCapabilities {
     #[serde(default)]
     pub providers: Vec<ProviderCapability>,
     /// None for legacy manifests and single-runtime inspections. Some([])
-    /// means this Host knows there are no Agents.
+    /// means this Server knows there are no Agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_list: Option<Vec<AgentListing>>,
     /// The readiness of the one runtime asked about (`capabilities` with a
@@ -443,11 +445,11 @@ pub struct MachineCapabilities {
     /// decides readiness, loading and the composer.
     #[serde(default)]
     pub reports_session_state: bool,
-    /// Channel 1 wire protocol version advertised by the Host (`1` when omitted
+    /// Channel 1 wire protocol version advertised by the Server (`1` when omitted
     /// by older v1 ServerConnections).
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u32,
-    /// Explicit Channel 1 wire operation names supported by this Host (empty
+    /// Explicit Channel 1 wire operation names supported by this Server (empty
     /// when omitted by older v1 ServerConnections).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_ops: Vec<String>,
@@ -523,11 +525,11 @@ impl MachineCapabilities {
         }
     }
 
-    /// Standard capability profile for a Remote Host (`Other Computer` / self-hosted VPS)
+    /// Standard capability profile for a remote computer (`Other Computer` / self-hosted VPS)
     /// connected over `russh` `puppyone-agent-session`.
-    pub fn remote_host(providers: Vec<ProviderCapability>) -> Self {
+    pub fn remote_computer(providers: Vec<ProviderCapability>) -> Self {
         Self {
-            machine_kind: MachineKind::RemoteHost,
+            machine_kind: MachineKind::RemoteComputer,
             providers,
             agent_list: None,
             runtime_readiness: None,
@@ -590,14 +592,14 @@ impl MachineCapabilities {
         }
     }
 
-    /// Whether the Host advertises Channel 1 protocol v2 or newer.
+    /// Whether the Server advertises Channel 1 protocol v2 or newer.
     pub fn supports_protocol_v2(&self) -> bool {
         self.protocol_version >= CHANNEL1_PROTOCOL_VERSION
     }
 
-    /// Whether the Host supports Channel 1 wire operation `op`.
+    /// Whether the Server supports Channel 1 wire operation `op`.
     ///
-    /// Legacy v1 ServerConnections omit `supported_ops` and advertise `protocol_version == 1`,
+    /// Legacy v1 servers omit `supported_ops` and advertise `protocol_version == 1`,
     /// so only the 7 original v1 ops return `true`.
     pub fn supports_op(&self, op: &str) -> bool {
         if !self.supported_ops.is_empty() {

@@ -1,12 +1,12 @@
 //! The user's own CLIs (Claude Code, Codex, GitHub Copilot) on each cloud
 //! computer, driven by core's [`ComputerAgents`], as on desktop: every new
 //! cloud computer runs a PuppyOne Server that keeps the CLIs installed and runs
-//! them; the phone reaches that Host to learn which are signed in there and
+//! them; the phone reaches that Server to learn which are signed in there and
 //! what models they offer, and its chats with them run there.
 //!
 //! A CLI signs in once, in a terminal on its computer. A phone has no
 //! terminal, so the status row says where to sign in (PuppyOne on a
-//! computer), and Retry asks the computer's Host again.
+//! computer), and Retry asks the computer's Server again.
 //!
 //! Every action changes [`ComputerAgents`], wakes the app's listener, and runs
 //! blocking [`Job`]s on background threads (ticking every second while the
@@ -36,7 +36,7 @@ use po_client::{cloud_access::gateway::CloudGateway, server_access::connections:
 use crate::Shared;
 
 /// Told each phase of reaching a cloud computer for a chat (the computer's
-/// own, then [`HOST_PHASE`](po_client::server_access::agent::cloud_computer::HOST_PHASE)),
+/// own, then [`SERVER_PHASE`](po_client::server_access::agent::cloud_computer::SERVER_PHASE)),
 /// and `None` once it is reached or given up on.
 pub(crate) type PhaseSink = Arc<dyn Fn(Option<&str>) + Send + Sync>;
 
@@ -69,7 +69,7 @@ pub enum AgentStatusAction {
     Copy,
     /// Not offered any more (no sign-in page); kept for the apps' switch.
     Reopen,
-    /// Ask the computer's Host again.
+    /// Ask the computer's Server again.
     Retry,
 }
 
@@ -86,7 +86,7 @@ pub struct AgentStatusInfo {
     /// Always `None`: no sign-in opens a page on the phone.
     pub auth_url: Option<String>,
     pub actions: Vec<AgentStatusAction>,
-    /// Elapsed seconds while the computer wakes and its Host answers.
+    /// Elapsed seconds while the computer wakes and its Server answers.
     pub elapsed_secs: Option<u64>,
 }
 
@@ -105,10 +105,10 @@ pub struct CliAgentInfo {
     pub id: String,
     pub label: String,
     pub icon_key: String,
-    /// The computer's Host keeps every CLI installed.
+    /// The computer's Server keeps every CLI installed.
     pub installed: bool,
     pub installable: bool,
-    /// Signed in on the computer: its Host offers it.
+    /// Signed in on the computer: its Server offers it.
     pub logged_in: bool,
     /// Always `false`: CLIs sign in in a terminal on their computer.
     pub supports_device_code: bool,
@@ -125,11 +125,11 @@ pub struct ComputerAgentsInfo {
     /// computer's CLIs.
     pub selected_cli: Option<String>,
     pub unsupported: bool,
-    /// The computer is being woken and its Host reached.
+    /// The computer is being woken and its Server reached.
     pub busy: bool,
-    /// The computer was reached: its Host answered.
+    /// The computer was reached: its Server answered.
     pub vm_running: bool,
-    /// Elapsed seconds while the computer wakes and its Host answers.
+    /// Elapsed seconds while the computer wakes and its Server answers.
     pub elapsed_secs: Option<u64>,
     pub clis: Vec<CliAgentInfo>,
     pub status: Option<AgentStatusInfo>,
@@ -201,7 +201,7 @@ pub(crate) struct AgentsCore {
     access: Mutex<Option<AccessProvider>>,
     listener: Mutex<Option<Arc<ListenerHandle>>>,
     /// The signed-in account's way to its computers' ServerConnections, and whose it is.
-    hosts: Mutex<Option<(String, Arc<ServerConnections>)>>,
+    servers: Mutex<Option<(String, Arc<ServerConnections>)>>,
     watches: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
 }
 
@@ -211,7 +211,7 @@ impl AgentsCore {
             agents: Mutex::new(ComputerAgents::new(pace)),
             access: Mutex::new(None),
             listener: Mutex::new(None),
-            hosts: Mutex::new(None),
+            servers: Mutex::new(None),
             watches: Mutex::default(),
         })
     }
@@ -257,15 +257,15 @@ impl AgentsCore {
             ids
         };
         for (_, watch) in self.watches.lock().unwrap().drain() { watch.abort(); }
-        if let Some((_, hosts)) = self.hosts.lock().unwrap().take() {
-            hosts.close_all();
+        if let Some((_, servers)) = self.servers.lock().unwrap().take() {
+            servers.close_all();
         }
         for id in ids {
             self.notify(&id);
         }
     }
 
-    /// The chats the computer's Host keeps, as of the last time it was
+    /// The chats the computer's Server keeps, as of the last time it was
     /// reached (reading them wakes nothing).
     #[cfg(test)]
     pub(crate) fn chats(&self, computer_id: &str) -> Vec<SessionSummary> {
@@ -304,9 +304,9 @@ impl AgentsCore {
     }
 
     /// A chat of `choice` on the computer: showing it wakes nothing; its first
-    /// turn (or reading its saved conversation) reaches the computer's Host,
+    /// turn (or reading its saved conversation) reaches the computer's Server,
     /// saying each phase to `on_phase` on the way (and `None` once done).
-    /// A turn the Host refuses for the sign-in marks the CLI signed out.
+    /// A turn the Server refuses for the sign-in marks the CLI signed out.
     pub(crate) fn computer_port_with(
         self: &Arc<Self>,
         computer_id: &str,
@@ -318,10 +318,10 @@ impl AgentsCore {
             .ok_or_else(|| "Not signed in.".to_owned())?;
         let pace = self.agents.lock().unwrap().pace();
         let reach: Reach = {
-            let Access { client, hosts } = access.clone();
+            let Access { client, servers } = access.clone();
             let project = computer_id.to_owned();
             Arc::new(move || {
-                let found = reach_with(&client, &hosts, &project, pace, |phase| on_phase(Some(phase)));
+                let found = reach_with(&client, &servers, &project, pace, |phase| on_phase(Some(phase)));
                 on_phase(None);
                 found
             })
@@ -329,10 +329,10 @@ impl AgentsCore {
         let core = Arc::downgrade(self);
         let project = computer_id.to_owned();
         let (cached_device_id, offered) = self.agents.lock().unwrap().project(computer_id)
-            .map(|p| (p.host_device_id.clone(), p.offered.clone()))
+            .map(|p| (p.server_device_id.clone(), p.offered.clone()))
             .unwrap_or_default();
         Ok(Arc::new(
-            CloudComputerSessionPort::new(access.hosts, reach, choice)
+            CloudComputerSessionPort::new(access.servers, reach, choice)
                 .with_offered(offered)
                 .with_cloud_history(access.client, computer_id.to_owned(), cached_device_id)
                 .on_signed_out(Arc::new(move |agent: &str| {
@@ -486,7 +486,7 @@ impl AgentsCore {
                 StatusTone::Failed => AgentStatusTone::Failed,
             };
             // No terminal here: sign in from PuppyOne on a computer, then
-            // Retry asks the computer's Host again.
+            // Retry asks the computer's Server again.
             let hint = match readiness {
                 Readiness::NeedsSignIn | Readiness::SigningIn => Some(tf(
                     "cloud.computer.signInOnComputer",
@@ -530,7 +530,7 @@ impl AgentsCore {
     }
 
     /// The account's way to its computers' ServerConnections (one pool per sign-in).
-    fn hosts_for(
+    fn server_connections_for(
         &self,
         shared: &Shared,
         binding: &po_client::cloud_access::account::model::Binding,
@@ -541,20 +541,20 @@ impl AgentsCore {
             binding.user,
             binding.epoch
         );
-        let mut slot = self.hosts.lock().unwrap();
-        if let Some((current, hosts)) = slot.as_ref() {
+        let mut slot = self.servers.lock().unwrap();
+        if let Some((current, servers)) = slot.as_ref() {
             if *current == authority {
-                return hosts.clone();
+                return servers.clone();
             }
-            hosts.close_all();
+            servers.close_all();
         }
-        let hosts = ServerConnections::new(Arc::new(CloudGateway {
+        let servers = ServerConnections::new(Arc::new(CloudGateway {
             broker: shared.broker.clone(),
             binding: binding.clone(),
             cancel: Cancellation::default(),
         }));
-        *slot = Some((authority, hosts.clone()));
-        hosts
+        *slot = Some((authority, servers.clone()));
+        servers
     }
 }
 
@@ -567,8 +567,8 @@ pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
         binding: binding.clone(),
         cancel: Cancellation::default(),
     }));
-    let hosts = shared.agents.hosts_for(shared, &binding);
-    Some(Access { client, hosts })
+    let servers = shared.agents.server_connections_for(shared, &binding);
+    Some(Access { client, servers })
 }
 
 /// UniFFI handle on the computers' CLIs for the phone apps.
@@ -587,7 +587,7 @@ pub(crate) fn open(shared: &Arc<Shared>, events: Arc<dyn AgentsEvents>) -> Arc<M
 }
 
 impl MobileAgents {
-    /// Asks the computer's Host again whether `agent` is signed in there.
+    /// Asks the computer's Server again whether `agent` is signed in there.
     fn check_again(&self, computer_id: &str, agent: &str) {
         let access = self.core.current_access();
         let step = self
@@ -608,7 +608,7 @@ impl MobileAgents {
         self.core.snapshot(&computer_id, &computer_name)
     }
 
-    /// Reads whether the computer runs (no wake); asks its Host which CLIs
+    /// Reads whether the computer runs (no wake); asks its Server which CLIs
     /// are signed in there if it does.
     pub fn probe_status(&self, computer_id: String) {
         let access = self.core.current_access();
@@ -660,7 +660,7 @@ impl MobileAgents {
     }
 
     /// A phone has no terminal to sign `cli_id` in with: after signing in from
-    /// PuppyOne on a computer, this asks the computer's Host again.
+    /// PuppyOne on a computer, this asks the computer's Server again.
     pub fn request_sign_in(&self, computer_id: String, cli_id: String) {
         if let Some(agent) = cloud_agent(&cli_id) {
             self.check_again(&computer_id, &agent);
@@ -672,7 +672,7 @@ impl MobileAgents {
         self.core.notify(&computer_id);
     }
 
-    /// Asks the computer's Host again (after a failure or a sign-in elsewhere).
+    /// Asks the computer's Server again (after a failure or a sign-in elsewhere).
     pub fn retry(&self, computer_id: String, cli_id: String) {
         if let Some(agent) = cloud_agent(&cli_id) {
             self.check_again(&computer_id, &agent);
@@ -711,7 +711,7 @@ pub fn debug_demo_agents(
     let handle = core.attach_events(events);
     #[cfg(debug_assertions)]
     {
-        use po_client::server_access::agent::cloud_computer::CloudComputerHost;
+        use po_client::server_access::agent::cloud_computer::CloudComputerEndpoint;
         use po_contracts::agent::contract::session_port::ProviderCapability;
         let offered = |id: &str, models: &[&str]| ProviderCapability {
             id: id.into(),
@@ -729,7 +729,7 @@ pub fn debug_demo_agents(
         }
         agents.seed_reached(
             &computer_id,
-            CloudComputerHost {
+            CloudComputerEndpoint {
                 device_id: "00000000-0000-4000-8000-00000000c0de".into(),
                 folder_id: "00000000-0000-4000-8000-0000000f01de".into(),
                 name: "Cloud computer".into(),

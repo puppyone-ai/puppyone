@@ -1,4 +1,4 @@
-//! Per-user login entry for the Host. Merely reading this module never
+//! Per-user login entry for the Server. Merely reading this module never
 //! registers a program. Only the explicit settings toggle may change it.
 
 #[cfg(windows)]

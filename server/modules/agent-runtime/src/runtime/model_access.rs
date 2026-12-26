@@ -12,7 +12,7 @@
 use super::config::ServerConfig;
 use super::records::{OWNER_HEADER, records_target};
 use crate::agent::model_connections::server_access::{
-    ServerAccess, ServerAccessSource, ServerSession, Issuing, ModelToken, host_binding,
+    ServerAccess, ServerAccessSource, ServerSession, Issuing, ModelToken, server_binding,
 };
 use po_server_runtime::identity::DeviceIdentity;
 use po_server_runtime::process::state_dir;
@@ -61,7 +61,7 @@ impl ServerAccessSource for AppPerson {
         let session = person.session()?;
         let (instance, epoch) = sign_in(&session.session_generation);
         Some(ServerSession {
-            binding: host_binding(&session.api_base_url, &session.user_id, instance, epoch)?,
+            binding: server_binding(&session.api_base_url, &session.user_id, instance, epoch)?,
             payments: session.payments,
         })
     }
@@ -108,7 +108,7 @@ impl ServerAccessSource for DeviceOwner {
         let (deployment, owner) = self.active()?;
         let device = uuid::Uuid::parse_str(&owner.device_id).unwrap_or_default();
         Some(ServerSession {
-            binding: host_binding(&deployment, &owner.account_id, device, 0)?,
+            binding: server_binding(&deployment, &owner.account_id, device, 0)?,
             // The owner provisioned it to work with PuppyOne compute.
             payments: true,
         })

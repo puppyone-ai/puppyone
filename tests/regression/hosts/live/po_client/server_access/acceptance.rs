@@ -391,8 +391,8 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
         step("A online", started);
         // Computer B: the access side.
         let (access, _device) = Access::registered();
-        let hosts = ServerConnections::new(Arc::new(access));
-        let devices = runtime().block_on(hosts.catalog()).unwrap();
+        let servers = ServerConnections::new(Arc::new(access));
+        let devices = runtime().block_on(servers.catalog()).unwrap();
         let device = devices
             .iter()
             .find(|d| d.id == owner.device_id)
@@ -400,9 +400,9 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
         assert!(device.online);
         assert!(device.folders.iter().any(|f| f.id == folder_id));
         step("B sees A online with its folder", started);
-        let request = |request: Request| runtime().block_on(hosts.request(&folder_id, &request));
+        let request = |request: Request| runtime().block_on(servers.request(&folder_id, &request));
         let connecting = Instant::now();
-        runtime().block_on(hosts.files(&folder_id)).unwrap();
+        runtime().block_on(servers.files(&folder_id)).unwrap();
         eprintln!(
             "[acceptance] SSH through the tunnel in {} ms",
             connecting.elapsed().as_millis()
@@ -465,7 +465,7 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
         // A change on A reaches B's watch.
         let events = Arc::new(Mutex::new(Vec::<FolderEvent>::new()));
         let seen = events.clone();
-        let watcher = hosts.clone();
+        let watcher = servers.clone();
         let id = folder_id.clone();
         runtime().spawn(async move {
             watcher
@@ -494,7 +494,7 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
             )
             .unwrap();
             let revision = runtime()
-                .block_on(hosts.catalog())
+                .block_on(servers.catalog())
                 .unwrap()
                 .into_iter()
                 .find(|d| d.id == owner.device_id)
@@ -511,9 +511,9 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
                     ),
                 )
                 .unwrap();
-            hosts.close(&folder_id);
+            servers.close(&folder_id);
             let output = runtime().block_on(async {
-                let access = hosts.access(&folder_id).await.unwrap();
+                let access = servers.access(&folder_id).await.unwrap();
                 let mut session = access.session("shell", 80, 24).await.unwrap();
                 session.input(b"echo $((40 + 2)); exit\n").await;
                 let mut text = String::new();
@@ -535,7 +535,7 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
             host.registry_set_execution(&owner, &folder_id, Execution::default())
                 .unwrap();
             let refused = runtime().block_on(async {
-                let access = hosts.access(&folder_id).await?;
+                let access = servers.access(&folder_id).await?;
                 access.session("shell", 80, 24).await.map(|_| ())
             });
             assert!(refused.is_err());
@@ -543,7 +543,7 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
         }
         // Unshared on A: B can no longer reach it.
         host.registry_remove(&owner.device_id, &folder_id).unwrap();
-        hosts.close(&folder_id);
+        servers.close(&folder_id);
         let gone = request(Request::List {
             path: String::new(),
         })
@@ -572,8 +572,8 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
 fn a_folder_a_typescript_host_shares_opens_here() {
     let folder = std::env::var("ACCEPT_INTEROP_FOLDER").expect("the TypeScript host's folder id");
     let (access, _device) = Access::registered();
-    let hosts = ServerConnections::new(Arc::new(access));
-    let request = |request: Request| runtime().block_on(hosts.request(&folder, &request));
+    let servers = ServerConnections::new(Arc::new(access));
+    let request = |request: Request| runtime().block_on(servers.request(&folder, &request));
     let read = request(Request::Read {
         path: "note.md".into(),
     })
@@ -640,7 +640,7 @@ fn a_folder_a_typescript_host_shares_opens_here() {
         git.is_err(),
         "Git must be refused without execution consent"
     );
-    hosts.close(&folder);
+    servers.close(&folder);
 }
 
 /// Interop, the other way: a folder this host shares, read and edited by
@@ -752,8 +752,8 @@ fn an_installed_host_serves_a_disposable_cross_platform_workspace() {
     // Use a distinct access device and the same caller proofs as the desktop.
     // Keep its registration alive until both channels are done.
     let (access, _device) = Access::registered();
-    let hosts = ServerConnections::new(Arc::new(access));
-    let catalog = runtime().block_on(hosts.catalog()).unwrap();
+    let servers = ServerConnections::new(Arc::new(access));
+    let catalog = runtime().block_on(servers.catalog()).unwrap();
     let candidates: Vec<_> = catalog
         .iter()
         .filter(|d| d.online)
@@ -768,8 +768,8 @@ fn an_installed_host_serves_a_disposable_cross_platform_workspace() {
         panic!("Expected exactly one online test folder");
     };
     let id = &folder.id;
-    hosts.bind_folder(&device.id, id).unwrap();
-    let request = |op: Request| runtime().block_on(hosts.request(id, &op));
+    servers.bind_folder(&device.id, id).unwrap();
+    let request = |op: Request| runtime().block_on(servers.request(id, &op));
     let read = |path: &str| {
         let data = request(Request::Read { path: path.into() }).unwrap();
         (
@@ -806,13 +806,13 @@ fn an_installed_host_serves_a_disposable_cross_platform_workspace() {
         .code,
         "invalid_path"
     );
-    hosts.close(id);
+    servers.close(id);
     assert_eq!(read(path).0, b"v2\r\n");
     if mode == "agent" {
         let provider = std::env::var("PUPPYONE_PAIR_PROVIDER").expect("choose a test provider");
         assert!(!provider.trim().is_empty());
         let client = runtime()
-            .block_on(hosts.agent_session(id))
+            .block_on(servers.agent_session(id))
             .expect("Agent grant required");
         runtime().block_on(client.capabilities()).unwrap();
         let nonce = uuid::Uuid::new_v4().to_string();
@@ -847,18 +847,18 @@ fn an_installed_host_serves_a_disposable_cross_platform_workspace() {
         wait("Agent withdrawal", Duration::from_secs(120), || {
             !client.is_open()
         });
-        assert!(runtime().block_on(hosts.agent_session(id)).is_err());
+        assert!(runtime().block_on(servers.agent_session(id)).is_err());
         assert_eq!(read(path).0, b"v2\r\n");
     } else {
         assert!(
-            runtime().block_on(hosts.agent_session(id)).is_err(),
+            runtime().block_on(servers.agent_session(id)).is_err(),
             "expected files only"
         );
     }
-    let open = runtime().block_on(hosts.files(id)).unwrap();
+    let open = runtime().block_on(servers.files(id)).unwrap();
     eprintln!("Now stop sharing the test folder on the sharing computer.");
     wait("folder removal", Duration::from_secs(120), || {
-        runtime().block_on(hosts.catalog()).is_ok_and(|devices| {
+        runtime().block_on(servers.catalog()).is_ok_and(|devices| {
             !devices
                 .iter()
                 .any(|d| d.folders.iter().any(|f| &f.id == id && f.state == "active"))
@@ -869,7 +869,7 @@ fn an_installed_host_serves_a_disposable_cross_platform_workspace() {
             .block_on(open.request(&Request::Read { path: path.into() }))
             .is_err()
     );
-    hosts.close(id);
+    servers.close(id);
     assert!(request(Request::Read { path: path.into() }).is_err());
     println!(
         "\nPAIR_OK {} {} {mode} {code}",

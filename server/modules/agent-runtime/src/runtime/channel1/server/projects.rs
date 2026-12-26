@@ -22,7 +22,7 @@ pub(super) struct PersonalDirectory {
 }
 
 fn unavailable() -> SessionPortError {
-    SessionPortError::unavailable("The Host could not read the chat directory.")
+    SessionPortError::unavailable("The Server could not read the chat directory.")
 }
 fn denied() -> SessionPortError {
     SessionPortError::permission_denied("The chat folder is not available.")
@@ -96,7 +96,9 @@ impl AgentSessionService {
         };
         // Only the authenticated personal home represents the computer. An
         // explicit folder grant keeps its existing exact-root list and controls.
-        if self.machine_kind == MachineKind::RemoteHost && grant != Some(directory.home.as_path()) {
+        if self.machine_kind == MachineKind::RemoteComputer
+            && grant != Some(directory.home.as_path())
+        {
             return Err(denied());
         }
         Ok(directory)
@@ -107,7 +109,7 @@ impl AgentSessionService {
         grant: Option<PathBuf>,
         session: &str,
     ) -> Result<Option<PathBuf>, SessionPortError> {
-        if self.machine_kind != MachineKind::RemoteHost {
+        if self.machine_kind != MachineKind::RemoteComputer {
             return Ok(grant);
         }
         let Ok(dir) = self.project_store(grant.as_deref()) else {
@@ -267,7 +269,7 @@ impl AgentSessionService {
         }
         // Only the Server can select the scope. An exact grant never reads the
         // computer's projects, their names, clocks, or any sibling's catalog.
-        if self.machine_kind == MachineKind::RemoteHost {
+        if self.machine_kind == MachineKind::RemoteComputer {
             let root = grant.ok_or_else(denied)?;
             let scope = match &self.directory {
                 DirectoryAccess::Folder => {
@@ -298,7 +300,7 @@ impl AgentSessionService {
             }
         }
         let dir = self.project_store(grant)?;
-        let remote = self.machine_kind == MachineKind::RemoteHost;
+        let remote = self.machine_kind == MachineKind::RemoteComputer;
         let read = |expected, batch| {
             let data = runtime()
                 .block_on(dir.store.projects(expected, batch))

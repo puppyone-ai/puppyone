@@ -91,13 +91,13 @@ use std::{
 };
 
 /// The way to the signed-in account's computers' ServerConnections for its cloud
-/// computers (ADR-025 decision A): every new cloud computer runs a Host, so
+/// computers (ADR-025 decision A): every new cloud computer runs a Server, so
 /// its Agents are reached like any other computer's, whether or not Other
 /// computers is offered. One pool per account; another account's
 /// connections end when it changes.
 struct AccountConnections {
     authority: String,
-    hosts: Arc<ServerConnections>,
+    servers: Arc<ServerConnections>,
 }
 impl Global for AccountConnections {}
 
@@ -173,20 +173,20 @@ fn pool_for(
     let authority = account_key(&binding);
     if let Some(current) = cx.try_global::<AccountConnections>() {
         if current.authority == authority {
-            return current.hosts.clone();
+            return current.servers.clone();
         }
-        current.hosts.close_all();
+        current.servers.close_all();
     }
-    let hosts = ServerConnections::new(Arc::new(CloudGateway {
+    let servers = ServerConnections::new(Arc::new(CloudGateway {
         broker,
         binding,
         cancel: Default::default(),
     }));
     cx.set_global(AccountConnections {
         authority,
-        hosts: hosts.clone(),
+        servers: servers.clone(),
     });
-    hosts
+    servers
 }
 
 /// Synchronize incoming connections and passive discovery independently.
@@ -229,7 +229,7 @@ pub fn refresh_computers(retry: bool, cx: &mut App) {
             .as_ref()
             .is_none_or(|b| account_key(b) != pool.authority)
     {
-        pool.hosts.close_all();
+        pool.servers.close_all();
         cx.remove_global::<AccountConnections>();
     }
     let binding = binding.filter(|_| enabled);
@@ -261,7 +261,7 @@ pub struct DesktopComputerDirectory {
     /// `[api, user, instance, generation]` of the session read for.
     authority: Option<String>,
     /// The access side for that session.
-    hosts: Option<Arc<ServerConnections>>,
+    servers: Option<Arc<ServerConnections>>,
     directory: ComputerDirectory,
     visibility: visibility::Visibility,
     reporting_pause: bool,
@@ -285,7 +285,7 @@ pub fn global(cx: &mut App) -> Entity<DesktopComputerDirectory> {
     }
     let catalog = cx.new(|_| DesktopComputerDirectory {
         authority: None,
-        hosts: None,
+        servers: None,
         directory: ComputerDirectory::default(),
         visibility: Default::default(),
         reporting_pause: false,
@@ -301,7 +301,7 @@ pub fn global(cx: &mut App) -> Entity<DesktopComputerDirectory> {
     catalog.update(cx, |_, cx| {
         cx.observe(&agents, |catalog, agents, cx| {
             if catalog.authority.is_some() && !catalog.reauth {
-                catalog.set_managed(agents.read(cx).linked_hosts(), cx);
+                catalog.set_managed(agents.read(cx).linked_computers(), cx);
             }
         })
         .detach();
@@ -358,8 +358,9 @@ impl DesktopComputerDirectory {
                 &binding.user,
             );
             let agents = crate::features::cloud::agent_compute::store::global_computer_agents(cx);
-            self.directory.set_managed(agents.read(cx).linked_hosts());
-            self.hosts = Some(pool_for(broker, binding.clone(), cx));
+            self.directory
+                .set_managed(agents.read(cx).linked_computers());
+            self.servers = Some(pool_for(broker, binding.clone(), cx));
             cx.notify();
         }
         if !self.reauth && is_removed(&binding) {
@@ -370,7 +371,7 @@ impl DesktopComputerDirectory {
         if self.reauth || !visible || self.reading() || !(retry || stale) {
             return;
         }
-        let Some(hosts) = self.hosts.clone() else {
+        let Some(servers) = self.servers.clone() else {
             return;
         };
         let Some(ticket) = self.directory.begin() else {
@@ -378,7 +379,7 @@ impl DesktopComputerDirectory {
         };
         let task = cx
             .background_executor()
-            .spawn(async move { runtime().block_on(read_inventory(&hosts)) });
+            .spawn(async move { runtime().block_on(read_inventory(&servers)) });
         cx.spawn(async move |this, cx| {
             let result = task.await.map_err(DirectoryFailure::from);
             let _ = this.update(cx, |s, cx| {
@@ -391,7 +392,7 @@ impl DesktopComputerDirectory {
                     s.end_access(cx);
                     return;
                 }
-                let Some(pool) = &s.hosts else { return };
+                let Some(pool) = &s.servers else { return };
                 let Some(again) = s.directory.finish_connected(ticket, result, pool) else {
                     return;
                 };
@@ -424,7 +425,7 @@ impl DesktopComputerDirectory {
         if let Some(pool) = cx.try_global::<AccountConnections>()
             && self.authority.as_ref() == Some(&pool.authority)
         {
-            pool.hosts.close_all();
+            pool.servers.close_all();
             cx.remove_global::<AccountConnections>();
         }
         self.reset();
@@ -432,7 +433,7 @@ impl DesktopComputerDirectory {
         cx.notify();
     }
 
-    // The local Host has already stopped or resumed serving. Publish only
+    // The local Server has already stopped or resumed serving. Publish only
     // that fact, never take orders from the catalog. Retry on a later refresh.
     fn reconcile_pause(&mut self, cx: &mut Context<Self>) {
         if self.reporting_pause || self.fixture || self.reauth {
@@ -489,8 +490,8 @@ impl DesktopComputerDirectory {
     fn reset(&mut self) {
         self.visibility = Default::default();
         self.reporting_pause = false;
-        if let Some(hosts) = self.hosts.take() {
-            hosts.close_all();
+        if let Some(servers) = self.servers.take() {
+            servers.close_all();
         }
         self.directory.reset();
         self.pending = false;
@@ -518,8 +519,8 @@ impl DesktopComputerDirectory {
     pub fn is_fixture(&self) -> bool {
         self.fixture
     }
-    pub fn hosts(&self) -> Option<Arc<ServerConnections>> {
-        self.hosts.clone()
+    pub fn servers(&self) -> Option<Arc<ServerConnections>> {
+        self.servers.clone()
     }
     #[cfg(test)]
     pub fn devices(&self) -> &[Device] {
@@ -585,8 +586,8 @@ impl DesktopComputerDirectory {
     /// `host:revoke-device` after the owner's confirmation: the computer
     /// leaves the owner's computers and the catalog is read again.
     pub fn revoke_access(&mut self, device: String, cx: &mut Context<Self>) {
-        let Some(hosts) = self
-            .hosts
+        let Some(servers) = self
+            .servers
             .clone()
             .filter(|_| !self.pending && self.can_revoke(&device, cx))
         else {
@@ -595,7 +596,7 @@ impl DesktopComputerDirectory {
         self.pending = true;
         self.action_error = None;
         cx.notify();
-        let scope = hosts.clone();
+        let scope = servers.clone();
         let Some(peer) = self.other_device(&device) else {
             return;
         };
@@ -604,11 +605,11 @@ impl DesktopComputerDirectory {
         let target = registration.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { runtime().block_on(hosts.revoke(&target)) });
+            .spawn(async move { runtime().block_on(servers.revoke(&target)) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
-                if !s.hosts.as_ref().is_some_and(|h| Arc::ptr_eq(h, &scope)) {
+                if !s.servers.as_ref().is_some_and(|h| Arc::ptr_eq(h, &scope)) {
                     return;
                 }
                 s.pending = false;
@@ -657,11 +658,11 @@ impl DesktopComputerDirectory {
 
     // An existing folder lease must not survive discovery of a local or VM alias.
     fn routes_changed(&self, cx: &mut Context<Self>) {
-        if let Some(hosts) = &self.hosts {
+        if let Some(servers) = &self.servers {
             for device in self.registry().devices() {
                 if !self.registry().is_peer(device) {
                     for path in &device.folders {
-                        hosts.close(&path.id);
+                        servers.close(&path.id);
                     }
                 }
             }
@@ -705,7 +706,7 @@ impl DesktopComputerDirectory {
                 actions: None,
                 modified: None,
                 cloud_organization: None,
-                host_folder: None,
+                shared_folder_id: None,
                 remote: Some(project_folder(device, folder, self.device_label(device))),
             }));
         }
@@ -716,7 +717,7 @@ impl DesktopComputerDirectory {
     pub fn tools_target(&self, remote: &RemoteFolder) -> Option<Target> {
         let (current, _) = self.remote_folder_for(&remote.device, Some(&remote.folder))?;
         Some(Target {
-            hosts: self.hosts()?,
+            servers: self.servers()?,
             device: current.device,
             folder: current.folder,
             host: current.host,
@@ -727,7 +728,7 @@ impl DesktopComputerDirectory {
     /// Remote paths belong to the peer, never to the local filesystem.
     pub fn path_hint(&self, device: &str, folder: &str) -> Option<String> {
         let (peer, grant) = self.resolve(device, Some(folder), Capability::Read)?;
-        self.hosts.as_ref()?.display_path(&peer.id, &grant.id)
+        self.servers.as_ref()?.display_path(&peer.id, &grant.id)
     }
 
     /// A more recent disconnect from the status feed vetoes a stale catalog.
@@ -839,14 +840,14 @@ impl DesktopComputerDirectory {
     #[cfg(test)]
     pub fn install(
         &mut self,
-        hosts: Arc<ServerConnections>,
+        servers: Arc<ServerConnections>,
         devices: Vec<Device>,
         cx: &mut Context<Self>,
     ) {
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx).unwrap();
         self.authority = Some(account_key(&binding));
         self.visibility = Default::default();
-        self.hosts = Some(hosts);
+        self.servers = Some(servers);
         self.replace_for_test(devices);
         self.read_at = Some(Instant::now());
         cx.notify();

@@ -156,7 +156,7 @@ fn open_destination(target: WorkspaceTarget, cancel: Cancellation, cx: &App) -> 
             if !remote.writable {
                 return None;
             }
-            let hosts = catalog.hosts()?;
+            let servers = catalog.servers()?;
             let opened = device::Opened {
                 api: binding.environment.api().to_owned(),
                 account: binding.user.clone(),
@@ -166,7 +166,7 @@ fn open_destination(target: WorkspaceTarget, cancel: Cancellation, cx: &App) -> 
                 host: remote.host,
                 writable: remote.writable,
             };
-            Some(Box::new(move || device::open(hosts, opened)))
+            Some(Box::new(move || device::open(servers, opened)))
         }
         WorkspaceTarget::Cloud(project_id) => Some(Box::new(move || {
             opening::prepare(

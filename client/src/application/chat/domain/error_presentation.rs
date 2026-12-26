@@ -61,7 +61,7 @@ impl TurnEndingPresentation {
 }
 
 /// A failed turn says so in words true on any computer and gives its
-/// `reason` (the Agent's own sentence, or the Host's when the turn never
+/// `reason` (the Agent's own sentence, or the Server's when the turn never
 /// reached the Agent); its `code` stays in the diagnostics, for whoever
 /// looks into it. Other endings keep their own sentence and code.
 pub fn present_turn_ending(

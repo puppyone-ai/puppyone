@@ -31,7 +31,7 @@ pub struct SharedFolder {
     pub name: String,
     pub writable: bool,
     pub root_path: PathBuf,
-    /// Verified by this Host's registry. Older ServerConnections fail closed.
+    /// Verified by this Server's registry. Older ServerConnections fail closed.
     #[serde(default)]
     pub personal_home: bool,
     #[serde(default)]
@@ -72,8 +72,8 @@ pub struct LocalServerStatus {
 }
 
 impl LocalServerStatus {
-    /// A local Host advertises its own authority. No field from GET /hosts
-    /// can make a different account, an old Host or a cloud VM personal.
+    /// A local Server advertises its own authority. No field from GET /hosts
+    /// can make a different account, an old Server or a cloud VM personal.
     pub fn owner_paths(&self) -> bool {
         self.personal_owner
             && self.supported.is_some_and(|access| {
@@ -102,7 +102,7 @@ impl LocalServerStatus {
 
 type Account = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
 
-/// The Host engine's session statuses as its control channel tells them,
+/// The Server engine's session statuses as its control channel tells them,
 /// for the status reporter.
 #[derive(Default)]
 pub struct LocalServerStatuses {
@@ -170,7 +170,7 @@ pub struct LocalServerConnection {
     pub marks: Vec<(PathBuf, Option<String>)>,
     /// The person last signed in here, once known.
     last_user: Option<Option<String>>,
-    /// The sign-in the Host last heard of (including broker instance): another one
+    /// The sign-in the Server last heard of (including broker instance): another one
     /// changes whom its PuppyOne compute bills.
     lent: Option<Option<Binding>>,
     /// Whether this profile participates in automatic account discovery.
@@ -198,7 +198,7 @@ pub fn global(cx: &mut App) -> Entity<LocalServerConnection> {
         connecting: false,
         announcing: false,
         automatic_access_enabled: false,
-        automatic_presence: crate::platform::paths::automatic_host_presence(),
+        automatic_presence: crate::platform::paths::automatic_server_presence(),
         presence_retry: None,
         account: Arc::default(),
         status: None,
@@ -578,7 +578,7 @@ impl LocalServerConnection {
         );
     }
 
-    /// Tells the Host to read this App's model connections and sign-in
+    /// Tells the Server to read this App's model connections and sign-in
     /// again (it bills PuppyOne compute to the person signed in here).
     fn models_changed(&self) {
         if let Some(peer) = self.peer.clone().filter(|p| !p.is_closed()) {
@@ -587,7 +587,7 @@ impl LocalServerConnection {
             });
         }
     }
-    /// Attach to the shared Host and lend it this client's sign-in.
+    /// Attach to the shared Server and lend it this client's sign-in.
     /// Only the official app starts the service. Never replace a running peer.
     pub fn ensure(&mut self, start: bool, cx: &mut Context<Self>) {
         if self.peer.as_ref().is_some_and(|p| !p.is_closed()) || self.connecting {
@@ -605,7 +605,7 @@ impl LocalServerConnection {
         if !start {
             return;
         }
-        // Temporary UI executables can only attach to the installed Host.
+        // Temporary UI executables can only attach to the installed Server.
         let manage_host = !crate::features::ui_templates::developer_mode();
         self.sync_account(cx);
         self.connecting = true;
@@ -671,36 +671,36 @@ impl LocalServerConnection {
                                 break;
                             }
                         }
-                        found.ok_or("PuppyOne Host did not start.")?
+                        found.ok_or("PuppyOne Server did not start.")?
                     }
                     Err(error) => return Err(error),
                 };
-                // Apply the same handshake to a found Host and to the
+                // Apply the same handshake to a found Server and to the
                 // winner of a concurrent launch. Older peers without a
                 // protocol must match the UI build exactly.
                 let status = peer.call("status", json!({})).await?;
                 if !cfg!(test) {
                     let compatible = match status.get("hostProtocol") {
-                        Some(v) => v.as_u64() == Some(control::HOST_PROTOCOL),
+                        Some(v) => v.as_u64() == Some(control::SERVER_PROTOCOL),
                         None => {
                             status["appVersion"].as_str()
                                 == Some(super::server_process::app_version().as_str())
                         }
                     };
                     if !compatible {
-                        return Err("Update PuppyOne to connect to this Host.".to_owned());
+                        return Err("Update PuppyOne to connect to this Server.".to_owned());
                     }
                     if !status["machineId"].is_null() {
                         let id = serde_json::from_value::<uuid::Uuid>(status["machineId"].clone())
-                            .map_err(|_| "Invalid local Host identity.")?;
+                            .map_err(|_| "Invalid local Server identity.")?;
                         if !path.parent().is_some_and(|root| {
-                            crate::platform::paths::verify_host_machine(root, id)
+                            crate::platform::paths::verify_server_machine(root, id)
                         }) {
-                            return Err("Local Host profile changed.".to_owned());
+                            return Err("Local Server profile changed.".to_owned());
                         }
                     }
                 }
-                // A signed-in client can initialize an unconfigured Host.
+                // A signed-in client can initialize an unconfigured Server.
                 // Switching an existing deployment belongs to ensurePresence.
                 let binding = account.lock().unwrap().as_ref().map(|(_, b)| b.clone());
                 let status = if let Some(binding) = binding
@@ -726,7 +726,7 @@ impl LocalServerConnection {
                 s.connecting = false;
                 if let Ok((peer, status)) = result {
                     if let Some(models) = crate::features::model_connections::installed(cx) {
-                        let mut changes = models.host_changes();
+                        let mut changes = models.server_changes();
                         let peer = peer.clone();
                         runtime().spawn(async move {
                             while changes.changed().await.is_ok() && !peer.is_closed() {
@@ -779,7 +779,7 @@ impl LocalServerConnection {
                 self.refresh(cx);
             }
             "revoked" => {
-                // A delayed Host event for an earlier alias/login must not
+                // A delayed Server event for an earlier alias/login must not
                 // clear the new account. Confirm retirement with the broker.
                 let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx)
                 else {
@@ -818,7 +818,7 @@ impl LocalServerConnection {
         done: impl FnOnce(&mut Self, Result<Value, String>, &mut Context<Self>) + 'static,
     ) {
         let Some(peer) = self.peer.clone().filter(|p| !p.is_closed()) else {
-            done(self, Err("PuppyOne Host is unavailable.".into()), cx);
+            done(self, Err("PuppyOne Server is unavailable.".into()), cx);
             return;
         };
         let task = cx
@@ -839,7 +839,7 @@ impl LocalServerConnection {
     }
 
     /// The registration reply only carries an id. Read current permissions
-    /// from the sharing Host before presenting that folder's settings.
+    /// from the sharing Server before presenting that folder's settings.
     pub fn refresh_then(
         &mut self,
         cx: &mut Context<Self>,
@@ -864,7 +864,7 @@ impl LocalServerConnection {
         }
     }
     /// Profile identity is an IPC fact. Only its registration aliases
-    /// require the exact account and deployment currently lent to the Host.
+    /// require the exact account and deployment currently lent to the Server.
     pub(super) fn local_machine(&self, binding: Option<&Binding>) -> super::LocalMachine {
         let device_id = self.status.as_ref().and_then(|s| s.machine_id);
         let Some(binding) = binding else {

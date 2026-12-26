@@ -1,4 +1,4 @@
-//! Native view of a scoped Host catalog. The Host, not the phone's icon map,
+//! Native view of a scoped Server catalog. The Server, not the phone's icon map,
 //! supplies the provider identity, readiness and model choices.
 use crate::{AgentModelInfo, MobileError, SharedFolder};
 use po_client::server_access::agent::channel::CatalogStart;
@@ -171,7 +171,7 @@ pub struct ServerAgentFeed {
 #[uniffi::export]
 impl SharedFolder {
     pub fn agent_feed(self: Arc<Self>, refresh: bool) -> Result<Arc<ServerAgentFeed>, MobileError> {
-        let start = CatalogStart::Load(self.host_client()?, refresh);
+        let start = CatalogStart::Load(self.agent_client()?, refresh);
         Ok(Arc::new(ServerAgentFeed {
             folder: self,
             cursor: tokio::sync::Mutex::new(Some(start)),
@@ -182,7 +182,7 @@ impl SharedFolder {
 
 #[uniffi::export]
 impl ServerAgentFeed {
-    /// Yields ready options, then any pending login recheck, then Host changes.
+    /// Yields ready options, then any pending login recheck, then Server changes.
     pub async fn next_agents(&self) -> Result<Option<Arc<ServerAgentCatalog>>, MobileError> {
         let mut cursor = self.cursor.lock().await;
         let Some(start) = cursor.take() else {

@@ -71,7 +71,7 @@ final class WorkspaceFiles {
         let visit = cache
         let rows = try await visit.folderReads.read(path) { [self] in
             if let files = backend.files {
-                let root = path.isEmpty && directory.computer(cid)?.isPersonalHost == true
+                let root = path.isEmpty && directory.computer(cid)?.isPersonalComputer == true
                 return try await files.listFiles(computerId: cid, path: path.joined(separator: "/")).map { entry in
                     var item = FileItem(core: entry)
                     if root { item.grant = entry.path }

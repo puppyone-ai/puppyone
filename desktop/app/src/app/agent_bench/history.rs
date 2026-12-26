@@ -39,7 +39,7 @@ impl AgentBenchLauncher {
         let browser = if let Some((device_id, folder_id)) =
             ConnectionTarget::remote_target_from_tab_root(&root)
         {
-            self.remote_host_history(device_id, folder_id, window, cx)
+            self.remote_computer_history(device_id, folder_id, window, cx)
         } else {
             match cloud_project
                 .as_deref()
@@ -373,7 +373,7 @@ impl AgentBenchLauncher {
             self.clear_history_opening(tab, cx);
             return;
         };
-        match self.remote_host_chat_for(
+        match self.remote_computer_chat_for(
             device_id,
             folder_id,
             &root,

@@ -829,7 +829,7 @@ impl AgentBenchLauncher {
 
     /// Both peer and VM sign-ins use the target's fixed Agent launcher.
     /// The Host validates the executable and the folder grant on each open.
-    fn place_host_sign_in(
+    fn place_server_sign_in(
         &self,
         target: crate::features::computers::Target,
         agent: &str,
@@ -868,7 +868,7 @@ impl AgentBenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let Some(hosts) = crate::features::computers::account_connections(cx) else {
+        let Some(servers) = crate::features::computers::account_connections(cx) else {
             return;
         };
         let is_global = workbench.read(cx).is_global_tabs();
@@ -885,13 +885,13 @@ impl AgentBenchLauncher {
             root
         };
         let target = crate::features::computers::Target {
-            hosts,
-            device: sign_in.host.device_id.clone(),
-            folder: sign_in.host.folder_id.clone(),
-            host: sign_in.host.name.clone(),
+            servers,
+            device: sign_in.endpoint.device_id.clone(),
+            folder: sign_in.endpoint.folder_id.clone(),
+            host: sign_in.endpoint.name.clone(),
             capabilities: vec!["folder.agent".into()],
         };
-        let Some(view) = self.place_host_sign_in(target, &sign_in.agent, tab_root, window, cx)
+        let Some(view) = self.place_server_sign_in(target, &sign_in.agent, tab_root, window, cx)
         else {
             return;
         };
@@ -3068,7 +3068,7 @@ impl AgentBenchLauncher {
     }
 
     /// Revalidate both identities and today's grant before opening history or a chat.
-    pub(super) fn remote_host(
+    pub(super) fn remote_computer(
         device_id: &str,
         folder_id: &str,
         cx: &App,
@@ -3078,8 +3078,8 @@ impl AgentBenchLauncher {
         let (device, folder) = catalog
             .remote_agent_for(device_id, Some(folder_id))
             .ok_or_else(denied)?;
-        let hosts = catalog.hosts().ok_or_else(denied)?;
-        hosts
+        let servers = catalog.servers().ok_or_else(denied)?;
+        servers
             .bind_folder(device_id, folder_id)
             .map_err(|_| denied())?;
         let name = catalog.device_label(device);
@@ -3088,24 +3088,24 @@ impl AgentBenchLauncher {
         } else {
             crate::localization::tf("hosts.paths.askIn", &[("folder", device.path_label(folder).into())])
         };
-        Ok((hosts, name, prompt))
+        Ok((servers, name, prompt))
     }
 
     /// The History of the other computer's folder `folder_id`.
-    pub(super) fn remote_host_history(
+    pub(super) fn remote_computer_history(
         &self,
         device_id: &str,
         folder_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Entity<HistoryBrowser>, String> {
-        let (hosts, device_name, _) = Self::remote_host(device_id, folder_id, cx)?;
+        let (servers, device_name, _) = Self::remote_computer(device_id, folder_id, cx)?;
         Ok(self
             .pool
-            .remote_host_history(hosts, folder_id, &device_name, window, cx))
+            .remote_computer_history(servers, folder_id, &device_name, window, cx))
     }
 
-    pub(super) fn remote_host_chat_for(
+    pub(super) fn remote_computer_chat_for(
         &mut self,
         device_id: &str,
         folder_id: &str,
@@ -3114,10 +3114,10 @@ impl AgentBenchLauncher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Rc<dyn AgentBenchItem>, String> {
-        let (hosts, device_name, prompt) = Self::remote_host(device_id, folder_id, cx)?;
+        let (servers, device_name, prompt) = Self::remote_computer(device_id, folder_id, cx)?;
         let (sid, expected) = saved;
         let port = crate::features::session_ports::LazyRemoteAgentSessionPort::new(
-            hosts,
+            servers,
             folder_id.to_owned(),
             device_name,
         );
@@ -3131,7 +3131,7 @@ impl AgentBenchLauncher {
         };
         let item = self
             .pool
-            .remote_host_chat(start, prompt, tab_root, window, cx);
+            .remote_computer_chat(start, prompt, tab_root, window, cx);
         Ok(Rc::new(item))
     }
 
@@ -3153,7 +3153,7 @@ impl AgentBenchLauncher {
                 let sid = thread.as_deref().ok_or_else(|| {
                     crate::localization::t("agent.history.openError.sessionNotFound").to_string()
                 })?;
-                return self.remote_host_chat_for(
+                return self.remote_computer_chat_for(
                     &device_id,
                     &folder_id,
                     root,

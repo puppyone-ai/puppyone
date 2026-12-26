@@ -7,19 +7,19 @@ use core::prelude::v1::test;
 fn shared_protocol_and_legacy_versions_are_checked_separately() {
     use po_client::server_access::{
         agent_session::{local_socket::LocalWelcome, protocol::AGENT_SESSION_PROTOCOL_VERSION},
-        control::HOST_PROTOCOL,
+        control::SERVER_PROTOCOL,
     };
     let mut hello = LocalWelcome {
         machine_id: None,
         protocol_version: AGENT_SESSION_PROTOCOL_VERSION,
-        host_version: "0.6.0".to_owned(),
-        host_protocol: None,
+        server_version: "0.6.0".to_owned(),
+        server_protocol: None,
     };
     assert!(hello.compatible("0.6.0"));
     assert!(!hello.compatible("0.7.0"));
-    hello.host_protocol = Some(HOST_PROTOCOL);
+    hello.server_protocol = Some(SERVER_PROTOCOL);
     assert!(hello.compatible("0.7.0"));
-    hello.host_protocol = Some(HOST_PROTOCOL + 1);
+    hello.server_protocol = Some(SERVER_PROTOCOL + 1);
     assert!(!hello.compatible("0.6.0"));
 }
 
@@ -67,7 +67,7 @@ fn different_builds_share_a_compatible_host() {
         assert!(std::time::Instant::now() < deadline, "the Host answers");
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    assert_eq!(endpoint.host_version, "0.6.0");
+    assert_eq!(endpoint.server_version, "0.6.0");
     assert!(connect_at(&data_dir, "0.7.0", || started += 1).is_ok());
     assert_eq!(started, 1);
 

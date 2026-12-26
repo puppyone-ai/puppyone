@@ -24,7 +24,7 @@ pub enum StatusAction {
     SignIn {
         label: String,
     },
-    /// Ask the computer's Host again (after signing in elsewhere).
+    /// Ask the computer's Server again (after signing in elsewhere).
     CheckAgain,
     Retry,
 }
@@ -112,7 +112,7 @@ pub fn status_row_for(
             say("cloud.computer.status.signingIn"),
             vec![StatusAction::CheckAgain],
         ),
-        Readiness::NoHost => row(
+        Readiness::NoServer => row(
             StatusTone::Failed,
             t("cloud.computer.noHost").to_owned(),
             vec![StatusAction::CheckAgain],

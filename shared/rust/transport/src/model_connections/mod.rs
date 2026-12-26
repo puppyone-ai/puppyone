@@ -51,7 +51,7 @@ pub trait ComputeAccount: Send + Sync {
     /// A PuppyOne Server's own access and the binding it bills, when this
     /// account is a Host's: no person is signed in here, and the Host
     /// streams with a model token instead (ADR-025 C).
-    fn host(
+    fn server(
         &self,
     ) -> Option<(
         Arc<server_access::ServerAccess>,
@@ -172,7 +172,7 @@ pub type BoxedResultFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> +
 pub trait ModelConnectionsPort: Send + Sync + std::any::Any {
     fn as_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync>;
     fn subscribe(&self) -> tokio::sync::watch::Receiver<Arc<ModelConnectionSnapshot>>;
-    fn host_changes(&self) -> tokio::sync::watch::Receiver<u64>;
+    fn server_changes(&self) -> tokio::sync::watch::Receiver<u64>;
     fn snapshot(&self) -> Arc<ModelConnectionSnapshot>;
     fn set_payments(self: Arc<Self>, enabled: bool);
     fn refresh_managed(self: Arc<Self>, force: bool);
@@ -231,7 +231,7 @@ impl ModelConnectionsPort for FallbackModelConnectionsPort {
     fn subscribe(&self) -> tokio::sync::watch::Receiver<Arc<ModelConnectionSnapshot>> {
         self.tx.subscribe()
     }
-    fn host_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+    fn server_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.host_changes_tx.subscribe()
     }
     fn snapshot(&self) -> Arc<ModelConnectionSnapshot> {

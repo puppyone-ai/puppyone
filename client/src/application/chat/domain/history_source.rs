@@ -1,5 +1,5 @@
 //! Shared conversation-history source contract: where a History browser's
-//! conversations come from. The Local Host's `ConversationHistoryController`
+//! conversations come from. The Local Server's `ConversationHistoryController`
 //! is one implementation; a Cloud target's session locator is another.
 use crate::agent::contract::dto::{
     CatalogCoverage, RuntimeCatalogEntry, SessionDiscovery, SessionMetadata,

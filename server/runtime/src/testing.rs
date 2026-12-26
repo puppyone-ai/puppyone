@@ -23,7 +23,7 @@ pub const DEVICE: &str = "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f";
 pub const ACCOUNT: &str = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";
 
 /// Model the desktop's control service, including its native Agent endpoint.
-pub fn personal_host(
+pub fn personal_server(
     dir: std::path::PathBuf,
     app_data: Vec<std::path::PathBuf>,
     version: &str,
@@ -401,7 +401,7 @@ pub mod agent_peer {
             let mut runs = self.runs.lock().unwrap();
             Ok(match request {
                 Request::Capabilities { .. } => Response::Capabilities {
-                    capabilities: MachineCapabilities::remote_host(self.agent.providers()),
+                    capabilities: MachineCapabilities::remote_computer(self.agent.providers()),
                 },
                 Request::Submit { turn } => {
                     let mut run = DurableRun {

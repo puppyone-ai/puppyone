@@ -208,7 +208,7 @@ impl AgentSidebar {
 
     /// Only the Host assigns saved chats. Unsent panes, terminals and legacy
     /// records keep the existing client-side projection until a binding arrives.
-    fn host_buckets<'a>(
+    fn computer_buckets<'a>(
         &self,
         s: &'a Sessions,
         machine: &Machine,
@@ -366,7 +366,7 @@ impl AgentSidebar {
         cx: &App,
     ) -> SidebarLayout {
         let machine = &desc.machine;
-        let buckets = self.host_buckets(s, machine, query);
+        let buckets = self.computer_buckets(s, machine, query);
         let mut leaves = HashMap::new();
         for b in &buckets {
             if matches!(b.key, Group::Folder(_)) {

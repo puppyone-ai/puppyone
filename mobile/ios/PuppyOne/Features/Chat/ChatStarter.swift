@@ -26,7 +26,7 @@ struct ChatStarter: View {
     }
     @State private var agent: AgentKind = .puppy
     private var personal: Bool {
-        place.flatMap { store.directory.computer($0.cid) }?.isPersonalHost == true
+        place.flatMap { store.directory.computer($0.cid) }?.isPersonalComputer == true
     }
     @State private var model: String?
     @State private var effort: String?

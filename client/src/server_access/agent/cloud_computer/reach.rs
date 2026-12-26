@@ -12,42 +12,42 @@ use crate::{
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Where a cloud computer's Host shares its workspace for Agents.
+/// Where a cloud computer's Server shares its workspace for Agents.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CloudComputerHost {
+pub struct CloudComputerEndpoint {
     pub device_id: String,
     pub folder_id: String,
     /// What the computer is called among the person's computers.
     pub name: String,
 }
 
-/// Wakes a cloud computer and finds its Host (it blocks: off the UI thread).
-pub type Reach = Arc<dyn Fn() -> Result<CloudComputerHost, SessionPortError> + Send + Sync>;
+/// Wakes a cloud computer and finds its Server (it blocks: off the UI thread).
+pub type Reach = Arc<dyn Fn() -> Result<CloudComputerEndpoint, SessionPortError> + Send + Sync>;
 
-/// What waiting for the computer's Host reports as its phase.
-pub const HOST_PHASE: &str = "host";
+/// What waiting for the computer's Server reports as its phase.
+pub const SERVER_PHASE: &str = "host";
 
 /// Wakes `project_id`'s cloud computer, then waits (up to
-/// [`Pace::host_wait`]) until its Host has enrolled and answers among the
-/// person's computers in `hosts`.
+/// [`Pace::server_wait`]) until its Server has enrolled and answers among the
+/// person's computers in `servers`.
 pub fn reach(
     client: &Client,
-    hosts: &ServerConnections,
+    servers: &ServerConnections,
     project_id: &str,
     pace: Pace,
-) -> Result<CloudComputerHost, SessionPortError> {
-    reach_with(client, hosts, project_id, pace, |_| {})
+) -> Result<CloudComputerEndpoint, SessionPortError> {
+    reach_with(client, servers, project_id, pace, |_| {})
 }
 
 /// [`reach()`], saying each phase on the way: the computer's own (`queued`,
-/// `starting`, ...), then [`HOST_PHASE`] while its Host is awaited.
+/// `starting`, ...), then [`SERVER_PHASE`] while its Server is awaited.
 pub fn reach_with(
     client: &Client,
-    hosts: &ServerConnections,
+    servers: &ServerConnections,
     project_id: &str,
     pace: Pace,
     mut on_phase: impl FnMut(&str),
-) -> Result<CloudComputerHost, SessionPortError> {
+) -> Result<CloudComputerEndpoint, SessionPortError> {
     let computer = open_and_wait_until_running_detailed(client, project_id, pace, &mut on_phase)
         .map_err(|error| {
             SessionPortError::new(
@@ -56,15 +56,15 @@ pub fn reach_with(
                 true,
             )
         })?;
-    on_phase(HOST_PHASE);
-    let deadline = Instant::now() + pace.host_wait;
-    let mut device = computer.host_device_id;
+    on_phase(SERVER_PHASE);
+    let deadline = Instant::now() + pace.server_wait;
+    let mut device = computer.server_device_id;
     loop {
         if let Some(id) = device.as_deref() {
-            match blocking(hosts.catalog()) {
+            match blocking(servers.catalog()) {
                 Ok(devices) => {
                     if let Some(found) = answering(&devices, id) {
-                        hosts
+                        servers
                             .bind_folder(&found.device_id, &found.folder_id)
                             .map_err(|_| {
                                 SessionPortError::new(
@@ -102,22 +102,22 @@ pub fn reach_with(
         if device.is_none()
             && let Ok(Some(status)) = client.status(project_id)
         {
-            device = status.host_device_id;
+            device = status.server_device_id;
         }
     }
 }
 
-/// The computer was set up before Agents ran on it: it has no Host, and
+/// The computer was set up before Agents ran on it: it has no Server, and
 /// waiting longer does not change that (a new cloud computer does).
-pub fn is_no_host(error: &SessionPortError) -> bool {
+pub fn is_missing_server(error: &SessionPortError) -> bool {
     error.code == SessionPortErrorCode::Unavailable && !error.retryable
 }
 
 /// The device `id` once it is online with a folder to share.
-fn answering(devices: &[Device], id: &str) -> Option<CloudComputerHost> {
+fn answering(devices: &[Device], id: &str) -> Option<CloudComputerEndpoint> {
     let device = devices.iter().find(|d| d.id.eq_ignore_ascii_case(id))?;
     let folder = device.resolve_folder(None, Capability::Agent)?;
-    Some(CloudComputerHost {
+    Some(CloudComputerEndpoint {
         device_id: device.id.clone(),
         folder_id: folder.id.clone(),
         name: device.name.clone(),

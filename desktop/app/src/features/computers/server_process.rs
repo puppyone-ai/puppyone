@@ -1,17 +1,17 @@
 //! This computer's Agent engine lives in the PuppyOne Server process
-//! (ADR-025, decision B): the App starts the Host when it launches, every
-//! window reaches the one engine over the local Host socket (so all windows
-//! see the same conversations, and turns outlive a window), and the Host
+//! (ADR-025, decision B): the App starts the Server when it launches, every
+//! window reaches the one engine over the local Server socket (so all windows
+//! see the same conversations, and turns outlive a window), and the Server
 //! answers other computers (Channel 1) from the same engine. A window never
-//! starts an engine of its own; when the Host is not there yet it says so
+//! starts an engine of its own; when the Server is not there yet it says so
 //! and the next try connects.
 //!
 //! Only tests and development captures run the engine in this process: a
-//! capture must leave no Host behind.
+//! capture must leave no Server behind.
 use gpui::App;
 use std::path::{Path, PathBuf};
 
-/// The Host build this App expects: the one it ships.
+/// The Server build this App expects: the one it ships.
 pub fn app_version() -> String {
     crate::platform::build_identity::current().version.clone()
 }
@@ -20,7 +20,7 @@ pub fn app_version() -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalServerEndpoint {
     pub data_dir: PathBuf,
-    pub host_version: String,
+    pub server_version: String,
 }
 
 impl LocalServerEndpoint {
@@ -29,7 +29,7 @@ impl LocalServerEndpoint {
     pub(crate) fn expected() -> Self {
         Self {
             data_dir: crate::platform::paths::server_data_dir(),
-            host_version: app_version(),
+            server_version: app_version(),
         }
     }
 }
@@ -49,7 +49,7 @@ fn capture_run() -> bool {
     false
 }
 
-/// Starts (or finds) this computer's Host when the App launches.
+/// Starts (or finds) this computer's Server when the App launches.
 pub fn start(cx: &mut App) {
     if in_process() {
         return;
@@ -57,11 +57,11 @@ pub fn start(cx: &mut App) {
     super::local_server(cx).update(cx, |link, cx| link.ensure(true, cx));
 }
 
-/// What a window says while it cannot reach the Host.
-pub const UNAVAILABLE: &str = "PuppyOne Host is starting. Try again in a moment.";
+/// What a window says while it cannot reach the Server.
+pub const UNAVAILABLE: &str = "PuppyOne Server is starting. Try again in a moment.";
 
-/// Verifies this window can reach the local Host's Channel 1 socket. When no
-/// compatible Host answers, the App requests a connection and the window
+/// Verifies this window can reach the local Server's Channel 1 socket. When no
+/// compatible Server answers, the App requests a connection and the window
 /// is told to try again. Only an absent service may be started.
 pub fn connect_window(cx: &mut App) -> Result<LocalServerEndpoint, String> {
     let mut start = false;
@@ -76,7 +76,7 @@ pub fn connect_window(cx: &mut App) -> Result<LocalServerEndpoint, String> {
     connected
 }
 
-/// [`connect_window`] for the Host serving `data_dir`, expected at
+/// [`connect_window`] for the Server serving `data_dir`, expected at
 /// `version`; `start` is called when the App must find the service.
 fn connect_at(
     data_dir: &Path,
@@ -88,14 +88,14 @@ fn connect_at(
     match probe {
         Ok(welcome) if welcome.compatible(version) => Ok(LocalServerEndpoint {
             data_dir: data_dir.to_path_buf(),
-            host_version: welcome.host_version,
+            server_version: welcome.server_version,
         }),
         Ok(_) => {
             start();
             Err(UNAVAILABLE.into())
         }
         Err(error) => {
-            po_platform::diagnosticln!("PuppyOne Host engine unavailable: {error}");
+            po_platform::diagnosticln!("PuppyOne Server unavailable: {error}");
             start();
             Err(UNAVAILABLE.into())
         }
@@ -105,7 +105,7 @@ fn connect_at(
 /// Gracefully asks the local PuppyOne Server serving `data_dir` to shut down
 /// before an in-place application update installs (critical on Windows, where
 /// a lingering `--puppyone-server` holds an OS image lock on `puppy-one-rust.exe`).
-/// Bounded to a few seconds and safe to call when no Host is running.
+/// Bounded to a few seconds and safe to call when no Server is running.
 pub fn stop_for_update(data_dir: &Path) {
     if in_process() {
         return;
@@ -143,11 +143,11 @@ pub fn stop_for_update(data_dir: &Path) {
     });
 }
 
-/// Runs the Host process with the engine: the same composition as the
-/// headless `puppyone-server` (the engine with the products, the local Host
+/// Runs the Server process with the engine: the same composition as the
+/// headless `puppyone-server` (the engine with the products, the local Server
 /// socket, Channel 1 on the same engine), with this app's data, the
 /// keychain and the release gate (which decides only whether it shares
-/// folders). Returns the Host's exit code.
+/// folders). Returns the Server's exit code.
 pub fn run(data_dir: &Path, version: &str) -> i32 {
     puppyone_server::run_process(&puppyone_server::ServerConfig {
         data_dir: data_dir.to_path_buf(),

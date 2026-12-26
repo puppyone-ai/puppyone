@@ -466,7 +466,7 @@ impl Sessions {
             }
             let (dev_changed, removed_ids) =
                 self.library
-                    .reconcile_remote_host_sessions(dev_id, &entries, |id| {
+                    .reconcile_remote_server_sessions(dev_id, &entries, |id| {
                         !dev.inventory_loaded || self.live.contains_key(id)
                     });
             changed |= dev_changed;
@@ -508,7 +508,7 @@ impl Sessions {
             })
             .cloned()
             .collect::<Vec<_>>();
-        if self.library.reconcile_local_host_sessions(&sessions) {
+        if self.library.reconcile_local_server_sessions(&sessions) {
             self.persist();
             cx.notify();
         }

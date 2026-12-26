@@ -49,7 +49,7 @@ pub struct LocalEntry {
     /// Hydration finished and its locator is trusted for the configured API.
     pub trusted_locator: Option<super::locator::Locator>,
     /// The id this folder was opened to the owner's other computers under.
-    pub host_folder: Option<String>,
+    pub shared_folder_id: Option<String>,
 }
 /// One authorized Cloud Project from `GET /projects/`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -193,7 +193,7 @@ pub struct Item {
     pub cloud_organization: Option<String>,
     /// `hostFolderId`: the id a local folder was opened to the owner's other
     /// computers under, as recorded when it was shared.
-    pub host_folder: Option<String>,
+    pub shared_folder_id: Option<String>,
     /// Present only on a folder of another computer's entry.
     pub remote: Option<RemoteFolder>,
 }
@@ -256,7 +256,7 @@ pub fn build(
                 actions: None,
                 modified: entry.modified,
                 cloud_organization: None,
-                host_folder: entry.host_folder.clone(),
+                shared_folder_id: entry.shared_folder_id.clone(),
                 remote: None,
             }
         })
@@ -274,7 +274,7 @@ pub fn build(
             }),
             modified: latest([project.updated, activity.get(&project.id).copied()]),
             cloud_organization: project.org.clone(),
-            host_folder: None,
+            shared_folder_id: None,
             remote: None,
         });
     }

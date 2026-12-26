@@ -400,7 +400,7 @@ fn create_error(error: &services::Error) -> &'static str {
     }
 }
 
-/// Directory reconciliation never probes CLIs or opens a Host. A burst of
+/// Directory reconciliation never probes CLIs or opens a Server. A burst of
 /// refreshes during a read requires exactly one subsequent read.
 pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
     if computer_id.starts_with("device:") { return; }
@@ -427,9 +427,9 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
             Ok(_) => ComputeStatus::Asleep,
             Err(_) => ComputeStatus::Unknown,
         };
-        let host = status.as_ref().ok().map(|wb| wb.as_ref().and_then(|w| w.host_device_id.clone()));
+        let host = status.as_ref().ok().map(|wb| wb.as_ref().and_then(|w| w.server_device_id.clone()));
         let result = status.and_then(|wb| {
-            match wb.and_then(|wb| wb.host_device_id) {
+            match wb.and_then(|wb| wb.server_device_id) {
                 Some(device) => read_directory(&access.client, &computer_id, &device),
                 None => Ok(Vec::new()),
             }
@@ -470,12 +470,12 @@ fn read_directory(
     let mut rows = Vec::new();
     const PAGE: usize = 100;
     for offset in (0..).step_by(PAGE) {
-        let page = client.host_chat_page(device, PAGE, offset)?;
+        let page = client.server_chat_page(device, PAGE, offset)?;
         let previous = seen.len();
         for record in &page {
             if seen.insert(record.id.clone())
                 && record.archived_at.is_none()
-                && let Some(mut row) = host_session_info(id, &session_record_to_summary(record))
+                && let Some(mut row) = server_session_info(id, &session_record_to_summary(record))
             {
                 row.activity = activity(record.last_state.as_deref());
                 rows.push(row);
@@ -495,8 +495,8 @@ pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
         .map(|slot| slot.rows.clone()).unwrap_or_default()
 }
 
-/// A chat kept by the cloud computer's Host (built-in PuppyOne Agent or CLI).
-pub(crate) fn host_session_info(
+/// A chat kept by the cloud computer's Server (built-in PuppyOne Agent or CLI).
+pub(crate) fn server_session_info(
     computer_id: &str,
     chat: &po_contracts::agent::contract::session_port::SessionSummary,
 ) -> Option<SessionInfo> {

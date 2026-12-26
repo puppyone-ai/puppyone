@@ -7,21 +7,24 @@ use std::sync::Arc;
 async fn desktop_and_computer_do_not_share_authority() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(cloud.clone());
+    let device = servers.catalog().await.unwrap().remove(0);
     let selected = Target::resolve(&device, FOLDER).unwrap();
-    let desktop = hosts.access(FOLDER).await.unwrap();
+    let desktop = servers.access(FOLDER).await.unwrap();
     #[cfg(unix)]
     let _terminal = desktop.terminal("shell", 80, 24).await.unwrap();
     desktop.files().await.unwrap();
-    let (restricted, _) = hosts.connect(FOLDER, Some(&selected)).await.unwrap();
+    let (restricted, _) = servers.connect(FOLDER, Some(&selected)).await.unwrap();
     assert!(restricted.files().await.is_err());
     assert!(restricted.agent_session().await.is_err());
     assert!(restricted.terminal("shell", 80, 24).await.is_err());
     assert!(restricted.exec("puppyone-agent claude").await.is_err());
     let _one = restricted.exec("echo ok").await.unwrap();
     assert!(restricted.exec("echo again").await.is_err());
-    assert!(Arc::ptr_eq(&desktop, &hosts.access(FOLDER).await.unwrap()));
+    assert!(Arc::ptr_eq(
+        &desktop,
+        &servers.access(FOLDER).await.unwrap()
+    ));
     assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
 }
 
@@ -31,8 +34,8 @@ async fn command_runs_once_in_selected_folder_preserving_arguments_and_streams()
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("test"), "hello").unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(cloud.clone());
+    let device = servers.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
     let args = [
         "sh",
@@ -43,7 +46,7 @@ async fn command_runs_once_in_selected_folder_preserving_arguments_and_streams()
     ]
     .map(str::to_owned);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let mut cmd = hosts.computer_exec(&target, &args).await.unwrap();
+    let mut cmd = servers.computer_exec(&target, &args).await.unwrap();
     let code = loop {
         match cmd.next_output().await.unwrap() {
             Output::Stdout(buf) => out.extend(buf),
@@ -57,7 +60,7 @@ async fn command_runs_once_in_selected_folder_preserving_arguments_and_streams()
     );
     let mut stale = target.clone();
     stale.registration = uuid::Uuid::new_v4().to_string();
-    assert!(hosts.computer_exec(&stale, &args).await.is_err());
+    assert!(servers.computer_exec(&stale, &args).await.is_err());
     assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
     let mut changed = device.clone();
     changed.folders[0]
@@ -76,11 +79,11 @@ async fn command_runs_once_in_selected_folder_preserving_arguments_and_streams()
 async fn disconnect_after_stdout_is_unknown_and_never_replayed() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(cloud.clone());
+    let device = servers.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
     let args = ["sh", "-c", "echo started; sleep 8"].map(str::to_owned);
-    let mut command = hosts.computer_exec(&target, &args).await.unwrap();
+    let mut command = servers.computer_exec(&target, &args).await.unwrap();
     assert!(matches!(command.next_output().await, Ok(Output::Stdout(_))));
     cloud.disconnect();
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(3), command.next_output())
@@ -115,13 +118,13 @@ async fn withdrawing_shell_stops_exec_but_keeps_file_access() {
     }
     let shared = Arc::new(Shared(tempfile::tempdir().unwrap(), AtomicBool::new(true)));
     let cloud = fake_computer(DEVICE, shared.clone(), None);
-    let hosts = ServerConnections::new(cloud.clone());
-    let desktop = hosts.access(FOLDER).await.unwrap();
+    let servers = ServerConnections::new(cloud.clone());
+    let desktop = servers.access(FOLDER).await.unwrap();
     let files = desktop.files().await.unwrap();
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let device = servers.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
     let args = ["sh", "-c", "echo ready; sleep 8"].map(str::to_owned);
-    let mut cmd = hosts.computer_exec(&target, &args).await.unwrap();
+    let mut cmd = servers.computer_exec(&target, &args).await.unwrap();
     assert!(matches!(cmd.next_output().await, Ok(Output::Stdout(_))));
     shared.1.store(false, Ordering::SeqCst);
     cloud.enforce();
@@ -129,7 +132,7 @@ async fn withdrawing_shell_stops_exec_but_keeps_file_access() {
         .await
         .unwrap();
     assert!(matches!(output,Err(e) if e.outcome_unknown));
-    assert!(hosts.computer_exec(&target, &args).await.is_err());
+    assert!(servers.computer_exec(&target, &args).await.is_err());
     files
         .request(&Request::List {
             path: String::new(),
@@ -143,18 +146,18 @@ async fn one_read_does_not_confer_other_actions_even_on_a_writable_host() {
     use crate::server_access::protocol::Request;
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(crate::platform::paths::canonical_user_path(root.path()).unwrap());
-    let hosts = ServerConnections::new(cloud);
-    let mut device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(cloud);
+    let mut device = servers.catalog().await.unwrap().remove(0);
     device.folders[0].is_home = true;
     assert!(Target::resolve(&device, FOLDER).is_none());
     let target = Target::readable(&device, FOLDER).unwrap();
     assert!(
-        hosts
+        servers
             .computer_exec(&target, &["echo".into()])
             .await
             .is_err()
     );
-    let (reader, _) = hosts.connect(FOLDER, Some(&target)).await.unwrap();
+    let (reader, _) = servers.connect(FOLDER, Some(&target)).await.unwrap();
     assert!(reader.agent_session().await.is_err());
     assert!(reader.terminal("shell", 80, 24).await.is_err());
     assert!(reader.exec("echo refused").await.is_err());
@@ -164,7 +167,7 @@ async fn one_read_does_not_confer_other_actions_even_on_a_writable_host() {
     };
     assert!(files.request(&list).await.is_ok());
     assert!(files.request(&list).await.is_err());
-    let (reader, _) = hosts.connect(FOLDER, Some(&target)).await.unwrap();
+    let (reader, _) = servers.connect(FOLDER, Some(&target)).await.unwrap();
     let write = Request::Write {
         path: "deny".into(),
         content_base64: "YWJj".into(),
@@ -180,16 +183,16 @@ async fn one_read_does_not_confer_other_actions_even_on_a_writable_host() {
 async fn device_exec_is_opt_in_single_use_and_never_inherits_folder_authority() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().into());
-    let hosts = ServerConnections::new(cloud.clone());
-    assert!(Target::device(&hosts.catalog().await.unwrap()[0]).is_none());
+    let servers = ServerConnections::new(cloud.clone());
+    assert!(Target::device(&servers.catalog().await.unwrap()[0]).is_none());
     let grant = uuid::Uuid::new_v4().to_string();
     cloud.device_exec(Some(grant.clone()));
-    let mut device = hosts.catalog().await.unwrap().remove(0);
+    let mut device = servers.catalog().await.unwrap().remove(0);
     device.folders.clear();
     let target = Target::device(&device).unwrap();
     assert_ne!(target.folder_revision().0, grant);
-    assert!(hosts.connect(&grant, None).await.is_err());
-    let (access, _) = hosts.connect(&grant, Some(&target)).await.unwrap();
+    assert!(servers.connect(&grant, None).await.is_err());
+    let (access, _) = servers.connect(&grant, Some(&target)).await.unwrap();
     assert!(access.files().await.is_err());
     assert!(access.agent_session().await.is_err());
     assert!(access.terminal("shell", 80, 24).await.is_err());
@@ -201,7 +204,11 @@ async fn device_exec_is_opt_in_single_use_and_never_inherits_folder_authority() 
         device.registration()
     )));
     if crate::platform::process::unprivileged_user() {
-        let mut command = hosts.exec_client(&target).execute("echo relay").await.unwrap();
+        let mut command = servers
+            .exec_client(&target)
+            .execute("echo relay")
+            .await
+            .unwrap();
         let mut stdout = Vec::new();
         loop {
             match command.next_output().await.unwrap() {
@@ -215,21 +222,27 @@ async fn device_exec_is_opt_in_single_use_and_never_inherits_folder_authority() 
         }
         assert_eq!(String::from_utf8(stdout).unwrap().trim(), "relay");
     }
-    let (open, _) = hosts.connect(&grant, Some(&target)).await.unwrap();
+    let (open, _) = servers.connect(&grant, Some(&target)).await.unwrap();
     cloud.device_exec(None);
     assert!(open.exec("echo denied").await.is_err());
     cloud.device_exec(Some(uuid::Uuid::new_v4().to_string()));
-    assert!(hosts.exec_client(&target).execute("echo stale").await.is_err());
+    assert!(
+        servers
+            .exec_client(&target)
+            .execute("echo stale")
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]
 async fn detached_chat_cannot_dispatch_after_dialing() {
     let root = tempfile::tempdir().unwrap();
-    let hosts = ServerConnections::new(fake(root.path().to_owned()));
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(fake(root.path().to_owned()));
+    let device = servers.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
     let check: cli::CheckAttachment = Arc::new(|| Box::pin(async { false }));
-    let refused = hosts
+    let refused = servers
         .exec_client(&target)
         .dispatch("echo hello", Some(check))
         .await;

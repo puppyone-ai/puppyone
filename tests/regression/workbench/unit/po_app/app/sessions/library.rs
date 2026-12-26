@@ -102,7 +102,7 @@ fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path(
         occurred_at: String::new(),
         title: None,
     };
-    library.reconcile_remote_host_sessions("studio", &[status], |_| false);
+    library.reconcile_remote_server_sessions("studio", &[status], |_| false);
     let id = library.cards[0].id.clone();
     assert!(library.cards[0].is_remote_placeholder());
     let history = [SessionSummary {
@@ -119,7 +119,7 @@ fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path(
     assert!(!library.merge_remote_history("studio", "notes", &[]));
     assert!(
         !library
-            .reconcile_remote_host_sessions("studio", &[], |_| false)
+            .reconcile_remote_server_sessions("studio", &[], |_| false)
             .0
     );
     assert_eq!(library.cards.len(), 1);
@@ -170,7 +170,7 @@ fn history_ignores_invalid_and_archived_entries_and_leaves_drafts_alone() {
     assert!(!library.cards[1].is_remote_placeholder());
     assert!(
         !library
-            .reconcile_remote_host_sessions("pc", &[], |_| false)
+            .reconcile_remote_server_sessions("pc", &[], |_| false)
             .0
     );
 }
@@ -191,7 +191,7 @@ fn status_updates_cannot_retarget_an_existing_conversation() {
     };
     assert!(
         library
-            .reconcile_remote_host_sessions("studio", &[entry.clone()], |_| false)
+            .reconcile_remote_server_sessions("studio", &[entry.clone()], |_| false)
             .0
     );
     assert!(!library.cards[0].is_remote_placeholder());
@@ -199,7 +199,7 @@ fn status_updates_cannot_retarget_an_existing_conversation() {
     entry.title = Some("Unrelated".into());
     assert!(
         !library
-            .reconcile_remote_host_sessions("studio", &[entry], |_| false)
+            .reconcile_remote_server_sessions("studio", &[entry], |_| false)
             .0
     );
     let session = &library.cards[0].sessions[0];
@@ -208,10 +208,10 @@ fn status_updates_cannot_retarget_an_existing_conversation() {
     let id = session.id.clone();
     assert!(
         !library
-            .reconcile_remote_host_sessions("studio", &[], |s| s == id)
+            .reconcile_remote_server_sessions("studio", &[], |s| s == id)
             .0
     );
-    let (changed, removed) = library.reconcile_remote_host_sessions("studio", &[], |_| false);
+    let (changed, removed) = library.reconcile_remote_server_sessions("studio", &[], |_| false);
     assert!(changed);
     assert_eq!(removed, vec![id]);
     assert!(library.cards.is_empty());
@@ -994,7 +994,7 @@ fn presence_refresh_does_not_delete_a_chat_started_on_this_client() {
     let card = Card::of(Machine::remote("cnm"), None, chat);
     let id = card.id.clone();
     library.insert_first(card);
-    let (changed, removed) = library.reconcile_remote_host_sessions("cnm", &[], |_| false);
+    let (changed, removed) = library.reconcile_remote_server_sessions("cnm", &[], |_| false);
     assert!(!changed && removed.is_empty());
     assert_eq!(
         library.card(&id).unwrap().sessions[0].thread_id(),

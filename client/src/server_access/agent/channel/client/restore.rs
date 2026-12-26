@@ -1,5 +1,5 @@
 //! A saved tab is never a draft. Fence sends before scheduling IO and
-//! publish the binding only after the Host has identified this conversation.
+//! publish the binding only after the Server has identified this conversation.
 use super::*;
 
 impl AgentClient {
@@ -103,7 +103,7 @@ impl AgentClient {
                         .is_some_and(|s| s.provider_id != other.provider_id)
                 }) {
                     return Err(SessionPortError::conflict(
-                        "The Host lists conflicting Agents for this chat.",
+                        "The Server lists conflicting Agents for this chat.",
                     ));
                 }
                 first
@@ -116,14 +116,14 @@ impl AgentClient {
             .and_then(|s| s.provider_id)
             .filter(|id| !id.trim().is_empty())
             .ok_or_else(|| {
-                SessionPortError::not_found("The Host could not confirm this chat's Agent.")
+                SessionPortError::not_found("The Server could not confirm this chat's Agent.")
             })?;
         if expected_runtime_id
             .as_ref()
             .is_some_and(|id| id != &runtime_id)
         {
             return Err(SessionPortError::conflict(
-                "The saved Agent does not match this chat on the Host.",
+                "The saved Agent does not match this chat on the Server.",
             ));
         }
         {

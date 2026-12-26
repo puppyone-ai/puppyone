@@ -53,12 +53,12 @@ impl Authorities for TestCa {
     }
 }
 
-pub struct MockHostExecutor {
+pub struct MockServerExecutor {
     pub calls: AtomicUsize,
     pub require_approval: bool,
 }
 
-impl ServerAgentExecutor for MockHostExecutor {
+impl ServerAgentExecutor for MockServerExecutor {
     fn providers(&self) -> Vec<ProviderCapability> {
         vec![
             ProviderCapability {

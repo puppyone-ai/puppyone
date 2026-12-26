@@ -72,7 +72,7 @@ pub fn lookup_mark(key: &str) -> Option<ProviderSpec> {
 
 /// Registers the pure-data product specs with `po-contracts`'s global catalog
 /// (once; later calls are no-ops and `po_providers::install()` remains
-/// compatible when running in Host mode).
+/// compatible when running in Server mode).
 pub fn install() {
     install_default_provider_loader(builtin_specs);
 }

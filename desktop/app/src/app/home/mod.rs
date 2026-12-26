@@ -132,7 +132,8 @@ pub(in crate::app) struct Homepage {
     preferences: Entity<PreferencesStore>,
     catalog: Entity<CloudCatalog>,
     pub(in crate::app) spaces: Entity<CloudOrganizations>,
-    pub(in crate::app) hosts: Entity<crate::features::computers::DesktopComputerDirectory>,
+    pub(in crate::app) computer_directory:
+        Entity<crate::features::computers::DesktopComputerDirectory>,
     actions: Entity<ProjectActions>,
     dialogs: WeakEntity<DialogLayer>,
     dialog_focus: FocusHandle,
@@ -226,8 +227,9 @@ impl Homepage {
         cx.observe(&catalog, |h, _, cx| h.refresh(cx)).detach();
         let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |h, _, cx| h.refresh(cx)).detach();
-        let hosts = crate::features::computers::global(cx);
-        cx.observe(&hosts, |h, _, cx| h.refresh(cx)).detach();
+        let computer_directory = crate::features::computers::global(cx);
+        cx.observe(&computer_directory, |h, _, cx| h.refresh(cx))
+            .detach();
         let link = crate::features::computers::local_server(cx);
         cx.observe(&link, |h, _, cx| h.refresh(cx)).detach();
         // Computer Mode's computers: a computer made, woken or put to sleep.
@@ -359,7 +361,7 @@ impl Homepage {
             preferences,
             catalog,
             spaces,
-            hosts,
+            computer_directory,
             actions,
             dialogs: dialogs.downgrade(),
             dialog_focus: dialogs.read(cx).focus_handle().clone(),

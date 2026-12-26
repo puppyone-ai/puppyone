@@ -14,7 +14,7 @@ fn local(path: &str, modified: Option<i64>, l: Option<Locator>) -> LocalEntry {
         name: path.rsplit('/').next().unwrap().into(),
         modified,
         trusted_locator: l,
-        host_folder: None,
+        shared_folder_id: None,
     }
 }
 fn cloud(id: &str, name: &str, updated: Option<i64>) -> CloudEntry {

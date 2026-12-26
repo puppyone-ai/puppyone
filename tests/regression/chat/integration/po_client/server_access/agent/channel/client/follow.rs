@@ -8,7 +8,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream};
 struct Reconnect(tokio::sync::mpsc::UnboundedSender<DuplexStream>);
 impl Channel1Connector for Reconnect {
     fn machine_kind(&self) -> MachineKind {
-        MachineKind::RemoteHost
+        MachineKind::RemoteComputer
     }
     fn connect(&self) -> BoxFuture<'static, Result<AgentSessionClient, SessionPortError>> {
         let (client, server) = tokio::io::duplex(8192);

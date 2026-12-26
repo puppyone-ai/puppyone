@@ -6,7 +6,7 @@
 //! - Windows: `%LOCALAPPDATA%\PuppyOne GPUI` (Electron user data in `%APPDATA%`)
 //! - Linux: `$XDG_DATA_HOME/puppyone-gpui` / `$XDG_CONFIG_HOME/puppyone-gpui` / `$XDG_CACHE_HOME/puppyone-gpui`
 //!
-//! `PUPPYONE_RUST_DATA_DIR` overrides the UI profile. Test runners also isolate the Host.
+//! `PUPPYONE_RUST_DATA_DIR` overrides the UI profile. Test runners also isolate the Server.
 use super::build_identity::Channel;
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
@@ -74,7 +74,7 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// Disposable clients and mobile builds do not offer the OS user's home.
-pub fn isolated_host() -> bool {
+pub fn isolated_server() -> bool {
     cfg!(any(test, target_os = "android", target_os = "ios"))
         || std::env::var_os("PUPPYONE_ISOLATED_HOST").as_deref() == Some(std::ffi::OsStr::new("1"))
         || ["PUPPYONE_LAB", "PUPPYONE_SCREENSHOT"]
@@ -82,27 +82,27 @@ pub fn isolated_host() -> bool {
             .any(|key| std::env::var_os(key).is_some())
 }
 
-/// The personal Host keeps the original OS user root across UI channels.
+/// The personal Server keeps the original OS user root across UI channels.
 /// A UI profile can move without moving the engine, its IPC, keys or grants.
-/// Explicit Host roots are for separate installations and disposable fixtures.
+/// Explicit Server roots are for separate installations and disposable fixtures.
 pub fn server_data_dir() -> PathBuf {
-    if isolated_host() {
-        return isolated_host_root(data_dir(), &imp::data_dir());
+    if isolated_server() {
+        return isolated_server_root(data_dir(), &imp::data_dir());
     }
-    if let Some(root) = explicit_host_root() {
+    if let Some(root) = explicit_server_root() {
         return root;
     }
     // All clients, the daemon and the status signer must choose the same
     // socket, lock, keys, pause state and grants. Never split or copy them.
     static PERSONAL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PERSONAL
-        .get_or_init(|| personal_host_root(imp::data_dir()))
+        .get_or_init(|| personal_server_root(imp::data_dir()))
         .clone()
 }
 
 // An isolated run without a UI override must never acquire the personal
 // engine lock, read personal grants or announce the user's normal profile.
-fn isolated_host_root(ui: PathBuf, personal: &Path) -> PathBuf {
+fn isolated_server_root(ui: PathBuf, personal: &Path) -> PathBuf {
     if ui == personal || previous_profile(personal).as_ref() == Some(&ui) {
         return ui.join("isolated-host");
     }
@@ -111,11 +111,11 @@ fn isolated_host_root(ui: PathBuf, personal: &Path) -> PathBuf {
 
 /// Only the OS user's built-in personal profile announces itself on sign-in.
 /// Explicit second installations and fixtures can still share by user action.
-pub fn automatic_host_presence() -> bool {
-    !isolated_host() && explicit_host_root().is_none()
+pub fn automatic_server_presence() -> bool {
+    !isolated_server() && explicit_server_root().is_none()
 }
 
-fn explicit_host_root() -> Option<PathBuf> {
+fn explicit_server_root() -> Option<PathBuf> {
     std::env::var_os("PUPPYONE_HOST_DATA_DIR")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -142,7 +142,7 @@ fn previous_profile(root: &Path) -> Option<PathBuf> {
 
 /// One opaque installation identity per OS user, independent of Cloud logins,
 /// UI channels and device keys. Only a verified recovery can change the choice
-/// between the two built-in Host roots. Never accept a path from the file.
+/// between the two built-in Server roots. Never accept a path from the file.
 #[derive(serde::Deserialize, serde::Serialize)]
 struct PersonalMachine {
     id: uuid::Uuid,
@@ -152,10 +152,10 @@ struct PersonalMachine {
 
 /// The legacy built-in root and its replacement share a logical profile.
 /// The same owner lock must cover both sides of an explicit recovery.
-pub fn host_identity_root(root: &Path) -> PathBuf {
+pub fn server_identity_root(root: &Path) -> PathBuf {
     let default = imp::data_dir();
-    if !isolated_host()
-        && explicit_host_root().is_none()
+    if !isolated_server()
+        && explicit_server_root().is_none()
         && (root == default || previous_profile(&default).as_deref() == Some(root))
     {
         default
@@ -215,26 +215,26 @@ fn machine_record(root: &Path, select_previous: Option<uuid::Uuid>) -> std::io::
     result
 }
 
-/// Stable DeviceId of this Host profile. Shared with the account on registration.
+/// Stable DeviceId of this Server profile. Shared with the account on registration.
 /// The UUID is public metadata and cannot authorize an operation.
 pub fn local_machine_id(host_root: &Path) -> std::io::Result<uuid::Uuid> {
-    machine_record(&host_identity_root(host_root), None)
+    machine_record(&server_identity_root(host_root), None)
 }
 
 /// Check the authenticated IPC peer against the selected profile. This
 /// read-only path never creates or repairs an identity on the client's behalf.
-pub fn verify_host_machine(root: &Path, id: uuid::Uuid) -> bool {
-    read_machine(&host_identity_root(root)).is_ok_and(|machine| machine.id == id)
+pub fn verify_server_machine(root: &Path, id: uuid::Uuid) -> bool {
+    read_machine(&server_identity_root(root)).is_ok_and(|machine| machine.id == id)
 }
 
 /// A completed, owner-confirmed recovery takes effect on next launch so the
 /// engine, socket, grants and caller signer all move at the same boundary.
-pub fn select_previous_host(current: &Path, id: uuid::Uuid) -> std::io::Result<()> {
-    previous_host_profile(current).ok_or(std::io::ErrorKind::NotFound)?;
+pub fn select_previous_server(current: &Path, id: uuid::Uuid) -> std::io::Result<()> {
+    previous_server_profile(current).ok_or(std::io::ErrorKind::NotFound)?;
     machine_record(current, Some(id)).map(|_| ())
 }
 
-fn personal_host_root(root: PathBuf) -> PathBuf {
+fn personal_server_root(root: PathBuf) -> PathBuf {
     if let Ok(machine) = read_machine(&root)
         && machine.previous
         && let Some(previous) = previous_profile(&root)
@@ -253,8 +253,8 @@ fn personal_host_root(root: PathBuf) -> PathBuf {
 }
 
 /// Read-only evidence for an earlier registration on the same desktop.
-pub fn previous_host_profile(current: &Path) -> Option<PathBuf> {
-    if isolated_host() || explicit_host_root().is_some() || current != imp::data_dir() {
+pub fn previous_server_profile(current: &Path) -> Option<PathBuf> {
+    if isolated_server() || explicit_server_root().is_some() || current != imp::data_dir() {
         return None;
     }
     previous_profile(current)

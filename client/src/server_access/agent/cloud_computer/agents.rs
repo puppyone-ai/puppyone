@@ -1,7 +1,7 @@
 //! [`ComputerAgents`]: the Agent CLIs on each of the person's cloud computers
 //! as the apps know them, and the one place that decides what happens next:
 //! read whether the computer runs, reach it (wake it and find its PuppyOne
-//! Host), ask its Host which Agents it runs, and open a sign-in there.
+//! Server), ask its Server which Agents it runs, and open a sign-in there.
 //!
 //! It never blocks and never spawns. Each call changes the state at once and
 //! hands back a [`Step`]: the [`Job`]s to run (network work that blocks) and
@@ -10,10 +10,10 @@
 //! which may ask for more. Desktop drives it from a GPUI entity; the phone
 //! bridge from plain threads. Both see the same states in the same order.
 //!
-//! The computer's Host installs the CLIs itself; nothing here installs one.
+//! The computer's Server installs the CLIs itself; nothing here installs one.
 //! A CLI signs in on the computer, in a terminal there running its own
 //! sign-in ([`SignIn`]); the apps that can show a terminal open it. Whether a
-//! CLI is signed in is what the Host says: it runs the ones that are, and a
+//! CLI is signed in is what the Server says: it runs the ones that are, and a
 //! turn of one that is not comes back refused
 //! ([`ComputerAgents::signed_out`]).
 use super::catalog::{
@@ -21,7 +21,7 @@ use super::catalog::{
     is_built_in_agent,
 };
 use super::history::session_record_to_summary;
-use super::reach::{CloudComputerHost, is_no_host, reach_with};
+use super::reach::{CloudComputerEndpoint, is_missing_server, reach_with};
 use super::wake::format_api_error;
 use super::{AgentChoice, Pace};
 use crate::agent::contract::session_port::{
@@ -51,7 +51,7 @@ fn canonical(agent: &str) -> String {
 #[derive(Clone)]
 pub struct Access {
     pub client: Client,
-    pub hosts: Arc<ServerConnections>,
+    pub servers: Arc<ServerConnections>,
 }
 
 /// What a call asks of its host once the state has changed.
@@ -63,8 +63,8 @@ pub struct Step {
     pub jobs: Vec<Job>,
     /// A sign-in to open on the computer.
     pub sign_in: Option<SignIn>,
-    /// Only issued after the account epoch and reached Host were accepted.
-    pub catalog_watch: Option<(String, CloudComputerHost, CatalogUpdates)>,
+    /// Only issued after the account epoch and reached Server were accepted.
+    pub catalog_watch: Option<(String, CloudComputerEndpoint, CatalogUpdates)>,
 }
 
 impl Step {
@@ -81,13 +81,13 @@ impl Step {
     }
 }
 
-/// A CLI signing in on a cloud computer: a terminal on the computer's Host
+/// A CLI signing in on a cloud computer: a terminal on the computer's Server
 /// running `launcher` (the CLI's own sign-in, without a browser there).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignIn {
     pub project: String,
     pub agent: String,
-    pub host: CloudComputerHost,
+    pub endpoint: CloudComputerEndpoint,
     pub launcher: String,
 }
 
@@ -120,9 +120,9 @@ pub struct Done {
 /// How many of the computer's chats a reach lists.
 const LISTED_CHATS: usize = 50;
 
-/// A reached computer: its Host, what it runs and its chats.
+/// A reached computer: its Server, what it runs and its chats.
 struct Reached {
-    host: CloudComputerHost,
+    endpoint: CloudComputerEndpoint,
     catalog: AgentCatalogStream,
     chats: Option<Vec<SessionSummary>>,
 }
@@ -160,13 +160,13 @@ impl Job {
                     None
                 };
                 // Step 17g: when the cloud computer is asleep but already has an
-                // enrolled Host device_id, list persisted sessions read-only
+                // enrolled Server device_id, list persisted sessions read-only
                 // from the Cloud DB without waking the VM.
                 let chats = match &status {
                     Ok(Some(wb)) if !wb.is_running() && !wb.is_waking() => wb
-                        .host_device_id
+                        .server_device_id
                         .as_deref()
-                        .and_then(|dev| client.list_host_chat_sessions(dev, LISTED_CHATS).ok())
+                        .and_then(|dev| client.list_server_chat_sessions(dev, LISTED_CHATS).ok())
                         .map(|rows| rows.iter().map(session_record_to_summary).collect()),
                     _ => None,
                 };
@@ -182,19 +182,19 @@ impl Job {
                 phase,
                 pace,
             } => Outcome::Reach((|| {
-                let host = reach_with(&access.client, &access.hosts, &project, pace, |p| {
+                let endpoint = reach_with(&access.client, &access.servers, &project, pace, |p| {
                     *phase.lock().unwrap() = Some(p.to_owned());
                 })?;
                 // Reach already runs on a worker and needs the full catalog.
                 let port = AgentClient::remote_ssh(
-                    access.hosts.clone(),
-                    host.folder_id.clone(),
-                    host.name.clone(),
+                    access.servers.clone(),
+                    endpoint.folder_id.clone(),
+                    endpoint.name.clone(),
                 );
                 Ok(Reached {
                     catalog: port.agent_catalog(AgentCatalogMode::Detailed, refresh)?,
                     chats: port.list_sessions(LISTED_CHATS).ok(),
-                    host,
+                    endpoint,
                 })
             })()),
         };
@@ -212,12 +212,12 @@ pub enum ComputerState {
     Checking,
     /// Not running (or not made yet): reaching it wakes it.
     Asleep,
-    /// Waking it and waiting for its Host.
+    /// Waking it and waiting for its Server.
     Reaching,
-    /// Its Host answers.
-    Reached(CloudComputerHost),
-    /// Set up before Agents ran on it: it has no Host.
-    NoHost,
+    /// Its Server answers.
+    Reached(CloudComputerEndpoint),
+    /// Set up before Agents ran on it: it has no Server.
+    NoServer,
     /// This server has no personal cloud computers (404/405).
     Unsupported,
     Failed(String),
@@ -233,17 +233,17 @@ pub struct Computer {
     pub reach_started_at: Option<Instant>,
     /// The computer's enrolled PuppyOne Server device id, once learned from
     /// status or reach (used to read persisted history without waking).
-    pub host_device_id: Option<String>,
-    /// What its Host runs, once reached.
+    pub server_device_id: Option<String>,
+    /// What its Server runs, once reached.
     pub offered: Option<Vec<ProviderCapability>>,
     pub agent_list: Option<Vec<AgentListing>>,
     /// The backend's pinned CLI catalog (`GET /projects/{id}/agent-compute/catalog`),
     /// loaded without waking the cloud computer.
     pub catalog: Option<Vec<CatalogAgent>>,
-    /// The chats its Host keeps (the Agents' records live there), newest
+    /// The chats its Server keeps (the Agents' records live there), newest
     /// first, as of the last time it was reached.
     pub chats: Vec<SessionSummary>,
-    /// Agents its Host said are not signed in there.
+    /// Agents its Server said are not signed in there.
     pub signed_out: HashSet<String>,
     /// The Agent whose sign-in terminal is open on the computer.
     pub signing_in: Option<String>,
@@ -261,15 +261,15 @@ pub struct Computer {
 pub enum Readiness {
     /// Not reached yet: choosing it (or its first turn) reaches it.
     Unknown,
-    /// Waking the computer or waiting for its Host.
+    /// Waking the computer or waiting for its Server.
     Preparing,
-    /// Its Host runs it.
+    /// Its Server runs it.
     Ready,
     /// Not signed in on the computer.
     NeedsSignIn,
     /// Its sign-in terminal is open on the computer.
     SigningIn,
-    NoHost,
+    NoServer,
     Unsupported,
     Failed(String),
 }
@@ -282,7 +282,7 @@ impl Computer {
         self.agent_list = caps.agent_list;
     }
 
-    /// What the computer's Host offers for `agent`, once reached.
+    /// What the computer's Server offers for `agent`, once reached.
     pub fn offered(&self, agent: &str) -> Option<&ProviderCapability> {
         self.offered
             .as_ref()?
@@ -311,7 +311,7 @@ impl Computer {
         allowed
     }
 
-    /// Once the Host answered, only offer actions it can actually perform.
+    /// Once the Server answered, only offer actions it can actually perform.
     fn listed_action(&self, rows: &[AgentListing], agent: &str) -> Option<Readiness> {
         let row = rows.iter().find(|row| row.id == agent)?;
         match row.availability {
@@ -321,7 +321,7 @@ impl Computer {
         }
     }
 
-    /// Display name for `agent`: prefers Host's `ProviderCapability`, then the
+    /// Display name for `agent`: prefers Server's `ProviderCapability`, then the
     /// backend catalog name, then the offline pure-data provider catalog.
     pub fn cli_label(&self, agent: &str) -> String {
         if let Some(offered) = self.offered(agent)
@@ -339,7 +339,7 @@ impl Computer {
         agent_label(agent)
     }
 
-    /// Icon key for `agent`: prefers Host's `ProviderCapability`, then the
+    /// Icon key for `agent`: prefers Server's `ProviderCapability`, then the
     /// offline pure-data provider catalog.
     pub fn cli_icon_key(&self, agent: &str) -> String {
         if let Some(icon) = self.offered(agent).and_then(|p| p.icon_key.as_deref())
@@ -352,7 +352,7 @@ impl Computer {
 
     pub fn readiness(&self, agent: &str) -> Readiness {
         match &self.state {
-            ComputerState::NoHost => return Readiness::NoHost,
+            ComputerState::NoServer => return Readiness::NoServer,
             ComputerState::Unsupported => return Readiness::Unsupported,
             ComputerState::Failed(message) => return Readiness::Failed(message.clone()),
             _ => {}
@@ -394,13 +394,13 @@ impl Computer {
             (ComputerState::Reached(_), Some(_)) if self.offered(agent).is_some() => {
                 Readiness::Ready
             }
-            // Installed by the Host but not runnable: not signed in there.
+            // Installed by the Server but not runnable: not signed in there.
             (ComputerState::Reached(_), Some(_)) => Readiness::NeedsSignIn,
             _ => Readiness::Unknown,
         }
     }
 
-    /// The model and reasoning-effort controls for `agent`: its Host's models
+    /// The model and reasoning-effort controls for `agent`: its Server's models
     /// (and per-model reasoning efforts) once reached, with a chat's own
     /// `saved` model (or the computer's choice) selected.
     pub fn controls_for(&self, agent: &str, saved: Option<&str>) -> Vec<AgentSessionControl> {
@@ -559,15 +559,15 @@ impl ComputerAgents {
             .map_or(Readiness::Unknown, |p| p.readiness(&canonical(agent)))
     }
 
-    /// Records a reached computer and what its Host runs (tests, captures).
+    /// Records a reached computer and what its Server runs (tests, captures).
     pub fn seed_reached(
         &mut self,
         project_id: &str,
-        host: CloudComputerHost,
+        endpoint: CloudComputerEndpoint,
         offered: Vec<ProviderCapability>,
     ) {
         let entry = self.entry(project_id);
-        entry.state = ComputerState::Reached(host);
+        entry.state = ComputerState::Reached(endpoint);
         entry.offered = Some(offered);
     }
 
@@ -581,7 +581,7 @@ impl ComputerAgents {
         self.projects.entry(project_id.to_owned()).or_default()
     }
 
-    /// Reads whether the computer runs (no wake); when it does, asks its Host
+    /// Reads whether the computer runs (no wake); when it does, asks its Server
     /// which Agents it runs.
     pub fn probe_status(&mut self, project_id: &str, access: Option<Access>) -> Step {
         let state = self.project(project_id).map(|p| p.state.clone());
@@ -604,8 +604,8 @@ impl ComputerAgents {
         )
     }
 
-    /// Wakes the computer if it sleeps and asks its Host which Agents it
-    /// runs. Never twice at once; a computer without a Host stays so.
+    /// Wakes the computer if it sleeps and asks its Server which Agents it
+    /// runs. Never twice at once; a computer without a Server stays so.
     pub fn reach(&mut self, project_id: &str, access: Option<Access>) -> Step {
         self.reach_catalog(project_id, access, false)
     }
@@ -614,7 +614,7 @@ impl ComputerAgents {
         if self.project(project_id).is_some_and(|p| {
             matches!(
                 p.state,
-                ComputerState::Reaching | ComputerState::NoHost | ComputerState::Unsupported
+                ComputerState::Reaching | ComputerState::NoServer | ComputerState::Unsupported
             )
         }) {
             return Step::default();
@@ -721,7 +721,7 @@ impl ComputerAgents {
     /// The asked-for sign-in, once the computer is reached.
     fn take_sign_in(&mut self, project_id: &str) -> Option<SignIn> {
         let entry = self.projects.get_mut(project_id)?;
-        let ComputerState::Reached(host) = &entry.state else {
+        let ComputerState::Reached(endpoint) = &entry.state else {
             return None;
         };
         let agent = entry.sign_in_requested.take()?;
@@ -734,12 +734,12 @@ impl ComputerAgents {
         Some(SignIn {
             project: project_id.to_owned(),
             launcher: sign_in_launcher(&agent),
-            host: host.clone(),
+            endpoint: endpoint.clone(),
             agent,
         })
     }
 
-    /// The computer's Host refused a turn of `agent`: nobody signed it in
+    /// The computer's Server refused a turn of `agent`: nobody signed it in
     /// there.
     pub fn signed_out(&mut self, project_id: &str, agent: &str) {
         let agent = canonical(agent);
@@ -751,7 +751,7 @@ impl ComputerAgents {
     }
 
     /// `agent`'s sign-in terminal ended (or the person says it is done):
-    /// ask its Host again.
+    /// ask its Server again.
     pub fn sign_in_ended(&mut self, project_id: &str, agent: &str, access: Option<Access>) -> Step {
         let agent = canonical(agent);
         let entry = self.entry(project_id);
@@ -763,7 +763,7 @@ impl ComputerAgents {
     }
 
     /// The status row's Retry / Check again: forget what failed and reach
-    /// the computer again (a new computer's Host may have enrolled since).
+    /// the computer again (a new computer's Server may have enrolled since).
     pub fn check_again(&mut self, project_id: &str, access: Option<Access>) -> Step {
         let entry = self.entry(project_id);
         if let Some(agent) = entry.selected.clone() {
@@ -771,25 +771,25 @@ impl ComputerAgents {
         }
         if matches!(
             entry.state,
-            ComputerState::Failed(_) | ComputerState::Reached(_) | ComputerState::NoHost
+            ComputerState::Failed(_) | ComputerState::Reached(_) | ComputerState::NoServer
         ) {
             entry.state = ComputerState::Unknown;
         }
         self.reach_catalog(project_id, access, true)
     }
 
-    /// Only the already-reached Host can update this project. No wake,
+    /// Only the already-reached Server can update this project. No wake,
     /// history reload or follow-up sign-in on an invalidation.
     pub fn update_catalog(
         &mut self,
         project: &str,
-        host: &CloudComputerHost,
+        endpoint: &CloudComputerEndpoint,
         result: Result<MachineCapabilities, SessionPortError>,
     ) -> bool {
         let Some(entry) = self.projects.get_mut(project) else {
             return false;
         };
-        if !matches!(&entry.state, ComputerState::Reached(active) if active == host) {
+        if !matches!(&entry.state, ComputerState::Reached(active) if active == endpoint) {
             return false;
         }
         match result {
@@ -839,9 +839,9 @@ impl ComputerAgents {
             entry.catalog = Some(catalog);
         }
         if let Ok(Some(computer)) = &result
-            && let Some(device_id) = computer.host_device_id.as_ref()
+            && let Some(device_id) = computer.server_device_id.as_ref()
         {
-            entry.host_device_id = Some(device_id.clone());
+            entry.server_device_id = Some(device_id.clone());
         }
         if let Some(chats) = chats {
             entry.chats = chats;
@@ -879,19 +879,19 @@ impl ComputerAgents {
         *entry.phase.lock().unwrap() = None;
         match result {
             Ok(Reached {
-                host,
+                endpoint,
                 catalog,
                 chats,
             }) => {
-                entry.host_device_id = Some(host.device_id.clone());
-                entry.state = ComputerState::Reached(host.clone());
+                entry.server_device_id = Some(endpoint.device_id.clone());
+                entry.state = ComputerState::Reached(endpoint.clone());
                 entry.apply_catalog(catalog.capabilities);
                 if let Some(chats) = chats {
                     entry.chats = chats;
                 }
                 Step {
                     jobs: Vec::new(),
-                    catalog_watch: Some((project.to_owned(), host, catalog.updates)),
+                    catalog_watch: Some((project.to_owned(), endpoint, catalog.updates)),
                     sign_in: self.take_sign_in(project),
                 }
             }
@@ -899,8 +899,8 @@ impl ComputerAgents {
                 entry.offered = None;
                 entry.agent_list = None;
                 entry.sign_in_requested = None;
-                entry.state = if is_no_host(&error) {
-                    ComputerState::NoHost
+                entry.state = if is_missing_server(&error) {
+                    ComputerState::NoServer
                 } else {
                     ComputerState::Failed(error.message)
                 };

@@ -1,7 +1,7 @@
 //! Authenticate the local control socket and attach the active desktop session.
 use super::service::{Person, PersonSession, ServerService};
 use crate::platform::{fs as platform_fs, local_ipc};
-pub use po_transport::control::{HOST_PROTOCOL, connect, paths};
+pub use po_transport::control::{SERVER_PROTOCOL, connect, paths};
 use po_transport::control::{HELLO_TIMEOUT, Handler, Peer, run_peer};
 use serde_json::{Value, json};
 use std::{
@@ -102,7 +102,7 @@ impl Desktops {
                         != other.api_base_url.trim_end_matches('/')
             }) {
                 host.set_person(fallback);
-                return Err("Another sign-in is using this Host.".into());
+                return Err("Another sign-in is using this Server.".into());
             }
         }
         if let Some(session) = session {
@@ -241,7 +241,7 @@ pub async fn serve(
                     let peer = receiver
                         .wait_for(Option::is_some)
                         .await
-                        .map_err(|_| "Host disconnected.")?
+                        .map_err(|_| "Server disconnected.")?
                         .clone()
                         .unwrap();
                     tokio::task::spawn_blocking(move || {
@@ -250,7 +250,7 @@ pub async fn serve(
                         }
                         let mut clients = callers.lock().unwrap();
                         if peer.is_closed() {
-                            return Err("Host disconnected.".into());
+                            return Err("Server disconnected.".into());
                         }
                         clients.dispatch(id, peer, &host, &method, &params)
                     })

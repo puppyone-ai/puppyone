@@ -61,7 +61,7 @@ impl SessionFrameDispatcher {
     ) -> Result<(), SessionPortError> {
         let projection = AgentProjection::project(&snapshot.display, None).map_err(|err| {
             SessionPortError::unavailable(format!(
-                "Host Agent session snapshot failed projection: {err}"
+                "Server Agent session snapshot failed projection: {err}"
             ))
         })?;
         let state = AttachedSessionState {
@@ -93,7 +93,7 @@ impl SessionFrameDispatcher {
     ) -> Result<(), SessionPortError> {
         let mut subs = self.subscriptions.lock().unwrap();
         let state = subs.get_mut(subscription_id).ok_or_else(|| {
-            SessionPortError::unavailable("Host Agent session feed is not attached.")
+            SessionPortError::unavailable("Server Agent session feed is not attached.")
         })?;
         state.pending.insert(
             run_id,
@@ -661,7 +661,7 @@ impl FeedControl for HandleFeedControl {
         match resp {
             AgentResponse::Snapshot(snapshot) => Ok(snapshot),
             _ => Err(SessionPortError::unavailable(
-                "Host Agent runtime returned unexpected resync response.",
+                "Server Agent runtime returned unexpected resync response.",
             )),
         }
     }

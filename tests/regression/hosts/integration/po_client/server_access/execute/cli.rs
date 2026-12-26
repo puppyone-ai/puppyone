@@ -5,10 +5,10 @@ use po_server_runtime::testing::{FOLDER, fake};
 async fn only_the_selected_alias_and_current_turn_can_execute() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(cloud.clone());
+    let device = servers.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
-    let lease = Lease::open(hosts, target, "CNM".into()).await.unwrap();
+    let lease = Lease::open(servers, target, "CNM".into()).await.unwrap();
     let dir = Path::new(&lease.reference.endpoint).to_owned();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     for obsolete in [
@@ -55,10 +55,10 @@ fn only_a_local_denial_before_dispatch_can_request_provider_approval() {
 #[tokio::test]
 async fn stalled_request_does_not_block_a_second_caller_and_both_end_with_the_turn() {
     let root = tempfile::tempdir().unwrap();
-    let hosts = ServerConnections::new(fake(root.path().to_owned()));
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(fake(root.path().to_owned()));
+    let device = servers.catalog().await.unwrap().remove(0);
     let lease = Lease::open(
-        hosts,
+        servers,
         Target::resolve(&device, FOLDER).unwrap(),
         "Mac".into(),
     )
@@ -89,10 +89,10 @@ async fn stalled_request_does_not_block_a_second_caller_and_both_end_with_the_tu
 async fn dropping_the_lease_stops_two_concurrent_remote_processes() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(cloud.clone());
+    let device = servers.catalog().await.unwrap().remove(0);
     let lease = Lease::open(
-        hosts,
+        servers,
         Target::resolve(&device, FOLDER).unwrap(),
         "Mac".into(),
     )
@@ -138,10 +138,10 @@ async fn dropping_the_lease_stops_two_concurrent_remote_processes() {
 async fn removing_a_computer_before_dispatch_prevents_a_tunnel() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(cloud.clone());
+    let device = servers.catalog().await.unwrap().remove(0);
     let lease = Lease::open_checked(
-        hosts,
+        servers,
         CommandAccess::Folder(Target::resolve(&device, FOLDER).unwrap()),
         "CNM".into(),
         Some(Arc::new(|| Box::pin(async { false }))),
@@ -160,14 +160,14 @@ async fn removing_a_computer_before_dispatch_prevents_a_tunnel() {
 async fn folder_question_waits_for_exec_and_cancellation_is_final_for_the_turn() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(cloud.clone());
+    let device = servers.catalog().await.unwrap().remove(0);
     let (request, mut question) = oneshot::channel();
     let access = CommandAccess::Ask {
         folders: vec![Target::resolve(&device, FOLDER).unwrap()],
         request,
     };
-    let lease = Lease::open(hosts, access, "CNM".into()).await.unwrap();
+    let lease = Lease::open(servers, access, "CNM".into()).await.unwrap();
     let dir = Path::new(&lease.reference.endpoint);
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let mut args = ["execute", "other", "echo ok"].map(str::to_owned);
@@ -195,8 +195,8 @@ async fn folder_question_waits_for_exec_and_cancellation_is_final_for_the_turn()
 async fn simultaneous_commands_use_one_explicit_project_choice() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(cloud.clone());
+    let device = servers.catalog().await.unwrap().remove(0);
     let chosen = Target::resolve(&device, FOLDER).unwrap();
     let mut stale = chosen.clone();
     stale.revision += 1;
@@ -205,7 +205,7 @@ async fn simultaneous_commands_use_one_explicit_project_choice() {
         folders: vec![stale, chosen],
         request,
     };
-    let lease = Lease::open(hosts, access, "CNM".into()).await.unwrap();
+    let lease = Lease::open(servers, access, "CNM".into()).await.unwrap();
     let dir = Path::new(&lease.reference.endpoint);
     let args = ["execute", "CNM", "echo ok"].map(str::to_owned);
     let run = || async {
@@ -231,11 +231,11 @@ async fn chat_cli_lists_only_live_selections_and_never_borrows_another_chats_lea
     use session::Managed;
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
-    let device = hosts.catalog().await.unwrap().remove(0);
+    let servers = ServerConnections::new(cloud.clone());
+    let device = servers.catalog().await.unwrap().remove(0);
     let lease = |name: &str| {
         Lease::open(
-            hosts.clone(),
+            servers.clone(),
             Target::resolve(&device, FOLDER).unwrap(),
             name.into(),
         )

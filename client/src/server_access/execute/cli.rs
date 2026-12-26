@@ -99,15 +99,15 @@ impl Drop for Lease {
 
 impl Lease {
     pub async fn open(
-        hosts: Arc<ServerConnections>,
+        servers: Arc<ServerConnections>,
         access: impl Into<CommandAccess>,
         alias: String,
     ) -> io::Result<Self> {
-        Self::open_checked(hosts, access.into(), alias, None).await
+        Self::open_checked(servers, access.into(), alias, None).await
     }
 
     pub async fn open_checked(
-        hosts: Arc<ServerConnections>,
+        servers: Arc<ServerConnections>,
         access: CommandAccess,
         alias: String,
         check: Option<CheckAttachment>,
@@ -162,13 +162,13 @@ impl Lease {
                         _ = requests.join_next(), if !requests.is_empty() => {}
                         stream = listener.accept(), if requests.len() < 8 => {
                             let Ok(mut stream) = stream else { break };
-                            let (hosts, folder) = (hosts.clone(), folder.clone());
+                            let (servers, folder) = (servers.clone(), folder.clone());
                             let check = check.clone();
                             let listing = listing.clone();
                             requests.spawn(async move {
                                 let ready = timeout(Duration::from_secs(5), request(&mut stream, &token)).await;
                                 if let Ok(Ok(args)) = ready {
-                                    let _ = respond(&mut stream, &hosts, folder, &listing, &args, check).await;
+                                    let _ = respond(&mut stream, &servers, folder, &listing, &args, check).await;
                                 }
                             });
                         }
@@ -213,7 +213,7 @@ async fn frame(stream: &mut local_ipc::Stream, kind: u8, data: &[u8]) -> io::Res
 
 async fn respond(
     stream: &mut local_ipc::Stream,
-    hosts: &ServerConnections,
+    servers: &ServerConnections,
     folder: TurnFolder,
     listing: &Listing,
     args: &[String],
@@ -262,7 +262,7 @@ async fn respond(
             }
             let result = tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
-                result = hosts.exec_client(&target).dispatch(script, check) => result,
+                result = servers.exec_client(&target).dispatch(script, check) => result,
             };
             match result {
                 Ok(mut command) => loop {

@@ -124,14 +124,14 @@ pub enum Output {
 /// A single dispatch, scoped to the chosen account's connection pool and exact grant.
 /// The caller owns human approval. A chat must still be attached after dialing.
 pub struct ExecClient<'a> {
-    hosts: &'a ServerConnections,
+    servers: &'a ServerConnections,
     target: &'a Target,
 }
 
 impl ServerConnections {
     pub fn exec_client<'a>(&'a self, target: &'a Target) -> ExecClient<'a> {
         ExecClient {
-            hosts: self,
+            servers: self,
             target,
         }
     }
@@ -153,7 +153,7 @@ impl ExecClient<'_> {
         cmd: &str,
         check: Option<cli::CheckAttachment>,
     ) -> Result<Command, ServerError> {
-        let Self { hosts, target } = self;
+        let Self { servers, target } = self;
         if !cli::valid_command(cmd) {
             return Err(ServerError::new("invalid_request"));
         }
@@ -163,7 +163,7 @@ impl ExecClient<'_> {
         ) {
             return Err(ServerError::new("not_allowed"));
         }
-        let (access, _) = hosts.connect(&target.folder, Some(target)).await?;
+        let (access, _) = servers.connect(&target.folder, Some(target)).await?;
         if let Some(check) = check
             && !check().await
         {

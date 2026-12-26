@@ -44,7 +44,7 @@ impl Drop for ServerLease {
 /// The OS releases this lock on exit, including after a crash. Keep the
 /// handle alive through socket cleanup. A concurrent launcher simply attaches.
 pub fn claim_server(root: &Path) -> std::io::Result<Option<ServerLease>> {
-    claim_profile(root, &crate::platform::paths::host_identity_root(root))
+    claim_profile(root, &crate::platform::paths::server_identity_root(root))
 }
 
 fn claim_profile(root: &Path, identity_root: &Path) -> std::io::Result<Option<ServerLease>> {
@@ -92,7 +92,7 @@ pub use po_server_ports::files::FilesModule;
 
 #[derive(Clone, Default)]
 pub struct ServerModules {
-    pub host_version: Option<&'static str>,
+    pub server_version: Option<&'static str>,
     pub execute: Option<Arc<dyn super::exec::Execution>>,
     pub files: Option<FilesModule>,
     pub git: Option<GitFactory>,
@@ -241,7 +241,7 @@ pub fn run_server(app_data: &Path, app_version: &str, options: ServerProcessOpti
             return 0;
         }
         if !options.modules.valid() {
-            po_platform::diagnosticln!("Invalid Host module configuration");
+            po_platform::diagnosticln!("Invalid Server module configuration");
             return 2;
         }
         let sandbox = (options.modules.git.is_some()
@@ -279,7 +279,7 @@ pub fn run_server(app_data: &Path, app_version: &str, options: ServerProcessOpti
             if let Some(api) = deployment
                 && let Err(error) = starting.configure(&api)
             {
-                po_platform::diagnosticln!("PuppyOne Host could not use {api}: {error}");
+                po_platform::diagnosticln!("PuppyOne Server could not use {api}: {error}");
             }
         })
         .await;
@@ -309,7 +309,7 @@ pub fn run_server(app_data: &Path, app_version: &str, options: ServerProcessOpti
             _ = asked_by_system => {}
             served = serving => {
                 if let Ok(Err(error)) = served {
-                    po_platform::diagnosticln!("PuppyOne Host failed to start: {error}");
+                    po_platform::diagnosticln!("PuppyOne Server failed to start: {error}");
                     return 1;
                 }
             }
@@ -461,7 +461,7 @@ impl Autostart {
 
     pub fn enabled(&self) -> bool {
         if self.windows {
-            return crate::platform::host_login::enabled(&self.contents);
+            return crate::platform::server_login::enabled(&self.contents);
         }
         self.entry
             .as_ref()
@@ -471,7 +471,7 @@ impl Autostart {
 
     pub fn set(&self, on: bool) -> bool {
         if self.windows {
-            return crate::platform::host_login::set(&self.contents, on);
+            return crate::platform::server_login::set(&self.contents, on);
         }
         let Some(entry) = &self.entry else {
             return false;

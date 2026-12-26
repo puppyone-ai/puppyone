@@ -139,7 +139,7 @@ struct Hub {
 pub struct DeviceFolder {
     conditional_remove: AtomicBool,
     empty_remove: AtomicBool,
-    hosts: Arc<ServerConnections>,
+    servers: Arc<ServerConnections>,
     opened: Opened,
     descriptor: Descriptor,
     live: Arc<AtomicBool>,
@@ -151,17 +151,17 @@ pub struct DeviceFolder {
 /// Opens the folder: its root is listed once, so a computer that cannot
 /// serve it fails here rather than in the workbench.
 pub fn open(
-    hosts: Arc<ServerConnections>,
+    servers: Arc<ServerConnections>,
     opened: Opened,
 ) -> Result<(Arc<Workspace>, Vec<crate::model::Node>)> {
-    let workspace = workspace(hosts, opened)?;
+    let workspace = workspace(servers, opened)?;
     let root = workspace.list(Path::new(""))?;
     Ok((workspace, root))
 }
 
 /// Bind the same authorized provider without a redundant root listing. The first
 /// real operation still passes through the Host's per-folder permission checks.
-pub fn workspace(hosts: Arc<ServerConnections>, opened: Opened) -> Result<Arc<Workspace>> {
+pub fn workspace(servers: Arc<ServerConnections>, opened: Opened) -> Result<Arc<Workspace>> {
     let writable = opened.writable;
     let descriptor = Descriptor {
         storage: storage(&opened.api, &opened.account, &opened.device, &opened.folder)?,
@@ -180,7 +180,7 @@ pub fn workspace(hosts: Arc<ServerConnections>, opened: Opened) -> Result<Arc<Wo
             ..Default::default()
         },
     };
-    hosts
+    servers
         .bind_folder(&opened.device, &opened.folder)
         .map_err(|_| {
             Error::new(
@@ -191,7 +191,7 @@ pub fn workspace(hosts: Arc<ServerConnections>, opened: Opened) -> Result<Arc<Wo
     let provider = Arc::new(DeviceFolder {
         conditional_remove: AtomicBool::new(false),
         empty_remove: AtomicBool::new(false),
-        hosts,
+        servers,
         opened,
         descriptor,
         live: Arc::new(AtomicBool::new(true)),
@@ -337,7 +337,7 @@ impl DeviceFolder {
     }
     fn call(&self, request: Request) -> Result<serde_json::Value> {
         self.check()?;
-        let outcome = runtime().block_on(self.hosts.request(&self.opened.folder, &request));
+        let outcome = runtime().block_on(self.servers.request(&self.opened.folder, &request));
         self.check()?;
         match outcome {
             Ok(value) => {
@@ -406,7 +406,7 @@ impl DeviceFolder {
             .insert(id, (Arc::downgrade(&events), notify.clone()));
         notify();
         if !self.hub.running.swap(true, Ordering::AcqRel) {
-            let (hub, hosts, live) = (self.hub.clone(), self.hosts.clone(), self.live.clone());
+            let (hub, servers, live) = (self.hub.clone(), self.servers.clone(), self.live.clone());
             let (folder, host) = (self.opened.folder.clone(), self.opened.host.clone());
             let availability = self.availability.clone();
             runtime().spawn(async move {
@@ -427,7 +427,7 @@ impl DeviceFolder {
                     }
                     !sinks.is_empty() && live.load(Ordering::Acquire)
                 };
-                hosts
+                servers
                     .watch(&folder, |event| match event {
                         FolderEvent::Change { paths, reset } => {
                             *availability.lock().unwrap() = Availability::Online;

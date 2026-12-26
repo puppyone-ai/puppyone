@@ -36,7 +36,7 @@ async fn multiplexed_channel1_and_channel2_share_one_russh_connection() {
         caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
         active: Mutex::new(true),
     });
-    let executor = Arc::new(MockHostExecutor {
+    let executor = Arc::new(MockServerExecutor {
         calls: AtomicUsize::new(0),
         require_approval: false,
     });
@@ -64,7 +64,7 @@ async fn multiplexed_channel1_and_channel2_share_one_russh_connection() {
     let port: Arc<RemoteAgentSessionPort> = Arc::new(RemoteAgentSessionPort::new(client));
 
     let caps = port.capabilities();
-    assert_eq!(caps.machine_kind, MachineKind::RemoteHost);
+    assert_eq!(caps.machine_kind, MachineKind::RemoteComputer);
     assert!(caps.supports_provider_picker());
     assert!(caps.attachments.images);
     assert!(caps.supports_durable_cursor);
@@ -120,7 +120,7 @@ async fn two_ssh_clients_resume_one_submission_and_one_decision() {
         caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
         active: Mutex::new(true),
     });
-    let executor = Arc::new(MockHostExecutor {
+    let executor = Arc::new(MockServerExecutor {
         calls: AtomicUsize::new(0),
         require_approval: true,
     });
@@ -177,7 +177,7 @@ async fn cursor_resume_approval_control_and_dynamic_revocation_over_russh() {
         caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
         active: Mutex::new(true),
     });
-    let executor = Arc::new(MockHostExecutor {
+    let executor = Arc::new(MockServerExecutor {
         calls: AtomicUsize::new(0),
         require_approval: true,
     });
@@ -257,11 +257,11 @@ fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel
     std::fs::write(root.join("docs/arch.png"), &png_bytes).unwrap();
 
     let cloud = fake_with_agent_executor(root, Arc::new(DefaultAgentExecutor));
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
 
     // Channel 2: open the remote folder as a unified `Workspace` and fetch image bytes!
     let (ws, _nodes) = open_device_folder(
-        hosts.clone(),
+        servers.clone(),
         Opened {
             api: "https://api.puppyone.ai/api/v1".into(),
             account: ACCOUNT.into(),
@@ -280,11 +280,11 @@ fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel
 
     // Channel 1: open `RemoteAgentSessionPort` on the exact same `ServerConnections` pool!
     let port = runtime()
-        .block_on(hosts.agent_session(TEST_FOLDER))
+        .block_on(servers.agent_session(TEST_FOLDER))
         .map(RemoteAgentSessionPort::new)
         .expect("Channel 1 RemoteAgentSessionPort over shared ServerConnections pool");
     let caps = port.capabilities();
-    assert_eq!(caps.machine_kind, MachineKind::RemoteHost);
+    assert_eq!(caps.machine_kind, MachineKind::RemoteComputer);
     assert!(caps.attachments.images);
     assert!(caps.supports_durable_cursor);
     assert!(
@@ -925,11 +925,11 @@ fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_discon
     std::fs::write(root.join("readme.md"), "# Shared OK").unwrap();
 
     let cloud = fake_with_agent_executor(root, Arc::new(DefaultAgentExecutor));
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
 
     // Channel 2 DeviceFolder works seamlessly on the shared ServerConnections pool.
     let (ws, _nodes) = open_device_folder(
-        hosts.clone(),
+        servers.clone(),
         Opened {
             api: "https://api.puppyone.ai/api/v1".into(),
             account: ACCOUNT.into(),
@@ -947,7 +947,7 @@ fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_discon
     assert_eq!(doc.text, "# Shared OK");
 
     // LazyRemoteAgentSessionPort opens Channel 1 lazily on demand on the exact same pool.
-    let lazy = LazyRemoteAgentSessionPort::new(hosts, TEST_FOLDER.into(), "Mac Studio".into());
+    let lazy = LazyRemoteAgentSessionPort::new(servers, TEST_FOLDER.into(), "Mac Studio".into());
     assert!(
         lazy.list_sessions(10)
             .expect("lazy list_sessions")
@@ -1013,8 +1013,8 @@ fn remote_restore_keeps_the_original_agent_through_history_and_the_next_submit()
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let agents = Arc::new(Agents::default());
-    let hosts = ServerConnections::new(fake_with_agent_executor(root, agents.clone()));
-    let client = || AgentClient::remote_ssh(hosts.clone(), FOLDER.into(), "Studio".into());
+    let servers = ServerConnections::new(fake_with_agent_executor(root, agents.clone()));
+    let client = || AgentClient::remote_ssh(servers.clone(), FOLDER.into(), "Studio".into());
     let text = || InputPart::Text {
         text: "continue".into(),
     };
@@ -1037,7 +1037,7 @@ fn remote_restore_keeps_the_original_agent_through_history_and_the_next_submit()
         let row = history.iter().find(|row| row.id == sid).unwrap();
         assert_eq!(row.provider_id.as_deref(), Some(agent));
         let port = Arc::new(LazyRemoteAgentSessionPort::new(
-            hosts.clone(),
+            servers.clone(),
             FOLDER.into(),
             "Studio".into(),
         ));
@@ -1123,9 +1123,9 @@ fn remote_host_session_port_surfaces_per_model_reasoning_efforts_in_status() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let cloud = fake_with_agent_executor(root, Arc::new(EffortExecutor));
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
     let port = runtime()
-        .block_on(hosts.agent_session(TEST_FOLDER))
+        .block_on(servers.agent_session(TEST_FOLDER))
         .map(RemoteAgentSessionPort::new)
         .expect("open remote session port");
 

@@ -1,5 +1,5 @@
 //! Resolve one session observation before deriving badges, controls or waits.
-//! A status-only port can lead the display during admission. A named Host
+//! A status-only port can lead the display during admission. A named Server
 //! outcome, unlike a coarse idle hint, can retire a stale matching cursor.
 use crate::agent::contract::dto::AgentProjection;
 use crate::agent::contract::session_port::SessionStatus;

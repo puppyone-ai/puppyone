@@ -30,8 +30,8 @@ fn rename_request(session: &Session, title: String, cx: &mut App) -> Result<Rena
     }
     let port = if let Some(device) = &session.remote_device {
         let folder = session.remote_folder.as_deref().ok_or_else(missing)?;
-        let (hosts, name, _) = AgentBenchLauncher::remote_host(device, folder, cx)?;
-        AgentClient::remote_ssh(hosts, folder.to_owned(), name)
+        let (servers, name, _) = AgentBenchLauncher::remote_computer(device, folder, cx)?;
+        AgentClient::remote_ssh(servers, folder.to_owned(), name)
     } else {
         let root = session
             .folder

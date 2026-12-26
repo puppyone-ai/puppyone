@@ -113,10 +113,10 @@ impl DocumentSession {
     }
     pub fn open_device(
         &mut self,
-        hosts: std::sync::Arc<po_client::server_access::connections::ServerConnections>,
+        servers: std::sync::Arc<po_client::server_access::connections::ServerConnections>,
         opened: po_client::server_access::files::Opened,
     ) {
-        self.files.open_device(hosts, opened, &self.wake);
+        self.files.open_device(servers, opened, &self.wake);
     }
     pub fn open_cloud(
         &mut self,

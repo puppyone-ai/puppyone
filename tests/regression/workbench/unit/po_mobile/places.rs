@@ -199,8 +199,8 @@ fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider()
         provider_id: None,
         ..built_in_chat.clone()
     };
-    assert!(host_session_info("comp-1", &unknown).is_none());
-    let info = host_session_info("comp-1", &built_in_chat).expect("built-in session");
+    assert!(server_session_info("comp-1", &unknown).is_none());
+    let info = server_session_info("comp-1", &built_in_chat).expect("built-in session");
     assert_eq!(info.title, "New chat");
     assert_eq!(info.agent_id, built_in_agent());
     assert_eq!(info.computer_id, "comp-1");
@@ -212,7 +212,7 @@ fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider()
         updated_at: "2026-12-11T02:00:00Z".into(),
         ..Default::default()
     };
-    let cli_info = host_session_info("comp-1", &cli_chat).expect("codex session");
+    let cli_info = server_session_info("comp-1", &cli_chat).expect("codex session");
     assert_eq!(cli_info.title, "Fix tests");
     assert_eq!(cli_info.agent_id, "codex");
 
@@ -223,7 +223,7 @@ fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider()
         updated_at: "2026-12-11T03:00:00Z".into(),
         ..Default::default()
     };
-    assert!(host_session_info("comp-1", &unknown_chat).is_none());
+    assert!(server_session_info("comp-1", &unknown_chat).is_none());
 }
 
 #[test]

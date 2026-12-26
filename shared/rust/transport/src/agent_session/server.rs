@@ -57,7 +57,7 @@ pub trait Channel1Handler: Send + Sync {
         request: AgentSessionRequest,
     ) -> Result<AgentSessionResponse, SessionPortError>;
 
-    /// The Host, never the wire client, resolves aliases for event delivery.
+    /// The Server, never the wire client, resolves aliases for event delivery.
     fn event_scope(
         &self,
         folder: &str,
@@ -546,7 +546,7 @@ pub async fn serve_until<S>(
                     .await
                     .unwrap_or_else(|_| {
                         Err(SessionPortError::unavailable(
-                            "Host session worker panicked.",
+                            "Server session worker panicked.",
                         ))
                     });
 

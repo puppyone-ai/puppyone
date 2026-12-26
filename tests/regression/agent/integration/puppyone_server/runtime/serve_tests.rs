@@ -76,7 +76,7 @@ fn a_headless_host_serves_its_engine_and_reaches_the_relay() {
         welcome = runtime().block_on(probe_local_socket_version(&data_dir)).ok();
         welcome.is_some()
     });
-    assert_eq!(welcome.unwrap().host_version, "0.6.0");
+    assert_eq!(welcome.unwrap().server_version, "0.6.0");
 
     // The device connection resumed on its own and reached the relay.
     wait_until("the relay is asked for a challenge", || {
@@ -189,7 +189,7 @@ fn the_desktops_host_runs_its_engine_whether_or_not_it_shares() {
         welcome = runtime().block_on(probe_local_socket_version(&data_dir)).ok();
         welcome.is_some()
     });
-    assert_eq!(welcome.unwrap().host_version, "0.6.0");
+    assert_eq!(welcome.unwrap().server_version, "0.6.0");
 
     let dir = state_dir(&data_dir);
     let mut app = None;

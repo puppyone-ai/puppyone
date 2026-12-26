@@ -900,29 +900,29 @@ impl Broker {
     /// other computer; the SSH session inside it is end to end. A session
     /// request first refreshes an expiring token and checks the account. The
     /// address must be a folder's tunnel in the PuppyOne host family.
-    pub fn host_tunnel(
+    pub fn server_tunnel(
         &self,
         binding: &Binding,
         url: &url::Url,
         cancel: &super::Cancellation,
     ) -> Result<super::ServerTunnel> {
-        self.host_tunnel_with_headers(binding, url, &[], cancel)
+        self.server_tunnel_with_headers(binding, url, &[], cancel)
     }
-    pub fn host_tunnel_with_headers(
+    pub fn server_tunnel_with_headers(
         &self,
         binding: &Binding,
         url: &url::Url,
         extra_headers: &[(String, String)],
         cancel: &super::Cancellation,
     ) -> Result<super::ServerTunnel> {
-        let hosts = ApiRequest {
+        let servers = ApiRequest {
             idempotency_key: None,
             method: reqwest::Method::GET,
             path: "/hosts".into(),
             query: vec![],
             body: None,
         };
-        self.request_scoped(binding, &hosts, cancel)?;
+        self.request_scoped(binding, &servers, cancel)?;
         if !tunnel_address(url, &binding.environment) {
             return Err(Error::Configuration);
         }
@@ -930,14 +930,14 @@ impl Broker {
         fence.cancel = Some(cancel.clone());
         fence.check()?;
         let session = self.session_for(binding, None)?;
-        let mut result = self
-            .remote
-            .host_tunnel_with_headers(&session, url, extra_headers, &fence);
+        let mut result =
+            self.remote
+                .server_tunnel_with_headers(&session, url, extra_headers, &fence);
         if matches!(result, Err(Error::InvalidCredentials)) {
             let session = self.session_for(binding, Some(&session.access))?;
             result = self
                 .remote
-                .host_tunnel_with_headers(&session, url, extra_headers, &fence);
+                .server_tunnel_with_headers(&session, url, extra_headers, &fence);
         }
         fence.check()?;
         result

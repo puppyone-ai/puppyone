@@ -78,7 +78,7 @@ pub(super) trait Remote: Send + Sync {
     }
     /// `openHostTunnelSocket`: the WebSocket of a folder's byte tunnel, the
     /// access token offered as a subprotocol the server never echoes.
-    fn host_tunnel(
+    fn server_tunnel(
         &self,
         _session: &Session,
         _url: &url::Url,
@@ -86,14 +86,14 @@ pub(super) trait Remote: Send + Sync {
     ) -> Result<super::ServerTunnel> {
         Err(Error::Unsupported)
     }
-    fn host_tunnel_with_headers(
+    fn server_tunnel_with_headers(
         &self,
         session: &Session,
         url: &url::Url,
         _extra_headers: &[(String, String)],
         fence: &Fence,
     ) -> Result<super::ServerTunnel> {
-        self.host_tunnel(session, url, fence)
+        self.server_tunnel(session, url, fence)
     }
     /// `VncScreenViewer`: the WebSocket of a Cloud Computer's screen stream,
     /// admitted by a single-use ticket subprotocol without an access token.
@@ -553,15 +553,15 @@ impl Remote for Http {
         }
         self.send_with_timeout(http, 12 * 1024 * 1024, fence, request.timeout())
     }
-    fn host_tunnel(
+    fn server_tunnel(
         &self,
         session: &Session,
         url: &url::Url,
         fence: &Fence,
     ) -> Result<super::ServerTunnel> {
-        self.host_tunnel_with_headers(session, url, &[], fence)
+        self.server_tunnel_with_headers(session, url, &[], fence)
     }
-    fn host_tunnel_with_headers(
+    fn server_tunnel_with_headers(
         &self,
         session: &Session,
         url: &url::Url,

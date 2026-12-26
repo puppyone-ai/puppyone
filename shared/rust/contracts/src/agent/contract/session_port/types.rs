@@ -13,13 +13,8 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// Allowlisted image MIME types accepted across Local, Remote Host, and Cloud.
-pub const ALLOWED_IMAGE_MIMES: [&str; 4] = [
-    "image/png",
-    "image/jpeg",
-    "image/gif",
-    "image/webp",
-];
+/// Allowlisted image MIME types accepted across Local, remote computer, and Cloud.
+pub const ALLOWED_IMAGE_MIMES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /// Visibility of a session on machines supporting team collaboration.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -50,10 +45,10 @@ impl SessionVisibility {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SessionSummary {
-    /// Opaque Host grouping, never an execution root or a folder grant.
+    /// Opaque Server grouping, never an execution root or a folder grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
-    /// Kept in recoverable history but absent from this Host's main directory.
+    /// Kept in recoverable history but absent from this Server's main directory.
     #[serde(default, skip_serializing_if = "is_false")]
     pub history_only: bool,
     pub id: String,
@@ -196,7 +191,7 @@ impl ChatComputer {
 pub const MAX_CHAT_COMPUTERS: usize = 16;
 
 /// Only an explicit picker action may replace a previous selection.
-/// The Host consumes this field before handing the invocation to the engine.
+/// The Server consumes this field before handing the invocation to the engine.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComputerIntent {
@@ -333,7 +328,7 @@ pub enum InputPart {
     },
 }
 
-/// Unified, idempotent user turn submission across Local, Remote Host, and Cloud.
+/// Unified, idempotent user turn submission across Local, remote computer, and Cloud.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SubmitTurn {
@@ -504,7 +499,7 @@ impl SubmitTurn {
     }
 }
 
-/// Unified durable run lifecycle state across Local, Remote Host, and Cloud.
+/// Unified durable run lifecycle state across Local, remote computer, and Cloud.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DurableRunState {
@@ -729,7 +724,7 @@ pub struct DurableRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
     /// Why the run failed, in words a person can read: the Agent's own
-    /// sentence, or the Host's when the turn never reached the Agent.
+    /// sentence, or the Server's when the turn never reached the Agent.
     /// `error_code` is only the category. Older machines omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_message: Option<String>,
@@ -958,7 +953,7 @@ pub enum SessionPortErrorCode {
     Internal,
 }
 
-/// Typed error surface shared by Local, Remote Host, and Cloud Channel 1 adapters.
+/// Typed error surface shared by Local, remote computer, and Cloud Channel 1 adapters.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionPortError {
@@ -1028,7 +1023,7 @@ pub struct StageReferenceInput {
     pub name: String,
     #[serde(default)]
     pub mime_type: String,
-    /// Optional host-local path (used on local Unix socket when client and Host
+    /// Optional host-local path (used on local Unix socket when client and Server
     /// share the same filesystem).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -1037,7 +1032,7 @@ pub struct StageReferenceInput {
     pub data_base64: Option<String>,
 }
 
-/// Public, secret-free summary of one model connection configured on the Host.
+/// Public, secret-free summary of one model connection configured on the Server.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ServerModelConnectionInfo {
@@ -1059,7 +1054,7 @@ pub struct ServerModelConnectionInfo {
     pub error_code: Option<String>,
 }
 
-/// Public summary of the Host's PuppyOne managed compute wallet / account status.
+/// Public summary of the Server's PuppyOne managed compute wallet / account status.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ServerManagedComputeInfo {
@@ -1081,7 +1076,7 @@ pub struct ServerManagedComputeInfo {
     pub pending: bool,
 }
 
-/// Snapshot of model connections and managed compute status read from the Host.
+/// Snapshot of model connections and managed compute status read from the Server.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ModelConnectionsRead {
@@ -1093,7 +1088,7 @@ pub struct ModelConnectionsRead {
     pub managed: ServerManagedComputeInfo,
 }
 
-/// Provider account and local runtime inventory status read from the Host.
+/// Provider account and local runtime inventory status read from the Server.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProviderAccountStatus {
@@ -1105,7 +1100,7 @@ pub struct ProviderAccountStatus {
     pub local_connections: Option<LocalConnectionsSnapshot>,
 }
 
-/// Lifecycle state of a background process or managed execution on the Host.
+/// Lifecycle state of a background process or managed execution on the Server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackgroundProcessState {
@@ -1118,7 +1113,7 @@ pub enum BackgroundProcessState {
     Killed,
 }
 
-/// Summary of one background process or managed execution on the Host.
+/// Summary of one background process or managed execution on the Server.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BackgroundProcessInfo {
@@ -1143,7 +1138,7 @@ pub struct BackgroundProcessInfo {
     pub updated_at: Option<String>,
 }
 
-/// Incremental log / output chunk read from a Host background process.
+/// Incremental log / output chunk read from a Server background process.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BackgroundProcessOutput {

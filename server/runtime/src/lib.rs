@@ -37,7 +37,7 @@ pub fn start(
     serve: impl FnOnce(ServerProcessOptions, Option<uuid::Uuid>) -> i32,
 ) -> i32 {
     if !modules.valid() {
-        eprintln!("Invalid Host module configuration.");
+        eprintln!("Invalid Server module configuration.");
         return 2;
     }
     if modules.files.is_none()
@@ -48,7 +48,7 @@ pub fn start(
             || config.cli_manifest.is_some())
     {
         eprintln!(
-            "A Host without Files requires a personal profile. Cloud enrollment and headless operation require Files."
+            "A Server without Files requires a personal profile. Cloud enrollment and headless operation require Files."
         );
         return 2;
     }
@@ -65,7 +65,7 @@ pub fn start(
         Ok(Some(lock)) => lock,
         Ok(None) => return 0,
         Err(error) => {
-            po_platform::diagnosticln!("Cannot lock the Host state: {error}");
+            po_platform::diagnosticln!("Cannot lock the Server state: {error}");
             return 1;
         }
     };
@@ -74,7 +74,7 @@ pub fn start(
         match platform::paths::local_machine_id(&config.data_dir) {
             Ok(id) => Some(id),
             Err(error) => {
-                po_platform::diagnosticln!("Cannot identify the local Host profile: {error}");
+                po_platform::diagnosticln!("Cannot identify the local Server profile: {error}");
                 return 1;
             }
         }

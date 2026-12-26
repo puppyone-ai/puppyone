@@ -2,7 +2,7 @@
 //! snapshots (updated in-memory via `AgentProjection::apply(&display_patch)`)
 //! into cursor-ordered Channel 1 [`RunEventKind`] deltas.
 //!
-//! Shared by BOTH Local (`LocalAgentSessionPort`) and Remote Host
+//! Shared by BOTH Local (`LocalAgentSessionPort`) and remote computer
 //! (`RuntimeAgentExecutor`) so neither polls `ResumeSession` during normal
 //! streaming.
 use super::types::{

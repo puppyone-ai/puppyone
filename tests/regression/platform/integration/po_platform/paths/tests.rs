@@ -110,19 +110,19 @@ fn one_host_root_preserves_the_entire_old_profile_until_a_primary_host_exists() 
     });
     let service = old.join("host-service");
     std::fs::create_dir_all(&service).unwrap();
-    assert_eq!(personal_host_root(root.clone()), root);
+    assert_eq!(personal_server_root(root.clone()), root);
     let record = service.join("host-device-identity.json");
     std::fs::write(&record, "[]").unwrap();
-    assert_eq!(personal_host_root(root.clone()), old);
+    assert_eq!(personal_server_root(root.clone()), old);
     std::fs::create_dir_all(root.join("host-service")).unwrap();
-    assert_eq!(personal_host_root(root.clone()), root);
+    assert_eq!(personal_server_root(root.clone()), root);
     let id = local_machine_id(&root).unwrap();
     assert_eq!(local_machine_id(&root).unwrap(), id);
     assert!(machine_record(&root, Some(uuid::Uuid::new_v4())).is_err());
-    assert_eq!(personal_host_root(root.clone()), root);
+    assert_eq!(personal_server_root(root.clone()), root);
     machine_record(&root, Some(id)).unwrap();
     assert_eq!(local_machine_id(&root).unwrap(), id);
-    assert_eq!(personal_host_root(root.clone()), old);
+    assert_eq!(personal_server_root(root.clone()), old);
     assert_eq!(std::fs::read_to_string(&record).unwrap(), "[]");
     #[cfg(unix)]
     {
@@ -163,21 +163,24 @@ fn ios_new_profiles_use_application_support_without_replacing_a_legacy_identity(
     let legacy = home.join(".puppyone-gpui");
     std::fs::create_dir(&legacy).unwrap();
     assert_eq!(ios_data_dir(home), legacy);
-    assert_eq!(isolated_host_root(ios_data_dir(home), &legacy), legacy.join("isolated-host"));
+    assert_eq!(
+        isolated_server_root(ios_data_dir(home), &legacy),
+        legacy.join("isolated-host")
+    );
 }
 
 #[test]
 fn isolation_and_ipc_identity_do_not_create_a_second_personal_profile() {
     let dir = tempfile::tempdir().unwrap();
     let personal = dir.path().join("personal");
-    let isolated = isolated_host_root(personal.clone(), &personal);
+    let isolated = isolated_server_root(personal.clone(), &personal);
     assert_ne!(isolated, personal);
     let id = local_machine_id(&personal).unwrap();
-    assert!(verify_host_machine(&personal, id));
-    assert!(!verify_host_machine(&isolated, id));
+    assert!(verify_server_machine(&personal, id));
+    assert!(!verify_server_machine(&isolated, id));
     assert!(!isolated.exists());
     let fixture = local_machine_id(&isolated).unwrap();
     assert_ne!(fixture, id);
-    assert!(!verify_host_machine(&personal, fixture));
-    assert!(verify_host_machine(&isolated, fixture));
+    assert!(!verify_server_machine(&personal, fixture));
+    assert!(verify_server_machine(&isolated, fixture));
 }

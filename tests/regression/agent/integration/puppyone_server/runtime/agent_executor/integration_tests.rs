@@ -273,9 +273,9 @@ fn discovers_providers_and_executes_multimodal_turn_over_russh_with_host_resolve
     let driver = Arc::new(MockDriver::new(false));
     let executor = Arc::new(RuntimeAgentExecutor::new(driver.clone()));
     let cloud = fake_with_agent_executor(canonical.clone(), executor);
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
     let port = runtime()
-        .block_on(hosts.agent_session(FOLDER))
+        .block_on(servers.agent_session(FOLDER))
         .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port over real russh");
 
@@ -320,9 +320,9 @@ fn forwards_approval_resolution_and_stop_to_runtime_driver_over_russh() {
     let driver = Arc::new(MockDriver::new(true));
     let executor = Arc::new(RuntimeAgentExecutor::new(driver.clone()));
     let cloud = fake_with_agent_executor(canonical, executor);
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
     let port = runtime()
-        .block_on(hosts.agent_session(FOLDER))
+        .block_on(servers.agent_session(FOLDER))
         .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port over real russh");
 
@@ -1416,9 +1416,9 @@ fn runtime_agent_executor_streams_incremental_deltas_over_real_russh() {
     });
     let executor = Arc::new(RuntimeAgentExecutor::new(driver.clone()));
     let cloud = fake_with_agent_executor(canonical.clone(), executor);
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
     let port = runtime()
-        .block_on(hosts.agent_session(FOLDER))
+        .block_on(servers.agent_session(FOLDER))
         .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port");
 
@@ -1471,9 +1471,9 @@ fn remote_turn(turns: RemoteTurns) -> (DurableRunState, PathBuf, Option<PathBuf>
     );
     let executor = build_remote_agent_executor_with_models(host.clone(), None, turns);
     let cloud = fake_with_agent_executor(root.clone(), executor);
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
     let port = runtime()
-        .block_on(hosts.agent_session(FOLDER))
+        .block_on(servers.agent_session(FOLDER))
         .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port over real russh");
 
@@ -1643,9 +1643,9 @@ fn another_computer_reads_a_conversation_from_this_computers_records_without_its
     host.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, [root_str.clone()]);
     let executor = build_window_agent_executor(host.clone());
     let cloud = fake_with_agent_executor(root.clone(), executor);
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
     let port = runtime()
-        .block_on(hosts.agent_session(FOLDER))
+        .block_on(servers.agent_session(FOLDER))
         .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port over real russh");
 
@@ -1689,9 +1689,9 @@ fn local_port(
     root: &Path,
 ) -> po_client::server_access::agent::RemoteAgentSessionPort {
     let executor = build_local_agent_executor_with_models(host.clone(), None);
-    let hosts = ServerConnections::new(fake_with_agent_executor(root.to_path_buf(), executor));
+    let servers = ServerConnections::new(fake_with_agent_executor(root.to_path_buf(), executor));
     runtime()
-        .block_on(hosts.agent_session(FOLDER))
+        .block_on(servers.agent_session(FOLDER))
         .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port")
 }
@@ -1753,9 +1753,9 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
         );
         let executor =
             build_remote_agent_executor_with_models(host.clone(), None, RemoteTurns::PersonalOwner);
-        let hosts =
+        let servers =
             ServerConnections::new(fake_with_agent_executor(root.clone(), executor.clone()));
-        let remote = AgentClient::remote_ssh(hosts, FOLDER.into(), "PC".into());
+        let remote = AgentClient::remote_ssh(servers, FOLDER.into(), "PC".into());
         let (id, writer, reader) = if remote_first {
             ("phone", &remote, &local)
         } else {
@@ -1908,7 +1908,7 @@ fn a_restart_keeps_the_recorded_binding_and_rejects_unknown_continuations() {
             service.clone(),
             FOLDER.into(),
             Arc::new(move |_| Some(root.clone())),
-            crate::agent::contract::session_port::MachineKind::RemoteHost,
+            crate::agent::contract::session_port::MachineKind::RemoteComputer,
             None,
         )
     };
@@ -2264,9 +2264,9 @@ fn engine_driver_v2_ops_work_end_to_end_over_channel1() {
     let models = ModelConnectionService::new(temp.path().join("host-models"), None);
     let executor = build_window_agent_executor_with_models(host.clone(), Some(models));
     let cloud = fake_with_agent_executor(root.clone(), executor);
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
     let client = runtime()
-        .block_on(hosts.agent_session(FOLDER))
+        .block_on(servers.agent_session(FOLDER))
         .expect("open Channel 1 client");
 
     // 1. Capabilities advertise protocol v2.

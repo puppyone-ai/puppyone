@@ -290,7 +290,7 @@ impl WindowCloud {
             .as_ref()
             .map(|s| (s.ask.is_some(), s.error.clone()))
     }
-    pub(super) fn host_sharing_dialog(&self, cx: &mut Context<Self>) -> Dialog {
+    pub(super) fn computer_sharing_dialog(&self, cx: &mut Context<Self>) -> Dialog {
         let t = cx.palette();
         let ty = theme::ty().ui;
         let host = self.weak.clone();

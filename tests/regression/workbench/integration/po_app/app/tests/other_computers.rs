@@ -83,7 +83,7 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("from-windows.txt"), "example").unwrap();
-    let hosts = ServerConnections::new(fake(root));
+    let servers = ServerConnections::new(fake(root));
     let devices = po_client::application::computers::parse_catalog(&serde_json::json!({
         "devices": [{
             "id": id, "name": "Office PC", "platform": "windows", "online": true,
@@ -103,7 +103,7 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     }))
     .unwrap();
     cx.update(|_, cx| {
-        crate::features::computers::global(cx).update(cx, |c, cx| c.install(hosts, devices, cx))
+        crate::features::computers::global(cx).update(cx, |c, cx| c.install(servers, devices, cx))
     });
     cx.run_until_parked();
     draw(cx);
@@ -285,10 +285,10 @@ fn open_remote_fixture(cx: &mut TestAppContext) -> (
     settle_cloud(&view, cx, "sign-in", &|_, cx| {
         crate::features::cloud::account::has_account(cx)
     });
-    let hosts = ServerConnections::new(fake(root.clone()));
-    let devices = runtime().block_on(hosts.catalog()).unwrap();
+    let servers = ServerConnections::new(fake(root.clone()));
+    let devices = runtime().block_on(servers.catalog()).unwrap();
     cx.update(|_, cx| {
-        crate::features::computers::global(cx).update(cx, |c, cx| c.install(hosts, devices, cx))
+        crate::features::computers::global(cx).update(cx, |c, cx| c.install(servers, devices, cx))
     });
     command(&view, cx, Command::Home);
     // Listed with its computer, among my other computers.
@@ -425,7 +425,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
             sibling.id = "9f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f".into();
             sibling.capabilities.push(Capability::Agent);
             devices[0].folders.push(sibling);
-            c.install(c.hosts().unwrap(), devices, cx);
+            c.install(c.servers().unwrap(), devices, cx);
         });
     });
     view.read_with(cx, |s, cx| {
@@ -456,7 +456,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
                 .capabilities
                 .push(po_client::server_access::protocol::Capability::Agent);
             devices[0].folders.swap(0, 1);
-            c.install(c.hosts().unwrap(), devices, cx);
+            c.install(c.servers().unwrap(), devices, cx);
         });
     });
     view.read_with(cx, |s, cx| {
@@ -492,7 +492,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
         crate::features::computers::global(cx).update(cx, |c, cx| {
             let mut devices = c.devices().to_vec();
             devices[0].folders.remove(1);
-            c.install(c.hosts().unwrap(), devices, cx);
+            c.install(c.servers().unwrap(), devices, cx);
         });
     });
     view.update(cx, |s, cx| {
@@ -693,7 +693,7 @@ fn host_with_authority<'a>(
         }
     }
     let service = if personal {
-        po_server_runtime::testing::personal_host
+        po_server_runtime::testing::personal_server
     } else {
         ServerService::new
     };
@@ -957,7 +957,7 @@ fn check_sharing(
             .recent_projects
             .iter()
             .find(|p| p.path == folder)
-            .and_then(|p| p.host_folder.clone())
+            .and_then(|p| p.shared_folder_id.clone())
     };
     settle_cloud(&view, cx, "the share", &|s, cx| {
         shared(s, cx).is_some()

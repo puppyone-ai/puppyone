@@ -119,12 +119,12 @@ fn peer_updates_reuse_local_chats_and_never_mark_their_origin() {
         state: RemoteSessionState::Running,
         occurred_at: String::new(),
     };
-    assert!(!library.reconcile_local_host_sessions(&[update("thread-existing")]));
+    assert!(!library.reconcile_local_server_sessions(&[update("thread-existing")]));
     assert_eq!(to_saved(&library).unwrap(), before);
 
     let observations = [update("thread-existing"), update("thread-new")];
-    assert!(library.reconcile_local_host_sessions(&observations));
-    assert!(!library.reconcile_local_host_sessions(&observations));
+    assert!(library.reconcile_local_server_sessions(&observations));
+    assert!(!library.reconcile_local_server_sessions(&observations));
     let saved = to_saved(&library).unwrap();
     let restored = read_library(saved.clone()).unwrap();
     assert_eq!(restored.cards.len(), 2);

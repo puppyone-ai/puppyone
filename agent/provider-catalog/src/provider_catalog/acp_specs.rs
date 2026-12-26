@@ -37,7 +37,7 @@ struct Command<'a> {
     sign_in_args: Vec<&'a str>,
 }
 
-/// Metadata shared by offline clients and the Host. Only a bundled command
+/// Metadata shared by offline clients and the Server. Only a bundled command
 /// identifies an installed CLI. Finding npx or uvx does not identify an agent.
 pub struct BuiltinAcpProduct {
     pub agent: &'static BuiltinAcpAgent,

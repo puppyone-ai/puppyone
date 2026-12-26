@@ -277,7 +277,7 @@ pub trait ServerRuntimeDriver: Send + Sync {
         _title: &str,
     ) -> Result<String, SessionPortError> {
         Err(SessionPortError::unsupported(
-            "This Host cannot rename chats.",
+            "This Server cannot rename chats.",
         ))
     }
 
@@ -1020,14 +1020,14 @@ impl AgentEngineDriver {
                 let failure: OperationFailure =
                     serde_json::from_value(failure_val).unwrap_or_else(|_| OperationFailure {
                         code: "OPERATION_FAILED".into(),
-                        message: "Host Agent operation failed.".into(),
+                        message: "Server Agent operation failed.".into(),
                         ..Default::default()
                     });
                 return Err(engine_failure(failure));
             }
             Err(err) => {
                 return Err(SessionPortError::unavailable(format!(
-                    "Host Agent operation returned malformed failure: {}",
+                    "Server Agent operation returned malformed failure: {}",
                     err.0
                 )));
             }
@@ -1081,7 +1081,7 @@ impl AgentEngineDriver {
         let runtime_id = Self::snapshot_runtime(&snapshot)?.to_owned();
         if snapshot.session.id != host_session_id {
             return Err(SessionPortError::conflict(
-                "The Host opened a different chat.",
+                "The Server opened a different chat.",
             ));
         }
         let agent_session_id = snapshot.session.id.clone();
@@ -1093,7 +1093,7 @@ impl AgentEngineDriver {
         }))?;
         let AgentResponse::FeedReceipt(receipt) = attach_resp else {
             return Err(SessionPortError::unavailable(
-                "Host Agent runtime returned unexpected attach-session response.",
+                "Server Agent runtime returned unexpected attach-session response.",
             ));
         };
         let baseline = receipt.snapshot.unwrap_or(snapshot);
@@ -1173,7 +1173,7 @@ impl AgentEngineDriver {
             }))?
         else {
             return Err(SessionPortError::unavailable(
-                "The Host could not read chat history.",
+                "The Server could not read chat history.",
             ));
         };
         page.sessions
@@ -1611,7 +1611,7 @@ impl ServerRuntimeDriver for AgentEngineDriver {
             }))?;
             let AgentResponse::Sessions(page) = resp else {
                 return Err(SessionPortError::unavailable(
-                    "Unexpected Host history reply.",
+                    "Unexpected Server history reply.",
                 ));
             };
             items.extend(page.sessions);
@@ -1620,7 +1620,7 @@ impl ServerRuntimeDriver for AgentEngineDriver {
             };
             if !seen.insert(next.clone()) {
                 return Err(SessionPortError::unavailable(
-                    "Host history cursor repeated.",
+                    "Server history cursor repeated.",
                 ));
             }
             cursor = Some(next);
@@ -1682,12 +1682,12 @@ impl ServerRuntimeDriver for AgentEngineDriver {
         }))?;
         let AgentResponse::Snapshot(created_snapshot) = resp else {
             return Err(SessionPortError::unavailable(
-                "Host Agent runtime returned unexpected create-session response.",
+                "Server Agent runtime returned unexpected create-session response.",
             ));
         };
         if Some(Self::snapshot_runtime(&created_snapshot)?) != turn.provider_id.as_deref() {
             return Err(SessionPortError::conflict(
-                "The Host started another Agent.",
+                "The Server started another Agent.",
             ));
         }
         let real_id = created_snapshot.session.id.clone();
@@ -1732,12 +1732,12 @@ impl ServerRuntimeDriver for AgentEngineDriver {
         };
         if snapshot.session.id != session_id || Self::snapshot_runtime(&snapshot)? != runtime_id {
             return Err(SessionPortError::conflict(
-                "The Host opened another chat or Agent.",
+                "The Server opened another chat or Agent.",
             ));
         }
         let projection = AgentProjection::project(&snapshot.display, None).map_err(|err| {
             SessionPortError::unavailable(format!(
-                "Host Agent session snapshot failed projection: {err}"
+                "Server Agent session snapshot failed projection: {err}"
             ))
         })?;
         let header = SessionSummary {
@@ -1830,12 +1830,12 @@ impl ServerRuntimeDriver for AgentEngineDriver {
             Ok(AgentResponse::Snapshot(snapshot)) => snapshot,
             Ok(_) => {
                 return Err(SessionPortError::unavailable(
-                    "Host Agent runtime returned unexpected fork-session response.",
+                    "Server Agent runtime returned unexpected fork-session response.",
                 ));
             }
             Err(err) => {
                 return Err(SessionPortError::unavailable(format!(
-                    "Host Agent runtime returned unexpected fork-session snapshot: {err}"
+                    "Server Agent runtime returned unexpected fork-session snapshot: {err}"
                 )));
             }
         };
@@ -2059,7 +2059,7 @@ impl ServerRuntimeDriver for AgentEngineDriver {
                 Ok(Some(refs))
             }
             _ => Err(SessionPortError::unavailable(
-                "Host Agent runtime returned unexpected stage-references response.",
+                "Server Agent runtime returned unexpected stage-references response.",
             )),
         }
     }
@@ -2132,7 +2132,7 @@ impl ServerRuntimeDriver for AgentEngineDriver {
                 Ok(Some(refs))
             }
             _ => Err(SessionPortError::unavailable(
-                "Host Agent runtime returned unexpected resolve-workspace-references response.",
+                "Server Agent runtime returned unexpected resolve-workspace-references response.",
             )),
         }
     }

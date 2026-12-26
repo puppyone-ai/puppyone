@@ -54,7 +54,7 @@ pub fn quiet_turn(
         return QuietTurn::default();
     }
     let display = &agent.projection;
-    // No reply is a pre-output diagnosis, not a deadline on the Host's
+    // No reply is a pre-output diagnosis, not a deadline on the Server's
     // terminal acknowledgement. A later tool starts its own wait phase.
     match turn_feedback(display) {
         TurnFeedback::Streaming(_)

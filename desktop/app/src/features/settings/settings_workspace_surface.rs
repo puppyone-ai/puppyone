@@ -82,7 +82,7 @@ pub struct SettingsWorkspaceSurface {
     pub(super) access_page: super::main::AccessPage,
     pub(super) access_dialog: Option<super::main::AccessDialog>,
     pub(super) computers: Vec<Subscription>,
-    /// Host Server draft of `.puppyone/config.json`, the saved document it
+    /// Cloud hosting draft of `.puppyone/config.json`, the saved document it
     /// was derived from, and its branch fields.
     pub(super) hosting_draft: super::workspace_config::WorkspaceConfig,
     pub(super) hosting_base: Option<super::workspace_config::WorkspaceConfig>,
@@ -132,7 +132,7 @@ impl SettingsWorkspaceSurface {
             self.style_tools_expanded = false;
         }
         self.page = page;
-        if matches!(page, Page::Git | Page::Host) {
+        if matches!(page, Page::Git | Page::CloudHosting) {
             self.repository.update(cx, |r, cx| r.refresh(cx));
         }
         if page == Page::Account {

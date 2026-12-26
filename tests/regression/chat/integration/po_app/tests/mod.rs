@@ -19,7 +19,7 @@ use crate::agent::contract::session_port::{
 use crate::features::agent_bench::{AgentBenchItem, CloseDecision, ItemKind};
 use crate::features::chat_session::WorkspaceMediaSource;
 use crate::features::session_ports::cloud_computer::{
-    AgentChoice, CloudComputerHost, CloudComputerSessionPort, built_in_agent,
+    AgentChoice, CloudComputerEndpoint, CloudComputerSessionPort, built_in_agent,
 };
 use crate::features::session_ports::{MemoryBackend, MemorySessionPort, MemoryTurnPayload};
 use crate::ui::form_input::PastedFiles;
@@ -145,9 +145,9 @@ fn build_remote_host_pair(
     root: PathBuf,
 ) -> (Arc<RemoteAgentSessionPort>, WorkspaceMediaSource, Arc<ServerConnections>) {
     let cloud = fake_with_agent_executor(root, Arc::new(ParityHostExecutor));
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
     let (ws, _nodes) = open_device_folder(
-        hosts.clone(),
+        servers.clone(),
         Opened {
             api: "https://api.puppyone.ai/api/v1".into(),
             account: ACCOUNT.into(),
@@ -162,11 +162,11 @@ fn build_remote_host_pair(
     let media = WorkspaceMediaSource::from_workspace(ws);
     let port = Arc::new(
         runtime()
-            .block_on(hosts.agent_session(FOLDER))
+            .block_on(servers.agent_session(FOLDER))
             .map(RemoteAgentSessionPort::new)
             .expect("Channel 1 RemoteAgentSessionPort over shared russh ServerConnections"),
     );
-    (port, media, hosts)
+    (port, media, servers)
 }
 
 struct ParityMachine {
@@ -199,7 +199,7 @@ fn build_all_three_ports(remote_root: PathBuf) -> Vec<ParityMachine> {
     let local: Arc<dyn AgentSessionPort> =
         Arc::new(MemorySessionPort::new(local_caps, Arc::new(EchoLocalBackend)));
 
-    let (remote_port, remote_media, hosts) = build_remote_host_pair(remote_root.clone());
+    let (remote_port, remote_media, servers) = build_remote_host_pair(remote_root.clone());
     let remote: Arc<dyn AgentSessionPort> = remote_port;
 
     let cloud_hosts = ServerConnections::new(fake_with_agent_executor(
@@ -209,7 +209,7 @@ fn build_all_three_ports(remote_root: PathBuf) -> Vec<ParityMachine> {
     let cloud: Arc<dyn AgentSessionPort> = Arc::new(CloudComputerSessionPort::new(
         cloud_hosts.clone(),
         Arc::new(|| {
-            Ok(CloudComputerHost {
+            Ok(CloudComputerEndpoint {
                 device_id: DEVICE.into(),
                 folder_id: FOLDER.into(),
                 name: "Cloud Computer".into(),
@@ -232,10 +232,10 @@ fn build_all_three_ports(remote_root: PathBuf) -> Vec<ParityMachine> {
         },
         ParityMachine {
             label: "remote-host",
-            kind: MachineKind::RemoteHost,
+            kind: MachineKind::RemoteComputer,
             port: remote,
             media: Some(remote_media),
-            _keep_hosts: Some(hosts),
+            _keep_hosts: Some(servers),
         },
         ParityMachine {
             label: "cloud",
@@ -404,7 +404,7 @@ fn unified_conversation_and_workbench_item_drive_all_three_machines_and_channel2
         });
 
         // Verify Channel 2 WorkspaceMediaSource over real russh reads the remote PNG!
-        if expected_kind == MachineKind::RemoteHost {
+        if expected_kind == MachineKind::RemoteComputer {
             let loaded = conv.read_with(vcx, |v, _| {
                 v.media_source()
                     .expect("remote media source attached")
@@ -449,7 +449,11 @@ fn unified_conversation_and_workbench_item_drive_all_three_machines_and_channel2
 
     assert_eq!(
         *seen_kinds.lock().unwrap(),
-        vec![MachineKind::Local, MachineKind::RemoteHost, MachineKind::Cloud]
+        vec![
+            MachineKind::Local,
+            MachineKind::RemoteComputer,
+            MachineKind::Cloud
+        ]
     );
 }
 
@@ -591,10 +595,10 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
             stopped: Arc::new(AtomicBool::new(false)),
         }),
     );
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
     let remote_port: Arc<dyn AgentSessionPort> = Arc::new(
         runtime()
-            .block_on(hosts.agent_session(FOLDER))
+            .block_on(servers.agent_session(FOLDER))
             .map(RemoteAgentSessionPort::new)
             .expect("Channel 1 port over real russh"),
     );
@@ -660,7 +664,7 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
         let stopped = shown_turns(&ctrl).pop().unwrap();
         assert_eq!(stopped.status, "interrupted", "{label}");
     }
-    drop(hosts);
+    drop(servers);
 }
 
 #[gpui::test]

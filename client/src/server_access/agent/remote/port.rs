@@ -27,7 +27,7 @@ impl RemoteAgentSessionPort {
 
     pub fn new(client: RemoteAgentSessionClient) -> Self {
         Self {
-            inner: AgentClient::direct(client, MachineKind::RemoteHost, None),
+            inner: AgentClient::direct(client, MachineKind::RemoteComputer, None),
         }
     }
 }

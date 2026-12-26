@@ -18,7 +18,7 @@ use po_client::server_access::agent::cloud_computer::ComputerState;
 use std::rc::Rc;
 
 /// Visible Agents for a Cloud Computer's model picker: the hosted PuppyOne
-/// Agent first, then every CLI the computer's Host keeps, unless the server
+/// Agent first, then every CLI the computer's Server keeps, unless the server
 /// has no personal cloud computers (404/405).
 pub fn cloud_visible_installations(
     store: &ComputerAgentStore,
@@ -316,7 +316,7 @@ pub(super) fn build_cloud_menu_notice(
             selector: "cloud-computer-signing-in",
             ..Default::default()
         }),
-        Readiness::NoHost => Some(SessionMenuNotice {
+        Readiness::NoServer => Some(SessionMenuNotice {
             heading,
             message: t("cloud.computer.noHost").into(),
             is_error: true,

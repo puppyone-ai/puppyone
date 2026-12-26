@@ -79,7 +79,7 @@ pub fn serve(
 ) -> i32 {
     options.gateways = seams.gateways.clone();
     if let Err(error) = po_server_runtime::enrollment::before_records(config, &options) {
-        po_platform::diagnosticln!("PuppyOne Host could not enroll: {error}");
+        po_platform::diagnosticln!("PuppyOne Server could not enroll: {error}");
         return 1;
     }
     let agent_authority = options.agent_authority;
@@ -87,7 +87,7 @@ pub fn serve(
     let records = match records_location(config, keys.clone()) {
         Ok(records) => records,
         Err(error) => {
-            po_platform::diagnosticln!("PuppyOne Host cannot keep chat records: {error}");
+            po_platform::diagnosticln!("PuppyOne Server cannot keep chat records: {error}");
             return 1;
         }
     };
@@ -100,7 +100,7 @@ pub fn serve(
     let host: ServerSlot = ServerSlot::default();
     let _publisher_guard = install_cloud_publisher(config, keys.clone());
     let access = server_access(config, keys.clone(), host.clone());
-    let models = ModelConnectionService::for_host(config.data_dir.clone(), access);
+    let models = ModelConnectionService::for_server(config.data_dir.clone(), access);
     let handle = match start_production_engine(AgentEngineOptions {
         records,
         model_connections: Some(models.clone()),
@@ -113,7 +113,7 @@ pub fn serve(
     }) {
         Ok(handle) => handle,
         Err(error) => {
-            po_platform::diagnosticln!("PuppyOne Host could not start its Agent engine: {error}");
+            po_platform::diagnosticln!("PuppyOne Server could not start its Agent engine: {error}");
             return 1;
         }
     };
@@ -147,12 +147,12 @@ pub fn serve(
         Ok(server) => server,
         Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
             // Another Server already serves this data directory.
-            po_platform::diagnosticln!("PuppyOne Host not started: {error}");
+            po_platform::diagnosticln!("PuppyOne Server not started: {error}");
             drain(&handle);
             return 0;
         }
         Err(error) => {
-            po_platform::diagnosticln!("PuppyOne Host local Channel 1 not started: {error}");
+            po_platform::diagnosticln!("PuppyOne Server local Channel 1 not started: {error}");
             drain(&handle);
             return 1;
         }
@@ -209,18 +209,18 @@ fn tend_clis(
         let outcomes = match tend(&manifest, &layout, runner.as_ref()) {
             Ok(outcomes) => outcomes,
             Err(error) => {
-                po_platform::diagnosticln!("PuppyOne Host cannot install Agent CLIs: {error}");
+                po_platform::diagnosticln!("PuppyOne Server cannot install Agent CLIs: {error}");
                 return;
             }
         };
         for outcome in &outcomes {
             match outcome {
                 Outcome::Installed { product, version } => {
-                    po_platform::diagnosticln!("PuppyOne Host installed {product} {version}")
+                    po_platform::diagnosticln!("PuppyOne Server installed {product} {version}")
                 }
                 Outcome::Failed { product, reason } => {
                     po_platform::diagnosticln!(
-                        "PuppyOne Host could not install {product}: {reason}"
+                        "PuppyOne Server could not install {product}: {reason}"
                     )
                 }
             }

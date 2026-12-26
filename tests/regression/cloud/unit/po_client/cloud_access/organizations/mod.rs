@@ -167,7 +167,7 @@ fn settings_fixture() -> (Vec<OrganizationMembership>, Vec<Item>) {
         actions: None,
         modified: None,
         cloud_organization: org.map(str::to_owned),
-        host_folder: None,
+        shared_folder_id: None,
         remote: None,
     };
     (

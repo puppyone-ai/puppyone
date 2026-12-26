@@ -272,7 +272,7 @@ fn status_decides(
         && !snapshot.waiting_question();
     view.composer_placeholder = if running
         && snapshot.capabilities.machine_kind
-            == crate::agent::contract::session_port::MachineKind::RemoteHost
+            == crate::agent::contract::session_port::MachineKind::RemoteComputer
         && !snapshot.capabilities.supports_queue
     {
         t("hosts.agent.remoteRunningHint").into()

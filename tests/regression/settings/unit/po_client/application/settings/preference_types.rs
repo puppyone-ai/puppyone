@@ -118,7 +118,7 @@ fn the_project_list_follows_moved_folders_and_never_resurrects_a_removed_one() {
             moved.path.clone(),
             moved.name.as_str(),
             moved.opened_at,
-            moved.host_folder.clone()
+            moved.shared_folder_id.clone()
         ),
         (path("moved-here"), "Ambassadors", 2, None)
     );
@@ -327,4 +327,14 @@ fn inbound_access_migrates_from_legacy_opt_out_without_becoming_a_discovery_sett
     }))
     .unwrap();
     assert!(!explicit.automatic_computer_access);
+}
+
+#[test]
+fn shared_folder_id_round_trips_existing_recent_projects() {
+    let stored = serde_json::json!({
+        "path": "notes", "name": "Notes", "opened_at": 12, "host_folder": "folder-17"
+    });
+    let project: RecentProject = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(project.shared_folder_id.as_deref(), Some("folder-17"));
+    assert_eq!(serde_json::to_value(project).unwrap(), stored);
 }

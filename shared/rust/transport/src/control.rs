@@ -26,7 +26,7 @@ const MAX_LINE: usize = 1024 * 1024;
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 /// Bump on incompatible control or local engine changes, independent of app releases.
-pub const HOST_PROTOCOL: u64 = 1;
+pub const SERVER_PROTOCOL: u64 = 1;
 
 /// `hostControlPaths`: a long state directory gets a short socket in a
 /// private directory of this user's home instead (104 bytes on macOS).
@@ -52,7 +52,7 @@ impl Peer {
     }
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         if self.is_closed() {
-            return Err("Host service disconnected.".into());
+            return Err("PuppyOne Server disconnected.".into());
         }
         let id = uuid::Uuid::new_v4().to_string();
         let (reply, answer) = oneshot::channel();
@@ -61,10 +61,10 @@ impl Peer {
         let _ = self.send.send(line.to_string());
         match tokio::time::timeout(CALL_TIMEOUT, answer).await {
             Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err("Host service disconnected.".into()),
+            Ok(Err(_)) => Err("PuppyOne Server disconnected.".into()),
             Err(_) => {
                 self.pending.lock().unwrap().remove(&id);
-                Err("Host service did not answer.".into())
+                Err("PuppyOne Server did not answer.".into())
             }
         }
     }
@@ -139,7 +139,7 @@ where
                         } else {
                             Err(message["message"]
                                 .as_str()
-                                .unwrap_or("Host service call failed.")
+                                .unwrap_or("PuppyOne Server call failed.")
                                 .to_owned())
                         });
                     }
@@ -164,7 +164,7 @@ where
         closed.store(true, Ordering::SeqCst);
         let _ = reader_done.send(());
         for (_, waiter) in pending.lock().unwrap().drain() {
-            let _ = waiter.send(Err("Host service disconnected.".into()));
+            let _ = waiter.send(Err("PuppyOne Server disconnected.".into()));
         }
         on_close();
     });
@@ -195,13 +195,13 @@ pub async fn connect(
     let mut welcome = Vec::new();
     tokio::time::timeout(HELLO_TIMEOUT, reader.read_until(b'\n', &mut welcome))
         .await
-        .map_err(|_| "Host service did not answer.".to_owned())?
+        .map_err(|_| "PuppyOne Server did not answer.".to_owned())?
         .map_err(|e| e.to_string())?;
     let rest = reader.buffer().to_vec();
     drop(reader);
     let welcome: Value = serde_json::from_slice(&welcome).unwrap_or_default();
     if welcome["type"] != "welcome" {
-        return Err("Host service refused this client.".into());
+        return Err("PuppyOne Server refused this client.".into());
     }
     Ok(run_peer(stream, rest, handler, events, on_close))
 }

@@ -55,13 +55,13 @@ fn a_folder_cannot_change_devices_on_reconnect_or_cross_channels() {
     let other = "81470e89-f28e-46de-a978-60e7b9938c64";
     let temp = tempfile::tempdir().unwrap();
     let cloud = fake(temp.path().to_owned());
-    let hosts = ServerConnections::new(cloud.clone());
-    hosts.bind_folder(other, FOLDER).unwrap();
-    hosts
+    let servers = ServerConnections::new(cloud.clone());
+    servers.bind_folder(other, FOLDER).unwrap();
+    servers
         .bind_folder(&other.to_uppercase(), &FOLDER.to_uppercase())
         .unwrap();
-    assert!(hosts.bind_folder(DEVICE, FOLDER).is_err());
-    assert!(runtime().block_on(hosts.access(FOLDER)).is_err());
+    assert!(servers.bind_folder(DEVICE, FOLDER).is_err());
+    assert!(runtime().block_on(servers.access(FOLDER)).is_err());
     assert!(cloud.tunnels.lock().unwrap().is_empty());
     let fresh = ServerConnections::new(cloud);
     runtime().block_on(fresh.access(FOLDER)).unwrap();
@@ -79,9 +79,9 @@ fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("note.md"), "hello").unwrap();
     let cloud = fake(root.clone());
-    let hosts = ServerConnections::new(cloud.clone());
+    let servers = ServerConnections::new(cloud.clone());
     runtime().block_on(async {
-        let devices = hosts.catalog().await.unwrap();
+        let devices = servers.catalog().await.unwrap();
         assert_eq!(devices.len(), 1);
         assert_eq!(
             devices[0].folders[0].capabilities,
@@ -94,7 +94,7 @@ fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
         );
         assert!(devices[0].folders[0].writable());
         // Git rides the files channel as named operations.
-        let status = hosts
+        let status = servers
             .request(
                 FOLDER,
                 &Request::Git(super::super::protocol::GitRequest {
@@ -105,7 +105,7 @@ fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
             .await
             .unwrap();
         assert_eq!(status["isRepo"], false);
-        let read = hosts
+        let read = servers
             .request(
                 FOLDER,
                 &Request::Read {
@@ -115,7 +115,7 @@ fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
             .await
             .unwrap();
         assert_eq!(read["content_base64"], "aGVsbG8=");
-        hosts
+        servers
             .request(
                 FOLDER,
                 &Request::Write {
@@ -133,9 +133,9 @@ fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
                 "wss://api.puppyone.ai/api/v1/hosts/folders/{FOLDER}/tunnel"
             )]
         );
-        hosts.close(FOLDER);
+        servers.close(FOLDER);
         *cloud.online.lock().unwrap() = false;
-        let offline = hosts
+        let offline = servers
             .request(
                 FOLDER,
                 &Request::List {
@@ -147,7 +147,7 @@ fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
         assert_eq!(offline.code, "device_offline");
         *cloud.online.lock().unwrap() = true;
         *cloud.refuse.lock().unwrap() = Some("device_busy");
-        let busy = hosts
+        let busy = servers
             .request(
                 FOLDER,
                 &Request::List {
@@ -157,7 +157,7 @@ fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
             .await
             .unwrap_err();
         assert_eq!((busy.code.as_str(), busy.status), ("device_busy", 503));
-        assert!(hosts.access("../etc").await.is_err());
+        assert!(servers.access("../etc").await.is_err());
     });
 }
 
@@ -186,8 +186,15 @@ fn caller_setup_failure_does_not_revoke_a_folder_or_retry_the_read() {
     }
 
     let cloud = Arc::new(RefusingCaller(AtomicUsize::new(0)));
-    let hosts = ServerConnections::new(cloud.clone());
-    let error = runtime().block_on(hosts.request(FOLDER, &Request::List { path: String::new() })).unwrap_err();
+    let servers = ServerConnections::new(cloud.clone());
+    let error = runtime()
+        .block_on(servers.request(
+            FOLDER,
+            &Request::List {
+                path: String::new(),
+            },
+        ))
+        .unwrap_err();
     assert_eq!(error.code, "caller_network");
     assert_eq!(cloud.0.load(Ordering::SeqCst), 1);
     assert_eq!(caller_failure(AuthError::Http(403)).code, "caller_registration");
@@ -204,10 +211,10 @@ fn a_read_survives_a_lost_connection_and_a_write_is_sent_once() {
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("note.md"), "hello").unwrap();
     let cloud = fake(root.clone());
-    let hosts = ServerConnections::new(cloud.clone());
+    let servers = ServerConnections::new(cloud.clone());
     runtime().block_on(async {
         *cloud.lose.lock().unwrap() = 2;
-        let read = hosts
+        let read = servers
             .request(
                 FOLDER,
                 &Request::Read {
@@ -218,10 +225,10 @@ fn a_read_survives_a_lost_connection_and_a_write_is_sent_once() {
             .unwrap();
         assert_eq!(read["content_base64"], "aGVsbG8=");
         assert_eq!(cloud.tunnels.lock().unwrap().len(), 3);
-        hosts.close(FOLDER);
+        servers.close(FOLDER);
         cloud.tunnels.lock().unwrap().clear();
         *cloud.lose.lock().unwrap() = 1;
-        let lost = hosts
+        let lost = servers
             .request(
                 FOLDER,
                 &Request::Write {
@@ -242,7 +249,7 @@ fn a_read_survives_a_lost_connection_and_a_write_is_sent_once() {
     // A denial ends the watch for good.
     *cloud.refuse.lock().unwrap() = Some("folder_unavailable");
     let events = Mutex::new(Vec::new());
-    runtime().block_on(hosts.watch(FOLDER, |event| {
+    runtime().block_on(servers.watch(FOLDER, |event| {
         events.lock().unwrap().push(event);
         true
     }));
@@ -260,9 +267,9 @@ fn a_remote_watch_reports_changes_and_rescans_after_an_outage() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let cloud = fake(root.clone());
-    let hosts = ServerConnections::new(cloud.clone());
+    let servers = ServerConnections::new(cloud.clone());
     let (events, received) = std::sync::mpsc::channel();
-    let watcher = hosts.clone();
+    let watcher = servers.clone();
     runtime().spawn(async move {
         watcher
             .watch(FOLDER, move |event| events.send(event).is_ok())
@@ -281,7 +288,7 @@ fn a_remote_watch_reports_changes_and_rescans_after_an_outage() {
         matches!(&changed, FolderEvent::Change { paths, reset } if *reset || paths.iter().any(|p| p == "changed.md")),
         "{changed:?}"
     );
-    hosts.close(FOLDER);
+    servers.close(FOLDER);
     let mut seen = Vec::new();
     while let Ok(event) = received.recv_timeout(Duration::from_secs(10)) {
         let reset = event
@@ -309,18 +316,18 @@ fn idle_tunnels_are_evicted_after_inactivity_and_reopened_on_demand() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let cloud = fake(root.clone());
-    let hosts = ServerConnections::new(cloud.clone());
+    let servers = ServerConnections::new(cloud.clone());
     runtime().block_on(async {
         // Open a tunnel on demand, then drop our borrowed handle.
-        let access = hosts.access(FOLDER).await.unwrap();
+        let access = servers.access(FOLDER).await.unwrap();
         assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
         // While a caller still holds `access` (strong_count > 1), eviction keeps it open!
-        assert_eq!(hosts.evict_idle_tunnels(Duration::ZERO).await, 0);
+        assert_eq!(servers.evict_idle_tunnels(Duration::ZERO).await, 0);
         drop(access);
         // Once idle with no active borrows, eviction closes and releases the slot.
-        assert_eq!(hosts.evict_idle_tunnels(Duration::ZERO).await, 1);
+        assert_eq!(servers.evict_idle_tunnels(Duration::ZERO).await, 1);
         // Subsequent access reopens cleanly on demand.
-        let _reopened = hosts.access(FOLDER).await.unwrap();
+        let _reopened = servers.access(FOLDER).await.unwrap();
         assert_eq!(cloud.tunnels.lock().unwrap().len(), 2);
     });
 }
@@ -407,12 +414,12 @@ fn only_confirmed_offline_reports_the_other_computer_as_offline() {
 fn cached_channels_are_fenced_by_grant_and_registration_changes_on_the_same_route() {
     let temp = tempfile::tempdir().unwrap();
     let cloud = fake(temp.path().to_owned());
-    let hosts = ServerConnections::new(cloud);
+    let servers = ServerConnections::new(cloud);
     runtime().block_on(async {
         for scenario in 0..3 {
-            let before = hosts.access(FOLDER).await.unwrap();
-            let mut devices = hosts.catalog().await.unwrap();
-            assert!(Arc::ptr_eq(&before, &hosts.access(FOLDER).await.unwrap()));
+            let before = servers.access(FOLDER).await.unwrap();
+            let mut devices = servers.catalog().await.unwrap();
+            assert!(Arc::ptr_eq(&before, &servers.access(FOLDER).await.unwrap()));
             match scenario {
                 0 => devices[0].folders[0]
                     .capabilities
@@ -420,8 +427,8 @@ fn cached_channels_are_fenced_by_grant_and_registration_changes_on_the_same_rout
                 1 => devices[0].registration_id = uuid::Uuid::new_v4().to_string(),
                 _ => devices[0].folders[0].revision += 1,
             }
-            hosts.observe_catalog(&devices);
-            let slot = hosts.slots.lock().unwrap()[FOLDER].clone();
+            servers.observe_catalog(&devices);
+            let slot = servers.slots.lock().unwrap()[FOLDER].clone();
             assert!(slot.open.lock().await.is_none());
         }
     });

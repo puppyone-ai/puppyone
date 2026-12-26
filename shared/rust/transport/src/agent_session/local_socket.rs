@@ -49,20 +49,20 @@ const PROBE_HELLO_TIMEOUT: Duration = Duration::from_secs(1);
 pub struct LocalWelcome {
     pub machine_id: Option<uuid::Uuid>,
     pub protocol_version: u32,
-    pub host_version: String,
-    pub host_protocol: Option<u64>,
+    pub server_version: String,
+    pub server_protocol: Option<u64>,
 }
 
 impl LocalWelcome {
     /// The shared service contract is independent of the UI release number.
     /// Pre-contract releases remain usable only by their exact build.
     pub fn compatible(&self, expected: &str) -> bool {
-        match self.host_protocol {
+        match self.server_protocol {
             Some(version) => {
-                version == super::super::control::HOST_PROTOCOL
+                version == super::super::control::SERVER_PROTOCOL
                     && self.protocol_version == AGENT_SESSION_PROTOCOL_VERSION
             }
-            None => !expected.trim().is_empty() && self.host_version.trim() == expected.trim(),
+            None => !expected.trim().is_empty() && self.server_version.trim() == expected.trim(),
         }
     }
 }
@@ -196,23 +196,23 @@ impl LocalChannel1Server {
         .await
     }
 
-    /// Binds the local Channel 1 endpoint under `dir`, advertising `host_version`
+    /// Binds the local Channel 1 endpoint under `dir`, advertising `server_version`
     /// in the `welcome` handshake so local desktop windows can verify build parity.
     pub async fn bind_with_version(
         dir: PathBuf,
-        host_version: String,
+        server_version: String,
         service: Arc<dyn Channel1Handler>,
         resolve_root: RootResolver,
         allow: Allow,
     ) -> io::Result<Self> {
-        Self::bind_for_machine(dir, host_version, None, service, resolve_root, allow).await
+        Self::bind_for_machine(dir, server_version, None, service, resolve_root, allow).await
     }
 
     /// A personal desktop advertises the same profile on control and Agent
     /// IPC. Headless and legacy servers can omit the private profile ID.
     pub async fn bind_for_machine(
         dir: PathBuf,
-        host_version: String,
+        server_version: String,
         machine_id: Option<uuid::Uuid>,
         service: Arc<dyn Channel1Handler>,
         resolve_root: RootResolver,
@@ -221,12 +221,12 @@ impl LocalChannel1Server {
         std::fs::create_dir_all(&dir)?;
         let _ = platform_fs::set_private_dir_permissions(&dir);
         let (socket, token_file) = paths(&dir);
-        // Single-instance guard: never replace a live Host already serving
+        // Single-instance guard: never replace a live Server already serving
         // this data directory (and leave its socket & token intact).
         if socket.exists() && probe_local_socket_version(&dir).await.is_ok() {
             return Err(io::Error::new(
                 io::ErrorKind::AddrInUse,
-                "another PuppyOne Host is already serving this data directory",
+                "another PuppyOne Server is already serving this data directory",
             ));
         }
         let token = generate_token()?;
@@ -236,7 +236,7 @@ impl LocalChannel1Server {
         let (shutdown, mut shutdown_rx) = watch::channel(false);
         let sock_cleanup = socket.clone();
         let tok_cleanup = token_file.clone();
-        let host_version = Arc::new(host_version);
+        let server_version = Arc::new(server_version);
         let task = tokio::spawn(async move {
             loop {
                 let mut stream = tokio::select! {
@@ -250,7 +250,7 @@ impl LocalChannel1Server {
                 let resolve_root = resolve_root.clone();
                 let allow = allow.clone();
                 let token = token.clone();
-                let host_version = host_version.clone();
+                let server_version = server_version.clone();
                 let mut conn_shutdown = shutdown_rx.clone();
                 tokio::spawn(async move {
                     let mut raw = Vec::new();
@@ -282,9 +282,9 @@ impl LocalChannel1Server {
                     let mut welcome = serde_json::to_string(&serde_json::json!({
                         "type": "welcome",
                         "protocolVersion": AGENT_SESSION_PROTOCOL_VERSION,
-                        "hostVersion": host_version.as_str(),
+                        "hostVersion": server_version.as_str(),
                         "machineId": machine_id,
-                        "hostProtocol": super::super::control::HOST_PROTOCOL,
+                        "hostProtocol": super::super::control::SERVER_PROTOCOL,
                     }))
                     .unwrap_or_else(|_| {
                         format!(
@@ -398,11 +398,11 @@ async fn connect_local_socket_with_timeouts(
 ) -> Result<(RemoteAgentSessionClient, LocalWelcome), SessionPortError> {
     let (socket, token_file) = paths(dir);
     let token = std::fs::read_to_string(&token_file)
-        .map_err(|_| SessionPortError::unavailable("Local Host Channel 1 token is unavailable."))?;
+        .map_err(|_| SessionPortError::unavailable("Local Server Channel 1 token is unavailable."))?;
     let token = token.trim().to_owned();
     if token.is_empty() {
         return Err(SessionPortError::unavailable(
-            "Local Host Channel 1 token is empty.",
+            "Local Server Channel 1 token is empty.",
         ));
     }
     let mut stream = tokio::time::timeout(connect_timeout, local_ipc::connect(&socket))
@@ -436,11 +436,11 @@ async fn connect_local_socket_with_timeouts(
     drop(reader);
     if !matches!(read, Ok(Ok(n)) if n > 0 && n <= 4096) {
         return Err(SessionPortError::unavailable(
-            "Local Host Channel 1 closed before welcome.",
+            "Local Server Channel 1 closed before welcome.",
         ));
     }
     let reply: Value = serde_json::from_slice(&reply_raw).map_err(|_| {
-        SessionPortError::unavailable("Local Host Channel 1 returned malformed handshake reply.")
+        SessionPortError::unavailable("Local Server Channel 1 returned malformed handshake reply.")
     })?;
     match reply["type"].as_str() {
         Some("welcome") => {
@@ -450,23 +450,20 @@ async fn connect_local_socket_with_timeouts(
                 Some(
                     serde_json::from_value::<uuid::Uuid>(reply["machineId"].clone())
                         .ok()
-                        .filter(|id| crate::platform::paths::verify_host_machine(dir, *id))
+                        .filter(|id| crate::platform::paths::verify_server_machine(dir, *id))
                         .ok_or_else(|| {
-                            SessionPortError::unavailable("Local Host profile changed.")
+                            SessionPortError::unavailable("Local Server profile changed.")
                         })?,
                 )
             };
             let welcome = LocalWelcome {
                 machine_id,
-                host_protocol: reply.get("hostProtocol").map(|v| v.as_u64().unwrap_or(0)),
+                server_protocol: reply.get("hostProtocol").map(|v| v.as_u64().unwrap_or(0)),
                 protocol_version: reply["protocolVersion"]
                     .as_u64()
                     .and_then(|v| u32::try_from(v).ok())
                     .unwrap_or(AGENT_SESSION_PROTOCOL_VERSION),
-                host_version: reply["hostVersion"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
+                server_version: reply["hostVersion"].as_str().unwrap_or_default().to_owned(),
             };
             let prefixed = PrefixedStream::new(rest, stream);
             let mut client = RemoteAgentSessionClient::new(prefixed);
@@ -487,7 +484,7 @@ async fn connect_local_socket_with_timeouts(
             ))
         }
         _ => Err(SessionPortError::unavailable(
-            "Local Host Channel 1 refused connection.",
+            "Local Server Channel 1 refused connection.",
         )),
     }
 }

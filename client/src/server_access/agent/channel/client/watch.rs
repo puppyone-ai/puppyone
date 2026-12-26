@@ -63,7 +63,7 @@ async fn watch_chat(
                             })
                         {
                             return Err(SessionPortError::conflict(
-                                "The saved Agent does not match this chat on the Host.",
+                                "The saved Agent does not match this chat on the Server.",
                             ));
                         }
                         let mut confirmed = {

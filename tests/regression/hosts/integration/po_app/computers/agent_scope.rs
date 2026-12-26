@@ -66,7 +66,7 @@ fn reporting_requires_a_live_matching_grant_and_a_working_sandbox() {
     assert!(scope.device_id().is_none());
 }
 
-fn personal_host(root: PathBuf) -> LocalServerStatus {
+fn personal_server(root: PathBuf) -> LocalServerStatus {
     LocalServerStatus {
         device_id: Some("cnm".into()),
         deployment: Some("https://api.example.com".into()),
@@ -93,7 +93,7 @@ fn personal_host(root: PathBuf) -> LocalServerStatus {
 #[test]
 fn files_screen_files_does_not_republish_the_agent_inventory() {
     let root = tempfile::tempdir().unwrap();
-    let mut host = personal_host(root.path().to_path_buf());
+    let mut host = personal_server(root.path().to_path_buf());
     let scope = SharedAgentScope::new();
     let mut changes = scope.subscribe();
     scope.sync_from_status(Some(&host));
@@ -118,7 +118,7 @@ fn files_screen_files_does_not_republish_the_agent_inventory() {
 #[test]
 fn personal_home_status_requires_a_matching_host_and_active_agent_grant() {
     let home = crate::platform::paths::home_dir();
-    let mut host = personal_host(home.clone());
+    let mut host = personal_server(home.clone());
     let scope = SharedAgentScope::new();
     scope.sync_from_status(Some(&host));
     assert!(scope.resolve_shared_folder(&home).is_none());

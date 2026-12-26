@@ -1,5 +1,5 @@
 //! Tests: the person's cloud computer in memory. The Cloud reports it (asleep
-//! until opened, then running with its Host enrolled); its Host serves
+//! until opened, then running with its Server enrolled); its Server serves
 //! Channel 1 over a real `russh` loopback and runs the CLIs signed in there,
 //! refusing a turn of any other for its sign-in.
 use super::store::ComputerAgentStore;
@@ -123,9 +123,9 @@ impl services::Transport for Cloud {
     }
 }
 
-/// The cloud computer's Host: it offers only the CLIs signed in there, each
+/// The cloud computer's Server: it offers only the CLIs signed in there, each
 /// with one model; a turn answers with the Agent and prompt it ran.
-pub(crate) struct CloudHost {
+pub(crate) struct TestCloudServer {
     cloud: Arc<Cloud>,
     signed_in: Mutex<Vec<String>>,
     /// The `(agent, prompt)` of every turn it ran.
@@ -142,8 +142,8 @@ pub(crate) struct CloudHost {
     pub opened_sessions: Mutex<Vec<String>>,
 }
 
-impl CloudHost {
-    /// The model the Host offers for `agent`.
+impl TestCloudServer {
+    /// The model the Server offers for `agent`.
     pub fn model(agent: &str) -> String {
         format!("{agent}-model")
     }
@@ -156,7 +156,7 @@ impl CloudHost {
             .push(cloud_agent(agent).unwrap());
     }
 
-    /// Seeds a pre-existing session and its durable runs on the Host so
+    /// Seeds a pre-existing session and its durable runs on the Server so
     /// `list_sessions` and `open_session` return them over Channel 1.
     pub fn seed_session(&self, summary: SessionSummary, runs: Vec<DurableRun>) {
         let id = summary.id.clone();
@@ -174,7 +174,7 @@ impl CloudHost {
     }
 }
 
-impl ServerAgentExecutor for CloudHost {
+impl ServerAgentExecutor for TestCloudServer {
     fn providers(&self) -> Vec<ProviderCapability> {
         self.signed_in
             .lock()
@@ -280,7 +280,7 @@ impl ServerAgentExecutor for CloudHost {
 /// The person's cloud computer and the access the window reaches it with.
 pub(crate) struct Computer {
     pub cloud: Arc<Cloud>,
-    pub host: Arc<CloudHost>,
+    pub host: Arc<TestCloudServer>,
     pub access: Access,
     _root: tempfile::TempDir,
 }
@@ -291,7 +291,7 @@ pub(crate) fn computer(running: bool, signed_in: &[&str]) -> Computer {
     let root_dir = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(root_dir.path()).unwrap();
     let cloud = Cloud::new(running);
-    let host = Arc::new(CloudHost {
+    let host = Arc::new(TestCloudServer {
         cloud: cloud.clone(),
         signed_in: Mutex::new(Vec::new()),
         turns: Mutex::default(),
@@ -306,7 +306,7 @@ pub(crate) fn computer(running: bool, signed_in: &[&str]) -> Computer {
     }
     let access = Access {
         client: Client::new(cloud.clone()),
-        hosts: ServerConnections::new(fake_with_agent_executor(root, host.clone())),
+        servers: ServerConnections::new(fake_with_agent_executor(root, host.clone())),
     };
     Computer {
         cloud,

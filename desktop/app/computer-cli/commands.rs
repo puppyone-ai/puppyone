@@ -131,13 +131,13 @@ fn failure(error: ServerError) -> String {
 }
 
 pub(super) async fn execute(
-    hosts: &ServerConnections,
+    servers: &ServerConnections,
     action: Action<'_>,
     out: &mut impl Write,
     err: &mut impl Write,
     confirm: impl FnOnce(&str) -> bool,
 ) -> Result<u32, String> {
-    let devices = hosts.catalog().await.map_err(failure)?;
+    let devices = servers.catalog().await.map_err(failure)?;
     if let Action::List { json } = action {
         let rows = devices.iter().map(Listing::device).collect::<Vec<_>>();
         write_list(&rows, json, out)?;
@@ -157,7 +157,7 @@ pub(super) async fn execute(
     if !confirm(&details) {
         return Err("Command not approved or confirmation unavailable.".into());
     }
-    let mut command = hosts
+    let mut command = servers
         .exec_client(&selected.target)
         .execute(script)
         .await

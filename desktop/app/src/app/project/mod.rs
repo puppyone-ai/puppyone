@@ -697,7 +697,7 @@ impl ProjectLifecycle {
         let (remote, name) = catalog
             .remote_folder_for(device_id, Some(folder_id))
             .ok_or_else(denied)?;
-        let hosts = catalog.hosts().ok_or_else(denied)?;
+        let servers = catalog.servers().ok_or_else(denied)?;
         self.record.silent_switch = silent.then(|| WorkspaceTarget::Remote {
             device_id: remote.device.clone(),
             folder_id: remote.folder.clone(),
@@ -725,7 +725,7 @@ impl ProjectLifecycle {
         self.record.cloud = None;
         self.record.device = Some((remote, name));
         self.record.authority = super::cloud_authority::account_key(cx);
-        self.docs.update(cx, |d, _| d.open_device(hosts, opened));
+        self.docs.update(cx, |d, _| d.open_device(servers, opened));
         cx.notify();
         Ok(())
     }

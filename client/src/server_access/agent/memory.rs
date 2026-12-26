@@ -299,7 +299,7 @@ impl MemoryStore {
 
 /// Local Channel 1 implementation of [`AgentSessionPort`] providing idempotent
 /// `request_id` receipts, event-driven `Condvar` long-poll event cursors, and
-/// uniform [`DurableRun`] snapshots identical to Remote Host and Cloud.
+/// uniform [`DurableRun`] snapshots identical to remote computer and Cloud.
 pub struct MemorySessionPort {
     capabilities: MachineCapabilities,
     backend: Arc<dyn MemoryBackend>,

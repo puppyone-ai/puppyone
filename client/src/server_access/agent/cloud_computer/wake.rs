@@ -17,9 +17,9 @@ pub struct Pace {
     pub wake_poll: Duration,
     /// How long a wake may take.
     pub wake_timeout: Duration,
-    /// How long a running cloud computer's Host may take to enroll and
+    /// How long a running cloud computer's Server may take to enroll and
     /// answer.
-    pub host_wait: Duration,
+    pub server_wait: Duration,
 }
 
 impl Pace {
@@ -27,13 +27,13 @@ impl Pace {
         retry: Duration::from_secs(2),
         wake_poll: Duration::from_secs(2),
         wake_timeout: Duration::from_secs(180),
-        host_wait: Duration::from_secs(120),
+        server_wait: Duration::from_secs(120),
     };
     /// The same steps with millisecond waits, for scripted tests.
     pub const FAST: Self = Self {
         retry: Duration::from_millis(1),
         wake_poll: Duration::from_millis(10),
-        host_wait: Duration::from_millis(300),
+        server_wait: Duration::from_millis(300),
         ..Self::REAL
     };
 }

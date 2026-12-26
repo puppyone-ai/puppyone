@@ -40,16 +40,16 @@ pub struct PersonalAgentWorkbench {
     pub profile: Option<String>,
     #[serde(default)]
     pub workbench_kind: Option<String>,
-    #[serde(default)]
-    pub host_workbench_id: Option<String>,
+    #[serde(default, rename = "host_workbench_id")]
+    pub server_workbench_id: Option<String>,
     #[serde(default)]
     pub collaboration_mode: Option<String>,
     #[serde(default)]
     pub internet_access: bool,
     /// The PuppyOne Server the computer enrolled as its owner's device, once
     /// it has (ADR-025 decision A).
-    #[serde(default)]
-    pub host_device_id: Option<String>,
+    #[serde(default, rename = "host_device_id")]
+    pub server_device_id: Option<String>,
 }
 
 impl PersonalAgentWorkbench {
@@ -118,7 +118,7 @@ struct CatalogEnvelope {
     agents: Vec<CatalogAgent>,
 }
 
-/// Persisted Host chat session metadata returned by
+/// Persisted Server chat session metadata returned by
 /// `GET /hosts/devices/{device_id}/chat-history/sessions` (step 17g, read-only,
 /// never wakes a sleeping cloud computer).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -150,7 +150,7 @@ struct ServerChatSessionsEnvelope {
     sessions: Vec<ServerChatSessionRecord>,
 }
 
-/// One persisted append-only Host chat event returned by
+/// One persisted append-only Server chat event returned by
 /// `GET /hosts/devices/{device_id}/chat-history/sessions/{session_id}/events`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct ServerChatEventRecord {
@@ -303,18 +303,23 @@ impl Client {
             .collect())
     }
 
-    /// Lists non-deleted chat sessions persisted by `device_id`'s Host
+    /// Lists non-deleted chat sessions persisted by `device_id`'s Server
     /// (`GET /hosts/devices/{device_id}/chat-history/sessions`) without waking
     /// a sleeping cloud computer.
-    pub fn list_host_chat_sessions(
+    pub fn list_server_chat_sessions(
         &self,
         device_id: &str,
         limit: usize,
     ) -> Result<Vec<ServerChatSessionRecord>> {
-        self.host_chat_page(device_id, limit, 0)
+        self.server_chat_page(device_id, limit, 0)
     }
 
-    pub fn host_chat_page(&self, device_id: &str, limit: usize, offset: usize) -> Result<Vec<ServerChatSessionRecord>> {
+    pub fn server_chat_page(
+        &self,
+        device_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<ServerChatSessionRecord>> {
         let mut query = vec![("limit".into(), limit.to_string())];
         if offset > 0 { query.push(("offset".into(), offset.to_string())); }
         let path = format!(
@@ -335,7 +340,7 @@ impl Client {
     /// Reads ordered chat events strictly after `after` for one persisted
     /// session (`GET /hosts/devices/{device_id}/chat-history/sessions/{session_id}/events`)
     /// without waking a sleeping cloud computer.
-    pub fn read_host_chat_events(
+    pub fn read_server_chat_events(
         &self,
         device_id: &str,
         session_id: &str,

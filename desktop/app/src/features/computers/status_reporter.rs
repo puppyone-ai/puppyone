@@ -1,6 +1,6 @@
 //! The App's coarse session status reporter (P4 + P6).
 //!
-//! Hears the engine's session statuses from this computer's Host (over its
+//! Hears the engine's session statuses from this computer's Server (over its
 //! control channel, [`StatusSource`]) and reports ONLY coarse opaque status
 //! transitions
 //! (`running | needs_approval | needs_answer | finished | failed | closed`) for
@@ -36,11 +36,11 @@ use tokio::sync::{mpsc, watch};
 type SharedAccount = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
 
 /// Where the reporter hears the engine's session statuses: this computer's
-/// Host, which tells them over its control channel.
+/// Server, which tells them over its control channel.
 pub trait StatusSource: Send + Sync + 'static {
     /// Each status as it is observed.
     fn subscribe(&self) -> mpsc::UnboundedReceiver<SessionStatusObservation>;
-    /// None means the Host was unavailable. Only Some can replace a full inventory.
+    /// None means the Server was unavailable. Only Some can replace a full inventory.
     fn snapshot(
         &self,
     ) -> futures_util::future::BoxFuture<'static, Option<Vec<SessionStatusObservation>>>;
@@ -52,7 +52,7 @@ enum ReporterTrigger {
     ForceSnapshot,
 }
 
-/// A local Host session observed through the peer channel. The channel
+/// A local Server session observed through the peer channel. The channel
 /// identifies a source of updates, not the device that created the chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalRemoteSessionInfo {

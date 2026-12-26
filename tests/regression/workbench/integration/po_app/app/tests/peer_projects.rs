@@ -104,11 +104,11 @@ impl Channel1Handler for Computer {
                 if self.no_agents.load(std::sync::atomic::Ordering::SeqCst) =>
             {
                 Response::Capabilities {
-                    capabilities: MachineCapabilities::remote_host(vec![]),
+                    capabilities: MachineCapabilities::remote_computer(vec![]),
                 }
             }
             Request::Capabilities { .. } => Response::Capabilities {
-                capabilities: MachineCapabilities::remote_host(vec![
+                capabilities: MachineCapabilities::remote_computer(vec![
                     ProviderCapability::from_catalog("first", "First", None, vec![], vec![]),
                     ProviderCapability::from_catalog(
                         format!("on-{}", self.index),
@@ -344,7 +344,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let fleet = account(&root);
-    let hosts = ServerConnections::new(fleet.clone());
+    let servers = ServerConnections::new(fleet.clone());
     let (view, cx) = setup(cx);
     cx.update(|_, cx| {
         cx.set_reduce_motion(true);
@@ -375,7 +375,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
     });
     cx.update(|_, cx| {
         crate::features::computers::global(cx).update(cx, |c, cx| {
-            c.install(hosts.clone(), parse_catalog(&fleet.catalog).unwrap(), cx);
+            c.install(servers.clone(), parse_catalog(&fleet.catalog).unwrap(), cx);
             c.install_fixture(&fleet.catalog, REGISTRATIONS[here], cx);
         })
     });
@@ -893,8 +893,8 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
                 badge.location
             );
         });
-        assert!(hosts.display_path(DEVICES[here], folder).is_none());
-        let shared = hosts
+        assert!(servers.display_path(DEVICES[here], folder).is_none());
+        let shared = servers
             .display_path(device, folder)
             .expect("authorized root hint");
         assert!(shared.ends_with(folder), "{shared}");
@@ -1157,7 +1157,7 @@ fn retained_snapshots_never_wait_for_an_unresponsive_remote_host() {
                 .recv_timeout(Duration::from_secs(5))
                 .unwrap();
             let provider = ProviderCapability::from_catalog("codex", "Codex", None, vec![], vec![]);
-            let caps = MachineCapabilities::remote_host(vec![provider]);
+            let caps = MachineCapabilities::remote_computer(vec![provider]);
             Ok(Response::Capabilities { capabilities: caps })
         }
     }

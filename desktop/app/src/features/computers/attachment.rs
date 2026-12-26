@@ -13,7 +13,7 @@ pub(crate) struct AttachmentRoot {
     registration: String,
     folder: String,
     revision: i64,
-    hosts: Arc<ServerConnections>,
+    servers: Arc<ServerConnections>,
 }
 
 impl AttachmentRoot {
@@ -31,7 +31,7 @@ impl AttachmentRoot {
             registration: peer.registration().to_owned(),
             folder: remote.folder,
             revision: path.revision,
-            hosts: catalog.hosts()?,
+            servers: catalog.servers()?,
         })
     }
 
@@ -39,7 +39,7 @@ impl AttachmentRoot {
         Self::capture(&self.device, &self.folder, cx).is_some_and(|other| {
             self.registration == other.registration
                 && self.revision == other.revision
-                && Arc::ptr_eq(&self.hosts, &other.hosts)
+                && Arc::ptr_eq(&self.servers, &other.servers)
         })
     }
 
@@ -50,7 +50,7 @@ impl AttachmentRoot {
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
         let (remote, name) = current(cx)?.remote_folder_for(&self.device, Some(&self.folder))?;
         device::workspace(
-            self.hosts.clone(),
+            self.servers.clone(),
             device::Opened {
                 api: binding.environment.api().to_owned(),
                 account: binding.user,

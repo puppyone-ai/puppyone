@@ -8,7 +8,7 @@ fn project_names_and_folders_display_like_the_product() {
         path: PathBuf::from(path),
         name: name.into(),
         opened_at: 0,
-        host_folder: None,
+        shared_folder_id: None,
         fs_identity: None,
     };
     assert_eq!(project_name(&project("Notes", "/a/notes")), "Notes");

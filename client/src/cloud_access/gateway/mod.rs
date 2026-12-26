@@ -84,7 +84,7 @@ impl AccessGateway for CloudGateway {
         .map_err(caller_failure)?;
         let result =
             self.broker
-                .host_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
+                .server_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
         if let Err(ref err) = result {
             crate::cloud_access::devices::status::note_signed_refusal(
                 &self.broker,

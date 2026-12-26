@@ -370,14 +370,14 @@ fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome 
     let welcome = runtime()
         .block_on(probe_local_socket_version(data_dir))
         .expect("probe version");
-    assert_eq!(welcome.host_version, TEST_VERSION);
+    assert_eq!(welcome.server_version, TEST_VERSION);
     let (probe_client, greet) = runtime()
         .block_on(connect_local_socket_with_welcome(
             data_dir,
             &workspace.to_string_lossy(),
         ))
         .expect("connect local channel 1");
-    assert_eq!(greet.host_version, TEST_VERSION);
+    assert_eq!(greet.server_version, TEST_VERSION);
     drop(probe_client);
 
     let port = AgentClient::local_socket(

@@ -33,7 +33,7 @@ impl CloudHistorySource {
             .client
             .status(&self.project_id)
             .map_err(map_history_error)?;
-        let dev = status.and_then(|wb| wb.host_device_id);
+        let dev = status.and_then(|wb| wb.server_device_id);
         if let Some(ref id) = dev {
             *self.device_id.lock().unwrap() = Some(id.clone());
         }
@@ -41,7 +41,7 @@ impl CloudHistorySource {
     }
 }
 
-/// Told which Agent the computer's Host said is not signed in there.
+/// Told which Agent the computer's Server said is not signed in there.
 pub type SignedOut = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// The Agent a chat on a cloud computer runs, and how.
@@ -53,19 +53,19 @@ pub struct AgentChoice {
     pub effort: Option<String>,
 }
 
-/// How a run the Host refused for an Agent not signed in there says so
+/// How a run the Server refused for an Agent not signed in there says so
 /// (its [`SessionPortErrorCode`]).
 const UNAUTHORIZED: &str = "Unauthorized";
 
 /// One Agent on the person's cloud computer. Showing the chat wakes
 /// nothing: until its first turn (or its saved conversation is read) it
 /// offers the chosen Agent from the catalog; then it reaches the computer
-/// once and talks to its Host as another computer's chat.
+/// once and talks to its Server as another computer's chat.
 pub struct CloudComputerSessionPort {
-    hosts: Arc<ServerConnections>,
+    servers: Arc<ServerConnections>,
     reach: Reach,
     choice: Mutex<AgentChoice>,
-    host: Mutex<Option<Arc<LazyRemoteAgentSessionPort>>>,
+    agent_port: Mutex<Option<Arc<LazyRemoteAgentSessionPort>>>,
     /// The inventory already obtained by the computer picker.
     offered: Option<MachineCapabilities>,
     sessions: RunSessions,
@@ -74,12 +74,12 @@ pub struct CloudComputerSessionPort {
 }
 
 impl CloudComputerSessionPort {
-    pub fn new(hosts: Arc<ServerConnections>, reach: Reach, choice: AgentChoice) -> Self {
+    pub fn new(servers: Arc<ServerConnections>, reach: Reach, choice: AgentChoice) -> Self {
         Self {
-            hosts,
+            servers,
             reach,
             choice: Mutex::new(choice),
-            host: Mutex::default(),
+            agent_port: Mutex::default(),
             offered: None,
             sessions: RunSessions::new(None),
             signed_out: None,
@@ -137,36 +137,36 @@ impl CloudComputerSessionPort {
     }
 
     /// Request one more owner read after a settled conversation. A port
-    /// that has switched to live Host runs needs a fresh history reader.
+    /// that has switched to live Server runs needs a fresh history reader.
     pub fn invalidate_history(&self, session_id: &str) -> bool {
         let Some(history) = &self.cloud_history else { return false };
-        if self.host.lock().unwrap().is_some() { return false; }
+        if self.agent_port.lock().unwrap().is_some() { return false; }
         let mut folds = history.folds.lock().unwrap();
         folds.entry(session_id.to_owned()).or_default().refresh_requested = true;
         true
     }
 
-    /// The computer's Host, reached on first use: this wakes the computer.
+    /// The computer's Server, reached on first use: this wakes the computer.
     pub fn rename_session(
         &self,
         session_id: String,
         title: String,
     ) -> Result<String, SessionPortError> {
-        self.host()?.rename_session(session_id, title)
+        self.agent_port()?.rename_session(session_id, title)
     }
 
-    fn host(&self) -> Result<Arc<LazyRemoteAgentSessionPort>, SessionPortError> {
-        if let Some(host) = self.host.lock().unwrap().clone() {
-            return Ok(host);
+    fn agent_port(&self) -> Result<Arc<LazyRemoteAgentSessionPort>, SessionPortError> {
+        if let Some(agent_port) = self.agent_port.lock().unwrap().clone() {
+            return Ok(agent_port);
         }
         let found = (self.reach)()?;
-        let host = Arc::new(LazyRemoteAgentSessionPort::new(
-            self.hosts.clone(),
+        let agent_port = Arc::new(LazyRemoteAgentSessionPort::new(
+            self.servers.clone(),
             found.folder_id,
             found.name,
         ));
-        *self.host.lock().unwrap() = Some(host.clone());
-        Ok(host)
+        *self.agent_port.lock().unwrap() = Some(agent_port.clone());
+        Ok(agent_port)
     }
 
     /// The chosen Agent as the catalog describes it.
@@ -219,22 +219,24 @@ impl AgentSessionPort for CloudComputerSessionPort {
     }
 
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
-        if let Some(host) = self.host.lock().unwrap().clone() {
-            return host.list_sessions(limit);
+        if let Some(agent_port) = self.agent_port.lock().unwrap().clone() {
+            return agent_port.list_sessions(limit);
         }
         if let Some(history) = &self.cloud_history {
             let Some(device_id) = history.resolve_device_id()? else {
                 return Ok(Vec::new());
             };
-            let records = history.client.list_host_chat_sessions(&device_id, limit)
+            let records = history
+                .client
+                .list_server_chat_sessions(&device_id, limit)
                 .map_err(map_history_error)?;
             return Ok(records.iter().map(session_record_to_summary).collect());
         }
-        self.host()?.list_sessions(limit)
+        self.agent_port()?.list_sessions(limit)
     }
 
     fn submit(&self, mut turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
-        // Desktop talks directly to Host. A missing or stale presentation index
+        // Desktop talks directly to Server. A missing or stale presentation index
         // must not leak a private prompt into Slack's future model context.
         if let (Some(history), Some(sid)) = (&self.cloud_history, turn.session_id.as_deref())
             && history
@@ -256,8 +258,8 @@ impl AgentSessionPort for CloudComputerSessionPort {
         turn.provider_id = Some(choice.agent);
         turn.model_id = turn.model_id.or(choice.model);
         turn.effort = turn.effort.or(choice.effort);
-        let run = self.host()?.submit(turn)?;
-        // The Host refuses a turn of a CLI nobody signed in there before it
+        let run = self.agent_port()?.submit(turn)?;
+        // The Server refuses a turn of a CLI nobody signed in there before it
         // runs: it fails at once.
         if run.state == DurableRunState::Failed
             && run.error_code.as_deref() == Some(UNAUTHORIZED)
@@ -293,7 +295,7 @@ impl AgentSessionPort for CloudComputerSessionPort {
                 choice.effort = effort.clone();
             }
         }
-        let run = self.host()?.control(run_id, action)?;
+        let run = self.agent_port()?.control(run_id, action)?;
         self.sessions.track(&run);
         Ok(run)
     }
@@ -302,8 +304,8 @@ impl AgentSessionPort for CloudComputerSessionPort {
         let mut status = self.sessions.status(session_id);
         // A cloud port is scoped to a specific Agent, not a catalog default.
         status.runtime_id = Some(self.agent());
-        if let Some(host) = self.host.lock().unwrap().as_ref() {
-            let live = host.status(session_id);
+        if let Some(agent_port) = self.agent_port.lock().unwrap().as_ref() {
+            let live = agent_port.status(session_id);
             status.record_title = live.record_title.or(status.record_title);
             status.binding_mode = live.binding_mode;
             status.loading |= live.loading;
@@ -324,14 +326,14 @@ impl AgentSessionPort for CloudComputerSessionPort {
     }
 
     fn retry(&self) -> Result<(), SessionPortError> {
-        // Retry only an already reached Host; history must not wake a machine.
-        let host = self
-            .host
+        // Retry only an already reached Server; history must not wake a machine.
+        let agent_port = self
+            .agent_port
             .lock()
             .unwrap()
             .clone()
             .ok_or_else(|| SessionPortError::unavailable("The computer is not connected."))?;
-        host.retry()
+        agent_port.retry()
     }
 
     fn read_display(
@@ -339,7 +341,7 @@ impl AgentSessionPort for CloudComputerSessionPort {
         session_id: Option<&str>,
         after_revision: u64,
     ) -> Result<DisplayRead, SessionPortError> {
-        if self.host.lock().unwrap().is_none()
+        if self.agent_port.lock().unwrap().is_none()
             && let Some(history) = &self.cloud_history
             && let Some(sid) = session_id.filter(|id| !id.is_empty())
         {
@@ -366,8 +368,10 @@ impl AgentSessionPort for CloudComputerSessionPort {
                 return Ok(DisplayRead::Unchanged);
             };
             // A missing transcript (including a deleted chat) is not permission
-            // to provision or wake compute. Only explicit commands reach a Host.
-            let page = history.client.read_host_chat_events(&device_id, sid, after_seq)
+            // to provision or wake compute. Only explicit commands reach a Server.
+            let page = history
+                .client
+                .read_server_chat_events(&device_id, sid, after_seq)
                 .map_err(map_history_error)?;
             let agent = self.agent();
             let provider = &page.session.provider_id;
@@ -395,13 +399,13 @@ impl AgentSessionPort for CloudComputerSessionPort {
     }
 }
 
-/// The Host reports the session's turns as runs.
+/// The Server reports the session's turns as runs.
 impl RunSource for CloudComputerSessionPort {
     fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
-        self.host()?.get_runs(session_id)
+        self.agent_port()?.get_runs(session_id)
     }
 
     fn poll_events(&self, run_id: &str, after_seq: u64) -> Result<Vec<RunEvent>, SessionPortError> {
-        self.host()?.poll_events(run_id, after_seq)
+        self.agent_port()?.poll_events(run_id, after_seq)
     }
 }

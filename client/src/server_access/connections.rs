@@ -120,15 +120,15 @@ pub struct ServerConnections {
 }
 impl ServerConnections {
     pub fn new(cloud: Arc<dyn AccessGateway>) -> Arc<Self> {
-        let hosts = Arc::new(Self {
+        let servers = Arc::new(Self {
             cloud,
             slots: Mutex::default(),
             devices_by_folder: Mutex::default(),
             display_paths: Mutex::default(),
             retry_delays: vec![Duration::from_millis(250), Duration::from_secs(1)],
         });
-        Self::spawn_idle_reaper(Arc::downgrade(&hosts));
-        hosts
+        Self::spawn_idle_reaper(Arc::downgrade(&servers));
+        servers
     }
     fn spawn_idle_reaper(weak: Weak<Self>) {
         if cfg!(test) {
@@ -140,10 +140,10 @@ impl ServerConnections {
             interval.tick().await;
             loop {
                 interval.tick().await;
-                let Some(hosts) = weak.upgrade() else {
+                let Some(servers) = weak.upgrade() else {
                     break;
                 };
-                hosts.evict_idle_tunnels(IDLE_TUNNEL_TIMEOUT).await;
+                servers.evict_idle_tunnels(IDLE_TUNNEL_TIMEOUT).await;
             }
         });
     }

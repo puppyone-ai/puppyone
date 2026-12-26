@@ -767,7 +767,7 @@ pub trait ServerAgentExecutor: Send + Sync {
         _title: &str,
     ) -> Result<String, SessionPortError> {
         Err(SessionPortError::unsupported(
-            "This Host cannot rename chats.",
+            "This Server cannot rename chats.",
         ))
     }
 
@@ -1238,7 +1238,7 @@ pub struct AgentSessionService {
 
 impl AgentSessionService {
     pub fn new(executor: Arc<dyn ServerAgentExecutor>) -> Self {
-        Self::with_machine_kind(executor, MachineKind::RemoteHost)
+        Self::with_machine_kind(executor, MachineKind::RemoteComputer)
     }
 
     /// Constructs a local-computer Channel 1 service advertising
@@ -1338,8 +1338,8 @@ impl AgentSessionService {
                 caps
             }
             MachineKind::Cloud => MachineCapabilities::cloud_computer(providers),
-            MachineKind::RemoteHost => {
-                let mut caps = MachineCapabilities::remote_host(providers);
+            MachineKind::RemoteComputer => {
+                let mut caps = MachineCapabilities::remote_computer(providers);
                 caps.supports_steer = true;
                 caps.supports_questions = true;
                 caps
@@ -2698,7 +2698,7 @@ impl AgentSessionService {
                 .entry(session_id.clone())
                 .or_default()
                 .push(run_id.clone());
-            if self.machine_kind == MachineKind::RemoteHost {
+            if self.machine_kind == MachineKind::RemoteComputer {
                 store
                     .remote_origins
                     .insert(run_id.clone(), channel_folder.to_owned());
@@ -2958,7 +2958,7 @@ impl AgentSessionService {
             }
             SessionControlAction::SetVisibility { .. } | SessionControlAction::Takeover => {
                 Err(SessionPortError::unsupported(
-                    "Remote Host folders do not support Cloud team visibility or takeover.",
+                    "Shared folders on another computer do not support Cloud team visibility or takeover.",
                 ))
             }
             SessionControlAction::Steer { text } => {
@@ -3069,7 +3069,7 @@ impl po_server_runtime::agent_session::Channel1Handler for AgentSessionService {
     }
 
     fn uses_saved_workspaces(&self) -> bool {
-        self.machine_kind == MachineKind::RemoteHost
+        self.machine_kind == MachineKind::RemoteComputer
             && matches!(self.directory, projects::DirectoryAccess::Personal(_))
     }
 
@@ -3082,7 +3082,7 @@ impl po_server_runtime::agent_session::Channel1Handler for AgentSessionService {
     }
 
     fn revoke_remote(&self, folder: Option<&str>, late_run: Option<&str>) {
-        if self.machine_kind != MachineKind::RemoteHost {
+        if self.machine_kind != MachineKind::RemoteComputer {
             return;
         }
         // Imported history may include turns that belong to the owner.
@@ -3145,7 +3145,7 @@ impl po_server_runtime::agent_session::Channel1Handler for AgentSessionService {
         root: Option<PathBuf>,
         request: AgentSessionRequest,
     ) -> Result<AgentSessionResponse, SessionPortError> {
-        if self.machine_kind == MachineKind::RemoteHost
+        if self.machine_kind == MachineKind::RemoteComputer
             && let Some(path) = root.as_ref()
         {
             self.remote_roots

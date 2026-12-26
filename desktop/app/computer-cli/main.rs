@@ -79,12 +79,12 @@ fn run(action: Action<'_>) -> Result<u32, String> {
     runtime().block_on(async {
         let mut session = account::Session::open().await?;
         let result = match session.authorize(action).await {
-            Ok(Some(hosts)) => {
+            Ok(Some(servers)) => {
                 let (mut out, mut err) = (io::stdout(), io::stderr());
                 tokio::select! {
                     biased;
                     _ = session.revoked() => Err("Computer login ended. Any running command has an unknown outcome. Do not retry automatically.".into()),
-                    result = commands::execute(&hosts, action, &mut out, &mut err, |details| {
+                    result = commands::execute(&servers, action, &mut out, &mut err, |details| {
                         session.current() && po_platform::platform::desktop::confirm_computer_command(details) && session.current()
                     }) => result,
                 }

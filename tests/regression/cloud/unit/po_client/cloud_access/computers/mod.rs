@@ -79,11 +79,11 @@ fn status_and_open_wire_contracts_preserve_host_device_id() {
     assert!(status.is_running());
     assert_eq!(status.workbench_kind.as_deref(), Some("personal_agent"));
     assert!(status.internet_access);
-    assert_eq!(status.host_device_id.as_deref(), Some("dev-42"));
+    assert_eq!(status.server_device_id.as_deref(), Some("dev-42"));
 
     let opened = client.open("proj-1").unwrap();
     assert_eq!(opened.id, "wb-alice");
-    assert_eq!(opened.host_device_id.as_deref(), Some("dev-42"));
+    assert_eq!(opened.server_device_id.as_deref(), Some("dev-42"));
 
     let reqs = transport.recorded.lock().unwrap();
     assert_eq!(reqs.len(), 2);
@@ -132,15 +132,18 @@ fn history_pages_are_atomic_and_cannot_repeat_a_cursor_or_switch_sessions() {
     let first = json!({"session":{"id":"s"},"events":[{"sequence":3}],"has_more":true});
     let last = json!({"session":{"id":"s"},"events":[{"sequence":4}],"last_sequence":4});
     let client = Client::new(MockTransport::new(vec![Ok(first.clone()), Ok(last)]));
-    let page = client.read_host_chat_events("d", "s", 2).unwrap();
-    assert_eq!(page.events.iter().map(|e| e.sequence).collect::<Vec<_>>(), [3, 4]);
+    let page = client.read_server_chat_events("d", "s", 2).unwrap();
+    assert_eq!(
+        page.events.iter().map(|e| e.sequence).collect::<Vec<_>>(),
+        [3, 4]
+    );
     for invalid in [
         first.clone(),
         json!({"session":{"id":"s"},"events":[],"has_more":true}),
         json!({"session":{"id":"other"},"events":[{"sequence":4}]}),
     ] {
         let client = Client::new(MockTransport::new(vec![Ok(first.clone()), Ok(invalid)]));
-        assert!(client.read_host_chat_events("d", "s", 2).is_err());
+        assert!(client.read_server_chat_events("d", "s", 2).is_err());
     }
 }
 
@@ -191,14 +194,16 @@ fn list_host_chat_sessions_and_read_events_use_owner_readonly_history_routes() {
     ]);
     let client = Client::new(transport.clone());
 
-    let sessions = client.list_host_chat_sessions("dev-1", 25).unwrap();
+    let sessions = client.list_server_chat_sessions("dev-1", 25).unwrap();
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].id, "sess-1");
     assert_eq!(sessions[0].provider_id, "codex");
     assert_eq!(sessions[0].title.as_deref(), Some("Fix sleeping history"));
     assert_eq!(sessions[0].last_sequence, 4);
 
-    let page = client.read_host_chat_events("dev-1", "sess-1", 2).unwrap();
+    let page = client
+        .read_server_chat_events("dev-1", "sess-1", 2)
+        .unwrap();
     assert_eq!(page.session.id, "sess-1");
     assert_eq!(page.last_sequence, 4);
     assert_eq!(page.events.len(), 1);
@@ -217,11 +222,11 @@ fn list_host_chat_sessions_and_read_events_use_owner_readonly_history_routes() {
     assert_eq!(reqs[1].query, vec![("after".into(), "2".into()), ("limit".into(), "500".into())]);
 
     assert!(matches!(
-        client.list_host_chat_sessions("../bad", 10),
+        client.list_server_chat_sessions("../bad", 10),
         Err(Error::Invalid(_))
     ));
     assert!(matches!(
-        client.read_host_chat_events("dev-1", "../bad", 0),
+        client.read_server_chat_events("dev-1", "../bad", 0),
         Err(Error::Invalid(_))
     ));
 }

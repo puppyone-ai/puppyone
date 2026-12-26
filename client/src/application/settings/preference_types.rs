@@ -390,7 +390,8 @@ pub struct RecentProject {
     /// `hostFolderId` (workspace registry v8): the id this folder was opened
     /// to the owner's other computers under, as recorded when it was shared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host_folder: Option<String>,
+    #[serde(rename = "host_folder")]
+    pub shared_folder_id: Option<String>,
     /// `fsIdentity` (`fs:<dev>:<ino>`), read while the folder is there, so a
     /// folder renamed where it was can be found again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -748,7 +749,7 @@ impl Preferences {
                     .unwrap_or_else(|| path.display().to_string()),
                 path,
                 opened_at: now,
-                host_folder: None,
+                shared_folder_id: None,
                 fs_identity: None,
             });
         }
@@ -770,7 +771,7 @@ impl Preferences {
             return false;
         };
         let record = &mut self.recent_projects[index];
-        let was_shared = record.host_folder.take().is_some();
+        let was_shared = record.shared_folder_id.take().is_some();
         // A name given with Rename is the project's, not the folder's.
         let folder_name = |path: &std::path::Path| {
             path.file_name()
@@ -837,11 +838,11 @@ impl Preferences {
                     .unwrap_or_else(|| clean.display().to_string())
             });
         // Sharing is the folder's, so it outlives a reopening.
-        let host_folder = self
+        let shared_folder_id = self
             .recent_projects
             .iter()
             .find(|p| crate::platform::paths::canonical_identity_key(&p.path) == key)
-            .and_then(|p| p.host_folder.clone());
+            .and_then(|p| p.shared_folder_id.clone());
         let fs_identity = self
             .recent_projects
             .iter()
@@ -855,7 +856,7 @@ impl Preferences {
                 path: clean,
                 name,
                 opened_at: now,
-                host_folder,
+                shared_folder_id,
                 fs_identity,
             },
         );
@@ -869,7 +870,7 @@ impl Preferences {
             .iter_mut()
             .find(|p| crate::platform::paths::canonical_identity_key(&p.path) == key)
         {
-            project.host_folder = folder;
+            project.shared_folder_id = folder;
         }
     }
     /// `renameRecentWorkspacePath`: the shown name only; an empty name or

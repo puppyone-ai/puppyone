@@ -1,5 +1,5 @@
 //! Unified Channel 1 (`AgentSessionPort`) contract shared across all three
-//! execution locations: Local (`This Computer`), Remote Host (`russh`), and
+//! execution locations: Local (`This Computer`), remote computer (`russh`), and
 //! Cloud (`HTTP/SSE`).
 //!
 //! Lives in `po-contracts` so `po-client` (`workspace/hosts`,

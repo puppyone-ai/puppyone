@@ -76,7 +76,7 @@ pub trait ServerAccessSource: Send + Sync {
 /// The binding a Host bills under: `user` on the Cloud at `api`
 /// (`https://…/api/v1`). `instance` and `epoch` name the sign-in it came
 /// from, so a new one rotates the Host's managed connections.
-pub fn host_binding(api: &str, user: &str, instance: uuid::Uuid, epoch: u64) -> Option<Binding> {
+pub fn server_binding(api: &str, user: &str, instance: uuid::Uuid, epoch: u64) -> Option<Binding> {
     let url = url::Url::parse(api).ok()?;
     let web = format!("{}/", url.origin().ascii_serialization());
     Some(Binding {
@@ -155,7 +155,7 @@ impl ServerAccess {
             .current()
             .filter(|s| s.binding == *binding && s.payments)
             .ok_or_else(|| {
-                "This computer's Host has no one to bill for PuppyOne compute.".to_owned()
+                "This computer's Server has no one to bill for PuppyOne compute.".to_owned()
             })?;
         let issued = self.source.issue(&session).await?;
         if issued.expires_at <= (self.now)() {

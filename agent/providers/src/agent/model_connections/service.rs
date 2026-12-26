@@ -90,13 +90,13 @@ pub struct ModelConnectionService {
     gateway: Option<Arc<dyn ManagedGateway>>,
     /// A PuppyOne Server's own access: it bills with model tokens, never a
     /// person's credential.
-    host: Option<Arc<ServerAccess>>,
+    server: Option<Arc<ServerAccess>>,
     state: Mutex<ServiceState>,
     leases: Mutex<HashMap<String, ActiveLease>>,
     tx: watch::Sender<Arc<ModelConnectionSnapshot>>,
     /// Counts what a Server reading the same data directory must read again:
     /// saved connections, their verifications, and the Payments setting.
-    host_changes: watch::Sender<u64>,
+    server_changes: watch::Sender<u64>,
 }
 
 impl ModelConnectionService {
@@ -145,8 +145,8 @@ impl ModelConnectionService {
     /// compute for whomever `access` bills (the App's signed-in person, or
     /// a cloud computer's owner), spent with model tokens. Whom it bills
     /// and whether they allow it are read again every
-    /// [`REFRESH_INTERVAL`] and on [`Self::reload_host`].
-    pub fn for_host(data_dir: PathBuf, access: Arc<ServerAccess>) -> Arc<Self> {
+    /// [`REFRESH_INTERVAL`] and on [`Self::reload_server`].
+    pub fn for_server(data_dir: PathBuf, access: Arc<ServerAccess>) -> Arc<Self> {
         let gateway: Arc<dyn ManagedGateway> = Arc::new(ServerManagedGateway::new(access.clone()));
         let service = Self::build(
             data_dir,
@@ -162,7 +162,7 @@ impl ModelConnectionService {
                 let Some(service) = weak.upgrade() else {
                     break;
                 };
-                service.reload_host().await;
+                service.reload_server().await;
                 drop(service);
                 tokio::time::sleep(REFRESH_INTERVAL).await;
             }
@@ -173,8 +173,8 @@ impl ModelConnectionService {
     /// Reads whom this Server bills again, and adopts it: another account or
     /// sign-in revokes managed leases, Payments follows the account's own
     /// setting, and a wallet that could not be read is read again.
-    pub async fn reload_host(self: &Arc<Self>) {
-        let Some(access) = self.host.clone() else {
+    pub async fn reload_server(self: &Arc<Self>) {
+        let Some(access) = self.server.clone() else {
             return;
         };
         let session: Option<ServerSession> = tokio::task::spawn_blocking(move || access.reload())
@@ -221,7 +221,7 @@ impl ModelConnectionService {
         broker: Option<Arc<Broker>>,
         gateway: Option<Arc<dyn ManagedGateway>>,
         deadline: Duration,
-        host: Option<Arc<ServerAccess>>,
+        server: Option<Arc<ServerAccess>>,
     ) -> Arc<Self> {
         let connections = configuration::load_at(&data_dir).unwrap_or_default();
         let managed = ManagedCore {
@@ -241,11 +241,11 @@ impl ModelConnectionService {
             data_dir,
             broker,
             gateway,
-            host,
+            server,
             state: Mutex::new(state),
             leases: Mutex::new(HashMap::new()),
             tx,
-            host_changes: watch::channel(0).0,
+            server_changes: watch::channel(0).0,
         })
     }
 
@@ -270,12 +270,12 @@ impl ModelConnectionService {
     /// Ticks whenever a Server reading the same data directory must read it
     /// again ([`Self::reread`]): a connection saved, removed or verified
     /// here, or Payments switched.
-    pub fn host_changes(&self) -> watch::Receiver<u64> {
-        self.host_changes.subscribe()
+    pub fn server_changes(&self) -> watch::Receiver<u64> {
+        self.server_changes.subscribe()
     }
 
-    fn changed_for_hosts(&self) {
-        self.host_changes.send_modify(|count| *count += 1);
+    fn changed_for_servers(&self) {
+        self.server_changes.send_modify(|count| *count += 1);
     }
 
     /// Reads the saved connections again (the App changed them): a
@@ -330,7 +330,7 @@ impl ModelConnectionService {
         for id in probe {
             self.spawn_refresh_connection(id);
         }
-        self.reload_host().await;
+        self.reload_server().await;
         Ok(())
     }
 
@@ -369,7 +369,7 @@ impl ModelConnectionService {
         if !changed {
             return;
         }
-        self.changed_for_hosts();
+        self.changed_for_servers();
         if !enabled {
             self.revoke_managed_leases();
         } else {
@@ -721,7 +721,7 @@ impl ModelConnectionService {
         if security_changed {
             self.revoke_connection_leases(&id);
         }
-        self.changed_for_hosts();
+        self.changed_for_servers();
         self.spawn_refresh_connection(id);
         Ok(all)
     }
@@ -737,7 +737,7 @@ impl ModelConnectionService {
             self.publish_locked(&mut state);
         }
         self.revoke_connection_leases(id);
-        self.changed_for_hosts();
+        self.changed_for_servers();
         Ok(all)
     }
 
@@ -855,7 +855,7 @@ impl ModelConnectionService {
         }
         self.publish_locked(&mut state);
         drop(state);
-        self.changed_for_hosts();
+        self.changed_for_servers();
         Ok(())
     }
 
@@ -1028,8 +1028,8 @@ impl super::ComputeAccount for ModelConnectionService {
         self.note_managed_reservation(binding, reservation_id, model_id);
     }
 
-    fn host(&self) -> Option<(Arc<ServerAccess>, Binding)> {
-        let access = self.host.clone()?;
+    fn server(&self) -> Option<(Arc<ServerAccess>, Binding)> {
+        let access = self.server.clone()?;
         let state = self.state.lock().unwrap();
         if !state.payments_enabled {
             return None;
@@ -1068,8 +1068,8 @@ impl super::ComputeAccount for ServiceComputeAccount {
     fn on_inference_finished(&self) {
         self.0.on_managed_inference_finished();
     }
-    fn host(&self) -> Option<(Arc<ServerAccess>, Binding)> {
-        super::ComputeAccount::host(self.0.as_ref())
+    fn server(&self) -> Option<(Arc<ServerAccess>, Binding)> {
+        super::ComputeAccount::server(self.0.as_ref())
     }
 }
 
@@ -1103,8 +1103,8 @@ impl po_transport::model_connections::ModelConnectionsPort for ModelConnectionSe
     fn subscribe(&self) -> watch::Receiver<Arc<ModelConnectionSnapshot>> {
         ModelConnectionService::subscribe(self)
     }
-    fn host_changes(&self) -> watch::Receiver<u64> {
-        ModelConnectionService::host_changes(self)
+    fn server_changes(&self) -> watch::Receiver<u64> {
+        ModelConnectionService::server_changes(self)
     }
     fn snapshot(&self) -> Arc<ModelConnectionSnapshot> {
         ModelConnectionService::snapshot(self)

@@ -174,7 +174,7 @@ struct ChatView: View {
             .sheet(item: $sheet) { s in
                 switch s {
                 case .agent:
-                    if c.isPersonalHost {
+                    if c.isPersonalComputer {
                         ServerReplyPicker(chat: ch, registration: c.registration)
                     } else {
                         AgentPicker(chatId: id).presentationDetents([.medium, .large])
@@ -277,7 +277,7 @@ struct ChatView: View {
             if c.isCloud {
                 Button { withAnimation(.spring(duration: 0.45)) { store.navigator.islandExpanded = true } } label: { Label("Show Screen", systemImage: "display") }
             }
-            if !c.isPersonalHost {
+            if !c.isPersonalComputer {
                 Button { UIPasteboard.general.string = "https://puppyone.ai/c/\(ch.id)" } label: { Label("Copy Link", systemImage: "link") }
             }
             if store.capabilities.chatEdits {

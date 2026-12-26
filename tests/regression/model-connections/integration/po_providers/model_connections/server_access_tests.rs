@@ -25,7 +25,7 @@ struct Owner {
 }
 impl Owner {
     fn new(api: &str, payments: bool) -> Arc<Self> {
-        let binding = host_binding(api, OWNER, uuid::Uuid::nil(), 0).unwrap();
+        let binding = server_binding(api, OWNER, uuid::Uuid::nil(), 0).unwrap();
         Arc::new(Self {
             session: Mutex::new(Some(ServerSession { binding, payments })),
             issued: AtomicU64::new(0),
@@ -136,7 +136,7 @@ fn no_token_without_someone_to_bill_who_lets_it() {
     assert!(access.reload().is_none());
     assert!(rt.block_on(access.token(&binding)).is_err());
     // Another account's binding is never billed to this one.
-    let other = host_binding(&api, "someone-else", uuid::Uuid::nil(), 0).unwrap();
+    let other = server_binding(&api, "someone-else", uuid::Uuid::nil(), 0).unwrap();
     *owner.session.lock().unwrap() = Some(ServerSession {
         binding,
         payments: true,
@@ -154,10 +154,12 @@ fn host_service(
 ) -> (Arc<ModelConnectionService>, Arc<Owner>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let owner = Owner::new(api, true);
-    let service =
-        ModelConnectionService::for_host(dir.path().to_path_buf(), ServerAccess::new(owner.clone()));
+    let service = ModelConnectionService::for_server(
+        dir.path().to_path_buf(),
+        ServerAccess::new(owner.clone()),
+    );
     rt.block_on(async {
-        service.reload_host().await;
+        service.reload_server().await;
         service.refresh_managed_now(true).await;
     });
     (service, owner, dir)
@@ -220,7 +222,7 @@ fn a_hosts_turn_streams_puppyone_compute_with_its_token() {
     let connection = service.snapshot().managed_connections[0].clone();
     let account = ServiceComputeAccount(service.clone());
     assert!(account.current().is_none(), "no person's broker in a Host");
-    assert!(account.host().is_some());
+    assert!(account.server().is_some());
 
     let mut streamed = String::new();
     let completion = rt
@@ -315,13 +317,13 @@ fn turning_payments_off_takes_puppyone_compute_away_from_the_host() {
     assert!(!service.snapshot().managed_connections.is_empty());
 
     owner.session.lock().unwrap().as_mut().unwrap().payments = false;
-    rt.block_on(service.reload_host());
+    rt.block_on(service.reload_server());
     assert!(!service.snapshot().payments_enabled);
     assert!(service.snapshot().managed_connections.is_empty());
-    assert!(ServiceComputeAccount(service.clone()).host().is_none());
+    assert!(ServiceComputeAccount(service.clone()).server().is_none());
 
     // Signed out (or the computer removed): no one to bill.
     *owner.session.lock().unwrap() = None;
-    rt.block_on(service.reload_host());
+    rt.block_on(service.reload_server());
     assert!(!service.snapshot().managed.signed_in);
 }

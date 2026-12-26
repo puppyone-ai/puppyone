@@ -2,9 +2,9 @@
 //! the catalog's third-party CLIs), and how the apps name them.
 //!
 //! Every new cloud computer runs a PuppyOne Server: the built-in Agent runs
-//! directly on that Host with managed billing (no CLI sign-in needed), while
+//! directly on that Server with managed billing (no CLI sign-in needed), while
 //! the catalog's cloud CLIs (Codex, Claude Code, GitHub Copilot) are installed
-//! by the Host at pinned versions and each signs in on the computer with its
+//! by the Server at pinned versions and each signs in on the computer with its
 //! own terminal sign-in. Names come from the provider catalog, which the
 //! program fills before it reads any (the products' `install`).
 use crate::agent::contract::provider_catalog::{self, ProviderSpec};
@@ -48,7 +48,7 @@ pub fn cloud_agent(id_or_alias: &str) -> Option<String> {
         .then(|| id.as_str().to_owned())
 }
 
-/// Any Agent runnable on a cloud computer's Host: the built-in Agent or one of
+/// Any Agent runnable on a cloud computer's Server: the built-in Agent or one of
 /// the computer's third-party CLIs.
 pub fn cloud_computer_agent(id_or_alias: &str) -> Option<String> {
     if is_built_in_agent(id_or_alias) {

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use tokio::sync::oneshot;
 
 pub(crate) struct Resolved {
-    hosts: Arc<ServerConnections>,
+    servers: Arc<ServerConnections>,
     pub(crate) alias: String,
     label: String,
     folders: Vec<(String, Target)>,
@@ -162,8 +162,8 @@ impl DraftComputer {
     }
 
     fn resolve_choice(peer: &Peer, choice: &Choice, cx: &App) -> Result<Resolved, &'static str> {
-        let hosts = computers::current(cx)
-            .and_then(|catalog| catalog.hosts())
+        let servers = computers::current(cx)
+            .and_then(|catalog| catalog.servers())
             .ok_or_else(|| t("agent.computer.unavailable"))?;
         let folders: Vec<_> = peer
             .folders
@@ -180,7 +180,7 @@ impl DraftComputer {
             return Err(t("agent.computer.unavailable"));
         }
         Ok(Resolved {
-            hosts,
+            servers,
             alias: choice.alias.clone(),
             label: peer.label.clone(),
             folders,
@@ -235,7 +235,7 @@ impl Resolved {
         };
         ComputerSelection {
             intent,
-            hosts: self.hosts,
+            servers: self.servers,
             access,
             alias: self.alias,
         }

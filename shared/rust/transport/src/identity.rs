@@ -143,7 +143,7 @@ impl DeviceIdentity {
         identity.previous = dir
             .parent()
             .filter(|root| super::profile::state_dir(root) == dir)
-            .and_then(crate::platform::paths::previous_host_profile)
+            .and_then(crate::platform::paths::previous_server_profile)
             .map(|root| super::profile::state_dir(&root).join(file));
         identity
     }
@@ -251,7 +251,7 @@ impl DeviceIdentity {
         {
             return Err(failure.into());
         }
-        crate::platform::paths::select_previous_host(root, machine).map_err(|_| failure.into())
+        crate::platform::paths::select_previous_server(root, machine).map_err(|_| failure.into())
     }
 
     /// App and Host are different processes. Lock a stable sibling because
@@ -389,7 +389,7 @@ impl DeviceIdentity {
         }
         if !explicit && has_previous {
             return Err(
-                "Previous Host registration found. Confirm sharing on this computer.".into(),
+                "Previous Server registration found. Confirm sharing on this computer.".into(),
             );
         }
         let rejoined = has_previous || records.iter().any(|r| mine(r) && r.removed);
@@ -433,7 +433,7 @@ impl DeviceIdentity {
         if let (Some(bound), Some(current)) = (records[index].bound_profile, profile)
             && bound != current
         {
-            return Err("This registration belongs to another Host profile.".into());
+            return Err("This registration belongs to another Server profile.".into());
         }
         if let Some(device) = existing.clone()
             && (profile.is_none()
@@ -450,7 +450,7 @@ impl DeviceIdentity {
                 Some(self.identity_proof(&records[index], id, name, platform)?)
             }
             (None, _) => None,
-            _ => return Err("Missing Host registration details.".into()),
+            _ => return Err("Missing Server registration details.".into()),
         };
         let device = register(&records[index].public_key, proof)?;
         if existing

@@ -285,14 +285,14 @@
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:324"
+        "client/src/cloud_access/computers/mod.rs:329"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions/{param}/events",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:349"
+        "client/src/cloud_access/computers/mod.rs:354"
       ]
     },
     {

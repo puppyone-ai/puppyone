@@ -8,7 +8,7 @@ use crate::features::agent_bench::{AgentBenchItem, RetainedItem};
 use crate::features::chat_session::{
     AgentRouting, ChatPolicy, UnifiedSessionState, agent_state, chat_view,
 };
-use crate::features::cloud::agent_compute::testing::{self, CloudHost};
+use crate::features::cloud::agent_compute::testing::{self, TestCloudServer};
 use crate::features::cloud::agent_compute::{
     built_in_agent, global_computer_agents, retained_computer_chat,
 };
@@ -248,7 +248,7 @@ fn a_computer_cli_chat_runs_on_its_host_and_reopens_from_the_hosts_record(cx: &m
                 root,
                 None,
                 "codex",
-                Some(CloudHost::model("codex")),
+                Some(TestCloudServer::model("codex")),
                 None,
                 Some(PROMPT.into()),
                 Vec::new(),

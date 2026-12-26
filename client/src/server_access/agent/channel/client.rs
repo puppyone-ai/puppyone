@@ -1,9 +1,7 @@
 //! Unified Channel 1 [`AgentClient`] implementing [`AgentSessionPort`] and
 //! [`RunSource`] identically across local Unix socket, remote SSH relay, and
-//! in-process duplex Host transports.
-use crate::agent::contract::chat_directory::{
-    ChatKey, DirectoryChanges, ProjectDirectory, ProjectEdit,
-};
+//! in-process duplex Server transports.
+use crate::agent::contract::chat_directory::{ChatKey, DirectoryChanges, ProjectDirectory, ProjectEdit};
 use crate::agent::contract::dto::{
     AttachmentInputCapability, Capabilities, DraftReference, ReferenceInputCapabilities,
     RuntimeInspection, RuntimeReadiness, SessionControl, SessionMetadata, WorkspaceInputCapability,
@@ -39,7 +37,7 @@ mod watch;
 type WakeListener = Arc<dyn Fn() + Send + Sync>;
 
 /// Transport seam opening one Channel 1 [`AgentSessionClient`] to a PuppyOne
-/// Host (local socket, remote SSH tunnel, or in-process duplex service).
+/// Server (local socket, remote SSH tunnel, or in-process duplex service).
 pub trait Channel1Connector: Send + Sync + 'static {
     fn connect(&self) -> BoxFuture<'static, Result<AgentSessionClient, SessionPortError>>;
 
@@ -59,19 +57,19 @@ pub trait Channel1Connector: Send + Sync + 'static {
 pub struct LocalSocketTransport {
     data_dir: PathBuf,
     workspace_root: String,
-    expected_host_version: Option<String>,
+    expected_server_version: Option<String>,
 }
 
 impl LocalSocketTransport {
     pub fn new(
         data_dir: PathBuf,
         workspace_root: String,
-        expected_host_version: Option<String>,
+        expected_server_version: Option<String>,
     ) -> Self {
         Self {
             data_dir,
             workspace_root,
-            expected_host_version,
+            expected_server_version,
         }
     }
 }
@@ -80,14 +78,14 @@ impl Channel1Connector for LocalSocketTransport {
     fn connect(&self) -> BoxFuture<'static, Result<AgentSessionClient, SessionPortError>> {
         let dir = self.data_dir.clone();
         let folder_id = self.workspace_root.clone();
-        let expected = self.expected_host_version.clone();
+        let expected = self.expected_server_version.clone();
         Box::pin(async move {
             let (client, welcome) = connect_local_socket_with_welcome(&dir, &folder_id).await?;
             if let Some(expected_version) = expected.as_deref()
                 && !welcome.compatible(expected_version)
             {
                 return Err(SessionPortError::unavailable(
-                    "PuppyOne Host is updating to match this App build. Try again in a moment.",
+                    "PuppyOne Server is updating to match this App build. Try again in a moment.",
                 ));
             }
             Ok(client)
@@ -103,18 +101,18 @@ impl Channel1Connector for LocalSocketTransport {
     }
 }
 
-/// Connects to another computer's (or cloud computer's) Host over its shared
+/// Connects to another computer's (or cloud computer's) Server over its shared
 /// SSH Channel 1 tunnel (`ServerConnections::agent_session`).
 pub struct SshServerTransport {
-    hosts: Arc<ServerConnections>,
+    servers: Arc<ServerConnections>,
     folder_id: String,
     device_name: String,
 }
 
 impl SshServerTransport {
-    pub fn new(hosts: Arc<ServerConnections>, folder_id: String, device_name: String) -> Self {
+    pub fn new(servers: Arc<ServerConnections>, folder_id: String, device_name: String) -> Self {
         Self {
-            hosts,
+            servers,
             folder_id,
             device_name,
         }
@@ -131,7 +129,7 @@ impl SshServerTransport {
         )
     }
 
-    fn map_host_error(&self, err: ServerError) -> SessionPortError {
+    fn map_server_error(&self, err: ServerError) -> SessionPortError {
         if err.code == "app_not_running" {
             return self.localized_app_not_running();
         }
@@ -154,23 +152,23 @@ impl SshServerTransport {
 
 impl Channel1Connector for SshServerTransport {
     fn connect(&self) -> BoxFuture<'static, Result<AgentSessionClient, SessionPortError>> {
-        let hosts = self.hosts.clone();
+        let servers = self.servers.clone();
         let folder_id = self.folder_id.clone();
         let device_name = self.device_name.clone();
         Box::pin(async move {
-            hosts.agent_session(&folder_id).await.map_err(|err| {
+            servers.agent_session(&folder_id).await.map_err(|err| {
                 let mapper = SshServerTransport {
-                    hosts,
+                    servers,
                     folder_id,
                     device_name,
                 };
-                mapper.map_host_error(err)
+                mapper.map_server_error(err)
             })
         })
     }
 
     fn machine_kind(&self) -> MachineKind {
-        MachineKind::RemoteHost
+        MachineKind::RemoteComputer
     }
 
     fn map_port_error(&self, err: SessionPortError) -> SessionPortError {
@@ -218,7 +216,7 @@ impl Channel1Connector for DirectClientTransport {
 }
 
 /// Connects to an in-process [`Channel1Handler`] over a Tokio duplex
-/// stream (used by tests and `dev-capture` runs without spawning a Host daemon).
+/// stream (used by tests and `dev-capture` runs without spawning a Server daemon).
 pub struct DuplexServiceTransport {
     service: Arc<dyn Channel1Handler>,
     folder_id: String,
@@ -368,7 +366,7 @@ fn normalize_catalog(caps: &mut MachineCapabilities) {
     });
 }
 
-/// Unified Channel 1 Host client for local, remote, cloud, and in-process ServerConnections.
+/// Unified Channel 1 Server client for local, remote, cloud, and in-process ServerConnections.
 #[derive(Clone)]
 pub struct AgentClient {
     shared: Arc<Shared>,
@@ -376,7 +374,7 @@ pub struct AgentClient {
 
 impl Shared {
     fn scoped_client(&self, client: AgentSessionClient) -> AgentSessionClient {
-        if self.connector.machine_kind() == MachineKind::RemoteHost {
+        if self.connector.machine_kind() == MachineKind::RemoteComputer {
             client.for_session(
                 self.binding_mode
                     .lock()
@@ -433,19 +431,23 @@ impl AgentClient {
     pub fn local_socket(
         data_dir: PathBuf,
         workspace_root: String,
-        expected_host_version: Option<String>,
+        expected_server_version: Option<String>,
     ) -> Self {
         Self::from_connector(Arc::new(LocalSocketTransport::new(
             data_dir,
             workspace_root,
-            expected_host_version,
+            expected_server_version,
         )))
     }
 
-    /// Connects lazily to another computer's Host over SSH Channel 1.
-    pub fn remote_ssh(hosts: Arc<ServerConnections>, folder_id: String, device_name: String) -> Self {
+    /// Connects lazily to another computer's Server over SSH Channel 1.
+    pub fn remote_ssh(
+        servers: Arc<ServerConnections>,
+        folder_id: String,
+        device_name: String,
+    ) -> Self {
         Self::from_connector(Arc::new(SshServerTransport::new(
-            hosts,
+            servers,
             folder_id,
             device_name,
         )))
@@ -562,7 +564,7 @@ impl AgentClient {
 
     /// Triggers an immediate capabilities discovery (populates local
     /// inspection): of the chat's Agent alone once it has one, `refresh`
-    /// rereading it past the Host's caches.
+    /// rereading it past the Server's caches.
     pub fn discover(&self, refresh: bool) -> Result<MachineCapabilities, SessionPortError> {
         let caps = self.fetch_capabilities(refresh)?;
         *self.shared.initialized.lock().unwrap() = true;
@@ -570,7 +572,7 @@ impl AgentClient {
         Ok(caps)
     }
 
-    /// Reads secret-free model connections from the Host over Channel 1 v2.
+    /// Reads secret-free model connections from the Server over Channel 1 v2.
     pub fn list_model_connections(
         &self,
         refresh: bool,
@@ -618,7 +620,7 @@ impl AgentClient {
         .map_err(|e| Self::directory_error(e, editing))
     }
 
-    /// The catalog is an expectation, not authority. Only the Host selects
+    /// The catalog is an expectation, not authority. Only the Server selects
     /// the actual scope. Never paint a wrong-scope reply as an empty computer.
     pub fn projects_for_grant(
         &self,
@@ -722,7 +724,7 @@ impl AgentClient {
         self.with_client(|c| async move { c.compact_session(session_id).await })
     }
 
-    /// Lists background processes managed by the Host for this folder.
+    /// Lists background processes managed by the Server for this folder.
     pub fn list_background_processes(
         &self,
         session_id: Option<String>,
@@ -731,7 +733,7 @@ impl AgentClient {
         self.with_client(|c| async move { c.list_background_processes(session_id).await })
     }
 
-    /// Stops a background process managed by the Host.
+    /// Stops a background process managed by the Server.
     pub fn stop_background_process(
         &self,
         process_id: String,
@@ -803,8 +805,8 @@ impl AgentClient {
         selected.effort = effort;
     }
 
-    /// The capabilities of `runtime_id` alone: the Host inspects only that
-    /// Agent (`refresh` rereads it past the Host's caches). An older Host
+    /// The capabilities of `runtime_id` alone: the Server inspects only that
+    /// Agent (`refresh` rereads it past the Server's caches). An older Server
     /// answers with every Agent; only the asked one is kept, never another.
     fn runtime_capabilities(
         &self,
@@ -837,7 +839,7 @@ impl AgentClient {
         let mut inspection = inspection_from_capabilities(&caps, Some(runtime_id));
         inspection.selected_runtime_id = Some(runtime_id.to_owned());
         if inspection.runtime.is_none() && inspection.readiness.is_none() {
-            // A Host that predates per-runtime readiness and lists no such
+            // A Server that predates per-runtime readiness and lists no such
             // Agent: it cannot run here.
             inspection.readiness = Some(RuntimeReadiness {
                 runtime_id: Some(runtime_id.to_owned()),
@@ -1220,7 +1222,7 @@ impl AgentSessionPort for AgentClient {
             Err(_) => match self.shared.connector.machine_kind() {
                 MachineKind::Local => unreachable!(),
                 MachineKind::Cloud => MachineCapabilities::cloud_computer(Vec::new()),
-                MachineKind::RemoteHost => MachineCapabilities::remote_host(Vec::new()),
+                MachineKind::RemoteComputer => MachineCapabilities::remote_computer(Vec::new()),
             },
         }
     }
@@ -1235,7 +1237,7 @@ impl AgentSessionPort for AgentClient {
         let binding = self.shared.binding_mode.lock().unwrap().clone();
         if matches!(binding, SessionBindingMode::Restoring { .. }) {
             return Err(SessionPortError::conflict(
-                "Wait for the Host to confirm the chat's Agent.",
+                "Wait for the Server to confirm the chat's Agent.",
             ));
         }
         if let Some(sid) = binding.session_id() {
@@ -1284,7 +1286,7 @@ impl AgentSessionPort for AgentClient {
             turn.session_id = Some(bound);
         }
         // Submit always means a new request. Only an explicit Steer control
-        // may change the active turn, even if this client is on the Host.
+        // may change the active turn, even if this client is on the Server.
         let staged: Vec<DraftReference> = {
             let mut guard = self.shared.draft.references.lock().unwrap();
             std::mem::take(&mut *guard)
@@ -1373,7 +1375,7 @@ impl AgentSessionPort for AgentClient {
     ) -> Result<DurableRun, SessionPortError> {
         if self.restoring() {
             return Err(SessionPortError::conflict(
-                "Wait for the Host to confirm the chat's Agent.",
+                "Wait for the Server to confirm the chat's Agent.",
             ));
         }
         if let SessionControlAction::SetControls {

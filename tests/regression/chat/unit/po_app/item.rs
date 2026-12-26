@@ -24,7 +24,7 @@ fn remote_restore_never_presents_a_new_chat_during_loading_or_failure() {
         presentation::{show_chat_dock, tab_presentation},
     };
     let mut snapshot = UnifiedSessionState {
-        capabilities: MachineCapabilities::remote_host(vec![]),
+        capabilities: MachineCapabilities::remote_computer(vec![]),
         session_id: Some("saved".into()),
         binding_mode: SessionBindingMode::Restoring {
             session_id: "saved".into(),

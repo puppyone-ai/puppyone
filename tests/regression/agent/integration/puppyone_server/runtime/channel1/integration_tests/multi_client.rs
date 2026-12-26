@@ -1,6 +1,6 @@
 //! Two clients share the real Host dispatcher. Hold the first executor callback
 //! open so the second RPC cannot accidentally run after completion.
-use super::test_harness::MockHostExecutor;
+use super::test_harness::MockServerExecutor;
 use super::*;
 use crate::agent::contract::session_port::{
     DurableRun, InputPart, ProviderCapability, SessionControlAction, SessionPortError,
@@ -16,7 +16,7 @@ use std::sync::{
 };
 
 struct Gate {
-    inner: MockHostExecutor,
+    inner: MockServerExecutor,
     started: mpsc::Sender<bool>,
     release: Mutex<mpsc::Receiver<Result<(), SessionPortError>>>,
     approvals: AtomicUsize,
@@ -80,7 +80,7 @@ fn race(second: &str, allow: bool, error: Option<SessionPortError>) {
     let (started, entered) = mpsc::channel();
     let (release, resume) = mpsc::channel();
     let executor = Arc::new(Gate {
-        inner: MockHostExecutor {
+        inner: MockServerExecutor {
             calls: AtomicUsize::new(0),
             require_approval: true,
         },
@@ -128,7 +128,7 @@ fn another_window_dismisses_the_same_approval_before_the_turn_finishes() {
         let (release, resume) = mpsc::channel();
         release.send(Ok(())).unwrap();
         let host = AgentSessionService::new(Arc::new(Gate {
-            inner: MockHostExecutor {
+            inner: MockServerExecutor {
                 calls: AtomicUsize::new(0),
                 require_approval: true,
             },
@@ -183,10 +183,8 @@ fn another_window_dismisses_the_same_approval_before_the_turn_finishes() {
 
 #[test]
 fn retiring_a_standalone_request_preserves_the_next_one_and_its_real_result() {
-    use crate::agent::contract::session_port::{
-        RunEventKind, apply_run_event, project_durable_runs,
-    };
-    struct Queue(MockHostExecutor, mpsc::Sender<ServerRunSink>);
+    use crate::agent::contract::session_port::{RunEventKind, apply_run_event, project_durable_runs};
+    struct Queue(MockServerExecutor, mpsc::Sender<ServerRunSink>);
     impl ServerAgentExecutor for Queue {
         fn providers(&self) -> Vec<ProviderCapability> {
             self.0.providers()
@@ -213,7 +211,7 @@ fn retiring_a_standalone_request_preserves_the_next_one_and_its_real_result() {
     }
     let (tx, rx) = mpsc::channel();
     let host = AgentSessionService::new(Arc::new(Queue(
-        MockHostExecutor {
+        MockServerExecutor {
             calls: AtomicUsize::new(0),
             require_approval: true,
         },
@@ -280,7 +278,7 @@ fn explicit_rejection_before_dispatch_releases_the_claim() {
 
 #[test]
 fn stale_tool_from_another_window_does_not_reach_the_executor() {
-    let host = AgentSessionService::new(Arc::new(MockHostExecutor {
+    let host = AgentSessionService::new(Arc::new(MockServerExecutor {
         calls: AtomicUsize::new(0),
         require_approval: true,
     }));
@@ -299,7 +297,7 @@ fn stale_tool_from_another_window_does_not_reach_the_executor() {
 
 #[test]
 fn concurrent_same_request_has_one_receipt_and_cannot_change_intent() {
-    let executor = Arc::new(MockHostExecutor {
+    let executor = Arc::new(MockServerExecutor {
         calls: AtomicUsize::new(0),
         require_approval: false,
     });

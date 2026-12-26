@@ -1,4 +1,4 @@
-//! A cancel-by-drop cursor for a single target. The Host owns discovery;
+//! A cancel-by-drop cursor for a single target. The Server owns discovery;
 //! consumers only choose when a detailed inspection is appropriate.
 use super::{CatalogUpdates, AgentCatalogStream, AgentClient, client::needs_login_recheck};
 use crate::agent::contract::session_port::{AgentCatalogMode, MachineCapabilities, SessionPortError};
@@ -46,7 +46,7 @@ impl CatalogStart {
     }
 
     /// Like `next(Detailed)`, but a streaming picker need not wait for an unrelated
-    /// login check. Stay on the original Host client. A push never starts a recheck.
+    /// login check. Stay on the original Server client. A push never starts a recheck.
     pub async fn next_picker(self) -> Option<Result<PickerCatalog, SessionPortError>> {
         let mode = AgentCatalogMode::Detailed;
         let mut start = self;

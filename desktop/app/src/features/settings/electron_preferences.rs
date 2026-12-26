@@ -67,7 +67,7 @@ pub fn import(data: &ElectronData) -> Preferences {
             path: r.path.clone(),
             name: r.name.clone(),
             opened_at: r.opened_at,
-            host_folder: None,
+            shared_folder_id: None,
             fs_identity: None,
         })
         .collect();

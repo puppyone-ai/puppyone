@@ -124,8 +124,8 @@ fn check_host(cloud: bool) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         };
         let s = peer.call("status", json!({})).await.unwrap();
-        assert_eq!(s["hostVersion"], puppyone_server::HOST_VERSION);
-        assert_eq!(s["hostProtocol"], control::HOST_PROTOCOL);
+        assert_eq!(s["hostVersion"], puppyone_server::SERVER_VERSION);
+        assert_eq!(s["hostProtocol"], control::SERVER_PROTOCOL);
         let modules = puppyone_server::modules();
         assert_eq!(s["hostProfile"], modules.profile());
         assert_eq!(s["hostModules"], json!(modules.installed()));

@@ -6,12 +6,12 @@
 //!   and `0600` per-launch random token (`agent-bridge-token`) written only
 //!   after the listener is bound.
 //! - Every forwarded connection begins with a signed-by-token `BridgeHello`
-//!   carrying `folder_id`, Host's authoritative `folder_root`, and granted
+//!   carrying `folder_id`, Server's authoritative `folder_root`, and granted
 //!   `capabilities` (checked in constant time).
 //! - Both ends refuse `$HOME` as an Agent workspace root and re-check consent;
 //!   revoking `Capability::Agent` or unsharing the folder immediately closes
 //!   the relayed stream.
-//! - When no Window process is listening, Host returns structured
+//! - When no Window process is listening, Server returns structured
 //!   [`SessionPortError::app_not_running`] (`app_not_running`) on Channel 1
 //!   while Channel 2 (`puppyone-files`) keeps serving uninterrupted.
 use super::protocol::{MAX_AGENT_SESSION_LINE_BYTES, WireRequest, WireResponse};
@@ -408,7 +408,7 @@ async fn serve_error_channel<S>(
     let _ = write.shutdown().await;
 }
 
-/// Host-side Channel 1 forwarder bridging one admitted SSH
+/// Server-side Channel 1 forwarder bridging one admitted SSH
 /// `puppyone-agent-session` stream to the Window process's local Unix socket.
 ///
 /// - If the Window is listening and accepts the handshake, relays raw Channel 1

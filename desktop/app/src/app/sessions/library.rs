@@ -61,7 +61,7 @@ pub struct Session {
     /// The Cloud project ID it works in when hosted on a Cloud Machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_project: Option<String>,
-    /// Another physical computer's device ID when backed by Channel 1 (`RemoteHost`).
+    /// Another physical computer's device ID when backed by Channel 1 (`RemoteComputer`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_device: Option<String>,
     /// Shared folder ID on `remote_device` for this remote session.
@@ -911,7 +911,7 @@ impl Library {
     ///   they are NEVER deleted here.
     /// - The feed owns only its sleeping placeholders. It does not own the
     ///   user's retained threads, open panes or drafts.
-    pub fn reconcile_remote_host_sessions(
+    pub fn reconcile_remote_server_sessions(
         &mut self,
         device_id: &str,
         sessions: &[po_client::cloud_access::devices::status::RemoteSessionEntry],
@@ -1014,7 +1014,7 @@ impl Library {
 
     /// A peer can reveal a chat before the directory refresh. Its transport
     /// doesn't change which computer runs the chat or which card owns it.
-    pub fn reconcile_local_host_sessions(
+    pub fn reconcile_local_server_sessions(
         &mut self,
         sessions: &[crate::features::computers::LocalRemoteSessionInfo],
     ) -> bool {

@@ -23,7 +23,7 @@ async fn capability_agent_enforcement_blocks_channel1_when_missing() {
         caps: Mutex::new(vec![Capability::Read, Capability::Write]),
         active: Mutex::new(true),
     });
-    let executor = Arc::new(MockHostExecutor {
+    let executor = Arc::new(MockServerExecutor {
         calls: AtomicUsize::new(0),
         require_approval: false,
     });
@@ -570,7 +570,7 @@ async fn bridge_refuses_wrong_token_and_window_side_denied_folder() {
     let state_dir = tempfile::tempdir().unwrap();
     let bridge_dir = state_dir.path().join("host-service");
 
-    let service = Arc::new(AgentSessionService::new(Arc::new(MockHostExecutor {
+    let service = Arc::new(AgentSessionService::new(Arc::new(MockServerExecutor {
         calls: AtomicUsize::new(0),
         require_approval: false,
     })));

@@ -1,5 +1,5 @@
 //! The Agent chat contribution's window state (`projectAgentControllers.ts`
-//! and `lazy.ts`'s preparation): this window's Channel 1 Host link, each open
+//! and `lazy.ts`'s preparation): this window's Channel 1 Server link, each open
 //! project's history source, and the routing every open chat follows. The
 //! hosted Agent's chats are the Cloud feature's.
 use crate::agent::contract::dto::{PromptMention, RuntimeInspection};
@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Where this window's Channel 1 Host lives: in the PuppyOne Server process
+/// Where this window's Channel 1 Server lives: in the PuppyOne Server process
 /// behind the local Channel 1 Unix socket (`channel1.sock`), shared by every
 /// window, where turns outlive the window; in this process only for tests and
 /// development captures.
@@ -32,7 +32,7 @@ use std::sync::Arc;
 enum WindowLink {
     #[cfg(any(test, feature = "dev-capture"))]
     InProcess(Arc<dyn Channel1Handler>),
-    Host(LocalServerEndpoint),
+    Server(LocalServerEndpoint),
 }
 
 impl WindowLink {
@@ -50,16 +50,16 @@ impl WindowLink {
                     Some(folder_id),
                 )
             }
-            Self::Host(endpoint) => AgentClient::local_socket(
+            Self::Server(endpoint) => AgentClient::local_socket(
                 endpoint.data_dir.clone(),
                 folder_id,
-                Some(endpoint.host_version.clone()),
+                Some(endpoint.server_version.clone()),
             ),
         }
     }
 }
 
-/// This window's link to the local Host: the Channel 1 Unix socket (a window
+/// This window's link to the local Server: the Channel 1 Unix socket (a window
 /// never starts an engine of its own), or this process's in-process Channel 1
 /// service in tests and captures.
 fn engine_link(cx: &mut App) -> Result<WindowLink, String> {
@@ -69,7 +69,7 @@ fn engine_link(cx: &mut App) -> Result<WindowLink, String> {
         return Ok(WindowLink::InProcess(service));
     }
     let endpoint = crate::features::computers::connect_server_window(cx)?;
-    Ok(WindowLink::Host(endpoint))
+    Ok(WindowLink::Server(endpoint))
 }
 
 /// Project-scoped Channel 1 client and conversation history source.
@@ -325,7 +325,7 @@ impl AgentChats {
     }
 
     /// The chat over a Channel 1 [`AgentClient`], wired to the window's routing
-    /// identically to a remote Host or cloud computer chat.
+    /// identically to a remote Server or cloud computer chat.
     fn panel_for(
         &mut self,
         root: &Path,
@@ -353,7 +353,7 @@ impl AgentChats {
         self.panels.push((root.to_path_buf(), panel.downgrade()));
     }
 
-    /// An unbound link to the Host for this authorized local folder.
+    /// An unbound link to the Server for this authorized local folder.
     pub(crate) fn catalog_client(
         &mut self,
         root: &Path,
@@ -366,8 +366,10 @@ impl AgentChats {
         // probe on the UI thread just to populate a model menu.
         let client = if let Some(project) = self.projects.get(root) {
             project.client.clone()
-        } else if crate::features::computers::read_link(cx).is_some_and(|host| host.status.is_some()) {
-            WindowLink::Host(LocalServerEndpoint::expected()).client_for_root(root)
+        } else if crate::features::computers::read_link(cx)
+            .is_some_and(|host| host.status.is_some())
+        {
+            WindowLink::Server(LocalServerEndpoint::expected()).client_for_root(root)
         } else {
             self.project_agents(root, cx)?.client.clone()
         };

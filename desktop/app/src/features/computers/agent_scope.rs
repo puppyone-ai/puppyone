@@ -1,4 +1,4 @@
-//! Only changes to the local Host's Agent grants affect the reported sessions.
+//! Only changes to the local Server's Agent grants affect the reported sessions.
 //! Screen viewers, tunnel counts and connection heartbeats are independent.
 use super::server_connection::LocalServerStatus;
 use gpui::{App, Global};

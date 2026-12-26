@@ -21,7 +21,7 @@ pub fn run() {
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("puppyone-server {}", crate::HOST_VERSION);
+        println!("puppyone-server {}", crate::SERVER_VERSION);
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--rotate-device-key") {

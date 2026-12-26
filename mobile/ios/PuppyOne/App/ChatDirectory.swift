@@ -53,7 +53,7 @@ final class ChatDirectory {
     /// Folder IDs, never display names or the composer's selection, define the scope.
     func groups(on computer: Computer, history: Bool) -> [Group] {
         let chats = chats(on: computer.id)
-        guard computer.isPersonalHost else { return [Group(id: computer.id, chats: chats)] }
+        guard computer.isPersonalComputer else { return [Group(id: computer.id, chats: chats)] }
         let grouped = Dictionary(grouping: chats.filter {
             $0.sessionId?.isEmpty == false && (history || !$0.historyOnly)
         }, by: \.f)

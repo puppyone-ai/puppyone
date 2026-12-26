@@ -30,7 +30,7 @@ pub enum Page {
     ModelConnections,
     CloudComputer,
     Project,
-    Host,
+    CloudHosting,
     Git,
     Files,
 }
@@ -97,7 +97,7 @@ impl Page {
             Self::ModelConnections => "settings.modelConnections.title",
             Self::CloudComputer => "cloud.settings.computer.title",
             Self::Project => "settings.localProject.title",
-            Self::Host => "settings.cloud.title",
+            Self::CloudHosting => "settings.cloud.title",
             Self::Git => "settings.git.title",
             Self::Files => "settings.nav.files",
         }
@@ -152,7 +152,7 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
         if visibility.local_workspace {
             files.extend([
                 item(Project, "settings.sidebar.projectInfo", "folder-cog"),
-                item(Host, "settings.sidebar.hostServer", "server"),
+                item(CloudHosting, "settings.sidebar.hostServer", "server"),
                 item(Git, "settings.sidebar.git", "git-branch"),
             ]);
         }

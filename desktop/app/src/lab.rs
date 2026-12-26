@@ -106,7 +106,7 @@ fn settings_page(section: &str) -> Option<Page> {
         "local-agents" | "agent-hooks" | "agent-activation" => Page::LocalAgents,
         "model-connections" => Page::ModelConnections,
         "local-project" => Page::Project,
-        "cloud" => Page::Host,
+        "cloud" => Page::CloudHosting,
         "git" | "git-remotes" => Page::Git,
         "files" => Page::Files,
         _ => return None,

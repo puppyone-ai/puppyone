@@ -66,7 +66,7 @@ pub fn launchers() -> &'static [&'static str] {
 /// The folder the tools are for.
 #[derive(Clone)]
 pub struct Target {
-    pub hosts: Arc<ServerConnections>,
+    pub servers: Arc<ServerConnections>,
     pub device: String,
     pub folder: String,
     pub host: String,
@@ -135,7 +135,7 @@ impl ComputerTools {
     pub fn set_target(&mut self, target: Option<Target>, cx: &mut Context<Self>) {
         let same = match (&self.target, &target) {
             (Some(a), Some(b)) => {
-                a.device == b.device && a.folder == b.folder && Arc::ptr_eq(&a.hosts, &b.hosts)
+                a.device == b.device && a.folder == b.folder && Arc::ptr_eq(&a.servers, &b.servers)
             }
             (None, None) => return,
             _ => false,
@@ -254,7 +254,7 @@ impl ComputerTools {
         let generation = self.git_generation;
         let commit = matches!(change, Some(Change::Commit(_)));
         let task = cx.background_executor().spawn(async move {
-            let git = target.hosts.git(&target.folder);
+            let git = target.servers.git(&target.folder);
             runtime()
                 .block_on(async {
                     if let Some(change) = change {
@@ -726,7 +726,7 @@ async fn run_terminal(
     };
     let opened = async {
         target
-            .hosts
+            .servers
             .terminal(&target.folder, &launcher, 80, 24)
             .await
     };

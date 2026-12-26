@@ -94,7 +94,7 @@ pub struct DraftOverride {
 
 /// Unified Channel 1 session port implemented identically across:
 /// - **Local** (`This Computer` in-process adapter),
-/// - **Remote Host** (`Other Computer` / self-hosted VPS over `russh` `puppyone-agent-session`),
+/// - **remote computer** (`Other Computer` / self-hosted VPS over `russh` `puppyone-agent-session`),
 /// - **Cloud** (PuppyOne Cloud over `HTTP/SSE`).
 pub trait AgentSessionPort: Send + Sync {
     /// Advertises this machine's provider, attachment, and collaboration profile.
@@ -111,7 +111,7 @@ pub trait AgentSessionPort: Send + Sync {
         ))
     }
 
-    /// Private local Host only. A missing update is a read.
+    /// Private local Server only. A missing update is a read.
     fn chat_computers(
         &self,
         _session_id: String,
@@ -295,7 +295,7 @@ struct TextLayout {
     tail: usize,
 }
 
-/// The old Host flattened every activity into a tool, even its own
+/// The old Server flattened every activity into a tool, even its own
 /// recoverable display notice. Do this before splitting the reply: a
 /// non-step must not break a paragraph or change its stable message id.
 fn transcript_step(tool: &DurableToolCall) -> bool {

@@ -28,7 +28,7 @@ pub enum SessionBindingMode {
         runtime_id: String,
     },
     /// History is being verified. The saved hint is for presentation and
-    /// comparison only; no turn may be sent until the Host has answered.
+    /// comparison only; no turn may be sent until the Server has answered.
     Restoring {
         session_id: String,
         expected_runtime_id: Option<String>,

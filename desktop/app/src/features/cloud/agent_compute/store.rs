@@ -26,7 +26,7 @@ pub struct OpenSignIn(pub SignIn);
 pub(super) type AccessFactory = Arc<dyn Fn() -> Option<Access> + Send + Sync>;
 
 /// Window-shared store of every cloud computer's Agents: reached or not,
-/// what its Host runs, the open sign-in and the model choices per Cloud
+/// what its Server runs, the open sign-in and the model choices per Cloud
 /// Project. Reads go straight to [`ComputerAgents`] (`Deref`).
 pub struct ComputerAgentStore {
     agents: ComputerAgents,
@@ -83,7 +83,7 @@ pub fn try_selected_agent(cx: &App, project_id: &str) -> Option<String> {
 }
 
 /// A chat of `choice` on `project_id`'s cloud computer: showing it wakes
-/// nothing; its first turn reaches the computer's Host. A turn the Host
+/// nothing; its first turn reaches the computer's Server. A turn the Server
 /// refuses for the sign-in tells `store`, which offers it.
 pub fn computer_port(
     store: &Entity<ComputerAgentStore>,
@@ -96,7 +96,7 @@ pub fn computer_port(
     })?;
     let pace = store.read(cx).pace();
     let reach: Reach = {
-        let Access { client, hosts } = access.clone();
+        let Access { client, servers } = access.clone();
         let project = project_id.to_owned();
         // A VM may have been replaced between picking its Agent and the
         // first send. Never hand the draft to a different device or grant.
@@ -108,7 +108,7 @@ pub fn computer_port(
                 _ => None,
             });
         Arc::new(move || {
-            let actual = reach(&client, &hosts, &project, pace)?;
+            let actual = reach(&client, &servers, &project, pace)?;
             if expected.as_ref().is_some_and(|target| {
                 target.device_id != actual.device_id || target.folder_id != actual.folder_id
             }) {
@@ -138,10 +138,10 @@ pub fn computer_port(
     let (cached_device_id, offered) = store
         .read(cx)
         .project(project_id)
-        .map(|p| (p.host_device_id.clone(), p.offered.clone()))
+        .map(|p| (p.server_device_id.clone(), p.offered.clone()))
         .unwrap_or_default();
     Ok(Arc::new(
-        CloudComputerSessionPort::new(access.hosts, reach, choice)
+        CloudComputerSessionPort::new(access.servers, reach, choice)
             .with_offered(offered)
             .with_cloud_history(access.client, project_id.to_owned(), cached_device_id)
             .on_signed_out(Arc::new(move |agent: &str| {
@@ -152,9 +152,9 @@ pub fn computer_port(
 
 impl ComputerAgentStore {
     /// Explicit provider links also cover older owner catalogs lacking managed_by.
-    pub(crate) fn linked_hosts(&self) -> std::collections::HashSet<String> {
+    pub(crate) fn linked_computers(&self) -> std::collections::HashSet<String> {
         self.projects()
-            .filter_map(|id| self.project(id)?.host_device_id.as_deref())
+            .filter_map(|id| self.project(id)?.server_device_id.as_deref())
             .map(str::to_owned)
             .collect()
     }
@@ -179,7 +179,7 @@ impl ComputerAgentStore {
         }
         Some(Access {
             client: personal_agent_client(cx)?,
-            hosts: crate::features::computers::account_connections(cx)?,
+            servers: crate::features::computers::account_connections(cx)?,
         })
     }
 
@@ -259,7 +259,7 @@ impl ComputerAgentStore {
         cx.notify();
     }
 
-    /// Reads whether the computer runs (no wake); asks its Host which Agents
+    /// Reads whether the computer runs (no wake); asks its Server which Agents
     /// it runs if it does.
     pub fn probe_status(&mut self, project_id: &str, cx: &mut Context<Self>) {
         let access = self.access(cx);
@@ -313,14 +313,14 @@ impl ComputerAgentStore {
         self.drive(step, cx);
     }
 
-    /// The computer's Host refused a turn of `agent`: it is not signed in
+    /// The computer's Server refused a turn of `agent`: it is not signed in
     /// there.
     pub fn signed_out(&mut self, project_id: &str, agent: &str, cx: &mut Context<Self>) {
         self.agents.signed_out(project_id, agent);
         cx.notify();
     }
 
-    /// `agent`'s sign-in terminal ended: ask the computer's Host again.
+    /// `agent`'s sign-in terminal ended: ask the computer's Server again.
     pub fn sign_in_ended(&mut self, project_id: &str, agent: &str, cx: &mut Context<Self>) {
         let access = self.access(cx);
         let step = self.agents.sign_in_ended(project_id, agent, access);
@@ -342,7 +342,7 @@ impl ComputerAgentStore {
     #[cfg(feature = "dev-capture")]
     pub fn lab_state(&mut self, project_id: &str, state: &str, cx: &mut Context<Self>) {
         use crate::agent::contract::session_port::ProviderCapability;
-        use po_client::server_access::agent::cloud_computer::{CloudComputerHost, ComputerState};
+        use po_client::server_access::agent::cloud_computer::{CloudComputerEndpoint, ComputerState};
         let offered = |id: &str, models: &[&str]| ProviderCapability {
             id: id.into(),
             display_name: id.into(),
@@ -355,7 +355,7 @@ impl ComputerAgentStore {
         }
         self.agents.seed_reached(
             project_id,
-            CloudComputerHost {
+            CloudComputerEndpoint {
                 device_id: "00000000-0000-4000-8000-00000000c0de".into(),
                 folder_id: "00000000-0000-4000-8000-0000000f01de".into(),
                 name: "Cloud computer".into(),
@@ -375,7 +375,8 @@ impl ComputerAgentStore {
                     .lab_set_state(project_id, ComputerState::Reaching);
             }
             "nohost" => {
-                self.agents.lab_set_state(project_id, ComputerState::NoHost);
+                self.agents
+                    .lab_set_state(project_id, ComputerState::NoServer);
             }
             "failed" => {
                 self.agents.lab_set_state(

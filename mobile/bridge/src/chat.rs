@@ -33,7 +33,7 @@ use po_client::application::chat::domain::transcript_rows::{STANDARD_CONTROL_SIZ
 use po_client::application::chat::domain::turn_timeline::{TimelineLane, classify_part_lane};
 use po_client::application::chat::session::{UnifiedSessionController, UnifiedSessionState};
 use po_client::server_access::agent::cloud_computer::{
-    AgentChoice, CloudComputerSessionPort, HOST_PHASE, built_in_agent, cloud_agent,
+    AgentChoice, CloudComputerSessionPort, SERVER_PHASE, built_in_agent, cloud_agent,
 };
 
 use crate::agents::PhaseSink;
@@ -109,7 +109,7 @@ pub enum ApprovalDecision {
     Deny,
 }
 
-/// How far a message on its way out got before the computer's Host took it.
+/// How far a message on its way out got before the computer's Server took it.
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatReach {
     /// The computer is waking.
@@ -127,7 +127,7 @@ pub struct ChatInfo {
     /// The message on its way out, before the Cloud shows its turn; it stays,
     /// with `error`, when sending it failed.
     pub pending_prompt: Option<String>,
-    /// While that message waits for the computer: waking it, then its Host.
+    /// While that message waits for the computer: waking it, then its Server.
     pub reach: Option<ChatReach>,
     pub loading: bool,
     pub running: bool,
@@ -229,7 +229,7 @@ pub(crate) fn open(
         let reach = reach.clone();
         let wake = wake.clone();
         Arc::new(move |phase: Option<&str>| {
-            let next = phase.map(|p| if p == HOST_PHASE { ChatReach::Connecting } else { ChatReach::Waking });
+            let next = phase.map(|p| if p == SERVER_PHASE { ChatReach::Connecting } else { ChatReach::Waking });
             let mut now = reach.lock().unwrap();
             if *now != next {
                 *now = next;
@@ -307,7 +307,7 @@ impl LiveChat {
 #[uniffi::export]
 impl LiveChat {
     /// Reconcile a saved chat without losing its history cursor or in-flight
-    /// state. False means a settled live Host handle should be reopened.
+    /// state. False means a settled live Server handle should be reopened.
     pub fn refresh_history(&self) -> bool {
         if !self.active() { return true; }
         let Some(target) = &self.target else { return false };
@@ -316,7 +316,7 @@ impl LiveChat {
         let Some(id) = state.session_id.as_deref() else { return true };
         let Target::Cloud(target) = target else { return true };
         if !target.port.lock().unwrap().invalidate_history(id) {
-            // A live run already owns its Host feed. Never replace that feed or
+            // A live run already owns its Server feed. Never replace that feed or
             // start a second connection in response to a notification.
             return state.running() || state.resolving;
         }
@@ -422,8 +422,8 @@ impl LiveChat {
         self.send_workspace_files(text, Vec::new())
     }
 
-    /// Files already on this Host are workspace mentions, not uploaded bytes or
-    /// an instruction interpolated into the user's text. The Host resolves them.
+    /// Files already on this Server are workspace mentions, not uploaded bytes or
+    /// an instruction interpolated into the user's text. The Server resolves them.
     pub fn send_workspace_files(&self, text: String, paths: Vec<String>) -> Result<(), MobileError> {
         let _selection = match &self.target {
             Some(Target::Cloud(target)) => Some(target.port.lock().unwrap()),

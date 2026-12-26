@@ -61,7 +61,7 @@ pub fn cloud_agent_installation(agent: &str) -> Option<Installation> {
 }
 
 /// Keep the saved ID even for a legacy chat. Only a tab saved without an
-/// ID can open as a draft; the Host may decline to restore an old thread.
+/// ID can open as a draft; the Server may decline to restore an old thread.
 pub fn retained_computer_chat(
     runtime_id: Option<&str>,
     runtime: &str,

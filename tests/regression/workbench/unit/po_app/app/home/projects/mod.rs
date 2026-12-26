@@ -11,7 +11,7 @@ fn item(id: &str, local: bool, modified: Option<i64>) -> Item {
         actions: None,
         modified,
         cloud_organization: None,
-        host_folder: None,
+        shared_folder_id: None,
         remote: None,
     }
 }

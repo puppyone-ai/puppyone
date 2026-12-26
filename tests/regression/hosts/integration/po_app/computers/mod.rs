@@ -139,7 +139,7 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
     let temp = tempfile::tempdir().unwrap();
     let cloud = po_server_runtime::testing::fake(temp.path().to_owned());
     let real = catalog.update(cx, |c, cx| {
-        let real = c.hosts.replace(ServerConnections::new(cloud.clone()));
+        let real = c.servers.replace(ServerConnections::new(cloud.clone()));
         c.revoke_access(OFFICE.into(), cx);
         c.revoke_access(OFFICE.into(), cx);
         real
@@ -148,7 +148,7 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
     assert_eq!(*cloud.revoked.lock().unwrap(), [OFFICE.to_owned()]);
     catalog.update(cx, |c, _| {
         assert!(c.other_device(OFFICE).is_none() && c.action_error.is_none());
-        c.hosts = real;
+        c.servers = real;
     });
     *retired.lock().unwrap() = true;
     catalog.update(cx, |c, cx| c.ensure(true, true, true, cx));
@@ -156,7 +156,7 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
     catalog.update(cx, |c, cx| {
         c.ensure(true, true, true, cx);
         assert!(c.registry().local().device_id.is_some());
-        assert!(!c.reading() && !c.loaded() && c.devices().is_empty() && c.hosts.is_none());
+        assert!(!c.reading() && !c.loaded() && c.devices().is_empty() && c.servers.is_none());
     });
 }
 
@@ -302,7 +302,7 @@ fn signed_in_controller_sees_windows_and_offline_computers_with_inbound_access_o
         );
         assert!(directory.reachable(directory.other_device(OFFICE).unwrap(), cx));
         assert!(!directory.reachable(directory.other_device(THIS).unwrap(), cx));
-        assert!(Arc::ptr_eq(&directory.hosts().unwrap(), &account_pool));
+        assert!(Arc::ptr_eq(&directory.servers().unwrap(), &account_pool));
         assert!(directory.remote_folder_for(OFFICE, None).is_none());
         assert_eq!(reads.load(Ordering::SeqCst), 1);
         flags::close_personal_computers_rollout(cx);

@@ -13,7 +13,7 @@ pub(crate) use catalog::{CatalogStart, follow_catalog};
 mod test_engine;
 #[allow(unused_imports)]
 pub use po_client::server_access::agent::cloud_computer;
-use po_client::server_access::agent::{local, memory, remote as remote_host};
+use po_client::server_access::agent::{local, memory, remote};
 
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -38,4 +38,4 @@ pub use memory::{
     MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,
 };
 #[allow(unused_imports)]
-pub use remote_host::{LazyRemoteAgentSessionPort, RemoteAgentSessionPort};
+pub use remote::{LazyRemoteAgentSessionPort, RemoteAgentSessionPort};

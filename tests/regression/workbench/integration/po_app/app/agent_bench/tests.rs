@@ -675,7 +675,7 @@ fn cloud_launcher<'a>(
 /// `project`'s computer is reached and its Host runs `signed_in`.
 fn computer_reached(cx: &mut VisualTestContext, project: &str, signed_in: &[&str]) {
     use crate::agent::contract::session_port::ProviderCapability;
-    use po_client::server_access::agent::cloud_computer::CloudComputerHost;
+    use po_client::server_access::agent::cloud_computer::CloudComputerEndpoint;
     let offered = signed_in
         .iter()
         .map(|id| ProviderCapability {
@@ -689,7 +689,7 @@ fn computer_reached(cx: &mut VisualTestContext, project: &str, signed_in: &[&str
         crate::features::cloud::global_computer_agents(cx).update(cx, |store, cx| {
             store.agents_mut().seed_reached(
                 project,
-                CloudComputerHost {
+                CloudComputerEndpoint {
                     device_id: po_server_runtime::testing::DEVICE.into(),
                     folder_id: po_server_runtime::testing::FOLDER.into(),
                     name: "Cloud computer".into(),
@@ -718,7 +718,7 @@ fn draw(cx: &mut VisualTestContext) {
 #[gpui::test]
 fn permission_picker_is_bound_to_the_offering_cloud_host(cx: &mut TestAppContext) {
     use crate::agent::contract::session_port::{ProviderCapability, permission};
-    use po_client::server_access::agent::cloud_computer::CloudComputerHost;
+    use po_client::server_access::agent::cloud_computer::CloudComputerEndpoint;
     let project = "project-modes";
     let (_bench, launcher, tab, cx) = cloud_launcher(cx, project);
     let slot = LauncherSlot::Tab(tab);
@@ -727,7 +727,7 @@ fn permission_picker_is_bound_to_the_offering_cloud_host(cx: &mut TestAppContext
             crate::features::cloud::global_computer_agents(cx).update(cx, |s, cx| {
                 s.agents_mut().seed_reached(
                     project,
-                    CloudComputerHost {
+                    CloudComputerEndpoint {
                         device_id: device.into(),
                         folder_id: "folder".into(),
                         name: "Cloud".into(),
@@ -847,7 +847,7 @@ fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(cx: &mut T
     assert!(cx.debug_bounds("cloud-status-check-again").is_some());
 
     // 2. A computer without a Host: said once, Check again, no sign-in.
-    state(cx, ComputerState::NoHost);
+    state(cx, ComputerState::NoServer);
     draw(cx);
     assert!(cx.debug_bounds("cloud-status-row").is_some());
     assert!(cx.debug_bounds("cloud-status-check-again").is_some());
@@ -3280,7 +3280,7 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
         computers::global(cx).update(cx, |h, cx| {
             let mut peers = h.devices().to_vec();
             peers[0].folders[0].revision += 1;
-            h.install(h.hosts().unwrap(), peers, cx);
+            h.install(h.servers().unwrap(), peers, cx);
         })
     });
     launcher.read_with(cx, |l, cx| {

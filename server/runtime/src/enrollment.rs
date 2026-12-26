@@ -102,7 +102,7 @@ fn try_code(
             false
         }
         Err(Missed::Later(error)) => {
-            po_platform::diagnosticln!("PuppyOne Host could not enroll yet: {error}");
+            po_platform::diagnosticln!("PuppyOne Server could not enroll yet: {error}");
             false
         }
     }

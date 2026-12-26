@@ -261,7 +261,7 @@ impl UnifiedSessionController {
                 }
                 s.submitting = false;
                 if !selected.is_empty() {
-                    // A receipt confirms the Host has compared or saved the
+                    // A receipt confirms the Server has compared or saved the
                     // selection. Only a failed or ambiguous receipt needs a read.
                     match &sent {
                         Ok(run) if !run.session_id.is_empty() => {

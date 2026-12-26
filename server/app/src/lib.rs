@@ -2,7 +2,7 @@
 //! Only the composition root selects modules. Protocol and app versions
 //! remain independent of the Server release.
 #[cfg(not(any(feature = "execute", feature = "screen")))]
-compile_error!("Host requires at least one module (execute or screen)");
+compile_error!("Server requires at least one module (execute or screen)");
 
 pub use po_server_runtime::config::{ServerConfig, KeyStorage, Records};
 use po_server_runtime::process::ServerModules;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 #[cfg(not(feature = "agent-runtime"))]
 pub mod pairing;
 
-pub const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Preserve existing library paths for Desktop and integration tests.
 pub mod runtime {
@@ -50,7 +50,7 @@ pub fn run_with(config: &ServerConfig, seams: Seams) -> i32 {
 /// The single composition root for both standalone and embedded ServerConnections.
 pub fn modules() -> ServerModules {
     ServerModules {
-        host_version: Some(HOST_VERSION),
+        server_version: Some(SERVER_VERSION),
         #[cfg(feature = "execute")]
         execute: Some(Arc::new(po_server_execute::NativeShell)),
         #[cfg(not(feature = "execute"))]

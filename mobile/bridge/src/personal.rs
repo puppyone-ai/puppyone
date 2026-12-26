@@ -1,5 +1,5 @@
 //! A catalog read never opens a tunnel. Only an explicit folder action uses the
-//! owner's Host, with the same device/folder binding and grants as desktop.
+//! owner's Server, with the same device/folder binding and grants as desktop.
 use std::sync::{Arc, Weak};
 
 use po_client::application::computers::directory::DirectoryFailure;
@@ -55,7 +55,7 @@ pub struct SharedFolderInfo {
 pub struct SharedFolder {
     owner: Weak<Shared>,
     account: Binding,
-    hosts: Arc<ServerConnections>,
+    servers: Arc<ServerConnections>,
     device: String,
     registration: String,
     folder: String,
@@ -77,13 +77,13 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
         return Ok(Vec::new());
     }
     let account = shared.broker.signed_in_binding().ok_or_else(unavailable)?;
-    let hosts = shared
+    let servers = shared
         .agents
         .current_access()
         .ok_or_else(unavailable)?
-        .hosts;
+        .servers;
     // UniFFI's executor need not have a Tokio runtime.
-    let pool = hosts.clone();
+    let pool = servers.clone();
     let revision = shared.places.lock().unwrap().peers.begin();
     if let Some(mut revision) = revision {
         loop {
@@ -102,7 +102,7 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
                 }
                 let again = state
                     .peers
-                    .finish_connected(revision, result, &hosts)
+                    .finish_connected(revision, result, &servers)
                     .ok_or_else(unavailable)?;
                 if again { state.peers.begin() } else { None }
             };
@@ -115,7 +115,7 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
     if state.peers.failure.is_some() {
         return Err(unavailable());
     }
-    Ok(project(&shared, &account, &hosts, &state))
+    Ok(project(&shared, &account, &servers, &state))
 }
 
 pub(crate) fn refresh(shared: &Arc<Shared>) {
@@ -166,7 +166,9 @@ pub(crate) fn snapshot(shared: &Arc<Shared>) -> MachineSnapshot {
     let state = shared.places.lock().unwrap();
     let enabled = shared.capabilities().personal_computers;
     let personal = match (binding, access) {
-        (Some(account), Some(access)) if enabled => project(shared, &account, &access.hosts, &state),
+        (Some(account), Some(access)) if enabled => {
+            project(shared, &account, &access.servers, &state)
+        }
         _ => vec![],
     };
     MachineSnapshot {
@@ -180,20 +182,20 @@ pub(crate) fn snapshot(shared: &Arc<Shared>) -> MachineSnapshot {
 fn project(
     shared: &Arc<Shared>,
     account: &Binding,
-    hosts: &Arc<ServerConnections>,
+    servers: &Arc<ServerConnections>,
     state: &places::State,
 ) -> Vec<PersonalComputerInfo> {
     state
         .peers
         .peers()
-        .map(|view| computer(shared, account, hosts, view))
+        .map(|view| computer(shared, account, servers, view))
         .collect()
 }
 
 fn computer(
     shared: &Arc<Shared>,
     account: &Binding,
-    hosts: &Arc<ServerConnections>,
+    servers: &Arc<ServerConnections>,
     view: po_client::application::computers::PeerView<'_>,
 ) -> PersonalComputerInfo {
     let device = view.device;
@@ -207,7 +209,7 @@ fn computer(
             handle: Arc::new(SharedFolder {
                 owner: Arc::downgrade(shared),
                 account: account.clone(),
-                hosts: hosts.clone(),
+                servers: servers.clone(),
                 device: device.id.clone(),
                 registration: device.registration().to_owned(),
                 folder: f.id.clone(),
@@ -260,15 +262,15 @@ impl SharedFolder {
         if !self.agent {
             return Err(unavailable());
         }
-        self.hosts
+        self.servers
             .bind_folder(&self.device, &self.folder)
             .map_err(|_| unavailable())
     }
 
-    pub(crate) fn host_client(&self) -> Result<AgentClient, MobileError> {
+    pub(crate) fn agent_client(&self) -> Result<AgentClient, MobileError> {
         self.check_agent()?;
         Ok(AgentClient::remote_ssh(
-            self.hosts.clone(),
+            self.servers.clone(),
             self.folder.clone(),
             self.host.clone(),
         ))
@@ -277,7 +279,7 @@ impl SharedFolder {
     fn port(&self) -> Result<LazyRemoteAgentSessionPort, MobileError> {
         self.check_agent()?;
         Ok(LazyRemoteAgentSessionPort::new(
-            self.hosts.clone(),
+            self.servers.clone(),
             self.folder.clone(),
             self.host.clone(),
         ))
@@ -305,7 +307,7 @@ impl SharedFolder {
             host: self.host.clone(),
             writable,
         };
-        device::workspace(self.hosts.clone(), opened).map_err(|e| MobileError::Failed {
+        device::workspace(self.servers.clone(), opened).map_err(|e| MobileError::Failed {
             reason: e.to_string(),
         })
     }
@@ -345,7 +347,7 @@ impl SharedFolder {
 
     pub async fn sessions(self: Arc<Self>) -> Result<PersonalHistoryPage, MobileError> {
         blocking(move || {
-            let client = self.host_client()?;
+            let client = self.agent_client()?;
             let result = client.projects_for_grant(self.is_home, Vec::new());
             self.current(Capability::Agent)?;
             let (mut snapshot, _) = result.map_err(|e| {

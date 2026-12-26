@@ -12,7 +12,7 @@ struct ComputerScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             ScreenStrip(status: status, feed: store.screenFeed(c.id), openFullScreen: openFullScreen)
             VStack(spacing: 12) {
-                if c.isPersonalHost && !c.status.isUp {
+                if c.isPersonalComputer && !c.status.isUp {
                     Notice(title: c.paused ? "Access paused" : "Computer offline", text: nil)
                 } else {
                     ScreenWithControl(cid: c.id)
@@ -155,7 +155,7 @@ struct ScreenStatus: Equatable {
 extension AppStore {
     func screenStatus(_ id: String) -> ScreenStatus {
         guard let c = directory.computer(id), c.hasScreenRoute,
-              !c.isPersonalHost || c.status.isUp else { return ScreenStatus(.unavailable) }
+              !c.isPersonalComputer || c.status.isUp else { return ScreenStatus(.unavailable) }
         if capabilities.liveScreen {
             return ScreenStatus(screenFeed(id)?.state ?? .opening(stage: ""))
         }

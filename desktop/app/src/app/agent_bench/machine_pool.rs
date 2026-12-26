@@ -349,7 +349,7 @@ impl MachinePool {
     }
 
     /// Both launch and restore use the same conversation and controller.
-    pub(super) fn remote_host_chat(
+    pub(super) fn remote_computer_chat(
         &self,
         start: RemoteChat,
         prompt: String,
@@ -392,9 +392,9 @@ impl MachinePool {
 
     /// The History of another computer's folder: the conversations its
     /// PuppyOne lists over Channel 1, through the session port alone.
-    pub(crate) fn remote_host_history(
+    pub(crate) fn remote_computer_history(
         &self,
-        hosts: Arc<ServerConnections>,
+        servers: Arc<ServerConnections>,
         folder_id: &str,
         device_name: &str,
         window: &mut Window,
@@ -402,7 +402,7 @@ impl MachinePool {
     ) -> Entity<HistoryBrowser> {
         // PortHistory reads the catalog and sessions together on its worker.
         let port: Arc<dyn AgentSessionPort> = Arc::new(AgentClient::remote_ssh(
-            hosts,
+            servers,
             folder_id.to_owned(),
             device_name.to_owned(),
         ));

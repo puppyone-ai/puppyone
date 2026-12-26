@@ -1,4 +1,4 @@
-//! DeviceId identifies one Host profile or managed VM across clients.
+//! DeviceId identifies one Server profile or managed VM across clients.
 //! ConnectionTarget is a client-relative navigation address. Keep its legacy
 //! local / remote:<id> / cloud:<project> serialization for saved workspaces.
 //! Only MachineRegistry resolves an address to an admitted connection.
@@ -40,13 +40,13 @@ impl DeviceId {
 /// Synthetic workbench tab-root prefix identifying a hosted Cloud Machine tab
 /// inside ADE View's unified global `AgentBench` container.
 pub const CLOUD_TAB_ROOT_PREFIX: &str = "puppyone-cloud-machine://";
-/// Synthetic workbench tab-root prefix identifying a Remote Host (Other
+/// Synthetic workbench tab-root prefix identifying a remote computer (Other
 /// Computer) shared-folder tab inside ADE View's unified global `AgentBench`
 /// container (`puppyone-remote-machine://<device_id>/<folder_id>`).
 pub const REMOTE_TAB_ROOT_PREFIX: &str = "puppyone-remote-machine://";
 
 /// A persisted navigation target relative to this client. Local is usable
-/// offline without registration. The same personal Host's stable device ID
+/// offline without registration. The same personal Server's stable device ID
 /// is reported by DeviceIdentity and is Remote only on another computer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ConnectionTarget {
@@ -194,13 +194,13 @@ impl ConnectionTarget {
             .filter(|id| !id.is_empty())
     }
 
-    /// Canonical synthetic tab root identifying a Remote Host shared folder
+    /// Canonical synthetic tab root identifying a remote computer shared folder
     /// (`device_id`, `folder_id`) inside ADE View's unified global `AgentBench`.
     pub fn remote_tab_root(device_id: &str, folder_id: &str) -> PathBuf {
         PathBuf::from(format!("{REMOTE_TAB_ROOT_PREFIX}{device_id}/{folder_id}"))
     }
 
-    /// Extracts `(device_id, folder_id)` if `root` is a synthetic Remote Host
+    /// Extracts `(device_id, folder_id)` if `root` is a synthetic remote computer
     /// tab root; returns `None` for local paths and Cloud tab roots.
     pub fn remote_target_from_tab_root(root: &Path) -> Option<(&str, &str)> {
         let rest = root.to_str()?.strip_prefix(REMOTE_TAB_ROOT_PREFIX)?;

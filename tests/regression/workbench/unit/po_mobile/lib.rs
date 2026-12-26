@@ -15,15 +15,28 @@ fn only_a_fresh_unambiguous_host_draft_takes_a_default() {
     use po_contracts::agent::contract::session_port::{
         AgentAvailability, AgentListing, MachineCapabilities, ProviderCapability,
     };
-    let mut caps = MachineCapabilities::remote_host(vec![]);
-    caps.agent_list = Some([("hermes", AgentAvailability::Detected),
-        ("claude-code", AgentAvailability::SignInRequired),
-        ("gemini", AgentAvailability::NotInstalled),
-        ("legacy", AgentAvailability::Unavailable)]
-        .into_iter().map(|(id, availability)| AgentListing {
-            id: id.into(), display_name: id.into(), icon_key: None, availability, can_sign_in: false,
-        }).collect());
-    let summary = ServerAgentCatalog { capabilities: caps.clone(), checking_logins: false };
+    let mut caps = MachineCapabilities::remote_computer(vec![]);
+    caps.agent_list = Some(
+        [
+            ("hermes", AgentAvailability::Detected),
+            ("claude-code", AgentAvailability::SignInRequired),
+            ("gemini", AgentAvailability::NotInstalled),
+            ("legacy", AgentAvailability::Unavailable),
+        ]
+        .into_iter()
+        .map(|(id, availability)| AgentListing {
+            id: id.into(),
+            display_name: id.into(),
+            icon_key: None,
+            availability,
+            can_sign_in: false,
+        })
+        .collect(),
+    );
+    let summary = ServerAgentCatalog {
+        capabilities: caps.clone(),
+        checking_logins: false,
+    };
     assert!(summary.selection(None, true).is_none());
     assert!(summary.draft_default().is_none());
     assert_eq!(summary.rows().iter().map(|r| r.state).collect::<Vec<_>>(), [
@@ -524,7 +537,7 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
     let host = fake("/workspace".into());
     let access = Access {
         client: computers::Client::new(Arc::new(StaticCloud::default())),
-        hosts: ServerConnections::new(host.clone()),
+        servers: ServerConnections::new(host.clone()),
     };
     mobile
         .shared

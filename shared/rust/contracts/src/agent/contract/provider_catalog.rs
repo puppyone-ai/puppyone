@@ -7,7 +7,7 @@
 //! by the composition root.
 //!
 //! Enforces two orthogonal axes:
-//! - **Execution Host (Where)**: Local / RemoteHost / Cloud
+//! - **Execution location**: Local / RemoteComputer / Cloud
 //! - **Agent Provider (Who & Billing)**:
 //!   - [`ProviderBillingMode::ManagedBilled`]: Built-in provider billed through
 //!     PuppyOne's compute/model-connections layer across every host.

@@ -27,7 +27,7 @@ pub struct LazyRemoteAgentSessionPort {
     reply: Arc<Mutex<Option<RemoteSelection>>>,
 }
 
-/// IDs are opaque Host values. Never derive an execution target from a display label.
+/// IDs are opaque Server values. Never derive an execution target from a display label.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteSelection {
     pub provider: String,
@@ -125,9 +125,9 @@ impl LazyRemoteAgentSessionPort {
         self.inner.rename_session(session_id, title)
     }
 
-    pub fn new(hosts: Arc<ServerConnections>, folder_id: String, device_name: String) -> Self {
+    pub fn new(servers: Arc<ServerConnections>, folder_id: String, device_name: String) -> Self {
         Self {
-            inner: AgentClient::remote_ssh(hosts, folder_id, device_name),
+            inner: AgentClient::remote_ssh(servers, folder_id, device_name),
             discovery: Arc::default(),
             draft: None,
             reply: Arc::default(),
@@ -176,7 +176,7 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
             return caps;
         }
         if self.inner.restoring() {
-            return MachineCapabilities::remote_host(Vec::new());
+            return MachineCapabilities::remote_computer(Vec::new());
         }
         if !state.pending
             && state
@@ -195,7 +195,7 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
                     .map(|_| Instant::now() + Duration::from_secs(10));
             });
         }
-        MachineCapabilities::remote_host(Vec::new())
+        MachineCapabilities::remote_computer(Vec::new())
     }
 
     fn list_sessions(&self, limit: usize) -> Result<Vec<SessionSummary>, SessionPortError> {
@@ -203,7 +203,7 @@ impl AgentSessionPort for LazyRemoteAgentSessionPort {
     }
 
     fn submit(&self, mut turn: SubmitTurn) -> Result<DurableRun, SessionPortError> {
-        // A sleeping cloud computer serves its history without a live Host.
+        // A sleeping cloud computer serves its history without a live Server.
         // Verify the binding on this worker when it first wakes for a turn.
         if let Some(sid) = turn.session_id.as_deref() {
             if self.inner.bound_session_id().is_none() {

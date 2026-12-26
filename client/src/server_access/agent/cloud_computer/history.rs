@@ -235,7 +235,7 @@ fn first_non_empty<'a>(candidates: &[Option<&'a str>]) -> Option<&'a str> {
         .find(|s| !s.is_empty())
 }
 
-/// Use the same Host spelling for directory hints and the detailed event fold.
+/// Use the same Server spelling for directory hints and the detailed event fold.
 pub fn map_run_state(raw: &str, fallback: DurableRunState) -> DurableRunState {
     chat_replay::history_state(raw)
         .map(DurableRunState::from_wire)

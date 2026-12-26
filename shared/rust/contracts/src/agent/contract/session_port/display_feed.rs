@@ -265,7 +265,7 @@ impl RunSessions {
         self.publish(session);
     }
 
-    /// Capture only identities before a full Host read. In particular, don't
+    /// Capture only identities before a full Server read. In particular, don't
     /// clone the entire transcript just to protect racing submit replies.
     pub fn known_run_ids(&self, session_id: &str) -> HashSet<String> {
         self.sessions
@@ -278,9 +278,9 @@ impl RunSessions {
     }
 
     /// A watch starts with a complete ordered snapshot, never a history page.
-    /// Host restarts may replace transient run IDs with recovered history IDs.
+    /// Server restarts may replace transient run IDs with recovered history IDs.
     /// Keep newer events and replies received *during* the read, not duplicates
-    /// from the previous Host. Return the length of the confirmed prefix.
+    /// from the previous Server. Return the length of the confirmed prefix.
     pub fn install_watch_snapshot(
         &self,
         session_id: &str,

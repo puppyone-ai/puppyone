@@ -81,28 +81,28 @@ struct Computer: Decodable, Identifiable, Hashable {
     var registration: String?
     var entryFolder: String?
     var paused = false
-    var isPersonalHost: Bool { !isCloud && id.hasPrefix("device:") }
-    var hasScreenRoute: Bool { isCloud || isPersonalHost }
-    var noPaths: Bool { isPersonalHost && folderLabels.isEmpty }
-    var canStartChat: Bool { !isPersonalHost || (!paused && status.isUp && !folders.isEmpty) }
+    var isPersonalComputer: Bool { !isCloud && id.hasPrefix("device:") }
+    var hasScreenRoute: Bool { isCloud || isPersonalComputer }
+    var noPaths: Bool { isPersonalComputer && folderLabels.isEmpty }
+    var canStartChat: Bool { !isPersonalComputer || (!paused && status.isUp && !folders.isEmpty) }
     func label(for folder: String) -> String { folderLabels[folder] ?? folder }
     func validFolder(_ id: String?) -> String? {
         if let id { return folders.contains(id) ? id : nil }
-        return isPersonalHost && folders.count != 1 ? nil : folders.first
+        return isPersonalComputer && folders.count != 1 ? nil : folders.first
     }
     func displayPath(_ path: [String]) -> [String] {
-        guard isPersonalHost, let first = path.first else { return path }
+        guard isPersonalComputer, let first = path.first else { return path }
         return [label(for: first)] + path.dropFirst()
     }
     func canSend(in folder: String?) -> Bool {
-        !isPersonalHost || (canStartChat && folder.map(folders.contains) == true)
+        !isPersonalComputer || (canStartChat && folder.map(folders.contains) == true)
     }
     func canChatHere(_ path: [String]) -> Bool {
-        if isPersonalHost { return path.count == 1 && canSend(in: path.first) }
+        if isPersonalComputer { return path.count == 1 && canSend(in: path.first) }
         return !folders.isEmpty || path.isEmpty
     }
     func chatRoot(_ path: [String]) -> String? {
-        if isPersonalHost { return path.first }
+        if isPersonalComputer { return path.first }
         return folders.isEmpty ? nil : path.joined(separator: "/")
     }
     var sleepAfter: String? = "1 hour"

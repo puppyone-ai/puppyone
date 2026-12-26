@@ -31,8 +31,8 @@ pub type AgentSessionClient = RemoteAgentSessionClient;
 pub struct EventSubscription {
     pub subscription_id: String,
     pub events: mpsc::UnboundedReceiver<RunEvent>,
-    /// `true` when events are pushed by a Channel 1 v2 Host; `false` when
-    /// gracefully degraded to `poll_events` against a legacy v1 Host.
+    /// `true` when events are pushed by a Channel 1 v2 Server; `false` when
+    /// gracefully degraded to `poll_events` against a legacy v1 Server.
     pub is_push: bool,
 }
 
@@ -200,7 +200,7 @@ impl RemoteAgentSessionClient {
             }
             closed.store(true, Ordering::SeqCst);
             // Drop the replies so the sender can distinguish an interrupted
-            // mutation from an explicit pre-admission refusal by the Host.
+            // mutation from an explicit pre-admission refusal by the Server.
             pending.lock().unwrap().clear();
             pending_subscriptions.lock().unwrap().clear();
             subscriptions.lock().unwrap().clear();
@@ -267,7 +267,7 @@ impl RemoteAgentSessionClient {
         if let Some((version, ops)) = self.negotiated_protocol.lock().unwrap().clone() {
             if version < min_version || (!ops.is_empty() && !ops.iter().any(|item| item == op)) {
                 return Err(SessionPortError::unsupported(format!(
-                    "Host Channel 1 protocol v{version} does not support '{op}'."
+                    "Server Channel 1 protocol v{version} does not support '{op}'."
                 )));
             }
             return Ok(());
@@ -279,7 +279,7 @@ impl RemoteAgentSessionClient {
         };
         if caps.protocol_version < min_version || !caps.supports_op(op) {
             return Err(SessionPortError::unsupported(format!(
-                "Host Channel 1 protocol v{} does not support '{op}'.",
+                "Server Channel 1 protocol v{} does not support '{op}'.",
                 caps.protocol_version
             )));
         }
@@ -360,8 +360,8 @@ impl RemoteAgentSessionClient {
         self.query_capabilities(None, false, None).await
     }
 
-    /// The manifest for `runtime_id` alone: the Host inspects only that
-    /// runtime (`refresh` rereads it past the Host's caches). A Host that
+    /// The manifest for `runtime_id` alone: the Server inspects only that
+    /// runtime (`refresh` rereads it past the Server's caches). A Server that
     /// predates the request's fields answers with every runtime instead.
     pub async fn runtime_capabilities(
         &self,
@@ -861,7 +861,7 @@ impl RemoteAgentSessionClient {
         }
     }
 
-    /// Cancels an active push subscription on the Host (or tears down a local
+    /// Cancels an active push subscription on the Server (or tears down a local
     /// v1 polling fallback subscription).
     pub async fn unsubscribe_events(
         &self,
@@ -892,7 +892,7 @@ impl RemoteAgentSessionClient {
 
     /// Subscribes to events for `run_id`, preferring zero-latency Channel 1 v2
     /// push frames and automatically falling back to `poll_events` when talking
-    /// to an older Channel 1 v1 Host.
+    /// to an older Channel 1 v1 Server.
     pub async fn subscribe_run_events(
         &self,
         run_id: String,
