@@ -6,10 +6,11 @@ pub mod desktop;
 pub mod encoder;
 pub mod input;
 pub mod peer;
-mod quality;
 #[cfg(target_os = "linux")]
 mod portal;
+mod quality;
 pub mod signaling;
+mod video;
 
 use anyhow::Result;
 use peer::{run_with_policy, StreamOptions};

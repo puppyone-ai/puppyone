@@ -5,8 +5,8 @@ use crate::capture::{FrameSource, SentFrame};
 use crate::encoder::H264Encoder;
 use crate::input::{parse_input_message, InputMessage};
 use crate::signaling::{IncomingSignal, OutgoingSignal};
-use anyhow::{anyhow, Result};
-use bytes::Bytes;
+use crate::video::{VideoSender, VIDEO_HZ};
+use anyhow::Result;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
     Arc, Mutex,
@@ -23,7 +23,6 @@ use webrtc::{
     data_channel::{data_channel_message::DataChannelMessage, RTCDataChannel},
     ice_transport::ice_candidate::RTCIceCandidateInit,
     interceptor::registry::Registry,
-    media::Sample,
     peer_connection::{
         configuration::RTCConfiguration, peer_connection_state::RTCPeerConnectionState,
         sdp::session_description::RTCSessionDescription,
@@ -34,7 +33,7 @@ use webrtc::{
         transport_feedbacks::transport_layer_nack::TransportLayerNack,
     },
     rtp_transceiver::rtp_codec::RTCRtpCodecCapability,
-    track::track_local::{track_local_static_sample::TrackLocalStaticSample, TrackLocal},
+    track::track_local::{track_local_static_rtp::TrackLocalStaticRTP, TrackLocal},
 };
 
 #[derive(Clone, Debug)]
@@ -45,8 +44,8 @@ pub struct StreamOptions {
     pub test_pattern: bool,
 }
 
-pub use crate::quality::BitrateController;
 use crate::quality::next_fps;
+pub use crate::quality::BitrateController;
 
 pub async fn run_peer_session(
     opts: StreamOptions,
@@ -73,7 +72,14 @@ pub async fn verify_loopback(
     signal_rx: mpsc::Receiver<IncomingSignal>,
     signal_tx: mpsc::UnboundedSender<OutgoingSignal>,
 ) -> Result<()> {
-    session(opts, signal_rx, signal_tx, crate::Access::VirtualDesktop, true).await
+    session(
+        opts,
+        signal_rx,
+        signal_tx,
+        crate::Access::VirtualDesktop,
+        true,
+    )
+    .await
 }
 
 async fn session(
@@ -105,7 +111,11 @@ async fn session(
                     .filter_map(|mut s| {
                         s.urls
                             .retain(|u| u.starts_with("turn:") && !u.contains("transport=tcp"));
-                        if s.urls.is_empty() { None } else { Some(s) }
+                        if s.urls.is_empty() {
+                            None
+                        } else {
+                            Some(s)
+                        }
                     })
                     .collect();
             }
@@ -273,9 +283,10 @@ async fn session(
         })
     }));
 
-    let video_track = Arc::new(TrackLocalStaticSample::new(
+    let video_track = Arc::new(TrackLocalStaticRTP::new(
         RTCRtpCodecCapability {
             mime_type: MIME_TYPE_H264.to_owned(),
+            clock_rate: VIDEO_HZ,
             ..Default::default()
         },
         "screen".to_owned(),
@@ -419,7 +430,7 @@ fn capture_and_encode_loop(
     target_bitrate: Arc<AtomicU32>,
     abr: Arc<Mutex<BitrateController>>,
     telemetry_dc: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
-    video_track: Arc<TrackLocalStaticSample>,
+    video_track: Arc<TrackLocalStaticRTP>,
     signal_tx: mpsc::UnboundedSender<OutgoingSignal>,
     rt: tokio::runtime::Handle,
 ) -> Result<()> {
@@ -475,6 +486,7 @@ fn capture_and_encode_loop(
         return Ok(());
     }
 
+    let mut video = VideoSender::new(video_track)?;
     let use_damage = source.has_damage_ext();
     let mut fps = opts.fps.clamp(5, 60);
     let mut active_interval = Duration::from_secs_f64(1. / fps as f64);
@@ -556,24 +568,11 @@ fn capture_and_encode_loop(
 
             if idr || changed || do_refine || do_keepalive {
                 let annex_b = encoder.encode_frame(&frame, idr, do_refine)?;
-                previous.recycle(frame.pixels, !annex_b.is_empty(), &mut scratch);
-                if !annex_b.is_empty() {
-                    let sample_duration = now
-                        .saturating_duration_since(last_sent)
-                        .clamp(active_interval, idle_keepalive);
-                    let sample = Sample {
-                        data: Bytes::from(annex_b),
-                        duration: sample_duration,
-                        ..Default::default()
-                    };
-                    // Keep at most one outstanding write. A wedged transport must
-                    // not hold a capture worker beyond the session lease.
-                    rt.block_on(async {
-                        tokio::time::timeout(Duration::from_secs(3), video_track.write_sample(&sample))
-                            .await
-                            .map_err(|_| anyhow!("video track stalled"))?
-                            .map_err(|_| anyhow!("video track closed"))
-                    })?;
+                let sent = !annex_b.is_empty() && rt.block_on(video.send(annex_b, now))?;
+                previous.recycle(frame.pixels, sent, &mut scratch);
+                if !sent {
+                    force_idr.store(true, Ordering::Release);
+                } else {
                     last_sent = now;
                     stats_frames += 1;
                     if changed {

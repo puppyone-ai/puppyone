@@ -26,7 +26,7 @@ fn aimd_controller_backs_off_on_loss_and_ramps_up_when_clean() {
 
     // ~5% packet loss (13/256) backs off by 20%.
     let dropped = ctrl.on_receiver_report(13, t0 + Duration::from_secs(2));
-    assert!(dropped < 2500 && dropped >= 600, "got {dropped}");
+    assert!((600..2500).contains(&dropped), "got {dropped}");
 
     // NACK burst after debounce reduces further, never below floor.
     let after_nack = ctrl.on_nack_burst(5, t0 + Duration::from_secs(3));
@@ -154,7 +154,9 @@ async fn receive_frame(config: RTCConfiguration) {
     registry = register_default_interceptors(registry, &mut m).unwrap();
     let mut setting = SettingEngine::default();
     setting.set_include_loopback_candidate(true);
-    if loopback { setting.set_ip_filter(Box::new(|ip| ip.is_loopback())); }
+    if loopback {
+        setting.set_ip_filter(Box::new(|ip| ip.is_loopback()));
+    }
     let api = APIBuilder::new()
         .with_media_engine(m)
         .with_interceptor_registry(registry)
@@ -174,13 +176,20 @@ async fn receive_frame(config: RTCConfiguration) {
         .unwrap();
 
     let dc = client_pc.create_data_channel("input", None).await.unwrap();
-    let (rtp_tx, mut rtp_rx) = mpsc::channel::<usize>(4);
+    let (rtp_tx, mut rtp_rx) = mpsc::channel::<(u32, usize)>(4);
     client_pc.on_track(Box::new(move |track, _, _| {
         let rtp_tx = rtp_tx.clone();
         Box::pin(async move {
             let mut buf = vec![0u8; 2048];
-            if let Ok((pkt, _)) = track.read(&mut buf).await {
-                let _ = rtp_tx.send(pkt.payload.len()).await;
+            let mut size = 0;
+            while let Ok((pkt, _)) = track.read(&mut buf).await {
+                size += pkt.payload.len();
+                if pkt.header.marker {
+                    if rtp_tx.send((pkt.header.timestamp, size)).await.is_err() {
+                        return;
+                    }
+                    size = 0;
+                }
             }
         })
     }));
@@ -261,7 +270,10 @@ async fn receive_frame(config: RTCConfiguration) {
         }
     });
 
-    let rtp_result = tokio::time::timeout(Duration::from_secs(10), rtp_rx.recv()).await;
+    let rtp_result = tokio::time::timeout(Duration::from_secs(10), async {
+        Some((rtp_rx.recv().await?, rtp_rx.recv().await?))
+    })
+    .await;
     if rtp_result.is_ok() {
         let _ = dc.send_text(r#"{"t":"p","m":0,"x":100,"y":200}"#).await;
     }
@@ -270,8 +282,19 @@ async fn receive_frame(config: RTCConfiguration) {
     let _ = client_pc.close().await;
     sig_task.abort();
     let _ = tokio::time::timeout(Duration::from_secs(5), server_task).await;
-    let rtp_len = rtp_result
-        .expect("timed out waiting for RTP H.264 packet")
+    let ((first, first_len), (second, second_len)) = rtp_result
+        .expect("timed out waiting for two H.264 frames")
         .expect("RTP channel closed");
-    assert!(rtp_len > 0);
+    assert!(first_len > 0 && second_len > 0);
+    let ticks = second.wrapping_sub(first);
+    // At 15 fps the next frame should be about 6000 ticks later. The
+    // half-second idle heartbeat must not become the first frame duration.
+    eprintln!(
+        "{} initial H.264 interval: {ticks} ticks",
+        if loopback { "loopback" } else { "TURN" }
+    );
+    assert!(
+        (1..45_000).contains(&ticks),
+        "initial RTP interval: {ticks} ticks"
+    );
 }
