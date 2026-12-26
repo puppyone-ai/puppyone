@@ -101,7 +101,7 @@ impl H264Decoder for Video {
         if !self.0.current(self.1) || size.width == 0 || size.height == 0 {
             return false;
         }
-        self.0.set(ScreenState::Live {
+        self.0.set(self.1, ScreenState::Live {
             width: size.width,
             height: size.height,
         });
@@ -137,7 +137,7 @@ pub(super) fn connection_failure(error: ScreenFailure) -> ScreenState {
 pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
     let Some(peer) = &inner.personal else { return };
     if !peer.current(&inner.shared) {
-        return inner.set(ScreenState::Unavailable);
+        return inner.set(run, ScreenState::Unavailable);
     }
     let requested = peer.display.lock().unwrap().clone();
     let target = peer.client.target(
@@ -152,7 +152,7 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
     }
     let session = match session {
         Ok(s) => s,
-        Err(error) => return inner.set(connection_failure(error)),
+        Err(error) => return inner.set(run, connection_failure(error)),
     };
     let (
         ConnectedScreen::WebRtc {
@@ -163,7 +163,7 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
         Some(caps),
     ) = (session.transport, session.capabilities)
     else {
-        return inner.set(ScreenState::Unavailable);
+        return inner.set(run, ScreenState::Unavailable);
     };
     let (tx, rx) = async_channel::bounded(256);
     {
@@ -180,12 +180,14 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
     }
     inner.events.changed();
     let _ = webrtc::run_session(signal, ice_servers, rx, || {}, Video(inner.clone(), run)).await;
-    if inner.current(run) {
+    {
+        let mut commands = inner.commands.lock().unwrap();
+        if !inner.current(run) { return; }
         peer.enabled.store(false, Ordering::Release);
         peer.allowed.store(false, Ordering::Release);
-        *inner.commands.lock().unwrap() = None;
-        inner.set(ScreenState::Failed {
-            message: "Screen disconnected. Reconnect to try again.".into(),
-        });
+        *commands = None;
     }
+    inner.set(run, ScreenState::Failed {
+        message: "Screen disconnected. Reconnect to try again.".into(),
+    });
 }

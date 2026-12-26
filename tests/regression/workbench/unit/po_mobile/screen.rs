@@ -269,5 +269,12 @@ fn superseded_renderer_cannot_publish_into_a_new_screen_run() {
     *screen.inner.run.lock().unwrap() = 2;
     old.publish(ScreenFrame { width: 1, height: 1, bgra: vec![1, 2, 3, 255] });
     assert!(screen.take_frame().is_none());
+    screen.inner.set(1, ScreenState::Unavailable);
+    assert!(matches!(screen.state(), ScreenState::Opening { .. }));
+    Sink(screen.inner.clone(), 2).publish(ScreenFrame {
+        width: 1, height: 1, bgra: vec![1, 2, 3, 255],
+    });
+    assert!(matches!(screen.state(), ScreenState::Live { .. }));
     screen.leave();
+    assert!(screen.take_frame().is_none());
 }

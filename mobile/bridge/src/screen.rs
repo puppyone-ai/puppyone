@@ -80,14 +80,22 @@ struct Inner {
 }
 
 impl Inner {
-    fn set(&self, next: ScreenState) {
+    // Check the generation inside the destination lock. An old connection
+    // can still return an error or a frame after cancellation.
+    fn set(&self, run: u64, next: ScreenState) {
         let mut state = self.state.lock().unwrap();
-        if *state != next {
+        if self.current(run) && *state != next {
             *state = next;
             drop(state);
             self.events.changed();
         }
     }
+    fn clear_frame(&self) {
+        let mut latest = self.latest.lock().unwrap();
+        *latest = None;
+        self.pending.store(false, Ordering::Release);
+    }
+
     fn send(&self, command: ScreenCommand) {
         if self.personal.as_ref().is_some_and(|peer| !peer.enabled.load(Ordering::Acquire)
             || !peer.allowed.load(Ordering::Acquire) || !peer.current(&self.shared)) { return; }
@@ -103,11 +111,15 @@ impl Inner {
 struct Sink(Arc<Inner>, u64);
 impl FrameSink for Sink {
     fn publish(&self, frame: ScreenFrame) {
-        if !self.0.current(self.1) { return; }
         let (width, height) = (frame.width, frame.height);
-        *self.0.latest.lock().unwrap() = Some(frame);
-        self.0.set(ScreenState::Live { width, height });
-        if !self.0.pending.swap(true, Ordering::AcqRel) {
+        let notify = {
+            let mut latest = self.0.latest.lock().unwrap();
+            if !self.0.current(self.1) { return; }
+            *latest = Some(frame);
+            !self.0.pending.swap(true, Ordering::AcqRel)
+        };
+        self.0.set(self.1, ScreenState::Live { width, height });
+        if notify && self.0.current(self.1) {
             self.0.events.frame();
         }
     }
@@ -161,11 +173,12 @@ fn start(inner: &Arc<Inner>, reason: Option<WakeReason>, reopen: bool) {
     let cancel = Cancellation::default();
     std::mem::replace(&mut *inner.cancel.lock().unwrap(), cancel.clone()).cancel();
     *inner.commands.lock().unwrap() = None;
+    inner.clear_frame();
     if let Some(peer) = &inner.personal {
         peer.enabled.store(false, Ordering::Release);
         peer.allowed.store(false, Ordering::Release);
     }
-    inner.set(ScreenState::Opening { stage: String::new() });
+    inner.set(run, ScreenState::Opening { stage: String::new() });
     let inner = inner.clone();
     crate::runtime::get().spawn(async move {
         if inner.personal.is_some() {
@@ -193,13 +206,13 @@ async fn workspace_target(
         match files::state(&inner.shared, &id) {
             FilesState::Ready => break,
             FilesState::Failed { message } => {
-                inner.set(ScreenState::Failed { message });
+                inner.set(run, ScreenState::Failed { message });
                 return None;
             }
-            FilesState::Opening { stage } => inner.set(ScreenState::Opening { stage }),
+            FilesState::Opening { stage } => inner.set(run, ScreenState::Opening { stage }),
             FilesState::Closed => {
                 if !decide_wake(reason, ComputePlaneSnapshot::default()).wakes_compute() {
-                    inner.set(ScreenState::Asleep);
+                    inner.set(run, ScreenState::Asleep);
                     return None;
                 }
                 files::open(&inner.shared, id.clone(), reason, false);
@@ -209,7 +222,7 @@ async fn workspace_target(
     }
     let target = files::workspace_handle(&inner.shared, &id).and_then(|w| w.sandbox_target());
     if target.is_none() {
-        inner.set(ScreenState::Unavailable);
+        inner.set(run, ScreenState::Unavailable);
     }
     target
 }
@@ -220,22 +233,22 @@ async fn stream(inner: &Arc<Inner>, run: u64, target: SandboxTarget, cancel: Can
     let check_cancel = cancel.clone();
     let sandbox = match blocking(move || check.refresh(&check_cancel)).await {
         Ok(sandbox) => sandbox,
-        Err(SandboxError::PlanRequired) => return inner.set(ScreenState::PlanRequired),
+        Err(SandboxError::PlanRequired) => return inner.set(run, ScreenState::PlanRequired),
         Err(_) => target.sandbox(),
     };
     match sandbox.availability() {
         ScreenAvailability::Stream { .. } | ScreenAvailability::Preview => {}
-        ScreenAvailability::PlanRequired => return inner.set(ScreenState::PlanRequired),
-        ScreenAvailability::Install { pending } => return inner.set(ScreenState::NoDesktop { pending }),
-        ScreenAvailability::StreamOff => return inner.set(ScreenState::Off),
-        ScreenAvailability::Unavailable => return inner.set(ScreenState::Unavailable),
+        ScreenAvailability::PlanRequired => return inner.set(run, ScreenState::PlanRequired),
+        ScreenAvailability::Install { pending } => return inner.set(run, ScreenState::NoDesktop { pending }),
+        ScreenAvailability::StreamOff => return inner.set(run, ScreenState::Off),
+        ScreenAvailability::Unavailable => return inner.set(run, ScreenState::Unavailable),
     }
     let mut drops = 0;
     loop {
         if !inner.current(run) {
             return;
         }
-        inner.set(ScreenState::Opening { stage: String::new() });
+        inner.set(run, ScreenState::Opening { stage: String::new() });
         let connect = ScreenTarget::Cloud(target.clone());
         let connect_cancel = cancel.clone();
         // The mobile project renderer consumes raw frames. Negotiate RFB via
@@ -243,15 +256,15 @@ async fn stream(inner: &Arc<Inner>, run: u64, target: SandboxTarget, cancel: Can
         let socket = match blocking(move || connect.connect(false, &connect_cancel)).await {
             Ok(session) => match session.transport {
                 ConnectedScreen::Vnc(socket) => socket,
-                _ => return inner.set(ScreenState::Unavailable),
+                _ => return inner.set(run, ScreenState::Unavailable),
             },
-            Err(ScreenFailure::Asleep) => return inner.set(ScreenState::Asleep),
-            Err(ScreenFailure::PlanRequired) => return inner.set(ScreenState::PlanRequired),
+            Err(ScreenFailure::Asleep) => return inner.set(run, ScreenState::Asleep),
+            Err(ScreenFailure::PlanRequired) => return inner.set(run, ScreenState::PlanRequired),
             Err(ScreenFailure::HoursExhausted) => {
-                return inner.set(ScreenState::Failed { message: "No cloud computer hours left for this organization.".into() });
+                return inner.set(run, ScreenState::Failed { message: "No cloud computer hours left for this organization.".into() });
             }
             Err(_) => {
-                return inner.set(ScreenState::Failed { message: "The screen couldn’t connect.".into() });
+                return inner.set(run, ScreenState::Failed { message: "The screen couldn’t connect.".into() });
             }
         };
         if !inner.current(run) {
@@ -280,11 +293,11 @@ async fn stream(inner: &Arc<Inner>, run: u64, target: SandboxTarget, cancel: Can
         }
         if drops < CLOUD_SCREEN_RECONNECTS {
             drops += 1;
-            inner.set(ScreenState::Opening { stage: String::new() });
+            inner.set(run, ScreenState::Opening { stage: String::new() });
             tokio::time::sleep(RECONNECT_DELAY).await;
             continue;
         }
-        return inner.set(ScreenState::Failed { message: "The screen stopped.".into() });
+        return inner.set(run, ScreenState::Failed { message: "The screen stopped.".into() });
     }
 }
 
@@ -381,6 +394,7 @@ impl LiveScreen {
         self.inner.closed.store(true, Ordering::Release);
         self.inner.cancel.lock().unwrap().cancel();
         *self.inner.commands.lock().unwrap() = None;
+        self.inner.clear_frame();
     }
 }
 
