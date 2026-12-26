@@ -3,14 +3,14 @@
 import { MoreHorizontal, SquarePen } from 'lucide-react';
 import { useAdeI18n } from '../i18n';
 import { menuTriggerProps } from '../menu/AdeMenu';
-import type { PersonalHost } from '../store/personalHosts';
+import type { PersonalComputerRow } from '@/client/application/computers';
 import type { ComputerMenuTarget, ContextMenuState } from './sidebarHelpers';
 
 const systemIcons = { darwin: 'os-apple', win32: 'os-win', linux: 'os-linux' };
 
 interface HeaderProps {
   name: string;
-  platform?: PersonalHost['platform'];
+  platform?: PersonalComputerRow['platform'];
   offline?: boolean;
   onInspect?: () => void;
   onNewChat?: () => void;

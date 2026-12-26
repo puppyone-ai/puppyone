@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { channels, keepAlive, RpcChannel, type HostConnection } from '@/features/ade/personal/connection';
 import { readDirectory, submit } from '@/features/ade/personal/directory';
 import { HostReads, IdleLinks } from '@/features/ade/personal/hostResources';
-import type { Caller } from '@/features/ade/personal/identity';
+import type { Caller } from '@/client/cloud_access/computerIdentity';
 import type { Session } from '@/packages/ssh-wasm/ssh_core';
 
 function loopback() {

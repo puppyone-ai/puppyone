@@ -1,6 +1,6 @@
 import type { HostConnection } from './connection';
 import type { Directory, Run } from './directory';
-import type { Caller } from './identity';
+import type { Caller } from '@/client/cloud_access/computerIdentity';
 
 // A single reader per key. Snapshots are memory-only and never reused after
 // losing the authenticated transport. A forced read supersedes an older one.

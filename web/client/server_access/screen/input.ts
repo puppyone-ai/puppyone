@@ -1,5 +1,5 @@
-import { domButtonBit, mapPointer, ScreenInputState, type RfbCommand } from '../screen/keys';
-import { encodeInputCommand } from '../screen/webrtcClient';
+import { domButtonBit, mapPointer, ScreenInputState, type RfbCommand } from './keys';
+import { encodeInputCommand } from './webrtcClient';
 
 type Command = Parameters<typeof encodeInputCommand>[0];
 type Point = [number, number];

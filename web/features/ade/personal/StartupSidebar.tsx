@@ -7,7 +7,7 @@ import { useAdeI18n } from '../i18n';
 import { AdeSidebarSkeleton } from '../loading/AdeLoadingMark';
 import { SIDEBAR_RAIL_WIDTH } from '../motion/useAdePanes';
 import { useAdeRuntime } from '../store/adeRuntime';
-import { transientInventoryFailure, type PersonalHost } from '../store/personalHosts';
+import { transientInventoryFailure, type PersonalComputerRow } from '@/client/application/computers';
 import { usePersonal } from './navigation';
 
 type Icon = { id: string; name: string };
@@ -63,7 +63,7 @@ export function UnavailableCloudTiles({ kind }: { kind: 'grid' | 'rail' }) {
 }
 
 interface Props {
-  hosts: PersonalHost[];
+  hosts: PersonalComputerRow[];
   cloud: Icon[] | null;
   preferred: string | null;
   choose: (key: string) => void;
@@ -71,10 +71,10 @@ interface Props {
 
 export function StartupSidebar({ hosts, cloud, preferred, choose }: Props) {
   const { t } = useAdeI18n();
-  const { libraryState, personalHostsLoading, dark, getIdentity } = useAdeRuntime();
+  const { libraryState, personalComputersLoading, dark, getIdentity } = useAdeRuntime();
   const { leftSidebarLayout } = useWorkspacePreferences();
   const rail = libraryState.sidebarCollapsed || leftSidebarLayout === 'computer_rail';
-  const show = cloud && (hosts.length || !personalHostsLoading) && (hosts.length || cloud.length);
+  const show = cloud && (hosts.length || !personalComputersLoading) && (hosts.length || cloud.length);
   const tile = (key: string, name: string, mark: React.ReactNode) => (
     <button key={key} className="ade-computer-tile" type="button" role="tab"
       data-kind={rail ? 'rail' : 'grid'} data-selected={key === preferred}

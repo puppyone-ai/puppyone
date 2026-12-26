@@ -6,8 +6,8 @@ import {
   RfbFramebuffer,
   encodeEnableContinuousUpdates,
   encodeFence,
-} from '@/features/ade/screen/rfbDecoder';
-import { decodeTightRect, type TightByteReader } from '@/features/ade/screen/rfbTight';
+} from '@/client/server_access/screen/rfbDecoder';
+import { decodeTightRect, type TightByteReader } from '@/client/server_access/screen/rfbTight';
 
 class ArrayTightReader implements TightByteReader {
   private offset = 0;

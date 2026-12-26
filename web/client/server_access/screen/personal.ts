@@ -1,16 +1,9 @@
-import type { AdeMessageKey } from '../i18n';
-import { screenPeerConfig } from '../screen/screenRelay';
+import type { DisplaySelection } from '@/packages/client-wasm/client_core';
+import { loadedClient, loadClient } from '@/client/bindings/runtime';
+import { screenPeerConfig } from './screenRelay';
 
 export type Display = { id: string };
 export type Subscription = { id: string; limit: number; display: string };
-
-export function selectDisplay(displays: Display[], requested: string) {
-  if (!Array.isArray(displays) || !displays.length || displays.length > 64 ||
-    displays.some(d => typeof d?.id !== 'string' || !d.id.trim() || [...d.id].length > 256) ||
-    new Set(displays.map(d => d.id)).size !== displays.length) throw new Error('no_desktop');
-  // Only the initial choice may default. Do not silently switch monitors on retry.
-  return requested ? displays.find(d => d.id === requested) : displays[0];
-}
 
 type Signal =
   | { type: 'displays'; ticket: string; displays: Display[]; max_displays?: number; control?: boolean }
@@ -19,42 +12,24 @@ type Signal =
   | { type: 'ice'; candidate: string; sdp_mid?: string; sdp_mline_index?: number }
   | { type: 'error'; code: string };
 
-export const stages = {
-  signaling: { label: 'device.connecting', error: 'device.screenSignal', wait: 20000 },
-  relay: { label: 'device.relayConnecting', error: 'device.screenRelay', wait: 65000 },
-  video: { label: 'device.videoConnecting', error: 'device.screenVideo', wait: 15000 },
-} as const;
-
-export function screenFailure(code?: string): AdeMessageKey {
-  switch (code) {
-    case 'desktop_plan_required': return 'device.paid';
-    case 'disabled': return 'device.screenDisabled';
-    case 'busy': return 'device.screenBusy';
-    case 'no_desktop': case 'display': return 'device.noDisplay';
-    case 'relay_unavailable': case 'relay': return 'device.screenRelay';
-    case 'offline': case 'closed': return 'device.screenSignal';
-    default: return 'device.screenError';
-  }
-}
-
-type Callbacks = {
+export type Callbacks = {
+  allowControl?: boolean;
   parent?: string;
   inventory?: (options: Display[], selected?: string) => void;
   opened?: (value: Subscription) => void;
-  stage: (value: keyof typeof stages) => void;
+  stage: (value: 'signaling' | 'relay' | 'video') => void;
   fail: (code: string) => void;
   blocked: () => void;
-  // null means the Host only granted viewing. undefined suspends an existing lease.
+  // null means the Server only granted viewing. undefined suspends an existing lease.
   input?: (channel: RTCDataChannel | null | undefined) => void;
 };
 
-// Mirror workspace/screen.rs admission. Negotiating a control-capable lease
-// doesn't enable input until the user explicitly takes control of a live frame.
+// The shared client selects the monitor and confirms the authenticated receipt.
+// Negotiating a control-capable lease does not enable input until the user explicitly takes control of a live frame.
 export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSignal, display: string,
-  { stage, fail, blocked, input: onInput, inventory, opened, parent }: Callbacks) {
+  { stage, fail, blocked, input: onInput, inventory, opened, parent, allowControl = true }: Callbacks) {
   let peer: RTCPeerConnection | undefined;
-  let selected: string | undefined;
-  let limit = 1;
+  let selection: DisplaySelection | undefined;
   let allowed = false;
   let disconnect: ReturnType<typeof setTimeout> | undefined;
   let offerDeadline: ReturnType<typeof setTimeout> | undefined;
@@ -74,13 +49,14 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
   signal.addEventListener('abort', () => {
     clearTimeout(offerDeadline);
     clearTimeout(disconnect);
+    selection?.free();
+    selection = undefined;
     onInput?.(undefined);
     peer?.close();
     video.srcObject = null;
   }, { once: true });
 
-  function start(servers: RTCIceServer[], granted?: boolean) {
-    if (granted !== undefined && granted !== true) allowed = false;
+  function start(servers: RTCIceServer[]) {
     if (!allowed) onInput?.(null);
     const pc = new RTCPeerConnection(screenPeerConfig(servers));
     peer = pc;
@@ -132,29 +108,39 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
     return pc;
   }
 
-  function choose(message: Extract<Signal, { type: 'displays' }>) {
-    if (peer || selected || typeof message.ticket !== 'string' || !message.ticket) throw new Error('closed');
-    const option = selectDisplay(message.displays, display);
-    selected = option?.id;
-    inventory?.(message.displays, selected);
-    if (!selected) throw new Error('no_desktop');
-    limit = Number.isInteger(message.max_displays)
-      ? Math.max(1, Math.min(4, message.displays.length, message.max_displays!)) : 1;
-    if (parent && (limit < 2 || !display)) throw new Error('disabled');
-    allowed = !parent && message.control === true;
-    send({ type: 'select', ticket: message.ticket, display: selected, control: allowed,
+  async function choose(message: Extract<Signal, { type: 'displays' }>) {
+    const client = loadedClient() ?? await loadClient();
+    if (signal.aborted) return;
+    if (peer || selection || typeof message.ticket !== 'string' || !message.ticket) throw new Error('closed');
+    const hello = JSON.stringify({
+      displays: message.displays, max_displays: message.max_displays, control: message.control === true,
+    });
+    const displays: Display[] = JSON.parse(client.screen_inventory(hello));
+    try {
+      selection = new client.DisplaySelection(hello, display || undefined, allowControl, !!parent);
+    } catch (error) {
+      // Keep the remaining screens available for a deliberate new choice.
+      inventory?.(displays);
+      throw error;
+    }
+    inventory?.(displays, selection.display);
+    if (signal.aborted) return;
+    send({ type: 'select', ticket: message.ticket, display: selection.display, control: selection.control,
       ...(parent ? { parent } : {}) });
-    return message.displays;
+    return displays;
   }
 
   async function negotiate(message: Extract<Signal, { type: 'session' }>) {
-    if (peer || !selected || (message.display !== undefined && message.display !== selected) ||
-        (parent && message.control !== false)) throw new Error('disabled');
+    if (peer || !selection) throw new Error('disabled');
+    allowed = selection.confirm(JSON.stringify({ display: message.display, control: message.control }));
+    const { display: selected, limit } = selection;
+    selection.free();
+    selection = undefined;
+    const pc = start(message.ice_servers);
     if (!parent && limit > 1 && typeof message.subscription === 'string' && message.subscription) {
       opened?.({ id: message.subscription, limit, display: selected });
     }
     stage('relay');
-    const pc = start(message.ice_servers, message.control);
     const description = await pc.createOffer();
     if (signal.aborted) return;
     offer = description.sdp;

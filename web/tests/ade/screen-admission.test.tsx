@@ -22,11 +22,11 @@ class Transport {
   close = vi.fn();
   constructor(readonly target: string, _ticket: unknown, readonly events: Events) { clients.push(this); }
 }
-vi.mock('@/features/ade/screen/rfbClient', () => ({
+vi.mock('@/client/server_access/screen/rfbClient', () => ({
   requestScreenSession: ticket, buildScreenWebSocketUrl: (id: string) => `rfb:${id}`,
   get RfbWebSocketClient() { return Transport; },
 }));
-vi.mock('@/features/ade/screen/webrtcClient', () => ({ offersWebRtc: () => true, get WebRtcScreenClient() { return Transport; } }));
+vi.mock('@/client/server_access/screen/webrtcClient', () => ({ offersWebRtc: () => true, get WebRtcScreenClient() { return Transport; } }));
 
 beforeEach(() => {
   vi.clearAllMocks();

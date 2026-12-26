@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PersonalScreen } from '@/features/ade/personal/PersonalScreen';
-import { hostSocket } from '@/features/ade/personal/identity';
+import { hostSocket } from '@/client/cloud_access/computerIdentity';
 
-vi.mock('@/features/ade/personal/identity', () => ({ hostSocket: vi.fn() }));
+vi.mock('@/client/cloud_access/computerIdentity', () => ({ hostSocket: vi.fn() }));
 vi.mock('@/features/ade/i18n', () => ({ useAdeI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('@/features/ade/drawer/DrawerHeader', () => ({ ScreenSizeButton: () => null }));
 vi.mock('@/features/ade/personal/HostSkeleton', () => ({ HostSkeleton: () => null }));

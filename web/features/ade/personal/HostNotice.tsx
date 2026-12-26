@@ -1,12 +1,12 @@
 import { PersonalComputerMark } from '../computer/PersonalComputer';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
-import { lastOnlineTime, type PersonalHost } from '../store/personalHosts';
+import { lastOnlineTime, type PersonalComputerRow } from '@/client/application/computers';
 import type { Chat } from './directory';
 import { SessionRow } from '../sidebar/SessionList';
 import { ProviderMark } from '../agentMarks';
 
 export function OfflineSidebar({ host, folderId, sessions }: {
-  host: PersonalHost; folderId?: string; sessions?: Chat[];
+  host: PersonalComputerRow; folderId?: string; sessions?: Chat[];
 }) {
   const { t, lang } = useAdeI18n();
   const time = host.lastSeenAt == null ? undefined : lastOnlineTime(lang, host.lastSeenAt, Date.now());
@@ -30,7 +30,7 @@ export function OfflineSidebar({ host, folderId, sessions }: {
   </>;
 }
 
-type Notice = { host: PersonalHost } & (
+type Notice = { host: PersonalComputerRow } & (
   | { reason?: undefined }
   | { reason: AdeMessageKey; retry: () => void }
 );

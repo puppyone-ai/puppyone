@@ -3,15 +3,15 @@ import {
   RfbFramebuffer,
   encodeFramebufferUpdateRequest,
   encodeSetDesktopSize,
-} from '@/features/ade/screen/rfbDecoder';
+} from '@/client/server_access/screen/rfbDecoder';
 import {
   ScreenInputState,
   XK_SHIFT_L,
   fitRect,
   keyEventToKeysym,
   mapPointer,
-} from '@/features/ade/screen/keys';
-import { buildScreenWebSocketUrl } from '@/features/ade/screen/rfbClient';
+} from '@/client/server_access/screen/keys';
+import { buildScreenWebSocketUrl } from '@/client/server_access/screen/rfbClient';
 
 describe('Cloud Screen RFB 3.8 Decoder & Input Parity', () => {
   it('computes exact aspect-fit geometry and pointer coordinate mapping', () => {

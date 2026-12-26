@@ -52,3 +52,13 @@ impl DisplaySelection {
             .map_err(signal_error)
     }
 }
+
+/// A validated inventory can be shown for reselection after a hot unplug,
+/// even if the specifically pinned display has disappeared.
+#[wasm_bindgen]
+pub fn screen_inventory(hello: &str) -> Result<String, JsError> {
+    let capabilities: ScreenCapabilities =
+        serde_json::from_str(hello).map_err(|_| signal_error(SelectionError::NoDesktop))?;
+    capabilities.validate().map_err(signal_error)?;
+    Ok(serde_json::to_string(&capabilities.displays)?)
+}

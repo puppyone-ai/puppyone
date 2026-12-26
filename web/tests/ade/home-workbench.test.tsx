@@ -109,8 +109,8 @@ vi.mock('@/lib/contentTreeApi', async original => ({
   listDir: (...args: unknown[]) => mocks.publishedListDir(...args),
   readFile: (...args: unknown[]) => mocks.publishedReadFile(...args),
 }));
-vi.mock('@/features/ade/screen/rfbClient', async original => {
-  const actual = await original<typeof import('@/features/ade/screen/rfbClient')>();
+vi.mock('@/client/server_access/screen/rfbClient', async original => {
+  const actual = await original<typeof import('@/client/server_access/screen/rfbClient')>();
   return {
     ...actual,
     requestScreenSession: (projectId: string) =>
@@ -120,7 +120,7 @@ vi.mock('@/features/ade/screen/rfbClient', async original => {
     },
   };
 });
-vi.mock('@/features/ade/screen/webrtcClient', () => ({
+vi.mock('@/client/server_access/screen/webrtcClient', () => ({
   offersWebRtc: () => false,
   get WebRtcScreenClient() {
     return FakeScreenTransport;

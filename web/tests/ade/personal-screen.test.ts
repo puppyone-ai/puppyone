@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { viewer, screenFailure } from '@/features/ade/personal/screenViewer';
+import { screenFailure } from '@/features/ade/personal/screenStatus';
+import { viewer } from '@/client/server_access/screen/personal';
 
-function connect(display = '', parent?: string) {
+function connect(display = '', parent?: string, allowControl = true) {
   const opened = vi.fn();
   const controller = new AbortController();
   const send = vi.fn();
@@ -26,7 +27,7 @@ function connect(display = '', parent?: string) {
   });
   const socket = { send, readyState: WebSocket.OPEN } as unknown as WebSocket;
   const receive = viewer(socket, {} as HTMLVideoElement, controller.signal, display, {
-    opened, parent,
+    opened, parent, allowControl,
     stage: vi.fn(), blocked: vi.fn(), fail, input,
   });
   const sent = () => send.mock.calls.map(([value]) => JSON.parse(value));
@@ -87,6 +88,17 @@ describe('personal screen admission and relay startup', () => {
     dc.onopen();
     expect(input.mock.calls).toEqual([[null]]);
     controller.abort();
+  });
+
+  it('keeps a client rollout restriction even if a remote offers control', async () => {
+    const c = connect('', undefined, false);
+    await c.receive({ type: 'displays', ticket: 'token', control: true, displays: [{ id: 'one' }] });
+    expect(c.sent()[0].control).toBe(false);
+    await c.receive({ type: 'session', ice_servers: [{ urls: 'turns:example.invalid' }], control: true });
+    c.pc.connectionState = 'connected';
+    c.dc.onopen();
+    expect(c.input.mock.calls).toEqual([[null]]);
+    c.controller.abort();
   });
 
   it('honours a server downgrade to view only at session admission', async () => {

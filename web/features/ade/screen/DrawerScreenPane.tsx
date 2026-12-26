@@ -3,12 +3,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useOptionalWorkspaceNavigation } from '@/features/workspace/navigation';
-import { domButtonBit, mapPointer, type ScreenInputState } from './keys';
+import { domButtonBit, mapPointer, type ScreenInputState } from '@/client/application/screen/screenRuntime';
 import { ScreenActivateView, ScreenOverlayNotices, ScreenToolbar } from './ScreenChrome';
 import {
   AdeScreenRuntime,
   deriveScreenGateFlags,
-} from './screenRuntime';
+} from '@/client/application/screen/screenRuntime';
 import { useAdeI18n } from '../i18n';
 
 const COMPACT_TOOLBAR_WIDTH = 380;

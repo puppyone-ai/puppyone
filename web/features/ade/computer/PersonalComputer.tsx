@@ -4,18 +4,18 @@ import { usePersonal } from '../personal/navigation';
 import { useAdeI18n } from '../i18n';
 import { HOME_SCREEN_ASPECT } from '../home/homeLayout';
 import { useAdeRuntime } from '../store/adeRuntime';
-import type { PersonalHost } from '../store/personalHosts';
+import type { PersonalComputerRow } from '@/client/application/computers';
 import { ComputerTab } from './ComputerTab';
 import type { ContextMenuState } from '../sidebar/sidebarHelpers';
 import { ComputerMark } from './ComputerMark';
 
-const platforms = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+const platforms = { '': '', darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
 // Keep in sync with Desktop's peer_identity, including the offline notice.
-const shapes = { darwin: 'macbook', win32: 'thinkpad', linux: 'imacg4' } as const;
-const colors = { darwin: 0x5f6670, win32: 0x5d7d9c, linux: 0x9c7c57 };
+const shapes = { '': 'thinkpad', darwin: 'macbook', win32: 'thinkpad', linux: 'imacg4' } as const;
+const colors = { '': 0x5f6670, darwin: 0x5f6670, win32: 0x5d7d9c, linux: 0x9c7c57 };
 
 export function PersonalComputerMark({ host, size = 18, inkOverride }: {
-  host: PersonalHost; size?: number; inkOverride?: string;
+  host: PersonalComputerRow; size?: number; inkOverride?: string;
 }) {
   const { dark } = useAdeRuntime();
   return <ComputerMark shape={shapes[host.platform]} color={colors[host.platform]} dark={dark}
@@ -24,15 +24,15 @@ export function PersonalComputerMark({ host, size = 18, inkOverride }: {
 
 export function DirectoryRetry() {
   const { t } = useAdeI18n();
-  const { personalHostsFailed, refreshMachines } = useAdeRuntime();
-  return personalHostsFailed ? (
+  const { personalComputersFailed, refreshMachines } = useAdeRuntime();
+  return personalComputersFailed ? (
     <button type="button" className="ade-device-retry" onClick={() => void refreshMachines()}>
       {t('device.retry')}
     </button>
   ) : null;
 }
 
-type Props = { host: PersonalHost; onOpenMenu?: (menu: ContextMenuState) => void } & (
+type Props = { host: PersonalComputerRow; onOpenMenu?: (menu: ContextMenuState) => void } & (
   | { view: 'home' | 'mini'; width: number }
   | { view: 'grid' | 'rail' | 'row' | 'place' }
 );
@@ -43,7 +43,7 @@ export function PersonalComputer(props: Props) {
   const { open, active } = usePersonal();
   const platform = platforms[host.platform];
   const status = t(`device.${host.status}`);
-  const label = [host.name, t('device.personal'), platform, status].join(' · ');
+  const label = [host.name, t('device.personal'), platform, status].filter(Boolean).join(' · ');
   const mark = (size: number) => <PersonalComputerMark host={host} size={size} />;
   const badge = <span className="ade-device-status" data-status={host.status}>{status}</span>;
   const trigger = {

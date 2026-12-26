@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent } from '@testing-library/react';
-import { bindScreenControl } from '@/features/ade/personal/screenControl';
+import { bindScreenControl } from '@/client/server_access/screen/input';
 
 function setup() {
   const video = document.createElement('video');

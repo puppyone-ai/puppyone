@@ -1,18 +1,18 @@
-import { adeT } from '../i18n';
-import type { ComputeState, WorkbenchSandboxInfo } from '../types';
+import { adeT } from '@/features/ade/i18n';
+import type { ComputeState, WorkbenchSandboxInfo } from '@/features/ade/types';
 import {
   RfbWebSocketClient,
   buildScreenWebSocketUrl,
   type RfbDiagnosticsStats,
-} from './rfbClient';
-import type { RfbFramebuffer } from './rfbDecoder';
+} from '@/client/server_access/screen/rfbClient';
+import type { RfbFramebuffer } from '@/client/server_access/screen/rfbDecoder';
 import {
   WebRtcScreenClient,
   offersWebRtc,
   type ScreenTransportClient,
   type WebRtcScreenTicket,
-} from './webrtcClient';
-import type { StreamPhase } from './ScreenChrome';
+} from '@/client/server_access/screen/webrtcClient';
+import type { StreamPhase } from '@/features/ade/screen/ScreenChrome';
 
 export const DEFAULT_DESKTOP_RES: [number, number] = [1024, 768];
 export const MAX_STILL_WIDTH = 480;

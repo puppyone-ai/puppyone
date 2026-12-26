@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useAdeRuntime } from './adeRuntime';
 import { resolveTargetMachineId } from './machineSelection';
 import { overviewEnabled } from './overview';
-import type { PersonalHost } from './personalHosts';
+import type { PersonalComputerRow } from '@/client/application/computers';
 
 type Choice = { owner: string | null; key: string | null; pending?: boolean };
 const storageKey = (owner: string) => 'puppyone.ade.computer.' + owner;
@@ -41,8 +41,8 @@ function waitingForCatalog(runtime: Runtime) {
   return runtime.machinesLoading && !overviewEnabled && !runtime.newMachineOpen && !runtime.creatingMachine;
 }
 
-function resolveEntry(runtime: Runtime, hosts: PersonalHost[], choice: ReturnType<typeof useChoice>) {
-  const { machines, catalogSettled, personalHostsFailed, libraryState, machinesError } = runtime;
+function resolveEntry(runtime: Runtime, hosts: PersonalComputerRow[], choice: ReturnType<typeof useChoice>) {
+  const { machines, catalogSettled, personalComputersFailed, libraryState, machinesError } = runtime;
   const { preferred, restoring } = choice;
   const device = hosts.find(item => 'device:' + item.deviceId === preferred);
   // Prepare a remembered device in parallel with the initial project query.
@@ -55,7 +55,7 @@ function resolveEntry(runtime: Runtime, hosts: PersonalHost[], choice: ReturnTyp
   // An empty workspace must still allow creation while discovery runs.
   if (!catalogSettled) return { waiting: Boolean(preferred || machines.length || hosts.length) };
   // On cold failure a missing preferred machine isn't a confirmed removal.
-  if (preferred?.startsWith('device:') && personalHostsFailed) return {};
+  if (preferred?.startsWith('device:') && personalComputersFailed) return {};
   if (preferred?.startsWith('cloud:') && machinesError) return {};
   const fallback = hosts.find(item => item.status === 'online') ?? hosts[0];
   if (fallback) return { device: fallback };
@@ -67,12 +67,12 @@ function resolveEntry(runtime: Runtime, hosts: PersonalHost[], choice: ReturnTyp
   return { project };
 }
 
-export function useComputerEntry(hosts: PersonalHost[]) {
+export function useComputerEntry(hosts: PersonalComputerRow[]) {
   const runtime = useAdeRuntime();
   const { userId, home, homeState, goHome, library, activeMachine } = runtime;
   const choice = useChoice(userId);
   const { setChoice, explicitHome } = choice;
-  const open = (host: PersonalHost) => {
+  const open = (host: PersonalComputerRow) => {
     if (!goHome()) return;
     home.backToGrid();
     home.closeChat();

@@ -104,7 +104,8 @@ export function PersonalDrawer({ workspace }: { workspace: HostWorkspace }) {
         <PersonalFiles client={client} rootName={folder.name} revision={revision}
           file={file} select={select} query={query} search={search} />
       </div>}
-      {drawer === 'screen' && !host.screenDisabled && caller && <PersonalScreen caller={caller} registration={host.registrationId} />}
+      {drawer === 'screen' && !host.screenDisabled && caller && <PersonalScreen
+        caller={caller} registration={host.registrationId} allowControl={!host.screenControlDisabled} />}
       <DrawerPlaceholder workspace={workspace} />
   </DrawerFrame>;
 }

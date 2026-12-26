@@ -26,7 +26,7 @@ import React, { useMemo, useState } from 'react';
 import { ChevronUp, Plus } from 'lucide-react';
 import { useWorkspacePreferences } from '@/lib/workspacePreferences';
 import { ComputerTab } from '../computer/ComputerTab';
-import type { PersonalHost } from '../store/personalHosts';
+import type { PersonalComputerRow } from '@/client/application/computers';
 import { useComputerTarget } from '../computer/useComputerTarget';
 import { ComputerHeader } from './ComputerHeader';
 import { ComputerMark } from '../computer/ComputerMark';
@@ -298,7 +298,7 @@ function useSectionToggles() {
 
 /** Rust `build_machine_sections_layout` (Sections and Two-line). */
 export function HostSection({ host, options, twoLine, compact }: {
-  host: PersonalHost; options: SidebarSessionProps; twoLine?: boolean; compact?: boolean;
+  host: PersonalComputerRow; options: SidebarSessionProps; twoLine?: boolean; compact?: boolean;
 }) {
   const { target, normalizedQuery, openMenu, onOpenMenu, closeSearch } = options;
   if (target?.kind !== 'personal' || target.workspace.host.registrationId !== host.registrationId) {

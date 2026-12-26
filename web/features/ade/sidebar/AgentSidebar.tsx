@@ -196,7 +196,7 @@ function SidebarEmptyNotices({
   onNewMachine: () => void;
 }) {
   const { t } = useAdeI18n();
-  const { personalHostsLoading, personalHostsFailed } = useAdeRuntime();
+  const { personalComputersLoading, personalComputersFailed } = useAdeRuntime();
   if (machinesLoading && machinesCount === 0) {
     return <AdeSidebarSkeleton />;
   }
@@ -213,7 +213,7 @@ function SidebarEmptyNotices({
   if (!machinesLoading && !machinesError && machinesCount === 0) {
     return (
       <div className="ade-sidebar-empty">
-        {!personalHostsLoading && !personalHostsFailed && <span>{t('sb.noMachines')}</span>}
+        {!personalComputersLoading && !personalComputersFailed && <span>{t('sb.noMachines')}</span>}
         <DeploymentFeature name="cloudComputers">
           <button type="button" className="ade-inline-link" onClick={onNewMachine}>
             {t('sb.newMachinePlus')}

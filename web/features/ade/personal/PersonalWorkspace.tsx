@@ -4,9 +4,9 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useComputerEntry } from '../store/useComputerEntry';
-import type { PersonalHost } from '../store/personalHosts';
+import type { PersonalComputerRow } from '@/client/application/computers';
 import { PersonalNavigation, usePersonal, type Drawer, type HostWorkspace } from './navigation';
-import { type Caller, enroll, knownCaller } from './identity';
+import { type Caller, enroll, knownCaller } from '@/client/cloud_access/computerIdentity';
 import { connectHost, type HostConnection } from './connection';
 import { type Chat, type Directory, readDirectory } from './directory';
 import { ChatPane } from '../bench/ChatPane';
@@ -22,6 +22,11 @@ import './personal.css';
 
 type Props = { children: ReactNode };
 
+// A connection belongs to one registration and the exact grant set at open.
+function grantKey(folder?: PersonalComputerRow['folders'][number]) {
+  return folder && JSON.stringify([folder.id, folder.agent, folder.writable, folder.terminal, folder.home]);
+}
+
 const scopeKey = (owner: string, device: string, registration: string, folder?: string) =>
   [owner, device, registration, folder].join('/');
 
@@ -34,7 +39,7 @@ export function PersonalRouter({ children }: Props) {
   const [idle] = useState(() => new IdleLinks());
   useEffect(() => {
     const allowed = userId ? hosts.flatMap(host => host.status !== 'online' ? []
-      : host.folders.map(folder => scopeKey(userId, host.deviceId, host.registrationId, folder.id))) : [];
+      : host.folders.map(folder => scopeKey(userId, host.deviceId, host.registrationId, grantKey(folder)))) : [];
     idle.retain(new Set(allowed));
   }, [userId, hosts, idle]);
   useEffect(() => () => idle.retain(new Set()), [idle]);
@@ -69,14 +74,19 @@ function interruptedHandshake(reason: unknown) {
     || reason.message === 'disconnected' || reason.message === 'timeout');
 }
 
-function useConnection(idle: IdleLinks, owner: string, host: PersonalHost, folderId?: string) {
+function useConnection(idle: IdleLinks, owner: string, host: PersonalComputerRow, folder?: PersonalComputerRow['folders'][number]) {
   const [link, set] = useState<Pick<HostWorkspace, 'caller' | 'client' | 'error' | 'reconnecting'>>({});
   const [attempt, retry] = useState(0);
   const { status, registrationId } = host;
+  const folderId = folder?.id;
+  const grant = grantKey(folder);
+  // A failed directory poll has no authority over a live, separately authenticated
+  // SSH session. Do not dial (or redial) using a stale registration.
+  const canKeep = status === 'online' || (host.catalogStale && !!link.client && !link.reconnecting);
   useEffect(() => {
-    if (status !== 'online') return;
+    if (!canKeep) return;
     let active = true;
-    const key = scopeKey(owner, host.deviceId, registrationId, folderId);
+    const key = scopeKey(owner, host.deviceId, registrationId, grant);
     const previous = idle.take(key);
     const controller = previous?.controller ?? new AbortController();
     let established: Pick<NonNullable<typeof previous>, 'caller' | 'client' | 'controller'> | undefined = previous;
@@ -96,7 +106,12 @@ function useConnection(idle: IdleLinks, owner: string, host: PersonalHost, folde
       // during recovery. Failed handshakes and denied access never loop.
       signal.addEventListener('abort', lost, { once: true });
     };
-    const lost = () => { if (active) retry(n => n + 1); };
+    const lost = () => {
+      if (active) {
+        set(prev => ({ ...prev, reconnecting: true }));
+        retry(n => n + 1);
+      }
+    };
     let retryTimer: number | undefined;
     void start().catch(reason => {
       if (!active) return;
@@ -113,8 +128,10 @@ function useConnection(idle: IdleLinks, owner: string, host: PersonalHost, folde
       if (established) idle.release(key, established);
       else controller.abort();
     };
-  }, [owner, host.deviceId, registrationId, folderId, status, attempt, idle]);
-  return { ...link, reconnect: () => retry(n => n + 1) };
+    // The live lease survives missed polls. Only a confirmed status change
+    // or channel loss retires it.
+  }, [owner, host.deviceId, registrationId, folderId, grant, canKeep, attempt, idle]);
+  return { ...link, reconnect: () => { if (status === 'online') retry(n => n + 1); } };
 }
 
 function useHistory(key: string, remember: (sessions: Chat[]) => void, client?: HostConnection) {
@@ -156,16 +173,17 @@ function useHistory(key: string, remember: (sessions: Chat[]) => void, client?: 
   return { directory, ...catalog, selected, select, refresh, listError };
 }
 
-function ActiveHost({ idle, owner, host, children }: Props & { idle: IdleLinks; owner: string; host: PersonalHost }) {
+function ActiveHost({ idle, owner, host, children }: Props & { idle: IdleLinks; owner: string; host: PersonalComputerRow }) {
   const [folderId, chooseFolder] = useState('');
   const [drawer, reveal] = useState<Drawer>(null);
   const folder = host.folders.find(item => item.id === folderId)
     ?? host.folders.find(item => item.home) ?? host.folders[0];
   // A presence drop may preserve local UI state only while this account,
   // registration and folder still have the same active agent grant.
-  const scope = folder?.agent && (host.status === 'online' || host.status === 'offline') ? 'agent' : host.status;
+  const confirmed = host.catalogStale ? 'online' : host.status;
+  const scope = folder?.agent && (confirmed === 'online' || confirmed === 'offline') ? 'agent' : confirmed;
   return (
-    <FolderScope idle={idle} key={[folder?.id, scope].join('/')} owner={owner} host={host}
+    <FolderScope idle={idle} key={[grantKey(folder), scope].join('/')} owner={owner} host={host}
       folder={folder} chooseFolder={chooseFolder} drawer={drawer} reveal={reveal}>{children}</FolderScope>
   );
 }
@@ -176,18 +194,21 @@ type FolderProps = Props & Pick<HostWorkspace, 'host' | 'folder' | 'chooseFolder
 function FolderScope(props: FolderProps) {
   const [drafts] = useState(() => new Map<string, string>());
   const [sessions, remember] = useState<Chat[]>();
-  // The connection, transcript and file previews never outlive a status change.
-  return <HostLink key={props.host.status} {...props} drafts={drafts} sessions={sessions} remember={remember} />;
+  // A confirmed offline or paused response retires the entire view immediately.
+  const status = props.host.catalogStale ? 'online' : props.host.status;
+  return <HostLink key={status} {...props} drafts={drafts} sessions={sessions} remember={remember} />;
 }
 
 function HostLink({ idle, owner, host, folder, chooseFolder, drawer, reveal, drafts, sessions, remember, children }:
   FolderProps & { drafts: Map<string, string>; sessions?: Chat[]; remember: (sessions: Chat[]) => void }) {
   const parent = usePersonal();
-  const link = useConnection(idle, owner, host, folder?.id);
+  const link = useConnection(idle, owner, host, folder);
   const key = ['puppyone.ade.chat', owner, host.deviceId, host.registrationId, folder?.id].join('/');
   const history = useHistory(key, remember, link.client);
   const offlineSessions = host.status === 'offline' && folder?.agent ? sessions : undefined;
-  const active = { host, folder, chooseFolder, ...link, ...history, drawer, reveal, drafts, offlineSessions };
+  const continuing = host.catalogStale && link.client && !link.reconnecting;
+  const current = continuing ? { ...host, status: 'online' as const, screenDisabled: true } : host;
+  const active = { host: current, folder, chooseFolder, ...link, ...history, drawer, reveal, drafts, offlineSessions };
   return <PersonalNavigation.Provider value={{ ...parent, active }}>{children}</PersonalNavigation.Provider>;
 }
 
@@ -205,12 +226,12 @@ function BenchNotice({ workspace, notice, retry }: {
 }
 
 export function HostPane({ workspace }: { workspace: HostWorkspace }) {
-  const { refreshMachines, personalHostsFailed } = useAdeRuntime();
+  const { refreshMachines, personalComputersFailed } = useAdeRuntime();
   const { host, error, folder, client, selected, drawer, reveal, listError } = workspace;
   const online = host.status === 'online';
   const loading = host.status === 'loading';
   let notice: AdeMessageKey | undefined;
-  if (loading) notice = personalHostsFailed ? 'device.loadFailed' : undefined;
+  if (loading) notice = personalComputersFailed ? 'device.loadFailed' : undefined;
   else if (host.status === 'paused') notice = 'device.paused';
   else if (error) notice = error;
   else if (!folder) notice = 'device.empty';

@@ -5,16 +5,12 @@ import type { ChatCore } from './contract';
 export type { ChatCore } from './contract';
 export { Frame } from './fallback';
 
-async function loadWasm(): Promise<ChatCore> {
-  const bindings = await import('@/packages/client-wasm/client_core');
-  await bindings.default();
-  return bindings;
-}
+import { loadPresentation } from '@/client/application/presentation';
 
 /** No user state in this module. A load races the first API request without
  * holding up its response. One failed import/trap disables Wasm for this page.
  * Only pure functions may be retried, never a fetch, submit or approval. */
-export function createChatCore(load = loadWasm) {
+export function createChatCore(load: () => Promise<ChatCore> = loadPresentation) {
   let active: ChatCore = fallback;
   let pending: Promise<void> | undefined;
   function warm() {

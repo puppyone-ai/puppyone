@@ -15,13 +15,13 @@
  * - Fullscreen is presentation-only and never sends a remote `resize`.
  */
 import { getErrorCode, getErrorStatus } from '@/features/agent/runtime/errors';
-import { adeT } from '../i18n';
-import type { ComputeState, WorkbenchSandboxInfo } from '../types';
-import type { AdeMachinePool } from '../store/machinePool';
-import { ScreenInputState, type RfbCommand } from './keys';
-import { requestScreenSession } from './rfbClient';
-import type { ScreenTransportClient } from './webrtcClient';
-import type { StreamPhase } from './ScreenChrome';
+import { adeT } from '@/features/ade/i18n';
+import type { ComputeState, WorkbenchSandboxInfo } from '@/features/ade/types';
+import type { AdeMachinePool } from '@/features/ade/store/machinePool';
+import { ScreenInputState, type RfbCommand } from '@/client/server_access/screen/keys';
+import { requestScreenSession } from '@/client/server_access/screen/rfbClient';
+import type { ScreenTransportClient } from '@/client/server_access/screen/webrtcClient';
+import type { StreamPhase } from '@/features/ade/screen/ScreenChrome';
 import {
   DEFAULT_DESKTOP_RES,
   MAX_RECONNECT_ATTEMPTS,
@@ -733,3 +733,6 @@ export class AdeScreenRuntime {
     this.listeners.clear();
   }
 }
+
+export type { RfbDiagnosticsStats } from '../../server_access/screen/rfbClient';
+export { domButtonBit, mapPointer, type ScreenInputState } from '../../server_access/screen/keys';

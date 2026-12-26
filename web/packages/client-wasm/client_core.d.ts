@@ -45,6 +45,12 @@ export function history_order(sequences: Float64Array): Uint32Array;
 export function history_state(raw: string): string | undefined;
 
 /**
+ * A validated inventory can be shown for reselection after a hot unplug,
+ * even if the specifically pinned display has disappeared.
+ */
+export function screen_inventory(hello: string): string;
+
+/**
  * Only cursors and frame kinds cross the boundary, never the full transcript.
  * IDs are exact JS safe integers, including values larger than u32::MAX.
  */
@@ -54,6 +60,8 @@ export function stream_plan(cursor: number, ids: Float64Array, kinds: Uint8Array
  * Given sorted UTF-8 byte offsets, walk the reply once and emit JS indices.
  */
 export function tool_cuts(raw: string, offsets: Uint32Array): Uint32Array;
+
+export function transient_inventory_failure(status: number): boolean;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
@@ -77,8 +85,10 @@ export interface InitOutput {
     readonly displayselection_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly history_order: (a: number, b: number, c: number) => void;
     readonly history_state: (a: number, b: number, c: number) => void;
+    readonly screen_inventory: (a: number, b: number, c: number) => void;
     readonly stream_plan: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly tool_cuts: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly transient_inventory_failure: (a: number) => number;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;

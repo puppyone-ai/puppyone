@@ -63,3 +63,8 @@ impl ComputerList {
         self.0.reset();
     }
 }
+
+#[wasm_bindgen]
+pub fn transient_inventory_failure(status: u16) -> bool {
+    DirectoryFailure::from_catalog("", status) == DirectoryFailure::Unavailable
+}

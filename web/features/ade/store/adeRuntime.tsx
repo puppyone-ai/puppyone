@@ -18,7 +18,7 @@ import React, {
 } from 'react';
 import { useTheme } from 'next-themes';
 import { ByoStore, ByoStoreContext } from '../byo/byoStore';
-import { usePersonalHosts } from './personalHosts';
+import { usePersonalComputers } from './usePersonalComputers';
 import { authorizedComputers, buildMachineCatalog, type MachineRow } from './machineCatalog';
 import { MachineCreationController, type MachineCreateInput } from './machineCreation';
 import type { AdeHomeStore, AdeWorkspaceView, HomeDetailSurface, HomePresentationState } from './homeStore';
@@ -28,7 +28,7 @@ import {
   projectMachineActivities,
   type MachineActivityItem,
 } from './machineActivity';
-import type { AdeScreenRuntime, ScreenRuntimeSnapshot } from '../screen/screenRuntime';
+import type { AdeScreenRuntime, ScreenRuntimeSnapshot } from '@/client/application/screen/screenRuntime';
 import { useScopedAdeStores } from './useScopedAdeStores';
 import { useAdeNavigation } from './useAdeNavigation';
 import { useAuth } from '@/contexts/SupabaseAuthProvider';
@@ -85,8 +85,8 @@ export interface AdeRuntimeContextValue {
   /** Entry targets only. Render the full list from machineRows. */
   machines: CloudMachineCatalogItem[];
   machineRows: MachineRow[];
-  personalHostsFailed: boolean;
-  personalHostsLoading: boolean;
+  personalComputersFailed: boolean;
+  personalComputersLoading: boolean;
   machinesLoading: boolean;
   catalogSettled: boolean;
   machinesError: string | null;
@@ -503,8 +503,8 @@ export function AdeRuntimeProvider({
     setSearchRequestTick(t => t + 1);
   }, [library]);
 
-  const { hosts, failed: personalHostsFailed, loading: hostsLoading, refresh: refreshHosts } =
-    usePersonalHosts(session && personalComputers ? userId : null);
+  const { hosts, failed: personalComputersFailed, loading: hostsLoading, refresh: refreshHosts } =
+    usePersonalComputers(session && personalComputers ? userId : null);
   const { machines, machineRows: cloudRows } = useVisibleCatalog({
     projects, orgs, poolState, creation: creatingMachine,
   });
@@ -700,8 +700,8 @@ export function AdeRuntimeProvider({
       refreshOrgs,
       machines,
       machineRows,
-      personalHostsFailed,
-      personalHostsLoading: hostsLoading,
+      personalComputersFailed,
+      personalComputersLoading: hostsLoading,
       machinesLoading: !isAuthReady || !session || orgsLoading || projectsLoading || waitingForIcons,
       catalogSettled: catalogSettled && !hostsLoading,
       machinesError: orgsError ?? projectsError ?? null,
@@ -746,7 +746,7 @@ export function AdeRuntimeProvider({
       activeCard, activeMachine, catalogSettled, creatingMachine, currentOrg, dark, deleteCloudMachine,
       dismissNotice, enterComputer, getIdentity, getMachineActivities, getMachineSummary, getPresence,
       getSessionStatus, getSpaceAccess, goHome, home, homeState, isAuthReady, library, libraryState,
-      machines, machineRows, personalHostsFailed, hostsLoading, newChatPickerOpen, newMachineOpen, cloudComputers, setNewMachineOpen, notices, openChatCard, openChatResource,
+      machines, machineRows, personalComputersFailed, hostsLoading, newChatPickerOpen, newMachineOpen, cloudComputers, setNewMachineOpen, notices, openChatCard, openChatResource,
       moveDraft, openNewChat, orgs, orgsError, orgsLoading, pool, poolState, projectsError, projectsLoading, waitingForIcons,
       pushNotice, refreshMachines, refreshOrgs, requestSidebarSearch, retryRouteSession, screen,
       screenState, creation, createMachine, searchRequestTick, session, settingsTab, signOut, switchOrg,

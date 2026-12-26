@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { ScreenSizeButton } from '../drawer/DrawerHeader';
 import { AdeLoadingMark, AdeSpinner } from '../loading/AdeLoadingMark';
-import type { RfbDiagnosticsStats } from './rfbClient';
+import type { RfbDiagnosticsStats } from '@/client/application/screen/screenRuntime';
 import { useAdeI18n } from '../i18n';
 import { AdeMenu, useAdeMenuDismiss } from '../menu/AdeMenu';
 

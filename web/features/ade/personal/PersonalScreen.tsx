@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ScreenSizeButton } from '../drawer/DrawerHeader';
 import { MousePointer2 } from 'lucide-react';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
-import { type Caller, hostSocket } from './identity';
-import { type Display, type Subscription, screenFailure, stages, viewer } from './screenViewer';
+import {
+  openScreen, type Display, type ScreenControl, type ScreenInput, type ScreenTarget as Target, type Subscription,
+} from '@/client/application/screen/personal';
+import { screenFailure, stages } from './screenStatus';
 import { HostSkeleton } from './HostSkeleton';
-import { bindScreenControl } from './screenControl';
 
 type Status = { label: AdeMessageKey; action?: 'play' | 'retry' } | null;
 
@@ -57,7 +58,7 @@ function useScreenSize() {
 type Mode = 'pending' | 'view' | 'ready' | 'active';
 
 function ControlButton({ mode, control }: {
-  mode: Mode; control: React.MutableRefObject<ReturnType<typeof bindScreenControl> | undefined>;
+  mode: Mode; control: React.MutableRefObject<ScreenControl | undefined>;
 }) {
   const { t } = useAdeI18n();
   if (mode === 'pending') return <span />;
@@ -74,14 +75,13 @@ function ControlButton({ mode, control }: {
   </button>;
 }
 
-type Target = { caller: Caller; registration: string };
 
 export function PersonalScreen(props: Target) {
   return <ScreenGroup key={JSON.stringify([props.caller.owner, props.caller.clientId, props.registration])} {...props} />;
 }
 
 // Every preview gets a separate ticket and peer. Only the primary binds input.
-function useScreenDisplay({ caller, registration }: Target, display: string, parent?: string) {
+function useScreenDisplay({ caller, registration, allowControl }: Target, display: string, parent?: string) {
   const { t } = useAdeI18n();
   const video = useRef<HTMLVideoElement>(null);
   const pinned = useRef(display);
@@ -91,7 +91,7 @@ function useScreenDisplay({ caller, registration }: Target, display: string, par
   const [status, setStatus] = useState<Status>({ label: 'device.connecting' });
   const busyRetries = useRef(0);
   const [attempt, retry] = useState(0);
-  const control = useRef<ReturnType<typeof bindScreenControl>>();
+  const control = useRef<ScreenControl>();
   const [mode, setMode] = useState<Mode>('pending');
   useEffect(() => {
     setSubscription(undefined);
@@ -109,7 +109,7 @@ function useScreenDisplay({ caller, registration }: Target, display: string, par
     let reconnect: ReturnType<typeof setTimeout> | undefined;
     const fail = (code: string) => {
       if (signal.aborted) return;
-      // A display switch can reach the Host before the prior capture has closed.
+      // A display switch can reach the Server before the prior capture has closed.
       if (code === 'busy' && pinned.current && !visible && busyRetries.current < 2) {
         controller.abort();
         setStatus({ label: 'device.connecting' });
@@ -118,7 +118,7 @@ function useScreenDisplay({ caller, registration }: Target, display: string, par
       }
       stop(screenFailure(code));
     };
-    let channel: RTCDataChannel | null | undefined;
+    let channel: ScreenInput | null | undefined;
     const input = (next: typeof channel) => {
       if (next === channel && control.current) return;
       control.current?.dispose();
@@ -129,8 +129,7 @@ function useScreenDisplay({ caller, registration }: Target, display: string, par
         setMode(next === null ? 'view' : 'pending');
         return;
       }
-      control.current = bindScreenControl(element, next, enabled => setMode(enabled ? 'active' : 'ready'),
-        () => fail('closed'));
+      control.current = next(enabled => setMode(enabled ? 'active' : 'ready'));
       setMode('ready');
     };
     setMode('pending');
@@ -163,31 +162,21 @@ function useScreenDisplay({ caller, registration }: Target, display: string, par
       element.onplaying = null;
     }, { once: true });
     stage('signaling');
-    void hostSocket(caller, 'screen', registration, signal).then(ws => {
-      if (signal.aborted) return;
-      const accept = viewer(ws, element, signal, pinned.current, {
-        stage, fail, blocked, input, parent, opened: setSubscription,
-        inventory(options, active) {
-          list(options);
-          if (active) {
-            pinned.current = active;
-            setSelected(active);
-          }
-        },
-      });
-      ws.onclose = () => fail('closed');
-      let queue = Promise.resolve();
-      ws.onmessage = event => {
-        queue = queue.then(async () => {
-          await accept(JSON.parse(event.data));
-        }).catch(error => fail(error.message));
-      };
-    }).catch(() => fail('closed'));
+    openScreen({ caller, registration, allowControl }, element, signal, pinned.current, {
+      stage, fail, blocked, input, parent, opened: setSubscription,
+      inventory(options, active) {
+        list(options);
+        if (active) {
+          pinned.current = active;
+          setSelected(active);
+        }
+      },
+    });
     return () => {
       clearTimeout(reconnect);
       controller.abort();
     };
-  }, [caller, registration, parent, attempt]);
+  }, [caller, registration, allowControl, parent, attempt]);
 
   const stage = (
     <div className="po-server-video-stage" data-mode={status ? 'pending' : mode}>

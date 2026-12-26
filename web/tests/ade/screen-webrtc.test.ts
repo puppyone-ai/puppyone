@@ -5,7 +5,7 @@ import {
   encodeInputCommand,
   offersWebRtc,
   type WebRtcScreenTicket,
-} from '@/features/ade/screen/webrtcClient';
+} from '@/client/server_access/screen/webrtcClient';
 
 type Listener = ((event: any) => void) | null;
 

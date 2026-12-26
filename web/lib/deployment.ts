@@ -14,6 +14,10 @@ export const limitedDeployment: DeploymentCapabilities = {
   isolatedAgents: false, screenRelay: false, billing: false, inference: 'native',
 };
 
+function validInference(value: unknown): value is DeploymentCapabilities['inference'] {
+  return value === 'native' || value === 'managed' || value === 'operator';
+}
+
 // Existing schema-1 deployments predate per-compute features.
 export function readDeployment(document: unknown): DeploymentCapabilities | null {
   if (!document || typeof document !== 'object' || !('schemaVersion' in document)
@@ -25,7 +29,7 @@ export function readDeployment(document: unknown): DeploymentCapabilities | null
   if (typeof personalComputers !== 'boolean' || typeof cloudComputers !== 'boolean'
       || typeof cloudScreen !== 'boolean' || typeof isolatedAgents !== 'boolean'
       || typeof screenRelay !== 'boolean' || typeof billing !== 'boolean'
-      || (inference !== 'native' && inference !== 'managed' && inference !== 'operator')) return null;
+      || !validInference(inference)) return null;
   return { personalComputers, cloudComputers, screenRelay, billing, inference,
     cloudScreen: cloudComputers && cloudScreen, isolatedAgents: cloudComputers && isolatedAgents };
 }

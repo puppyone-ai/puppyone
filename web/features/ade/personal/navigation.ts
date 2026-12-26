@@ -1,14 +1,14 @@
 import { createContext, useContext } from 'react';
-import type { PersonalHost } from '../store/personalHosts';
-import type { Caller } from './identity';
+import type { PersonalComputerRow } from '@/client/application/computers';
+import type { Caller } from '@/client/cloud_access/computerIdentity';
 import type { HostConnection } from './connection';
 import type { Chat, Directory, Provider } from './directory';
 import type { AdeMessageKey } from '../i18n';
 
 export type Drawer = 'files' | 'screen' | null;
 export interface HostWorkspace {
-  host: PersonalHost;
-  folder: PersonalHost['folders'][number] | undefined;
+  host: PersonalComputerRow;
+  folder: PersonalComputerRow['folders'][number] | undefined;
   chooseFolder: (id: string) => void;
   client?: HostConnection;
   reconnecting?: boolean;
@@ -31,7 +31,7 @@ export interface HostWorkspace {
 }
 
 export const PersonalNavigation = createContext<{
-  open: (host: PersonalHost) => void;
+  open: (host: PersonalComputerRow) => void;
   clear: () => void;
   unavailableCloud?: { id: string; name: string }[];
   active?: HostWorkspace;

@@ -2,7 +2,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SharedMachineScreen } from '@/features/ade/screen/DrawerScreenPane';
-import { AdeScreenRuntime } from '@/features/ade/screen/screenRuntime';
+import { AdeScreenRuntime } from '@/client/application/screen/screenRuntime';
 import type { AdeMachinePool } from '@/features/ade/store/machinePool';
 import type { ComputeState, WorkbenchSandboxInfo } from '@/features/ade/types';
 
@@ -30,14 +30,14 @@ class MockTransport {
   }
 }
 
-vi.mock('@/features/ade/screen/rfbClient', () => ({
+vi.mock('@/client/server_access/screen/rfbClient', () => ({
   requestScreenSession: mocks.ticket,
   buildScreenWebSocketUrl: (id: string) => `rfb:${id}`,
   get RfbWebSocketClient() {
     return MockTransport;
   },
 }));
-vi.mock('@/features/ade/screen/webrtcClient', () => ({
+vi.mock('@/client/server_access/screen/webrtcClient', () => ({
   offersWebRtc: (t: { transports?: string[] }) => Boolean(t?.transports?.includes('webrtc')),
   get WebRtcScreenClient() {
     return MockTransport;

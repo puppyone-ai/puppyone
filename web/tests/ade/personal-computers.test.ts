@@ -1,7 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiRawRequest } from '@/lib/apiClient';
-import { lastOnlineTime, personalHosts, usePersonalHosts } from '@/features/ade/store/personalHosts';
+import { lastOnlineTime, personalComputers } from '@/client/application/computers';
+import { usePersonalComputers } from '@/features/ade/store/usePersonalComputers';
 
 vi.mock('@/lib/apiClient', () => ({ apiRawRequest: vi.fn() }));
 
@@ -18,22 +19,22 @@ describe('Web personal computer inventory', () => {
   afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); sessionStorage.clear(); });
 
   it('keeps a personal machine online without any grants and excludes VM mirrors and revoked registrations', () => {
-    expect(personalHosts({ devices: [
+    expect(personalComputers({ devices: [
       mac, { ...mac, managed_by: 'cloud' }, { ...mac, device_id: 'vm:abc' },
       { ...mac, state: 'revoked' }, { ...mac, registration_id: folder },
       { ...mac, id: 'bad' }, null,
     ] })).toEqual([{
       deviceId: device, registrationId: registration, name: 'Ding', status: 'online', platform: 'darwin', folders: [],
     }]);
-    expect(personalHosts({ devices: [mac, { ...mac, id: folder, registration_id: folder }] })).toEqual([]);
-    expect(() => personalHosts({})).toThrow();
+    expect(personalComputers({ devices: [mac, { ...mac, id: folder, registration_id: folder }] })).toEqual([]);
+    expect(() => personalComputers({})).toThrow();
   });
 
   it('uses Desktop presence rounding, only with a timestamp from the inventory', () => {
     const last_seen_at = '2026-12-24T09:00:00.123456+08:00';
-    const seen = personalHosts({ devices: [{ ...mac, online: false, last_seen_at }] })[0].lastSeenAt!;
+    const seen = personalComputers({ devices: [{ ...mac, online: false, last_seen_at }] })[0].lastSeenAt!;
     expect(seen).toBe(Date.parse('2026-12-24T01:00:00.123Z'));
-    expect(personalHosts({ devices: [{ ...mac, last_seen_at: '123' }] })[0].lastSeenAt).toBeUndefined();
+    expect(personalComputers({ devices: [{ ...mac, last_seen_at: '123' }] })[0].lastSeenAt).toBeUndefined();
     expect(lastOnlineTime('en', seen, seen - 60000)).toBe('now');
     expect(lastOnlineTime('en', seen, seen + 30000)).toBe('1 minute ago');
     expect(lastOnlineTime('zh', seen, seen + 60 * 60000)).toBe('1小时前');
@@ -41,18 +42,27 @@ describe('Web personal computer inventory', () => {
   });
 
   it('honors pause even with a live route and only displays active, readable grants', () => {
-    const folders = [read, { ...read, state: 'paused' }, { ...read, capabilities: ['folder.shell'] }];
-    expect(personalHosts({ devices: [{ ...mac, inbound_paused: true, folders }] })[0]).toMatchObject({
+    const folders = [read, { ...read, id: registration, state: 'paused' },
+      { ...read, id: device, capabilities: ['folder.shell'] }];
+    expect(personalComputers({ devices: [{ ...mac, inbound_paused: true, folders }] })[0]).toMatchObject({
       status: 'paused', folders: [{ name: 'Home', writable: false, terminal: false }],
     });
-    expect(personalHosts({ devices: [{ ...mac, state: 'paused', online: false }] })[0].status).toBe('paused');
-    expect(personalHosts({ devices: [{ ...mac, online: false }] })[0].status).toBe('offline');
+    expect(personalComputers({ devices: [{ ...mac, state: 'paused', online: false }] })[0].status).toBe('paused');
+    expect(personalComputers({ devices: [{ ...mac, online: false }] })[0].status).toBe('offline');
+  });
+
+  it('rejects ambiguous grants, orders identity separately from registration and normalizes platforms', () => {
+    const folders = [read, { ...read, capabilities: ['folder.read', 'folder.write'] }];
+    expect(personalComputers({ devices: [{ ...mac, platform: 'windows', folders }] })[0]).toMatchObject({
+      deviceId: device, registrationId: registration, platform: 'win32', folders: [],
+    });
+    expect(personalComputers({ devices: [mac, { ...mac, device_id: folder }] })).toEqual([]);
   });
 
   it('only narrows grants during a rollout, including with an unfiltered inventory', () => {
     const full = { ...read, capabilities: ['folder.read', 'folder.write', 'folder.agent', 'folder.shell'] };
     const project = (keys: string[], folder = full) =>
-      personalHosts({ devices: [{ ...mac, folders: [folder], client_disabled: keys }] })[0];
+      personalComputers({ devices: [{ ...mac, folders: [folder], client_disabled: keys }] })[0];
     expect(project(['screen.control'])).not.toHaveProperty('screenDisabled');
     expect(project(['terminal', 'screen'])).toMatchObject({
       screenDisabled: true, folders: [{ agent: true, terminal: false, writable: true }],
@@ -68,7 +78,7 @@ describe('Web personal computer inventory', () => {
     api.mockReturnValueOnce(new Promise(done => { finish = done; }))
       .mockResolvedValueOnce({ devices: [{ ...mac, name: 'Second' }] })
       .mockResolvedValueOnce({ devices: [] });
-    const { result, rerender } = renderHook((user: string | null) => usePersonalHosts(user), { initialProps: 'a' as string | null });
+    const { result, rerender } = renderHook((user: string | null) => usePersonalComputers(user), { initialProps: 'a' as string | null });
     expect(api).toHaveBeenCalledWith('/api/v1/hosts', expect.objectContaining({ cache: 'no-store' }));
     rerender('b');
     expect(api.mock.calls[0][1]?.signal?.aborted).toBe(true);
@@ -82,7 +92,7 @@ describe('Web personal computer inventory', () => {
     expect(api).toHaveBeenCalledTimes(3);
   });
 
-  it('backs off after transient failures without dropping the live list, then accepts an authoritative removal', async () => {
+  it('backs off and keeps display-only offline metadata after transient failures, then accepts an authoritative removal', async () => {
     vi.useFakeTimers();
     const api = vi.mocked(apiRawRequest);
     api.mockResolvedValueOnce({ devices: [mac] })
@@ -90,16 +100,16 @@ describe('Web personal computer inventory', () => {
       .mockRejectedValueOnce({ status: 503 })
       .mockResolvedValueOnce({ devices: [{ ...mac, online: false }] })
       .mockResolvedValueOnce({ devices: [] });
-    const { result } = renderHook(() => usePersonalHosts('user'));
+    const { result } = renderHook(() => usePersonalComputers('user'));
     const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
     await advance(0);
     const first = result.current.hosts;
     expect(first[0]?.status).toBe('online');
     await advance(30_000);
-    expect(result.current.hosts).toBe(first);
+    expect(result.current.hosts[0]).toMatchObject({ name: 'Ding', folders: [], status: 'offline' });
     await advance(2_000);
     expect(api).toHaveBeenCalledTimes(3);
-    expect(result.current.hosts).toBe(first);
+    expect(result.current.hosts[0]).toMatchObject({ name: 'Ding', folders: [], status: 'offline' });
     await advance(4_000);
     expect(result.current.hosts[0]?.status).toBe('offline');
     await advance(30_000);
@@ -112,12 +122,12 @@ describe('Web personal computer inventory', () => {
     const api = vi.mocked(apiRawRequest);
     api.mockResolvedValueOnce({ devices: [{ ...mac, folders: [read] }] })
       .mockReturnValue(new Promise(() => {}));
-    const first = renderHook(() => usePersonalHosts('user'));
+    const first = renderHook(() => usePersonalComputers('user'));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(first.result.current.hosts[0]?.folders).toHaveLength(1);
     first.unmount();
     expect(JSON.stringify(sessionStorage)).not.toContain(folder);
-    const next = renderHook((owner: string) => usePersonalHosts(owner), { initialProps: 'user' });
+    const next = renderHook((owner: string) => usePersonalComputers(owner), { initialProps: 'user' });
     expect(next.result.current.loading).toBe(true);
     expect(next.result.current.hosts[0]).toMatchObject({ name: 'Ding', status: 'loading', folders: [] });
     next.rerender('other');
@@ -127,10 +137,22 @@ describe('Web personal computer inventory', () => {
     expect(next.result.current.hosts).toEqual([]);
   });
 
+  it('stops the retired login and rejects late poll responses even after a refresh', async () => {
+    const api = vi.mocked(apiRawRequest).mockResolvedValueOnce({ devices: [mac] })
+      .mockRejectedValueOnce({ status: 403, code: 'session_revoked' });
+    const { result } = renderHook(() => usePersonalComputers('user'));
+    await waitFor(() => expect(result.current.hosts).toHaveLength(1));
+    act(result.current.refresh);
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    act(result.current.refresh);
+    expect(result.current.hosts).toEqual([]);
+    expect(api).toHaveBeenCalledTimes(2);
+  });
+
   it('does not retain capabilities or cached icons after explicit denial, and supports manual retry', async () => {
     vi.mocked(apiRawRequest).mockResolvedValueOnce({ devices: [mac] })
       .mockRejectedValueOnce({ status: 403 }).mockRejectedValueOnce({ status: 404 });
-    const { result } = renderHook(() => usePersonalHosts('user'));
+    const { result } = renderHook(() => usePersonalComputers('user'));
     await waitFor(() => expect(result.current.hosts).toHaveLength(1));
     act(result.current.refresh);
     await waitFor(() => expect(result.current.failed).toBe(true));

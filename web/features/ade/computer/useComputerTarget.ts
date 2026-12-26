@@ -2,14 +2,14 @@ import { usePersonal, type HostWorkspace } from '../personal/navigation';
 import type { ComputerMenuTarget } from '../sidebar/sidebarHelpers';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { overviewEnabled } from '../store/overview';
-import type { PersonalHost } from '../store/personalHosts';
+import type { PersonalComputerRow } from '@/client/application/computers';
 import type { CloudMachineCatalogItem } from '../types';
 import { cloudScreenAccess } from './power';
 
 interface ComputerActions {
   key: string;
   name: string;
-  platform: PersonalHost['platform'];
+  platform: PersonalComputerRow['platform'];
   offline: boolean;
   menu?: ComputerMenuTarget;
   newChat?: () => void;

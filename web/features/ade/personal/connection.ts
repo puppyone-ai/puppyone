@@ -1,5 +1,5 @@
 import type { Port, Session } from '@/packages/ssh-wasm/ssh_core';
-import { certificate, hostSocket, type Caller } from './identity';
+import { certificate, hostSocket, type Caller } from '@/client/cloud_access/computerIdentity';
 import type { Run, RunEvent } from './runTypes';
 
 type Reply = { resolve: (result: unknown) => void; reject: (error: Error) => void };

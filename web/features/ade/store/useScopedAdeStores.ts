@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { AdeScreenRuntime } from '../screen/screenRuntime';
+import { AdeScreenRuntime } from '@/client/application/screen/screenRuntime';
 import { AdeHomeStore, type AdeWorkspaceView } from './homeStore';
 import { AdeLibraryStore } from './libraryStore';
 import { AdeMachinePool } from './machinePool';
