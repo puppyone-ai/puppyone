@@ -5,7 +5,7 @@ import { adeT } from '../i18n';
 import { chatAppsApi } from '@/client/application/agent/chatApps';
 import { type LiveWorkspace } from '@/client/application/files/live';
 import { ComputerWorkspace } from './computerWorkspace';
-import type { WebAgentClient } from '@/client/application/agent/client';
+import type { AgentClient } from '@/client/application/agent/client';
 import {
   pendingQuestion,
   type QuestionResolution,
@@ -325,7 +325,7 @@ export class AdeMachinePool {
     this.patchTranscript(localSessionId, { error: null, retryable: undefined });
   }
 
-  /** Plane 1: Session sync via owner-only Host proxy — 0 sandbox wake, bounded concurrency (<=4), never loops on error. */
+  /** Plane 1: Session sync via owner-only Server proxy — 0 sandbox wake, bounded concurrency (<=4), never loops on error. */
   async syncMachineSessions(projectId: string, force = false): Promise<AgentSession[]> {
     const skip = () =>
       this.disposed || this.library.machineRemoved(projectId) ||
@@ -359,7 +359,7 @@ export class AdeMachinePool {
     return this.disposed || this.sseControllers.has(id) || current?.submitting || current?.resolving;
   }
 
-  /** Plane 1: 0ms SWR hydration + remote Host runs fetch + active SSE observation. */
+  /** Plane 1: 0ms SWR hydration + remote Server runs fetch + active SSE observation. */
   async loadSession(localSessionId: string, projectId: string, remoteSessionId: string) {
     // A pane remount is not a reconnect. A delayed history read must not replace live output.
     if (this.sessionBusy(localSessionId) || this.library.machineRemoved(projectId)) return;
@@ -781,7 +781,7 @@ export class AdeMachinePool {
   }
 
   private async controlRun(
-    id: string, target: AgentRun, resolving: string, send: (client: WebAgentClient) => Promise<AgentRun>,
+    id: string, target: AgentRun, resolving: string, send: (client: AgentClient) => Promise<AgentRun>,
   ) {
     this.historyLoads.get(id)?.abort();
     this.patchTranscript(id, { resolving, loading: false, error: null, controlError: null });

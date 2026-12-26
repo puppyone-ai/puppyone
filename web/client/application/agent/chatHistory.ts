@@ -5,8 +5,8 @@ import type {
   AgentRun,
   AgentTool,
   AgentToolContentPart,
-  HostChatHistoryEventsResponse,
-  HostChatRecordEvent,
+  AgentChatHistoryEvents,
+  AgentChatRecordEvent,
   RunState,
 } from './types';
 
@@ -75,7 +75,7 @@ function upsertSlot(
   return order.map(k => slots.get(k) ?? '').join('');
 }
 
-function extractPayload(event: HostChatRecordEvent): Record<string, unknown> {
+function extractPayload(event: AgentChatRecordEvent): Record<string, unknown> {
   const envelope = asRecord(event.envelope);
   const payload = asRecord(envelope.payload);
   return Object.keys(payload).length > 0 ? payload : envelope;
@@ -98,7 +98,7 @@ function buildToolResult(
 
 function upsertToolFromEvent(
   builder: TurnBuilder,
-  event: HostChatRecordEvent,
+  event: AgentChatRecordEvent,
   payload: Record<string, unknown>,
   kind: string,
 ): void {
@@ -120,7 +120,7 @@ function upsertToolFromEvent(
 
 function applyTextEvent(
   builder: TurnBuilder,
-  event: HostChatRecordEvent,
+  event: AgentChatRecordEvent,
   payload: Record<string, unknown>,
   kind: string,
 ): boolean {
@@ -157,7 +157,7 @@ function applyTextEvent(
 
 function applyReasoningEvent(
   builder: TurnBuilder,
-  event: HostChatRecordEvent,
+  event: AgentChatRecordEvent,
   payload: Record<string, unknown>,
   kind: string,
 ): boolean {
@@ -203,7 +203,7 @@ function failureMessage(payload: Record<string, unknown>) {
 
 function applyTurnEvent(
   builder: TurnBuilder,
-  event: HostChatRecordEvent,
+  event: AgentChatRecordEvent,
   payload: Record<string, unknown>,
   kind: string,
 ): void {
@@ -242,7 +242,7 @@ function applyTurnEvent(
 export function projectChatHistoryToRuns(
   projectId: string,
   agentId: string,
-  history: HostChatHistoryEventsResponse,
+  history: AgentChatHistoryEvents,
 ): AgentRun[] {
   const { session } = history;
   const providerId = asString(session.provider_id).trim();
@@ -258,7 +258,7 @@ export function projectChatHistoryToRuns(
   const turns = new Map<string, TurnBuilder>();
   const turnOrder: string[] = [];
 
-  const ensureTurn = (turnId: string, event: HostChatRecordEvent, payload: Record<string, unknown>): TurnBuilder => {
+  const ensureTurn = (turnId: string, event: AgentChatRecordEvent, payload: Record<string, unknown>): TurnBuilder => {
     const existing = turns.get(turnId);
     if (existing) return existing;
     const requestId = firstNonEmpty(payload.submissionId, payload.requestId, payload.request_id) || turnId;

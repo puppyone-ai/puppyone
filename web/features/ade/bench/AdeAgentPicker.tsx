@@ -446,7 +446,7 @@ export function ComposerSessionMenu({
   const byoStore = useByoStore();
   const project = useByoProject(projectId, open || providerKind === 'byo');
   const { inference } = useDeployment();
-  // Outside managed inference, a sleeping Host has no model catalog to advertise.
+  // Outside managed inference, a sleeping Server has no model catalog to advertise.
   const view = sessionMenuView({
     project: inference !== 'managed' && !project.hostedModels
       ? { ...project, hostedModels: [] }

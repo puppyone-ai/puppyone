@@ -58,7 +58,7 @@ export function personalComputers(payload: unknown): PersonalComputerRow[] {
 
 export interface Inventory {
   owner: string;
-  hosts: PersonalComputerRow[];
+  personalComputers: PersonalComputerRow[];
   failed: boolean;
 }
 
@@ -68,10 +68,10 @@ export const empty: PersonalComputerRow[] = [];
 const hintKey = (owner: string) => 'puppyone.ade.devices.v1.' + owner;
 const hintLifetime = 15 * 60_000;
 
-export function rememberIcons(owner: string, hosts: PersonalComputerRow[]) {
+export function rememberIcons(owner: string, personalComputers: PersonalComputerRow[]) {
   try {
-    if (!hosts.length) return sessionStorage.removeItem(hintKey(owner));
-    const devices = hosts.map(({ deviceId, registrationId, name, platform }) =>
+    if (!personalComputers.length) return sessionStorage.removeItem(hintKey(owner));
+    const devices = personalComputers.map(({ deviceId, registrationId, name, platform }) =>
       ({ device_id: deviceId, id: registrationId, name, platform }));
     sessionStorage.setItem(hintKey(owner), JSON.stringify({ time: Date.now(), devices }));
   } catch { /* Storage is optional. */ }
@@ -108,7 +108,7 @@ export function watchPersonalComputers(owner: string, publish: (snapshot: Invent
       if (signal.aborted) return;
       return new client.ComputerList();
     } catch {
-      if (!signal.aborted) publish({ owner, hosts: empty, failed: true });
+      if (!signal.aborted) publish({ owner, personalComputers: empty, failed: true });
       return;
     } finally {
       starting = false;
@@ -139,10 +139,10 @@ export function watchPersonalComputers(owner: string, publish: (snapshot: Invent
       if (signal.aborted) return;
       received = true;
       again = list.receive(ticket, JSON.stringify(payload));
-      const hosts = rows(list);
+      const personalComputers = rows(list);
       failures = 0;
-      rememberIcons(owner, hosts);
-      publish({ owner, hosts, failed: false });
+      rememberIcons(owner, personalComputers);
+      publish({ owner, personalComputers, failed: false });
     } catch (error) {
       if (signal.aborted) return;
       const status = statusOf(error);
@@ -151,13 +151,13 @@ export function watchPersonalComputers(owner: string, publish: (snapshot: Invent
       if (!received) again = list.failed(ticket, status, code);
       if (list.retryable()) {
         next = Math.min(30000, 2000 * 2 ** failures++);
-        const hosts = rows(list).map(row => ({ ...row, catalogStale: true }));
-        publish({ owner, hosts: hosts.length ? hosts : readIcons(owner), failed: true });
+        const personalComputers = rows(list).map(row => ({ ...row, catalogStale: true }));
+        publish({ owner, personalComputers: personalComputers.length ? personalComputers : readIcons(owner), failed: true });
       } else {
         const disabled = status === 404;
         if (disabled || list.retired()) next = 0;
         rememberIcons(owner, empty);
-        publish({ owner, hosts: empty, failed: !disabled });
+        publish({ owner, personalComputers: empty, failed: !disabled });
       }
     } finally {
       schedule(again, next);

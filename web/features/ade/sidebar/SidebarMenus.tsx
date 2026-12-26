@@ -427,21 +427,21 @@ function SidebarCardContextMenu({
 }
 
 function PersonalComputerMenu({ menu, onClose }: {
-  menu: Extract<ContextMenuState, { kind: 'host' }>;
+  menu: Extract<ContextMenuState, { kind: 'computer' }>;
   onClose: () => void;
 }) {
   const { t } = useAdeI18n();
   const { library, refreshMachines } = useAdeRuntime();
   const { active } = usePersonal();
-  if (!active || active.host.registrationId !== menu.registrationId) return null;
-  const offline = active.host.status === 'offline';
+  if (!active || active.computer.registrationId !== menu.registrationId) return null;
+  const offline = active.computer.status === 'offline';
   const item = (label: string, Icon: typeof FolderOpen, action: () => void) => (
     <button type="button" className="ade-menu-item" role="menuitem" onClick={() => { onClose(); action(); }}>
       <Icon size={14} strokeWidth={1.7} />
       <span className="ade-menu-item-label">{label}</span>
     </button>
   );
-  return <AdeFloatingMenu x={menu.x} y={menu.y} label={active.host.name} onDismiss={onClose}>
+  return <AdeFloatingMenu x={menu.x} y={menu.y} label={active.computer.name} onDismiss={onClose}>
     {item(t('sb.openFiles'), FolderOpen, () => active.reveal('files'))}
     {item(t('sb.openScreen'), Monitor, () => active.reveal('screen'))}
     <div className="ade-menu-divider" />
@@ -477,7 +477,7 @@ export function SidebarContextMenu({
 
   if (!menu) return null;
 
-  if (menu.kind === 'host') return <PersonalComputerMenu menu={menu} onClose={onClose} />;
+  if (menu.kind === 'computer') return <PersonalComputerMenu menu={menu} onClose={onClose} />;
   if (menu.kind === 'machine') {
     const machine = machines.find(m => m.id === menu.projectId);
     if (!machine) return null;

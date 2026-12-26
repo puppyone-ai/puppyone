@@ -1,5 +1,5 @@
 import { reduceLiveBatch } from './liveBatch';
-import { WebAgentClient } from './client';
+import { AgentClient } from './client';
 import { readConversation, saveConversation, type SavedConversation } from './persistence';
 import { isMissingReceipt } from './errors';
 import { AgentProtocolError, pendingQuestion, runActive, type QuestionResolution, type AgentRun, type AgentSession, type Submission } from './types';
@@ -31,7 +31,7 @@ export class WebAgentController {
   private published = new Set<string>();
   private decisions = new Map<string, { id: string; allow: boolean }>();
   private state: AgentWorkspaceState;
-  constructor(readonly client: WebAgentClient, private storageKey: string, private options: {
+  constructor(readonly client: AgentClient, private storageKey: string, private options: {
     initial?: SavedConversation;
     sessions?: () => AgentSession[];
   } = {}) {
@@ -64,7 +64,7 @@ export class WebAgentController {
     const last = runs.at(-1);
     for (const run of runs) if (run !== last || !runActive(run)) this.accept(run);
     if (last && runActive(last)) {
-      // The persisted turn ID and sequence are not the live Host run and cursor.
+      // The persisted turn ID and sequence are not the live Server run and cursor.
       const id = last.request_id.startsWith('host-run-') ? last.request_id : last.id;
       const next = await this.client.snapshot(id, signal, sessionId);
       if (alive()) this.accept(next);

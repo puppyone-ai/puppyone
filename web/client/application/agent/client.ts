@@ -6,7 +6,7 @@ import { AgentProtocolError } from './types';
 import type {
   AgentRun,
   AgentSession,
-  HostChatHistoryEventsResponse,
+  AgentChatHistoryEvents,
   Submission,
 } from './types';
 
@@ -37,7 +37,7 @@ function validRunContent(run: AgentRun) {
     t && typeof t.call_id === 'string' && typeof t.name === 'string' && t.input && typeof t.input === 'object'));
 }
 
-export interface HostCapabilitiesResponse {
+export interface AgentCapabilities {
   online: boolean;
   machine_state: string;
   stage?: string;
@@ -51,13 +51,13 @@ export interface HostCapabilitiesResponse {
 }
 
 /**
- * Browser client for the owner-only cloud-computer Host HTTP/SSE proxy
+ * Browser client for the owner-only cloud-computer Server HTTP/SSE proxy
  * (`/api/v1/projects/{project_id}/host/*`, step 17c).
  *
  * Both the built-in PuppyOne Agent and cloud computer CLIs (Codex, Claude Code,
- * GitHub Copilot) run on the caller's cloud computer Host over Channel 1.
+ * GitHub Copilot) run on the caller's cloud computer Server over Channel 1.
  */
-export class WebAgentClient {
+export class AgentClient {
   constructor(readonly projectId: string, readonly agentId: string = '') {}
 
   owned(run: AgentRun): AgentRun {
@@ -91,14 +91,14 @@ export class WebAgentClient {
   }
 
   async capabilities(wake = false, signal?: AbortSignal, catalog?: 'summary' | 'detailed', refresh = false,
-    runtimeId?: string): Promise<HostCapabilitiesResponse> {
+    runtimeId?: string): Promise<AgentCapabilities> {
     const params = new URLSearchParams();
     if (wake) params.set('wake', 'true');
     if (catalog) params.set('catalog', catalog);
     if (refresh) params.set('refresh', 'true');
     if (runtimeId) params.set('runtime_id', runtimeId);
     const query = params.size ? `?${params}` : '';
-    const raw = await sendRaw<HostCapabilitiesResponse>(
+    const raw = await sendRaw<AgentCapabilities>(
       ['agent.capabilities', this.projectId],
       {
         signal,
@@ -106,7 +106,7 @@ export class WebAgentClient {
       },
       query,
     );
-    return unwrapMaybeEnvelope<HostCapabilitiesResponse>(raw);
+    return unwrapMaybeEnvelope<AgentCapabilities>(raw);
   }
 
   async submit(input: Submission) {
@@ -121,7 +121,7 @@ export class WebAgentClient {
       ['agent.submit', this.projectId],
       {
         body: JSON.stringify(payload),
-        // Host enrollment and engine admission can consume 120 seconds before the receipt.
+        // Server enrollment and engine admission can consume 120 seconds before the receipt.
         timeoutMs: 150_000,
       },
     );
@@ -153,10 +153,10 @@ export class WebAgentClient {
     session: string,
     after = 0,
     signal?: AbortSignal,
-  ): Promise<HostChatHistoryEventsResponse> {
+  ): Promise<AgentChatHistoryEvents> {
     const query = new URLSearchParams({ after: String(Math.max(0, after)) });
-    const raw = await sendRaw<HostChatHistoryEventsResponse>(['agent.events', this.projectId, session], { signal }, `${query}`);
-    const payload = unwrapMaybeEnvelope<HostChatHistoryEventsResponse>(raw);
+    const raw = await sendRaw<AgentChatHistoryEvents>(['agent.events', this.projectId, session], { signal }, `${query}`);
+    const payload = unwrapMaybeEnvelope<AgentChatHistoryEvents>(raw);
     if (
       !payload ||
       typeof payload !== 'object' ||
@@ -180,12 +180,12 @@ export class WebAgentClient {
 
   async history(session: string, signal?: AbortSignal) {
     const query = new URLSearchParams({ after: '0' });
-    const raw = await sendRaw<HostChatHistoryEventsResponse | AgentRun[]>(
+    const raw = await sendRaw<AgentChatHistoryEvents | AgentRun[]>(
       ['agent.events', this.projectId, session],
       { signal },
       `${query}`,
     );
-    const unwrapped = unwrapMaybeEnvelope<HostChatHistoryEventsResponse | AgentRun[]>(raw);
+    const unwrapped = unwrapMaybeEnvelope<AgentChatHistoryEvents | AgentRun[]>(raw);
     if (Array.isArray(unwrapped)) {
       for (const run of unwrapped) {
         this.owned(run);
@@ -213,7 +213,7 @@ export class WebAgentClient {
     return { runs, session: unwrapped.session };
   }
 
-  /** Missing persisted metadata can be repaired only by a currently reachable Host. */
+  /** Missing persisted metadata can be repaired only by a currently reachable Server. */
   async liveProvider(session: string, signal: AbortSignal): Promise<string> {
     try {
       const result = unwrapMaybeEnvelope<{ session?: AgentSession; runs: AgentRun[] } | AgentRun[]>(

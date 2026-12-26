@@ -43,7 +43,7 @@ export function usePersonalProviders(client?: PersonalSession, chat?: Chat) {
     const refresh = version !== lastRefresh.current;
     lastRefresh.current = version;
     // Start the picker in parallel with directory reads. New chat, switching
-    // sessions and host refreshes share one full discovery per connection.
+    // sessions and computer refreshes share one full discovery per connection.
     const load = (key: string, force: boolean) => {
       if (!force && reads.peek(key)) return Promise.resolve(reads.peek(key)!);
       return reads.read(key, () => client.inspect(key, force), force);

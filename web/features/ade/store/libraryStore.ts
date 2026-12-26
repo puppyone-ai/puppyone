@@ -68,7 +68,7 @@ export class AdeLibraryStore {
   private listeners = new Set<() => void>();
   private removedSessionListeners = new Set<(sessionIds: string[]) => void>();
   private identityEditListeners = new Set<(projectId: string, identity: ComputerIdentity) => void>();
-  // A submitted launcher is no longer a reusable blank, even before the Host assigns an id.
+  // A submitted launcher is no longer a reusable blank, even before the Server assigns an id.
   private readonly submitting = new Set<string>();
   // A visit is independent of server update order and of the Home monitor.
   private readonly locations = new DrawerLocations();

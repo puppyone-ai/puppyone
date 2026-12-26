@@ -72,7 +72,7 @@ describe('Web personal computer inventory', () => {
     expect(project([], { ...read, capabilities: ['folder.read', 'folder.shell'] }).folders[0].terminal).toBe(false);
   });
 
-  it('isolates account changes, clears revoked hosts on focus and stops at sign-out', async () => {
+  it('isolates account changes, clears revoked computers on focus and stops at sign-out', async () => {
     const api = vi.mocked(apiRawRequest);
     let finish!: (value: unknown) => void;
     api.mockReturnValueOnce(new Promise(done => { finish = done; }))
@@ -82,11 +82,11 @@ describe('Web personal computer inventory', () => {
     expect(api).toHaveBeenCalledWith('/api/v1/hosts', expect.objectContaining({ cache: 'no-store' }));
     rerender('b');
     expect(api.mock.calls[0][1]?.signal?.aborted).toBe(true);
-    await waitFor(() => expect(result.current.hosts[0]?.name).toBe('Second'));
+    await waitFor(() => expect(result.current.personalComputers[0]?.name).toBe('Second'));
     await act(async () => finish({ devices: [mac] }));
-    expect(result.current.hosts[0].name).toBe('Second');
+    expect(result.current.personalComputers[0].name).toBe('Second');
     act(() => { window.dispatchEvent(new Event('focus')); });
-    await waitFor(() => expect(result.current.hosts).toEqual([]));
+    await waitFor(() => expect(result.current.personalComputers).toEqual([]));
     rerender(null);
     act(() => { window.dispatchEvent(new Event('focus')); });
     expect(api).toHaveBeenCalledTimes(3);
@@ -103,17 +103,17 @@ describe('Web personal computer inventory', () => {
     const { result } = renderHook(() => usePersonalComputers('user'));
     const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
     await advance(0);
-    const first = result.current.hosts;
+    const first = result.current.personalComputers;
     expect(first[0]?.status).toBe('online');
     await advance(30_000);
-    expect(result.current.hosts[0]).toMatchObject({ name: 'Ding', folders: [], status: 'offline' });
+    expect(result.current.personalComputers[0]).toMatchObject({ name: 'Ding', folders: [], status: 'offline' });
     await advance(2_000);
     expect(api).toHaveBeenCalledTimes(3);
-    expect(result.current.hosts[0]).toMatchObject({ name: 'Ding', folders: [], status: 'offline' });
+    expect(result.current.personalComputers[0]).toMatchObject({ name: 'Ding', folders: [], status: 'offline' });
     await advance(4_000);
-    expect(result.current.hosts[0]?.status).toBe('offline');
+    expect(result.current.personalComputers[0]?.status).toBe('offline');
     await advance(30_000);
-    expect(result.current.hosts).toEqual([]);
+    expect(result.current.personalComputers).toEqual([]);
     expect(sessionStorage.length).toBe(0);
   });
 
@@ -124,28 +124,28 @@ describe('Web personal computer inventory', () => {
       .mockReturnValue(new Promise(() => {}));
     const first = renderHook(() => usePersonalComputers('user'));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(first.result.current.hosts[0]?.folders).toHaveLength(1);
+    expect(first.result.current.personalComputers[0]?.folders).toHaveLength(1);
     first.unmount();
     expect(JSON.stringify(sessionStorage)).not.toContain(folder);
     const next = renderHook((owner: string) => usePersonalComputers(owner), { initialProps: 'user' });
     expect(next.result.current.loading).toBe(true);
-    expect(next.result.current.hosts[0]).toMatchObject({ name: 'Ding', status: 'loading', folders: [] });
+    expect(next.result.current.personalComputers[0]).toMatchObject({ name: 'Ding', status: 'loading', folders: [] });
     next.rerender('other');
-    expect(next.result.current.hosts).toEqual([]);
+    expect(next.result.current.personalComputers).toEqual([]);
     vi.setSystemTime(Date.now() + 16 * 60_000);
     next.rerender('user');
-    expect(next.result.current.hosts).toEqual([]);
+    expect(next.result.current.personalComputers).toEqual([]);
   });
 
   it('stops the retired login and rejects late poll responses even after a refresh', async () => {
     const api = vi.mocked(apiRawRequest).mockResolvedValueOnce({ devices: [mac] })
       .mockRejectedValueOnce({ status: 403, code: 'session_revoked' });
     const { result } = renderHook(() => usePersonalComputers('user'));
-    await waitFor(() => expect(result.current.hosts).toHaveLength(1));
+    await waitFor(() => expect(result.current.personalComputers).toHaveLength(1));
     act(result.current.refresh);
     await waitFor(() => expect(result.current.failed).toBe(true));
     act(result.current.refresh);
-    expect(result.current.hosts).toEqual([]);
+    expect(result.current.personalComputers).toEqual([]);
     expect(api).toHaveBeenCalledTimes(2);
   });
 
@@ -153,10 +153,10 @@ describe('Web personal computer inventory', () => {
     vi.mocked(apiRawRequest).mockResolvedValueOnce({ devices: [mac] })
       .mockRejectedValueOnce({ status: 403 }).mockRejectedValueOnce({ status: 404 });
     const { result } = renderHook(() => usePersonalComputers('user'));
-    await waitFor(() => expect(result.current.hosts).toHaveLength(1));
+    await waitFor(() => expect(result.current.personalComputers).toHaveLength(1));
     act(result.current.refresh);
     await waitFor(() => expect(result.current.failed).toBe(true));
-    expect(result.current.hosts).toEqual([]);
+    expect(result.current.personalComputers).toEqual([]);
     expect(sessionStorage.length).toBe(0);
     act(result.current.refresh);
     await waitFor(() => expect(result.current.failed).toBe(false));

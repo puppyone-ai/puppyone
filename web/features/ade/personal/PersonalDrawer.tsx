@@ -12,16 +12,16 @@ import type { PersonalWorkspaceState } from './navigation';
 import { PersonalFiles } from './PersonalFiles';
 import { PersonalScreen } from './PersonalScreen';
 
-export function PersonalDrawerToggle({ host, onClick }: Pick<PersonalWorkspaceState, 'host'> & { onClick: () => void }) {
+export function PersonalDrawerToggle({ computer, onClick }: Pick<PersonalWorkspaceState, 'computer'> & { onClick: () => void }) {
   const { t } = useAdeI18n();
-  return <DrawerToggle label={t('device.drawer')} hint={host.name + ' · ' + t('device.drawer')} onClick={onClick}>
-    <PersonalComputerMark host={host} />
+  return <DrawerToggle label={t('device.drawer')} hint={computer.name + ' · ' + t('device.drawer')} onClick={onClick}>
+    <PersonalComputerMark computer={computer} />
   </DrawerToggle>;
 }
 
 function FolderPicker({ workspace }: { workspace: PersonalWorkspaceState }) {
   const { t } = useAdeI18n();
-  const { host, folder, chooseFolder } = workspace;
+  const { computer, folder, chooseFolder } = workspace;
   const [open, toggle] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   useAdeMenuDismiss({ rootRef, open, onDismiss: () => toggle(false) });
@@ -31,7 +31,7 @@ function FolderPicker({ workspace }: { workspace: PersonalWorkspaceState }) {
       {t('dr.files')}<ChevronDown size={13} />
     </button>
     {open && <AdeMenu className="ade-drawer-menu" style={{ left: 8 }} label={t('device.folders')}>
-      {host.folders.map(item => <button type="button" className="ade-menu-item" key={item.id}
+      {computer.folders.map(item => <button type="button" className="ade-menu-item" key={item.id}
         role="menuitemradio" aria-checked={item.id === folder?.id} onClick={() => {
           toggle(false);
           chooseFolder(item.id);
@@ -49,20 +49,20 @@ function PersonalDrawerHeader({ workspace, refresh, toggleSearch, searching }: {
   const { t } = useAdeI18n();
   const { library, libraryState } = useAdeRuntime();
   const { screenRelay } = useDeployment();
-  const { drawer, host, reveal } = workspace;
+  const { drawer, computer, reveal } = workspace;
   const close = () => reveal(null);
-  const files = drawer === 'files' && host.status !== 'offline';
+  const files = drawer === 'files' && computer.status !== 'offline';
   return <DrawerHeader
     filesActive={drawer === 'files'}
     screenActive={drawer === 'screen'}
     onFiles={() => reveal('files')}
-    onScreen={screenRelay && !host.screenDisabled ? () => reveal('screen') : undefined}
-    folderPicker={files && host.folders.length > 1 ? <FolderPicker workspace={workspace} /> : null}
+    onScreen={screenRelay && !computer.screenDisabled ? () => reveal('screen') : undefined}
+    folderPicker={files && computer.folders.length > 1 ? <FolderPicker workspace={workspace} /> : null}
     fileMenu={files ? { view: libraryState.drawer.filesView, select: mode => library.setFilesView(mode) } : undefined}
     primary={files && toggleSearch ? <DrawerSearchButton active={searching} onClick={toggleSearch} /> : null}
-    closeHint={host.name + ' · ' + t('dr.hideRightShortcut')}
+    closeHint={computer.name + ' · ' + t('dr.hideRightShortcut')}
     onCollapse={close}
-    mark={<PersonalComputerMark host={host} />}
+    mark={<PersonalComputerMark computer={computer} />}
     menu={dismiss => files && <button type="button" className="ade-menu-item" role="menuitem"
       onClick={() => { dismiss(); refresh(); }}>
       <RotateCw size={14} /><span className="ade-menu-item-label">{t('dr.refresh')}</span>
@@ -72,13 +72,13 @@ function PersonalDrawerHeader({ workspace, refresh, toggleSearch, searching }: {
 
 function DrawerPlaceholder({ workspace }: { workspace: PersonalWorkspaceState }) {
   const { t } = useAdeI18n();
-  const { host, drawer, folder, error, caller, client } = workspace;
+  const { computer, drawer, folder, error, caller, client } = workspace;
   if (!drawer) return null;
-  if (host.status === 'offline') return <div className="po-server-unavailable">
-    <span>{host.name}</span>
+  if (computer.status === 'offline') return <div className="po-server-unavailable">
+    <span>{computer.name}</span>
     <span>{t(drawer === 'files' ? 'dr.files' : 'dr.screen')}</span>
   </div>;
-  if (drawer === 'screen' && host.screenDisabled) {
+  if (drawer === 'screen' && computer.screenDisabled) {
     return <div className="ade-drawer-empty" role="status">{t('device.screenDisabled')}</div>;
   }
   if (drawer === 'screen' ? caller : client && folder) return null;
@@ -90,8 +90,8 @@ function DrawerPlaceholder({ workspace }: { workspace: PersonalWorkspaceState })
 
 export function PersonalDrawer({ workspace }: { workspace: PersonalWorkspaceState }) {
   const { t } = useAdeI18n();
-  const { caller, client, host, drawer, folder } = workspace;
-  const offline = host.status === 'offline';
+  const { caller, client, computer, drawer, folder } = workspace;
+  const offline = computer.status === 'offline';
   const [visited, setVisited] = useState(false);
   const [query, search] = useState<string | null>(null);
   const [file, select] = useState<NodeInfo>();
@@ -104,8 +104,8 @@ export function PersonalDrawer({ workspace }: { workspace: PersonalWorkspaceStat
         <PersonalFiles client={client} rootName={folder.name} revision={revision}
           file={file} select={select} query={query} search={search} />
       </div>}
-      {drawer === 'screen' && !host.screenDisabled && caller && <PersonalScreen
-        caller={caller} registration={host.registrationId} allowControl={!host.screenControlDisabled} />}
+      {drawer === 'screen' && !computer.screenDisabled && caller && <PersonalScreen
+        caller={caller} registration={computer.registrationId} allowControl={!computer.screenControlDisabled} />}
       <DrawerPlaceholder workspace={workspace} />
   </DrawerFrame>;
 }

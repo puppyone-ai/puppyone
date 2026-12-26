@@ -360,7 +360,7 @@ export function delay(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export function sortRuns(runs: AgentRun[]): AgentRun[] {
-  // Equal timestamps retain Host order. Random run IDs do not encode chronology.
+  // Equal timestamps retain Server order. Random run IDs do not encode chronology.
   return [...runs].sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 

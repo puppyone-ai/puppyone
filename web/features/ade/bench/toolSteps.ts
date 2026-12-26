@@ -13,7 +13,7 @@ type Fields = Record<string, unknown>;
 const record = (v: unknown): Fields => v && typeof v === 'object' ? v as Fields : {};
 const first = (...values: unknown[]) => values.find((s): s is string => typeof s === 'string' && !!s.trim())?.trim() ?? '';
 
-// The Host's name may be a full command line. Prefer the same structured
+// The Server's name may be a full command line. Prefer the same structured
 // identifiers as activity_presentation.rs, never substring-match the label.
 const ids = new Map<string, Kind>();
 function aliases(kind: Kind, names: string) {

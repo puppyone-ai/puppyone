@@ -174,7 +174,7 @@ export interface SlackOrigin {
 type ChatSource = { platform: ChatPlatform; session_id: string; chat_name: string };
 type QuestionSource = ChatSource & { run_id: string; asker_label?: string | null };
 
-/** Only enrich owner-visible Host records. Never create a card from this project-wide index. */
+/** Only enrich owner-visible Server records. Never create a card from this project-wide index. */
 export function slackOrigins(data: { sessions: ChatSource[]; runs: QuestionSource[] }) {
   const origins = new Map<string, SlackOrigin>();
   for (const row of known<ChatSource>(data.sessions)) {

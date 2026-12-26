@@ -1,13 +1,13 @@
 /**
- * Cloud computer & Host capability client for web ADE (step 17c).
+ * Cloud computer & Server capability client for web ADE (step 17c).
  *
- * Each member owns a cloud computer per Project running a headless PuppyOne Host.
+ * Each member owns a cloud computer per Project running a headless PuppyOne Server.
  * Cloud CLIs (Codex, Claude Code, GitHub Copilot) live inside that computer and
- * are discovered and run exclusively through the owner-only Host HTTP/SSE proxy
+ * are discovered and run exclusively through the owner-only Server HTTP/SSE proxy
  * (`/api/v1/projects/{project_id}/host/*`).
  */
 import { raw as sendRaw } from '@/client/cloud_access/api';
-import { WebAgentClient, type HostCapabilitiesResponse } from '@/client/application/agent/client';
+import { AgentClient, type AgentCapabilities } from '@/client/application/agent/client';
 
 /** The three cloud CLIs offered on cloud computers. */
 export type CliProviderId = 'claude' | 'codex' | 'copilot';
@@ -126,7 +126,7 @@ export interface CloudCliAccount {
 /** `logged_in | needs_auth | expired | not_installed | unknown`. */
 export type CliAuthState = 'logged_in' | 'needs_auth' | 'expired' | 'not_installed' | 'unknown';
 
-/** Installed / sign-in status of one CLI reported by the cloud computer's Host. */
+/** Installed / sign-in status of one CLI reported by the cloud computer's Server. */
 export interface DiscoveredCli {
   id: CliProviderId;
   installed: boolean;
@@ -220,14 +220,14 @@ export function parseDiscoveredCli(raw: unknown): DiscoveredCli | null {
   if (!id) return null;
   // Channel 1 lists runnable providers. Only older discovery records carry
   // explicit install/auth fields. Never override a negative signal from one.
-  const offeredByHost = !['installed', 'available', 'installable', 'authenticated', 'authState', 'auth_state']
+  const offeredByServer = !['installed', 'available', 'installable', 'authenticated', 'authState', 'auth_state']
     .some(field => field in rec);
-  const installed = offeredByHost || (rec.installed ?? rec.available) === true;
+  const installed = offeredByServer || (rec.installed ?? rec.available) === true;
   const rawAuthState = rec.auth_state ?? rec.authState;
   let state: string;
   if (typeof rawAuthState === 'string') {
     state = rawAuthState;
-  } else if (offeredByHost || rec.authenticated === true) {
+  } else if (offeredByServer || rec.authenticated === true) {
     state = 'logged_in';
   } else if (rec.authenticated === false) {
     state = installed ? 'needs_auth' : 'not_installed';
@@ -278,7 +278,7 @@ function providerModels(rec: Record<string, unknown>) {
   return details.length ? details : parse(rec.models);
 }
 
-type Caps = NonNullable<HostCapabilitiesResponse['capabilities']>;
+type Caps = NonNullable<AgentCapabilities['capabilities']>;
 function listedCli(provider: Record<string, unknown> | undefined, listing: NonNullable<Caps['agentList']>[number] | undefined,
   runtime: Caps['runtimeReadiness']) {
   const cli = parseDiscoveredCli(provider ?? (listing && { id: listing.id, installed: false }));
@@ -301,7 +301,7 @@ function listedCli(provider: Record<string, unknown> | undefined, listing: NonNu
 
 /** A listing describes availability, not permission to install or evidence of an authenticated runtime. */
 export async function discoverAgents(projectId: string, wake = false, refresh = false) {
-  const raw = await new WebAgentClient(projectId).capabilities(wake, undefined, 'detailed', refresh);
+  const raw = await new AgentClient(projectId).capabilities(wake, undefined, 'detailed', refresh);
   if (!raw?.online) throw new Error('host_unreachable');
   const caps = raw.capabilities;
   const providers = caps?.providers;
@@ -328,7 +328,7 @@ export async function discoverClis(projectId: string): Promise<DiscoveredCli[]> 
 
 export async function inspectCli(projectId: string, cli: CliProviderId): Promise<DiscoveredCli | null> {
   const runtime = cli === 'copilot' ? 'github-copilot' : cli;
-  const raw = await new WebAgentClient(projectId).capabilities(false, undefined, undefined, true, runtime);
+  const raw = await new AgentClient(projectId).capabilities(false, undefined, undefined, true, runtime);
   if (!raw.online || !raw.capabilities) throw new Error('host_unreachable');
   const provider = raw.capabilities.providers?.find(entry => parseCliAgentId(entry.id) === cli);
   const readiness = raw.capabilities.runtimeReadiness;
@@ -347,7 +347,7 @@ export async function cloudCliCatalog(projectId: string): Promise<CliProviderId[
       return raw.agents.map(agent => parseCliAgentId(agent?.id)).filter((id): id is CliProviderId => id !== null);
     }
   } catch {
-    // Older servers may only have the Host proxy. Keep the setup instructions available.
+    // Older servers may only have the Server proxy. Keep the setup instructions available.
   }
   return CLI_CATALOG.map(entry => entry.id);
 }

@@ -1,18 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebAgentClient } from '@/client/application/agent/client';
+import { AgentClient } from '@/client/application/agent/client';
 import { makeRun, session, eventResponse } from './fixtures';
 
 const api = vi.hoisted(() => ({ request: vi.fn(), stream: vi.fn() }));
 vi.mock('@/client/browser/http', () => ({ apiRawRequest: api.request, apiStreamRequest: api.stream }));
-let client: WebAgentClient;
+let client: AgentClient;
 
 beforeEach(() => {
   api.request.mockReset();
   api.stream.mockReset();
-  client = new WebAgentClient('project-1', 'agent-1');
+  client = new AgentClient('project-1', 'agent-1');
 });
 
-describe('Web Agent Host proxy protocol', () => {
+describe('Web Agent Server proxy protocol', () => {
   it('submits once to the owner-only Host turns endpoint without separately creating a chat session', async () => {
     api.request.mockResolvedValue(makeRun());
     await client.submit({ request_id: 'request-1', prompt: 'Read the project', agent_id: 'agent-1' });
@@ -49,7 +49,7 @@ describe('Web Agent Host proxy protocol', () => {
   });
 
   it('reads all sessions from the cloud computer Host without pinning an agent config', async () => {
-    const projectClient = new WebAgentClient('project-1');
+    const projectClient = new AgentClient('project-1');
     api.request.mockResolvedValueOnce({ sessions: [session] });
     expect(await projectClient.allProjectSessions()).toEqual([session]);
     expect(api.request).toHaveBeenNthCalledWith(1, '/api/v1/projects/project-1/host/sessions?limit=200', {

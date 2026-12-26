@@ -5,12 +5,12 @@ import type { Chat } from '@/client/application/personal/directory';
 import { SessionRow } from '../sidebar/SessionList';
 import { ProviderMark } from '../agentMarks';
 
-export function OfflineSidebar({ host, folderId, sessions }: {
-  host: PersonalComputerRow; folderId?: string; sessions?: Chat[];
+export function OfflineSidebar({ computer, folderId, sessions }: {
+  computer: PersonalComputerRow; folderId?: string; sessions?: Chat[];
 }) {
   const { t, lang } = useAdeI18n();
-  const time = host.lastSeenAt == null ? undefined : lastOnlineTime(lang, host.lastSeenAt, Date.now());
-  const folders = [...host.folders].sort((a, b) =>
+  const time = computer.lastSeenAt == null ? undefined : lastOnlineTime(lang, computer.lastSeenAt, Date.now());
+  const folders = [...computer.folders].sort((a, b) =>
     Number(!!b.home) - Number(!!a.home) || a.name.localeCompare(b.name, lang));
   return <>
     <div className="po-server-presence">
@@ -30,20 +30,20 @@ export function OfflineSidebar({ host, folderId, sessions }: {
   </>;
 }
 
-type Notice = { host: PersonalComputerRow } & (
+type Notice = { computer: PersonalComputerRow } & (
   | { reason?: undefined }
   | { reason: AdeMessageKey; retry: () => void }
 );
 
 export function PersonalNotice(props: Notice) {
   const { t } = useAdeI18n();
-  const { host } = props;
+  const { computer } = props;
   return <div className="personal-center po-server-notice" role="status">
-    <PersonalComputerMark host={host} size={44} inkOverride="var(--po-text-subtle)" />
+    <PersonalComputerMark computer={computer} size={44} inkOverride="var(--po-text-subtle)" />
     {props.reason ? <>
-      <strong title={host.name}>{host.name}</strong>
+      <strong title={computer.name}>{computer.name}</strong>
       <span className="po-server-reason">{t(props.reason)}</span>
       <button type="button" className="ade-btn ade-btn-secondary" onClick={props.retry}>{t('device.again')}</button>
-    </> : <span>{t('device.computerOffline', { host: host.name })}</span>}
+    </> : <span>{t('device.computerOffline', { computer: computer.name })}</span>}
   </div>;
 }

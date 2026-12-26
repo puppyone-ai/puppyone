@@ -21,7 +21,7 @@ interface HeaderProps {
   };
 }
 
-/** Selected computer row shared by the grid and rail, including personal hosts. */
+/** Selected computer row shared by the grid and rail, including personal computers. */
 export function ComputerHeader({ name, platform, offline, onInspect, onNewChat, more }: HeaderProps) {
   const { t } = useAdeI18n();
   const title = <>
@@ -56,5 +56,5 @@ export function ComputerHeader({ name, platform, offline, onInspect, onNewChat, 
 function isCurrentMenu({ target, open }: NonNullable<HeaderProps['more']>) {
   return target.kind === 'machine'
     ? open?.kind === 'machine' && open.projectId === target.projectId
-    : open?.kind === 'host' && open.registrationId === target.registrationId;
+    : open?.kind === 'computer' && open.registrationId === target.registrationId;
 }

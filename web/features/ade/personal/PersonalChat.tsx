@@ -32,7 +32,7 @@ function toTool(tool: NonNullable<Run['tools']>[number]): AgentTool {
   };
 }
 
-// The ADE renderer takes an immutable transcript. A Host run never enters the
+// The ADE renderer takes an immutable transcript. A Server run never enters the
 // cloud machine pool or gets routed through the project API.
 const projected = new WeakMap<Run, AgentRun>();
 const toolLists = new WeakMap<NonNullable<Run['tools']>, AgentTool[]>();

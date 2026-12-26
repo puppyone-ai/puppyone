@@ -7,7 +7,7 @@ import type { AdeMessageKey } from '../i18n';
 
 export type Drawer = 'files' | 'screen' | null;
 export interface PersonalWorkspaceState {
-  host: PersonalComputerRow;
+  computer: PersonalComputerRow;
   folder: PersonalComputerRow['folders'][number] | undefined;
   chooseFolder: (id: string) => void;
   client?: PersonalSession;
@@ -31,7 +31,7 @@ export interface PersonalWorkspaceState {
 }
 
 export const PersonalNavigation = createContext<{
-  open: (host: PersonalComputerRow) => void;
+  open: (computer: PersonalComputerRow) => void;
   clear: () => void;
   unavailableCloud?: { id: string; name: string }[];
   active?: PersonalWorkspaceState;

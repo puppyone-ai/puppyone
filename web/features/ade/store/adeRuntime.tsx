@@ -449,7 +449,7 @@ export function AdeRuntimeProvider({
   initialSessionId?: string | null;
   children: ReactNode;
 }) {
-  const { personalComputers, cloudComputers } = useDeployment();
+  const { personalComputers: personalEnabled, cloudComputers } = useDeployment();
   const resolvedInitialView: AdeWorkspaceView = initialView ?? (initialProjectId ? 'computer' : 'home');
   const { session, userId, isAuthReady, signOut } = useAuth();
   const { orgs, currentOrg, switchOrg, refreshOrgs, isLoading: orgsLoading, error: orgsError } =
@@ -503,18 +503,18 @@ export function AdeRuntimeProvider({
     setSearchRequestTick(t => t + 1);
   }, [library]);
 
-  const { hosts, failed: personalComputersFailed, loading: hostsLoading, refresh: refreshHosts } =
-    usePersonalComputers(session && personalComputers ? userId : null);
+  const { personalComputers, failed: personalComputersFailed, loading: personalLoading, refresh: refreshComputers } =
+    usePersonalComputers(session && personalEnabled ? userId : null);
   const { machines, machineRows: cloudRows } = useVisibleCatalog({
     projects, orgs, poolState, creation: creatingMachine,
   });
   // A deep link may already render the named project. Publish its switcher
   // separately, once the other source has rows (or confirms there are none).
-  const waitingForIcons = !overviewEnabled && hostsLoading && !hosts.length && !!machines.length && !creatingMachine;
+  const waitingForIcons = !overviewEnabled && personalLoading && !personalComputers.length && !!machines.length && !creatingMachine;
   const machineRows = useMemo<MachineRow[]>(() => waitingForIcons ? [] : [
-    ...hosts.map(host => ({ kind: 'personal' as const, key: `device:${userId}:${host.deviceId}:${host.registrationId}`, host })),
+    ...personalComputers.map(computer => ({ kind: 'personal' as const, key: `device:${userId}:${computer.deviceId}:${computer.registrationId}`, computer })),
     ...cloudRows,
-  ], [cloudRows, hosts, userId, waitingForIcons]);
+  ], [cloudRows, personalComputers, userId, waitingForIcons]);
   const catalogSettled = !projectsLoading && !orgsLoading;
   const visibleIds = useMemo(() => new Set(machines.map(m => m.id)), [machines]);
   const libraryState = useMemo(() => ({
@@ -659,10 +659,10 @@ export function AdeRuntimeProvider({
   );
 
   const refreshMachines = useCallback(async () => {
-    refreshHosts();
+    refreshComputers();
     if (orgsError) await refreshOrgs();
     else await refreshProjectList();
-  }, [refreshHosts, refreshProjectList, orgsError, refreshOrgs]);
+  }, [refreshComputers, refreshProjectList, orgsError, refreshOrgs]);
 
   const deleteCloudMachine = useCallback(
     async (projectId: string) => {
@@ -701,9 +701,9 @@ export function AdeRuntimeProvider({
       machines,
       machineRows,
       personalComputersFailed,
-      personalComputersLoading: hostsLoading,
+      personalComputersLoading: personalLoading,
       machinesLoading: !isAuthReady || !session || orgsLoading || projectsLoading || waitingForIcons,
-      catalogSettled: catalogSettled && !hostsLoading,
+      catalogSettled: catalogSettled && !personalLoading,
       machinesError: orgsError ?? projectsError ?? null,
       refreshMachines,
       activeMachine,
@@ -746,7 +746,7 @@ export function AdeRuntimeProvider({
       activeCard, activeMachine, catalogSettled, creatingMachine, currentOrg, dark, deleteCloudMachine,
       dismissNotice, enterComputer, getIdentity, getMachineActivities, getMachineSummary, getPresence,
       getSessionStatus, getSpaceAccess, goHome, home, homeState, isAuthReady, library, libraryState,
-      machines, machineRows, personalComputersFailed, hostsLoading, newChatPickerOpen, newMachineOpen, cloudComputers, setNewMachineOpen, notices, openChatCard, openChatResource,
+      machines, machineRows, personalComputersFailed, personalLoading, newChatPickerOpen, newMachineOpen, cloudComputers, setNewMachineOpen, notices, openChatCard, openChatResource,
       moveDraft, openNewChat, orgs, orgsError, orgsLoading, pool, poolState, projectsError, projectsLoading, waitingForIcons,
       pushNotice, refreshMachines, refreshOrgs, requestSidebarSearch, retryRouteSession, screen,
       screenState, creation, createMachine, searchRequestTick, session, settingsTab, signOut, switchOrg,

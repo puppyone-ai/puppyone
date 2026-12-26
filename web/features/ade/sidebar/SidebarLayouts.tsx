@@ -297,12 +297,12 @@ function useSectionToggles() {
 // ------------------------------------------------------------ Sections & Two-line
 
 /** Rust `build_machine_sections_layout` (Sections and Two-line). */
-export function PersonalSection({ host, options, twoLine, compact }: {
-  host: PersonalComputerRow; options: SidebarSessionProps; twoLine?: boolean; compact?: boolean;
+export function PersonalSection({ computer, options, twoLine, compact }: {
+  computer: PersonalComputerRow; options: SidebarSessionProps; twoLine?: boolean; compact?: boolean;
 }) {
   const { target, normalizedQuery, openMenu, onOpenMenu, closeSearch } = options;
-  if (target?.kind !== 'personal' || target.workspace.host.registrationId !== host.registrationId) {
-    return host.name.toLowerCase().includes(normalizedQuery) ? <PersonalComputer host={host} view="row" /> : null;
+  if (target?.kind !== 'personal' || target.workspace.computer.registrationId !== computer.registrationId) {
+    return computer.name.toLowerCase().includes(normalizedQuery) ? <PersonalComputer computer={computer} view="row" /> : null;
   }
   const { newChat } = target;
   return <div className="ade-session-list">
@@ -323,7 +323,7 @@ export function SidebarSectionsLayout(props: SidebarSessionProps & { twoLine: bo
 
   const shown = machineRows.filter(row => {
     if (!query || row.kind === 'creation') return true;
-    if (row.kind === 'personal') return props.target?.kind === 'personal' || row.host.name.toLowerCase().includes(query);
+    if (row.kind === 'personal') return props.target?.kind === 'personal' || row.computer.name.toLowerCase().includes(query);
     const { machine } = row;
     const spaces = libraryState.spaces.filter(s => s.projectId === machine.id);
     return libraryState.cards.some(
@@ -345,7 +345,7 @@ export function SidebarSectionsLayout(props: SidebarSessionProps & { twoLine: bo
   return (
     <div className="ade-sections-layout">
       {shown.map((row, index) => {
-        if (row.kind === 'personal') return <PersonalSection key={row.key} host={row.host} options={props}
+        if (row.kind === 'personal') return <PersonalSection key={row.key} computer={row.computer} options={props}
           twoLine={props.twoLine} compact={options.compactTwoLine} />;
         if (row.kind === 'creation') return <CreatingMachineRow key={row.key} creating={row.creation} />;
         const { machine } = row;
@@ -483,7 +483,7 @@ export function ComputerTiles({ kind, onOpenMenu }: {
       {overviewEnabled && !devicesFirst && <HomeNavTile kind={kind} />}
       {machineRows.map(row => {
         if (row.kind === 'creation') return <CreatingComputerTile key={row.key} kind={kind} creatingMachine={row.creation} />;
-        if (row.kind === 'personal') return <PersonalComputer key={row.key} host={row.host} view={kind} onOpenMenu={onOpenMenu} />;
+        if (row.kind === 'personal') return <PersonalComputer key={row.key} computer={row.computer} view={kind} onOpenMenu={onOpenMenu} />;
         return (
           <ComputerTile
             key={row.key}

@@ -13,7 +13,7 @@ register('completed', 'succeeded', 'done');
 register('pending', 'queued');
 register('executing', 'running', 'in-progress');
 
-/** Preserve non-success outcomes across Host snapshots and replay. Only an
+/** Preserve non-success outcomes across Server snapshots and replay. Only an
  * actual approval request may enable the approval dock. */
 export function toolState(raw: string, event = ''): AgentTool['state'] {
   if (event.includes('approval_requested')) return 'waiting';

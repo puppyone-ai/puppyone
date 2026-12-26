@@ -1,4 +1,4 @@
-import { WebAgentClient } from '@/client/application/agent/client';
+import { AgentClient } from '@/client/application/agent/client';
 import { WebAgentController } from '@/client/application/agent/controller';
 import { EMPTY_SAVED, readConversation } from '@/client/application/agent/persistence';
 import type { AgentSession } from '@/client/application/agent/types';
@@ -28,7 +28,7 @@ export class AgentWorkbenchController {
   private state: WorkbenchState;
 
   constructor(readonly userId: string, readonly projectId: string,
-    private clientFor = (agentId: string) => new WebAgentClient(projectId, agentId)) {
+    private clientFor = (agentId: string) => new AgentClient(projectId, agentId)) {
     this.key = JSON.stringify(['web-agent-workbench-v1', userId, projectId]);
     let tabs: WorkbenchTab[] = [], activeId: string | null = null;
     this.initialized = false;

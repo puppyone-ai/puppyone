@@ -6,8 +6,8 @@ import { ToolActivity } from '@/features/ade/bench/ToolActivity';
 import { transcriptSteps } from '@/features/ade/bench/toolSteps';
 import { WorkspaceMarkdownImage, WorkspaceMarkdownLink } from '@/features/ade/bench/AdeTranscriptExtras';
 import { projectChatHistoryToRuns } from '@/client/application/agent/chatHistory';
-import { WebAgentClient } from '@/client/application/agent/client';
-import type { HostChatRecordEvent } from '@/client/application/agent/types';
+import { AgentClient } from '@/client/application/agent/client';
+import type { AgentChatRecordEvent } from '@/client/application/agent/types';
 import { makeRun, session } from '../agent/fixtures';
 
 const files = vi.hoisted(() => ({ fetchRawBlob: vi.fn() }));
@@ -212,7 +212,7 @@ it('releases thinking timers through 100 mounts and hides elapsed time until 5s'
 function event(sequence: number, kind: string, payload: object = {}, turn_id = 'turn') {
   return { sequence, turn_id, kind, emitted_at: session.created_at, envelope: { type: kind, payload } };
 }
-function project(events: HostChatRecordEvent[]) {
+function project(events: AgentChatRecordEvent[]) {
   return projectChatHistoryToRuns('p', 'bot', { events, last_sequence: events.length,
     session: { id: session.id, title: 'History', created_at: session.created_at, updated_at: session.updated_at,
       workspace_root: '.', provider_id: 'bot', last_sequence: events.length } });
@@ -246,6 +246,6 @@ it('ignores unbound history metadata, fills in missing labels, and accepts a par
 
 it.each([{ snapshot: { text: 42 } }, { snapshot: { reasoning: {} } }, { tools: {} }, { tools: [null] },
   { id: '' }, { session_id: '' }, { created_at: null }, { sequence: 2.2 }])('rejects malformed snapshots before mounting the transcript (%j)', patch => {
-  const client = new WebAgentClient('project-1');
+  const client = new AgentClient('project-1');
   expect(() => client.owned({ ...makeRun(), ...patch } as ReturnType<typeof makeRun>)).toThrow(/invalid run/);
 });

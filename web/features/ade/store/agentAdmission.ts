@@ -1,5 +1,5 @@
 import type { ComputerWorkspace } from './computerWorkspace';
-import type { WebAgentClient } from '@/client/application/agent/client';
+import type { AgentClient } from '@/client/application/agent/client';
 import { AgentProtocolError } from '@/client/application/agent/types';
 import { AgentComputeGate, startFailure } from '../byo/byoTurn';
 import { getAgentComputeStatus, parseCliAgentId, vmIsRunning } from '@/client/application/cloudComputers/cli';
@@ -66,7 +66,7 @@ export function providerMatches(expected: string, received: string) {
   return canonical(expected) === canonical(received);
 }
 
-export async function recoverReceipt(client: WebAgentClient, attempt: Pick<SubmissionAttempt, 'remoteSessionId' | 'requestId'>,
+export async function recoverReceipt(client: AgentClient, attempt: Pick<SubmissionAttempt, 'remoteSessionId' | 'requestId'>,
   provider?: string | null) {
   try {
     const run = await client.receipt(attempt.requestId);

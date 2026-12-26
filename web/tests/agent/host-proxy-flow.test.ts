@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebAgentClient } from '@/client/application/agent/client';
+import { AgentClient } from '@/client/application/agent/client';
 import { AdeLibraryStore } from '@/features/ade/store/libraryStore';
 import { AdeMachinePool } from '@/features/ade/store/machinePool';
 import { eventResponse, makeRun } from './fixtures';
@@ -23,7 +23,7 @@ describe('Web Host proxy end-to-end flow (step 17c)', () => {
   });
 
   it('submits a turn, receives streamed SSE reply, approves a tool call, and stops a turn via /projects/{id}/host/*', async () => {
-    const client = new WebAgentClient('project-1', 'puppyone-agent');
+    const client = new AgentClient('project-1', 'puppyone-agent');
     const waitingRun = makeRun({
       id: 'run-host-1',
       project_id: 'project-1',

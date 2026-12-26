@@ -24,5 +24,5 @@ export function usePersonalComputers(owner: string | null) {
   }, [owner]);
 
   const current = inventory?.owner === owner ? inventory : null;
-  return { hosts: current?.hosts ?? icons, failed: !!current?.failed, loading: !!owner && !current, refresh };
+  return { personalComputers: current?.personalComputers ?? icons, failed: !!current?.failed, loading: !!owner && !current, refresh };
 }

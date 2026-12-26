@@ -22,17 +22,17 @@ export type ComputerTarget = ComputerActions & (
 );
 
 /** One projection of the current route. Never infer the target from a cached
- * cloud selection while a Host is connecting, paused or offline. */
+ * cloud selection while a Server is connecting, paused or offline. */
 export function useComputerTarget(): ComputerTarget | null {
   const { active } = usePersonal();
   const { activeMachine, openNewChat, library, homeState, poolState, getIdentity } = useAdeRuntime();
   if (active) {
-    const { host } = active;
-    const online = host.status === 'online';
+    const { computer } = active;
+    const online = computer.status === 'online';
     return {
-      kind: 'personal', workspace: active, key: 'host/' + host.registrationId,
-      name: host.name, platform: host.platform, offline: host.status === 'offline',
-      menu: host.status === 'loading' ? undefined : { kind: 'host', registrationId: host.registrationId },
+      kind: 'personal', workspace: active, key: 'computer/' + computer.registrationId,
+      name: computer.name, platform: computer.platform, offline: computer.status === 'offline',
+      menu: computer.status === 'loading' ? undefined : { kind: 'computer', registrationId: computer.registrationId },
       newChat: online ? () => active.select({ id: '' }) : undefined,
       inspect: online ? () => active.reveal('files') : undefined,
     };

@@ -79,7 +79,7 @@ export type AgentSession = {
   created_at: string; updated_at: string;
 };
 
-export type HostChatRecordSession = {
+export type AgentChatRecordSession = {
   id: string;
   workspace_root: string;
   provider_id: string;
@@ -98,7 +98,7 @@ export type HostChatRecordSession = {
   deleted_at?: string | null;
 };
 
-export type HostChatRecordEvent = {
+export type AgentChatRecordEvent = {
   sequence: number;
   schema_version?: number;
   kind: string;
@@ -108,9 +108,9 @@ export type HostChatRecordEvent = {
   envelope?: Record<string, unknown> | null;
 };
 
-export type HostChatHistoryEventsResponse = {
-  session: HostChatRecordSession;
-  events: HostChatRecordEvent[];
+export type AgentChatHistoryEvents = {
+  session: AgentChatRecordSession;
+  events: AgentChatRecordEvent[];
   last_sequence: number;
 };
 

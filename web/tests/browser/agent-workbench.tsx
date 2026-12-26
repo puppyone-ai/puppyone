@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Workbench } from '@/features/agent/workbench/AgentWorkbench';
 import { AgentWorkbenchController } from '@/features/agent/workbench/controller';
-import { WebAgentClient } from '@/client/application/agent/client';
+import { AgentClient } from '@/client/application/agent/client';
 import type { AgentEvent, AgentRun, AgentSession, Submission } from '@/client/application/agent/types';
 import '@/app/globals.css';
 
@@ -19,7 +19,7 @@ for (const session of sessions) {
   });
 }
 const metrics = { historyRequests: 0, runRequests: 0, submits: 0, stops: 0 };
-class FixtureClient extends WebAgentClient {
+class FixtureClient extends AgentClient {
   async sessions() { metrics.historyRequests++; return [...sessions]; }
   async runs(session: string) { metrics.runRequests++; return [...runs.values()].filter(run => run.session_id === session); }
   async snapshot(id: string) { return runs.get(id)!; }

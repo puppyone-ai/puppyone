@@ -301,7 +301,7 @@ function HomeGridEmptyOrRows({
               />
             );
             if (item.kind === 'personal') return (
-              <PersonalComputer key={item.key} host={item.host} view="home" width={metrics.cardWidth} />
+              <PersonalComputer key={item.key} computer={item.computer} view="home" width={metrics.cardWidth} />
             );
             return (
               <MachineHomeCard

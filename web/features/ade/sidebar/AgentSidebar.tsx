@@ -171,7 +171,7 @@ function useSessionSearch(target: ComputerTarget | null, singleComputer: boolean
   }, [target, normalizedQuery, singleComputer, machines, libraryState.spaces, libraryState.cards, openChatCard]);
 
   const hasAnySearchMatch = !normalizedQuery || !!firstMatch ||
-    machineRows.some(row => row.kind === 'personal' && row.host.name.toLowerCase().includes(normalizedQuery)) ||
+    machineRows.some(row => row.kind === 'personal' && row.computer.name.toLowerCase().includes(normalizedQuery)) ||
     libraryState.spaces.some(sp => sp.name.toLowerCase().includes(normalizedQuery));
   const searchRow = query !== null && <SidebarSearchRow query={query} inputRef={inputRef}
     onQueryChange={setQuery} onSelectFirst={firstMatch} onClose={closeSearch} />;
@@ -401,7 +401,7 @@ function SidebarScrollBody({
         {tree &&
           machineRows.map((row, mIdx) => {
             if (row.kind === 'creation') return <CreatingMachineRow key={row.key} creating={row.creation} />;
-            if (row.kind === 'personal') return <PersonalSection key={row.key} host={row.host} options={sharedLayoutProps} />;
+            if (row.kind === 'personal') return <PersonalSection key={row.key} computer={row.computer} options={sharedLayoutProps} />;
             return (
               <SidebarMachineGroup
                 key={row.key}

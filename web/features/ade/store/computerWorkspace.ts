@@ -1,12 +1,12 @@
-import { WebAgentClient } from '@/client/application/agent/client';
+import { AgentClient } from '@/client/application/agent/client';
 import type { CloudProjectFiles, CloudProjectFilesInput } from '@/features/cloud-files/cloudDataPort';
 
-/** One cloud project inside one account's pool. The Host client has no I/O
+/** One cloud project inside one account's pool. The Agent client has no I/O
  * until called. Opening chat must never open the live filesystem or Screen. */
 export class ComputerWorkspace {
   private readonly lifetime = new AbortController();
   readonly signal = this.lifetime.signal;
-  private host?: WebAgentClient;
+  private agentClient?: AgentClient;
   private currentFiles?: CloudProjectFiles;
 
   constructor(private readonly userId: string | null, readonly projectId: string) {}
@@ -14,8 +14,8 @@ export class ComputerWorkspace {
   chat(agentId = '') {
     this.signal.throwIfAborted();
     // Only the hosted submission carries an extra agent identity constraint.
-    if (agentId) return new WebAgentClient(this.projectId, agentId);
-    return this.host ??= new WebAgentClient(this.projectId);
+    if (agentId) return new AgentClient(this.projectId, agentId);
+    return this.agentClient ??= new AgentClient(this.projectId);
   }
 
   files(
@@ -41,6 +41,6 @@ export class ComputerWorkspace {
   dispose() {
     this.lifetime.abort();
     this.currentFiles = undefined;
-    this.host = undefined;
+    this.agentClient = undefined;
   }
 }

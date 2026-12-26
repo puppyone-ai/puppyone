@@ -1,5 +1,5 @@
 import { chatCore, Frame } from './presentation/chatCore';
-import type { WebAgentClient } from './client';
+import type { AgentClient } from './client';
 import { AgentProtocolError, runActive, type AgentEvent, type AgentRun } from './types';
 
 function frameKind(event: AgentEvent) {
@@ -20,7 +20,7 @@ function applyText(run: AgentRun, event: AgentEvent): AgentRun {
 /** Apply one validated network batch atomically. The planner sees only cursor
  * metadata. Run identity, authenticated snapshots and cancellation stay here. */
 export async function reduceLiveBatch(
-  client: Pick<WebAgentClient, 'snapshot' | 'owned'>,
+  client: Pick<AgentClient, 'snapshot' | 'owned'>,
   initial: AgentRun,
   batch: AgentEvent[],
   signal: AbortSignal,

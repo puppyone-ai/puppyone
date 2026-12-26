@@ -5,7 +5,7 @@ import type { AdeMessageKey, AdeParams } from '../i18n';
 
 export type ComputerMenuTarget =
   | { kind: 'machine'; projectId: string }
-  | { kind: 'host'; registrationId: string };
+  | { kind: 'computer'; registrationId: string };
 
 export type ContextMenuState =
   | (ComputerMenuTarget & { x: number; y: number })
@@ -14,7 +14,7 @@ export type ContextMenuState =
   | null;
 
 function menuTarget(menu: NonNullable<ContextMenuState>): string {
-  if (menu.kind === 'host') return `host:${menu.registrationId}`;
+  if (menu.kind === 'computer') return `computer:${menu.registrationId}`;
   if (menu.kind === 'machine') return `machine:${menu.projectId}`;
   if (menu.kind === 'card') return `card:${menu.cardId}`;
   return `space:${menu.spaceId}`;

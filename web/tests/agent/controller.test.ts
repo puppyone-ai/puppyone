@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebAgentClient } from '@/client/application/agent/client';
+import { AgentClient } from '@/client/application/agent/client';
 import { WebAgentController } from '@/client/application/agent/controller';
 import type { AgentEvent } from '@/client/application/agent/types';
 import { makeRun, session } from './fixtures';
 
-let client: WebAgentClient;
+let client: AgentClient;
 let controller: WebAgentController;
 const disposers: Array<() => void> = [];
 const missing = Object.assign(new Error('not found'), { status: 404, detail: { code: 'host_receipt_not_found' } });
 beforeEach(() => {
   sessionStorage.clear();
   vi.useFakeTimers();
-  client = new WebAgentClient('project-1', 'agent-1');
+  client = new AgentClient('project-1', 'agent-1');
   vi.spyOn(client, 'sessions').mockResolvedValue([]);
   vi.spyOn(client, 'runs').mockResolvedValue([]);
   vi.spyOn(client, 'snapshot').mockResolvedValue(makeRun());

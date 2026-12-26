@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useAuth } from '@/contexts/AccountProvider';
 import { chatCore } from '@/client/application/agent/presentation/chatCore';
-import { WebAgentClient } from '@/client/application/agent/client';
+import { AgentClient } from '@/client/application/agent/client';
 import { WebAgentController, EMPTY_STATE } from '@/client/application/agent/controller';
 
 const emptySubscribe = () => () => {};
@@ -15,7 +15,7 @@ export function useAgentWorkspace(projectId: string | undefined, agentId: string
   const publication = useRef(onPublication); publication.current = onPublication;
   const key = JSON.stringify(['web-cloud-agent-v1', userId, projectId, agentId]);
   const controller = useMemo(() => isAuthReady && userId && projectId && agentId
-    ? new WebAgentController(new WebAgentClient(projectId, agentId), key) : null,
+    ? new WebAgentController(new AgentClient(projectId, agentId), key) : null,
   [isAuthReady, userId, projectId, agentId, key]);
   const state = useSyncExternalStore(controller?.subscribe ?? emptySubscribe,
     controller?.getSnapshot ?? emptySnapshot, emptySnapshot);

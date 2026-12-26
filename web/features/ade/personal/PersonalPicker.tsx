@@ -23,7 +23,7 @@ function useChoices(provider?: Provider) {
   const modes = provider?.modes ?? [];
   const modeId = modes.includes(mode) ? mode : undefined;
   const setModel = (id: string) => { chooseModel(id); chooseEffort(''); };
-  // Only explicit choices travel with a turn. Showing the Host default must
+  // Only explicit choices travel with a turn. Showing the Server default must
   // never change the approval policy or persist a mode on another turn.
   return {
     models, current, setModel, efforts, chooseEffort, modes, chooseMode,
@@ -46,13 +46,13 @@ function Permissions({ choices }: { choices: Choices }) {
   const { t } = useAdeI18n();
   const { modes, chooseMode, options } = choices;
   if (!modes.length) return <span className="ade-composer-policy" title={t('device.permissions')}>
-    <ShieldCheck size={14} />{t('device.hostDefault')}
+    <ShieldCheck size={14} />{t('device.computerDefault')}
   </span>;
   const fallback = modes.find(id => id === 'approval:default' || id === 'default') ?? '';
   return <label title={t('device.permissions')}>
     <ShieldCheck size={14} />
     <select aria-label={t('device.mode')} value={options.modeId || fallback} onChange={event => chooseMode(event.target.value)}>
-      {!fallback && <option value="">{t('device.hostDefault')}</option>}
+      {!fallback && <option value="">{t('device.computerDefault')}</option>}
       {modes.map(id => <option key={id} value={id}>{Object.hasOwn(permissions, id) ? t(permissions[id]) : id}</option>)}
     </select><ChevronDown size={12} />
   </label>;

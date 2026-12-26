@@ -1,7 +1,7 @@
 import { projectAgents } from '@/client/application/agent/projectAgents';
 import { reduceLiveBatch } from '@/client/application/agent/liveBatch';
 import { cloudWorkbench, type PresencePayload } from '@/client/application/cloudComputers/workbench';
-import type { WebAgentClient } from '@/client/application/agent/client';
+import type { AgentClient } from '@/client/application/agent/client';
 import { AgentProtocolError, runActive, type AgentRun, type AgentSession } from '@/client/application/agent/types';
 import { chatAppsApi, type SlackOrigin } from '@/client/application/agent/chatApps';
 import type { ComputeState, MachinePresence } from '../types';
@@ -86,7 +86,7 @@ export async function runWorkbenchWakeFlow(params: {
 
 /** After a disconnect the VM can sleep before the terminal frame arrives. Only
  * a matching, closed history turn can finish this observer. Never adopt its cursor. */
-async function persistedEnd(client: WebAgentClient, current: AgentRun | undefined, signal: AbortSignal) {
+async function persistedEnd(client: AgentClient, current: AgentRun | undefined, signal: AbortSignal) {
   if (!current) return null;
   const { runs } = await client.history(current.session_id, signal);
   const end = runs.find(r => r.request_id === current.id || r.id === current.id);
@@ -99,12 +99,12 @@ async function persistedEnd(client: WebAgentClient, current: AgentRun | undefine
     tools: end.tools?.length ? end.tools : current.tools };
 }
 
-function hostAsleep(error: unknown) {
+function computerAsleep(error: unknown) {
   return ['cloud_computer_no_host', 'device_unavailable', 'host_run_not_found'].includes(getErrorCode(error) ?? '');
 }
 
 interface Observation {
-  client: WebAgentClient;
+  client: AgentClient;
   remoteSessionId: string;
   runId: string;
   initialSequence: number;
@@ -170,7 +170,7 @@ export async function runSseObservationLoop(params: Observation): Promise<void> 
       await delay(250, signal);
     } catch (error) {
       if (signal.aborted) break;
-      checkHistory = hostAsleep(error);
+      checkHistory = computerAsleep(error);
       if (!canFollowPersistedHistory(error)) {
         setError(formatError(error));
         setReconnecting(false);
@@ -182,18 +182,18 @@ export async function runSseObservationLoop(params: Observation): Promise<void> 
   }
 }
 
-export async function fetchProjectSessionBundle(client: WebAgentClient, signal: AbortSignal): Promise<{
+export async function fetchProjectSessionBundle(client: AgentClient, signal: AbortSignal): Promise<{
   defaultAgentId: string | null;
   sessions: AgentSession[];
   origins: Map<string, SlackOrigin> | null;
 }> {
-  const [agentIds, hostSessions, origins] = await Promise.all([
+  const [agentIds, agentSessions, origins] = await Promise.all([
     projectAgents(client.projectId, signal).catch(() => [] as string[]),
     client.projectSessions(signal),
     chatAppsApi.origins(client.projectId).catch(() => null),
   ]);
   const deduped = new Map<string, AgentSession>();
-  for (const item of hostSessions) deduped.set(item.id, item);
+  for (const item of agentSessions) deduped.set(item.id, item);
   const sessions = [...deduped.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   return { defaultAgentId: agentIds[0] ?? null, sessions, origins };
 }

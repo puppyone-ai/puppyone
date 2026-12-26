@@ -17,7 +17,7 @@ function directoryGroups(directory?: Directory) {
   }
   return projects.map(project => ({
     ...project,
-    // Host submit has no project parameter. Only the default destination can accept a chat.
+    // Server submit has no project parameter. Only the default destination can accept a chat.
     canCreate: project.kind === 'chats' || (projects.length === 1 && project.kind !== 'custom'),
     rows: rows.get(project.id)!,
   }));
@@ -38,7 +38,7 @@ export function PersonalSessions({ workspace, query, onNewChat, twoLine, compact
   workspace: PersonalWorkspaceState; query: string; onNewChat?: () => void;
 }) {
   const { t } = useAdeI18n();
-  const { selected, select, directory, host, providers } = workspace;
+  const { selected, select, directory, computer, providers } = workspace;
   const groups = useMemo(() => directoryGroups(directory), [directory]);
   const icons = useMemo(() => new Map(providers.map(item => [item.id, item.iconKey])), [providers]);
   const hover = useRef<ReturnType<typeof setTimeout>>();
@@ -50,10 +50,10 @@ export function PersonalSessions({ workspace, query, onNewChat, twoLine, compact
     if (!client || workspace.reconnecting || selected?.id === id) return;
     hover.current = setTimeout(() => warmChat(client, id), 120);
   };
-  if (host.status === 'offline') return <OfflineSidebar host={host} folderId={workspace.folder?.id}
+  if (computer.status === 'offline') return <OfflineSidebar computer={computer} folderId={workspace.folder?.id}
     sessions={workspace.offlineSessions} />;
-  if (host.status === 'loading' || (!directory && !workspace.listError && !workspace.error
-    && host.status === 'online' && workspace.folder)) return <AdeSidebarSkeleton />;
+  if (computer.status === 'loading' || (!directory && !workspace.listError && !workspace.error
+    && computer.status === 'online' && workspace.folder)) return <AdeSidebarSkeleton />;
 
   const matches = !query ? groups : groups.map(group => ({
     ...group, rows: group.rows.filter(row => row.title?.toLowerCase().includes(query)),

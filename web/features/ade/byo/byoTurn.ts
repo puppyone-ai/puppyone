@@ -11,7 +11,7 @@ const guidance = {
   workbench_billing_conflict: 'run.billingConflict', workbench_billing_unavailable: 'run.billingUnavailable',
   workbench_access_denied: 'run.denied', personal_agent_ownership_mismatch: 'run.denied',
   workbench_busy: 'run.busy', workbench_requires_recovery: 'run.needsRecovery',
-  workbench_start_timeout: 'run.wakeTimeout', cloud_computer_host_timeout: 'run.hostTimeout',
+  workbench_start_timeout: 'run.wakeTimeout', cloud_computer_host_timeout: 'run.agentTimeout',
   workbench_start_failed: 'run.wakeFailed',
 } as const;
 

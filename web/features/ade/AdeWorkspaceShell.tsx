@@ -120,7 +120,7 @@ function useComputerPanes(runtime: ReturnType<typeof useAdeRuntime>, target: Com
   const panes = useAdePanes(library, libraryState, hasComputer, active && {
     open: !!active.drawer, setOpen: open => active.reveal(open ? active.drawer ?? 'files' : null),
   });
-  // Choose the data adapters together. A missing Host session never falls through to a cloud project.
+  // Choose the data adapters together. A missing Server session never falls through to a cloud project.
   const { content, drawerContent } = useMemo(() => active
     ? { content: <PersonalPane workspace={active} />, drawerContent: <PersonalDrawer workspace={active} /> }
     : { content: <ProjectPanes />, drawerContent: <ContextDrawer /> }, [active]);

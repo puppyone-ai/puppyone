@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AgentWorkbenchController, type ChatTab } from '@/features/agent/workbench/controller';
 import { AgentWorkbench, Workbench } from '@/features/agent/workbench/AgentWorkbench';
 import { useConversationScroll } from '@/features/agent/components/useConversationScroll';
-import { WebAgentClient } from '@/client/application/agent/client';
+import { AgentClient } from '@/client/application/agent/client';
 import { resolveWorkbenchSessionHeaderLayout } from '@/features/agent/workbench/tabLayout';
 import { makeRun } from './fixtures';
 
@@ -20,7 +20,7 @@ const agent = { id: 'agent-1', name: 'Built-in Agent' };
 const history = [{ id: 'session-1', agent_id: agent.id, mode: 'cloud_pi', title: 'Research notes',
   created_at: '2026-10-01T01:00:00Z', updated_at: '2026-10-10T01:00:00Z' }];
 function setup(user = 'user-1', project = 'project-1') {
-  const client = new WebAgentClient(project, agent.id);
+  const client = new AgentClient(project, agent.id);
   vi.spyOn(client, 'sessions').mockResolvedValue(history);
   vi.spyOn(client, 'runs').mockResolvedValue([makeRun({ state: 'succeeded', snapshot: { text: 'Saved response' } })]);
   vi.spyOn(client, 'snapshot').mockResolvedValue(makeRun({ state: 'succeeded', snapshot: { text: 'Saved response' } }));
@@ -192,7 +192,7 @@ it('reloads a restored history tab once agents become available', async () => {
   const { store } = setup();
   store.showHistory();
   await waitFor(() => expect(store.getSnapshot().historyLoading).toBe(false));
-  const client = new WebAgentClient('project-1', agent.id);
+  const client = new AgentClient('project-1', agent.id);
   vi.spyOn(client, 'sessions').mockResolvedValue(history);
   const restored = new AgentWorkbenchController('user-1', 'project-1', () => client);
   const stop = restored.observe(vi.fn());

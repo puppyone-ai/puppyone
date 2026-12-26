@@ -1,4 +1,4 @@
-import type { WebAgentClient } from '@/client/application/agent/client';
+import type { AgentClient } from '@/client/application/agent/client';
 import { AgentProtocolError, pendingQuestion, runActive, runCanApprove, type AgentRun } from '@/client/application/agent/types';
 import { adeT } from '../i18n';
 import type { AdeSessionRef, TranscriptSessionState } from '../types';
@@ -29,7 +29,7 @@ export function canFollowPersistedHistory(error: unknown) {
   return status !== 401 && status !== 403;
 }
 
-export async function readSessionRuns(client: WebAgentClient, session: string, signal: AbortSignal, ref?: AdeSessionRef) {
+export async function readSessionRuns(client: AgentClient, session: string, signal: AbortSignal, ref?: AdeSessionRef) {
   const history = await client.history(session, signal);
   const runs = sortRuns(history.runs);
   const identity = history.session ? history.session.provider_id?.trim() || await client.liveProvider(session, signal)
@@ -40,11 +40,11 @@ export async function readSessionRuns(client: WebAgentClient, session: string, s
   // History uses a session-wide event cursor. Only a live snapshot can supply the
   // correct run cursor, so do not subscribe from history when the snapshot fails.
   if (!signal.aborted && latest && runActive(latest)) {
-    // Channel 1 uses its Host run ID as the recorded command/submission ID;
+    // Channel 1 uses its Server run ID as the recorded command/submission ID;
     // the Agent's turn ID is not a valid live observation cursor or target.
-    const hostId = latest.request_id?.startsWith('host-run-') ? latest.request_id : latest.id;
+    const liveRunId = latest.request_id?.startsWith('host-run-') ? latest.request_id : latest.id;
     try {
-      const live = await client.snapshot(hostId, signal, session);
+      const live = await client.snapshot(liveRunId, signal, session);
       verified &&= verifiedProvider(identity, [live], ref);
       runs[runs.length - 1] = live;
     } catch (error) {
@@ -126,11 +126,11 @@ export function controlFeedback(current: TranscriptSessionState, run: AgentRun) 
 }
 
 export async function sendRunControl(
-  client: WebAgentClient,
+  client: AgentClient,
   { target, resolving, send, pending }: {
     target: AgentRun;
     resolving: string;
-    send: (client: WebAgentClient) => Promise<AgentRun>;
+    send: (client: AgentClient) => Promise<AgentRun>;
     pending: () => boolean;
   },
   accept: (run: AgentRun) => void,
