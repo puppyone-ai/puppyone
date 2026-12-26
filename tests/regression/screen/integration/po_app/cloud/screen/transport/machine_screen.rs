@@ -17,21 +17,27 @@ fn machine_screen_h264_is_decodable_on_the_software_viewer() {
         decoder: Some(openh264::decoder::Decoder::new().unwrap()),
     };
     let mut enc = puppyone_stream::encoder::H264Encoder::open(640, 360, 30, 1500).unwrap();
-    let frame = [15u8, 80, 225, 255].repeat(640 * 360);
-    let idr = enc.encode_bgra(&frame, 640, 360, true, false).unwrap();
-    assert!(dec.decode_annex_b(&idr));
-    #[cfg(not(target_os = "macos"))]
-    let FramePayload::Cpu(image) = slot.take().unwrap();
-    #[cfg(target_os = "macos")]
-    let image = match slot.take().unwrap() {
-        FramePayload::Cpu(image) => image,
-        FramePayload::Hardware(_) => panic!("expected CPU frame"),
-    };
-    assert_eq!(
-        (image.width, image.height, image.bgra.len()),
-        (640, 360, 640 * 360 * 4)
-    );
-    assert!(image.bgra[0] < image.bgra[1] && image.bgra[1] < image.bgra[2]);
+    // Decode the actual Retina-sized IDR and a display rotation on the
+    // same OpenH264 viewer used by Windows. The slot may have just
+    // received a completely different display.
+    for (width, height) in [(640, 360), (1920, 1246), (1246, 1920)] {
+        let size = width as usize * height as usize;
+        let frame = [15u8, 80, 225, 255].repeat(size);
+        let idr = enc.encode_bgra(&frame, width, height, true, false).unwrap();
+        assert!(dec.decode_annex_b(&idr));
+        #[cfg(not(target_os = "macos"))]
+        let FramePayload::Cpu(image) = slot.take().unwrap();
+        #[cfg(target_os = "macos")]
+        let image = match slot.take().unwrap() {
+            FramePayload::Cpu(image) => image,
+            FramePayload::Hardware(_) => panic!("expected CPU frame"),
+        };
+        assert_eq!(
+            (image.width, image.height, image.bgra.len()),
+            (width, height, size * 4)
+        );
+        assert!(image.bgra[0] < image.bgra[1] && image.bgra[1] < image.bgra[2]);
+    }
 }
 
 // Both peers run in this process. Exchange only IPv4 loopback candidates so
@@ -44,7 +50,6 @@ fn loopback_candidate(candidate: &str) -> bool {
 
 // Run the same TURN-only path as production with a private, ephemeral relay.
 async fn local_turn() -> (::webrtc::turn::server::Server, String) {
-    use std::sync::Arc;
     use ::webrtc::{
         turn::{
             auth::{AuthHandler, generate_auth_key},
@@ -56,6 +61,7 @@ async fn local_turn() -> (::webrtc::turn::server::Server, String) {
         },
         util::vnet::net::Net,
     };
+    use std::sync::Arc;
     struct User;
     impl AuthHandler for User {
         fn auth_handle(
@@ -181,6 +187,24 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
         assert!(slot.take().is_some());
         assert!(!client.is_finished());
     }
+    // The sender and receiver measure separate parts of the pipeline.
+    // Wait for a window containing a real data-channel report, then check
+    // that the latest-frame slot is still publishing while input is denied.
+    let report = timeout(Duration::from_secs(8), async {
+        loop {
+            wake.recv().await.unwrap();
+            let r = slot.stats();
+            if r.received_kbps > 0 && r.bitrate_kbps > 0 && r.decoded_fps > 0 && r.encoder_fps > 0 {
+                break r;
+            }
+        }
+    })
+    .await
+    .expect("never received both RTP and sender performance data");
+    eprintln!("personal screen metrics {report:?}");
+    assert!(report.encode_us > 0);
+    assert!(report.write_us > 0);
+    assert!(report.decode_us > 0);
     drop(cmd);
     timeout(Duration::from_secs(5), client)
         .await

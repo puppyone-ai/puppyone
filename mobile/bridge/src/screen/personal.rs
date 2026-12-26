@@ -82,9 +82,6 @@ impl H264Sink for Video {
     fn create_decoder(&self) -> Self {
         self.clone()
     }
-    fn stats(&self) -> StreamStats {
-        StreamStats::default()
-    }
     fn update_stats(&self, _: StreamStats) {}
 }
 impl H264Decoder for Video {

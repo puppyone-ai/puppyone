@@ -730,10 +730,10 @@ impl MachineScreen {
             parts.push(format!("{} fps", self.fps));
         }
         if self.transport == Some(ActiveTransport::WebRtc) {
-            if self.stream_stats.bitrate_kbps > 0 {
+            if self.stream_stats.received_kbps > 0 {
                 parts.push(format!(
                     "{:.1} Mbps",
-                    f64::from(self.stream_stats.bitrate_kbps) / 1000.0
+                    f64::from(self.stream_stats.received_kbps) / 1000.0
                 ));
             }
             if self.stream_stats.loss_permille > 0 {

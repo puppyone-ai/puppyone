@@ -1,94 +1,106 @@
-//! RFC 6184 RTP H.264 depacketizer (Single NAL, STAP-A, FU-A) assembling
-//! complete Annex-B access units ready for macOS VideoToolbox decoding.
+//! RFC 6184 single NAL, STAP-A and FU-A to one bounded Annex-B access
+//! unit. Missing fragments must never be handed to a platform decoder.
+const START: &[u8] = &[0, 0, 0, 1];
+const MAX_UNIT: usize = 16 * 1024 * 1024;
 
-const ANNEX_B_START: [u8; 4] = [0, 0, 0, 1];
+#[derive(Debug)]
+pub(super) struct Damaged;
 
 #[derive(Default)]
 pub(super) struct H264Depacketizer {
-    access_unit: Vec<u8>,
-    fu_buf: Vec<u8>,
-    in_fu: bool,
-    last_timestamp: Option<u32>,
+    data: Vec<u8>,
+    fragment: Option<u8>,
+    timestamp: Option<u32>,
+    discard: bool,
 }
 
 impl H264Depacketizer {
-    /// Feeds one RTP packet payload (`timestamp` + `marker` bit).
-    /// Returns a complete Annex-B access unit once the frame ends (`marker == true`).
-    pub fn push(&mut self, payload: &[u8], timestamp: u32, marker: bool) -> Option<Vec<u8>> {
-        if payload.is_empty() {
-            return None;
+    fn reset(&mut self) {
+        self.data.clear();
+        self.fragment = None;
+        self.discard = false;
+    }
+
+    pub(super) fn lost_packet(&mut self, timestamp: u32) {
+        // A gap between two fragments invalidates the entire picture. A new
+        // timestamp may already be an intact recovery keyframe.
+        self.reset();
+        self.discard = self.timestamp == Some(timestamp);
+    }
+
+    pub(super) fn push(
+        &mut self,
+        payload: &[u8],
+        timestamp: u32,
+        marker: bool,
+    ) -> Result<Option<Vec<u8>>, Damaged> {
+        if self.timestamp != Some(timestamp) {
+            self.reset();
+            self.timestamp = Some(timestamp);
         }
-        // If a new RTP timestamp begins before a marker arrived (lost tail packet),
-        // flush any incomplete fragment so the next access unit starts cleanly.
-        if let Some(prev_ts) = self.last_timestamp
-            && prev_ts != timestamp
+        if self.discard {
+            return Ok(None);
+        }
+        if self.append(payload).is_err() || (marker && self.fragment.is_some()) {
+            self.reset();
+            self.discard = true;
+            return Err(Damaged);
+        }
+        Ok(marker.then(|| std::mem::take(&mut self.data)))
+    }
+
+    fn extend(&mut self, bytes: &[u8]) -> Result<(), Damaged> {
+        if bytes.len() > MAX_UNIT - self.data.len() {
+            return Err(Damaged);
+        }
+        self.data.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn nal(&mut self, data: &[u8]) -> Result<(), Damaged> {
+        if !matches!(data.first(), Some(header) if header & 0x80 == 0 && (1..=23).contains(&(header & 0x1f)))
         {
-            self.access_unit.clear();
-            self.fu_buf.clear();
-            self.in_fu = false;
+            return Err(Damaged);
         }
-        self.last_timestamp = Some(timestamp);
+        self.extend(START)?;
+        self.extend(data)
+    }
 
-        let nal_type = payload[0] & 0x1f;
-        match nal_type {
-            // Single NAL unit packet (1..=23).
-            1..=23 => {
-                self.in_fu = false;
-                self.fu_buf.clear();
-                self.access_unit.extend_from_slice(&ANNEX_B_START);
-                self.access_unit.extend_from_slice(payload);
-            }
-            // STAP-A (24): Single-Time Aggregation Packet containing 1+ length-prefixed NALUs.
-            24 => {
-                self.in_fu = false;
-                self.fu_buf.clear();
-                let mut offset = 1;
-                while offset + 2 <= payload.len() {
-                    let size = u16::from_be_bytes([payload[offset], payload[offset + 1]]) as usize;
-                    offset += 2;
-                    if size == 0 || offset + size > payload.len() {
-                        break;
-                    }
-                    self.access_unit.extend_from_slice(&ANNEX_B_START);
-                    self.access_unit
-                        .extend_from_slice(&payload[offset..offset + size]);
-                    offset += size;
+    fn append(&mut self, payload: &[u8]) -> Result<(), Damaged> {
+        let (&header, rest) = payload.split_first().ok_or(Damaged)?;
+        if header & 0x80 != 0 {
+            return Err(Damaged);
+        }
+        match header & 0x1f {
+            1..=23 if self.fragment.is_none() => self.nal(payload),
+            24 if self.fragment.is_none() && !rest.is_empty() => {
+                let mut bytes = rest;
+                while !bytes.is_empty() {
+                    let (len, remaining) = bytes.split_at_checked(2).ok_or(Damaged)?;
+                    let size = u16::from_be_bytes([len[0], len[1]]) as usize;
+                    let (nal, remaining) = remaining.split_at_checked(size).ok_or(Damaged)?;
+                    self.nal(nal)?;
+                    bytes = remaining;
                 }
+                Ok(())
             }
-            // FU-A (28): Fragmentation Unit spanning multiple RTP packets.
             28 => {
-                if payload.len() < 2 {
-                    return None;
+                let (&flags, fragment) = rest.split_first().ok_or(Damaged)?;
+                let start = flags & 0x80 != 0;
+                let end = flags & 0x40 != 0;
+                let nal = (header & 0xe0) | (flags & 0x1f);
+                if start && !end && self.fragment.is_none() {
+                    self.nal(&[nal])?;
+                    self.fragment = Some(nal);
+                } else if start || self.fragment != Some(nal) {
+                    return Err(Damaged);
                 }
-                let fu_indicator = payload[0];
-                let fu_header = payload[1];
-                let start = (fu_header & 0x80) != 0;
-                let end = (fu_header & 0x40) != 0;
-                let orig_nal_header = (fu_indicator & 0xe0) | (fu_header & 0x1f);
-
-                if start {
-                    self.fu_buf.clear();
-                    self.fu_buf.extend_from_slice(&ANNEX_B_START);
-                    self.fu_buf.push(orig_nal_header);
-                    self.fu_buf.extend_from_slice(&payload[2..]);
-                    self.in_fu = true;
-                } else if self.in_fu {
-                    self.fu_buf.extend_from_slice(&payload[2..]);
+                if end {
+                    self.fragment = None;
                 }
-
-                if end && self.in_fu {
-                    self.access_unit.extend_from_slice(&self.fu_buf);
-                    self.fu_buf.clear();
-                    self.in_fu = false;
-                }
+                self.extend(fragment)
             }
-            _ => {}
-        }
-
-        if marker && !self.access_unit.is_empty() {
-            Some(std::mem::take(&mut self.access_unit))
-        } else {
-            None
+            _ => Err(Damaged),
         }
     }
 }

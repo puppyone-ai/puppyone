@@ -4,12 +4,14 @@
 //! (NDJSON SDP/ICE relay). Decoded Annex-B H.264 access units are handed to the
 //! caller's platform [`H264Sink`] (VideoToolbox on macOS/iOS, MediaCodec on Android).
 pub mod h264_depacketizer;
+mod metrics;
+mod packets;
+mod receive;
 mod signaling;
 mod turn_tls;
 
-use super::{H264Decoder, H264Sink, ScreenCommand, TransportError};
+use super::{H264Sink, ScreenCommand, TransportError};
 use crate::cloud_access::{account::ScreenSocket, computers::sandbox::IceServerSpec};
-use h264_depacketizer::H264Depacketizer;
 use signaling::{ClientSignal, ServerSignal, parse_server_signal, send_signal};
 use std::{
     sync::{
@@ -30,7 +32,6 @@ use webrtc::{
         configuration::RTCConfiguration, peer_connection_state::RTCPeerConnectionState,
         sdp::session_description::RTCSessionDescription,
     },
-    rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication,
     rtp_transceiver::{
         RTCRtpTransceiverInit, rtp_codec::RTPCodecType,
         rtp_transceiver_direction::RTCRtpTransceiverDirection,
@@ -204,26 +205,11 @@ where
             let _ = dc_for_open.send_text(r#"{"t":"pli"}"#).await;
         })
     }));
-    let stats_sink = sink.clone();
+    let reports = metrics::SenderReports::default();
+    let sender_reports = reports.clone();
     dc.on_message(Box::new(move |msg| {
-        let stats_sink = stats_sink.clone();
-        Box::pin(async move {
-            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&msg.data)
-                && v.get("t").and_then(|t| t.as_str()) == Some("s")
-            {
-                let mut cur = stats_sink.stats();
-                if let Some(br) = v.get("br").and_then(|x| x.as_u64()) {
-                    cur.bitrate_kbps = br as u32;
-                }
-                if let Some(fps) = v.get("fps").and_then(|x| x.as_u64()) {
-                    cur.encoder_fps = fps as u32;
-                }
-                if let Some(loss) = v.get("loss").and_then(|x| x.as_u64()) {
-                    cur.loss_permille = loss as u32;
-                }
-                stats_sink.update_stats(cur);
-            }
-        })
+        sender_reports.receive(&msg.data, std::time::Instant::now());
+        Box::pin(async {})
     }));
 
     let connected_once = Arc::new(AtomicBool::new(false));
@@ -295,104 +281,24 @@ where
         })
     }));
 
-    // Handle incoming H.264 RTP track -> platform hardware decode -> sink.
-    let pc_for_pli = Arc::downgrade(&pc);
-    let track_sink = sink.clone();
+    let receiver = Arc::downgrade(&pc);
     let track_conn_flag = Arc::clone(&connected_once);
-    let track_cb = Arc::clone(&on_connected);
     pc.on_track(Box::new(move |track, _, _| {
-        let pc_for_pli = pc_for_pli.clone();
-        let track_sink = track_sink.clone();
-        let track_conn_flag = Arc::clone(&track_conn_flag);
-        let track_cb = Arc::clone(&track_cb);
+        let receiver = receiver.clone();
+        let sink = sink.clone();
+        let connected = Arc::clone(&track_conn_flag);
+        let callback = Arc::clone(&on_connected);
+        let reports = reports.clone();
         Box::pin(async move {
-            if track.kind() != RTPCodecType::Video {
-                return;
-            }
-            // Request an immediate IDR keyframe via RTCP PLI.
-            let media_ssrc = track.ssrc();
-            if let Some(pc_ref) = pc_for_pli.upgrade() {
-                let _ = pc_ref
-                    .write_rtcp(&[Box::new(PictureLossIndication {
-                        sender_ssrc: 0,
-                        media_ssrc,
-                    })])
-                    .await;
-            }
-
-            let mut depkt = H264Depacketizer::default();
-            let mut decoder = track_sink.create_decoder();
-            let mut rtp_buf = vec![0u8; 2048];
-            let mut last_seq: Option<u16> = None;
-            let mut last_pli = std::time::Instant::now();
-            let mut rx_window = std::time::Instant::now();
-            let mut rx_bytes: u64 = 0;
-            let mut rx_pkts: u64 = 0;
-            let mut rx_lost: u64 = 0;
-
-            while let Ok((pkt, _)) = track.read(&mut rtp_buf).await {
-                let seq = pkt.header.sequence_number;
-                rx_bytes = rx_bytes.saturating_add(pkt.payload.len() as u64);
-                rx_pkts = rx_pkts.saturating_add(1);
-                if let Some(prev) = last_seq
-                    && seq != prev.wrapping_add(1)
-                {
-                    let gap = seq.wrapping_sub(prev.wrapping_add(1));
-                    if gap > 0 && gap < 1000 {
-                        rx_lost = rx_lost.saturating_add(u64::from(gap));
-                    }
-                    if let Some(pc_ref) = pc_for_pli.upgrade() {
-                        let _ = pc_ref
-                            .write_rtcp(&[Box::new(PictureLossIndication {
-                                sender_ssrc: 0,
-                                media_ssrc,
-                            })])
-                            .await;
-                        last_pli = std::time::Instant::now();
-                    }
-                }
-                last_seq = Some(seq);
-
-                if rx_window.elapsed() >= Duration::from_secs(1) {
-                    let secs = rx_window.elapsed().as_secs_f64().max(0.1);
-                    let recv_kbps = ((rx_bytes as f64 * 8.0) / (secs * 1000.0)).round() as u32;
-                    let total = rx_pkts + rx_lost;
-                    let loss_permille = (rx_lost * 1000).checked_div(total).unwrap_or(0) as u32;
-                    let mut cur = track_sink.stats();
-                    if cur.bitrate_kbps == 0 {
-                        cur.bitrate_kbps = recv_kbps;
-                    }
-                    if loss_permille > cur.loss_permille {
-                        cur.loss_permille = loss_permille;
-                    }
-                    track_sink.update_stats(cur);
-                    rx_window = std::time::Instant::now();
-                    rx_bytes = 0;
-                    rx_pkts = 0;
-                    rx_lost = 0;
-                }
-
-                if let Some(au) = depkt.push(&pkt.payload, pkt.header.timestamp, pkt.header.marker)
-                {
-                    if decoder.decode_annex_b(&au) {
-                        if !track_conn_flag.swap(true, Ordering::AcqRel)
-                            && let Some(cb) = track_cb.lock().unwrap().take()
-                        {
-                            cb();
-                        }
-                    } else if !track_conn_flag.load(Ordering::Acquire)
-                        && last_pli.elapsed() >= Duration::from_millis(400)
-                        && let Some(pc_ref) = pc_for_pli.upgrade()
+            if track.kind() == RTPCodecType::Video {
+                receive::video(track, receiver, sink, reports, move || {
+                    if !connected.swap(true, Ordering::AcqRel)
+                        && let Some(cb) = callback.lock().unwrap().take()
                     {
-                        let _ = pc_ref
-                            .write_rtcp(&[Box::new(PictureLossIndication {
-                                sender_ssrc: 0,
-                                media_ssrc,
-                            })])
-                            .await;
-                        last_pli = std::time::Instant::now();
+                        cb();
                     }
-                }
+                })
+                .await;
             }
         })
     }));

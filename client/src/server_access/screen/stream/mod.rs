@@ -19,9 +19,17 @@ pub struct ScreenFrame {
 /// Live transport quality telemetry (bitrate, loss, encoder FPS) for HUD diagnostics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StreamStats {
+    /// Sender target, distinct from payload received in the last window.
     pub bitrate_kbps: u32,
+    pub received_kbps: u32,
     pub loss_permille: u32,
     pub encoder_fps: u32,
+    pub decoded_fps: u32,
+    /// Per-frame averages. A zero value means not reported.
+    pub capture_us: u32,
+    pub encode_us: u32,
+    pub write_us: u32,
+    pub decode_us: u32,
 }
 
 /// Transport-agnostic user input and display control commands.
@@ -58,6 +66,5 @@ pub trait H264Sink: Clone + Send + Sync + 'static {
     type Decoder: H264Decoder;
 
     fn create_decoder(&self) -> Self::Decoder;
-    fn stats(&self) -> StreamStats;
     fn update_stats(&self, stats: StreamStats);
 }

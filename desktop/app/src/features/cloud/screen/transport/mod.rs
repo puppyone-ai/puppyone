@@ -54,7 +54,6 @@ impl FrameSlot {
         let _ = self.wake.try_send(());
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // only WebRTC (macOS) reports stats
     pub fn update_stats(&self, stats: StreamStats) {
         *self.stats.lock().unwrap() = stats;
     }
@@ -103,9 +102,6 @@ impl po_client::server_access::screen::stream::H264Sink for FrameSlot {
         }
     }
 
-    fn stats(&self) -> StreamStats {
-        FrameSlot::stats(self)
-    }
 
     fn update_stats(&self, stats: StreamStats) {
         FrameSlot::update_stats(self, stats);
@@ -152,9 +148,6 @@ impl po_client::server_access::screen::stream::H264Sink for FrameSlot {
             slot: self.clone(),
             decoder: openh264::decoder::Decoder::new().ok(),
         }
-    }
-    fn stats(&self) -> StreamStats {
-        FrameSlot::stats(self)
     }
     fn update_stats(&self, stats: StreamStats) {
         FrameSlot::update_stats(self, stats)
