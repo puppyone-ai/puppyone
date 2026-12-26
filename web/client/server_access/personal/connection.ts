@@ -1,6 +1,5 @@
 import { agentMessage } from '@/client/bindings/personal';
 import type { Port, Session } from '@/packages/ssh-wasm/ssh_core';
-import { certificate, hostSocket, type Caller } from '@/client/cloud_access/computerIdentity';
 import type { Run, RunEvent } from '@/client/application/personal/runTypes';
 
 type Reply = { resolve: (result: unknown) => void; reject: (error: Error) => void };
@@ -202,7 +201,12 @@ async function loadBindings() {
   return wasm;
 }
 
-async function start(caller: Caller, registration: string, folder: string, controller: AbortController) {
+interface ServerAdmission {
+  issue: (key: string) => Promise<{ certificate: string; host_key: string }>;
+  open: () => Promise<WebSocket>;
+}
+
+async function start(admission: ServerAdmission, folder: string, controller: AbortController) {
   const { signal } = controller;
   const { Tunnel } = await loadBindings();
   signal.throwIfAborted();
@@ -220,7 +224,7 @@ async function start(caller: Caller, registration: string, folder: string, contr
   // independent proofs. Start both now, but authenticate SSH only when
   // both have succeeded. An early SSH banner goes into the WASM duplex.
   const open = async () => {
-    socket = await hostSocket(caller, 'tunnel', folder, signal);
+    socket = await admission.open();
     signal.throwIfAborted();
     const ws = socket;
     return new Promise<void>((resolve, reject) => {
@@ -246,7 +250,7 @@ async function start(caller: Caller, registration: string, folder: string, contr
       };
     });
   };
-  const [issued] = await Promise.all([certificate(caller, registration, tunnel.public_key(), signal), open()]);
+  const [issued] = await Promise.all([admission.issue(tunnel.public_key()), open()]);
   signal.throwIfAborted();
   const session = await track(tunnel, tunnel.connect(folder, issued.certificate, issued.host_key));
   if (signal.aborted) {
@@ -256,10 +260,10 @@ async function start(caller: Caller, registration: string, folder: string, contr
   return channels(session, controller);
 }
 
-export async function connectServer(caller: Caller, registration: string, folder: string, controller: AbortController) {
+export async function connectServer(admission: ServerAdmission, folder: string, controller: AbortController) {
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
-    return await start(caller, registration, folder, controller);
+    return await start(admission, folder, controller);
   } catch (error) {
     controller.abort();
     throw error;

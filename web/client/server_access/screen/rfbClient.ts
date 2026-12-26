@@ -1,6 +1,6 @@
 'use client';
 
-import { API_BASE_URL } from '@/config/api';
+import { ticketSocket } from '../../bindings/realtime';
 import { raw as sendRaw } from '@/client/bindings/api';
 import type { RfbCommand } from './keys';
 import {
@@ -47,12 +47,6 @@ export interface RfbDiagnosticsStats {
   encoding: string;
   continuousUpdates: boolean;
   fenceSupported: boolean;
-}
-
-export function buildScreenWebSocketUrl(projectId: string): string {
-  const base = API_BASE_URL.replace(/\/+$/, '');
-  const wsBase = base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
-  return `${wsBase}/api/v1/projects/${encodeURIComponent(projectId)}/workbench/screen/stream`;
 }
 
 export async function requestScreenSession(projectId: string, signal?: AbortSignal): Promise<ScreenSessionTicket> {
@@ -214,11 +208,11 @@ export class RfbWebSocketClient {
   private closed = false;
 
   constructor(
-    wsUrl: string,
+    projectId: string,
     ticket: ScreenSessionTicket,
     private readonly callbacks: RfbClientCallbacks,
   ) {
-    this.ws = new WebSocket(wsUrl, [
+    this.ws = ticketSocket(['screens.rfb', projectId], [
       ticket.protocol,
       `${ticket.ticket_protocol_prefix}${ticket.ticket}`,
     ]);

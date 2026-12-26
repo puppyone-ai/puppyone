@@ -11,7 +11,7 @@ import {
   keyEventToKeysym,
   mapPointer,
 } from '@/client/server_access/screen/keys';
-import { buildScreenWebSocketUrl } from '@/client/server_access/screen/rfbClient';
+import { ticketDestination } from '@/client/bindings/realtime';
 
 describe('Cloud Screen RFB 3.8 Decoder & Input Parity', () => {
   it('computes exact aspect-fit geometry and pointer coordinate mapping', () => {
@@ -115,7 +115,7 @@ describe('Cloud Screen RFB 3.8 Decoder & Input Parity', () => {
   });
 
   it('derives ws:// / wss:// Cloud Screen stream URL from API_BASE_URL', () => {
-    const url = buildScreenWebSocketUrl('proj-123');
+    const url = ticketDestination(['screens.rfb', 'proj-123']);
     expect(url).toMatch(/^wss?:\/\/.*\/api\/v1\/projects\/proj-123\/workbench\/screen\/stream$/);
   });
 });

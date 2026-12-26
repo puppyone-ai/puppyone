@@ -23,7 +23,7 @@ class Transport {
   constructor(readonly target: string, _ticket: unknown, readonly events: Events) { clients.push(this); }
 }
 vi.mock('@/client/server_access/screen/rfbClient', () => ({
-  requestScreenSession: ticket, buildScreenWebSocketUrl: (id: string) => `rfb:${id}`,
+  requestScreenSession: ticket,
   get RfbWebSocketClient() { return Transport; },
 }));
 vi.mock('@/client/server_access/screen/webrtcClient', () => ({ offersWebRtc: () => true, get WebRtcScreenClient() { return Transport; } }));
@@ -61,7 +61,7 @@ it('releases held keys before closing, ignores stale callbacks and resets WebRTC
   const { container, rerender } = render(<DrawerScreenPane projectId="a" />);
   await waitFor(() => expect(clients).toHaveLength(1));
   act(() => clients[0]!.events.onDisconnected('no video', true));
-  await waitFor(() => expect(clients[1]?.target).toBe('rfb:a'));
+  await waitFor(() => expect(clients[1]?.target).toBe('a'));
   const rfb = clients[1]!;
   act(() => {
     rfb.events.onConnected(800, 600);

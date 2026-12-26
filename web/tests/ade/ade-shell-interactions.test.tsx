@@ -445,7 +445,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(host.files).not.toHaveBeenCalled();
     await checkPersonalDrawer(container);
     expect(composer.value).toBe('Unsent');
-    await act(async () => host.connect.mock.calls[0][3].abort());
+    await act(async () => host.connect.mock.calls[0][2].abort());
     await waitFor(() => expect(host.connect).toHaveBeenCalledTimes(2));
     expect(container.querySelector('textarea')).toBe(composer);
     expect(composer.value).toBe('Unsent');

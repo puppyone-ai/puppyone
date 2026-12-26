@@ -1,5 +1,5 @@
 import { execute, readyPlan, type Operation, type Plan } from './operations';
-import { apiBlob, publicJson, signedApiResource, apiRequest, apiRawRequest, apiStreamRequest, type ApiRequestOptions } from '@/client/browser/http';
+import { apiBlob, publicJson, submitDeviceProof, signedApiResource, apiRequest, apiRawRequest, apiStreamRequest, type ApiRequestOptions } from '@/client/browser/http';
 
 type Options = Pick<ApiRequestOptions, 'signal' | 'body' | 'headers' | 'timeoutMs' | 'cache' | 'keepalive'>;
 
@@ -52,5 +52,17 @@ export function publicData<T>(operation: ['oauth.finish', string] | ['deployment
   return execute(operation, '', (plan, login) => {
     if (plan.transport !== 'public' && plan.transport !== 'local') throw new Error('invalid_transport');
     return publicJson<T>(plan, login, body);
+  });
+}
+
+export function deviceProof<T>(
+  operation: ['computers.enroll'] | ['computers.certificate', string],
+  owner: string, request: { body: object; signal: AbortSignal; proof?: Record<string, string> },
+) {
+  return execute(operation, '', (plan, login) => {
+    if (plan.transport !== 'proof' || plan.access !== 'cloud' || plan.method !== 'POST') {
+      throw new Error('invalid_transport');
+    }
+    return submitDeviceProof<T>(plan.endpoint, owner, login, request);
   });
 }

@@ -260,3 +260,40 @@ it('finalizes exactly once and returns mixed upload outcomes in original file or
   expect(results.map(({ filename, status }) => [filename, status])).toEqual([['a', 'completed'], ['b', 'failed']]);
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/upload?path=init', '/api/upload?path=complete-batch']);
 });
+
+it('does not replay device proofs or log out an unrelated valid account after a proof rejection', async () => {
+  const fetch = vi.fn().mockResolvedValue(Response.json({ detail: { code: 'bad_device' } }, { status: 401 }));
+  vi.stubGlobal('fetch', fetch);
+  const { deviceProof } = await import('@/client/bindings/api');
+  auth.getSession.mockResolvedValue({ data: { session: { ...session, user: { id: 'owner' } } } });
+  auth.signOut.mockClear();
+  auth.refreshSession.mockClear();
+  const request = { signal: new AbortController().signal, body: { public_key: 'public' } };
+  await expect(deviceProof(['computers.certificate', 'r'], 'owner', request)).rejects.toThrow('bad_device');
+  await expect(deviceProof(['computers.enroll'], 'someone-else', request)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toBe('/api/backend/api/v1/hosts/devices/r/ssh-certificate');
+  expect(auth.signOut).not.toHaveBeenCalled();
+  expect(auth.refreshSession).not.toHaveBeenCalled();
+});
+
+it('opens only the admitted signed relay and closes it with the originating login', async () => {
+  const close = vi.fn();
+  const make = vi.fn();
+  vi.stubGlobal('WebSocket', class {
+    close = close;
+    addEventListener = vi.fn();
+    constructor(url: string, protocols: string[]) { make(url, protocols); }
+  });
+  auth.getSession.mockResolvedValue({ data: { session: { ...session, user: { id: 'owner' } } } });
+  const { openRelay } = await import('@/client/bindings/realtime');
+  const { retireLogin } = await import('@/client/application/login');
+  const request = { owner: 'owner', proof: 'po.example' };
+  await openRelay(['screens.personal', 'target'], request, new AbortController().signal);
+  const [url, protocols] = make.mock.calls[0];
+  expect(new URL(url).pathname).toBe('/api/host-socket/screen/target');
+  expect(url).not.toContain('test-token');
+  expect(protocols).toEqual(['version.v1', 'version.bearer.test-token', 'po.example']);
+  retireLogin();
+  expect(close).toHaveBeenCalledOnce();
+});

@@ -14,6 +14,7 @@
  *   input control when fresh video resumes.
  * - Fullscreen is presentation-only and never sends a remote `resize`.
  */
+import { currentLogin } from '../login';
 import { getErrorCode, getErrorStatus } from '@/features/agent/runtime/errors';
 import { adeT } from '@/features/ade/i18n';
 import type { ComputeState, WorkbenchSandboxInfo } from '@/features/ade/types';
@@ -60,10 +61,18 @@ export class AdeScreenRuntime {
   private preferWebRtc = true;
   private connectionGen = 0;
   private allowReconnect = false;
-  private activeHostCount = 0;
+  private activeViewerCount = 0;
   private backingCanvas: HTMLCanvasElement | null = null;
   private attachedCanvases = new Set<HTMLCanvasElement>();
   private disposed = false;
+  private readonly login = currentLogin();
+
+  private readonly revoke = () => {
+    const listeners = [...this.listeners];
+    this.dispose();
+    this.snapshot = createInitialScreenSnapshot(null);
+    for (const listener of listeners) listener();
+  };
   private readonly getPoolSnapshot: () => PoolSlice;
   readonly input = new ScreenInputState();
 
@@ -231,13 +240,17 @@ export class AdeScreenRuntime {
     }
   }
 
-  bindHost(projectId: string): () => void {
-    this.activeHostCount += 1;
+  bindViewer(projectId: string): () => void {
+    if (this.disposed || this.login.aborted) return () => {};
+    // Attach only when the view commits. Abandoned React renders do not
+    // hold references or own transports. Retained stills die with the login.
+    this.login.addEventListener('abort', this.revoke, { once: true });
+    this.activeViewerCount += 1;
     this.allowReconnect = true;
     if (this.snapshot.targetProjectId !== projectId) this.switchTarget(projectId);
     else this.reconcileTarget();
     return () => {
-      this.activeHostCount = Math.max(0, this.activeHostCount - 1);
+      this.activeViewerCount = Math.max(0, this.activeViewerCount - 1);
     };
   }
 
@@ -345,7 +358,7 @@ export class AdeScreenRuntime {
 
   reconcileTarget() {
     const projectId = this.snapshot.targetProjectId;
-    if (this.disposed || !projectId || this.activeHostCount === 0) return;
+    if (this.disposed || !projectId || this.activeViewerCount === 0) return;
 
     const poolState = this.getPoolSnapshot();
     const compute = poolState.agentCompute?.[projectId] ?? { status: 'cold' as const };
@@ -724,6 +737,7 @@ export class AdeScreenRuntime {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.login.removeEventListener('abort', this.revoke);
     this.connectionGen += 1;
     this.allowReconnect = false;
     for (const ctrl of this.inspectAbort.values()) ctrl.abort();

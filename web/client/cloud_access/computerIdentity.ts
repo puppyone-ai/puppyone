@@ -1,14 +1,16 @@
-import { getApiAccessToken } from '@/client/browser/http';
+import { currentLogin, checkOwner } from '../application/login';
+import { deviceProof } from '../bindings/api';
 
 type Identity = { publicKey: string; privateKey: CryptoKey; clientId?: string };
 export type Caller = Readonly<{ owner: string; clientId: string }>;
 
 // Passing a device label through React must never pass a signing key.
-const credentials = new WeakMap<Caller, CryptoKey>();
+const credentials = new WeakMap<Caller, { key: CryptoKey; login: AbortSignal }>();
 function callerFor(owner: string, key: Identity, clientId: string): Caller {
+  checkOwner(owner);
   if (!uuid.test(clientId)) throw new Error('access');
   const caller = Object.freeze({ owner, clientId });
-  credentials.set(caller, key.privateKey);
+  credentials.set(caller, { key: key.privateKey, login: currentLogin() });
   return caller;
 }
 
@@ -53,32 +55,16 @@ function identity(owner: string, save?: Identity): Promise<Identity | undefined>
 }
 
 export async function knownCaller(owner: string): Promise<Caller | null> {
+  const login = currentLogin();
   const stored = await identity(owner);
+  login.throwIfAborted();
   return stored?.clientId ? callerFor(owner, stored, stored.clientId) : null;
 }
 
-async function token() {
-  const jwt = await getApiAccessToken();
-  if (!jwt) throw new Error('auth');
-  return jwt;
-}
-
-// A device-proof rejection can be HTTP 401 even for a valid login. Keep it
-// local to this connection instead of logging the account out or replaying it.
-async function post<T>(path: string, body: object, signal: AbortSignal, proof?: Record<string, string>): Promise<T> {
-  const result = await fetch('/api/backend/api/v1/hosts/' + path, {
-    method: 'POST', cache: 'no-store', redirect: 'error',
-    headers: { Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json', ...proof },
-    body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-  });
-  if (!result.ok) {
-    const failure = await result.json().catch(() => null);
-    throw new Error(failure?.detail?.code || 'access');
-  }
-  return result.json();
-}
-
-export async function enroll(owner: string, signal: AbortSignal): Promise<Caller> {
+export async function enroll(owner: string, cancelled: AbortSignal): Promise<Caller> {
+  const signal = AbortSignal.any([cancelled, currentLogin()]);
+  signal.throwIfAborted();
+  checkOwner(owner);
   const create = async () => {
     let key = await identity(owner);
     if (!key) {
@@ -86,16 +72,19 @@ export async function enroll(owner: string, signal: AbortSignal): Promise<Caller
       key = { publicKey: base64(await crypto.subtle.exportKey('raw', pair.publicKey)), privateKey: pair.privateKey };
       await identity(owner, key);
     }
+    signal.throwIfAborted();
     if (key.clientId) return callerFor(owner, key, key.clientId);
     const name = 'PuppyOne Web';
     const os = platform();
     const now = timestamp();
     const signature = await sign(key.privateKey, ['puppyone-client-v1', owner, key.publicKey, os, now, name]);
-    const { client_id: clientId } = await post<{ client_id: string }>('clients', {
-      public_key: key.publicKey, name, platform: os, timestamp: now, signature,
-    }, signal);
+    const { client_id: clientId } = await deviceProof<{ client_id: string }>(['computers.enroll'], owner, {
+      signal, body: { public_key: key.publicKey, name, platform: os, timestamp: now, signature },
+    });
+    signal.throwIfAborted();
     if (!uuid.test(clientId)) throw new Error('access');
     await identity(owner, { ...key, clientId });
+    signal.throwIfAborted();
     return callerFor(owner, key, clientId);
   };
   return navigator.locks ? navigator.locks.request('puppyone-web-access', { signal }, create) : create();
@@ -106,31 +95,31 @@ async function proof(caller: Caller, scope: Scope, target: string) {
   const address = 'client:' + caller.clientId;
   const credential = credentials.get(caller);
   if (!credential || !uuid.test(target)) throw new Error('access');
-  const signature = await sign(credential, ['puppyone-host-caller-v1', caller.owner, address, scope, target, now]);
-  return { address, now, signature };
+  credential.login.throwIfAborted();
+  checkOwner(caller.owner);
+  const signature = await sign(credential.key, ['puppyone-host-caller-v1', caller.owner, address, scope, target, now]);
+  credential.login.throwIfAborted();
+  return { address, now, signature, login: credential.login };
 }
 
 export async function certificate(caller: Caller, registration: string, key: string, signal: AbortSignal) {
   const signed = await proof(caller, 'ssh-certificate', registration);
-  return post<{ certificate: string; host_key: string }>(
-    'devices/' + registration + '/ssh-certificate', { public_key: key }, signal, {
+  return deviceProof<{ certificate: string; host_key: string }>(['computers.certificate', registration], caller.owner, {
+    body: { public_key: key },
+    signal: AbortSignal.any([signal, signed.login]),
+    proof: {
       'X-PuppyOne-Device-Id': signed.address,
       'X-PuppyOne-Device-Timestamp': String(signed.now),
       'X-PuppyOne-Device-Signature': signed.signature,
-    });
+    },
+  });
 }
 
-export async function hostSocket(caller: Caller, kind: 'screen' | 'tunnel', target: string, signal: AbortSignal) {
-  const jwt = await token();
+export async function relayProof(caller: Caller, kind: 'screen' | 'tunnel', target: string) {
   const signed = await proof(caller, kind, target);
   const encoded = signed.signature.replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-  const url = new URL('/api/host-socket/' + kind + '/' + target, location.origin);
-  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  signal.throwIfAborted();
-  const socket = new WebSocket(url, [
-    'version.v1', 'version.bearer.' + jwt, ['po', caller.clientId, signed.now, encoded].join('.'),
-  ]);
-  socket.binaryType = 'arraybuffer';
-  signal.addEventListener('abort', () => socket.close(), { once: true });
-  return socket;
+  return {
+    owner: caller.owner, login: signed.login,
+    proof: ['po', caller.clientId, signed.now, encoded].join('.'),
+  };
 }

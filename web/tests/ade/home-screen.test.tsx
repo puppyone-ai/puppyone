@@ -2,6 +2,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SharedMachineScreen } from '@/features/ade/screen/DrawerScreenPane';
+import { retireLogin } from '@/client/application/login';
 import { AdeScreenRuntime } from '@/client/application/screen/screenRuntime';
 import type { AdeMachinePool } from '@/features/ade/store/machinePool';
 import type { ComputeState, WorkbenchSandboxInfo } from '@/features/ade/types';
@@ -32,7 +33,6 @@ class MockTransport {
 
 vi.mock('@/client/server_access/screen/rfbClient', () => ({
   requestScreenSession: mocks.ticket,
-  buildScreenWebSocketUrl: (id: string) => `rfb:${id}`,
   get RfbWebSocketClient() {
     return MockTransport;
   },
@@ -314,4 +314,24 @@ describe('SharedMachineScreen continuity, first-frame safety, resize and billing
       HTMLCanvasElement.prototype.toDataURL = origToDataUrl;
     }
   });
+});
+
+it('clears active control and retained pictures when the account lease ends', async () => {
+  poolState.agentCompute.B = liveG1;
+  render(<SharedMachineScreen projectId="B" hostKind="home" />);
+  await waitFor(() => expect(mocks.clients).toHaveLength(1));
+  const rfb = mocks.clients[0];
+  act(() => {
+    rfb.events.onConnected(1024, 768);
+    rfb.events.onFrame?.(validFrame());
+    sharedScreen.takeControl();
+  });
+  expect(sharedScreen.getSnapshot().interactive).toBe(true);
+  act(retireLogin);
+  expect(rfb.close).toHaveBeenCalledOnce();
+  expect(sharedScreen.getSnapshot()).toMatchObject({
+    interactive: false, ownerUserId: null, hasLiveFrame: false, hasRetainedPicture: false, seen: {},
+  });
+  act(() => rfb.events.onFrame?.(validFrame()));
+  expect(sharedScreen.getSnapshot().hasLiveFrame).toBe(false);
 });

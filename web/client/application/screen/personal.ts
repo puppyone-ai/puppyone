@@ -1,5 +1,7 @@
 import { loadClient, loadedClient } from '../../bindings/runtime';
-import { type Caller, hostSocket } from '../../cloud_access/computerIdentity';
+import { openServerRelay } from '../personal/admission';
+import { currentLogin } from '../login';
+import { type Caller } from '../../cloud_access/computerIdentity';
 import { viewer, type Callbacks } from '../../server_access/screen/personal';
 import { bindScreenControl } from '../../server_access/screen/input';
 
@@ -13,14 +15,15 @@ type Options = Omit<Callbacks, 'input' | 'allowControl'> & {
 };
 
 export function openScreen(
-  target: ScreenTarget, element: HTMLVideoElement, signal: AbortSignal, display: string, options: Options,
+  target: ScreenTarget, element: HTMLVideoElement, cancelled: AbortSignal, display: string, options: Options,
 ) {
+  const signal = AbortSignal.any([cancelled, currentLogin()]);
   const { caller, registration, allowControl } = target;
   const { fail, input } = options;
   async function open() {
     if (!loadedClient()) await loadClient();
     signal.throwIfAborted();
-    const ws = await hostSocket(caller, 'screen', registration, signal);
+    const ws = await openServerRelay(caller, 'screen', registration, signal);
     if (signal.aborted) return;
     let channel: RTCDataChannel | undefined;
     let activate: ScreenInput | undefined;

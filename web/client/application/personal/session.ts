@@ -1,6 +1,8 @@
 import { loadClient, loadedClient } from '../../bindings/runtime';
 import { agentMessage, fileMessage } from '../../bindings/personal';
-import { type Caller, enroll, knownCaller } from '../../cloud_access/computerIdentity';
+import { currentLogin } from '../login';
+import { openServerRelay } from './admission';
+import { type Caller, enroll, knownCaller, certificate } from '../../cloud_access/computerIdentity';
 import { connectServer, type ServerChannel } from '../../server_access/personal/connection';
 import type { Chat, Page, Provider, Run, RunEvent } from './directory';
 
@@ -90,7 +92,14 @@ export class PersonalSession {
 export async function openFolderSession(
   caller: Caller, registration: string, folder: string, controller: AbortController,
 ) {
+  const login = currentLogin();
+  login.addEventListener('abort', () => controller.abort(), { once: true, signal: controller.signal });
   if (!loadedClient()) await loadClient();
   controller.signal.throwIfAborted();
-  return new PersonalSession(await connectServer(caller, registration, folder, controller));
+  const session = await connectServer({
+    issue: key => certificate(caller, registration, key, controller.signal),
+    open: () => openServerRelay(caller, 'tunnel', folder, controller.signal),
+  }, folder, controller);
+  controller.signal.throwIfAborted();
+  return new PersonalSession(session);
 }

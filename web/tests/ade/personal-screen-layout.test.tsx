@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PersonalScreen } from '@/features/ade/personal/PersonalScreen';
-import { hostSocket } from '@/client/cloud_access/computerIdentity';
+import { openServerRelay } from '@/client/application/personal/admission';
 
-vi.mock('@/client/cloud_access/computerIdentity', () => ({ hostSocket: vi.fn() }));
+vi.mock('@/client/application/personal/admission', () => ({ openServerRelay: vi.fn() }));
 vi.mock('@/features/ade/i18n', () => ({ useAdeI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('@/features/ade/drawer/DrawerHeader', () => ({ ScreenSizeButton: () => null }));
 vi.mock('@/features/ade/personal/PersonalSkeleton', () => ({ PersonalSkeleton: () => null }));
@@ -13,7 +13,7 @@ const inventory = { type: 'displays', displays: [{ id: 'A' }, { id: 'B' }], max_
   ticket: 'ticket', control: true };
 function prepare() {
   const sockets: { signal: AbortSignal; socket: WebSocket }[] = [];
-  vi.mocked(hostSocket).mockImplementation(async (_caller, _kind, _host, signal) => {
+  vi.mocked(openServerRelay).mockImplementation(async (_caller, _kind, _host, signal) => {
     const socket = { readyState: WebSocket.OPEN, send: vi.fn() } as unknown as WebSocket;
     sockets.push({ socket, signal });
     return socket;

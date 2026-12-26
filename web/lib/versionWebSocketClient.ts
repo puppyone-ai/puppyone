@@ -22,10 +22,9 @@
  *   Clients that don't recognise a ``type`` should ignore the frame.
  */
 
-import { getApiAccessToken } from '../client/browser/http';
+import { openHistory } from '@/client/bindings/realtime';
+import { currentLogin } from '@/client/application/login';
 import { getProjectHead, getProjectHistory, type VersionCommitInfo } from './contentTreeApi';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:9090';
 
 const _MIN_RECONNECT_DELAY_MS = 1_000;
 const _MAX_RECONNECT_DELAY_MS = 30_000;
@@ -74,6 +73,7 @@ export type VersionNotificationHandler = (event: VersionNotification) => void;
 type ConnectionState = 'connecting' | 'open' | 'closed';
 
 interface ProjectConnection {
+  readonly lifetime: AbortController;
   socket: WebSocket | null;
   state: ConnectionState;
   handlers: Set<VersionNotificationHandler>;
@@ -105,17 +105,12 @@ interface ProjectConnection {
 
 const _connections = new Map<string, ProjectConnection>();
 
-function _wsUrlFor(projectId: string): string {
-  // Convert http(s):// → ws(s)://
-  const httpBase = API_BASE_URL.replace(/\/$/, '');
-  const wsBase = httpBase.replace(/^http(s?):\/\//i, (_m, s) => `ws${s}://`);
-  return `${wsBase}/api/v1/version/${encodeURIComponent(projectId)}/ws`;
-}
-
 function _getOrCreate(projectId: string): ProjectConnection {
   let conn = _connections.get(projectId);
   if (!conn) {
+    const lifetime = new AbortController();
     conn = {
+      lifetime,
       socket: null,
       state: 'closed',
       handlers: new Set(),
@@ -130,6 +125,11 @@ function _getOrCreate(projectId: string): ProjectConnection {
       seenCommitIds: new Map(),
     };
     _connections.set(projectId, conn);
+    const owned = conn;
+    const login = currentLogin();
+    const stop = () => _teardown(projectId, owned);
+    login.addEventListener('abort', stop, { once: true });
+    lifetime.signal.addEventListener('abort', () => login.removeEventListener('abort', stop), { once: true });
   }
   return conn;
 }
@@ -243,37 +243,15 @@ function _backoffDelayMs(attempt: number): number {
   return base + Math.random() * _RECONNECT_JITTER_MS;
 }
 
-/** Pull the ``exp`` claim out of a JWT without verifying. We trust
- *  it because we (a) just got it from supabase-js's session storage,
- *  and (b) only use it to decide *when to recycle* — server-side auth
- *  is what actually enforces validity. Returns ``null`` if the token
- *  is malformed; the caller falls back to ``_MAX_TOKEN_LIFETIME_MS``. */
-function _decodeJwtExpMs(token: string): number | null {
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  try {
-    // Base64url → base64 → utf-8 JSON. ``atob`` is fine for ASCII
-    // claims; if anyone ever puts unicode in ``exp`` we have bigger
-    // problems.
-    const payload = JSON.parse(
-      atob(parts[1].replaceAll('-', '+').replaceAll('_', '/')),
-    );
-    return typeof payload.exp === 'number' ? payload.exp * 1000 : null;
-  } catch {
-    return null;
-  }
-}
-
 function _scheduleTokenRefresh(
   projectId: string,
   conn: ProjectConnection,
-  token: string,
+  expMs: number | null,
 ): void {
   if (conn.refreshTimer) {
     clearTimeout(conn.refreshTimer);
     conn.refreshTimer = null;
   }
-  const expMs = _decodeJwtExpMs(token);
   let delayMs: number;
   if (expMs === null) {
     // Couldn't decode — fall back to "recycle after the cap" so we
@@ -289,7 +267,7 @@ function _scheduleTokenRefresh(
     conn.refreshTimer = null;
     if (conn.socket) {
       // ``onclose`` will schedule the reconnect, which in turn calls
-      // ``getApiAccessToken()`` to pick up the post-refresh JWT.
+      // asks the browser adapter for the current session.
       try {
         conn.socket.close(1000, 'token-refresh');
       } catch {
@@ -310,25 +288,16 @@ async function _connect(projectId: string, conn: ProjectConnection): Promise<voi
   // open parallel sockets, and teardown during auth must invalidate this task.
   const myGen = ++conn.generation;
   conn.state = 'connecting';
-  let token: string | null;
-  try { token = await getApiAccessToken(); }
-  catch { token = null; }
-  if (conn.generation !== myGen || conn.handlers.size === 0) return;
-  if (!token) {
-    // Without a token the upgrade will be 1008'd. Schedule a retry —
-    // user may be in the middle of a session refresh.
-    _scheduleReconnect(projectId, conn);
+  let socket: WebSocket;
+  let expires: number | null;
+  try {
+    ({ socket, expires } = await openHistory(projectId, conn.lifetime.signal));
+  } catch {
+    if (conn.generation === myGen && conn.handlers.size) _scheduleReconnect(projectId, conn);
     return;
   }
-
-  let socket: WebSocket;
-  try {
-    socket = new WebSocket(_wsUrlFor(projectId), [`version.bearer.${token}`]);
-  } catch (err) {
-    // URL parse failure or insecure-context constraint — log and back off.
-    // eslint-disable-next-line no-console
-    console.error('[VersionWS] failed to construct WebSocket', err);
-    _scheduleReconnect(projectId, conn);
+  if (conn.generation !== myGen || !conn.handlers.size) {
+    socket.close();
     return;
   }
 
@@ -343,7 +312,7 @@ async function _connect(projectId: string, conn: ProjectConnection): Promise<voi
     // the next handshake picks up the supabase-js-refreshed JWT,
     // closing the "long-idle socket outlives its token" gap. Tied to
     // ``myGen`` so a teardown / re-open cycle replaces the timer.
-    _scheduleTokenRefresh(projectId, conn, token);
+    _scheduleTokenRefresh(projectId, conn, expires);
     void _reconcileCanonicalHistory(projectId, conn, myGen);
   };
 
@@ -378,7 +347,7 @@ async function _connect(projectId: string, conn: ProjectConnection): Promise<voi
 }
 
 function _scheduleReconnect(projectId: string, conn: ProjectConnection): void {
-  if (conn.reconnectTimer) return;
+  if (conn.reconnectTimer || conn.lifetime.signal.aborted) return;
   const delay = _backoffDelayMs(conn.reconnectAttempts);
   conn.reconnectAttempts += 1;
   conn.reconnectTimer = setTimeout(() => {
@@ -388,6 +357,9 @@ function _scheduleReconnect(projectId: string, conn: ProjectConnection): void {
 }
 
 function _teardown(projectId: string, conn: ProjectConnection): void {
+  if (conn.lifetime.signal.aborted) return;
+  conn.lifetime.abort();
+  conn.handlers.clear();
   if (conn.reconnectTimer) {
     clearTimeout(conn.reconnectTimer);
     conn.reconnectTimer = null;
@@ -409,7 +381,7 @@ function _teardown(projectId: string, conn: ProjectConnection): void {
   conn.reconnectAttempts = 0;
   conn.reconciling = false;
   conn.pendingFrames = [];
-  _connections.delete(projectId);
+  if (_connections.get(projectId) === conn) _connections.delete(projectId);
 }
 
 /**

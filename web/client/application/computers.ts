@@ -1,3 +1,4 @@
+import { currentLogin } from './login';
 import { loadClient, loadedClient, type Client } from '../bindings/runtime';
 import { raw } from '../bindings/api';
 
@@ -167,16 +168,18 @@ export function watchPersonalComputers(owner: string, publish: (snapshot: Invent
   document.addEventListener('visibilitychange', refresh);
   window.addEventListener('focus', refresh);
   window.addEventListener('online', refresh);
-  return {
-    refresh,
-    stop() {
-      if (signal.aborted) return;
-      controller.abort();
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('focus', refresh);
-      window.removeEventListener('online', refresh);
-      list?.free();
-    },
-  };
+  const login = currentLogin();
+  login.addEventListener('abort', stop, { once: true });
+  return { refresh, stop };
+
+  function stop() {
+    login.removeEventListener('abort', stop);
+    if (signal.aborted) return;
+    controller.abort();
+    window.clearTimeout(timer);
+    document.removeEventListener('visibilitychange', refresh);
+    window.removeEventListener('focus', refresh);
+    window.removeEventListener('online', refresh);
+    list?.free();
+  }
 }

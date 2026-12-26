@@ -2,7 +2,6 @@ import { adeT } from '@/features/ade/i18n';
 import type { ComputeState, WorkbenchSandboxInfo } from '@/features/ade/types';
 import {
   RfbWebSocketClient,
-  buildScreenWebSocketUrl,
   type RfbDiagnosticsStats,
 } from '@/client/server_access/screen/rfbClient';
 import type { RfbFramebuffer } from '@/client/server_access/screen/rfbDecoder';
@@ -171,7 +170,7 @@ export function openTransportClient(opts: {
   }
   return {
     kind: 'rfb',
-    client: new RfbWebSocketClient(buildScreenWebSocketUrl(opts.projectId), opts.ticket, {
+    client: new RfbWebSocketClient(opts.projectId, opts.ticket, {
       onConnected: opts.onConnected,
       onFrame: opts.paintFrame,
       onStats: opts.onStats,

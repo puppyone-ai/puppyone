@@ -1,6 +1,5 @@
 import { accessToken, refreshToken, expireLogin } from './credentials';
-import { currentLogin } from '../application/login';
-export { accessToken as getApiAccessToken, accessToken as getAccessToken } from './credentials';
+import { currentLogin, checkOwner } from '../application/login';
 import { createRequestScope, withAbort } from '@/lib/requestScope';
 import { API_BASE_URL } from '@/config/api';
 import { scopedResponseBody } from '@/lib/responseStream';
@@ -301,6 +300,33 @@ export async function publicJson<T>(
     }), scope.signal);
     if (!response.ok) await rejectApiResponse(response, scope.signal);
     return await withAbort(response.json(), scope.signal) as T;
+  } finally {
+    scope.dispose();
+  }
+}
+
+/** A rejected device signature is local to this connection. A 401 here must
+ * never log out the account or replay an enrollment / certificate issuance. */
+export async function submitDeviceProof<T>(endpoint: string, owner: string, login: AbortSignal, request: {
+  body: object; signal: AbortSignal; proof?: Record<string, string>;
+}) {
+  const scope = createRequestScope(request.signal, 15_000, login);
+  try {
+    scope.signal.throwIfAborted();
+    const token = await withAbort(accessToken(), scope.signal);
+    scope.signal.throwIfAborted();
+    if (!token) throw new Error('auth');
+    checkOwner(owner);
+    const result = await withAbort(fetch(buildApiUrl(endpoint), {
+      method: 'POST', cache: 'no-store', redirect: 'error', signal: scope.signal,
+      headers: authenticatedHeaders(token, request.proof),
+      body: JSON.stringify(request.body),
+    }), scope.signal);
+    if (!result.ok) {
+      const failure = await withAbort(result.json().catch(() => null), scope.signal);
+      throw new Error(failure?.detail?.code || 'access');
+    }
+    return await withAbort(result.json(), scope.signal) as T;
   } finally {
     scope.dispose();
   }

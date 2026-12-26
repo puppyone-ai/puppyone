@@ -11,7 +11,8 @@
  * within 12 s, or the streamer reports an error, the caller falls back to
  * RFB with a fresh ticket, as the desktop does.
  */
-import { API_BASE_URL } from '@/config/api';
+import { ticketSocket } from '../../bindings/realtime';
+import { createPeer } from '../../browser/realtime';
 import { screenPeerConfig } from './screenRelay';
 import type { RfbCommand } from './keys';
 import type { RfbDiagnosticsStats, ScreenSessionTicket } from './rfbClient';
@@ -52,12 +53,6 @@ export function offersWebRtc(ticket: WebRtcScreenTicket): boolean {
     ticket.transports.includes('webrtc') &&
     ticket.signal_protocol === SIGNAL_PROTOCOL
   );
-}
-
-export function buildScreenSignalUrl(projectId: string): string {
-  const base = API_BASE_URL.replace(/\/+$/, '');
-  const wsBase = base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
-  return `${wsBase}/api/v1/projects/${encodeURIComponent(projectId)}/workbench/screen/signal`;
 }
 
 /** Desktop `encode_input_command`: compact DataChannel JSON. */
@@ -107,15 +102,15 @@ export class WebRtcScreenClient implements ScreenTransportClient {
     deps: WebRtcDeps = {},
   ) {
     this.video = (deps.video ?? defaultVideo)();
-    this.pc = (deps.peer ?? (config => new RTCPeerConnection(config)))(
+    this.pc = (deps.peer ?? createPeer)(
       screenPeerConfig(ticket.ice_servers),
     );
     this.pc.addTransceiver('video', { direction: 'recvonly' });
     this.dc = this.pc.createDataChannel('input');
-    this.ws = (deps.socket ?? ((url, protocols) => new WebSocket(url, protocols)))(buildScreenSignalUrl(projectId), [
+    this.ws = ticketSocket(['screens.signal', projectId], [
       ticket.signal_protocol ?? SIGNAL_PROTOCOL,
       `${ticket.ticket_protocol_prefix}${ticket.ticket}`,
-    ]);
+    ], deps.socket);
     this.watchdog = setTimeout(() => {
       if (!this.firstFrame) this.end('WebRTC timeout');
     }, FIRST_FRAME_TIMEOUT_MS);

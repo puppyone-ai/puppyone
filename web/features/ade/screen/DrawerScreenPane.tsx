@@ -221,7 +221,7 @@ function useScreenHostEffects(args: {
   const { projectId, screen, screenState, paneRef, canvasRef, stageRef, onMeasureDisplay } = args;
   const [compactToolbar, setCompactToolbar] = useState(false);
 
-  useEffect(() => screen.bindHost(projectId), [projectId, screen]);
+  useEffect(() => screen.bindViewer(projectId), [projectId, screen]);
 
   useEffect(() => {
     const el = canvasRef.current;

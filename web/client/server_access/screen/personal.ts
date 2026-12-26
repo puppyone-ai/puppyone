@@ -1,3 +1,4 @@
+import { createPeer } from '../../browser/realtime';
 import type { DisplaySelection } from '@/packages/client-wasm/client_core';
 import { loadedClient, loadClient } from '@/client/bindings/runtime';
 import { screenPeerConfig } from './screenRelay';
@@ -58,7 +59,7 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
 
   function start(servers: RTCIceServer[]) {
     if (!allowed) onInput?.(null);
-    const pc = new RTCPeerConnection(screenPeerConfig(servers));
+    const pc = createPeer(screenPeerConfig(servers));
     peer = pc;
     pc.addTransceiver('video', { direction: 'recvonly' });
     const input = pc.createDataChannel('input');
