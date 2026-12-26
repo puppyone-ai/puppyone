@@ -15,7 +15,7 @@ pub fn revision(bytes: &[u8]) -> String {
 }
 
 /// The pinned contract.
-pub const CONTRACT: &str = include_str!("../../../../contracts/host-file-protocol-v1.json");
+pub const CONTRACT: &str = include_str!("../../../../../contracts/host-file-protocol-v1.json");
 /// Protocol versions this app speaks (`protocol.supported`).
 pub const PROTOCOL_VERSION: u64 = 1;
 /// `limits`.
@@ -71,7 +71,7 @@ pub fn install_default_agent_launcher(id: &'static str) {
 pub fn default_agent_launcher() -> Option<&'static str> {
     DEFAULT_AGENT_LAUNCHER.get().copied()
 }
-pub use po_contracts::agent::contract::provider_catalog::is_agent_launcher;
+pub use crate::agent::contract::provider_catalog::is_agent_launcher;
 
 /// `ServerFolderCapability`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -247,5 +247,5 @@ impl GitRequest {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/unit/po_transport/protocol.rs"]
+#[path = "../../../../../tests/regression/hosts/unit/po_contracts/server/protocol.rs"]
 mod unit_tests;

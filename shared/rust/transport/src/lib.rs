@@ -3,7 +3,7 @@
 //! This crate knows how to authenticate a request, carry a message and
 //! decode its reply. A caller supplies the session handler or connection.
 //! It owns no UI, application directory, server process or execution engine.
-pub mod access;
+pub use po_contracts::server::{access, protocol};
 pub mod agent_session;
 pub mod auth;
 pub mod control;
@@ -11,7 +11,6 @@ pub mod identity;
 pub mod lines;
 pub mod model_connections;
 pub mod profile;
-pub mod protocol;
 pub mod relay;
 pub mod ssh;
 

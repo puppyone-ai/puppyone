@@ -55,6 +55,7 @@ canonical = [
 "shared/rust/contracts/src/text.rs" = "editor"
 "desktop/file-bench/src/bench.rs" = "editor"
 "desktop/file-bench/" = "editor"
+"shared/rust/contracts/src/server/" = "hosts"
 "shared/rust/transport/" = "hosts"
 "client/src/server_access/" = "hosts"
 "desktop/app/src/features/computers/" = "hosts"

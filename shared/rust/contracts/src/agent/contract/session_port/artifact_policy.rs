@@ -522,15 +522,18 @@ pub fn normalize_artifact_rel_path(raw: &str, workspace_root: Option<&Path>) -> 
         return None;
     }
     let decoded = if trimmed.starts_with("file://") {
-        let parsed = url::Url::parse(trimmed).ok()?;
-        if parsed.scheme() != "file" {
-            return None;
+        // Browser clients have no native filesystem authority. A file URL
+        // cannot name an artifact on a remote computer.
+        #[cfg(target_arch = "wasm32")]
+        return None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let parsed = url::Url::parse(trimmed).ok()?;
+            if parsed.scheme() != "file" {
+                return None;
+            }
+            parsed.to_file_path().ok()?.to_string_lossy().into_owned()
         }
-        parsed
-            .to_file_path()
-            .ok()?
-            .to_string_lossy()
-            .into_owned()
     } else {
         trimmed.to_owned()
     };

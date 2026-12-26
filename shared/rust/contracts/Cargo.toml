@@ -9,6 +9,7 @@ publish = false
 doctest = false
 
 [dependencies]
+sha2 = "0.10"
 po-theme = { path = "../theme" }
 async-channel = "2"
 base64 = "0.22"

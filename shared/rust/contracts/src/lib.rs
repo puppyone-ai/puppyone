@@ -9,6 +9,7 @@ pub mod file_kind;
 pub mod formats;
 pub mod geometry;
 pub mod model;
+pub mod server;
 pub mod text;
 pub mod ui_preferences;
 pub mod wake;

@@ -113,5 +113,5 @@ impl FolderAccess {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/unit/po_transport/access.rs"]
+#[path = "../../../../../tests/regression/hosts/unit/po_contracts/server/access.rs"]
 mod unit_tests;
