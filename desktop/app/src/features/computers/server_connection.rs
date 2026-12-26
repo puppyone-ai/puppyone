@@ -8,6 +8,7 @@ use super::server_process;
 use gpui::*;
 use po_client::application::computers::registration::{Account, Payments, callbacks, registration};
 use po_client::application::computers::sharing::FolderChange;
+use po_client::application::computers::presence::{AutomaticAccess, ConnectionProgress, PresenceStep};
 use po_client::cloud_access::account::model::Binding;
 pub use po_client::server_access::local::{LocalServerStatus, SharedFolder};
 use po_client::server_access::{
@@ -76,8 +77,7 @@ pub struct LocalServerConnection {
     peer: Option<LocalServer>,
     connecting: bool,
     announcing: bool,
-    automatic_access_enabled: bool,
-    presence_retry: Option<std::time::Instant>,
+    automatic: AutomaticAccess,
     /// The account the host may borrow, as the App last saw it.
     account: Account,
     pub status: Option<LocalServerStatus>,
@@ -115,9 +115,8 @@ pub fn global(cx: &mut App) -> Entity<LocalServerConnection> {
         peer: None,
         connecting: false,
         announcing: false,
-        automatic_access_enabled: false,
+        automatic: AutomaticAccess::default(),
         automatic_presence: crate::platform::paths::automatic_server_presence(),
-        presence_retry: None,
         account: Arc::default(),
         status: None,
         status_events: 0,
@@ -158,7 +157,7 @@ impl LocalServerConnection {
             .replace(sign_in.clone())
             .is_some_and(|lent| lent != sign_in)
         {
-            self.presence_retry = None;
+            self.automatic.retry_now();
             self.models_changed();
         }
         let previous = self.last_user.replace(user.clone());
@@ -171,7 +170,7 @@ impl LocalServerConnection {
         }
         // Switching directly is serialized inside ensurePresence. A delayed
         // stop for the old user must not disconnect the next one.
-        if (user.is_none() || !self.automatic_access_enabled) && self.peer.is_some() {
+        if (user.is_none() || !self.automatic.enabled()) && self.peer.is_some() {
             self.call(LocalCommand::StopSharing, cx, |s, _, cx| s.refresh(cx));
         }
     }
@@ -202,13 +201,8 @@ impl LocalServerConnection {
             return;
         }
         self.sync_account(cx);
-        let changed = std::mem::replace(&mut self.automatic_access_enabled, enabled) != enabled;
-        if changed && !enabled {
-            self.presence_retry = None;
+        if self.automatic.set_enabled(enabled) {
             self.call(LocalCommand::StopSharing, cx, |s, _, cx| s.refresh(cx));
-        }
-        if changed && enabled {
-            self.presence_retry = None;
         }
         if !enabled || self.announcing || self.connecting || (cfg!(test) && !self.dir.is_dir()) {
             return;
@@ -219,37 +213,29 @@ impl LocalServerConnection {
         if !self.may_share(cx) || !self.automatic_presence {
             return;
         }
-        let api = binding.environment.api().trim_end_matches('/').to_owned();
-        if self
-            .presence_retry
-            .is_some_and(|t| t.elapsed() < super::REFRESH)
-        {
-            return;
-        }
-        if !self.peer.as_ref().is_some_and(|p| !p.is_closed()) {
-            self.presence_retry = Some(std::time::Instant::now());
-            self.ensure(true, cx);
-            return;
-        }
-        if self.status.as_ref().is_some_and(|status| {
-            (!status.home_pending || status.paused)
-                && status.deployment.as_deref() == Some(&api)
-                && status
-                    .registered
-                    .as_ref()
-                    .is_some_and(|o| o.account_id == binding.user)
-        }) {
-            return;
+        let attached = self.peer.as_ref().is_some_and(|p| !p.is_closed());
+        let step = self
+            .automatic
+            .next_step(&binding, attached, self.status.as_ref());
+        match step {
+            PresenceStep::Wait => return,
+            PresenceStep::Attach => {
+                self.automatic.back_off(super::REFRESH);
+                self.ensure(true, cx);
+                return;
+            }
+            PresenceStep::Configure(_) | PresenceStep::Register => {}
         }
         let scope = self.lent.clone();
         self.announcing = true;
-        if self.status.as_ref().and_then(|s| s.deployment.as_deref()) != Some(api.as_str()) {
+        cx.notify();
+        if let PresenceStep::Configure(api) = step {
             self.call(
                 LocalCommand::Configure(api.clone()),
                 cx,
                 move |s, reply, cx| {
                     s.announcing = false;
-                    if scope == s.lent && s.automatic_access_enabled {
+                    if scope == s.lent && s.automatic.enabled() {
                         if let Some(status) =
                             reply.ok().and_then(|r| serde_json::from_value(r).ok())
                         {
@@ -259,12 +245,13 @@ impl LocalServerConnection {
                             if s.status.as_ref().and_then(|it| it.deployment.as_deref())
                                 == Some(api.as_str())
                             {
+                                s.automatic.retry_now();
                                 s.ensure_presence(true, cx);
                             } else {
-                                s.presence_retry = Some(std::time::Instant::now());
+                                s.automatic.back_off(super::REFRESH);
                             }
                         } else {
-                            s.presence_retry = Some(std::time::Instant::now());
+                            s.automatic.back_off(super::REFRESH);
                         }
                     }
                 },
@@ -280,7 +267,7 @@ impl LocalServerConnection {
                 if scope != s.lent {
                     return;
                 }
-                if !s.automatic_access_enabled {
+                if !s.automatic.enabled() {
                     // A preceding stop can race the IPC response. A late success
                     // must not restore the opt-out user's registration.
                     s.call(LocalCommand::StopSharing, cx, |s, _, cx| s.refresh(cx));
@@ -290,15 +277,17 @@ impl LocalServerConnection {
                     .ok()
                     .and_then(|r| serde_json::from_value::<LocalServerStatus>(r).ok())
                 {
-                    if status.home_pending {
-                        s.presence_retry = Some(std::time::Instant::now());
+                    if status.home_pending || (status.state == "off" && !status.paused) {
+                        s.automatic.back_off(super::REFRESH);
+                    } else {
+                        s.automatic.retry_now();
                     }
                     if since == s.status_events {
                         s.status = Some(status);
                     }
                     s.sync_owner_paths(cx);
                 } else {
-                    s.presence_retry = Some(std::time::Instant::now());
+                    s.automatic.back_off(super::REFRESH);
                 }
             },
         );
@@ -392,6 +381,7 @@ impl LocalServerConnection {
         let manage_server = !crate::features::ui_templates::developer_mode();
         self.sync_account(cx);
         self.connecting = true;
+        cx.notify();
         let state = self.dir.clone();
         let account = self.account.clone();
         let models = crate::features::model_connections::installed(cx);
@@ -505,13 +495,15 @@ impl LocalServerConnection {
                         );
                     }
                     s.peer = Some(peer);
-                    s.presence_retry = None;
+                    s.automatic.retry_now();
                     s.status = serde_json::from_value(status).ok();
                     s.sync_owner_paths(cx);
                     super::agent_scope::shared_agent_scope(cx).sync_from_status(s.status.as_ref());
-                    if s.automatic_access_enabled {
+                    if s.automatic.enabled() {
                         s.ensure_presence(true, cx);
                     }
+                } else {
+                    s.automatic.back_off(super::REFRESH);
                 }
                 cx.notify();
             });
@@ -670,7 +662,7 @@ impl LocalServerConnection {
         super::LocalMachine {
             device_id,
             resolving: !recovering
-                && self.automatic_access_enabled
+                && self.automatic.enabled()
                 && (self.connecting || self.announcing)
                 && status
                     .and_then(|s| s.registered.as_ref())
@@ -1030,17 +1022,34 @@ impl LocalServerConnection {
         // the disposable runner. No real identity or Cloud is involved.
         self.automatic_presence = true;
     }
-    /// The host's status, or sharing off when no host is running.
+    /// Do not display a dead peer's last online status or its old grants.
     pub fn sharing(&self) -> Option<LocalServerStatus> {
-        self.status.clone().or_else(|| {
-            (!self.connecting && self.peer.as_ref().is_none_or(|p| p.is_closed())).then(|| {
-                LocalServerStatus {
-                    state: "off".into(),
-                    ..Default::default()
-                }
-            })
+        let disconnected = self.peer.as_ref().is_some_and(LocalServer::is_closed);
+        if !disconnected && self.status.is_some() {
+            return self.status.clone();
+        }
+        (!self.connecting).then(|| LocalServerStatus {
+            state: "off".into(),
+            ..Default::default()
         })
     }
+
+    pub fn progress(&self, status: Option<&LocalServerStatus>) -> Option<ConnectionProgress> {
+        self.lent.as_ref()?.as_ref()?;
+        if !self.automatic_presence {
+            return None;
+        }
+        self.automatic
+            .progress(status, self.connecting || self.announcing)
+    }
+
+    pub fn retry_connection(&mut self, cx: &mut Context<Self>) {
+        if self.automatic.enabled() {
+            self.automatic.retry_now();
+            self.ensure_presence(true, cx);
+        }
+    }
+
     /// This installation's login entry, where the OS supports it.
     pub fn autostart() -> Option<server_process::Autostart> {
         server_process::autostart()

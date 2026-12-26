@@ -17,6 +17,7 @@ use gpui_kit::{
     component::Sizable as _,
 };
 
+use po_client::application::computers::presence::ConnectionProgress;
 mod access_dialog;
 pub(in crate::features::settings) use access_dialog::AccessDialog;
 use access_dialog::{Action, mention_text};
@@ -159,8 +160,9 @@ impl SettingsWorkspaceSurface {
         let paused = status.is_some_and(|s| s.paused);
         // Connection status already shows the spinner text while the Server starts.
         // Keep the same explanatory line and card height through sign-in.
-        let detail = match (state.access, status) {
-            (Access::Checking, None) => "hosts.settings.verified",
+        let detail = match (state.access, status, state.progress) {
+            (Access::Checking, None, _) => "hosts.settings.verified",
+            (_, _, Some(ConnectionProgress::RetryPending)) => "hosts.settings.reconnectFailure",
             _ => state.reason.unwrap_or("hosts.settings.verified"),
         };
         let mut device = computer_row(
@@ -168,10 +170,13 @@ impl SettingsWorkspaceSurface {
             "this-computer",
             ComputerIdentity::local_default(),
             state.name.clone(),
-            if status.is_some_and(|s| s.state == "outdated") {
-                tr("hosts.catalog.offline")
-            } else {
-                computers::connection_status(status)
+            match state.progress {
+                Some(ConnectionProgress::Connecting) => tr("hosts.sharing.connecting"),
+                Some(ConnectionProgress::RetryPending) => tr("hosts.catalog.offline"),
+                None if status.is_some_and(|s| s.state == "outdated") => {
+                    tr("hosts.catalog.offline")
+                }
+                None => computers::connection_status(status),
             },
             online,
             Some(tr(detail).to_owned()),
@@ -204,7 +209,17 @@ impl SettingsWorkspaceSurface {
                     })),
             );
         }
-        if state.reconnect {
+        if state.progress == Some(ConnectionProgress::RetryPending) {
+            device = device.child(
+                Button::new("sharing-retry")
+                    .debug_selector(|| "sharing-retry".into())
+                    .label(tr("common.action.retry"))
+                    .disabled(state.pending)
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        computers::local_server(cx).update(cx, |l, cx| l.retry_connection(cx));
+                    })),
+            );
+        } else if state.reconnect {
             device = device.child(
                 Button::new("sharing-reconnect")
                     .debug_selector(|| "sharing-reconnect".into())
@@ -643,6 +658,7 @@ struct LocalAccess {
     can_pause: bool,
     pending: bool,
     reconnect: bool,
+    progress: Option<ConnectionProgress>,
     reason: Option<&'static str>,
     rows: Option<Vec<computers::SharedRow>>,
     home: Option<String>,
@@ -709,6 +725,9 @@ impl LocalAccess {
             Access::Ready if paused => Some("hosts.settings.resumeHint"),
             _ => None,
         };
+        let progress = link
+            .filter(|_| can_extend && !paused)
+            .and_then(|link| link.progress(status));
         let home_pending = can_extend && !paused && status.is_some_and(|s| s.home_pending);
 
         Self {
@@ -719,6 +738,7 @@ impl LocalAccess {
             can_pause,
             pending,
             reconnect: reconnect && !restart,
+            progress,
             reason,
             rows,
             home: home_access.map(|f| f.id.clone()),
@@ -1057,3 +1077,7 @@ fn computer_row(
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/settings/component/po_app/settings/main/other_computers_settings_view.rs"]
 mod component_tests;
+
+#[cfg(test)]
+#[path = "../../../../../../tests/regression/settings/integration/po_app/settings/main/other_computers_settings_view.rs"]
+mod integration_tests;

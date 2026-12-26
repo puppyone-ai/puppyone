@@ -24,9 +24,9 @@ impl Render for Page {
         }))
     }
 }
-struct Fixture {
-    cx: VisualTestContext,
-    text: Arc<RecordingText>,
+pub(super) struct Fixture {
+    pub(super) cx: VisualTestContext,
+    pub(super) text: Arc<RecordingText>,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -34,7 +34,7 @@ impl Drop for Fixture {
     }
 }
 impl Fixture {
-    fn mount(signed_in: bool) -> Self {
+    pub(super) fn mount(signed_in: bool) -> Self {
         let text = Arc::new(RecordingText::default());
         let app =
             TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text.clone());
@@ -87,7 +87,7 @@ impl Fixture {
         fixture.draw();
         fixture
     }
-    fn draw(&mut self) {
+    pub(super) fn draw(&mut self) {
         self.cx.update(|w, cx| {
             w.draw(cx).clear(cx);
         });
@@ -102,7 +102,7 @@ impl Fixture {
         self.cx.run_until_parked();
         self.draw();
     }
-    fn said(&self, expected: &str) -> bool {
+    pub(super) fn said(&self, expected: &str) -> bool {
         self.text
             .0
             .lock()
