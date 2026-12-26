@@ -46,4 +46,4 @@ npm run test:unit -- tests/agent tests/ade
 
 浏览器按登录生命周期持有目录和选屏句柄，释放时调用 `free()`。Web 的长效账号凭据与签名私钥留在浏览器适配器内。操作计划不会向 React 暴露任意网络请求能力。只有上表最后四项纯计算支持兼容回放。模块加载失败时，登录、目录、业务请求和个人会话都停止。`tests/workspace/required-client.test.ts` 验证这一点。
 
-添加新操作时先在仓库根目录的 `client/src/cloud_access/operations.json` 或 `client/src/server_access/operations.json` 登记一个名字，再通过所属模块实现具体动作。运行 `npm run wasm:build` 生成类型和清单。`packages/client-wasm/operations.ts` 由生成器维护，修改源表后要随生成文件一并提交。`npm run ssh-wasm:build` 只在 SSH 绑定或传输依赖改变时需要，编译环节还需要支持 wasm32 的 Clang。
+添加新操作时先在仓库根目录的 `client/src/cloud_access/operations.json` 或 `client/src/server_access/operations.json` 登记一个名字，再通过所属模块实现具体动作。运行 `npm run wasm:build` 生成类型和清单。Cloud 在只检出 `web/` 时，也能用生成的 `packages/client-wasm/requests.json` 逐项核对 OpenAPI。浏览器运行时由 Rust 解析操作，界面不读取这份测试数据。`packages/client-wasm/operations.ts` 由生成器维护，修改源表后要随生成文件一并提交。`npm run ssh-wasm:build` 只在 SSH 绑定或传输依赖改变时需要，编译环节还需要支持 wasm32 的 Clang。

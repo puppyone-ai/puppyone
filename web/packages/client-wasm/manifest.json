@@ -5,6 +5,7 @@
   "wasm/src/lib.rs": "d862b8702eca47afb6f9f149b9a872739a8f5e99f061841d99f1818635f9ebde",
   "wasm/src/screen.rs": "6bcfcb14d82ee87749225c9818ba7b4c8f1cecd6b776bb3ff92f914e528f0d5c",
   "packages/client-wasm/operations.ts": "26f4dbf4da8937d694287c084795d6b8de505c7d8173891285182208e5e79a93",
+  "packages/client-wasm/requests.json": "8fa9cd4a88b2944092584a1876759b7d30eaeddd529a5253cf1b4e121784a106",
   "packages/client-wasm/client_core.js": "b635129d4afb90971acb3cab03a009f81961a0f6cb29b7e502f85d359312df41",
   "packages/client-wasm/client_core.d.ts": "5865c348e156513c803260f55e4771ec158a1d36db2e218296d8a34449f92155",
   "packages/client-wasm/client_core_bg.wasm": "fd4eca57a00fc7a4fc18447d4edd578ccd4a14b3a4a419b4ba36a0a71ee9a050",
