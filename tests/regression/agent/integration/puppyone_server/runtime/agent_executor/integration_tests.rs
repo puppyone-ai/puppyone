@@ -7,7 +7,7 @@ use crate::agent::contract::session_port::{
 };
 use crate::runtime::channel1::fake_with_agent_executor;
 use crate::workspace::hosts::remote::ServerConnections;
-use crate::workspace::hosts::testing::FOLDER;
+use po_server_runtime::testing::FOLDER;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 

@@ -8,12 +8,8 @@ use crate::cloud::auth::{
     Broker, Cancellation,
     model::{ApiRequest, Binding},
 };
-use crate::workspace::hosts::{
-    control::{self, Handler, Peer},
-    process::{SERVER_ARGUMENT, state_dir},
-    registry::Execution,
-    remote::runtime,
-};
+use crate::workspace::hosts::{control::{self, Handler, Peer}, access::Execution, remote::runtime};
+use po_server_runtime::process::{SERVER_ARGUMENT, state_dir};
 use gpui::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -301,7 +297,7 @@ fn desktop(account: Account, payments: Payments) -> Handler {
                         .as_str()
                         .unwrap_or("GET")
                         .to_owned();
-                    if !crate::workspace::hosts::service::is_host_route(&route) {
+                    if !po_transport::control::is_registration_route(&route) {
                         return Err("This request is not available to the host service.".into());
                     }
                     let method = reqwest::Method::from_bytes(method.as_bytes())
@@ -576,7 +572,7 @@ impl LocalServerConnection {
         }
 
         // A computer that shares something restarts its host when the App opens.
-        let start = start || crate::workspace::hosts::service::ServerService::has_state(&self.dir);
+        let start = start || po_server_runtime::service::ServerService::has_state(&self.dir);
         if !start {
             return;
         }
@@ -916,7 +912,7 @@ impl LocalServerConnection {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let computer = self.name.clone();
-        let platform = crate::workspace::hosts::service::platform();
+        let platform = po_transport::control::platform();
         let login = self.lent.clone();
         self.call(
             "identityRegister",
@@ -1181,7 +1177,7 @@ impl LocalServerConnection {
         let (device, id) = (owner.device_id.clone(), folder.folder_id.clone());
         let root = folder.root_path.clone();
         let cloud = move || -> Result<(), String> {
-            if personal && !crate::workspace::hosts::registry::eligible_owner_path(&root) {
+            if personal && !po_transport::profile::eligible_owner_path(&root) {
                 return Err("folder_unavailable".into());
             }
             let (broker, binding) =
@@ -1323,13 +1319,13 @@ impl LocalServerConnection {
     }
     /// `host:autostart`: this installation's login entry, where the
     /// system has one.
-    pub fn autostart() -> Option<crate::workspace::hosts::process::Autostart> {
+    pub fn autostart() -> Option<po_server_runtime::process::Autostart> {
         if crate::features::ui_templates::developer_mode() {
             return None;
         }
         let program = std::env::current_exe().ok()?;
         let home = crate::platform::paths::home_dir();
-        Some(crate::workspace::hosts::process::Autostart::new(
+        Some(po_server_runtime::process::Autostart::new(
             &home, &program,
         ))
         .filter(|a| a.supported())
@@ -1414,7 +1410,7 @@ impl LocalServerConnection {
 
 /// `setHostAutostart`: what to say when starting at login did not take.
 pub fn start_at_login(
-    autostart: &crate::workspace::hosts::process::Autostart,
+    autostart: &po_server_runtime::process::Autostart,
     enabled: bool,
 ) -> Option<&'static str> {
     (autostart.set(enabled) != enabled).then_some("hosts.sharing.startAtLoginFailure")

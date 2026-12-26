@@ -70,7 +70,7 @@
       "method": "POST",
       "path": "/api/v1/ai/model-tokens",
       "sources": [
-        "desktop/app/src/features/computers/server_connection.rs:256"
+        "desktop/app/src/features/computers/server_connection.rs:252"
       ]
     },
     {
@@ -242,8 +242,8 @@
       "method": "GET",
       "path": "/api/v1/hosts",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:513",
-        "desktop/app/src/features/computers/server_connection.rs:1201",
+        "core/workspace/src/workspace/hosts/remote.rs:463",
+        "desktop/app/src/features/computers/server_connection.rs:1197",
         "shared/rust/transport/src/auth/service.rs:889"
       ]
     },
@@ -272,14 +272,14 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:68"
+        "server/runtime/src/service.rs:59"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/access/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:433"
+        "core/workspace/src/workspace/hosts/remote.rs:383"
       ]
     },
     {
@@ -370,29 +370,29 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/device-challenge",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:815"
+        "server/runtime/src/connector.rs:815"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1038",
-        "core/workspace/src/workspace/hosts/service.rs:1147"
+        "server/runtime/src/service.rs:1011",
+        "server/runtime/src/service.rs:1120"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1229"
+        "server/runtime/src/service.rs:1202"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "desktop/app/src/features/computers/server_connection.rs:1221"
+        "desktop/app/src/features/computers/server_connection.rs:1217"
       ]
     },
     {
@@ -420,7 +420,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:491"
+        "core/workspace/src/workspace/hosts/remote.rs:441"
       ]
     },
     {
@@ -441,7 +441,7 @@
       "method": "GET",
       "path": "/api/v1/hosts/ssh-authority",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:845"
+        "server/runtime/src/connector.rs:845"
       ]
     },
     {
@@ -845,8 +845,8 @@
     {
       "path": "/api/v1/hosts/devices/{param}/connect",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:119",
-        "core/workspace/src/workspace/hosts/connector.rs:129"
+        "server/runtime/src/connector.rs:119",
+        "server/runtime/src/connector.rs:129"
       ]
     },
     {
@@ -858,14 +858,14 @@
     {
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:966",
-        "core/workspace/src/workspace/hosts/testing.rs:246"
+        "core/workspace/src/workspace/hosts/remote.rs:876",
+        "server/runtime/src/testing.rs:246"
       ]
     },
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:968"
+        "core/workspace/src/workspace/hosts/remote.rs:878"
       ]
     },
     {

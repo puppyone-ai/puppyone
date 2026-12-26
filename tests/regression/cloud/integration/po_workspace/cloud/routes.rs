@@ -4,12 +4,8 @@ use po_transport::auth::{Error, Routes};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::{handshake, protocol::Role};
 use url::Url;
-use crate::workspace::hosts::{
-    protocol::Request,
-    remote::Cloud,
-    ssh::{Access, new_key, public_line},
-    testing::{DEVICE, FOLDER, fake},
-};
+use crate::workspace::hosts::{protocol::Request, remote::Cloud, ssh::{Access, new_key, public_line}};
+use po_server_runtime::testing::{DEVICE, FOLDER, fake};
 use futures_util::StreamExt;
 use std::sync::Arc;
 use tokio::{

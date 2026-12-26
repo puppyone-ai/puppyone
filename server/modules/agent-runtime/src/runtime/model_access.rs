@@ -14,9 +14,9 @@ use super::records::{OWNER_HEADER, records_target};
 use crate::agent::model_connections::server_access::{
     ServerAccess, ServerAccessSource, ServerSession, Issuing, ModelToken, host_binding,
 };
-use crate::workspace::hosts::identity::DeviceIdentity;
-use crate::workspace::hosts::process::state_dir;
-use crate::workspace::hosts::service::{ServerService, Keys};
+use po_server_runtime::identity::DeviceIdentity;
+use po_server_runtime::process::state_dir;
+use po_server_runtime::service::{ServerService, Keys};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -94,7 +94,7 @@ pub struct DeviceOwner {
     client: reqwest::Client,
 }
 impl DeviceOwner {
-    fn active(&self) -> Option<(String, crate::workspace::hosts::identity::Owner)> {
+    fn active(&self) -> Option<(String, po_server_runtime::identity::Owner)> {
         let (deployment, owner) = ServerService::active_device(&self.state)?;
         let deployment = deployment.trim_end_matches('/').to_owned();
         match &self.deployment {

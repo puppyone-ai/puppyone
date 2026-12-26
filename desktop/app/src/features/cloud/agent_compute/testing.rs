@@ -15,7 +15,7 @@ use puppyone_server::runtime::channel1::{
 };
 use crate::workspace::hosts::remote::ServerConnections;
 use puppyone_server::runtime::channel1::fake_with_agent_executor;
-use crate::workspace::hosts::testing::DEVICE;
+use po_server_runtime::testing::DEVICE;
 use gpui::{App, Entity};
 use po_client::features::session_ports::cloud_computer::{
     Access, agent_icon_key, agent_label, built_in_agent, cloud_agent, is_built_in_agent,

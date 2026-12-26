@@ -1,6 +1,6 @@
 //! Resolve the native shell and forward only its public environment.
 use po_platform::platform;
-use po_workspace::workspace::hosts::exec::Prepared;
+use po_platform::platform::sandbox::Prepared;
 
 pub(super) fn prepare(command: &str) -> Result<Prepared, &'static str> {
     let (program, args) =

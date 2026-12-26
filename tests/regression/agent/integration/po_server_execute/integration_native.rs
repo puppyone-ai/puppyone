@@ -1,6 +1,6 @@
 use po_server_execute::NativeShell;
 use po_platform::platform::{paths, process};
-use po_workspace::workspace::hosts::exec::{Execution, Run};
+use po_platform::platform::sandbox::{Execution, Run};
 
 #[test]
 fn only_a_scoped_command_at_the_owner_home_is_prepared() {

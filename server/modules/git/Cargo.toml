@@ -10,4 +10,10 @@ description = "Sandboxed Git operations for shared folders"
 doctest = false
 
 [dependencies]
-po-workspace = { path = "../../../core/workspace" }
+po-server-ports = { path = "../../runtime/ports" }
+po-transport = { path = "../../../shared/rust/transport" }
+po-platform = { path = "../../../shared/rust/platform" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

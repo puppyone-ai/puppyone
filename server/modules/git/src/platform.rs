@@ -1,6 +1,6 @@
 //! Use the same executable search domain as FolderSandbox::prepare_program.
 //! For WSL Git lives inside the configured distribution, not on the Windows PATH.
-use po_workspace::workspace::hosts::exec::{FolderSandbox, Mechanism};
+use po_platform::platform::sandbox::{FolderSandbox, Mechanism};
 
 pub(super) fn available(sandbox: &FolderSandbox) -> bool {
     match &sandbox.mechanism {

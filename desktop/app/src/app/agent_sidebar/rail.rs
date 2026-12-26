@@ -1037,7 +1037,7 @@ impl AgentSidebar {
         let details = self.card_skin.visuals.components.sidebar.machine_details;
         let offline = m.remote_online == Some(false);
         let platform = match &m.machine {
-            Machine::Local => Some(crate::workspace::hosts::service::platform()),
+            Machine::Local => Some(po_transport::control::platform()),
             Machine::Remote(device) => crate::features::computers::current(cx)
                 .and_then(|c| c.other_device(device))
                 .map(|d| d.platform.as_str()),

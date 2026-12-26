@@ -7,7 +7,7 @@ use super::*;
 use crate::features::computers::{LocalServerConnection, SharedFolder};
 use crate::localization::{bidi_isolate, t as tr, tf};
 use crate::ui::components::{Button, ButtonVariant, Dialog, Switch};
-use crate::workspace::hosts::registry::Execution;
+use po_server_runtime::registry::Execution;
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
 
 #[derive(Clone, Debug, PartialEq)]

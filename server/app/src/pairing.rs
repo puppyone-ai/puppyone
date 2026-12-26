@@ -2,13 +2,11 @@
 //! lends a single signed-in session to the existing local control protocol.
 //! The daemon retains its own device key and never receives account tokens.
 use po_platform::platform::{desktop, paths};
-use po_workspace::{
-    cloud::auth::{
+use po_transport::auth::{
         Broker, Environment,
         model::{ApiRequest, Binding},
-    },
-    workspace::hosts::{control, process::state_dir, remote::runtime, service::PersonSession},
 };
+use po_transport::{control::{self, PersonSession}, profile::state_dir, relay::runtime};
 use serde_json::{Value, json};
 use std::{
     io::{self, IsTerminal},

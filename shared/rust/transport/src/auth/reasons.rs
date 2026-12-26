@@ -180,4 +180,3 @@ pub fn service_reason(code: ServiceCode) -> Option<&'static str> {
         _ => None,
     }
 }
-

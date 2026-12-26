@@ -48,7 +48,7 @@ fn start_blocked_host(data_dir: &std::path::Path) -> Child {
     .unwrap();
 
     // Up and serving: it wrote its local socket token.
-    let (_, token) = po_workspace::workspace::hosts::agent_session::local_socket_paths(data_dir);
+    let (_, token) = po_transport::agent_session::local_socket_paths(data_dir);
     let up = wait_for("the Host to serve", Duration::from_secs(30), || {
         token.exists() || host.try_wait().ok().flatten().is_some()
     });
@@ -62,8 +62,8 @@ fn a_host_launched_with_every_signal_blocked_still_stops_when_asked() {
         let temp = tempfile::tempdir().unwrap();
         let data_dir = po_platform::platform::paths::canonical_user_path(temp.path()).unwrap();
         let mut host = start_blocked_host(&data_dir);
-        let (control_socket, control_token) = po_workspace::workspace::hosts::control::paths(
-            &po_workspace::workspace::hosts::process::state_dir(&data_dir),
+        let (control_socket, control_token) = po_transport::control::paths(
+            &po_server_runtime::process::state_dir(&data_dir),
         );
         assert!(
             wait_for("the control socket", Duration::from_secs(30), || control_token
@@ -99,7 +99,8 @@ fn a_host_launched_with_every_signal_blocked_still_stops_when_asked() {
 /// must leave the original engine and control token intact.
 #[test]
 fn desktop_profiles_share_one_host_but_an_isolated_fixture_does_not() {
-    use po_workspace::workspace::hosts::{control, process::state_dir};
+    use po_transport::control;
+    use po_server_runtime::process::state_dir;
     struct Running(Child);
     impl Drop for Running {
         fn drop(&mut self) {

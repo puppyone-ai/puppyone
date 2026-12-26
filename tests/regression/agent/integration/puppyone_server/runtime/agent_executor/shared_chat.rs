@@ -3,7 +3,7 @@
 use super::*;
 use crate::agent::contract::session_port::{FollowedDisplay, MachineKind};
 use crate::workspace::hosts::agent_session::server::Channel1Handler;
-use crate::workspace::hosts::testing::fake_with_handler;
+use po_server_runtime::testing::fake_with_handler;
 use po_client::features::session_ports::AgentClient;
 use std::time::{Duration, Instant};
 

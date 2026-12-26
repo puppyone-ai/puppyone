@@ -10,9 +10,9 @@ use crate::agent::contract::session_port::{
 use crate::cloud::auth::model::ApiRequest;
 use crate::workspace::cloud::agent_compute_api::Client;
 use crate::workspace::cloud::services::{self, Error};
-use crate::workspace::hosts::testing::agent_peer::{Agent as TestAgent, fake_with_agent};
+use po_server_runtime::testing::agent_peer::{Agent as TestAgent, fake_with_agent};
 use crate::workspace::hosts::remote::ServerConnections;
-use crate::workspace::hosts::testing::DEVICE;
+use po_server_runtime::testing::DEVICE;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, Once};
 

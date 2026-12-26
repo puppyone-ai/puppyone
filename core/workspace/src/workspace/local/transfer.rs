@@ -4,7 +4,7 @@ use super::{
     Dir, Error, ErrorKind, OpenOptions, Path, PathBuf, Result, Uuid, Workspace, Write, io,
 };
 use crate::platform::fs;
-use crate::workspace::hosts::{files::revision, protocol::MAX_FILE_BYTES};
+use crate::workspace::hosts::{protocol::{MAX_FILE_BYTES, revision}};
 
 pub(in crate::workspace) fn picked(path: &Path) -> Result<(Dir, &Path)> {
     if !path.is_absolute() {
@@ -61,40 +61,13 @@ pub(in crate::workspace) fn create(parent: &Dir, leaf: &Path, bytes: &[u8]) -> R
     result
 }
 
-/// Claim the directory entry without replacing anything. Revalidate the
-/// claimed file as well: a concurrent replacement at the original path must
-/// survive. If recovery collides, leave the claimed file beside it.
 pub(in crate::workspace) fn remove_matching(
     parent: &Dir,
     leaf: &Path,
     expected: &str,
     check: impl Fn() -> std::result::Result<(), &'static str>,
 ) -> std::result::Result<(), &'static str> {
-    let id = fs::dir_entry_identity(parent, leaf).ok_or("not_found")?;
-    let verify = |name: &Path| {
-        let meta = parent.symlink_metadata(name).map_err(|_| "conflict")?;
-        if !meta.is_file()
-            || fs::cap_is_redirect(&meta)
-            || fs::cap_has_multiple_links(&meta)
-            || meta.permissions().readonly()
-            || revision(&read(parent, name).map_err(|_| "conflict")?) != expected
-            || fs::dir_entry_identity(parent, name) != Some(id)
-        {
-            return Err("conflict");
-        }
-        check()
-    };
-    verify(leaf)?;
-    let claimed = PathBuf::from(format!("PuppyOne-recovered-{}", Uuid::new_v4()));
-    fs::exclusive_rename(parent, leaf, parent, &claimed).map_err(|_| "conflict")?;
-    let result = verify(&claimed).and_then(|()| {
-        parent
-            .remove_file(&claimed)
-            .map_err(|_| "file_operation_failed")
-    });
-    if result.is_err() {
-        fs::exclusive_rename(parent, &claimed, parent, leaf)
-            .map_err(|_| "file_operation_failed")?;
-    }
-    result
+    fs::transfer::remove_matching(
+        parent, leaf, |name| read(parent, name).is_ok_and(|bytes| revision(&bytes) == expected), check,
+    )
 }

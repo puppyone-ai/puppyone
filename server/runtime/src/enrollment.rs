@@ -9,8 +9,8 @@
 //! is dropped, and the Cloud hands a fresh one the next time the computer is
 //! ready. No person's credential is ever sent.
 use crate::config::{Enrollment, SHARED_FOLDER_NAME};
-use po_workspace::workspace::hosts::remote::runtime;
-use po_workspace::workspace::hosts::service::{Enrolled, ServerService};
+use crate::relay::runtime;
+use crate::service::{Enrolled, ServerService};
 use serde_json::json;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -156,10 +156,10 @@ fn enroll(
 /// Cloud-backed chat records need a device identity before the engine opens.
 pub fn before_records(
     config: &super::config::ServerConfig,
-    options: &po_workspace::workspace::hosts::process::ServerProcessOptions,
+    options: &crate::process::ServerProcessOptions,
 ) -> Result<(), String> {
     use super::config::Records;
-    use po_workspace::workspace::hosts::process::state_dir;
+    use crate::process::state_dir;
     // A new cloud computer keeps its chat records in the Cloud as its device:
     // it enrolls before the engine that keeps them starts.
     if config.records == Records::Cloud

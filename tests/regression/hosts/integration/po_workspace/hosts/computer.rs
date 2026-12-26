@@ -1,6 +1,6 @@
 use super::*;
 use crate::workspace::hosts::protocol::Capability;
-use crate::workspace::hosts::testing::{FOLDER, fake};
+use po_server_runtime::testing::{FOLDER, fake};
 use std::sync::Arc;
 
 #[tokio::test]
@@ -93,11 +93,8 @@ async fn disconnect_after_stdout_is_unknown_and_never_replayed() {
 #[cfg(unix)]
 #[tokio::test]
 async fn withdrawing_shell_stops_exec_but_keeps_file_access() {
-    use crate::workspace::hosts::{
-        files::{Folders, Grant},
-        protocol::Request,
-        testing::{DEVICE, fake_computer},
-    };
+    use po_server_runtime::{files::{Folders, Grant}, testing::{DEVICE, fake_computer}};
+    use crate::workspace::hosts::protocol::Request;
     use std::sync::atomic::{AtomicBool, Ordering};
     struct Shared(tempfile::TempDir, AtomicBool);
     impl Folders for Shared {

@@ -39,9 +39,9 @@ use crate::runtime::channel1::{
     ServerExecutionOutput, ServerRunSink,
 };
 use crate::platform::host_budget::{Budget, Cleanup, Row};
-use crate::workspace::hosts::agent_session::is_home_directory;
-use crate::workspace::hosts::protocol::relative_path;
-use crate::workspace::hosts::remote::runtime;
+use po_server_runtime::agent_session::is_home_directory;
+use po_server_runtime::protocol::relative_path;
+use po_server_runtime::relay::runtime;
 use base64::Engine as _;
 use po_providers::{AgentHostHandle, AgentHostOptions, start_production_server};
 use serde_json::Value;

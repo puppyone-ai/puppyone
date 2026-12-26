@@ -7202,8 +7202,10 @@ dependencies = [
  "po-platform",
  "po-provider-catalog",
  "po-providers",
+ "po-server-runtime",
  "po-server-screen",
  "po-theme",
+ "po-transport",
  "po-ui",
  "po-ui-templates",
  "po-workspace",
@@ -7250,6 +7252,7 @@ dependencies = [
  "getrandom 0.3.4",
  "po-contracts",
  "po-platform",
+ "po-server-runtime",
  "po-workspace",
  "pulldown-cmark",
  "regex",
@@ -7299,6 +7302,7 @@ dependencies = [
  "objc2-web-kit",
  "po-contracts",
  "po-platform",
+ "po-server-runtime",
  "po-theme",
  "po-ui",
  "po-workspace",
@@ -7334,6 +7338,7 @@ dependencies = [
  "po-contracts",
  "po-platform",
  "po-provider-catalog",
+ "po-server-runtime",
  "po-workspace",
  "pulldown-cmark",
  "serde_json",
@@ -7461,6 +7466,7 @@ dependencies = [
  "po-server-runtime",
  "po-server-screen",
  "po-server-terminal",
+ "po-transport",
  "po-workspace",
  "russh",
  "serde",
@@ -7478,34 +7484,67 @@ name = "po-server-execute"
 version = "0.1.0"
 dependencies = [
  "po-platform",
- "po-workspace",
 ]
 
 [[package]]
 name = "po-server-files"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "cap-std",
+ "notify",
  "po-platform",
- "po-workspace",
+ "po-server-ports",
+ "po-transport",
  "serde",
  "serde_json",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]
 name = "po-server-git"
 version = "0.1.0"
 dependencies = [
- "po-workspace",
+ "po-platform",
+ "po-server-ports",
+ "po-transport",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "po-server-ports"
+version = "0.1.0"
+dependencies = [
+ "po-transport",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "po-server-runtime"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "chrono",
+ "futures-util",
+ "getrandom 0.3.4",
+ "po-contracts",
  "po-platform",
+ "po-server-files",
+ "po-server-git",
+ "po-server-ports",
+ "po-transport",
  "po-workspace",
+ "portable-pty",
+ "russh",
+ "serde",
  "serde_json",
  "tempfile",
+ "tokio",
+ "tokio-tungstenite",
  "url",
  "uuid",
  "zed-reqwest",
@@ -7516,7 +7555,8 @@ name = "po-server-screen"
 version = "0.1.0"
 dependencies = [
  "po-platform",
- "po-workspace",
+ "po-server-ports",
+ "po-transport",
  "puppyone-stream",
  "serde",
  "serde_json",
@@ -7528,7 +7568,7 @@ dependencies = [
 name = "po-server-terminal"
 version = "0.1.0"
 dependencies = [
- "po-workspace",
+ "po-platform",
 ]
 
 [[package]]
@@ -7624,6 +7664,8 @@ dependencies = [
  "notify",
  "po-contracts",
  "po-platform",
+ "po-server-files",
+ "po-server-runtime",
  "po-transport",
  "portable-pty",
  "rcgen",
@@ -8063,7 +8105,7 @@ dependencies = [
  "po-server-runtime",
  "po-server-screen",
  "po-server-terminal",
- "po-workspace",
+ "po-transport",
  "serde_json",
  "tempfile",
  "tokio",

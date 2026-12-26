@@ -26,6 +26,7 @@ url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+po-server-runtime = { path = "../server/runtime", features = ["test-support"] }
 po-platform = { path = "../shared/rust/platform", features = ["test-support"] }
 po-workspace = { path = "../core/workspace", features = ["test-support"] }
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["json", "stream", "rustls-tls", "macos-system-configuration"] }

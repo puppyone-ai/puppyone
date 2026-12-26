@@ -30,11 +30,11 @@ use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
 use crate::agent::host::agent_host::{AgentHostHandle, RecordsLocation};
 use crate::agent::model_connections::ModelConnectionService;
 use crate::agent::storage::chat_record_store::ChatRecordStore;
-use crate::workspace::hosts::access::AgentAuthority;
-use crate::workspace::hosts::agent_session::LocalChannel1Server;
-use crate::workspace::hosts::process::{ServerProcessOptions, run_server};
-use crate::workspace::hosts::remote::runtime;
-use crate::workspace::hosts::service::{Gateways, ProcessMethods};
+use po_server_runtime::access::AgentAuthority;
+use po_server_runtime::agent_session::LocalChannel1Server;
+use po_server_runtime::process::{ServerProcessOptions, run_server};
+use po_server_runtime::relay::runtime;
+use po_server_runtime::service::{Gateways, ProcessMethods};
 #[cfg(test)]
 use po_server_runtime::authority;
 use po_providers::{AgentHostOptions, start_production_server};
@@ -56,7 +56,7 @@ pub struct Seams {
 
 #[cfg(test)]
 pub(crate) fn run_with(config: &ServerConfig, seams: Seams) -> i32 {
-    let modules = crate::workspace::hosts::process::ServerModules {
+    let modules = po_server_runtime::process::ServerModules {
         execute: Some(Arc::new(po_server_execute::NativeShell)),
         files: Some(po_server_files::module()),
         git: Some(po_server_git::service),

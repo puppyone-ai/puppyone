@@ -1,10 +1,10 @@
 //! A provisioned cloud computer and the Cloud's relay, in memory, for the
 //! Server's tests.
 use crate::runtime::file_keys::{FileKeys, key_dir};
-use crate::workspace::hosts::connector::{Gateway, Refused};
-use crate::workspace::hosts::process::state_dir;
-use crate::workspace::hosts::remote::Socket;
-use crate::workspace::hosts::service::{Gateways, ServerService, Person, PersonSession};
+use po_server_runtime::connector::{Gateway, Refused};
+use po_server_runtime::process::state_dir;
+use po_server_runtime::relay::Socket;
+use po_server_runtime::service::{Gateways, ServerService, Person, PersonSession};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -104,7 +104,7 @@ pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 /// Calls `method` on the Server serving `data_dir` over its control channel
 /// (as the desktop app does), once that channel is open.
 pub fn control_call(data_dir: &Path, method: &str) -> Value {
-    use crate::workspace::hosts::{control, remote::runtime};
+    use po_server_runtime::{control, relay::runtime};
     let dir = state_dir(data_dir);
     let mut app = None;
     wait_until("the control channel opens", || {

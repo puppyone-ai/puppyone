@@ -7,7 +7,7 @@ use crate::agent::contract::chat_directory::{
 use crate::agent::storage::chat_projects::ProjectData;
 use crate::agent::storage::chat_record_store::ChatRecordStore;
 use crate::platform::paths::{canonical_user_path, home_dir};
-use crate::workspace::hosts::remote::runtime;
+use po_server_runtime::relay::runtime;
 use std::path::Path;
 
 pub(super) enum DirectoryAccess {
@@ -271,7 +271,7 @@ impl AgentSessionService {
             let root = grant.ok_or_else(denied)?;
             let scope = match &self.directory {
                 DirectoryAccess::Folder => {
-                    if crate::workspace::hosts::agent_session::is_home_directory(root) {
+                    if po_server_runtime::agent_session::is_home_directory(root) {
                         return Err(denied());
                     }
                     // Same principal as the guest's history, not an owner scope.

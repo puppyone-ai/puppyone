@@ -15,15 +15,8 @@ use crate::agent::contract::session_status::{
     HOST_VIRTUAL_WINDOW_ID, ServerSessionState, SessionStatusObservation,
 };
 use crate::cloud::auth::{Broker, Cancellation, model::Binding};
-use crate::workspace::hosts::{
-    process::{ServerLease, claim_reporter, state_dir},
-    remote::runtime,
-    status_client::{
-        LocalSessionObservation, RemoteSessionState, SessionStatusPayload, StatusReporterCore,
-        StatusTransport, close_window_heartbeat, next_status_generation, renew_window_heartbeat,
-        report_session_snapshot, report_session_status,
-    },
-};
+use po_server_runtime::process::{ServerLease, claim_reporter, state_dir};
+use crate::workspace::hosts::{remote::runtime, status_client::{LocalSessionObservation, RemoteSessionState, SessionStatusPayload, StatusReporterCore, StatusTransport, close_window_heartbeat, next_status_generation, renew_window_heartbeat, report_session_snapshot, report_session_status}};
 use gpui::{App, AppContext, Context, Entity, Global};
 use std::{
     collections::HashMap,

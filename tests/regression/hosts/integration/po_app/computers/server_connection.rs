@@ -24,14 +24,14 @@ fn starting_at_login_says_when_it_cannot_be_changed() {
     crate::localization::set_current("en");
     let home = tempfile::tempdir().unwrap();
     let program = std::path::Path::new("/Applications/PuppyOne.app/x");
-    let works = crate::workspace::hosts::process::Autostart::new(home.path(), program);
+    let works = po_server_runtime::process::Autostart::new(home.path(), program);
     assert_eq!(start_at_login(&works, true), None);
     assert_eq!(start_at_login(&works, false), None);
     // Where the login entry cannot be written.
     let blocked = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(blocked.path().join("Library")).unwrap();
     std::fs::write(blocked.path().join("Library/LaunchAgents"), "not a folder").unwrap();
-    let refused = crate::workspace::hosts::process::Autostart::new(blocked.path(), program);
+    let refused = po_server_runtime::process::Autostart::new(blocked.path(), program);
     let failure = start_at_login(&refused, true).unwrap();
     assert_eq!(
         crate::localization::t(failure),

@@ -379,7 +379,7 @@ impl DeviceFolder {
             .decode(content)
             .map_err(|_| Error::from("Invalid remote file"))?;
         if bytes.len() > super::protocol::MAX_FILE_BYTES as usize
-            || super::files::revision(&bytes) != revision
+            || po_transport::protocol::revision(&bytes) != revision
         {
             return Err(Error::new(
                 ErrorKind::InvalidData,
@@ -486,7 +486,7 @@ impl DataPort for DeviceFolder {
             content_base64: STANDARD.encode(bytes),
             expected_revision: Some(None),
         })?;
-        if receipt["revision"].as_str() != Some(&super::files::revision(bytes))
+        if receipt["revision"].as_str() != Some(&po_transport::protocol::revision(bytes))
             || receipt["size"].as_u64() != Some(bytes.len() as u64)
         {
             return Err(Error::new(
@@ -653,7 +653,7 @@ impl DocumentStoragePort for DeviceFolder {
         });
         match outcome {
             Ok(result) => {
-                let hash = super::files::revision(&encoded);
+                let hash = po_transport::protocol::revision(&encoded);
                 if result["revision"].as_str() != Some(&hash) {
                     return Err(Error::new(
                         ErrorKind::OutcomeUnknown,

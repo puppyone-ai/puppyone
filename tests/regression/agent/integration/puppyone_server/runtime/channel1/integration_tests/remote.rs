@@ -250,7 +250,7 @@ async fn cursor_resume_approval_control_and_dynamic_revocation_over_russh() {
 fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel1() {
     use crate::workspace::hosts::device::{Opened, open as open_device_folder};
     use crate::workspace::hosts::remote::{ServerConnections, runtime};
-    use crate::workspace::hosts::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER};
+    use po_server_runtime::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER};
 
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
@@ -920,7 +920,7 @@ async fn another_computers_history_lists_its_conversations_over_the_port() {
 fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_disconnect() {
     use crate::workspace::hosts::device::{Opened, open as open_device_folder};
     use crate::workspace::hosts::remote::ServerConnections;
-    use crate::workspace::hosts::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER};
+    use po_server_runtime::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER};
 
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
@@ -979,7 +979,8 @@ fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_discon
 fn remote_restore_keeps_the_original_agent_through_history_and_the_next_submit() {
     use crate::agent::contract::session_port::SessionBindingMode;
     use crate::runtime::channel1::{ServerAgentExecutor, ServerExecutionContext, ServerExecutionOutput};
-    use crate::workspace::hosts::{remote::ServerConnections, testing::FOLDER};
+    use crate::workspace::hosts::remote::ServerConnections;
+    use po_server_runtime::testing::FOLDER;
     use po_client::features::{
         chat_session::session::UnifiedSessionController, session_ports::AgentClient,
     };
@@ -1087,7 +1088,7 @@ fn remote_host_session_port_surfaces_per_model_reasoning_efforts_in_status() {
         ServerAgentExecutor, AgentSessionService, ServerExecutionContext, ServerExecutionOutput,
     };
     use crate::workspace::hosts::remote::{ServerConnections, runtime};
-    use crate::workspace::hosts::testing::FOLDER as TEST_FOLDER;
+    use po_server_runtime::testing::FOLDER as TEST_FOLDER;
 
     struct EffortExecutor;
     impl ServerAgentExecutor for EffortExecutor {

@@ -31,7 +31,7 @@ use puppyone_server::runtime::channel1::{
 use crate::workspace::hosts::device::{Opened, open as open_device_folder};
 use crate::workspace::hosts::remote::{ServerConnections, runtime};
 use puppyone_server::runtime::channel1::fake_with_agent_executor;
-use crate::workspace::hosts::testing::{
+use po_server_runtime::testing::{
     ACCOUNT, DEVICE, FOLDER,
 };
 use core::prelude::v1::test;

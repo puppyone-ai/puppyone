@@ -1,12 +1,14 @@
-//! Local file controls. Remote reads and writes use the shared cap-std
-//! file protocol and recheck the same registry for every operation.
+//! Revocable, root-confined file operations and change subscriptions.
+mod operations;
 mod platform;
-mod service;
-use po_workspace::workspace::hosts::process::FilesModule;
+
+pub use operations::FileService;
+use po_server_ports::files::FilesModule;
+use std::sync::Arc;
 
 pub fn module() -> FilesModule {
     FilesModule {
         available: platform::available,
-        control: service::control,
+        open: |folders| Arc::new(FileService::new(folders)),
     }
 }

@@ -4,7 +4,7 @@
 //! `/hosts/statuses`, and `/hosts/statuses/stream` (SSE) through `cloud::auth::Broker`.
 //! Never sends titles, filesystem paths, prompts, or conversation content.
 use super::identity::{CLIENT_PREFIX, DeviceIdentity, Keychain};
-use super::process::state_dir;
+use po_transport::profile::state_dir;
 use crate::cloud::auth::{
     Broker, Cancellation, Error as AuthError, StreamEvent,
     model::{ApiRequest, Binding},

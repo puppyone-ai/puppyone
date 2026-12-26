@@ -7,10 +7,10 @@
 //! run `WorkspaceGit.publish` under `ProjectWriteLease` and ref CAS.
 use super::config::{ServerConfig, Records};
 use super::records::{OWNER_HEADER, records_target};
-use crate::workspace::hosts::identity::DeviceIdentity;
-use crate::workspace::hosts::process::state_dir;
-use crate::workspace::hosts::remote::runtime;
-use crate::workspace::hosts::service::{ServerService, Keys};
+use po_server_runtime::identity::DeviceIdentity;
+use po_server_runtime::process::state_dir;
+use po_server_runtime::relay::runtime;
+use po_server_runtime::service::{ServerService, Keys};
 use po_providers::{GitPublisher, set_git_publisher_for_data_dir};
 use serde_json::{Value, json};
 use std::path::PathBuf;

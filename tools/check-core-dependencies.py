@@ -47,13 +47,13 @@ CRATES = {
     "shared": ("shared/rust/*/Cargo.toml",),
     "agent": ("agent/*/Cargo.toml",),
     "client": ("client/Cargo.toml",),
-    "server": ("server/*/Cargo.toml", "server/modules/*/Cargo.toml", "server/modules/screen/stream/Cargo.toml"),
+    "server": ("server/*/Cargo.toml", "server/runtime/ports/Cargo.toml", "server/modules/*/Cargo.toml", "server/modules/screen/stream/Cargo.toml"),
     "mobile": ("mobile/*/Cargo.toml",),
 }
 
 # The client crate. The Server application serves clients and never links one;
 # only its tests drive it through the real client.
-CLIENT_PACKAGES = {"po-client"}
+CLIENT_PACKAGES = {"po-client", "po-workspace"}
 # The phone bridge crate: like the client, it never links the Agent engine or
 # the products crate directly or transitively.
 MOBILE_PACKAGES = {"po-mobile"}
@@ -254,7 +254,15 @@ def scan(root: Path = ROOT) -> list[str]:
                     target = base / spec["path"]
                     package = package_name(target / "Cargo.toml") or package
                     reached = layer_of(root, target)
-                    if reached not in reach and not (
+                    # Bilateral protocol tests start a real runtime on loopback.
+                    # A dev dependency never enters a release or capture binary.
+                    fixture = (
+                        table.endswith("dev-dependencies")
+                        and package_name(manifest_path) in NO_ENGINE_PACKAGES
+                        and reached == "server"
+                        and package in {"po-server-runtime", "po-server-files"}
+                    )
+                    if reached not in reach and not fixture and not (
                         layer == "server" and reached == "client"
                         and (table.endswith("dev-dependencies") or package in CLIENT_PACKAGES)
                     ):

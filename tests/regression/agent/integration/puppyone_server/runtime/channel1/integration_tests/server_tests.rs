@@ -7,10 +7,8 @@ use crate::agent::contract::session_port::{
     SessionPortErrorCode, SubmitTurn, project_durable_runs,
 };
 use crate::workspace::hosts::agent_session::*;
-use crate::workspace::hosts::{
-    protocol::{Capability, Request},
-    ssh::{Access, ServerIdentity, ServerSsh, new_key, public_line},
-};
+use crate::workspace::hosts::{protocol::{Capability, Request}, ssh::{Access, new_key, public_line}};
+use po_server_runtime::ssh::{ServerIdentity, ServerSsh};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicUsize};
 

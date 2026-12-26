@@ -1,6 +1,6 @@
 //! Interactive and folder-scoped shells. Device Exec never enters this module.
 mod platform;
-use po_workspace::workspace::hosts::exec::{Execution, FolderSandbox, Prepared, Run};
+use po_platform::platform::sandbox::{Execution, FolderSandbox, Prepared, Run};
 use std::{path::Path, sync::Arc};
 
 pub fn service(sandbox: Arc<FolderSandbox>) -> Arc<dyn Execution> {

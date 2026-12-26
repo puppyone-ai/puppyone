@@ -14,16 +14,16 @@
 //! `ACCEPT_API` (qubits by default). The devices it registers are removed at
 //! the end.
 #![cfg(test)]
+use po_server_runtime::{
+    connector::State, exec::Mechanism, registry::Execution,
+    service::{Person, PersonSession, ServerService},
+};
 use super::{
-    connector::State,
-    exec::Mechanism,
-    git::GitRequest,
+    protocol::GitRequest,
     identity::{DeviceIdentity, KeyStore, MemoryKeys, Owner},
     lines::ServerError,
     protocol::Request,
-    registry::Execution,
     remote::{Cloud, FolderEvent, ServerConnections, Socket, runtime},
-    service::{ServerService, Person, PersonSession},
     ssh::Output,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -185,7 +185,7 @@ impl Access {
         // contract as the desktop and keeps the registration for caller proofs.
         let profile = uuid::Uuid::new_v4();
         let name = "Rust acceptance B";
-        let platform = super::service::platform();
+        let platform = po_transport::control::platform();
         let owner = identity
             .register_named(
                 &account.user,
@@ -342,31 +342,29 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
     // the folder backends directly, keeping real sandboxing for both paths.
     let sandbox = Mechanism::detect();
     let authority = super::access::AgentAuthority::Guest;
-    let modules = super::process::ServerModules {
-        files: Some(super::process::FilesModule {
+    let modules = po_server_runtime::process::ServerModules {
+        files: Some(po_server_runtime::process::FilesModule {
             available: || true,
-            control: |_, _, _| Err("local IPC is not part of the relay fixture".into()),
+            ..po_server_files::module()
         }),
-        git: Some(|sandbox| Some(Arc::new(super::git::GitService::new(sandbox)))),
+        git: Some(|sandbox| Some(Arc::new(po_server_runtime::git::GitService::new(sandbox)))),
         terminal: Some(|sandbox| sandbox),
         ..Default::default()
     };
     let supported = modules.folder_access(authority, sandbox.is_some(), false);
-    let host = ServerService::with_access(
+    let host = po_server_runtime::testing::folder_server(
         temp.path().join("host-service"),
         vec![temp.path().join("app-data")],
         env!("CARGO_PKG_VERSION"),
-        None,
         Arc::new(move || Box::new(Same(keys.clone())) as Box<dyn KeyStore>),
         sandbox,
-        supported,
         authority,
         modules,
     );
     host.set_person(Some(Arc::new(App(account.clone()))));
     host.configure(&account.api).unwrap();
     let owner = host
-        .identity_register("Rust acceptance A", super::service::platform())
+        .identity_register("Rust acceptance A", po_transport::control::platform())
         .unwrap();
     step(&format!("device {} registered", owner.device_id), started);
     let cleanup = {
@@ -664,7 +662,7 @@ fn a_folder_this_host_shares_opens_from_typescript() {
     host.set_person(Some(Arc::new(App(account.clone()))));
     host.configure(&account.api).unwrap();
     let owner = host
-        .identity_register("Rust interop host", super::service::platform())
+        .identity_register("Rust interop host", po_transport::control::platform())
         .unwrap();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let shared = host
@@ -873,7 +871,7 @@ fn an_installed_host_serves_a_disposable_cross_platform_workspace() {
     assert!(request(Request::Read { path: path.into() }).is_err());
     println!(
         "\nPAIR_OK {} {} {mode} {code}",
-        super::service::platform(),
+        po_transport::control::platform(),
         device.platform
     );
 }

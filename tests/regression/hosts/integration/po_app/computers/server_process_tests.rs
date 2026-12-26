@@ -71,7 +71,7 @@ fn different_builds_share_a_compatible_host() {
     assert!(connect_at(&data_dir, "0.7.0", || started += 1).is_ok());
     assert_eq!(started, 1);
 
-    let dir = crate::workspace::hosts::process::state_dir(&data_dir);
+    let dir = po_server_runtime::process::state_dir(&data_dir);
     let app = loop {
         let connected = crate::workspace::hosts::remote::runtime().block_on(
             crate::workspace::hosts::control::connect(

@@ -8,7 +8,7 @@ use crate::runtime::testing::{ACCOUNT, DEVICE, provision_at};
 use crate::workspace::hosts::identity::{
     CALLER_DEVICE_HEADER, CALLER_SIGNATURE_HEADER, CALLER_TIMESTAMP_HEADER,
 };
-use crate::workspace::hosts::service::{Person, PersonSession};
+use po_server_runtime::service::{Person, PersonSession};
 use serde_json::{Value, json};
 use std::path::Path;
 

@@ -10,13 +10,13 @@ description = "Optional local Agent engine and Channel 1 for PuppyOne Host"
 doctest = false
 
 [dependencies]
+po-transport = { path = "../../../shared/rust/transport" }
 po-server-runtime = { path = "../../runtime" }
 blake3 = "1.8"
 chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock"] }
 po-contracts = { path = "../../../shared/rust/contracts" }
 po-platform = { path = "../../../shared/rust/platform" }
 po-providers = { path = "../../../agent/providers" }
-po-workspace = { path = "../../../core/workspace" }
 base64 = "0.22"
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["json", "rustls-tls", "macos-system-configuration"] }
 serde = { version = "1", features = ["derive"] }
@@ -45,4 +45,4 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
 [features]
-test-support = ["po-providers/test-support", "po-workspace/test-support"]
+test-support = ["po-providers/test-support", "po-server-runtime/test-support"]

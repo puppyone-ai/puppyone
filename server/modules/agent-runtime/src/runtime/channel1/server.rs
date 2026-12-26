@@ -21,8 +21,8 @@ use crate::agent::contract::session_port::{
     RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionSummary,
     StageReferenceInput, SubmitTurn, extract_explicit_markdown_artifact_paths,
 };
-use crate::workspace::hosts::lines::Allow;
-use crate::workspace::hosts::protocol::{Capability, is_agent_launcher, relative_path};
+use po_server_runtime::lines::Allow;
+use po_server_runtime::protocol::{Capability, is_agent_launcher, relative_path};
 use base64::Engine as _;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -92,7 +92,7 @@ fn publish_event_to_subscribers(
 
 /// Wake interval inside long-poll wait so mid-stream consent revocation or SSH
 /// disconnect cancels promptly even while no agent deltas arrive.
-use crate::workspace::hosts::agent_session::server::LONG_POLL_SLICE;
+use po_server_runtime::agent_session::server::LONG_POLL_SLICE;
 
 /// Input passed to a [`ServerAgentExecutor`] for one admitted turn.
 #[derive(Clone, Debug)]
@@ -907,7 +907,7 @@ impl ServerAgentExecutor for DefaultAgentExecutor {
             .as_deref()
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| {
-                crate::workspace::hosts::protocol::default_agent_launcher().unwrap_or_default()
+                po_server_runtime::protocol::default_agent_launcher().unwrap_or_default()
             });
         if !is_agent_launcher(requested) {
             return Err(SessionPortError::unsupported(format!(
@@ -3054,7 +3054,7 @@ impl AgentSessionService {
     }
 }
 
-impl crate::workspace::hosts::agent_session::Channel1Handler for AgentSessionService {
+impl po_server_runtime::agent_session::Channel1Handler for AgentSessionService {
     fn catalog_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         self.executor.catalog_changes()
     }
@@ -3161,7 +3161,7 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for AgentSessionSer
     fn event_scope(
         &self,
         folder: &str,
-        resolve: &crate::workspace::hosts::agent_session::server::RootResolver,
+        resolve: &po_server_runtime::agent_session::server::RootResolver,
     ) -> Result<String, SessionPortError> {
         if self.paired {
             Self::owner_scope(resolve(folder).as_deref())

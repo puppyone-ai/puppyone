@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 /// The desktop app's argument for its Server branch (accepted and ignored).
-pub use po_workspace::workspace::hosts::process::{LEGACY_SERVER_ARGUMENT, SERVER_ARGUMENT};
+pub use crate::process::{LEGACY_SERVER_ARGUMENT, SERVER_ARGUMENT};
 /// Run without the app: device keys in files, no release gate.
 pub const HEADLESS_FLAG: &str = "--headless";
 /// Where the Server keeps its state (the app's data directory).

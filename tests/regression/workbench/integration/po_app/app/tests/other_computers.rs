@@ -4,10 +4,8 @@
 //! that computer.
 use super::*;
 use crate::features::computers::Tool;
-use crate::workspace::hosts::{
-    remote::{ServerConnections, runtime},
-    testing::fake,
-};
+use crate::workspace::hosts::remote::{ServerConnections, runtime};
+use po_server_runtime::testing::fake;
 use core::prelude::v1::test;
 
 /// A saved choice cannot override a closed release gate, even when running
@@ -53,7 +51,7 @@ fn a_saved_choice_cannot_open_other_computers_past_the_release_gate(cx: &mut Tes
 fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     cx: &mut TestAppContext,
 ) {
-    use crate::workspace::hosts::testing::{ACCOUNT, DEVICE, FOLDER};
+    use po_server_runtime::testing::{ACCOUNT, DEVICE, FOLDER};
     let (view, cx) = setup(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.update(|_, cx| crate::features::flags::open_host_devices_rollout(cx));
@@ -276,7 +274,7 @@ fn open_remote_fixture(cx: &mut TestAppContext) -> (
     let (broker, browser) =
         crate::cloud::auth::responding_account_fixture(cloud_project_responder());
     // Accounts are IDs, as the Cloud issues them.
-    crate::cloud::auth::relogin(&broker, crate::workspace::hosts::testing::ACCOUNT);
+    crate::cloud::auth::relogin(&broker, po_server_runtime::testing::ACCOUNT);
     view.update(cx, |s, cx| {
         s.session
             .project
@@ -552,14 +550,14 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
 
 /// The device side of the Cloud, unreachable: sharing waits to connect.
 struct Offline;
-impl crate::workspace::hosts::connector::Gateway for Offline {
+impl po_server_runtime::connector::Gateway for Offline {
     fn challenge(
         &self,
         _: &str,
         _: serde_json::Value,
     ) -> futures_util::future::BoxFuture<
         'static,
-        Result<serde_json::Value, crate::workspace::hosts::connector::Refused>,
+        Result<serde_json::Value, po_server_runtime::connector::Refused>,
     > {
         Box::pin(async { Err(Default::default()) })
     }
@@ -586,7 +584,7 @@ const DEVICE: &str = "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f";
 /// This computer's own host, in this process on its control socket, for a
 /// signed-in fixture account whose Cloud records every request in `asked`.
 struct HostHere {
-    host: std::sync::Arc<crate::workspace::hosts::service::ServerService>,
+    host: std::sync::Arc<po_server_runtime::service::ServerService>,
     asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     /// Signs the fixture account in again.
     sign_in_again: Box<dyn Fn()>,
@@ -596,7 +594,7 @@ struct HostHere {
 fn host_here<'a>(
     cx: &'a mut TestAppContext,
     remember: &[&str],
-    sandbox: Option<crate::workspace::hosts::exec::Mechanism>,
+    sandbox: Option<po_server_runtime::exec::Mechanism>,
 ) -> (Entity<Shell>, &'a mut VisualTestContext, HostHere) {
     host_with_authority(cx, remember, sandbox, false)
 }
@@ -604,14 +602,11 @@ fn host_here<'a>(
 fn host_with_authority<'a>(
     cx: &'a mut TestAppContext,
     remember: &[&str],
-    sandbox: Option<crate::workspace::hosts::exec::Mechanism>,
+    sandbox: Option<po_server_runtime::exec::Mechanism>,
     personal: bool,
 ) -> (Entity<Shell>, &'a mut VisualTestContext, HostHere) {
-    use crate::workspace::hosts::{
-        control,
-        identity::{KeyStore, MemoryKeys},
-        service::ServerService,
-    };
+    use po_server_runtime::{control, service::ServerService};
+    use crate::workspace::hosts::identity::{KeyStore, MemoryKeys};
     let temp = tempfile::tempdir().unwrap();
     let folders: Vec<_> = remember
         .iter()
@@ -701,7 +696,7 @@ fn host_with_authority<'a>(
         }
     }
     let service = if personal {
-        crate::workspace::hosts::testing::personal_host
+        po_server_runtime::testing::personal_host
     } else {
         ServerService::new
     };
@@ -711,7 +706,7 @@ fn host_with_authority<'a>(
         "0.4.0",
         Some(std::sync::Arc::new(|_: &str| {
             std::sync::Arc::new(Offline)
-                as std::sync::Arc<dyn crate::workspace::hosts::connector::Gateway>
+                as std::sync::Arc<dyn po_server_runtime::connector::Gateway>
         })),
         std::sync::Arc::new(move || Box::new(Same(keys.clone())) as Box<dyn KeyStore>),
         sandbox,
@@ -836,14 +831,14 @@ fn check_owner_path(cx: &mut TestAppContext, legacy: bool) {
 #[gpui::test]
 fn a_folder_here_opens_to_my_other_computers_after_i_allow_it(cx: &mut TestAppContext) {
     // Only the advertised grant is exercised. This fixture never runs a command.
-    let sandbox = crate::workspace::hosts::exec::Mechanism::Seatbelt("unused-sandbox".into());
+    let sandbox = po_server_runtime::exec::Mechanism::Seatbelt("unused-sandbox".into());
     check_sharing(cx, Some(sandbox));
 }
 
 #[gpui::test]
 fn writable_sharing_continues_to_this_project_without_granting_agent(cx: &mut TestAppContext) {
-    use crate::workspace::hosts::registry::Execution;
-    let sandbox = crate::workspace::hosts::exec::Mechanism::Seatbelt("unused-sandbox".into());
+    use po_server_runtime::registry::Execution;
+    let sandbox = po_server_runtime::exec::Mechanism::Seatbelt("unused-sandbox".into());
     let (view, cx, here) = host_here(cx, &["notes"], Some(sandbox));
     let root = crate::platform::paths::canonical_user_path(here.temp.path()).unwrap().join("notes");
     view.update_in(cx, |s, w, cx| {
@@ -881,9 +876,9 @@ fn a_file_only_host_refuses_terminal_access_without_closing_the_dialog(cx: &mut 
 
 fn check_sharing(
     cx: &mut TestAppContext,
-    sandbox: Option<crate::workspace::hosts::exec::Mechanism>,
+    sandbox: Option<po_server_runtime::exec::Mechanism>,
 ) {
-    use crate::workspace::hosts::registry::Execution;
+    use po_server_runtime::registry::Execution;
     let supports_terminal = sandbox.is_some();
     let (view, cx, here) = host_here(cx, &["notes"], sandbox);
     let HostHere {

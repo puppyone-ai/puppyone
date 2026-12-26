@@ -258,8 +258,8 @@ fn transfer_over_the_files_channel_round_trips_binary_and_removes_only_the_copie
 
 #[test]
 fn transfer_between_two_ssh_hosts_dispatches_each_mutation_once_and_keeps_source_on_failure() {
+    use po_server_runtime::files::{Folders, Grant};
     use super::super::{
-        files::{Folders, Grant},
         protocol::Capability,
         testing::fake_computer,
     };

@@ -3,7 +3,7 @@
 //! Tools are resolved by the user's shell. No CLI installation or wrappers.
 mod platform;
 use po_platform::platform::{paths, process};
-use po_workspace::workspace::hosts::exec::{Execution, Prepared, Run};
+use po_platform::platform::sandbox::{Execution, Prepared, Run};
 use std::path::Path;
 
 pub struct NativeShell;

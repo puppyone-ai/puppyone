@@ -63,7 +63,7 @@ fn computer() -> (tempfile::TempDir, PathBuf, PathBuf) {
 
 #[test]
 fn cloud_workspace_enrolls_without_an_engine_or_an_implicit_agent_grant() {
-    use po_workspace::workspace::hosts::process::{ServerModules, run_server};
+    use po_server_runtime::process::{ServerModules, run_server};
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

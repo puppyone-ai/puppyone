@@ -1,8 +1,12 @@
-//! Named operations for the Changes panel. This endpoint never accepts a shell command.
+//! Named Git operations for the Changes panel. No arbitrary command line.
+mod operations;
 mod platform;
-use po_workspace::workspace::hosts::{exec::FolderSandbox, git::GitService};
+
+pub use operations::{Git, GitService, PlainGit};
+use po_platform::platform::sandbox::FolderSandbox;
+use po_server_ports::git::GitServer;
 use std::sync::Arc;
 
-pub fn service(sandbox: Arc<FolderSandbox>) -> Option<Arc<GitService>> {
-    platform::available(&sandbox).then(|| Arc::new(GitService::new(sandbox)))
+pub fn service(sandbox: Arc<FolderSandbox>) -> Option<Arc<dyn GitServer>> {
+    platform::available(&sandbox).then(|| Arc::new(GitService::new(sandbox)) as Arc<dyn GitServer>)
 }

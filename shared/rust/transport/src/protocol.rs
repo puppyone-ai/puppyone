@@ -5,6 +5,15 @@
 //! host alone maps to a local path.
 use serde::{Deserialize, Serialize};
 
+/// `revision`: lowercase sha256 hex of the bytes.
+pub fn revision(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// The pinned contract.
 pub const CONTRACT: &str = include_str!("../../../../contracts/host-file-protocol-v1.json");
 /// Protocol versions this app speaks (`protocol.supported`).

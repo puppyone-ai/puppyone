@@ -92,7 +92,7 @@ fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
         let status = hosts
             .request(
                 FOLDER,
-                &Request::Git(super::super::git::GitRequest {
+                &Request::Git(super::super::protocol::GitRequest {
                     op: "status".into(),
                     ..Default::default()
                 }),

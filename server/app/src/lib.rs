@@ -5,7 +5,7 @@
 compile_error!("Host requires at least one module (execute or screen)");
 
 pub use po_server_runtime::config::{ServerConfig, KeyStorage, Records};
-use po_workspace::workspace::hosts::process::ServerModules;
+use po_server_runtime::process::ServerModules;
 #[cfg(feature = "execute")]
 use std::sync::Arc;
 #[cfg(not(feature = "agent-runtime"))]
@@ -84,7 +84,7 @@ fn start(config: &ServerConfig, seams: Seams, stop_on_signals: bool) -> i32 {
         #[cfg(not(feature = "agent-runtime"))]
         {
             let _ = (machine, seams);
-            po_workspace::workspace::hosts::process::run_server(
+            po_server_runtime::process::run_server(
                 &config.data_dir,
                 &config.version,
                 options,

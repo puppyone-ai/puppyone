@@ -6,11 +6,8 @@ use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{
     DurableRunState, DurableToolCall, ProviderCapability, SessionPortError,
 };
-use crate::workspace::hosts::{
-    files::{Folders, Grant},
-    protocol::Capability,
-    ssh::{Access, Authorities, ServerIdentity, ServerSsh, new_key, public_line},
-};
+use po_server_runtime::{files::{Folders, Grant}, ssh::{Authorities, ServerIdentity, ServerSsh}};
+use crate::workspace::hosts::{protocol::Capability, ssh::{Access, new_key, public_line}};
 use russh::keys::{
     PrivateKey, PublicKey,
     ssh_key::{self, certificate::CertType},

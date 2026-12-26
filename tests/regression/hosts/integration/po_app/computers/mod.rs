@@ -137,7 +137,7 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
     assert_eq!(reads.load(Ordering::SeqCst), before);
     // Simulate a valid caller against the isolated in-memory Host gateway.
     let temp = tempfile::tempdir().unwrap();
-    let cloud = crate::workspace::hosts::testing::fake(temp.path().to_owned());
+    let cloud = po_server_runtime::testing::fake(temp.path().to_owned());
     let real = catalog.update(cx, |c, cx| {
         let real = c.hosts.replace(ServerConnections::new(cloud.clone()));
         c.revoke_access(OFFICE.into(), cx);

@@ -5,6 +5,7 @@
 //! `SYS_renameat2`), `O_NOFOLLOW` opens, extended attributes / macOS creation
 //! time preservation, Windows lock-tolerant atomic replace retry, and Windows
 //! reserved device-name validation so `po-workspace` stays free of `libc`.
+pub mod transfer;
 use cap_std::fs::{Dir, File, Metadata};
 use std::{io, path::Path};
 

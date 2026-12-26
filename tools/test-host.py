@@ -38,7 +38,7 @@ def main():
         tree = cargo("tree", *standalone, profile, "--edges", "normal", "--prefix", "none",
                      capture=True)
         packages = {line.split()[0] for line in tree.splitlines() if line.strip()}
-        expected = {"po-server-" + name for name in enabled | {"runtime"}}
+        expected = {"po-server-" + name for name in enabled | {"runtime", "ports"}}
         actual = {name for name in packages if name.startswith("po-server-")}
         forbidden = {"po-client", "po-app"}
         if "agent-runtime" not in enabled:

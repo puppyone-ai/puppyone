@@ -2,12 +2,29 @@
 pub mod config;
 pub mod enrollment;
 pub mod file_keys;
+pub mod connector;
+pub mod control;
+pub mod exec;
+pub mod files;
+pub mod git;
+pub mod lines;
+pub mod process;
+pub mod registry;
+pub mod service;
+pub mod ssh;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
+
+pub use po_server_ports::screen;
+pub use po_transport::{access, agent_session, identity, profile::AVAILABLE, protocol, relay};
+#[cfg(any(test, feature = "test-support"))]
+use po_contracts::agent;
+
 
 use config::{ServerConfig, KeyStorage, Records};
 use file_keys::{FileKeys, key_dir};
 use po_platform::platform;
-use po_workspace::workspace;
-use workspace::hosts::{
+use crate::{
     access::AgentAuthority,
     process::{ServerModules, ServerProcessOptions, keys},
 };
@@ -44,7 +61,7 @@ pub fn start(
     }
     // Elect the sole process before opening records, the Agent engine, IPC
     // or the relay. A failed socket probe alone cannot arbitrate two starts.
-    let _owner = match workspace::hosts::process::claim_server(&config.data_dir) {
+    let _owner = match crate::process::claim_server(&config.data_dir) {
         Ok(Some(lock)) => lock,
         Ok(None) => return 0,
         Err(error) => {
@@ -71,12 +88,12 @@ pub fn start(
     let enrollment = config.enrollment.clone().zip(config.deployment.clone());
     let started = enrollment.map(|(enrollment, api)| {
         Box::new(
-            move |service: &std::sync::Arc<workspace::hosts::service::ServerService>| {
+            move |service: &std::sync::Arc<crate::service::ServerService>| {
                 if service.sharing_available() {
                     self::enrollment::watch(service, api, enrollment);
                 }
             },
-        ) as workspace::hosts::process::ServerStartedCallback
+        ) as crate::process::ServerStartedCallback
     });
     serve(
         ServerProcessOptions {

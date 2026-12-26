@@ -30,5 +30,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 uniffi = "0.33"
 
 [dev-dependencies]
+po-server-runtime = { path = "../../server/runtime", features = ["test-support"] }
 po-workspace = { path = "../../core/workspace", features = ["test-support"] }
 tempfile = "3"

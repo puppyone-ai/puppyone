@@ -192,7 +192,7 @@ impl File {
                         // At most one file in memory, independent of total tree size.
                         let bytes = source.transfer_file(&root.join(relative))?.read()?;
                         dest.create_transfer_bytes(&Workspace::entry_path(&next)?, &bytes)?;
-                        *receipt = Some(hosts::files::revision(&bytes));
+                        *receipt = Some(hosts::protocol::revision(&bytes));
                     }
                 }
             }

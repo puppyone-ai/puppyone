@@ -60,6 +60,8 @@ zeroize = "1"
 libc = "0.2"
 
 [dev-dependencies]
+po-server-files = { path = "../../server/modules/files" }
+po-server-runtime = { path = "../../server/runtime", features = ["test-support"] }
 po-transport = { path = "../../shared/rust/transport", features = ["test-support"] }
 # In-process HTTPS / WSS through a loopback CONNECT proxy, with a test-only root.
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }

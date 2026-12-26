@@ -4,7 +4,7 @@ use po_workspace::cloud::auth::model::ApiRequest;
 use po_workspace::cloud::auth::{responding_account_fixture, sign_in_fixture};
 use po_workspace::workspace::cloud::{agent_compute_api, services};
 use po_workspace::workspace::hosts::remote::ServerConnections;
-use po_workspace::workspace::hosts::testing::{DEVICE, fake};
+use po_server_runtime::testing::{DEVICE, fake};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Condvar, OnceLock};

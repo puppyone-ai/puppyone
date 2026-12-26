@@ -114,7 +114,7 @@ pub(crate) fn run() {
     // computer's only Agent engine (every window reaches it over the local
     // Host socket, and its turns outlive the App), and answers other
     // computers from the same engine where this build shares folders.
-    if std::env::args().any(|a| workspace::hosts::process::is_server_argument(&a)) {
+    if std::env::args().any(|a| po_server_runtime::process::is_server_argument(&a)) {
         let data_dir = platform::paths::server_data_dir();
         let version = platform::build_identity::current().version.clone();
         std::process::exit(features::computers::run_server(&data_dir, &version));

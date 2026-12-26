@@ -1,9 +1,6 @@
 use super::{Action, commands};
-use po_workspace::workspace::hosts::{
-    protocol::Capability,
-    remote::ServerConnections,
-    testing::{DEVICE, FOLDER, fake},
-};
+use po_workspace::workspace::hosts::{protocol::Capability, remote::ServerConnections};
+use po_server_runtime::testing::{DEVICE, FOLDER, fake};
 
 #[test]
 fn only_explicit_noninteractive_commands_parse() {

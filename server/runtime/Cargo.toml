@@ -4,21 +4,42 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "PuppyOne Host configuration, identity and process lifecycle"
 
-[features]
-test-support = []
+description = "PuppyOne Server configuration, admission and process lifecycle"
 
 [lib]
 doctest = false
 
 [dependencies]
-serde_json = "1"
-reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["json", "rustls-tls", "macos-system-configuration"] }
+po-server-ports = { path = "ports" }
+po-transport = { path = "../../shared/rust/transport" }
+po-contracts = { path = "../../shared/rust/contracts" }
 po-platform = { path = "../../shared/rust/platform" }
-po-workspace = { path = "../../core/workspace" }
+base64 = "0.22"
+chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock"] }
+futures-util = "0.3"
+getrandom = "0.3"
+russh = { version = "0.65.1", default-features = false, features = ["ring"] }
+portable-pty = "0.9"
+reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["json", "stream", "rustls-tls", "macos-system-configuration"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util", "net"] }
 url = "2.5"
-uuid = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+po-server-files = { path = "../modules/files", optional = true }
+po-server-git = { path = "../modules/git", optional = true }
 
 [dev-dependencies]
+po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+po-platform = { path = "../../shared/rust/platform", features = ["test-support"] }
+po-transport = { path = "../../shared/rust/transport", features = ["test-support"] }
+po-server-files = { path = "../modules/files" }
+po-server-git = { path = "../modules/git" }
 tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
+
+[features]
+test-support = ["dep:po-server-files", "dep:po-server-git", "po-transport/test-support"]
+native-probes = ["po-platform/native-probes"]

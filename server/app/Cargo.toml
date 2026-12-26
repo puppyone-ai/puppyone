@@ -39,6 +39,7 @@ agent-runtime = ["files", "dep:po-server-agent-runtime"]
 test-support = ["full", "po-server-agent-runtime/test-support"]
 
 [dependencies]
+po-transport = { path = "../../shared/rust/transport" }
 po-server-files = { path = "../modules/files", optional = true }
 po-server-git = { path = "../modules/git", optional = true }
 po-server-terminal = { path = "../modules/terminal", optional = true }
@@ -47,12 +48,11 @@ po-server-runtime = { path = "../runtime" }
 po-server-execute = { path = "../modules/execute", optional = true }
 po-server-agent-runtime = { path = "../modules/agent-runtime", optional = true }
 po-platform = { path = "../../shared/rust/platform" }
-po-workspace = { path = "../../core/workspace" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }
 
 [dev-dependencies]
-po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+po-server-runtime = { path = "../runtime", features = ["test-support"] }
 tempfile = "3"
 
 [[test]]

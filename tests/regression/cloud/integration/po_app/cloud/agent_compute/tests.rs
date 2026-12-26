@@ -323,7 +323,7 @@ fn a_cli_signs_in_in_a_terminal_on_its_computer(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn replacing_the_picked_device_or_folder_does_not_redirect_a_turn(cx: &mut TestAppContext) {
-    use crate::workspace::hosts::testing::{DEVICE, FOLDER};
+    use po_server_runtime::testing::{DEVICE, FOLDER};
 
     let computer = computer(true, &["codex"]);
     let store = store_on(cx);

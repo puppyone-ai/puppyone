@@ -111,7 +111,7 @@ pub fn stop_for_update(data_dir: &Path) {
     if in_process() {
         return;
     }
-    let dir = crate::workspace::hosts::process::state_dir(data_dir);
+    let dir = po_server_runtime::process::state_dir(data_dir);
     crate::workspace::hosts::remote::runtime().block_on(async move {
         let connect = || {
             crate::workspace::hosts::control::connect(

@@ -4,7 +4,7 @@ use crate::workspace::hosts::agent_session::{
     local_socket_paths, probe_local_socket_version,
 };
 use crate::workspace::hosts::control;
-use crate::workspace::hosts::process::state_dir;
+use po_server_runtime::process::state_dir;
 use crate::workspace::hosts::remote::runtime;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -212,7 +212,7 @@ fn the_desktops_host_runs_its_engine_whether_or_not_it_shares() {
     if !crate::workspace::hosts::AVAILABLE {
         assert_eq!(
             registered,
-            Err(crate::workspace::hosts::service::SHARING_UNAVAILABLE.to_owned())
+            Err(po_server_runtime::service::SHARING_UNAVAILABLE.to_owned())
         );
         assert!(relay.0.lock().unwrap().is_empty(), "never reaches the relay");
     }

@@ -10,8 +10,9 @@ description = "Personal desktop capture and input"
 doctest = false
 
 [dependencies]
+po-server-ports = { path = "../../runtime/ports" }
+po-transport = { path = "../../../shared/rust/transport" }
 po-platform = { path = "../../../shared/rust/platform" }
-po-workspace = { path = "../../../core/workspace" }
 serde = { version = "1", features = ["derive"] }
 uuid = "1"
 puppyone-stream = { path = "stream" }

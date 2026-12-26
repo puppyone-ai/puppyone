@@ -5,9 +5,9 @@
 use super::config::{ServerConfig, Records};
 use crate::agent::host::agent_host::RecordsLocation;
 use crate::agent::storage::remote_chat_records::{RemoteRecordsEndpoint, SignRequest};
-use crate::workspace::hosts::identity::DeviceIdentity;
-use crate::workspace::hosts::process::state_dir;
-use crate::workspace::hosts::service::{ServerService, Keys};
+use po_server_runtime::identity::DeviceIdentity;
+use po_server_runtime::process::state_dir;
+use po_server_runtime::service::{ServerService, Keys};
 use sha2::Digest as _;
 use std::sync::Arc;
 

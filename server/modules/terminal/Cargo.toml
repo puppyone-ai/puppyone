@@ -10,4 +10,4 @@ description = "Interactive Host terminals"
 doctest = false
 
 [dependencies]
-po-workspace = { path = "../../../core/workspace" }
+po-platform = { path = "../../../shared/rust/platform" }

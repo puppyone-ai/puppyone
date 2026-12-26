@@ -52,7 +52,7 @@ pub fn run() {
 }
 
 fn rotate(device: &str) -> Result<(), String> {
-    use po_workspace::workspace::hosts::{control, process::state_dir, remote::runtime};
+    use po_transport::{control, profile::state_dir, relay::runtime};
     use std::sync::Arc;
     let dir = state_dir(&po_platform::platform::paths::server_data_dir());
     runtime().block_on(async {

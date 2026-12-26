@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::hosts::testing::{FOLDER, fake};
+use po_server_runtime::testing::{FOLDER, fake};
 
 #[tokio::test]
 async fn only_the_selected_alias_and_current_turn_can_execute() {

@@ -4,7 +4,7 @@ use po_contracts::agent::contract::session_port::{
     ProviderCapability, ProviderModelInfo, SessionPortError, SubmitTurn,
 };
 use po_workspace::workspace::hosts::remote::ServerConnections;
-use po_workspace::workspace::hosts::testing::{ACCOUNT, FOLDER, Fake, agent_peer, fake};
+use po_server_runtime::testing::{ACCOUNT, FOLDER, Fake, agent_peer, fake};
 
 fn choice(provider: &str) -> ServerAgentChoice {
     ServerAgentChoice {
@@ -111,7 +111,7 @@ fn personal_folder_reports_unsupported_and_denial_without_requesting_flat_histor
     let dir = tempfile::tempdir().unwrap();
     let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
     let peer = Arc::new(Peer(AtomicUsize::new(0)));
-    let mobile = phone(po_workspace::workspace::hosts::testing::fake_with_handler(
+    let mobile = phone(po_server_runtime::testing::fake_with_handler(
         root, Some(peer.clone()),
     ));
     let computers = runtime::get().block_on(mobile.personal_computers()).unwrap();

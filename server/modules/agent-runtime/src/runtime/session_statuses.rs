@@ -4,8 +4,8 @@
 //! owner's other computers, signing as this device with the person's
 //! sign-in it holds.
 use crate::agent::host::agent_host::AgentHostHandle;
-use crate::workspace::hosts::remote::runtime;
-use crate::workspace::hosts::service::ServerService;
+use po_server_runtime::relay::runtime;
+use po_server_runtime::service::ServerService;
 use serde_json::Value;
 use std::sync::Arc;
 

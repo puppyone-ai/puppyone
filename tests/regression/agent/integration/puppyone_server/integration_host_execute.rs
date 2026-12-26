@@ -1,7 +1,8 @@
 //! Exercise the actual standalone binary, built without the Agent engine.
 #![cfg(not(feature = "agent-runtime"))]
 
-use po_workspace::workspace::hosts::{control, process::state_dir, remote::runtime};
+use po_transport::{control, relay::runtime};
+use po_server_runtime::process::state_dir;
 use serde_json::json;
 use std::process::{Child, Command};
 use std::sync::Arc;

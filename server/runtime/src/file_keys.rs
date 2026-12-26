@@ -4,8 +4,8 @@
 //! One file per key under the Server's state, readable by this user only,
 //! named by the key's item in hex so no item can name a path. A write goes
 //! to a private staging file first and is renamed over the old one.
-use crate::workspace::hosts::identity::KeyStore;
-use crate::workspace::hosts::service::Keys;
+use crate::identity::KeyStore;
+use crate::service::Keys;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -65,7 +65,7 @@ impl KeyStore for FileKeys {
 
 /// Where a headless Server keeps its device keys under `app_data`.
 pub fn key_dir(app_data: &Path) -> PathBuf {
-    crate::workspace::hosts::process::state_dir(app_data).join("keys")
+    crate::process::state_dir(app_data).join("keys")
 }
 
 #[cfg(test)]

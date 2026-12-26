@@ -134,7 +134,7 @@ impl File {
             return Ok(Some(PendingRemoval {
                 source,
                 id,
-                contents: Contents::File(hosts::files::revision(&bytes)),
+                contents: Contents::File(hosts::protocol::revision(&bytes)),
             }));
         }
         Ok(None)

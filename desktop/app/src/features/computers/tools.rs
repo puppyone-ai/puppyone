@@ -13,13 +13,7 @@ use crate::ui::components::{
     Button, ButtonVariant, Segment, SegmentedControl, Select, SelectOption,
 };
 use crate::ui::form_input::TextInput;
-use crate::workspace::hosts::{
-    git::GitRequest,
-    lines::ServerError,
-    protocol::Request,
-    remote::{ServerConnections, runtime},
-    ssh::Output,
-};
+use crate::workspace::hosts::{protocol::{GitRequest, Request}, lines::ServerError, remote::{ServerConnections, runtime}, ssh::Output};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
 use serde_json::Value;

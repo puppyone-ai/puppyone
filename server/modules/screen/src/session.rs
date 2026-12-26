@@ -1,10 +1,8 @@
 //! One primary subscription and optional read-only displays per Server connection.
 //! No folder, Agent or SSH authority
 //! enters the media session. A lost gateway lease must also stop a direct peer.
-use po_workspace::workspace::hosts::{
-    identity::Owner,
-    screen::{Events, Grant, Policy, ScreenServer},
-};
+use po_transport::identity::Owner;
+use po_server_ports::screen::{Events, Grant, Policy, ScreenServer};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{

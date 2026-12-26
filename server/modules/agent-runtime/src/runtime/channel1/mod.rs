@@ -1,5 +1,5 @@
 //! Server-owned Channel 1 service. Both transports call the same handler.
-use crate::workspace::hosts::agent_session::protocol;
+use po_server_runtime::agent_session::protocol;
 
 use crate::agent::application::artifact_discovery;
 pub mod server;
@@ -16,9 +16,9 @@ mod integration_tests;
 pub fn fake_with_agent_executor(
     root: std::path::PathBuf,
     executor: std::sync::Arc<dyn ServerAgentExecutor>,
-) -> std::sync::Arc<crate::workspace::hosts::testing::Fake> {
+) -> std::sync::Arc<po_server_runtime::testing::Fake> {
     use std::sync::Arc;
-    crate::workspace::hosts::testing::fake_with_handler(
+    po_server_runtime::testing::fake_with_handler(
         root,
         Some(Arc::new(AgentSessionService::new(executor))),
     )

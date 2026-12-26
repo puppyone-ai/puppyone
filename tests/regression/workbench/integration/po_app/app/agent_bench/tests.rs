@@ -690,8 +690,8 @@ fn computer_reached(cx: &mut VisualTestContext, project: &str, signed_in: &[&str
             store.agents_mut().seed_reached(
                 project,
                 CloudComputerHost {
-                    device_id: crate::workspace::hosts::testing::DEVICE.into(),
-                    folder_id: crate::workspace::hosts::testing::FOLDER.into(),
+                    device_id: po_server_runtime::testing::DEVICE.into(),
+                    folder_id: po_server_runtime::testing::FOLDER.into(),
                     name: "Cloud computer".into(),
                 },
                 offered,
@@ -3297,7 +3297,8 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
 fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mut TestAppContext) {
     use crate::features::chat_session::SeededAttachment;
     use crate::features::{cloud::account, flags, computers};
-    use crate::workspace::hosts::{remote::ServerConnections, testing};
+    use crate::workspace::hosts::remote::ServerConnections;
+    use po_server_runtime::testing;
     let (workbench, launcher, cx) = compose(cx);
     let source = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();

@@ -5,8 +5,8 @@ use po_contracts::agent::contract::session_port::{
 };
 use po_workspace::cloud::auth::model::ApiRequest;
 use po_workspace::workspace::cloud::services::{Error as ServiceError, Transport};
-use po_workspace::workspace::hosts::testing::DEVICE;
-use po_workspace::workspace::hosts::testing::agent_peer::{Agent as TestAgent, fake_with_agent};
+use po_server_runtime::testing::DEVICE;
+use po_server_runtime::testing::agent_peer::{Agent as TestAgent, fake_with_agent};
 use serde_json::{Value, json};
 use std::sync::Condvar;
 use std::time::Instant;
