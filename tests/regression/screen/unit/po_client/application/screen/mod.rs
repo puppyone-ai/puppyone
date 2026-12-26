@@ -81,3 +81,32 @@ fn reject_invalid_or_ambiguous_inventory_before_admission() {
     }
     assert!(monitors(64).validate().is_ok());
 }
+
+#[test]
+fn one_receipt_plans_only_distinct_read_only_secondary_displays() {
+    let id = "cf652e69-710c-41eb-855d-66551d6885c5";
+    let caps = monitors(8);
+    let primary = caps
+        .choose(Some("screen-1"), Some(32), true, false)
+        .unwrap();
+    let grant = primary
+        .admit(&json!({"display":"screen-1", "control":false, "subscription":id}))
+        .unwrap();
+    assert!(!grant.control);
+    let group = grant.group.unwrap();
+    assert_eq!(group.display, "screen-1");
+    assert_eq!(group.previews, ["screen-0", "screen-2", "screen-3"]);
+    for receipt in [
+        json!({"display":"screen-1"}),
+        json!({"subscription":id}),
+        json!({"display":"screen-1","subscription":"not-a-stream"}),
+        json!({"display":"screen-1","subscription":uuid::Uuid::nil()}),
+    ] {
+        assert!(primary.admit(&receipt).unwrap().group.is_none());
+    }
+    let preview = caps.choose(Some("screen-1"), Some(3), true, true).unwrap();
+    let grant = preview
+        .admit(&json!({"display":"screen-1", "control":false, "subscription":id}))
+        .unwrap();
+    assert!(!grant.control && grant.group.is_none());
+}

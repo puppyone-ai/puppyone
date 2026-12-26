@@ -845,7 +845,7 @@
     {
       "path": "/api/v1/hosts/devices/{param}/screen",
       "sources": [
-        "client/src/server_access/screen/mod.rs:176"
+        "client/src/server_access/screen/mod.rs:193"
       ]
     },
     {

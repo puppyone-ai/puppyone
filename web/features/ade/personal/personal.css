@@ -141,6 +141,19 @@
 }
 .po-server-displays .po-server-video-stage { min-width: 0; }
 .po-server-preview { position: relative; }
+.po-server-focus-display {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-radius: inherit;
+}
+.po-server-focus-display:is(:hover, :focus-visible) {
+  outline: 2px solid var(--po-text);
+  outline-offset: -2px;
+}
 .po-server-preview > small {
   position: absolute;
   left: 8px;

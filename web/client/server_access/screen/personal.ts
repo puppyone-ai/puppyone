@@ -4,7 +4,7 @@ import { loadedClient, loadClient } from '@/client/bindings/runtime';
 import { MAX_PENDING_ICE, screenPeerConfig } from './screenRelay';
 
 export type Display = { id: string };
-export type Subscription = { id: string; limit: number; display: string };
+export type Subscription = { id: string; display: string; previews: string[] };
 
 type Signal =
   | { type: 'displays'; ticket: string; displays: Display[]; max_displays?: number; control?: boolean }
@@ -134,14 +134,15 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
 
   async function negotiate(message: Extract<Signal, { type: 'session' }>) {
     if (peer || !selection) throw new Error('disabled');
-    allowed = selection.confirm(JSON.stringify({ display: message.display, control: message.control }));
-    const { display: selected, limit } = selection;
+    const receipt = JSON.stringify({
+      display: message.display, control: message.control, subscription: message.subscription,
+    });
+    const grant: { control: boolean; group?: Subscription } = JSON.parse(selection.confirm_session(receipt));
+    allowed = grant.control === true;
     selection.free();
     selection = undefined;
     const pc = start(message.ice_servers);
-    if (!parent && limit > 1 && typeof message.subscription === 'string' && message.subscription) {
-      opened?.({ id: message.subscription, limit, display: selected });
-    }
+    if (grant.group) opened?.(grant.group);
     stage('relay');
     const description = await pc.createOffer();
     if (signal.aborted) return;

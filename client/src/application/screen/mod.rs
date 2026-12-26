@@ -32,9 +32,46 @@ pub struct ScreenSelection {
     pub control: bool,
     pub limit: usize,
     preview: bool,
+    preview_ids: Vec<String>,
+}
+
+/// A validated primary subscription can sponsor a bounded set of read-only
+/// secondary displays. No ticket or control authority travels with this list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PreviewGroup {
+    pub id: String,
+    pub display: String,
+    pub previews: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScreenAdmission {
+    pub control: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<PreviewGroup>,
 }
 
 impl ScreenSelection {
+    /// Old gateways have no group. Ignore malformed subscription IDs and never
+    /// create a group from a secondary or a receipt missing its primary display.
+    pub fn admit(&self, receipt: &Value) -> Result<ScreenAdmission, SelectionError> {
+        let control = self.confirm(receipt)?;
+        let group = receipt["subscription"]
+            .as_str()
+            .filter(|id| {
+                !self.preview_ids.is_empty()
+                    && !self.preview
+                    && receipt["display"].as_str() == Some(self.display.as_str())
+                    && uuid::Uuid::parse_str(id).is_ok_and(|token| !token.is_nil())
+            })
+            .map(|id| PreviewGroup {
+                id: id.to_owned(),
+                display: self.display.clone(),
+                previews: self.preview_ids.clone(),
+            });
+        Ok(ScreenAdmission { control, group })
+    }
+
     /// Legacy peers may omit display on a primary. A preview must always
     /// carry an explicit denial of input in the authenticated receipt.
     pub fn confirm(&self, receipt: &Value) -> Result<bool, SelectionError> {
@@ -81,10 +118,19 @@ impl ScreenCapabilities {
         if preview && (limit < 2 || requested.is_none()) {
             return Err(SelectionError::Disabled);
         }
+        let limit = if preview { 1 } else { limit };
+        let preview_ids = self
+            .displays
+            .iter()
+            .filter(|item| item.id != display.id)
+            .take(limit - 1)
+            .map(|item| item.id.clone())
+            .collect();
         Ok(ScreenSelection {
             display: display.id.clone(),
             control: self.control && allow_control && !preview,
-            limit: if preview { 1 } else { limit },
+            limit,
+            preview_ids,
             preview,
         })
     }

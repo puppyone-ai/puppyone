@@ -196,13 +196,16 @@ function useScreenDisplay({ caller, registration, allowControl }: Target, displa
   return { stage, displays, selected, subscription, status, mode, control };
 }
 
-function Preview({ target, display, parent, index }: {
-  target: Target; display: string; parent: string; index: number;
+function Preview({ target, display, parent, index, choose }: {
+  target: Target; display: string; parent: string; index: number; choose: (id: string) => void;
 }) {
   const { t } = useAdeI18n();
-  const { stage } = useScreenDisplay(target, display, parent);
+  const { stage, status } = useScreenDisplay(target, display, parent);
   return <div className="po-server-preview">
     {stage}
+    {!status && <button type="button" className="po-server-focus-display"
+      aria-label={`${t('device.focusDisplay')} ${index + 1}`}
+      onClick={() => choose(display)} />}
     <small>{t('device.display')} {index + 1} · {t('device.viewOnly')}</small>
   </div>;
 }
@@ -226,8 +229,7 @@ function ScreenLayout({ target, display, choose, showAll, setShowAll, full, togg
   const { stage, displays, selected, subscription, status, mode, control } = useScreenDisplay(target, display);
   const missing = !!selected && displays.length > 0 && !displays.some(d => d.id === selected);
   const group = !status && subscription?.display === selected ? subscription : undefined;
-  const previews = group && showAll
-    ? displays.filter(d => d.id !== selected).slice(0, group.limit - 1) : [];
+  const previews = showAll ? group?.previews ?? [] : [];
   return <>
     <div className="ade-drawer-subbar">
       <ControlButton mode={status ? 'pending' : mode} control={control} />
@@ -247,8 +249,8 @@ function ScreenLayout({ target, display, choose, showAll, setShowAll, full, togg
     </div>
     <div className="po-server-displays" data-count={1 + previews.length}>
       {stage}
-      {group && previews.map(item => <Preview key={group.id + ':' + item.id}
-        target={target} display={item.id} parent={group.id} index={displays.indexOf(item)} />)}
+      {group && previews.map(id => <Preview key={group.id + ':' + id}
+        target={target} display={id} parent={group.id} choose={choose} index={displays.findIndex(d => d.id === id)} />)}
     </div>
   </>;
 }

@@ -22,7 +22,7 @@ export class ComputerList {
 export class DisplaySelection {
     free(): void;
     [Symbol.dispose](): void;
-    confirm(receipt: string): boolean;
+    confirm_session(receipt: string): string;
     constructor(hello: string, display: string | null | undefined, control: boolean, preview: boolean);
     readonly control: boolean;
     readonly display: string;
@@ -89,7 +89,7 @@ export interface InitOutput {
     readonly computerlist_retired: (a: number) => number;
     readonly computerlist_retryable: (a: number) => number;
     readonly computerlist_rows: (a: number, b: number) => void;
-    readonly displayselection_confirm: (a: number, b: number, c: number, d: number) => void;
+    readonly displayselection_confirm_session: (a: number, b: number, c: number, d: number) => void;
     readonly displayselection_control: (a: number) => number;
     readonly displayselection_display: (a: number, b: number) => void;
     readonly displayselection_limit: (a: number) => number;

@@ -46,10 +46,12 @@ impl DisplaySelection {
         self.0.control
     }
 
-    pub fn confirm(&self, receipt: &str) -> Result<bool, JsError> {
-        self.0
-            .confirm(&serde_json::from_str(receipt)?)
-            .map_err(signal_error)
+    pub fn confirm_session(&self, receipt: &str) -> Result<String, JsError> {
+        let grant = self
+            .0
+            .admit(&serde_json::from_str(receipt)?)
+            .map_err(signal_error)?;
+        Ok(serde_json::to_string(&grant)?)
     }
 }
 

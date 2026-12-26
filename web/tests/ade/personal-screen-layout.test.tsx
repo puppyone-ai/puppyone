@@ -48,7 +48,7 @@ it('adds only read-only previews, closes the group on switch, and keeps the full
   const { container, rerender } = render(<PersonalScreen caller={caller} registration="mac" />);
   const surface = container.firstChild;
   await receive(0, inventory);
-  await receive(0, { type: 'session', display: 'A', subscription: 'main', control: true,
+  await receive(0, { type: 'session', display: 'A', subscription: 'cf652e69-710c-41eb-855d-66551d6885c5', control: true,
     ice_servers: [{ urls: 'turn:relay' }] });
   const video = container.querySelector('video')!;
   Object.defineProperty(video, 'videoWidth', { value: 960 });
@@ -56,10 +56,15 @@ it('adds only read-only previews, closes the group on switch, and keeps the full
   fireEvent.click(screen.getByRole('button', { name: 'device.allDisplays' }));
   await receive(1, { ...inventory, ticket: 'second' });
   expect(sockets[1].socket.send).toHaveBeenCalledWith(JSON.stringify({
-    type: 'select', ticket: 'second', display: 'B', control: false, parent: 'main',
+    type: 'select', ticket: 'second', display: 'B', control: false, parent: 'cf652e69-710c-41eb-855d-66551d6885c5',
   }));
   expect(container.querySelectorAll('video')).toHaveLength(2);
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'B' } });
+  expect(screen.queryByRole('button', { name: 'device.focusDisplay 2' })).toBeNull();
+  await receive(1, { type: 'session', display: 'B', control: false, ice_servers: [{ urls: 'turn:relay' }] });
+  const second = container.querySelectorAll('video')[1];
+  Object.defineProperty(second, 'videoWidth', { value: 512 });
+  fireEvent.playing(second);
+  fireEvent.click(screen.getByRole('button', { name: 'device.focusDisplay 2' }));
   expect(container.firstChild).toBe(surface);
   expect(sockets.map(s => s.signal.aborted)).toEqual([true, true, false]);
   await receive(2, { ...inventory, displays: [{ id: 'A' }] });

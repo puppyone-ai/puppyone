@@ -163,9 +163,22 @@ describe('subscriptions on an authenticated screen session', () => {
     await c.receive(hello);
     expect(c.opened).not.toHaveBeenCalled();
     await expect(c.receive({ ...session, display: 'a' })).rejects.toThrow();
-    await c.receive({ ...session, display: 'b', subscription: 'primary' });
-    expect(c.opened).toHaveBeenCalledWith({ id: 'primary', limit: 2, display: 'b' });
+    await c.receive({ ...session, display: 'b', subscription: 'cf652e69-710c-41eb-855d-66551d6885c5' });
+    expect(c.opened).toHaveBeenCalledWith({ id: 'cf652e69-710c-41eb-855d-66551d6885c5', display: 'b', previews: ['a'] });
     c.controller.abort();
+  });
+
+  it('does not fan out into more streams from an unbound or malformed receipt', async () => {
+    for (const receipt of [
+      { subscription: 'cf652e69-710c-41eb-855d-66551d6885c5' },
+      { display: 'b', subscription: 'invalid' },
+    ]) {
+      const c = connect('b');
+      await c.receive(hello);
+      await c.receive({ ...session, ...receipt });
+      expect(c.opened).not.toHaveBeenCalled();
+      c.controller.abort();
+    }
   });
 
   it('a preview explicitly selects view-only and cannot negotiate a control upgrade', async () => {

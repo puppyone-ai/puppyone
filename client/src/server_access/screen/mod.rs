@@ -8,7 +8,7 @@ use crate::cloud_access::{
 use futures_util::{SinkExt, StreamExt};
 use po_transport::relay::runtime;
 pub use crate::application::screen::{DisplayInfo, ScreenCapabilities};
-use crate::application::screen::SelectionError;
+use crate::application::screen::{PreviewGroup, SelectionError};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio_tungstenite::tungstenite::Message;
@@ -64,39 +64,56 @@ pub struct ScreenSession {
     pub transport: ConnectedScreen,
     pub capabilities: Option<ScreenCapabilities>,
     pub selected_display: Option<String>,
-    group: Option<(String, usize)>,
+    group: Option<PreviewGroup>,
 }
 impl ScreenSession {
-    /// Only the gateway can bind a preview to the same login and Host connection.
-    /// Reuse the primary's route, never its ticket, transport or input grant.
-    pub fn preview(&self, primary: &ScreenTarget, id: &str) -> Option<ScreenTarget> {
-        let (root, _) = self.group.as_ref()?;
-        if self.selected_display.as_deref() == Some(id) {
-            return None;
-        }
-        let display = self.capabilities.as_ref()?.select(Some(id))?;
-        let ScreenTarget::Personal {
-            broker,
-            binding,
-            device,
-            preview_of: None,
-            ..
-        } = primary
+    /// The primary's grant determines the available previews. Reuse its
+    /// account and registration, never its ticket, transport or input lease.
+    pub fn preview_targets(&self, primary: &ScreenTarget) -> Vec<(String, ScreenTarget)> {
+        let (
+            Some(group),
+            ScreenTarget::Personal {
+                broker,
+                binding,
+                device,
+                display,
+                preview_of: None,
+                ..
+            },
+        ) = (&self.group, primary)
         else {
-            return None;
+            return Vec::new();
         };
-        Some(ScreenTarget::Personal {
-            broker: broker.clone(),
-            binding: binding.clone(),
-            device: device.clone(),
-            display: Some(display.id.clone()),
-            allow_control: false,
-            preview_of: Some(root.clone()),
-        })
+        if self.selected_display.as_ref() != Some(&group.display)
+            || display
+                .as_ref()
+                .is_some_and(|requested| requested != &group.display)
+        {
+            return Vec::new();
+        }
+        group
+            .previews
+            .iter()
+            .map(|id| {
+                (
+                    id.clone(),
+                    ScreenTarget::Personal {
+                        broker: broker.clone(),
+                        binding: binding.clone(),
+                        device: device.clone(),
+                        display: Some(id.clone()),
+                        allow_control: false,
+                        preview_of: Some(group.id.clone()),
+                    },
+                )
+            })
+            .collect()
     }
 
     pub fn display_limit(&self) -> usize {
-        self.group.as_ref().map_or(1, |(_, limit)| *limit)
+        self.group
+            .as_ref()
+            .map_or(1, |group| group.previews.len() + 1)
     }
 }
 
@@ -239,7 +256,6 @@ async fn admit(
         )
         .map_err(ScreenFailure::from)?;
     let selected = decision.display.clone();
-    let limit = decision.limit;
     caps.control = decision.control;
     let mut selection =
         json!({"type":"select","ticket":hello["ticket"],"display":selected,"control":caps.control});
@@ -254,11 +270,9 @@ async fn admit(
     if ready["type"] != "session" {
         return Err(Failed);
     }
-    caps.control = decision.confirm(&ready)?;
-    let group = ready["subscription"]
-        .as_str()
-        .filter(|id| parent.is_none() && limit > 1 && uuid::Uuid::parse_str(id).is_ok())
-        .map(|id| (id.to_owned(), limit));
+    let grant = decision.admit(&ready)?;
+    caps.control = grant.control;
+    let group = grant.group;
     let ice_servers: Vec<IceServerSpec> =
         serde_json::from_value(ready["ice_servers"].clone()).map_err(|_| Failed)?;
     let (tx, cmd) = async_channel::bounded::<Vec<u8>>(64);
