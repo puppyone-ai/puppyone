@@ -141,6 +141,10 @@ async fn session(
     setting.set_include_loopback_candidate(true);
     if loopback {
         setting.set_ip_filter(Box::new(|ip| ip.is_loopback()));
+    } else {
+        // Every production session is relay-only. A validated relay pair
+        // can be nominated immediately, without waiting for a direct path.
+        setting.set_relay_acceptance_min_wait(Some(Duration::ZERO));
     }
 
     let api = APIBuilder::new()

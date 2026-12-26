@@ -111,6 +111,9 @@ where
         register_default_interceptors(registry, &mut m).map_err(|_| TransportError::Protocol)?;
     let mut setting = SettingEngine::default();
     setting.set_include_loopback_candidate(true);
+    // Only TURN candidates are allowed. ICE's default two-second wait for
+    // a higher-priority direct candidate cannot improve this connection.
+    setting.set_relay_acceptance_min_wait(Some(Duration::ZERO));
     let api = APIBuilder::new()
         .with_media_engine(m)
         .with_interceptor_registry(registry)
