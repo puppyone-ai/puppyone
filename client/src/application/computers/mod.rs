@@ -2,6 +2,8 @@
 //! ConnectionTarget is a client-relative navigation address. Keep its legacy
 //! local / remote:<id> / cloud:<project> serialization for saved workspaces.
 //! Only MachineRegistry resolves an address to an admitted connection.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod access;
 mod capabilities;
 mod catalog;
 pub use catalog::{Device, Folder, RelayRoute, parse_catalog};

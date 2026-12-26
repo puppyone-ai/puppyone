@@ -4,6 +4,7 @@ use po_contracts::agent::contract::session_port::{
     SubmitTurn,
 };
 use po_client::cloud_access::account::model::ApiRequest;
+use po_client::server_access::connections::ServerConnections;
 use po_client::cloud_access::services::{Error as ServiceError, Transport};
 use po_server_runtime::testing::DEVICE;
 use po_server_runtime::testing::agent_peer::{Agent as TestAgent, fake_with_agent};

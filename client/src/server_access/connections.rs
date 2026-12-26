@@ -11,6 +11,7 @@ use super::{
     protocol::{Capability, Request},
     ssh::{Access, new_key, public_line},
 };
+use crate::cloud_access::account::Cancellation;
 use futures_util::StreamExt;
 use serde_json::Value;
 use std::{
@@ -111,6 +112,7 @@ type Slot = Arc<FolderSlot>;
 /// The access side's connections, one per folder.
 pub struct ServerConnections {
     cloud: Arc<dyn AccessGateway>,
+    lifetime: Cancellation,
     slots: Mutex<HashMap<String, Slot>>,
     // Folder UUIDs are immutable within a deployment and account. Keep the
     // binding across tunnel eviction, for both the file and Agent channels.
@@ -121,8 +123,12 @@ pub struct ServerConnections {
 }
 impl ServerConnections {
     pub fn new(cloud: Arc<dyn AccessGateway>) -> Arc<Self> {
+        Self::scoped(cloud, Cancellation::default())
+    }
+    pub(crate) fn scoped(cloud: Arc<dyn AccessGateway>, lifetime: Cancellation) -> Arc<Self> {
         let servers = Arc::new(Self {
             cloud,
+            lifetime,
             slots: Mutex::default(),
             devices_by_folder: Mutex::default(),
             display_paths: Mutex::default(),
@@ -174,14 +180,45 @@ impl ServerConnections {
         }
         evicted
     }
+    fn check_login(&self) -> Result<(), ServerError> {
+        self.lifetime
+            .check()
+            .map_err(|_| ServerError::new("cancelled"))
+    }
+
+    /// Dropping a blocked network operation alone does not stop a thread
+    /// in a platform adapter. Ignore its result as soon as the owner leaves.
+    pub(crate) async fn while_active<T>(
+        &self,
+        work: impl Future<Output = Result<T, ServerError>>,
+    ) -> Result<T, ServerError> {
+        tokio::select! {
+            biased;
+            _ = self.lifetime.cancelled() => Err(ServerError::new("cancelled")),
+            result = work => {
+                self.check_login()?;
+                result
+            }
+        }
+    }
+
+    pub(crate) fn retire(&self) {
+        self.lifetime.cancel();
+        self.close_all();
+        self.devices_by_folder.lock().unwrap().clear();
+    }
+
     async fn blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce(&dyn AccessGateway) -> Result<T, ServerError> + Send + 'static,
     ) -> Result<T, ServerError> {
         let cloud = self.cloud.clone();
-        tokio::task::spawn_blocking(move || work(cloud.as_ref()))
-            .await
-            .map_err(|_| ServerError::new("network_unavailable"))?
+        self.while_active(async move {
+            tokio::task::spawn_blocking(move || work(cloud.as_ref()))
+                .await
+                .map_err(|_| ServerError::new("network_unavailable"))?
+        })
+        .await
     }
     pub(crate) fn gateway(&self) -> Arc<dyn AccessGateway> {
         self.cloud.clone()
@@ -197,6 +234,9 @@ impl ServerConnections {
     /// A new route fences old cached SSH connections. A device's Path
     /// binding survives reconnect. Never wait for a slot opening this catalog.
     pub fn observe_catalog(&self, devices: &[Device]) {
+        if self.lifetime.is_cancelled() {
+            return;
+        }
         let slots = self.slots.lock().unwrap().clone();
         // A legacy tab may still be bound to the registration. Upgrade only
         // when this exact grant and folder are both present in this snapshot.
@@ -252,6 +292,7 @@ impl ServerConnections {
             return Err(ServerError::new("invalid_request"));
         }
         let mut bindings = self.devices_by_folder.lock().unwrap();
+        self.check_login()?;
         let owner = bindings
             .entry(folder.to_ascii_lowercase())
             .or_insert_with(|| device.to_ascii_lowercase());
@@ -266,7 +307,8 @@ impl ServerConnections {
         folder: &str,
         target: Option<&super::execute::Target>,
     ) -> Result<(Access, Option<FolderScope>), ServerError> {
-        self.connect_for(folder, target, Capability::Read).await
+        self.while_active(self.connect_for(folder, target, Capability::Read))
+            .await
     }
 
     async fn connect_for(
@@ -382,16 +424,26 @@ impl ServerConnections {
             return Err(ServerError::new("invalid_request"));
         }
         let folder = folder.to_lowercase();
-        let slot = self
-            .slots
-            .lock()
-            .unwrap()
-            .entry(folder.clone())
-            .or_default()
-            .clone();
+        let slot = {
+            let mut slots = self.slots.lock().unwrap();
+            self.check_login()?;
+            slots.entry(folder.clone()).or_default().clone()
+        };
+        // The same folder can be removed and opened again while an SSH
+        // handshake is in progress. A matching grant on an old slot is stale.
+        let still_open = |scope: &FolderScope| {
+            !self.lifetime.is_cancelled()
+                && self
+                    .slots
+                    .lock()
+                    .unwrap()
+                    .get(&folder)
+                    .is_some_and(|active| Arc::ptr_eq(active, &slot))
+                && slot.latest.lock().unwrap().as_ref() == Some(scope)
+        };
         let mut current = slot.open.lock().await;
         if let Some(open) = current.as_mut().filter(|e| !e.access.is_closed()) {
-            if slot.latest.lock().unwrap().as_ref() != Some(&open.scope) {
+            if !still_open(&open.scope) {
                 if let Some(stale) = current.take() {
                     stale.access.close().await;
                 }
@@ -403,9 +455,11 @@ impl ServerConnections {
             open.last_used = Instant::now();
             return Ok(open.access.clone());
         }
-        let (access, scope) = self.connect_for(&folder, None, need).await?;
+        let (access, scope) = self
+            .while_active(self.connect_for(&folder, None, need))
+            .await?;
         let scope = scope.ok_or_else(|| ServerError::new("folder_unavailable"))?;
-        if slot.latest.lock().unwrap().as_ref() != Some(&scope) {
+        if !still_open(&scope) {
             access.close().await;
             return Err(ServerError::new("folder_unavailable"));
         }
@@ -433,6 +487,7 @@ impl ServerConnections {
 
     /// Display only. Never interpret a peer's native path on this computer.
     pub fn display_path(&self, device: &str, folder: &str) -> Option<String> {
+        self.check_login().ok()?;
         let id = folder.to_ascii_lowercase();
         if !self
             .devices_by_folder

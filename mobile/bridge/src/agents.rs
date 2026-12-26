@@ -31,7 +31,7 @@ use po_contracts::wake::Wake;
 use po_platform::localization::{Arg, tf};
 use po_client::cloud_access::account::Cancellation;
 use po_client::cloud_access::{computers, services};
-use po_client::{cloud_access::gateway::CloudGateway, server_access::connections::ServerConnections};
+use po_client::application::computers::access::ComputerAccess;
 
 use crate::Shared;
 
@@ -200,8 +200,7 @@ pub(crate) struct AgentsCore {
     agents: Mutex<ComputerAgents>,
     access: Mutex<Option<AccessProvider>>,
     listener: Mutex<Option<Arc<ListenerHandle>>>,
-    /// The signed-in account's way to its computers' ServerConnections, and whose it is.
-    servers: Mutex<Option<(String, Arc<ServerConnections>)>>,
+    computers: Mutex<ComputerAccess>,
     watches: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
 }
 
@@ -211,7 +210,7 @@ impl AgentsCore {
             agents: Mutex::new(ComputerAgents::new(pace)),
             access: Mutex::new(None),
             listener: Mutex::new(None),
-            servers: Mutex::new(None),
+            computers: Mutex::default(),
             watches: Mutex::default(),
         })
     }
@@ -256,10 +255,10 @@ impl AgentsCore {
             agents.clear_all();
             ids
         };
-        for (_, watch) in self.watches.lock().unwrap().drain() { watch.abort(); }
-        if let Some((_, servers)) = self.servers.lock().unwrap().take() {
-            servers.close_all();
+        for (_, watch) in self.watches.lock().unwrap().drain() {
+            watch.abort();
         }
+        self.computers.lock().unwrap().clear();
         for id in ids {
             self.notify(&id);
         }
@@ -529,33 +528,6 @@ impl AgentsCore {
         }
     }
 
-    /// The account's way to its computers' ServerConnections (one pool per sign-in).
-    fn server_connections_for(
-        &self,
-        shared: &Shared,
-        binding: &po_client::cloud_access::account::model::Binding,
-    ) -> Arc<ServerConnections> {
-        let authority = format!(
-            "{}|{}|{}",
-            binding.environment.api(),
-            binding.user,
-            binding.epoch
-        );
-        let mut slot = self.servers.lock().unwrap();
-        if let Some((current, servers)) = slot.as_ref() {
-            if *current == authority {
-                return servers.clone();
-            }
-            servers.close_all();
-        }
-        let servers = ServerConnections::new(Arc::new(CloudGateway {
-            broker: shared.broker.clone(),
-            binding: binding.clone(),
-            cancel: Cancellation::default(),
-        }));
-        *slot = Some((authority, servers.clone()));
-        servers
-    }
 }
 
 /// The signed-in account's [`Access`] to its cloud computers: their Cloud
@@ -567,7 +539,12 @@ pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
         binding: binding.clone(),
         cancel: Cancellation::default(),
     }));
-    let servers = shared.agents.server_connections_for(shared, &binding);
+    let servers = shared
+        .agents
+        .computers
+        .lock()
+        .unwrap()
+        .connections(&shared.broker, &binding)?;
     Some(Access { client, servers })
 }
 

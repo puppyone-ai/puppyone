@@ -29,7 +29,7 @@ enum FeedMessage {
 /// Process-wide GPUI entity maintaining real-time coarse session statuses across
 /// all other physical computers owned by the signed-in account.
 pub struct ServerStatusFeed {
-    authority: Option<String>,
+    authority: Option<Binding>,
     local: super::LocalMachine,
     account: Option<(Arc<Broker>, Binding)>,
     epoch: u64,
@@ -151,8 +151,8 @@ impl ServerStatusFeed {
             }
             return;
         };
-        let authority = super::account_key(&binding);
-        if self.authority.as_deref() == Some(authority.as_str()) && self.stream_cancel.is_some() {
+        let authority = binding.clone();
+        if self.authority.as_ref() == Some(&authority) && self.stream_cancel.is_some() {
             return;
         }
         self.stop_stream();

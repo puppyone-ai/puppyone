@@ -433,3 +433,27 @@ fn cached_channels_are_fenced_by_grant_and_registration_changes_on_the_same_rout
         }
     });
 }
+
+#[test]
+fn a_folder_closed_during_ssh_setup_never_returns_its_late_handle() {
+    let temp = tempfile::tempdir().unwrap();
+    let cloud = fake(temp.path().to_owned());
+    let servers = ServerConnections::new(cloud.clone());
+    // Pause the in-memory tunnel after the catalog and certificate, before ready.
+    let gate = cloud.refuse.lock().unwrap();
+    let pending = runtime().spawn({
+        let servers = servers.clone();
+        async move { servers.access(FOLDER).await }
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while cloud.tunnels.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "test tunnel never started");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    servers.close(FOLDER);
+    drop(gate);
+    let late = runtime().block_on(pending).unwrap();
+    assert!(late.is_err(), "closed folder returned a late SSH handle");
+    // Closing a folder is distinct from ending a login. A fresh open can succeed.
+    runtime().block_on(servers.access(FOLDER)).unwrap();
+}

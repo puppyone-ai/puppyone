@@ -183,8 +183,7 @@ impl LocalServerConnection {
         self.lent.as_ref().and_then(Option::as_ref) == Some(&binding)
             && !self.needs_reconnect()
             && !super::read(cx).is_some_and(|c| {
-                c.restart_required
-                    || (c.reauth && c.authority.as_ref() == Some(&super::account_key(&binding)))
+                c.restart_required || (c.reauth && c.authority.as_ref() == Some(&binding))
             })
     }
 
@@ -334,7 +333,7 @@ impl LocalServerConnection {
                     return;
                 }
                 catalog.update(cx, |c, cx| {
-                    if c.authority.as_ref() != Some(&super::account_key(&binding)) {
+                    if c.authority.as_ref() != Some(&binding) {
                         return;
                     }
                     c.pending = false;

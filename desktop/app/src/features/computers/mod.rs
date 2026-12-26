@@ -80,7 +80,8 @@ fn project_folder(device: &Device, folder: &Folder, host: String) -> RemoteFolde
 }
 use po_client::{
     cloud_access::gateway::CloudGateway,
-    application::computers::Device,
+    application::computers::{Device, access::ComputerAccess},
+    cloud_access::account::model::Binding,
     server_access::connections::{ServerConnections, runtime},
 };
 use gpui::*;
@@ -91,15 +92,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The way to the signed-in account's computers' ServerConnections for its cloud
-/// computers (ADR-025 decision A): every new cloud computer runs a Server, so
-/// its Agents are reached like any other computer's, whether or not Other
-/// computers is offered. One pool per account; another account's
-/// connections end when it changes.
-struct AccountConnections {
-    authority: String,
-    servers: Arc<ServerConnections>,
-}
+/// One shared sign-in for cloud and personal computers across GPUI windows.
+#[derive(Default)]
+struct AccountConnections(ComputerAccess);
 impl Global for AccountConnections {}
 
 /// Stable across reconnects so a chat can remember the selected computer.
@@ -114,16 +109,6 @@ pub(crate) fn saved_account_key(cx: &App) -> Option<String> {
     )
 }
 
-fn account_key(binding: &po_client::cloud_access::account::model::Binding) -> String {
-    serde_json::json!([
-        binding.environment.api(),
-        binding.user,
-        binding.instance,
-        binding.epoch
-    ])
-    .to_string()
-}
-
 /// Use this for actions. Catalog refresh is asynchronous, so a previously
 /// installed list can outlive the login that produced it.
 pub fn current(cx: &App) -> Option<&DesktopComputerDirectory> {
@@ -132,10 +117,8 @@ pub fn current(cx: &App) -> Option<&DesktopComputerDirectory> {
         return None;
     }
     let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-    (!is_removed(&binding)
-        && catalog.loaded()
-        && catalog.authority.as_ref() == Some(&account_key(&binding)))
-    .then_some(catalog)
+    (!is_removed(&binding) && catalog.loaded() && catalog.authority.as_ref() == Some(&binding))
+        .then_some(catalog)
 }
 
 /// A picker should distinguish an empty list from a catalog that cannot be read yet.
@@ -157,37 +140,23 @@ pub fn account_connections(cx: &mut App) -> Option<Arc<ServerConnections>> {
         return None;
     }
     let (broker, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-    let authority = account_key(&binding);
+    let authority = binding.clone();
     if is_removed(&binding)
         || read(cx).is_some_and(|c| c.reauth && c.authority.as_ref() == Some(&authority))
     {
         return None;
     }
-    Some(pool_for(broker, binding, cx))
+    pool_for(&broker, &binding, cx)
 }
 
 fn pool_for(
-    broker: Arc<po_client::cloud_access::account::Broker>,
-    binding: po_client::cloud_access::account::model::Binding,
+    broker: &Arc<po_client::cloud_access::account::Broker>,
+    binding: &Binding,
     cx: &mut App,
-) -> Arc<ServerConnections> {
-    let authority = account_key(&binding);
-    if let Some(current) = cx.try_global::<AccountConnections>() {
-        if current.authority == authority {
-            return current.servers.clone();
-        }
-        current.servers.close_all();
-    }
-    let servers = ServerConnections::new(Arc::new(CloudGateway {
-        broker,
-        binding,
-        cancel: Default::default(),
-    }));
-    cx.set_global(AccountConnections {
-        authority,
-        servers: servers.clone(),
-    });
-    servers
+) -> Option<Arc<ServerConnections>> {
+    cx.default_global::<AccountConnections>()
+        .0
+        .connections(broker, binding)
 }
 
 /// Synchronize incoming connections and passive discovery independently.
@@ -226,11 +195,8 @@ pub fn refresh_computers(retry: bool, cx: &mut App) {
     let binding =
         crate::features::cloud::account::broker_and_binding(cx).map(|(_, binding)| binding);
     if let Some(pool) = cx.try_global::<AccountConnections>()
-        && binding
-            .as_ref()
-            .is_none_or(|b| account_key(b) != pool.authority)
+        && binding.as_ref() != pool.0.binding()
     {
-        pool.servers.close_all();
         cx.remove_global::<AccountConnections>();
     }
     let binding = binding.filter(|_| enabled);
@@ -262,8 +228,8 @@ use po_client::application::computers::{
 pub const REFRESH: Duration = Duration::from_secs(30);
 
 pub struct DesktopComputerDirectory {
-    /// `[api, user, instance, generation]` of the session read for.
-    authority: Option<String>,
+    /// Full login used to read the directory.
+    authority: Option<Binding>,
     /// The access side for that session.
     servers: Option<Arc<ServerConnections>>,
     directory: ComputerDirectory,
@@ -354,8 +320,11 @@ impl DesktopComputerDirectory {
             }
             return;
         };
-        let authority = account_key(&binding);
+        let authority = binding.clone();
         if self.authority.as_ref() != Some(&authority) {
+            let Some(servers) = pool_for(&broker, &binding, cx) else {
+                return;
+            };
             self.reset();
             self.authority = Some(authority.clone());
             self.visibility = visibility::Visibility::load(
@@ -366,7 +335,7 @@ impl DesktopComputerDirectory {
             let agents = crate::features::cloud::agent_compute::store::global_computer_agents(cx);
             self.directory
                 .set_managed(agents.read(cx).linked_computers());
-            self.servers = Some(pool_for(broker, binding.clone(), cx));
+            self.servers = Some(servers);
             cx.notify();
         }
         if !self.reauth && is_removed(&binding) {
@@ -447,9 +416,8 @@ impl DesktopComputerDirectory {
 
     fn end_access(&mut self, cx: &mut Context<Self>) {
         if let Some(pool) = cx.try_global::<AccountConnections>()
-            && self.authority.as_ref() == Some(&pool.authority)
+            && self.authority.as_ref() == pool.0.binding()
         {
-            pool.servers.close_all();
             cx.remove_global::<AccountConnections>();
         }
         self.reset();
@@ -467,7 +435,7 @@ impl DesktopComputerDirectory {
         else {
             return;
         };
-        let authority = account_key(&binding);
+        let authority = binding.clone();
         let Some(link) = read_link(cx) else { return };
         let Some(status) = link.status.as_ref() else {
             return;
@@ -528,8 +496,8 @@ impl DesktopComputerDirectory {
     /// Captures and tests: the catalog of `#homepage-computers-visual-smoke`.
     #[cfg(any(test, feature = "dev-capture"))]
     pub fn install_fixture(&mut self, catalog: &serde_json::Value, this_device: &str, cx: &App) {
-        self.authority = crate::features::cloud::account::broker_and_binding(cx)
-            .map(|(_, binding)| account_key(&binding));
+        self.authority =
+            crate::features::cloud::account::broker_and_binding(cx).map(|(_, binding)| binding);
         self.replace_for_test(
             po_client::application::computers::parse_catalog(catalog).unwrap_or_default(),
         );
@@ -565,7 +533,7 @@ impl DesktopComputerDirectory {
             return;
         };
         if !self.loaded()
-            || self.authority.as_ref() != Some(&account_key(&binding))
+            || self.authority.as_ref() != Some(&binding)
             || is_removed(&binding)
             || self
                 .other_device(device)
@@ -590,12 +558,12 @@ impl DesktopComputerDirectory {
         &self,
         device: &str,
         cx: &App,
-    ) -> Option<(String, uuid::Uuid, String, String)> {
+    ) -> Option<(Binding, uuid::Uuid, String, String)> {
         if !self.loaded() || self.error() || self.other_device(device)?.managed_by.is_some() {
             return None;
         }
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-        let authority = account_key(&binding);
+        let authority = binding.clone();
         if is_removed(&binding) || self.authority.as_ref() != Some(&authority) {
             return None;
         }
@@ -869,7 +837,7 @@ impl DesktopComputerDirectory {
         cx: &mut Context<Self>,
     ) {
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx).unwrap();
-        self.authority = Some(account_key(&binding));
+        self.authority = Some(binding);
         self.visibility = Default::default();
         self.servers = Some(servers);
         self.replace_for_test(devices);

@@ -216,7 +216,11 @@ impl ComputerDirectory {
 pub async fn read_inventory(
     connections: &crate::server_access::connections::ServerConnections,
 ) -> Result<Vec<Device>, ServerError> {
-    let payload = crate::cloud_access::devices::inventory(connections.gateway()).await?;
+    let payload = connections
+        .while_active(crate::cloud_access::devices::inventory(
+            connections.gateway(),
+        ))
+        .await?;
     super::parse_catalog(&payload)
 }
 
