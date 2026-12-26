@@ -1,4 +1,4 @@
-//! Async test runners on the Agent host's single-threaded runtime.
+//! Async test runners on the Agent engine's single-threaded runtime.
 use std::future::Future;
 
 /// One async test with a paused clock (`vi.useFakeTimers()`).

@@ -1,10 +1,10 @@
 //! `tests/integration/agent/sessions/electron.agent-production-composition.test.mjs`:
 //! the engine's runtime registry over the installed built-in products.
 use super::super::DEFAULT_AGENT_RUNTIME_ID;
-use crate::agent::host::create_agent_runtime_host::{
-    DefaultRuntimeHostOptions, create_default_agent_runtime_host as engine_runtime_host,
+use crate::agent::bootstrap::registry_factory::{
+    RuntimeRegistryOptions, create_default_registry as engine_registry,
 };
-use crate::agent::runtime::agent_runtime_registry::AgentRuntimeHost;
+use crate::agent::runtime::agent_runtime_registry::AgentRuntimeRegistry;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::tests_support::run_local;
 use crate::agent::runtime::agent_runtime_registry::RuntimeDiscovery;
@@ -39,11 +39,9 @@ impl RuntimeDiscovery for Broken {
     }
 }
 
-fn create_default_agent_runtime_host(
-    options: DefaultRuntimeHostOptions,
-) -> AgentResult<AgentRuntimeHost> {
+fn create_default_registry(options: RuntimeRegistryOptions) -> AgentResult<AgentRuntimeRegistry> {
     super::super::install();
-    engine_runtime_host(options)
+    engine_registry(options)
 }
 
 fn readiness(runtime_id: &str, status: &str) -> Rc<dyn RuntimeDiscovery> {
@@ -67,17 +65,17 @@ fn readiness(runtime_id: &str, status: &str) -> Rc<dyn RuntimeDiscovery> {
     })))
 }
 
-fn production_host(
+fn production_engine(
     statuses: &[(&str, &str)],
     cursor: Option<Rc<dyn RuntimeDiscovery>>,
-) -> DefaultRuntimeHostOptions {
+) -> RuntimeRegistryOptions {
     let of = |id: &str| {
         statuses
             .iter()
             .find(|(runtime, _)| *runtime == id)
             .map(|(runtime, status)| readiness(runtime, status))
     };
-    let mut options = DefaultRuntimeHostOptions::default();
+    let mut options = RuntimeRegistryOptions::default();
     for id in [
         "codex",
         "claude",
@@ -101,7 +99,7 @@ fn production_host(
 #[test]
 fn registers_independent_native_backends_and_never_silently_replaces_an_explicit_selection() {
     run_local(async {
-        let host = create_default_agent_runtime_host(production_host(
+        let host = create_default_registry(production_engine(
             &[
                 ("codex", "ready"),
                 ("claude", "ready"),
@@ -201,7 +199,7 @@ fn registers_independent_native_backends_and_never_silently_replaces_an_explicit
 #[test]
 fn isolates_discovery_failure_to_the_backend_that_failed() {
     run_local(async {
-        let host = create_default_agent_runtime_host(production_host(
+        let host = create_default_registry(production_engine(
             &[
                 ("codex", "ready"),
                 ("claude", "not-installed"),

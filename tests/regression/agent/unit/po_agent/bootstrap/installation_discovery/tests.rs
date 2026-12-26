@@ -4,7 +4,8 @@ use std::time::Duration;
 
 #[test]
 fn factory_panic_reports_unavailable_and_rejects_future_requests() {
-    let (host, mut events) = InstallationHost::with_factory(|| panic!("injected factory failure"));
+    let (host, mut events) =
+        InstallationDiscovery::with_factory(|| panic!("injected factory failure"));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -22,7 +23,7 @@ fn closing_the_host_does_not_wait_for_an_uninterruptible_metadata_worker() {
     use std::{sync::mpsc, time::Instant};
     let (ready, started) = mpsc::channel();
     let (release, blocked) = mpsc::channel();
-    let (host, mut events, worker) = InstallationHost::start(move || {
+    let (host, mut events, worker) = InstallationDiscovery::start(move || {
         tokio::task::spawn_blocking(move || {
             ready.send(()).unwrap();
             let _ = blocked.recv();

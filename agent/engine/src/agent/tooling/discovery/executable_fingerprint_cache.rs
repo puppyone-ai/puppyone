@@ -33,7 +33,7 @@ struct PersistedCache {
     entries: HashMap<String, CachedProbeEntry>,
 }
 
-/// Process-wide cache configured once by `AgentHostHandle::start_production`.
+/// Process-wide cache configured once by `AgentEngineHandle::start_production`.
 static GLOBAL_CACHE: OnceLock<Mutex<Option<ExecutableFingerprintCache>>> = OnceLock::new();
 
 /// Configure the process-wide static probe cache backed by `path`.

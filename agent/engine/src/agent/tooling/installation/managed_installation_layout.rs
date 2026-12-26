@@ -9,7 +9,7 @@ use crate::platform::local_agent_setup::installer;
 /// `managedInstallationRoot(homedir, installationId)`: only products whose
 /// setup route carries a reviewed install recipe have one.
 pub fn managed_installation_root(homedir: &Path, installation_id: &str) -> Option<PathBuf> {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::bootstrap::provider_registry::ensure_builtin_providers_registered();
     installer::managed_root(homedir, installation_id)
 }
 
@@ -19,7 +19,7 @@ pub fn managed_installation_candidate(
     platform: &str,
     installation_id: &str,
 ) -> Vec<CandidateSpec> {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::bootstrap::provider_registry::ensure_builtin_providers_registered();
     match installer::managed_entry(homedir, installation_id) {
         Some(entry) if platform == "darwin" => vec![CandidateSpec::new(
             entry.to_string_lossy(),

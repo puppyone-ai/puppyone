@@ -29,7 +29,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::rc::Rc;
 
-/// Runs one async test on the Agent host's single-threaded runtime.
+/// Runs one async test on the Agent engine's single-threaded runtime.
 pub fn run<F: Future>(future: F) -> F::Output {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -573,7 +573,7 @@ fn answer_every_turn(adapter: &Rc<FakeAdapter>, on_turn: Option<AdapterHook>) {
                 hook(&adapter);
             }
             // Like a real Agent's, a turn id is never used twice, not even
-            // by the Agent a restarted Host resumes the conversation with.
+            // by the Agent a restarted Server resumes the conversation with.
             static TURNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let turn = format!(
                 "turn-{}",

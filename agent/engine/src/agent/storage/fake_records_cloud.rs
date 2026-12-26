@@ -1,7 +1,7 @@
 //! The Cloud's chat records API in memory, over real HTTP: the contract the
 //! Cloud's `/hosts/devices/<device>/chat-records` implements (puppyone-cloud
 //! `backend/src/platform/hosts/chat_records.py`), for tests of the records
-//! client and of a Host that keeps its records in the Cloud.
+//! client and of a Server that keeps its records in the Cloud.
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

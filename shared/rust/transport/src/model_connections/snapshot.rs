@@ -75,7 +75,7 @@ impl ManagedComputeSnapshot {
     }
 }
 
-/// Single authoritative snapshot shared across `AgentHost`, Settings, Account,
+/// Single authoritative snapshot shared across `AgentEngine`, Settings, Account,
 /// and Chat panels.
 #[derive(Clone, Debug, Default)]
 pub struct ModelConnectionSnapshot {

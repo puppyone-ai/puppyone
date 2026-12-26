@@ -92,7 +92,7 @@ pub fn project_projection_to_durable_runs(
 /// Projects `po-agent`'s [`AgentProjection`] for a turn into Channel 1's
 /// [`ServerExecutionOutput`], preserving tool [`ActivityMedia`] and pending approvals.
 #[cfg(test)]
-pub fn project_to_host_output(
+pub fn project_to_server_output(
     projection: &AgentProjection,
     turn_id: Option<&str>,
 ) -> ServerExecutionOutput {

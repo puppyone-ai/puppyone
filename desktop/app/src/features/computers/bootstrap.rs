@@ -1,12 +1,13 @@
-//! Desktop composition root bridging Host-owned engine services (`po-agent`,
-//! `po-providers`) to the engine-free client ports (`po-client`, `po-client`).
+//! Desktop composition root bridging Server-owned engine services (`po-agent`,
+//! `po-providers`) to the engine-free client ports (`po-client`).
 //!
 //! Only this module, `main.rs`, `server_process.rs`, and the test/capture-only
-//! `agent_host_global.rs` may touch `po-agent`, `po-providers`, or
+//! `test_engine.rs` may touch `po-agent`, `po-providers`, or
 //! `puppyone-server`. Every desktop UI module goes exclusively through
-//! `po-contracts` + `po-client` + `po-client`.
-use po_agent::agent::host::{
-    InstallationEvent as EngineInstallationEvent, InstallationHost as EngineInstallationHost,
+//! `po-contracts` + `po-client`.
+use po_agent::agent::bootstrap::{
+    InstallationEvent as EngineInstallationEvent,
+    InstallationDiscovery as EngineInstallationDiscovery,
     InstallationObservation as EngineObservation, InstallationProgress as EngineProgress,
     InstallationResult as EngineResult, InstallationSnapshot as EngineSnapshot,
     InstallationStatus as EngineStatus,
@@ -70,7 +71,7 @@ fn map_snapshot(snapshot: &EngineSnapshot) -> Arc<InstallationSnapshot> {
     Arc::new(InstallationSnapshot::new(snapshot.generation(), results))
 }
 
-struct EngineInstallationAdapter(EngineInstallationHost);
+struct EngineInstallationAdapter(EngineInstallationDiscovery);
 
 impl InstallationPort for EngineInstallationAdapter {
     fn discover(&self, request_id: u64, refresh: bool) -> bool {
@@ -82,11 +83,11 @@ impl InstallationPort for EngineInstallationAdapter {
     }
 }
 
-/// Adapts an engine [`EngineInstallationHost`] into the UI-facing
+/// Adapts an engine [`EngineInstallationDiscovery`] into the UI-facing
 /// [`InstallationPort`] stream (used by production bootstrap and
 /// installation-discovery component tests).
-pub(crate) fn adapt_installation_host(
-    host: EngineInstallationHost,
+pub(crate) fn adapt_installation_discovery(
+    host: EngineInstallationDiscovery,
     mut events: tokio::sync::mpsc::UnboundedReceiver<EngineInstallationEvent>,
 ) -> (
     Box<dyn InstallationPort>,
@@ -115,10 +116,10 @@ pub(crate) fn adapt_installation_host(
     (Box::new(EngineInstallationAdapter(host)), rx)
 }
 
-/// Tests: build a scripted [`EngineInstallationHost`] and adapt it into the
+/// Tests: build a scripted [`EngineInstallationDiscovery`] and adapt it into the
 /// client [`InstallationPort`] boundary.
 #[cfg(test)]
-pub(crate) fn adapt_installation_host_factory<F>(
+pub(crate) fn adapt_installation_discovery_factory<F>(
     factory: F,
 ) -> (
     Box<dyn InstallationPort>,
@@ -129,20 +130,20 @@ where
         + Send
         + 'static,
 {
-    let (host, events) = EngineInstallationHost::with_factory(factory);
-    adapt_installation_host(host, events)
+    let (host, events) = EngineInstallationDiscovery::with_factory(factory);
+    adapt_installation_discovery(host, events)
 }
 
 fn start_production_installation_discovery() -> (
     Box<dyn InstallationPort>,
     tokio::sync::mpsc::UnboundedReceiver<InstallationEvent>,
 ) {
-    let (host, events) = EngineInstallationHost::new();
-    adapt_installation_host(host, events)
+    let (host, events) = EngineInstallationDiscovery::new();
+    adapt_installation_discovery(host, events)
 }
 
 fn resolve_production_installation_now(id: &str) -> Result<InstallationObservation, String> {
-    match po_agent::agent::host::resolve_installation_now(id) {
+    match po_agent::agent::bootstrap::resolve_installation_now(id) {
         Ok(EngineObservation::Found { candidate, .. }) => Ok(InstallationObservation::Found {
             executable_path: candidate.executable_path,
         }),
@@ -155,7 +156,8 @@ fn resolve_production_installation_now(id: &str) -> Result<InstallationObservati
 }
 
 fn resolve_production_terminal_launch_now(id: &str) -> Result<TerminalAgentLaunch, String> {
-    let launch = po_agent::agent::host::resolve_terminal_launch_now(id).map_err(|e| e.message)?;
+    let launch =
+        po_agent::agent::bootstrap::resolve_terminal_launch_now(id).map_err(|e| e.message)?;
     Ok(TerminalAgentLaunch {
         executable_path: launch.executable_path,
         args: launch.args,
@@ -165,7 +167,7 @@ fn resolve_production_terminal_launch_now(id: &str) -> Result<TerminalAgentLaunc
 }
 
 /// Downcasts the process-wide [`ModelConnectionsPort`] back to the concrete
-/// [`ModelConnectionService`] for test/dev-capture in-process Host startup.
+/// [`ModelConnectionService`] for test/dev-capture in-process Server startup.
 #[cfg(any(test, feature = "dev-capture"))]
 pub(crate) fn downcast_model_service(
     port: Arc<dyn ModelConnectionsPort>,
@@ -173,7 +175,7 @@ pub(crate) fn downcast_model_service(
     port.as_any().downcast::<ModelConnectionService>().ok()
 }
 
-/// Installs the built-in product catalog and registers all Host-backed client
+/// Installs the built-in product catalog and registers all Server-backed client
 /// ports once at desktop startup (idempotent).
 pub fn install() {
     static ONCE: Once = Once::new();

@@ -17,11 +17,11 @@ struct Request {
     id: u64,
     refresh: bool,
 }
-pub struct InstallationHost {
+pub struct InstallationDiscovery {
     requests: tokio::sync::mpsc::UnboundedSender<Request>,
     stop: tokio_util::sync::CancellationToken,
 }
-impl InstallationHost {
+impl InstallationDiscovery {
     pub fn new() -> (
         Self,
         tokio::sync::mpsc::UnboundedReceiver<InstallationEvent>,
@@ -109,7 +109,7 @@ impl InstallationHost {
         self.stop.cancel();
     }
 }
-impl Drop for InstallationHost {
+impl Drop for InstallationDiscovery {
     fn drop(&mut self) {
         self.close();
     }
@@ -139,5 +139,5 @@ pub fn resolve_installation_now(
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/agent/unit/po_agent/host/installation_host/tests.rs"]
+#[path = "../../../../../tests/regression/agent/unit/po_agent/bootstrap/installation_discovery/tests.rs"]
 mod unit_tests;

@@ -1,4 +1,4 @@
-//! One cancellable subscription per live picker target. The Host coalesces
+//! One cancellable subscription per live picker target. The Server coalesces
 //! invalidations. Idle pickers do no polling and never wake a sleeping VM.
 use crate::agent::contract::session_port::{
     AgentCatalogMode, MachineCapabilities, SessionPortError,

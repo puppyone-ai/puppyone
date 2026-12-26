@@ -5,5 +5,5 @@ pub use crate::agent::contract::session_status::{
 };
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/agent/unit/po_agent/host/session_status.rs"]
+#[path = "../../../../../tests/regression/agent/unit/po_agent/bootstrap/session_status.rs"]
 mod unit_tests;

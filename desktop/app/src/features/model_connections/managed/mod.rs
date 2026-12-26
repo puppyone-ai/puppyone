@@ -191,7 +191,7 @@ pub struct ManagedCompute {
 struct Service(Entity<ManagedCompute>);
 impl Global for Service {}
 /// The app's compute wallet, projected directly from [`super::store::ModelConnectionsStore`]
-/// so Settings, Chat and `AgentHost` share one wallet state and never duplicate requests.
+/// so Settings, Chat and `AgentEngine` share one wallet state and never duplicate requests.
 pub fn global(cx: &mut App) -> Entity<ManagedCompute> {
     if let Some(service) = cx.try_global::<Service>() {
         return service.0.clone();

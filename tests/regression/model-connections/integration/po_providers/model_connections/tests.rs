@@ -1,7 +1,7 @@
 //! Pure-Rust authority tests for `ModelConnectionService`:
 //! managed compute trial/failure/context_window, split config vs security
 //! generations, active lease revocation, tool-capability gating, and
-//! `AgentHost` automatic `RuntimeReadinessStore` invalidation.
+//! `AgentEngine` automatic `RuntimeReadinessStore` invalidation.
 use super::{
     ComputeAccount, ServiceComputeAccount,
     configuration::{self, Auth, Driver, ModelConnection, SourceKind},
@@ -13,7 +13,7 @@ use super::{
 };
 use crate::agent::contract::protocol::{AgentRequest, AgentResponse, RuntimeQuery};
 use po_transport::auth::model::{Binding, Environment};
-use crate::{AgentHostOptions, start_production_server};
+use crate::{AgentEngineOptions, start_production_engine};
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::{
@@ -303,7 +303,7 @@ fn custom_connections_require_tool_evidence_and_preserve_leases_across_rename() 
 }
 
 #[test]
-fn agent_host_automatically_invalidates_builtin_readiness_when_wallet_becomes_ready() {
+fn engine_automatically_invalidates_builtin_readiness_when_wallet_becomes_ready() {
     let dir = tempfile::tempdir().unwrap();
     let gw = ScriptedGateway::new(1_000_000, 0);
     let service = ModelConnectionService::with_gateway(
@@ -312,7 +312,7 @@ fn agent_host_automatically_invalidates_builtin_readiness_when_wallet_becomes_re
         Some(gw),
         Duration::from_secs(5),
     );
-    let host = start_production_server(AgentHostOptions {
+    let host = start_production_engine(AgentEngineOptions {
         user_data_path: dir.path().to_path_buf(),
         model_connections: Some(service.clone()),
         compute_account: None,

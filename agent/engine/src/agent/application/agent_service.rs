@@ -154,7 +154,7 @@ impl AgentService {
     /// across every window in this process (P4).
     pub fn on_session_status(
         &self,
-        listener: Rc<dyn Fn(crate::agent::host::session_status::SessionStatusObservation)>,
+        listener: Rc<dyn Fn(crate::agent::bootstrap::session_status::SessionStatusObservation)>,
     ) {
         self.store.on_status_change(listener);
     }
@@ -162,7 +162,7 @@ impl AgentService {
     /// Snapshots all non-draft live sessions across every window in this process.
     pub fn snapshot_session_statuses(
         &self,
-    ) -> Vec<crate::agent::host::session_status::SessionStatusObservation> {
+    ) -> Vec<crate::agent::bootstrap::session_status::SessionStatusObservation> {
         self.store.snapshot_statuses()
     }
 

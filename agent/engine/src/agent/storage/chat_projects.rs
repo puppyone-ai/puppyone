@@ -1,4 +1,4 @@
-//! Host-only metadata. An assignment never edits sessions.workspace_root or provider bindings.
+//! Server-only metadata. An assignment never edits sessions.workspace_root or provider bindings.
 use crate::agent::contract::chat_directory::{ChatKey, ProjectEdit};
 use crate::rusqlite::{self, Connection, Transaction, TransactionBehavior, params};
 use std::path::Path;
@@ -96,7 +96,7 @@ pub(super) fn revision(conn: &Connection) -> rusqlite::Result<i64> {
 }
 
 /// Authorization happens off the SQLite worker. Commit only against the exact
-/// membership the Host checked. A stale update cannot recreate a deleted group.
+/// membership the Server checked. A stale update cannot recreate a deleted group.
 pub(super) fn sync(
     conn: &mut Connection,
     expected: Option<i64>,

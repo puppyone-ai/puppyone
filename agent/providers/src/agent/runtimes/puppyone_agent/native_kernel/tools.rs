@@ -33,7 +33,7 @@ pub fn set_git_publisher(publisher: Option<GitPublisher>) -> Option<GitPublisher
     std::mem::replace(&mut *slot, publisher)
 }
 
-/// Installs (or clears) a `publish_to_git` handler scoped to a Host's
+/// Installs (or clears) a `publish_to_git` handler scoped to a Server's
 /// `data_dir` (matched against the kernel's `PUPPYONE_AGENT_HOME` profile path),
 /// isolating concurrent ServerConnections in the same process.
 pub fn set_git_publisher_for_data_dir(

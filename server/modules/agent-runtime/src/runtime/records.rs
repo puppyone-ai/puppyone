@@ -3,7 +3,7 @@
 //! `chats.sqlite`; a cloud computer keeps them in the Cloud, as the device
 //! its owner provisioned, every request signed with that device's key.
 use super::config::{ServerConfig, Records};
-use crate::agent::host::agent_host::RecordsLocation;
+use crate::agent::bootstrap::engine::RecordsLocation;
 use crate::agent::storage::remote_chat_records::{RemoteRecordsEndpoint, SignRequest};
 use po_server_runtime::identity::DeviceIdentity;
 use po_server_runtime::process::state_dir;

@@ -1,4 +1,4 @@
-//! Work on the Agent host's single-threaded runtime: callbacks after a
+//! Work on the Agent engine's single-threaded runtime: callbacks after a
 //! delay and results several callers await. Local tasks themselves are
 //! `tokio::task::spawn_local`; cancellation with a reason is
 //! `po_platform::platform::cancellation`, re-exported here.

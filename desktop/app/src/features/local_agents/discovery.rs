@@ -41,7 +41,7 @@ pub(crate) fn store(cx: &mut App) -> Entity<Installations> {
     let (host, events) = po_client::application::local_agent_ports::start_installation_discovery();
     #[cfg(test)]
     let (host, events) =
-        crate::features::computers::adapt_installation_host_factory(fixtures::service);
+        crate::features::computers::adapt_installation_discovery_factory(fixtures::service);
     install(host, events, cx)
 }
 pub(super) fn install(

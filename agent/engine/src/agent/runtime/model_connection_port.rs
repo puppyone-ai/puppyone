@@ -1,4 +1,4 @@
-//! The model-connection authority a Host hands the runtimes that lease
+//! The model-connection authority a Server hands the runtimes that lease
 //! model access from it (today the Built-in Agent).
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use futures_util::future::LocalBoxFuture;

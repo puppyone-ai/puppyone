@@ -1,5 +1,5 @@
 //! Server implementation of [`ServerAgentExecutor`]
-//! backed by `po-agent`'s real [`AgentHostHandle`].
+//! backed by `po-agent`'s real [`AgentEngineHandle`].
 //!
 //! Keeps the crate DAG strictly downward (the Server program composes the
 //! engine, the products and `po-client`; `po-client` never depends on
@@ -11,7 +11,7 @@
 //!   `Capability::Agent`. Missing or non-directory roots are refused with
 //!   `PermissionDenied`.
 //! - Only canonicalized granted folder roots are authorized on the host's
-//!   internal `AgentHostHandle`.
+//!   internal `AgentEngineHandle`.
 use crate::agent::contract::dto::{
     AccountState, AgentProjection, ControlCommand, DraftReference, LocalConnectionsSnapshot,
     OperationFailure, Receipt, RuntimeInspection, RuntimeReadiness, SessionControl, SessionFrame,
@@ -27,23 +27,23 @@ use crate::agent::contract::protocol::{
 use crate::agent::contract::session_port::{
     AgentAvailability, AgentCatalogMode, AgentListing, BackgroundProcessInfo,
     BackgroundProcessOutput, BackgroundProcessState, DurableRun, DurableRunState,
-    ServerManagedComputeInfo, ServerModelConnectionInfo, IncrementalRunProjector, IncrementalStep,
-    InputPart, ModelConnectionsRead, ProviderAccountStatus, ProviderCapability, ProviderModelInfo,
-    RunEventKind, SessionPortError, SessionPortErrorCode, SessionSummary, StageReferenceInput,
-    SubmitTurn, turn_failure_reason,
+    IncrementalRunProjector, IncrementalStep, InputPart, ModelConnectionsRead,
+    ProviderAccountStatus, ProviderCapability, ProviderModelInfo, RunEventKind,
+    ServerManagedComputeInfo, ServerModelConnectionInfo, SessionPortError, SessionPortErrorCode,
+    SessionSummary, StageReferenceInput, SubmitTurn, turn_failure_reason,
 };
 use crate::agent::model_connections::ModelConnectionService;
+use crate::platform::host_budget::{Budget, Cleanup, Row};
 use crate::runtime::channel1::server::SessionRunHistory;
 use crate::runtime::channel1::{
-    ServerAgentExecutor, AgentSessionService, ServerExecutionContext, ServerExecutionMode,
+    AgentSessionService, ServerAgentExecutor, ServerExecutionContext, ServerExecutionMode,
     ServerExecutionOutput, ServerRunSink,
 };
-use crate::platform::host_budget::{Budget, Cleanup, Row};
+use base64::Engine as _;
+use po_providers::{AgentEngineHandle, AgentEngineOptions, start_production_engine};
 use po_server_runtime::agent_session::is_home_directory;
 use po_server_runtime::protocol::relative_path;
 use po_server_runtime::relay::runtime;
-use base64::Engine as _;
-use po_providers::{AgentHostHandle, AgentHostOptions, start_production_server};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -62,12 +62,12 @@ use bindings::{BoundRun, BoundSession};
 pub use inventory::providers_from_inspection;
 pub use run_projection::project_projection_to_durable_runs;
 #[cfg(test)]
-pub use run_projection::project_to_host_output;
+pub use run_projection::project_to_server_output;
 pub use subscriptions::{FeedControl, SessionFrameDispatcher};
 use subscriptions::{HandleFeedControl, confirmed_outcome};
 
 /// Virtual window ID used by the Window process's Channel 1 remote proxy when
-/// operating on `po-agent`'s single `AgentHostHandle`.
+/// operating on `po-agent`'s single `AgentEngineHandle`.
 pub use crate::agent::contract::session_status::HOST_VIRTUAL_WINDOW_ID;
 
 /// Principal window ID used by the local computer's Channel 1 socket server so
@@ -75,8 +75,8 @@ pub use crate::agent::contract::session_status::HOST_VIRTUAL_WINDOW_ID;
 /// distinct from legacy `HostServer`'s `0x504f_4c48_0000` during coexistence).
 pub const LOCAL_HOST_PRINCIPAL_WINDOW: u64 = 0x504f_4c48_0001;
 
-/// Abstract host-side runtime driver seam separating [`RuntimeAgentExecutor`]'s
-/// folder-grant enforcement from [`AgentHostHandle`]'s live process runtime (enabling
+/// Abstract server-side runtime driver seam separating [`RuntimeAgentExecutor`]'s
+/// folder-grant enforcement from [`AgentEngineHandle`]'s live process runtime (enabling
 /// deterministic tests over real `russh` without spawning external CLIs).
 pub trait ServerRuntimeDriver: Send + Sync {
     fn release_guest_root(&self, _root: &Path) {}
@@ -487,7 +487,10 @@ impl ServerAgentExecutor for RuntimeAgentExecutor {
         self.driver.discover_runtime(runtime_id, refresh)
     }
 
-    fn execute(&self, ctx: ServerExecutionContext) -> Result<ServerExecutionOutput, SessionPortError> {
+    fn execute(
+        &self,
+        ctx: ServerExecutionContext,
+    ) -> Result<ServerExecutionOutput, SessionPortError> {
         let canonical = self.validate_and_record_root(&ctx)?;
         self.driver.run_turn(&canonical, &ctx)
     }
@@ -835,14 +838,14 @@ enum ChannelPrincipal {
 }
 
 /// Production [`ServerRuntimeDriver`] lazily starting `po-agent`'s real
-/// [`AgentHostHandle`] inside `--puppyone-server` and streaming incremental
+/// [`AgentEngineHandle`] inside `--puppyone-server` and streaming incremental
 /// `SessionFrame::Delta` patches directly into [`ServerRunSink`] with zero
 /// `ResumeSession` polling.
-pub struct AgentHostRuntimeDriver {
+pub struct AgentEngineDriver {
     user_data_path: PathBuf,
     app_version: String,
     window_id: u64,
-    handle: OnceLock<Result<AgentHostHandle, String>>,
+    handle: OnceLock<Result<AgentEngineHandle, String>>,
     model_connections: Option<Arc<ModelConnectionService>>,
     managed_guest_roots: bool,
     authorized_roots: Mutex<HashSet<String>>,
@@ -853,7 +856,7 @@ pub struct AgentHostRuntimeDriver {
     dispatcher: Arc<SessionFrameDispatcher>,
 }
 
-impl AgentHostRuntimeDriver {
+impl AgentEngineDriver {
     #[allow(dead_code)]
     pub fn new(user_data_path: PathBuf, app_version: String) -> Self {
         Self {
@@ -872,18 +875,18 @@ impl AgentHostRuntimeDriver {
         }
     }
 
-    /// Creates a driver attached to an existing [`AgentHostHandle`] without
+    /// Creates a driver attached to an existing [`AgentEngineHandle`] without
     /// starting a second Agent runtime. Its window is a remote guest limited
     /// to the shared folders the Server's Channel 1 server resolved.
-    pub fn with_handle(handle: AgentHostHandle) -> Self {
+    pub fn with_handle(handle: AgentEngineHandle) -> Self {
         Self::with_handle_and_models(handle, None)
     }
 
-    /// Creates a driver attached to an existing [`AgentHostHandle`] and an
+    /// Creates a driver attached to an existing [`AgentEngineHandle`] and an
     /// optional [`ModelConnectionService`] so Channel 1 v2 clients can read
     /// secret-free model connections & managed compute status.
     pub fn with_handle_and_models(
-        handle: AgentHostHandle,
+        handle: AgentEngineHandle,
         model_connections: Option<Arc<ModelConnectionService>>,
     ) -> Self {
         Self::with_window_and_models(handle, model_connections, ChannelPrincipal::RemoteGuest)
@@ -892,7 +895,7 @@ impl AgentHostRuntimeDriver {
     /// A verified personal or cloud owner can use the native Agent in
     /// the exact workspace resolved by Channel 1, without a guest sandbox.
     pub fn with_owner_handle_and_models(
-        handle: AgentHostHandle,
+        handle: AgentEngineHandle,
         model_connections: Option<Arc<ModelConnectionService>>,
     ) -> Self {
         Self::with_window_and_models(handle, model_connections, ChannelPrincipal::RemoteOwner)
@@ -901,14 +904,14 @@ impl AgentHostRuntimeDriver {
     /// Local-computer Channel 1 driver running under [`LOCAL_HOST_PRINCIPAL_WINDOW`]
     /// and authorizing canonical local workspace roots directly on `handle`.
     pub fn with_local_handle_and_models(
-        handle: AgentHostHandle,
+        handle: AgentEngineHandle,
         model_connections: Option<Arc<ModelConnectionService>>,
     ) -> Self {
         Self::with_window_and_models(handle, model_connections, ChannelPrincipal::Local)
     }
 
     fn with_window_and_models(
-        handle: AgentHostHandle,
+        handle: AgentEngineHandle,
         model_connections: Option<Arc<ModelConnectionService>>,
         principal: ChannelPrincipal,
     ) -> Self {
@@ -916,7 +919,7 @@ impl AgentHostRuntimeDriver {
     }
 
     fn with_dispatcher(
-        handle: AgentHostHandle,
+        handle: AgentEngineHandle,
         model_connections: Option<Arc<ModelConnectionService>>,
         principal: ChannelPrincipal,
         dispatcher: Arc<SessionFrameDispatcher>,
@@ -948,7 +951,7 @@ impl AgentHostRuntimeDriver {
     }
 
     fn attach_virtual_window(
-        handle: &AgentHostHandle,
+        handle: &AgentEngineHandle,
         window_id: u64,
         owner_peer: Option<u64>,
         dispatcher: &Arc<SessionFrameDispatcher>,
@@ -976,17 +979,17 @@ impl AgentHostRuntimeDriver {
         );
     }
 
-    fn handle(&self) -> Result<AgentHostHandle, SessionPortError> {
+    fn handle(&self) -> Result<AgentEngineHandle, SessionPortError> {
         let result = self.handle.get_or_init(|| {
-            let options = AgentHostOptions {
+            let options = AgentEngineOptions {
                 user_data_path: self.user_data_path.clone(),
                 app_version: self.app_version.clone(),
                 executable_path: std::env::current_exe()
                     .ok()
                     .map(|p| p.to_string_lossy().into_owned()),
-                ..AgentHostOptions::default()
+                ..AgentEngineOptions::default()
             };
-            let handle = start_production_server(options).map_err(|e| e.to_string())?;
+            let handle = start_production_engine(options).map_err(|e| e.to_string())?;
             Self::attach_virtual_window(&handle, self.window_id, None, &self.dispatcher);
             Ok(handle)
         });
@@ -1047,7 +1050,7 @@ impl AgentHostRuntimeDriver {
         Ok(root_str)
     }
 
-    fn sync_roots(&self, handle: &AgentHostHandle, roots: &HashSet<String>) {
+    fn sync_roots(&self, handle: &AgentEngineHandle, roots: &HashSet<String>) {
         if self.managed_guest_roots {
             handle.configure_remote_guest(self.window_id, roots.iter().cloned());
         } else {
@@ -1324,7 +1327,7 @@ impl AgentHostRuntimeDriver {
     }
 }
 
-impl ServerRuntimeDriver for AgentHostRuntimeDriver {
+impl ServerRuntimeDriver for AgentEngineDriver {
     fn authorize_control(&self, root: &Path) -> Result<(), SessionPortError> {
         self.ensure_root_authorized(root).map(|_| ())
     }
@@ -1369,7 +1372,7 @@ impl ServerRuntimeDriver for AgentHostRuntimeDriver {
         _ctx: &ServerExecutionContext,
     ) -> Result<ServerExecutionOutput, SessionPortError> {
         Err(SessionPortError::unsupported(
-            "AgentHostRuntimeDriver uses non-blocking start_turn streaming.",
+            "AgentEngineDriver uses non-blocking start_turn streaming.",
         ))
     }
 
@@ -1454,7 +1457,7 @@ impl ServerRuntimeDriver for AgentHostRuntimeDriver {
         _allow: bool,
     ) -> Result<Option<ServerExecutionOutput>, SessionPortError> {
         Err(SessionPortError::unsupported(
-            "AgentHostRuntimeDriver uses non-blocking start_resolve_approval streaming.",
+            "AgentEngineDriver uses non-blocking start_resolve_approval streaming.",
         ))
     }
 
@@ -2353,27 +2356,27 @@ pub fn engine_failure(failure: OperationFailure) -> SessionPortError {
 /// Composition-root factory constructing a standalone [`ServerAgentExecutor`] for
 /// `--puppyone-server` (retained for Phase 3; unused in Phase 1).
 #[allow(dead_code)]
-pub fn build_runtime_host_agent_executor(
+pub fn build_runtime_agent_executor(
     user_data_path: PathBuf,
     app_version: String,
 ) -> Arc<dyn ServerAgentExecutor> {
-    let driver = Arc::new(AgentHostRuntimeDriver::new(user_data_path, app_version));
+    let driver = Arc::new(AgentEngineDriver::new(user_data_path, app_version));
     Arc::new(RuntimeAgentExecutor::new(driver))
 }
 
 /// Phase 1 Window-process factory constructing a [`ServerAgentExecutor`] backed
-/// by the Window process's single shared [`AgentHostHandle`].
-pub fn build_window_host_agent_executor(handle: AgentHostHandle) -> Arc<dyn ServerAgentExecutor> {
-    build_window_host_agent_executor_with_models(handle, None)
+/// by the Window process's single shared [`AgentEngineHandle`].
+pub fn build_window_agent_executor(handle: AgentEngineHandle) -> Arc<dyn ServerAgentExecutor> {
+    build_window_agent_executor_with_models(handle, None)
 }
 
 /// Server-process factory constructing a [`ServerAgentExecutor`] backed by the
-/// shared [`AgentHostHandle`] and [`ModelConnectionService`].
-pub fn build_window_host_agent_executor_with_models(
-    handle: AgentHostHandle,
+/// shared [`AgentEngineHandle`] and [`ModelConnectionService`].
+pub fn build_window_agent_executor_with_models(
+    handle: AgentEngineHandle,
     model_connections: Option<Arc<ModelConnectionService>>,
 ) -> Arc<dyn ServerAgentExecutor> {
-    build_remote_host_agent_executor_with_models(handle, model_connections, RemoteTurns::Guest)
+    build_remote_agent_executor_with_models(handle, model_connections, RemoteTurns::Guest)
 }
 
 /// Who turns arriving over Channel 1 (from another computer or the Cloud)
@@ -2394,7 +2397,7 @@ pub enum RemoteTurns {
 /// turn identities and receipts. Each driver still dispatches operations as
 /// its own window and authorizes its own roots, attachments and controls.
 pub(super) fn channel_services(
-    handle: AgentHostHandle,
+    handle: AgentEngineHandle,
     models: Option<Arc<ModelConnectionService>>,
     turns: RemoteTurns,
     revision: CatalogRevision,
@@ -2412,7 +2415,7 @@ pub(super) fn channel_services(
     }
     let dispatcher = Arc::new(SessionFrameDispatcher::new());
     let driver = |principal| {
-        let mut driver = AgentHostRuntimeDriver::with_dispatcher(
+        let mut driver = AgentEngineDriver::with_dispatcher(
             handle.clone(),
             models.clone(),
             principal,
@@ -2431,10 +2434,10 @@ pub(super) fn channel_services(
     )
 }
 
-/// Channel 1 executor backed by the shared [`AgentHostHandle`] and
+/// Channel 1 executor backed by the shared [`AgentEngineHandle`] and
 /// [`ModelConnectionService`], running remote turns as `turns` says.
-pub fn build_remote_host_agent_executor_with_models(
-    handle: AgentHostHandle,
+pub fn build_remote_agent_executor_with_models(
+    handle: AgentEngineHandle,
     model_connections: Option<Arc<ModelConnectionService>>,
     turns: RemoteTurns,
 ) -> Arc<dyn ServerAgentExecutor> {
@@ -2442,17 +2445,15 @@ pub fn build_remote_host_agent_executor_with_models(
 }
 
 pub(super) fn remote_executor(
-    handle: AgentHostHandle,
+    handle: AgentEngineHandle,
     model_connections: Option<Arc<ModelConnectionService>>,
     turns: RemoteTurns,
     revision: CatalogRevision,
 ) -> Arc<dyn ServerAgentExecutor> {
     let mut driver = match turns {
-        RemoteTurns::Guest => {
-            AgentHostRuntimeDriver::with_handle_and_models(handle, model_connections)
-        }
+        RemoteTurns::Guest => AgentEngineDriver::with_handle_and_models(handle, model_connections),
         RemoteTurns::Owner | RemoteTurns::PersonalOwner => {
-            AgentHostRuntimeDriver::with_owner_handle_and_models(handle, model_connections)
+            AgentEngineDriver::with_owner_handle_and_models(handle, model_connections)
         }
     };
     driver.catalog_revision = revision;
@@ -2461,23 +2462,22 @@ pub(super) fn remote_executor(
     Arc::new(executor)
 }
 
-/// Local-computer Channel 1 executor backed by the shared [`AgentHostHandle`]
+/// Local-computer Channel 1 executor backed by the shared [`AgentEngineHandle`]
 /// and [`ModelConnectionService`], running under [`LOCAL_HOST_PRINCIPAL_WINDOW`]
 /// and permitting any canonical existing local directory.
-pub fn build_local_host_agent_executor_with_models(
-    handle: AgentHostHandle,
+pub fn build_local_agent_executor_with_models(
+    handle: AgentEngineHandle,
     model_connections: Option<Arc<ModelConnectionService>>,
 ) -> Arc<dyn ServerAgentExecutor> {
     local_executor(handle, model_connections, CatalogRevision::default())
 }
 
 pub(super) fn local_executor(
-    handle: AgentHostHandle,
+    handle: AgentEngineHandle,
     model_connections: Option<Arc<ModelConnectionService>>,
     revision: CatalogRevision,
 ) -> Arc<dyn ServerAgentExecutor> {
-    let mut driver =
-        AgentHostRuntimeDriver::with_local_handle_and_models(handle, model_connections);
+    let mut driver = AgentEngineDriver::with_local_handle_and_models(handle, model_connections);
     driver.catalog_revision = revision;
     Arc::new(RuntimeAgentExecutor::new_local(Arc::new(driver)))
 }

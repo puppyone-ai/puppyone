@@ -1,4 +1,4 @@
-//! The production Agent host: the engine composed with the installed
+//! The production Agent engine: the engine composed with the installed
 //! built-in products (`electron/main.mjs`'s Agent services).
 //!
 //! The engine builds its stores and service ([`engine_services`]); this file
@@ -6,12 +6,10 @@
 //! and its model-connection leases, the title summarizer that uses those
 //! connections, and the runtime registry over every installed product.
 use crate::agent::domain::agent_error::AgentResult;
-use crate::agent::host::agent_host::{
-    AgentHostHandle, EngineOptions, EngineRuntimes, RecordsLocation, engine_services,
+use crate::agent::bootstrap::engine::{
+    AgentEngineHandle, EngineOptions, EngineRuntimes, RecordsLocation, engine_services,
 };
-use crate::agent::host::create_agent_runtime_host::{
-    DefaultRuntimeHostOptions, create_default_agent_runtime_host,
-};
+use crate::agent::bootstrap::registry_factory::{RuntimeRegistryOptions, create_default_registry};
 use crate::agent::model_connections::{ComputeAccountRef, ModelConnectionService, NoComputeAccount};
 use crate::agent::runtime::model_connection_port::ModelConnectionPort;
 use crate::agent::runtimes::puppyone_agent::puppyone_agent_identity::PUPPYONE_AGENT_RUNTIME_ID;
@@ -24,7 +22,7 @@ use std::sync::Arc;
 
 /// The production composition's paths and identity.
 #[derive(Clone, Default)]
-pub struct AgentHostOptions {
+pub struct AgentEngineOptions {
     pub user_data_path: PathBuf,
     /// Process-wide unified Model Connections & Managed Compute authority.
     pub model_connections: Option<Arc<ModelConnectionService>>,
@@ -39,10 +37,10 @@ pub struct AgentHostOptions {
 }
 
 /// Installs the products and starts the engine with them.
-pub fn start_production_server(options: AgentHostOptions) -> AgentResult<AgentHostHandle> {
+pub fn start_production_engine(options: AgentEngineOptions) -> AgentResult<AgentEngineHandle> {
     super::catalog::install();
     let model_connections = options.model_connections.clone();
-    let handle = AgentHostHandle::start(Box::new(move |roots| {
+    let handle = AgentEngineHandle::start(Box::new(move |roots| {
         let engine = EngineOptions {
             user_data_path: options.user_data_path.clone(),
             app_version: options.app_version.clone(),
@@ -55,7 +53,7 @@ pub fn start_production_server(options: AgentHostOptions) -> AgentResult<AgentHo
         // Agent's readiness is read again.
         let mut updates = service.subscribe();
         let invalidate = handle.clone();
-        handle.spawn_on_host(move || {
+        handle.spawn_on_engine(move || {
             Box::pin(async move {
                 while updates.changed().await.is_ok() {
                     invalidate.invalidate_runtime_readiness(Some(PUPPYONE_AGENT_RUNTIME_ID));
@@ -71,7 +69,7 @@ pub fn start_production_server(options: AgentHostOptions) -> AgentResult<AgentHo
 /// harness serves the bundled worker's protocol, and its leases come from
 /// this app's model connections.
 fn product_runtimes(
-    options: AgentHostOptions,
+    options: AgentEngineOptions,
     command_environment: CachedCommandEnvironment,
 ) -> AgentResult<EngineRuntimes> {
     let user_data = options.user_data_path.to_string_lossy().into_owned();
@@ -100,8 +98,8 @@ fn product_runtimes(
             Rc::new(ModelConnectionTitleSummarizer::from_account(compute)),
         )
     };
-    let registry = create_default_agent_runtime_host(
-        DefaultRuntimeHostOptions {
+    let registry = create_default_registry(
+        RuntimeRegistryOptions {
             app_version: Some(options.app_version.clone()),
             app_path: options.app_path.clone(),
             user_data_path: Some(user_data.clone()),

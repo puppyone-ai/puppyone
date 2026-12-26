@@ -1,8 +1,8 @@
-//! The Cloud's PuppyOne compute for a Host, in memory over real HTTP: the
+//! The Cloud's PuppyOne compute for a Server, in memory over real HTTP: the
 //! public directory, model tokens (a person's and a device's), and the
-//! token routes a Host spends them on (puppyone-cloud
+//! token routes a Server spends them on (puppyone-cloud
 //! `backend/src/platform/managed_ai/router.py`, `hosts/model_token.py`).
-//! For tests of a Host's managed compute.
+//! For tests of a Server's managed compute.
 use crate::agent::storage::fake_records_cloud::{self, ReceivedRequest, SharedRecords};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -36,7 +36,7 @@ pub struct ManagedCloud {
     pub enrollment: Option<Enrollment>,
 }
 
-/// What a cloud computer's enrollment code makes its Host: the device of
+/// What a cloud computer's enrollment code makes its Server: the device of
 /// `account`. Spent by the first key that proves it; the same key replaying
 /// it gets the same answer.
 #[derive(Clone, Debug, Default)]
@@ -180,7 +180,7 @@ fn handle(cloud: &SharedCloud, request: &ReceivedRequest) -> (u16, Value, Vec<(S
                 vec![("x-puppyone-reservation-id".into(), RESERVATION.into())],
             )
         }
-        // A new cloud computer's Host, proving its one-time code.
+        // A new cloud computer's Server, proving its one-time code.
         ("POST", ["hosts", "devices", "enroll"]) => {
             let body = &request.body;
             let key = body["public_key"].as_str().unwrap_or_default().to_owned();

@@ -7,7 +7,7 @@ use po_server_runtime::testing::fake_with_handler;
 use po_client::server_access::agent::AgentClient;
 use std::time::{Duration, Instant};
 
-fn pair(host: &AgentHostHandle, root: &Path) -> ([AgentClient; 2], Arc<AgentSessionService>) {
+fn pair(host: &AgentEngineHandle, root: &Path) -> ([AgentClient; 2], Arc<AgentSessionService>) {
     let (local, remote) = channel_services(
         host.clone(),
         None,

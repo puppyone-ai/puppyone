@@ -61,7 +61,7 @@ impl Sender {
         }))
     }
 
-    /// Only the Host can pair its two owner channels. A matching numeric
+    /// Only the Server can pair its two owner channels. A matching numeric
     /// window id or a one-sided declaration is not an access credential.
     pub(crate) fn is_owner_peer(&self, other: &Self) -> bool {
         self.0.owner_peer == Some(other.id())
@@ -70,7 +70,7 @@ impl Sender {
             && !other.is_destroyed()
     }
 
-    /// A Host-owned Channel 1 endpoint, not an ordinary UI window or guest.
+    /// A Server-owned Channel 1 endpoint, not an ordinary UI window or guest.
     pub(crate) fn is_owner_channel(&self) -> bool {
         self.0.owner_peer.is_some() && !self.is_destroyed()
     }

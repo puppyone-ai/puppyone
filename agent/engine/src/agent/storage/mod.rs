@@ -9,7 +9,7 @@ pub mod chat_record_migrations;
 pub mod chat_record_store;
 pub mod remote_chat_records;
 /// The Cloud's records API in memory, for tests of the records client and
-/// of a Host that keeps its records in the Cloud.
+/// of a Server that keeps its records in the Cloud.
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake_records_cloud;
 pub mod ephemeral_agent_session_cache;

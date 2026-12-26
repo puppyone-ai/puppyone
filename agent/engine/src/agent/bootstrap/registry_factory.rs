@@ -1,21 +1,19 @@
-//! `bootstrap/create-agent-runtime-host.mjs`: builds the runtime registry
+//! Builds the runtime registry
 //! from Provider bundles. It names no product: each bundle builds its own
 //! runtimes from the shared [`RuntimeBuildContext`].
 use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::runtime::model_connection_port::ModelConnectionPort;
 use crate::agent::protocols::acp::acp_runtime_adapter::Logger;
 use crate::agent::protocols::acp::acp_standby::AcpStandbyPool;
-use crate::agent::runtime::agent_runtime_registry::{
-    AgentRuntimeHost, AgentRuntimeRegistry, RuntimeDiscovery,
-};
+use crate::agent::runtime::agent_runtime_registry::{AgentRuntimeRegistry, RuntimeDiscovery};
 use crate::agent::runtime::provider_bundle::{ProviderBundle, RuntimeBuildContext};
 use crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// `createDefaultAgentRuntimeHost({ … })`.
+/// Options for building the Agent runtime registry.
 #[derive(Clone, Default)]
-pub struct DefaultRuntimeHostOptions {
+pub struct RuntimeRegistryOptions {
     pub logger: Option<Logger>,
     pub app_version: Option<String>,
     pub app_path: Option<String>,
@@ -31,7 +29,7 @@ pub struct DefaultRuntimeHostOptions {
     pub kernel_spawner: Option<crate::agent::transports::jsonl_rpc_connection::Spawner>,
 }
 
-impl DefaultRuntimeHostOptions {
+impl RuntimeRegistryOptions {
     /// Uses `discovery` for the runtime `runtime_id`.
     pub fn with_discovery(mut self, runtime_id: &str, discovery: Rc<dyn RuntimeDiscovery>) -> Self {
         self.discoveries.insert(runtime_id.to_string(), discovery);
@@ -39,23 +37,23 @@ impl DefaultRuntimeHostOptions {
     }
 }
 
-/// `createDefaultAgentRuntimeHost(options)`: the installed built-in
+/// Build a registry from the installed built-in
 /// products.
-pub fn create_default_agent_runtime_host(
-    options: DefaultRuntimeHostOptions,
-) -> AgentResult<AgentRuntimeHost> {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
-    create_agent_runtime_host(
-        crate::agent::host::provider_registry::builtin_bundles(),
+pub fn create_default_registry(
+    options: RuntimeRegistryOptions,
+) -> AgentResult<AgentRuntimeRegistry> {
+    crate::agent::bootstrap::provider_registry::ensure_builtin_providers_registered();
+    create_registry(
+        crate::agent::bootstrap::provider_registry::builtin_bundles(),
         options,
     )
 }
 
 /// The runtime registry for `bundles`, in their order.
-pub fn create_agent_runtime_host(
+pub fn create_registry(
     bundles: Vec<ProviderBundle>,
-    options: DefaultRuntimeHostOptions,
-) -> AgentResult<AgentRuntimeHost> {
+    options: RuntimeRegistryOptions,
+) -> AgentResult<AgentRuntimeRegistry> {
     let env_cache = options
         .command_environment
         .clone()
@@ -80,7 +78,7 @@ pub fn create_agent_runtime_host(
         definitions.extend(runtimes.definitions);
         refreshes.extend(runtimes.on_refresh);
     }
-    let default_runtime_id = crate::agent::host::provider_registry::default_runtime_id();
+    let default_runtime_id = crate::agent::bootstrap::provider_registry::default_runtime_id();
     let registry = AgentRuntimeRegistry::new(definitions, default_runtime_id, None)?;
     registry.set_on_refresh(Rc::new(move || {
         env_cache.invalidate();
@@ -93,5 +91,5 @@ pub fn create_agent_runtime_host(
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/agent/unit/po_agent/host/create_agent_runtime_host_tests.rs"]
+#[path = "../../../../../tests/regression/agent/unit/po_agent/bootstrap/registry_factory_tests.rs"]
 mod unit_tests;

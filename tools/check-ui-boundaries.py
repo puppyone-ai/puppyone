@@ -148,7 +148,7 @@ for relative in ['src/documents/mod.rs', 'src/app/explorer', 'src/features/creat
 # an Agent's activity Hook enrollment (`detects local Agents without reading or
 # changing activity Hook enrollment`).
 discovery = list((root / 'src/agent/tooling/installation').rglob('*.rs')) + [
-    root / 'src/agent/host/installation_host.rs',
+    root / 'src/agent/bootstrap/installation_discovery.rs',
     root / 'src/features/local_agents/discovery.rs',
 ]
 for path in discovery:
@@ -274,7 +274,7 @@ def code(path):
 agent_concrete = {'runtimes', 'tooling', 'storage', 'protocols', 'security', 'transports'}
 for path in (root / 'src/agent').rglob('*.rs'):
     rel = path.relative_to(root / 'src/agent')
-    if fixture(path) or rel.parts[0] in agent_concrete or rel.as_posix() in ('host/create_agent_runtime_host.rs', 'host/provider_registry.rs', 'host/provider_registry_tests.rs', 'contract/provider_catalog.rs'):
+    if fixture(path) or rel.parts[0] in agent_concrete or rel.as_posix() in ('bootstrap/registry_factory.rs', 'bootstrap/provider_registry.rs', 'bootstrap/provider_registry_tests.rs', 'contract/provider_catalog.rs'):
         continue
     if provider_name.search(code(path)):
         errors.append(f'{path.relative_to(root)}: names a concrete runtime outside a runtime implementation, composition root or migration edge')

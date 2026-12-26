@@ -3,7 +3,7 @@
 //! this build shares folders: the App reports them to the Cloud for the
 //! owner's other computers, signing as this device with the person's
 //! sign-in it holds.
-use crate::agent::host::agent_host::AgentHostHandle;
+use crate::agent::bootstrap::engine::AgentEngineHandle;
 use po_server_runtime::relay::runtime;
 use po_server_runtime::service::ServerService;
 use serde_json::Value;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub use crate::agent::contract::session_status::{STATUS_EVENT, STATUSES_METHOD};
 
 /// Tells connected Apps each status the engine observes, while `host` lives.
-pub fn forward(handle: &AgentHostHandle, host: &Arc<ServerService>) {
+pub fn forward(handle: &AgentEngineHandle, host: &Arc<ServerService>) {
     let mut statuses = handle.subscribe_session_statuses();
     let host = Arc::downgrade(host);
     runtime().spawn(async move {
@@ -28,7 +28,7 @@ pub fn forward(handle: &AgentHostHandle, host: &Arc<ServerService>) {
 }
 
 /// Every session's current status (from a control call's blocking thread).
-pub fn snapshot(handle: &AgentHostHandle) -> Result<Value, String> {
+pub fn snapshot(handle: &AgentEngineHandle) -> Result<Value, String> {
     let statuses = handle.snapshot_session_statuses();
     let observed = match tokio::runtime::Handle::try_current() {
         Ok(current) => current.block_on(statuses),

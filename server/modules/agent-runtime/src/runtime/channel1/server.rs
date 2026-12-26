@@ -522,7 +522,7 @@ impl ServerRunSink {
     }
 }
 
-/// Pluggable host-side runtime executor driven by [`AgentSessionService`].
+/// Pluggable server-side runtime executor driven by [`AgentSessionService`].
 ///
 /// Production uses [`DefaultAgentExecutor`] (or `RuntimeAgentExecutor`
 /// injected by the desktop composition root) for non-blocking streaming;
@@ -662,7 +662,7 @@ pub trait ServerAgentExecutor: Send + Sync {
     }
 
     /// Optional authoritative session catalog for `folder_root` (backed by the
-    /// Window process's `AgentHostHandle`). Returning `Ok(None)` falls back to
+    /// Window process's `AgentEngineHandle`). Returning `Ok(None)` falls back to
     /// `AgentSessionService`'s in-memory session index.
     fn list_sessions(
         &self,

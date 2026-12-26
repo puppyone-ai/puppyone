@@ -631,7 +631,7 @@ fn flush_step(sink: &ServerRunSink, step: IncrementalStep) {
 }
 
 pub(super) struct HandleFeedControl {
-    pub(super) handle: AgentHostHandle,
+    pub(super) handle: AgentEngineHandle,
     pub(super) window_id: u64,
 }
 

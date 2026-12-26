@@ -28,7 +28,7 @@ pub const MODEL_TOKEN_SCOPE: &str = "model-token";
 pub type ServerSlot = Arc<Mutex<Weak<ServerService>>>;
 
 /// This Server's access to PuppyOne compute, as `config` says it runs.
-pub fn host_access(config: &ServerConfig, keys: Keys, host: ServerSlot) -> Arc<ServerAccess> {
+pub fn server_access(config: &ServerConfig, keys: Keys, host: ServerSlot) -> Arc<ServerAccess> {
     if config.headless() {
         ServerAccess::new(Arc::new(DeviceOwner {
             state: state_dir(&config.data_dir),

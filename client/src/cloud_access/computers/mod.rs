@@ -3,7 +3,7 @@
 //! Each Space member's cloud computer exposes its lifecycle state and the
 //! `host_device_id` its PuppyOne Server enrolled under (ADR-025). The apps use
 //! this client only to read status and wake the computer; once running, all
-//! Agent operations speak the Host protocol over the device gateway.
+//! Agent operations speak the Server protocol over the device gateway.
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sandbox;

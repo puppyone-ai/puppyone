@@ -72,7 +72,7 @@ impl CatalogCache {
     }
 }
 
-impl AgentHostRuntimeDriver {
+impl AgentEngineDriver {
     /// One runtime's provider and readiness. Only that runtime is inspected,
     /// outside the machine-wide inventory and its lock, so asking about one
     /// Agent never waits for every other Agent on the computer; `refresh`

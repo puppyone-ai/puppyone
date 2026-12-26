@@ -5,23 +5,22 @@
 //! All real computers — this computer (`channel1.sock`), another computer over
 //! SSH, and a cloud computer — share the unified Channel 1 [`AgentClient`] in
 //! `po-client`. Desktop keeps only the test/dev-capture in-process Channel 1
-//! global (`agent_host_global`).
+//! global (`test_engine`).
 mod catalog;
 pub(crate) use catalog::{CatalogStart, follow_catalog};
 
 #[cfg(any(test, feature = "dev-capture"))]
-#[path = "local/infrastructure/host/agent_host_global.rs"]
-mod agent_host_global;
+mod test_engine;
 #[allow(unused_imports)]
 pub use po_client::server_access::agent::cloud_computer;
 use po_client::server_access::agent::{local, memory, remote as remote_host};
 
 #[cfg(test)]
 #[allow(unused_imports)]
-pub use agent_host_global::install_for_test;
+pub use test_engine::install_for_test;
 #[cfg(any(test, feature = "dev-capture"))]
 #[allow(unused_imports)]
-pub use agent_host_global::in_process_channel1_service;
+pub use test_engine::in_process_channel1_service;
 #[allow(unused_imports)]
 pub use po_client::server_access::agent::channel::{
     AgentClient, ServerHistorySource, inspection_from_capabilities,

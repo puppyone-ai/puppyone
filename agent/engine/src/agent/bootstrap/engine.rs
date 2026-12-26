@@ -1,7 +1,7 @@
-//! The Agent host: the Main-process half of the product's Agent
+//! The Agent engine: the Main-process half of the product's Agent
 //! composition (`electron/main.mjs`) on its own thread. Every Agent object
 //! lives on this thread's single-threaded runtime; windows talk to it only
-//! through [`AgentHostHandle`], with typed requests ([`AgentRequest`]) and
+//! through [`AgentEngineHandle`], with typed requests ([`AgentRequest`]) and
 //! typed events ([`AgentEvent`]) — the product's IPC channels and preload
 //! have no counterpart here.
 use crate::agent::application::agent_requests::{AgentRequests, AuthorizeWorkspaceRoot};
@@ -12,9 +12,9 @@ use crate::agent::contract::operation_error::failure_payload;
 use crate::agent::contract::protocol::{AgentEvent, AgentOperation, AgentRequest};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::application::session::title_summarizer::SessionTitleSummarizer;
-use crate::agent::runtime::agent_runtime_registry::AgentRuntimeHost;
+use crate::agent::runtime::agent_runtime_registry::AgentRuntimeRegistry;
 use crate::agent::tooling::discovery::command_environment::CachedCommandEnvironment;
-use crate::agent::host::session_status::SessionStatusObservation;
+use crate::agent::bootstrap::session_status::SessionStatusObservation;
 use crate::agent::runtime::sender::Sender;
 use crate::agent::storage::agent_attachment_store::{AgentAttachmentStore, AttachmentStoreOptions};
 use crate::agent::storage::agent_conversation_catalog::{AgentConversationCatalog, CatalogOptions};
@@ -33,7 +33,7 @@ use tokio::sync::oneshot;
 
 pub use crate::agent::contract::protocol::{AgentReply, EventSink};
 
-/// Delivers one session frame in its transport form (the Host protocol
+/// Delivers one session frame in its transport form (the Server protocol
 /// forwards it unchanged).
 pub type TransportSink = Box<dyn Fn(serde_json::Value) + Send>;
 
@@ -41,18 +41,18 @@ pub type TransportSink = Box<dyn Fn(serde_json::Value) + Send>;
 /// The window roots the Agent bridge may authorize.
 pub type WindowRoots = Arc<Mutex<HashMap<u64, HashSet<String>>>>;
 
-/// What the host thread composes.
-pub struct AgentHostServices {
+/// What the engine thread composes.
+pub struct AgentEngineServices {
     pub requests: AgentRequests,
     pub service: AgentService,
     pub attachment_store: Option<AgentAttachmentStore>,
 }
 
-/// A task the composition runs on the host thread.
-type HostTask = Box<dyn FnOnce() -> futures_util::future::LocalBoxFuture<'static, ()> + Send>;
+/// A task the composition runs on the engine thread.
+type EngineTask = Box<dyn FnOnce() -> futures_util::future::LocalBoxFuture<'static, ()> + Send>;
 
-/// Builds the services on the host thread.
-pub type ServicesFactory = Box<dyn FnOnce(WindowRoots) -> AgentResult<AgentHostServices> + Send>;
+/// Builds the services on the engine thread.
+pub type ServicesFactory = Box<dyn FnOnce(WindowRoots) -> AgentResult<AgentEngineServices> + Send>;
 
 enum Command {
     Request {
@@ -92,29 +92,29 @@ enum Command {
         runtime_id: Option<String>,
     },
     Spawn {
-        task: HostTask,
+        task: EngineTask,
     },
     Shutdown {
         reply: oneshot::Sender<()>,
     },
 }
 
-/// A window's handle on the Agent host.
+/// A window's handle on the Agent engine.
 #[derive(Clone)]
-pub struct AgentHostHandle {
+pub struct AgentEngineHandle {
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
     roots: WindowRoots,
 }
 
-impl AgentHostHandle {
-    /// Starts the host thread with `factory`'s services.
+impl AgentEngineHandle {
+    /// Starts the engine thread with `factory`'s services.
     pub fn start(factory: ServicesFactory) -> AgentResult<Self> {
         let (commands, mut queue) = tokio::sync::mpsc::unbounded_channel::<Command>();
         let roots: WindowRoots = Arc::default();
         let thread_roots = roots.clone();
         let (ready, started) = std::sync::mpsc::channel::<AgentResult<()>>();
         std::thread::Builder::new()
-            .name("puppyone-agent-host".into())
+            .name("puppyone-agent-engine".into())
             .spawn(move || {
                 let runtime = match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -152,7 +152,7 @@ impl AgentHostHandle {
                                             services.requests.handle(&sender, *request).await
                                         }
                                         None => Err(stopped(
-                                            "This window is not connected to the Agent host.",
+                                            "This window is not connected to the Agent engine.",
                                         )),
                                     };
                                     let _ = reply.send(response);
@@ -189,7 +189,7 @@ impl AgentHostHandle {
                                                 .await
                                         }
                                         None => failure_payload(&stopped(
-                                            "This connection is not open on the Agent host.",
+                                            "This connection is not open on the Agent engine.",
                                         )),
                                     };
                                     let _ = reply.send(answer);
@@ -256,13 +256,13 @@ impl AgentHostHandle {
             .map_err(|error| AgentError::new(error.to_string()))?;
         started
             .recv()
-            .map_err(|_| AgentError::new("The Agent host did not start."))??;
+            .map_err(|_| AgentError::new("The Agent engine did not start."))??;
         Ok(Self { commands, roots })
     }
 
-    /// Runs `task` on the host thread (beside every Agent object), e.g. a
+    /// Runs `task` on the engine thread (beside every Agent object), e.g. a
     /// watcher the composition adds.
-    pub fn spawn_on_host(
+    pub fn spawn_on_engine(
         &self,
         task: impl FnOnce() -> futures_util::future::LocalBoxFuture<'static, ()> + Send + 'static,
     ) {
@@ -284,7 +284,7 @@ impl AgentHostHandle {
         self.open_channel_window(window, None, sink);
     }
 
-    /// The Host may pair its own local and authenticated owner endpoints.
+    /// The Server may pair its own local and authenticated owner endpoints.
     /// This is process-local setup, never a field on a client request.
     pub fn open_channel_window(&self, window: u64, owner_peer: Option<u64>, sink: EventSink) {
         let _ = self.commands.send(Command::OpenWindow {
@@ -294,7 +294,7 @@ impl AgentHostHandle {
         });
     }
 
-    /// A Host protocol connection opens: its session frames arrive in
+    /// A Server protocol connection opens: its session frames arrive in
     /// their transport form.
     pub fn open_transport_window(&self, window: u64, sink: TransportSink) {
         let _ = self
@@ -303,7 +303,7 @@ impl AgentHostHandle {
     }
 
     /// Sends `window`'s request in its transport form (as it crossed the
-    /// Host protocol): the answer's transport form, or `{ agentFailure }`.
+    /// Server protocol): the answer's transport form, or `{ agentFailure }`.
     pub fn request_transport(
         &self,
         window: u64,
@@ -318,7 +318,7 @@ impl AgentHostHandle {
             reply,
         });
         async move {
-            let stopped_payload = || failure_payload(&stopped("The Agent host has stopped."));
+            let stopped_payload = || failure_payload(&stopped("The Agent engine has stopped."));
             if sent.is_err() {
                 return stopped_payload();
             }
@@ -404,7 +404,7 @@ impl AgentHostHandle {
         });
         async move {
             if sent.is_err() {
-                return Err(stopped("The Agent host has stopped."));
+                return Err(stopped("The Agent engine has stopped."));
             }
             match response.await {
                 Ok(reply) => reply,
@@ -412,7 +412,7 @@ impl AgentHostHandle {
                 // nothing about whether its side effects already happened.
                 Err(_) => Err(OperationFailure {
                     code: "AGENT_REPLY_LOST".into(),
-                    ..stopped("The Agent host stopped before sending a receipt.")
+                    ..stopped("The Agent engine stopped before sending a receipt.")
                 }),
             }
         }
@@ -484,7 +484,7 @@ pub enum RecordsLocation {
     /// This computer's `agent-runtime/chats.sqlite`.
     #[default]
     Local,
-    /// A personal Host shares its local writer with its authorized directory reader.
+    /// A personal Server shares its local writer with its authorized directory reader.
     SharedLocal(ChatRecordStore),
     /// The Cloud's records, for a cloud computer.
     Cloud(crate::agent::storage::remote_chat_records::RemoteRecordsEndpoint),
@@ -493,7 +493,7 @@ pub enum RecordsLocation {
 /// What the installed products add to the engine: the runtime registry and
 /// the title summarizer.
 pub struct EngineRuntimes {
-    pub registry: AgentRuntimeHost,
+    pub registry: AgentRuntimeRegistry,
     pub title_summarizer: Option<Rc<dyn SessionTitleSummarizer>>,
 }
 
@@ -504,7 +504,7 @@ pub fn engine_services(
     options: EngineOptions,
     runtimes: impl FnOnce(CachedCommandEnvironment) -> AgentResult<EngineRuntimes>,
     roots: WindowRoots,
-) -> AgentResult<AgentHostServices> {
+) -> AgentResult<AgentEngineServices> {
     let runtime_data = options.user_data_path.join("agent-runtime");
     crate::agent::tooling::discovery::executable_fingerprint_cache::configure_global_fingerprint_cache(
         runtime_data.join("executable-probe-cache.json"),
@@ -573,7 +573,7 @@ pub fn engine_services(
         cache_file_path: Some(options.user_data_path.join("agent-runtime-inventory.json")),
         ..Default::default()
     })?;
-    Ok(AgentHostServices {
+    Ok(AgentEngineServices {
         requests: AgentRequests {
             agent_service: Rc::new(service.clone()),
             local_agent_inventory: Some(inventory),

@@ -314,7 +314,7 @@ impl AgentConversationCatalog {
     }
 
     /// `persist(next, truncated, guard)`: an atomic owner-only replacement
-    /// offloaded from the single-threaded Agent host event loop on `NativeFileSystem`.
+    /// offloaded from the single-threaded Agent engine event loop on `NativeFileSystem`.
     async fn persist(
         &self,
         next: &[Value],

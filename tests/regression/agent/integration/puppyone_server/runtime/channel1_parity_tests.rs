@@ -14,8 +14,8 @@ use crate::agent::contract::session_port::{
     AgentSessionPort, DurableRunState, FollowedDisplay, InputPart, MachineKind,
     QuestionAnswerEntry, SessionCommand, SessionCommandOutcome, SessionControlAction, SubmitTurn,
 };
-use crate::agent::host::agent_host::{AgentHostHandle, AgentHostServices, window_root_authorizer};
-use crate::runtime::agent_executor::build_local_host_agent_executor_with_models;
+use crate::agent::bootstrap::engine::{AgentEngineHandle, AgentEngineServices, window_root_authorizer};
+use crate::runtime::agent_executor::build_local_agent_executor_with_models;
 use crate::runtime::channel1::AgentSessionService;
 use po_client::server_access::agent_session::{
     LocalChannel1Server, connect_local_socket_with_welcome, probe_local_socket_version,
@@ -221,9 +221,9 @@ fn configure_parity_adapter(adapter: &Rc<FakeAdapter>) {
     }
 }
 
-fn start_parity_host(data_dir: &Path) -> (AgentHostHandle, LocalChannel1Server) {
+fn start_parity_host(data_dir: &Path) -> (AgentEngineHandle, LocalChannel1Server) {
     let attachment_dir = data_dir.join("attachments");
-    let handle = AgentHostHandle::start(Box::new(move |roots| {
+    let handle = AgentEngineHandle::start(Box::new(move |roots| {
         let store = crate::agent::storage::agent_attachment_store::AgentAttachmentStore::new(
             crate::agent::storage::agent_attachment_store::AttachmentStoreOptions {
                 root_path: attachment_dir.clone(),
@@ -254,7 +254,7 @@ fn start_parity_host(data_dir: &Path) -> (AgentHostHandle, LocalChannel1Server) 
             on_adapter: Some(Rc::new(configure_parity_adapter)),
             ..HarnessOptions::default()
         });
-        Ok(AgentHostServices {
+        Ok(AgentEngineServices {
             requests: AgentRequests {
                 agent_service: Rc::new(harness.service.clone()),
                 local_agent_inventory: None,
@@ -267,9 +267,9 @@ fn start_parity_host(data_dir: &Path) -> (AgentHostHandle, LocalChannel1Server) 
             attachment_store: Some(store),
         })
     }))
-    .expect("start parity AgentHostHandle");
+    .expect("start parity AgentEngineHandle");
 
-    let local_executor = build_local_host_agent_executor_with_models(handle.clone(), None);
+    let local_executor = build_local_agent_executor_with_models(handle.clone(), None);
     let local_service = Arc::new(AgentSessionService::new_local(local_executor));
     let resolver = Arc::new(|folder_id: &str| {
         let p = PathBuf::from(folder_id);

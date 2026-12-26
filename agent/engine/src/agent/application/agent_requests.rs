@@ -1,4 +1,4 @@
-//! The Agent host's request entry (`electron/main/ipc/agent-ipc.mjs`'s
+//! The Agent engine's request entry (`electron/main/ipc/agent-ipc.mjs`'s
 //! handlers without the IPC). A window's [`AgentRequest`] is checked
 //! against the shared contract, its workspace root is authorized before
 //! the service sees it, turn references are authorized and leased here, and
@@ -126,7 +126,7 @@ impl AgentRequests {
 
     /// Handles `operation`'s request in its transport form: the answer, or
     /// the operation-failure envelope (`ipcMain.handle`'s listener). The
-    /// Host protocol's requests arrive here as they crossed the wire.
+    /// Server protocol's requests arrive here as they crossed the wire.
     pub async fn handle_transport(
         &self,
         sender: &Sender,

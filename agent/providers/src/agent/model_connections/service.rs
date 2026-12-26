@@ -8,7 +8,7 @@
 //!   account switches, trial claims and balance changes propagate without any
 //!   UI glue or stale static caches.
 //! - Publishes immutable `Arc<ModelConnectionSnapshot>` over
-//!   `tokio::sync::watch` for both `AgentHost` (automatic readiness
+//!   `tokio::sync::watch` for both `AgentEngine` (automatic readiness
 //!   invalidation) and GPUI views (`ModelConnectionsStore`).
 //! - Tracks active session leases with `Cancellation` tokens so deleting a
 //!   connection, rotating security-sensitive config, signing out, or
@@ -94,7 +94,7 @@ pub struct ModelConnectionService {
     state: Mutex<ServiceState>,
     leases: Mutex<HashMap<String, ActiveLease>>,
     tx: watch::Sender<Arc<ModelConnectionSnapshot>>,
-    /// Counts what a Host reading the same data directory must read again:
+    /// Counts what a Server reading the same data directory must read again:
     /// saved connections, their verifications, and the Payments setting.
     host_changes: watch::Sender<u64>,
 }
@@ -170,7 +170,7 @@ impl ModelConnectionService {
         service
     }
 
-    /// Reads whom this Host bills again, and adopts it: another account or
+    /// Reads whom this Server bills again, and adopts it: another account or
     /// sign-in revokes managed leases, Payments follows the account's own
     /// setting, and a wallet that could not be read is read again.
     pub async fn reload_host(self: &Arc<Self>) {
@@ -267,7 +267,7 @@ impl ModelConnectionService {
         self.tx.subscribe()
     }
 
-    /// Ticks whenever a Host reading the same data directory must read it
+    /// Ticks whenever a Server reading the same data directory must read it
     /// again ([`Self::reread`]): a connection saved, removed or verified
     /// here, or Payments switched.
     pub fn host_changes(&self) -> watch::Receiver<u64> {
@@ -281,7 +281,7 @@ impl ModelConnectionService {
     /// Reads the saved connections again (the App changed them): a
     /// connection that is new, or whose security changed, loses its catalog
     /// and leases and is probed again; one that is gone loses its leases.
-    /// Then whom a Host bills is read again too.
+    /// Then whom a Server bills is read again too.
     pub async fn reread(self: &Arc<Self>) -> Result<(), String> {
         let loaded = configuration::load_at(&self.data_dir)?;
         let (revoked, probe) = {
@@ -334,7 +334,7 @@ impl ModelConnectionService {
         Ok(())
     }
 
-    /// [`Self::reread`] from a thread outside any runtime (a Host's control
+    /// [`Self::reread`] from a thread outside any runtime (a Server's control
     /// call), waiting at most `wait` for it.
     pub fn reread_blocking(self: &Arc<Self>, wait: Duration) -> Result<(), String> {
         let (sender, done) = std::sync::mpsc::channel();

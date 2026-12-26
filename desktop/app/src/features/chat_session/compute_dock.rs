@@ -101,7 +101,7 @@ pub fn filter_launcher_inspection(
 
 impl UnifiedChatConversation {
     /// Rereads saved custom connections in the unified authority; any resulting
-    /// snapshot change notifies every open chat and invalidates `AgentHost`.
+    /// snapshot change notifies every open chat and invalidates `AgentEngine`.
     pub fn reload_model_connections(&mut self, cx: &mut Context<Self>) {
         if self.reports_agent_state() {
             crate::features::model_connections::reload_saved(cx);

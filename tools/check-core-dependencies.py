@@ -6,7 +6,7 @@ capabilities and can use a client fixture in tests. Shared crates cannot
 depend on either application. CI separately verifies resolved mobile trees.
 
 It also keeps the client off the Agent engine. The client crate (po-client)
-speaks to the Agent host through the Host protocol; its tests still stand an
+speaks to the Agent engine through the Server protocol; its tests still stand an
 engine up, and those references are baselined in
 tools/client-engine-baseline.json. A file may only lose engine references:
 a new file that reaches the engine, or more references in a baselined one,
@@ -57,8 +57,8 @@ CLIENT_PACKAGES = {"po-client"}
 MOBILE_PACKAGES = {"po-mobile"}
 NO_ENGINE_PACKAGES = CLIENT_PACKAGES | MOBILE_PACKAGES
 # The Agent engine and the crate that adds the products to it: a client
-# reaches them only through the Host protocol (its tests may link them to
-# stand a Host up).
+# reaches them only through the Server protocol (its tests may link them to
+# start a Server).
 ENGINE_PACKAGES = {"po-agent", "po-providers"}
 # Features that only test and capture builds turn on: they may bring the
 # engine in (as an optional dependency) for fixtures that stand one up.
@@ -99,17 +99,17 @@ PROVIDERS_PACKAGE = "po-providers"
 PRODUCT_MODULE = re.compile(r"\bcrate::agent::runtimes\b")
 
 # Desktop UI boundary (Step 19): only the desktop composition root / bootstrap
-# and Host-mode entry points may touch po-agent / po-providers / puppyone-host.
+# and Server-mode entry points may touch po-agent / po-providers / puppyone-server.
 DESKTOP_UI_DIR = Path("desktop/app/src")
 DESKTOP_ENGINE_ALLOWLIST = {
     "desktop/app/src/main.rs",
     "desktop/app/src/features/computers/bootstrap.rs",
     "desktop/app/src/features/computers/server_process.rs",
-    "desktop/app/src/features/session_ports/local/infrastructure/host/agent_host_global.rs",
+    "desktop/app/src/features/session_ports/test_engine.rs",
 }
 DESKTOP_UI_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("crate::agent::connections", re.compile(r"\bcrate::agent::connections\b")),
-    ("crate::agent::host", re.compile(r"\bcrate::agent::host\b")),
+    ("crate::agent::bootstrap", re.compile(r"\bcrate::agent::bootstrap\b")),
     ("crate::agent::model_connections", re.compile(r"\bcrate::agent::model_connections\b")),
     ("po_providers::install()", re.compile(r"\bpo_providers::install\s*\(")),
 )
@@ -334,7 +334,7 @@ def engine_problems(root: Path = ROOT) -> list[str]:
         if count > allowed:
             problems.append(
                 f"{rel}: {count} Agent engine reference(s), baseline {allowed}"
-                " (reach the Agent host through the Host protocol)"
+                " (reach the Agent engine through the Server protocol)"
             )
     return problems
 
@@ -433,7 +433,7 @@ def _is_test_only_desktop_path(rel: str) -> bool:
 
 
 def desktop_ui_boundary_problems(root: Path = ROOT) -> list[str]:
-    """Desktop UI modules outside the composition root / Host entry points may
+    """Desktop UI modules outside the composition root / Server entry points may
     not reach the Agent engine internals or call `po_providers::install()`."""
     base = root / DESKTOP_UI_DIR
     if not base.is_dir():

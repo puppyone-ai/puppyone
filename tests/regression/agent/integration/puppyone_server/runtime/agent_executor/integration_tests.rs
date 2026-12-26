@@ -426,7 +426,7 @@ fn maps_agent_projection_to_host_execution_output_preserving_media_and_approvals
     }))
     .unwrap();
     let proj = AgentProjection::project(&display, None).unwrap();
-    let out = project_to_host_output(&proj, Some("t-1"));
+    let out = project_to_server_output(&proj, Some("t-1"));
     assert_eq!(out.state, DurableRunState::Succeeded);
     assert_eq!(out.assistant_text, "Checked the screenshot.");
     assert_eq!(out.tools.len(), 1);
@@ -1346,7 +1346,7 @@ fn session_frame_dispatcher_recovers_with_one_shot_resync_on_gap_or_resync_requi
 }
 
 #[test]
-fn runtime_host_agent_executor_streams_incremental_deltas_over_real_russh() {
+fn runtime_agent_executor_streams_incremental_deltas_over_real_russh() {
     use crate::agent::contract::session_port::{RunEventKind, apply_run_event};
 
     struct StreamingDriver {
@@ -1469,7 +1469,7 @@ fn remote_turn(turns: RemoteTurns) -> (DurableRunState, PathBuf, Option<PathBuf>
         false,
         sandboxes.clone(),
     );
-    let executor = build_remote_host_agent_executor_with_models(host.clone(), None, turns);
+    let executor = build_remote_agent_executor_with_models(host.clone(), None, turns);
     let cloud = fake_with_agent_executor(root.clone(), executor);
     let hosts = ServerConnections::new(cloud);
     let port = runtime()
@@ -1545,7 +1545,7 @@ fn a_cloud_computers_turn_runs_as_its_owner() {
 /// A host whose Agent service records conversations into `db_path`. With
 /// `resume_fails`, every native resume fails, so only the record can
 /// answer a read.
-fn start_recording_host(db_path: PathBuf, resume_fails: bool) -> AgentHostHandle {
+fn start_recording_host(db_path: PathBuf, resume_fails: bool) -> AgentEngineHandle {
     start_observed_host(db_path, resume_fails, Arc::default())
 }
 
@@ -1558,13 +1558,13 @@ fn start_observed_host(
     db_path: PathBuf,
     resume_fails: bool,
     sandboxes: Sandboxes,
-) -> AgentHostHandle {
+) -> AgentEngineHandle {
     use crate::agent::application::agent_requests::AgentRequests;
     use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness};
     use crate::agent::domain::agent_error::AgentError;
-    use crate::agent::host::agent_host::{AgentHostServices, window_root_authorizer};
+    use crate::agent::bootstrap::engine::{AgentEngineServices, window_root_authorizer};
     use crate::agent::storage::chat_record_store::ChatRecordStore;
-    AgentHostHandle::start(Box::new(move |roots| {
+    AgentEngineHandle::start(Box::new(move |roots| {
         let harness = create_service_harness(HarnessOptions {
             answer_turns: true,
             chat_records: Some(std::rc::Rc::new(ChatRecordStore::open(db_path))),
@@ -1578,7 +1578,7 @@ fn start_observed_host(
             })),
             ..HarnessOptions::default()
         });
-        Ok(AgentHostServices {
+        Ok(AgentEngineServices {
             requests: AgentRequests {
                 agent_service: std::rc::Rc::new(harness.service.clone()),
                 local_agent_inventory: None,
@@ -1641,7 +1641,7 @@ fn another_computer_reads_a_conversation_from_this_computers_records_without_its
     // A restarts; its CLI can no longer resume anything. B connects.
     let host = start_recording_host(db_path.clone(), true);
     host.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, [root_str.clone()]);
-    let executor = build_window_host_agent_executor(host.clone());
+    let executor = build_window_agent_executor(host.clone());
     let cloud = fake_with_agent_executor(root.clone(), executor);
     let hosts = ServerConnections::new(cloud);
     let port = runtime()
@@ -1685,10 +1685,10 @@ fn restartable_host_dirs() -> (tempfile::TempDir, PathBuf, PathBuf) {
 
 /// This computer's own Channel 1 port onto `host`, as the app opens it.
 fn local_port(
-    host: &AgentHostHandle,
+    host: &AgentEngineHandle,
     root: &Path,
 ) -> po_client::server_access::agent::RemoteAgentSessionPort {
-    let executor = build_local_host_agent_executor_with_models(host.clone(), None);
+    let executor = build_local_agent_executor_with_models(host.clone(), None);
     let hosts = ServerConnections::new(fake_with_agent_executor(root.to_path_buf(), executor));
     runtime()
         .block_on(hosts.agent_session(FOLDER))
@@ -1744,19 +1744,17 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
         let local_root = root.clone();
         let local = AgentClient::duplex_service(
             Arc::new(AgentSessionService::new_local(
-                build_local_host_agent_executor_with_models(host.clone(), None),
+                build_local_agent_executor_with_models(host.clone(), None),
             )),
             root.to_string_lossy().into_owned(),
             Arc::new(move |_| Some(local_root.clone())),
             MachineKind::Local,
             Some(root.to_string_lossy().into_owned()),
         );
-        let executor = build_remote_host_agent_executor_with_models(
-            host.clone(),
-            None,
-            RemoteTurns::PersonalOwner,
-        );
-        let hosts = ServerConnections::new(fake_with_agent_executor(root.clone(), executor.clone()));
+        let executor =
+            build_remote_agent_executor_with_models(host.clone(), None, RemoteTurns::PersonalOwner);
+        let hosts =
+            ServerConnections::new(fake_with_agent_executor(root.clone(), executor.clone()));
         let remote = AgentClient::remote_ssh(hosts, FOLDER.into(), "PC".into());
         let (id, writer, reader) = if remote_first {
             ("phone", &remote, &local)
@@ -1903,7 +1901,7 @@ fn a_restart_keeps_the_recorded_binding_and_rejects_unknown_continuations() {
     let answers = Sandboxes::default();
     let host = start_observed_host(db, false, answers.clone());
     let service = Arc::new(crate::runtime::channel1::AgentSessionService::new(
-        build_window_host_agent_executor(host.clone()),
+        build_window_agent_executor(host.clone()),
     ));
     let in_folder = |root: PathBuf| {
         po_client::server_access::agent::AgentClient::duplex_service(
@@ -2115,7 +2113,7 @@ fn providers_from_inspection_populates_per_model_reasoning_efforts_and_defaults(
 }
 
 #[test]
-fn runtime_host_agent_executor_v2_ops_enforce_folder_root_and_delegate_to_driver() {
+fn runtime_agent_executor_v2_ops_enforce_folder_root_and_delegate_to_driver() {
     use crate::agent::contract::session_port::{
         BackgroundProcessInfo, BackgroundProcessOutput, BackgroundProcessState,
         ModelConnectionsRead, ProviderAccountStatus, StageReferenceInput,
@@ -2213,7 +2211,7 @@ fn runtime_host_agent_executor_v2_ops_enforce_folder_root_and_delegate_to_driver
 }
 
 #[test]
-fn agent_host_runtime_driver_v2_ops_work_end_to_end_over_channel1() {
+fn engine_driver_v2_ops_work_end_to_end_over_channel1() {
     use crate::agent::contract::session_port::CHANNEL1_PROTOCOL_VERSION;
     use crate::platform::host_budget::{Budget, Exceeded, Role};
     use std::sync::atomic::AtomicBool;
@@ -2264,7 +2262,7 @@ fn agent_host_runtime_driver_v2_ops_work_end_to_end_over_channel1() {
     let host = start_recording_host(db_path, true);
     host.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, [root_str.clone()]);
     let models = ModelConnectionService::new(temp.path().join("host-models"), None);
-    let executor = build_window_host_agent_executor_with_models(host.clone(), Some(models));
+    let executor = build_window_agent_executor_with_models(host.clone(), Some(models));
     let cloud = fake_with_agent_executor(root.clone(), executor);
     let hosts = ServerConnections::new(cloud);
     let client = runtime()
@@ -2356,15 +2354,15 @@ fn agent_host_runtime_driver_v2_ops_work_end_to_end_over_channel1() {
 
 /// A Host whose Core hosts the `claude` and `codex` test runtimes; each
 /// runtime discovery it runs is noted in `discoveries`.
-fn start_multi_runtime_host(
+fn start_multi_runtime_engine(
     discoveries: crate::agent::application::tests::harness::Discoveries,
-) -> AgentHostHandle {
+) -> AgentEngineHandle {
     use crate::agent::application::agent_requests::AgentRequests;
     use crate::agent::application::tests::harness::create_observed_multi_runtime_harness;
-    use crate::agent::host::agent_host::{AgentHostServices, window_root_authorizer};
-    AgentHostHandle::start(Box::new(move |roots| {
+    use crate::agent::bootstrap::engine::{AgentEngineServices, window_root_authorizer};
+    AgentEngineHandle::start(Box::new(move |roots| {
         let harness = create_observed_multi_runtime_harness(discoveries);
-        Ok(AgentHostServices {
+        Ok(AgentEngineServices {
             requests: AgentRequests {
                 agent_service: std::rc::Rc::new(harness.service.clone()),
                 local_agent_inventory: None,
@@ -2392,8 +2390,8 @@ fn asking_one_agents_capabilities_inspects_that_agent_alone() {
         AgentSessionRequest as Request, AgentSessionResponse as Response,
     };
     let discoveries = crate::agent::application::tests::harness::Discoveries::default();
-    let host = start_multi_runtime_host(discoveries.clone());
-    let service = AgentSessionService::new_local(build_window_host_agent_executor(host.clone()));
+    let host = start_multi_runtime_engine(discoveries.clone());
+    let service = AgentSessionService::new_local(build_window_agent_executor(host.clone()));
     let ask = |runtime_id: Option<&str>, refresh: bool| {
         discoveries.lock().unwrap().clear();
         let request = Request::Capabilities {
@@ -2460,7 +2458,7 @@ fn host_catalog_summary_refresh_and_invalidation_are_shared_across_principals() 
         AgentSessionRequest as Request, AgentSessionResponse as Response,
     };
     let discoveries = crate::agent::application::tests::harness::Discoveries::default();
-    let host = start_multi_runtime_host(discoveries.clone());
+    let host = start_multi_runtime_engine(discoveries.clone());
     let revision = CatalogRevision::default();
     let local =
         AgentSessionService::new_local(local_executor(host.clone(), None, revision.clone()));

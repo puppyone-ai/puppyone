@@ -24,7 +24,7 @@ pub use status_reporter::{
     sync_status_reporter_account,
 };
 #[cfg(test)]
-pub(crate) use bootstrap::adapt_installation_host_factory;
+pub(crate) use bootstrap::adapt_installation_discovery_factory;
 #[cfg(any(test, feature = "dev-capture"))]
 pub(crate) use bootstrap::downcast_model_service;
 pub use bootstrap::install as install_server_bootstrap;

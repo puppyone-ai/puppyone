@@ -1,4 +1,4 @@
-//! Host-owned sidebar membership. The local profile is the owner. A row can
+//! Server-owned sidebar membership. The local profile is the owner. A row can
 //! outlive the record (or refer to an old catalog-only conversation). Keep
 //! tombstones so an old receipt cannot put a dismissed thread back on screen.
 use crate::rusqlite::{self, Connection, Transaction, TransactionBehavior, params};

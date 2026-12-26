@@ -4,7 +4,7 @@ use super::agent_input_policy::{normalize_required_id, require_sender_id};
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_session_actor::SessionActor;
 use crate::agent::domain::agent_session_model::SessionRef;
-use crate::agent::host::session_status::{
+use crate::agent::bootstrap::session_status::{
     ServerSessionState, SessionStatusObservation, derive_session_state,
 };
 use crate::agent::runtime::sender::Sender;
@@ -354,7 +354,7 @@ impl AgentSessionStore {
     /// 3. Ordinary local UI windows have symmetric guest access to sessions
     ///    owned by a registered remote proxy window (e.g. a session created or
     ///    resumed from another computer).
-    /// 4. The Host's paired owner channels may attach to each other's live
+    /// 4. The Server's paired owner channels may attach to each other's live
     ///    sessions, but ownership and destructive commands stay with the creator.
     ///    Ordinary UI windows remain isolated from each other.
     pub fn can_access(&self, sender: &Sender, session: &SessionRef) -> bool {

@@ -3,10 +3,10 @@ pub use po_transport::model_connections::{
     ModelConnectionSnapshot, NoComputeAccount, catalog_revision, config_generation, configuration,
     connection_catalog, drivers, managed, product_connection_id, schema, snapshot, wallet,
 };
-pub mod server_access;
-/// The Cloud's PuppyOne compute for a Host, in memory, for tests.
+/// The Cloud's PuppyOne compute for a Server, in memory, for tests.
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake_managed_cloud;
+pub mod server_access;
 /// The port the runtimes lease through lives in the engine.
 pub use crate::agent::runtime::model_connection_port as port;
 pub mod service;

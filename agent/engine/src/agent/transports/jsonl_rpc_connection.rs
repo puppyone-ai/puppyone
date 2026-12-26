@@ -180,7 +180,7 @@ pub fn sandboxed_agent_environment(
     const SHARED: &[&str] = &["PUPPYONE_", "XDG_", "LC_"];
     const NODE: &[&str] = &["NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"];
     // The launcher's own settings, as its provider declares them.
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::bootstrap::provider_registry::ensure_builtin_providers_registered();
     let own = crate::agent::contract::provider_catalog::sandbox_env_prefixes(launcher);
     // Model keys stay; keys to a whole cloud or code-hosting account do not
     // (the sandbox also keeps `~/.aws`, `~/.config/gcloud` and `gh` out).

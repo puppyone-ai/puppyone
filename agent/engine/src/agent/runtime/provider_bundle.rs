@@ -21,7 +21,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Builds a product's runtimes for one Host.
+/// Builds a product's runtimes for one Server.
 pub type RuntimeBuilder = Rc<dyn Fn(&RuntimeBuildContext) -> ProviderRuntimes>;
 
 /// One Agent product.
@@ -67,7 +67,7 @@ impl ProviderBundle {
 pub struct ProviderRuntimes {
     pub definitions: Vec<RuntimeDefinition>,
     /// Drops the product's warm processes and caches when the person asks
-    /// the Host to look again.
+    /// the Server to look again.
     pub on_refresh: Option<Rc<dyn Fn()>>,
 }
 
@@ -80,7 +80,7 @@ impl ProviderRuntimes {
     }
 }
 
-/// What the Host hands every product's runtime builder.
+/// What the Server hands every product's runtime builder.
 #[derive(Clone)]
 pub struct RuntimeBuildContext {
     pub app_version: Option<String>,
@@ -94,15 +94,15 @@ pub struct RuntimeBuildContext {
     pub acp_standby: AcpStandbyPool,
     /// The model-connection authority (the model gateway).
     pub model_connection_port: Option<Rc<dyn ModelConnectionPort>>,
-    /// Launches the Host's own Agent kernel.
+    /// Launches the Server's own Agent kernel.
     pub kernel_spawner: Option<Spawner>,
-    /// Discoveries the Host supplies instead of a product's own, by
+    /// Discoveries the Server supplies instead of a product's own, by
     /// runtime id.
     pub discoveries: HashMap<String, Rc<dyn RuntimeDiscovery>>,
 }
 
 impl RuntimeBuildContext {
-    /// The discovery for the runtime `manifest` describes: the Host's
+    /// The discovery for the runtime `manifest` describes: the Server's
     /// override, else the product's own.
     pub fn discovery(
         &self,
@@ -116,7 +116,7 @@ impl RuntimeBuildContext {
             .unwrap_or_else(own)
     }
 
-    /// The Host's override for `manifest`'s runtime, if any.
+    /// The Server's override for `manifest`'s runtime, if any.
     pub fn discovery_override(&self, manifest: &Value) -> Option<Rc<dyn RuntimeDiscovery>> {
         manifest
             .get("id")

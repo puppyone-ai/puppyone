@@ -1,5 +1,5 @@
 //! `platform/common/discovery-io-budget.mjs`: installation file-system
-//! checks run off the host thread (libuv's pool in the product) under one
+//! checks run off the engine thread (libuv's pool in the product) under one
 //! shared budget. A timed-out request still occupies a slot until it really
 //! ends.
 use crate::agent::domain::agent_error::{AgentError, AgentResult};

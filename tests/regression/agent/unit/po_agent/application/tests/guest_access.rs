@@ -623,7 +623,7 @@ fn symmetric_guest_access_for_remote_owned_session_and_guest_close_detaches_with
 
 #[test]
 fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
-    use crate::agent::host::{ServerSessionState, SessionStatusObservation};
+    use crate::agent::bootstrap::{ServerSessionState, SessionStatusObservation};
 
     run(async {
         let h = create_service_harness(HarnessOptions {

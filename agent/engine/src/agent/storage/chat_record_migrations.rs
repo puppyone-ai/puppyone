@@ -233,7 +233,7 @@ pub fn open_and_migrate_with(
 
     for migration in pending {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // Another Host process may have upgraded the same profile while
+        // Another Server process may have upgraded the same profile while
         // we were waiting for its write lock.
         if tx.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? >= migration.version
         {

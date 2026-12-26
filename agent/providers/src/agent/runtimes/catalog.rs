@@ -6,7 +6,7 @@
 //! per-layer list is derived from them there. Adding a product with code is
 //! its folder plus one line in [`builtin_bundles`]; adding a plain ACP
 //! product is a directory of data under `assets/agents/acp/` (no code).
-use crate::agent::host::provider_registry::{BuiltinProviders, install_builtin_providers};
+use crate::agent::bootstrap::provider_registry::{BuiltinProviders, install_builtin_providers};
 use crate::agent::runtime::provider_bundle::ProviderBundle;
 use crate::agent::runtimes::{
     claude, codex, copilot, cursor, hermes, opencode_native, pi, puppyone_agent, workbuddy,

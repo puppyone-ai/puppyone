@@ -63,7 +63,7 @@ pub fn builtin_bundles() -> Vec<ProviderBundle> {
         .collect()
 }
 
-/// Register an installed CLI in both the Host scanner and the desktop picker.
+/// Register an installed CLI in both the Server scanner and the desktop picker.
 /// A package runner or an archive alone provides no local CLI to scan for.
 fn bundle(product: AcpRegistryProduct, catalog: BuiltinAcpProduct) -> ProviderBundle {
     let mut bundle = ProviderBundle::new(catalog.spec);

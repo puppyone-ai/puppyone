@@ -191,7 +191,7 @@ fn type_error(message: String) -> AgentError {
 }
 
 fn validate_definition(definition: &InstallationDefinition) -> AgentResult<()> {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::bootstrap::provider_registry::ensure_builtin_providers_registered();
     let id = &definition.id;
     if !provider_catalog::is_known_installation_id(id) {
         return Err(type_error(

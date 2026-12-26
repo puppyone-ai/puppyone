@@ -1,7 +1,7 @@
 pub mod application;
 pub use po_contracts::agent::contract;
+pub mod bootstrap;
 pub mod domain;
-pub mod host;
 pub mod protocols;
 pub mod runtime;
 pub mod security;

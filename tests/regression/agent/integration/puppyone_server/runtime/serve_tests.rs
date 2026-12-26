@@ -38,7 +38,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 /// A headless Host on a provisioned cloud computer: it reads its command
-/// line, serves the Host protocol to this computer's clients from its own
+/// line, serves the Server protocol to this computer's clients from its own
 /// engine, resumes its device connection to the relay with the key it keeps
 /// in a file (no keychain, no window, no release gate), and stops when its
 /// control channel says so, removing its endpoints.

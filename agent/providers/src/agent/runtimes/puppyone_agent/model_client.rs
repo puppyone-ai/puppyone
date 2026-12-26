@@ -330,7 +330,7 @@ async fn complete_managed(
 const REFUSAL_BYTES: usize = 64 * 1024;
 
 /// A PuppyOne Server's turn (ADR-025 C): the same request on the token
-/// route, sent with the Host's model token, never a person's credential. A
+/// route, sent with the Server's model token, never a person's credential. A
 /// refused token is replaced once (a request refused for its token was
 /// never charged); nothing else is replayed.
 async fn complete_host(

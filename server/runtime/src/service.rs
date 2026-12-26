@@ -310,7 +310,7 @@ impl ServerService {
     }
 
     /// Attaches a host-side Channel 1 [`super::agent_session::Channel1Handler`]
-    /// supplied by the composition root (e.g. `po-agent`'s `AgentHostHandle`).
+    /// supplied by the composition root (e.g. `po-agent`'s `AgentEngineHandle`).
     pub fn set_channel1(&self, executor: Arc<dyn super::agent_session::Channel1Handler>) {
         *self.channel1.lock().unwrap() = Some(executor);
     }

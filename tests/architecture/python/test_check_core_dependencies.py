@@ -144,8 +144,8 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         )
 
     def test_the_client_reaches_the_engine_only_through_the_host_protocol(self) -> None:
-        """The client speaks the Host protocol: it may not link the engine or the
-        products (its tests may, to stand a Host up)."""
+        """The client speaks the Server protocol: it may not link the engine or the
+        products (its tests may, to start a Server)."""
         found = self.scan(
             {
                 "agent/engine/Cargo.toml": crate("po-agent"),
@@ -222,7 +222,7 @@ class EngineHasNoProductsTests(unittest.TestCase):
         found = self.check(
             {
                 "agent/engine/Cargo.toml": crate("po-agent", '[dependencies]\npo-contracts = { path = "../shared/rust/contracts" }\n'),
-                "agent/engine/src/agent/host/mod.rs": "use crate::agent::runtime::provider_bundle::ProviderBundle;\n",
+                "agent/engine/src/agent/bootstrap/mod.rs": "use crate::agent::runtime::provider_bundle::ProviderBundle;\n",
                 "agent/providers/Cargo.toml": crate("po-providers", '[dependencies]\npo-agent = { path = "../agent/engine" }\n'),
                 "agent/providers/src/agent/runtimes/codex/mod.rs": "pub mod bundle;\n",
             }
@@ -238,7 +238,7 @@ class EngineHasNoProductsTests(unittest.TestCase):
                     '[dev-dependencies]\nproducts = { package = "po-providers", path = "../agent/providers" }\n',
                 ),
                 "agent/engine/src/agent/runtimes/codex/mod.rs": "pub mod bundle;\n",
-                "agent/engine/src/agent/host/agent_host.rs": (
+                "agent/engine/src/agent/bootstrap/engine.rs": (
                     "// crate::agent::runtimes in a comment is fine\n"
                     "use crate::agent::runtimes::codex::bundle;\n"
                 ),
@@ -250,7 +250,7 @@ class EngineHasNoProductsTests(unittest.TestCase):
             [
                 "agent/engine/Cargo.toml [dependencies] po-providers: the Agent engine may not depend on the products",
                 "agent/engine/Cargo.toml [dev-dependencies] products: the Agent engine may not depend on the products",
-                "agent/engine/src/agent/host/agent_host.rs:2: names a product module (crate::agent::runtimes)",
+                "agent/engine/src/agent/bootstrap/engine.rs:2: names a product module (crate::agent::runtimes)",
                 "agent/engine/src/agent/runtimes: product code inside the Agent engine (move it to agent/providers)",
             ],
         )
@@ -284,8 +284,8 @@ class ClientEngineReferenceTests(unittest.TestCase):
             {
                 "client/src/chat.rs": (
                     "use crate::agent::application::agent_service::AgentService;\n"
-                    "use crate::agent::{host, contract};\n"
-                    "fn f() { po_agent::agent::host::start(); }\n"
+                    "use crate::agent::{bootstrap, contract};\n"
+                    "fn f() { po_agent::agent::bootstrap::start(); }\n"
                 ),
             }
         )
@@ -293,13 +293,13 @@ class ClientEngineReferenceTests(unittest.TestCase):
             found,
             [
                 "client/src/chat.rs: 3 Agent engine reference(s), baseline 0"
-                " (reach the Agent host through the Host protocol)"
+                " (reach the Agent engine through the Server protocol)"
             ],
         )
 
     def test_baselined_references_may_only_shrink(self) -> None:
         files = {
-            "client/src/old.rs": "use crate::agent::host::AgentHostHandle;\nuse crate::agent::host::X;\n",
+            "client/src/old.rs": "use crate::agent::bootstrap::AgentEngineHandle;\nuse crate::agent::bootstrap::X;\n",
             "client/src/other.rs": "use crate::agent::storage::Store;\n",
         }
         self.assertEqual(
@@ -309,7 +309,7 @@ class ClientEngineReferenceTests(unittest.TestCase):
             self.check(files, {"client/src/old.rs": 1, "client/src/other.rs": 1}),
             [
                 "client/src/old.rs: 2 Agent engine reference(s), baseline 1"
-                " (reach the Agent host through the Host protocol)"
+                " (reach the Agent engine through the Server protocol)"
             ],
         )
 
@@ -423,7 +423,7 @@ class Step19EngineBoundaryGuardTests(unittest.TestCase):
                 "desktop/app/src/app/good.rs": "use crate::agent::contract::dto::SessionMetadata;\n",
                 "desktop/app/src/app/bad.rs": (
                     "use crate::agent::connections::legacy_runtime_registry::Runtime;\n"
-                    "use crate::agent::host::InstallationHost;\n"
+                    "use crate::agent::bootstrap::InstallationDiscovery;\n"
                     "use crate::agent::model_connections::ModelConnectionService;\n"
                     "fn f() { po_providers::install(); }\n"
                 ),
@@ -434,7 +434,7 @@ class Step19EngineBoundaryGuardTests(unittest.TestCase):
                 found,
                 [
                     "desktop/app/src/app/bad.rs:1: forbidden desktop UI engine reference `crate::agent::connections` (use po-client / po-contracts instead)",
-                    "desktop/app/src/app/bad.rs:2: forbidden desktop UI engine reference `crate::agent::host` (use po-client / po-contracts instead)",
+                    "desktop/app/src/app/bad.rs:2: forbidden desktop UI engine reference `crate::agent::bootstrap` (use po-client / po-contracts instead)",
                     "desktop/app/src/app/bad.rs:3: forbidden desktop UI engine reference `crate::agent::model_connections` (use po-client / po-contracts instead)",
                     "desktop/app/src/app/bad.rs:4: forbidden desktop UI engine reference `po_providers::install()` (use po-client / po-contracts instead)",
                 ],

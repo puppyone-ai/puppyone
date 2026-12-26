@@ -32,7 +32,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::chat_directory::{self, ChatKey, DirectoryChanges};
 
 /// A native session can precede its first transcript write. Keep this mapping
-/// independent of the event log, scoped like the Host's session admissions.
+/// independent of the event log, scoped like the Server's session admissions.
 pub enum ComputerEdit {
     Read,
     Replace(crate::agent::contract::session_port::ChatComputerUpdate),
@@ -130,7 +130,7 @@ enum Job {
 }
 
 /// The one worker thread that serves every store in this process. The app
-/// opens one store per Agent host; a test process opens many, and a thread
+/// opens one store per Agent engine; a test process opens many, and a thread
 /// for each would add up. `None` when the thread could not start.
 fn worker() -> Option<mpsc::UnboundedSender<Job>> {
     static WORKER: OnceLock<Option<mpsc::UnboundedSender<Job>>> = OnceLock::new();
@@ -832,7 +832,7 @@ fn apply_session_patch_in_tx(
         )?;
     }
     // A queued metadata/event flush may predate a manual rename. Commit
-    // provenance and text together, even when another Host owns the turn.
+    // provenance and text together, even when another Server owns the turn.
     if let Some(title) = patch.title.as_deref().filter(|t| !t.trim().is_empty()) {
         tx.execute(
             "UPDATE sessions SET title = ?1, title_source = COALESCE(?2, title_source)

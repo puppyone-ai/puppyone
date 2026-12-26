@@ -13,7 +13,7 @@ pub mod hermes;
 pub mod opencode_native;
 pub mod opencode_protocol;
 pub mod pi;
-pub mod production_host;
+pub mod production_engine;
 pub mod puppyone_agent;
 pub mod workbuddy;
 

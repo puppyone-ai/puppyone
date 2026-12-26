@@ -4,8 +4,8 @@ use crate::features::session_ports::install_for_test;
 use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 use po_agent::agent::application::agent_requests::AgentRequests;
 use po_agent::agent::application::tests::harness::{HarnessOptions, create_service_harness};
-use po_agent::agent::host::agent_host::{
-    AgentHostHandle, AgentHostServices, window_root_authorizer,
+use po_agent::agent::bootstrap::engine::{
+    AgentEngineHandle, AgentEngineServices, window_root_authorizer,
 };
 use std::rc::Rc;
 
@@ -19,10 +19,10 @@ impl AgentChats {
     }
 }
 
-fn start_server() -> AgentHostHandle {
-    AgentHostHandle::start(Box::new(|roots| {
+fn start_server() -> AgentEngineHandle {
+    AgentEngineHandle::start(Box::new(|roots| {
         let harness = create_service_harness(HarnessOptions::default());
-        Ok(AgentHostServices {
+        Ok(AgentEngineServices {
             requests: AgentRequests {
                 agent_service: Rc::new(harness.service.clone()),
                 local_agent_inventory: None,

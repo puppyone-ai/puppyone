@@ -34,7 +34,7 @@ pub fn create_local_agent_installation_registry(
 
 /// The catalog's installation projection, supplied by the composition root.
 pub fn default_installation_definitions() -> Vec<InstallationDefinition> {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::bootstrap::provider_registry::ensure_builtin_providers_registered();
     INSTALLATION_LOADER
         .get()
         .map(|loader| loader())

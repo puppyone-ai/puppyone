@@ -119,7 +119,7 @@ impl AgentOperation {
         Self::TerminateExecution,
     ];
 
-    /// The operation a channel names (the Host protocol carries channels).
+    /// The operation a channel names (the Server protocol carries channels).
     pub fn from_channel(channel: &str) -> Option<Self> {
         Self::ALL
             .iter()

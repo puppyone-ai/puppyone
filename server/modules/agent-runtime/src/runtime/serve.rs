@@ -4,7 +4,7 @@
 //!
 //! The Built-in Agent's model connections are this computer's: the ones
 //! saved in the Server's data directory (`model-connections.json`), read when
-//! the Host starts, and PuppyOne compute for whomever the Server bills (the
+//! the Server starts, and PuppyOne compute for whomever the Server bills (the
 //! App's signed-in person, or a cloud computer's owner), spent with
 //! short-lived model tokens, never a person's credential
 //! ([`super::model_access`]).
@@ -22,12 +22,12 @@ use super::config::ServerConfig;
 use super::config::KeyStorage;
 #[cfg(test)]
 use super::config::Records;
-use super::model_access::{ServerSlot, host_access};
+use super::model_access::{ServerSlot, server_access};
 use super::publish::install_cloud_publisher;
 use super::records::records_location;
 use super::steward::{InstallLayout, Npm, Outcome, Runner, tend};
 use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
-use crate::agent::host::agent_host::{AgentHostHandle, RecordsLocation};
+use crate::agent::bootstrap::engine::{AgentEngineHandle, RecordsLocation};
 use crate::agent::model_connections::ModelConnectionService;
 use crate::agent::storage::chat_record_store::ChatRecordStore;
 use po_server_runtime::access::AgentAuthority;
@@ -37,7 +37,7 @@ use po_server_runtime::relay::runtime;
 use po_server_runtime::service::{Gateways, ProcessMethods};
 #[cfg(test)]
 use po_server_runtime::authority;
-use po_providers::{AgentHostOptions, start_production_server};
+use po_providers::{AgentEngineOptions, start_production_engine};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,9 +99,9 @@ pub fn serve(
         .unwrap_or(records);
     let host: ServerSlot = ServerSlot::default();
     let _publisher_guard = install_cloud_publisher(config, keys.clone());
-    let access = host_access(config, keys.clone(), host.clone());
+    let access = server_access(config, keys.clone(), host.clone());
     let models = ModelConnectionService::for_host(config.data_dir.clone(), access);
-    let handle = match start_production_server(AgentHostOptions {
+    let handle = match start_production_engine(AgentEngineOptions {
         records,
         model_connections: Some(models.clone()),
         user_data_path: config.data_dir.clone(),
@@ -109,7 +109,7 @@ pub fn serve(
         executable_path: std::env::current_exe()
             .ok()
             .map(|path| path.to_string_lossy().into_owned()),
-        ..AgentHostOptions::default()
+        ..AgentEngineOptions::default()
     }) {
         Ok(handle) => handle,
         Err(error) => {
@@ -199,7 +199,7 @@ fn remote_turns(authority: AgentAuthority) -> RemoteTurns {
 /// Installs the pinned CLIs this computer lacks, on a thread of its own,
 /// then has the engine look for its Agents again so they show at once.
 fn tend_clis(
-    engine: AgentHostHandle,
+    engine: AgentEngineHandle,
     manifest: PathBuf,
     layout: InstallLayout,
     runner: Arc<dyn Runner + Send + Sync>,
@@ -246,7 +246,7 @@ fn tend_clis(
 /// What the App may ask of this Server process beside sharing.
 fn process_methods(
     models: Arc<ModelConnectionService>,
-    engine: AgentHostHandle,
+    engine: AgentEngineHandle,
     revision: CatalogRevision,
 ) -> ProcessMethods {
     Arc::new(move |method, _params| match method {
@@ -265,7 +265,7 @@ fn process_methods(
     })
 }
 
-fn drain(handle: &AgentHostHandle) {
+fn drain(handle: &AgentEngineHandle) {
     let done = handle.shutdown();
     let (sender, drained) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

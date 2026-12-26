@@ -68,11 +68,9 @@ struct RegistryState {
     on_refresh: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
-/// `AgentRuntimeRegistry` (and the `AgentRuntimeHost` facade over it).
+/// `AgentRuntimeRegistry`.
 #[derive(Clone)]
 pub struct AgentRuntimeRegistry(Rc<RegistryState>);
-
-pub type AgentRuntimeHost = AgentRuntimeRegistry;
 
 impl AgentRuntimeRegistry {
     /// `new AgentRuntimeRegistry(definitions, { defaultRuntimeId, discoveryTimeoutMs })`.

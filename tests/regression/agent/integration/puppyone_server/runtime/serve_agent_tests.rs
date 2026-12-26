@@ -223,7 +223,7 @@ fn shut_down(data_dir: &Path) {
 
 /// The Built-in Agent (`puppyone-agent`) answers one turn in a headless
 /// Host on a provisioned cloud computer: the computer's saved model
-/// connection is offered over the Host protocol, the turn reaches that
+/// connection is offered over the Server protocol, the turn reaches that
 /// model gateway, and the conversation (its session row and its events,
 /// the reply among them) lands in the Cloud's records under the computer's
 /// device, every request signed by that device for its owner's account.

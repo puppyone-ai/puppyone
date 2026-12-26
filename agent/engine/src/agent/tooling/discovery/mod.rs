@@ -1,6 +1,6 @@
 //! `electron/main/platform/common`: platform-owned inputs for executable
 //! discovery. Product definitions never read process globals directly.
-//! Failures and cancellation use the Agent host's `Error`/`CancelSignal`
+//! Failures and cancellation use the Agent engine's `Error`/`CancelSignal`
 //! types (`agent::agent_error`, `agent::tasks`).
 pub mod bounded_process_probe;
 pub mod command_environment;

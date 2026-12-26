@@ -65,7 +65,7 @@ pub fn install_default_local_agent_tools(loader: fn() -> Vec<LocalAgentToolDescr
 }
 /// `DEFAULT_LOCAL_AGENT_TOOLS`.
 pub fn local_agent_tool_registry_defaults() -> Vec<LocalAgentToolDescriptor> {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::bootstrap::provider_registry::ensure_builtin_providers_registered();
     DEFAULT_TOOLS.get().map(|load| load()).unwrap_or_default()
 }
 

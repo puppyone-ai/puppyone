@@ -30,7 +30,7 @@ fn legacy_runtime_ids() -> &'static LegacyRuntimeIds {
         default_runtime_id: "",
         renamed: &[],
     };
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::bootstrap::provider_registry::ensure_builtin_providers_registered();
     LEGACY_RUNTIME_IDS.get().unwrap_or(&NONE)
 }
 static RUNTIME_ID_PATTERN: LazyLock<Regex> =
@@ -67,7 +67,7 @@ pub fn register_legacy_channel_resolver(
 }
 
 fn lookup_channel_hook(legacy_id: &str) -> Option<LegacyChannelHook> {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::bootstrap::provider_registry::ensure_builtin_providers_registered();
     LEGACY_CHANNEL_HOOKS
         .read()
         .ok()
@@ -105,7 +105,7 @@ pub fn resolve_persisted_runtime_id(record: &Value, requested_runtime_id: Option
 
 /// `migratedRuntimeDescriptor(record, runtimeId)`.
 pub fn migrated_runtime_descriptor(record: &Value, runtime_id: &str) -> Value {
-    crate::agent::host::provider_registry::ensure_builtin_providers_registered();
+    crate::agent::bootstrap::provider_registry::ensure_builtin_providers_registered();
     let previous = record
         .get("runtime")
         .filter(|r| r.is_object())

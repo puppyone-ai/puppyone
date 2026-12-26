@@ -19,7 +19,7 @@ use std::rc::Rc;
 pub type ConnectionSource =
     Rc<dyn Fn() -> LocalBoxFuture<'static, AgentResult<Vec<ModelConnection>>>>;
 
-/// The production source, off the host thread: the saved connections and
+/// The production source, off the engine thread: the saved connections and
 /// PuppyOne compute through `account`.
 pub fn configured_connections(
     account: crate::agent::model_connections::ComputeAccountRef,

@@ -10,8 +10,8 @@ use core::prelude::v1::test;
 
 #[path = "catalog_inventory_tests.rs"]
 mod inventory;
-#[path = "catalog_host_tests.rs"]
-mod runtime_host;
+#[path = "catalog_engine_tests.rs"]
+mod engine_registry;
 #[test]
 fn routes_follow_the_catalog_and_recipes_are_platform_qualified() {
     ensure_builtin_providers_registered();

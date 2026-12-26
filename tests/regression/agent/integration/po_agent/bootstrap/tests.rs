@@ -1,6 +1,6 @@
 //! The Agent host thread end to end: a window's typed requests reach the
 //! service on the host thread and its session frames come back as events.
-use super::agent_host::{AgentHostHandle, AgentHostServices, window_root_authorizer};
+use super::engine::{AgentEngineHandle, AgentEngineServices, window_root_authorizer};
 use crate::agent::application::agent_requests::AgentRequests;
 use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness};
 use crate::agent::contract::dto::SessionFrame;
@@ -11,10 +11,10 @@ use core::prelude::v1::test;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-fn start() -> AgentHostHandle {
-    AgentHostHandle::start(Box::new(|roots| {
+fn start() -> AgentEngineHandle {
+    AgentEngineHandle::start(Box::new(|roots| {
         let harness = create_service_harness(HarnessOptions::default());
-        Ok(AgentHostServices {
+        Ok(AgentEngineServices {
             requests: AgentRequests {
                 agent_service: Rc::new(harness.service.clone()),
                 local_agent_inventory: None,
@@ -149,7 +149,7 @@ fn shutdown_waits_for_active_sessions_or_inspected_sidecars_and_coalesces_duplic
         let (prepared, ready) = tokio::sync::oneshot::channel();
         let (host_disposing, host_release, host_calls) =
             (disposing.clone(), release.clone(), calls.clone());
-        let host = AgentHostHandle::start(Box::new(move |roots| {
+        let host = AgentEngineHandle::start(Box::new(move |roots| {
             let backend_dispose = if !has_session {
                 let disposing = host_disposing.clone();
                 let release = host_release.clone();
@@ -181,7 +181,7 @@ fn shutdown_waits_for_active_sessions_or_inspected_sidecars_and_coalesces_duplic
                 ..Default::default()
             });
             let service = harness.service.clone();
-            let services = AgentHostServices {
+            let services = AgentEngineServices {
                 requests: AgentRequests {
                     agent_service: Rc::new(service.clone()),
                     local_agent_inventory: None,
