@@ -1,12 +1,40 @@
 //! Account installations, caller identity and session status.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod clients;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod status;
 
-use super::{account::model::ApiRequest, authorization::auth_failure, gateway::CloudGateway};
+use po_contracts::cloud::ApiRequest;
+/// An account read. No local Server, enrollment, folder or opening is required.
+pub fn inventory_request() -> ApiRequest {
+    ApiRequest {
+        idempotency_key: None,
+        method: http::Method::GET,
+        path: "/hosts".into(),
+        query: vec![],
+        body: None,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn inventory(
+    gateway: std::sync::Arc<dyn super::gateway::AccessGateway>,
+) -> Result<Value, ServerError> {
+    tokio::task::spawn_blocking(move || gateway.catalog())
+        .await
+        .map_err(|_| ServerError::new("network_unavailable"))?
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+use super::{authorization::auth_failure, gateway::CloudGateway};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::application::computers::valid_id;
+#[cfg(not(target_arch = "wasm32"))]
 use po_contracts::server::ServerError;
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl CloudGateway {
     /// Sign the action and target together. Never fall back to legacy DELETE
     /// on an older server, where it could also purge the computer's history.
@@ -49,13 +77,7 @@ impl CloudGateway {
         Ok(())
     }
     pub(super) fn registered_devices(&self) -> Result<Value, ServerError> {
-        let request = ApiRequest {
-            idempotency_key: None,
-            method: reqwest::Method::GET,
-            path: "/hosts".into(),
-            query: vec![],
-            body: None,
-        };
+        let request = inventory_request();
         self.broker
             .request_scoped(&self.binding, &request, &self.cancel)
             .map_err(|e| {

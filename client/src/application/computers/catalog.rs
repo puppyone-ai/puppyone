@@ -45,7 +45,7 @@ pub struct Device {
     pub online: bool,
     #[serde(default)]
     pub last_seen_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "folders")]
     pub folders: Vec<Folder>,
     #[serde(default)]
     pub exec_grant: Option<String>,
@@ -67,6 +67,15 @@ pub struct Folder {
     pub revision: i64,
     #[serde(default, deserialize_with = "known_capabilities")]
     pub capabilities: Vec<Capability>,
+}
+// A malformed grant is unusable. It cannot hide the entire computer.
+fn folders<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Folder>, D::Error> {
+    Ok(Value::deserialize(d)?
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| serde_json::from_value(v.clone()).ok())
+        .collect())
 }
 /// Capabilities this App knows; anything newer is ignored, never guessed.
 fn known_capabilities<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Capability>, D::Error> {
@@ -103,7 +112,7 @@ impl Device {
     }
 
     pub fn paused(&self) -> bool {
-        self.state == "paused"
+        self.state == "paused" || self.inbound_paused == Some(true)
     }
 
     /// Offline path groups can still show known chats. This metadata must not
@@ -213,13 +222,14 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, ServerError> {
     let devices = value["devices"]
         .as_array()
         .ok_or_else(|| ServerError::new("file_operation_failed"))?;
-    let mut seen = std::collections::HashSet::new();
-    Ok(devices
+    let rows = devices
         .iter()
         .filter_map(|row| {
             let mut d = serde_json::from_value::<Device>(row.clone()).ok()?;
             if !valid_id(&d.id)
-                || d.state == "revoked"
+                || uuid::Uuid::parse_str(&d.id).ok()?.is_nil()
+                || d.name.trim().is_empty()
+                || !matches!(d.state.as_str(), "" | "active" | "paused")
                 || row
                     .get("registration_id")
                     .is_some_and(|_| !d.registration_id.eq_ignore_ascii_case(&d.id))
@@ -240,7 +250,16 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, ServerError> {
                     d.id = id.to_ascii_lowercase();
                 }
             }
-            seen.insert(d.id.clone()).then_some(d)
+            d.platform = match d.platform.as_str() {
+                "win32" | "windows" => "win32",
+                "darwin" | "macos" => "darwin",
+                "linux" => "linux",
+                // Legacy native catalogs without a platform are still navigable.
+                "" => "",
+                _ => return None,
+            }
+            .to_owned();
+            Some(d)
         })
         .map(|mut d| {
             if let Some(routes) = &mut d.routes {
@@ -276,5 +295,38 @@ pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, ServerError> {
             }
             d
         })
-        .collect())
+        .collect();
+    Ok(unique_devices(rows))
+}
+
+/// Exact repeated rows from a paged/legacy response coalesce. If an address
+/// might identify two different personal registrations, neither gets a route.
+/// Managed VM mirrors have a separate namespace and never enter the peer list.
+pub(super) fn unique_devices(devices: Vec<Device>) -> Vec<Device> {
+    use std::collections::{HashMap, HashSet};
+    let mut addresses = HashMap::new();
+    let mut conflicts = HashSet::new();
+    let mut duplicates = HashSet::new();
+    for (index, device) in devices.iter().enumerate() {
+        let managed = device.managed_by.is_some();
+        for address in [device.id.as_str(), device.registration()] {
+            let key = (managed, address.to_ascii_lowercase());
+            let first = *addresses.entry(key).or_insert(index);
+            if first != index {
+                if devices[first] == *device {
+                    duplicates.insert(index);
+                } else {
+                    conflicts.insert(first);
+                    conflicts.insert(index);
+                }
+            }
+        }
+    }
+    devices
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, d)| {
+            (!conflicts.contains(&index) && !duplicates.contains(&index)).then_some(d)
+        })
+        .collect()
 }

@@ -1,0 +1,83 @@
+use super::*;
+use serde_json::json;
+
+fn monitors(count: usize) -> ScreenCapabilities {
+    ScreenCapabilities {
+        displays: (0..count)
+            .map(|index| DisplayInfo {
+                id: format!("screen-{index}"),
+            })
+            .collect(),
+        control: true,
+    }
+}
+
+#[test]
+fn switching_is_independent_from_subscription_limits_and_never_falls_back() {
+    let caps = monitors(7);
+    let selection = caps
+        .choose(Some("screen-6"), Some(u64::MAX), true, false)
+        .unwrap();
+    assert_eq!(selection.limit, 4);
+    assert!(selection.control);
+    assert!(!selection.confirm(&json!({"control":false})).unwrap());
+    assert_eq!(
+        selection.confirm(&json!({"display":"screen-0"})),
+        Err(SelectionError::NoDesktop)
+    );
+    assert_eq!(
+        caps.choose(Some("unplugged"), Some(1), true, false),
+        Err(SelectionError::NoDesktop)
+    );
+    assert_eq!(caps.choose(None, None, true, false).unwrap().limit, 1);
+    assert_eq!(
+        monitors(2)
+            .choose(None, Some(4), true, false)
+            .unwrap()
+            .limit,
+        2
+    );
+}
+
+#[test]
+fn only_a_primary_with_both_grants_can_receive_input() {
+    let caps = monitors(2);
+    let preview = caps.choose(Some("screen-1"), Some(2), true, true).unwrap();
+    assert_eq!(preview.limit, 1);
+    assert!(!preview.control);
+    for answer in [json!({}), json!({"control":true}), json!({"control":null})] {
+        assert_eq!(preview.confirm(&answer), Err(SelectionError::Disabled));
+    }
+    assert!(!preview.confirm(&json!({"control":false})).unwrap());
+    assert_eq!(
+        caps.choose(None, Some(2), true, true),
+        Err(SelectionError::Disabled)
+    );
+    assert_eq!(
+        caps.choose(Some("screen-0"), None, true, true),
+        Err(SelectionError::Disabled)
+    );
+    let readonly = caps.choose(None, Some(2), false, false).unwrap();
+    assert!(!readonly.confirm(&json!({"control":true})).unwrap());
+}
+
+#[test]
+fn reject_invalid_or_ambiguous_inventory_before_admission() {
+    let mut duplicate = monitors(3);
+    duplicate.displays[2] = duplicate.displays[1].clone();
+    for caps in [monitors(0), monitors(65), duplicate] {
+        assert_eq!(
+            caps.choose(None, Some(3), true, false),
+            Err(SelectionError::NoDesktop)
+        );
+    }
+    for id in [" ".into(), "🤝".repeat(257)] {
+        let mut caps = monitors(2);
+        caps.displays[1].id = id;
+        assert_eq!(
+            caps.choose(None, None, false, false),
+            Err(SelectionError::NoDesktop)
+        );
+    }
+    assert!(monitors(64).validate().is_ok());
+}

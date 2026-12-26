@@ -85,28 +85,35 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
     // UniFFI's executor need not have a Tokio runtime.
     let pool = hosts.clone();
     let revision = shared.places.lock().unwrap().peers.begin();
-    if let Some(revision) = revision {
+    if let Some(mut revision) = revision {
         loop {
             let pool = pool.clone();
             let result = crate::runtime::get()
-                .spawn(async move { pool.catalog().await })
+                .spawn(async move {
+                    po_client::application::computers::directory::read_inventory(&pool).await
+                })
                 .await
                 .map_err(|_| DirectoryFailure::Unavailable)
-                .and_then(|r| r.map_err(|e| DirectoryFailure::from_catalog(&e.code, e.status)));
-            let again = {
+                .and_then(|r| r.map_err(DirectoryFailure::from));
+            let next = {
                 let mut state = shared.places.lock().unwrap();
                 if shared.broker.signed_in_binding().as_ref() != Some(&account) {
                     return Err(unavailable());
                 }
-                state
+                let again = state
                     .peers
                     .finish(revision, result)
-                    .ok_or_else(unavailable)?
+                    .ok_or_else(unavailable)?;
+                match state.peers.failure {
+                    None => hosts.observe_catalog(state.peers.registry().devices()),
+                    Some(DirectoryFailure::Unavailable) => {}
+                    Some(_) => hosts.close_all(),
+                }
+                if again { state.peers.begin() } else { None }
             };
             shared.events.changed(crate::Change::Computers);
-            if !again {
-                break;
-            }
+            let Some(next) = next else { break };
+            revision = next;
         }
     }
     let state = shared.places.lock().unwrap();
@@ -184,7 +191,7 @@ fn project(
     state
         .peers
         .peers()
-        .map(|view| computer(shared, account, hosts, view, state.peers.failure.is_some()))
+        .map(|view| computer(shared, account, hosts, view))
         .collect()
 }
 
@@ -193,10 +200,9 @@ fn computer(
     account: &Binding,
     hosts: &Arc<ServerConnections>,
     view: po_client::application::computers::PeerView<'_>,
-    stale: bool,
 ) -> PersonalComputerInfo {
     let device = view.device;
-    let online = view.reachable() && !stale;
+    let online = view.reachable();
     let mut folders = Vec::new();
     for f in view.paths {
         folders.push(SharedFolderInfo {

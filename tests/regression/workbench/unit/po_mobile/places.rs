@@ -41,7 +41,13 @@ fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
     assert_eq!(dir.peers().count(), 2);
     let peer = dir.peer(DEVICE).unwrap();
     assert!(peer.reachable() && peer.paths.is_empty());
-    assert_eq!(dir.finish(load, Err(DirectoryFailure::Unavailable)), Some(false));
+    let retry = dir.begin().unwrap();
+    assert_eq!(dir.finish(load, Ok(vec![])), None);
+    assert_eq!(
+        dir.finish(retry, Err(DirectoryFailure::Unavailable)),
+        Some(false)
+    );
+    assert!(dir.peers().all(|peer| !peer.reachable()));
     assert!(dir.failure.is_some() && dir.peer(DEVICE).is_none());
     assert_eq!(dir.peers().count(), 2);
     assert!(dir.link("project", Some(DEVICE.to_owned())));

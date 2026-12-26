@@ -60,7 +60,8 @@ impl MachineRoute<'_> {
 }
 
 /// Device visibility, admitted paths and the ability to request a screen are independent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum PeerPresence {
     Online,
     Offline,
@@ -161,19 +162,28 @@ impl MachineRegistry {
     }
 
     pub fn replace_devices(&mut self, devices: Vec<Device>) {
-        let mut seen = HashSet::new();
-        self.devices = devices
-            .into_iter()
-            .filter_map(|mut device| {
-                if device.managed_by.is_none() {
-                    device.id.make_ascii_lowercase();
-                }
-                (!device.id.is_empty()
-                    && device.state != "revoked"
-                    && seen.insert(device.id.clone()))
-                .then_some(device)
-            })
-            .collect();
+        self.devices = super::catalog::unique_devices(
+            devices
+                .into_iter()
+                .filter_map(|mut device| {
+                    if device.managed_by.is_none() {
+                        device.id.make_ascii_lowercase();
+                    }
+                    (!device.id.is_empty() && device.state != "revoked").then_some(device)
+                })
+                .collect(),
+        );
+    }
+
+    /// A missed poll can preserve names and history, but the last observed
+    /// routes must not be used for a new session until a successful read.
+    pub(super) fn disconnect(&mut self) {
+        for device in &mut self.devices {
+            device.online = false;
+            if let Some(routes) = &mut device.routes {
+                routes.clear();
+            }
+        }
     }
 
     pub fn remove_device(&mut self, id: &str) -> Option<Device> {

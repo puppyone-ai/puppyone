@@ -7,7 +7,8 @@ use crate::cloud_access::{
 };
 use futures_util::{SinkExt, StreamExt};
 use po_transport::relay::runtime;
-use serde::Deserialize;
+pub use crate::application::screen::{DisplayInfo, ScreenCapabilities};
+use crate::application::screen::SelectionError;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio_tungstenite::tungstenite::Message;
@@ -58,15 +59,6 @@ pub enum ScreenTarget {
         allow_control: bool,
         preview_of: Option<String>,
     },
-}
-#[derive(Clone, Default, Debug, Deserialize, PartialEq, Eq)]
-pub struct DisplayInfo {
-    pub id: String,
-}
-#[derive(Clone, Default, Debug, Deserialize)]
-pub struct ScreenCapabilities {
-    pub displays: Vec<DisplayInfo>,
-    pub control: bool,
 }
 pub struct ScreenSession {
     pub transport: ConnectedScreen,
@@ -122,6 +114,14 @@ pub enum ScreenFailure {
     Busy,
     Offline,
     Failed,
+}
+impl From<SelectionError> for ScreenFailure {
+    fn from(error: SelectionError) -> Self {
+        match error {
+            SelectionError::NoDesktop => Self::NoDesktop,
+            SelectionError::Disabled => Self::Disabled,
+        }
+    }
 }
 impl From<ScreenConnectError> for ScreenFailure {
     fn from(e: ScreenConnectError) -> Self {
@@ -230,25 +230,20 @@ async fn admit(
         return Err(Failed);
     }
     let mut caps: ScreenCapabilities = serde_json::from_value(hello.clone()).map_err(|_| Failed)?;
-    let mut ids = std::collections::HashSet::new();
-    if !(1..=64).contains(&caps.displays.len())
-        || caps
-            .displays
-            .iter()
-            .any(|d| d.id.trim().is_empty() || d.id.chars().count() > 256 || !ids.insert(&d.id))
-    {
-        return Err(NoDesktop);
-    }
-    let limit = hello["max_displays"].as_u64().unwrap_or(1).clamp(1, 4) as usize;
-    let limit = limit.min(caps.displays.len());
-    caps.control &= allow_control && parent.is_none();
-    let selected = caps.select(display).ok_or(NoDesktop)?.id.clone();
+    let decision = caps
+        .choose(
+            display,
+            hello["max_displays"].as_u64(),
+            allow_control,
+            parent.is_some(),
+        )
+        .map_err(ScreenFailure::from)?;
+    let selected = decision.display.clone();
+    let limit = decision.limit;
+    caps.control = decision.control;
     let mut selection =
         json!({"type":"select","ticket":hello["ticket"],"display":selected,"control":caps.control});
     if let Some(parent) = parent {
-        if limit == 1 || display.is_none() {
-            return Err(Disabled);
-        }
         selection["parent"] = json!(parent);
     }
     socket
@@ -259,18 +254,7 @@ async fn admit(
     if ready["type"] != "session" {
         return Err(Failed);
     }
-    if ready
-        .get("display")
-        .is_some_and(|d| d.as_str() != Some(&selected))
-    {
-        return Err(NoDesktop);
-    }
-    if parent.is_some() && ready["control"] != false {
-        return Err(Disabled);
-    }
-    if let Some(grant) = ready.get("control") {
-        caps.control &= grant == true;
-    }
+    caps.control = decision.confirm(&ready)?;
     let group = ready["subscription"]
         .as_str()
         .filter(|id| parent.is_none() && limit > 1 && uuid::Uuid::parse_str(id).is_ok())
@@ -312,17 +296,6 @@ async fn admit(
     })
 }
 
-impl ScreenCapabilities {
-    pub fn select(&self, id: Option<&str>) -> Option<&DisplayInfo> {
-        let requested = id.unwrap_or(&self.displays.first()?.id);
-        let mut matching = self
-            .displays
-            .iter()
-            .filter(|d| !requested.trim().is_empty() && d.id == requested);
-        let selected = matching.next()?;
-        matching.next().is_none().then_some(selected)
-    }
-}
 #[cfg(test)]
 #[path = "../../../../tests/regression/hosts/unit/po_client/server_access/screen/mod.rs"]
 mod unit_tests;

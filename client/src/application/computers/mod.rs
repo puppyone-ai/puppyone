@@ -9,6 +9,7 @@ pub use catalog::{Device, Folder, RelayRoute, parse_catalog};
 pub(crate) use catalog::valid_id;
 pub mod directory;
 pub mod identity;
+pub mod projection;
 pub use capabilities::{Availability, Module, Operation};
 mod registry;
 pub use registry::{LocalMachine, MachineRegistry, MachineRoute, PeerPresence, PeerView};

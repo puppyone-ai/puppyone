@@ -241,7 +241,7 @@
       "method": "GET",
       "path": "/api/v1/hosts",
       "sources": [
-        "client/src/cloud_access/devices/mod.rs:52",
+        "client/src/cloud_access/devices/mod.rs:10",
         "desktop/app/src/features/computers/server_connection.rs:1201",
         "shared/rust/transport/src/auth/service.rs:889"
       ]
@@ -278,7 +278,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/access/{param}",
       "sources": [
-        "client/src/cloud_access/devices/mod.rs:25"
+        "client/src/cloud_access/devices/mod.rs:53"
       ]
     },
     {
@@ -857,14 +857,14 @@
     {
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
-        "client/src/server_access/connections.rs:349",
+        "client/src/server_access/connections.rs:355",
         "server/runtime/src/testing.rs:244"
       ]
     },
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "client/src/server_access/connections.rs:351"
+        "client/src/server_access/connections.rs:357"
       ]
     },
     {

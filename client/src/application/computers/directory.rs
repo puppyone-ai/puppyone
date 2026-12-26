@@ -1,6 +1,6 @@
 //! Account-scoped projection of the same registry used by desktop. No UI or FFI types.
-use crate::application::computers::{MachineRegistry, PeerView};
-use crate::application::computers::Device;
+use super::{Device, LocalMachine, MachineRegistry, PeerView};
+use po_contracts::server::ServerError;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,14 +15,21 @@ impl DirectoryFailure {
     pub fn from_catalog(code: &str, status: u16) -> Self {
         match (code, status) {
             ("session_revoked", 403) => Self::SessionRevoked,
-            ("device_revoked", 403) => Self::DeviceRevoked,
-            (_, 401 | 403) => Self::Denied,
+            ("device_revoked" | "computer_removed", 403) => Self::DeviceRevoked,
+            (_, 408 | 425 | 429 | 499) => Self::Unavailable,
+            (_, 400..=499) => Self::Denied,
             _ => Self::Unavailable,
         }
     }
 
-    fn retired(self) -> bool {
+    pub fn retired(self) -> bool {
         matches!(self, Self::SessionRevoked | Self::DeviceRevoked)
+    }
+}
+
+impl From<ServerError> for DirectoryFailure {
+    fn from(error: ServerError) -> Self {
+        Self::from_catalog(&error.code, error.status)
     }
 }
 
@@ -40,6 +47,39 @@ pub struct ComputerDirectory {
 impl ComputerDirectory {
     pub fn registry(&self) -> &MachineRegistry {
         &self.registry
+    }
+
+    /// Invalidate outstanding responses even if the next login belongs to the
+    /// same user. Only the stable, locally observed profile ID survives.
+    pub fn reset(&mut self) {
+        self.registry.clear_account();
+        self.links.clear();
+        self.reading = false;
+        self.again = false;
+        self.loaded = false;
+        self.failure = None;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub fn reading(&self) -> bool {
+        self.reading
+    }
+
+    pub fn observe_local(&mut self, local: LocalMachine) -> bool {
+        self.registry.observe_local(local)
+    }
+
+    pub fn set_managed(&mut self, devices: std::collections::HashSet<String>) -> bool {
+        self.registry.set_managed(devices)
+    }
+
+    /// Revocation wins over any list request that began before it.
+    pub fn remove(&mut self, device: &str) -> Option<Device> {
+        let removed = self.registry.remove_device(device)?;
+        self.reading = false;
+        self.again = false;
+        self.revision = self.revision.wrapping_add(1);
+        Some(removed)
     }
 
     pub fn peers(&self) -> impl Iterator<Item = PeerView<'_>> {
@@ -85,11 +125,13 @@ impl ComputerDirectory {
             return None;
         }
         self.reading = true;
-        self.revision += 1;
+        self.revision = self.revision.wrapping_add(1);
         Some(self.revision)
     }
 
     /// Only an outage may retain display-only rows. A denial invalidates routes and live views.
+    /// `Some(true)` asks the caller to start a fresh read via `begin` while it
+    /// still holds the directory. A ticket may be consumed exactly once.
     pub fn finish(
         &mut self,
         revision: u64,
@@ -105,7 +147,9 @@ impl ComputerDirectory {
                 None
             }
             Err(issue) => {
-                if issue != DirectoryFailure::Unavailable {
+                if issue == DirectoryFailure::Unavailable {
+                    self.registry.disconnect();
+                } else {
                     self.registry.replace_devices(Vec::new());
                 }
                 if issue.retired() {
@@ -114,7 +158,21 @@ impl ComputerDirectory {
                 Some(issue)
             }
         };
-        self.reading = std::mem::take(&mut self.again);
-        Some(self.reading)
+        self.reading = false;
+        Some(std::mem::take(&mut self.again))
     }
 }
+
+/// Fetching inventory never dials a computer, lends the local Server a login
+/// or grants a capability. Only an accepted answer may reconcile live routes.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn read_inventory(
+    connections: &crate::server_access::connections::ServerConnections,
+) -> Result<Vec<Device>, ServerError> {
+    let payload = crate::cloud_access::devices::inventory(connections.gateway()).await?;
+    super::parse_catalog(&payload)
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/regression/workspace/unit/po_client/application/computers/directory.rs"]
+mod unit_tests;

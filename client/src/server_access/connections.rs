@@ -21,7 +21,9 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub use po_transport::relay::runtime;
 
-use crate::application::computers::{Device, RelayRoute, parse_catalog, valid_id};
+use crate::application::computers::{Device, RelayRoute, valid_id};
+#[cfg(test)]
+use crate::application::computers::parse_catalog;
 use po_transport::relay::{AccessGateway, Socket, bytes};
 
 /// Waits for the tunnel's `ready`; a refusal arrives as `{type: "error", code}`.
@@ -180,10 +182,14 @@ impl ServerConnections {
             .await
             .map_err(|_| ServerError::new("network_unavailable"))?
     }
-    /// The owner's computers and what each offers.
+    pub(crate) fn gateway(&self) -> Arc<dyn AccessGateway> {
+        self.cloud.clone()
+    }
+
+    /// Recheck the owner catalog during connection setup. Passive discovery
+    /// uses the Application read and accepts the ticket before touching the pool.
     pub async fn catalog(&self) -> Result<Vec<Device>, ServerError> {
-        let value = self.blocking(|cloud| cloud.catalog()).await?;
-        let devices = parse_catalog(&value)?;
+        let devices = crate::application::computers::directory::read_inventory(self).await?;
         self.observe_catalog(&devices);
         Ok(devices)
     }

@@ -161,7 +161,7 @@ pub(crate) fn clear(shared: &Shared) {
     let generation = p.generation + 1;
     p.load = LoadState::Idle;
     p.sessions.clear();
-    p.peers = Default::default();
+    p.peers.reset();
     p.spaces.clear();
     p.computers.clear();
     p.generation = generation;

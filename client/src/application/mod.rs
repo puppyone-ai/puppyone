@@ -9,6 +9,7 @@ pub mod create_new;
 pub mod local_agent_ports;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod preview;
+pub mod screen;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod settings;
 #[cfg(not(target_arch = "wasm32"))]

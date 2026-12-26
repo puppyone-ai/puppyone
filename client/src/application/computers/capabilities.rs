@@ -19,7 +19,7 @@ impl Device {
         {
             return Disabled;
         }
-        if self.paused() || self.inbound_paused == Some(true) {
+        if self.paused() {
             return Paused;
         }
         if !self.online || self.state != "active" {
