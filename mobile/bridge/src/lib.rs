@@ -113,7 +113,7 @@ pub(crate) struct Shared {
     pub events: Arc<dyn MobileEvents>,
     pub places: Mutex<places::State>,
     /// Each computer whose files were opened, and its saved versions.
-    pub files: Mutex<std::collections::HashMap<String, files::Slot>>,
+    pub files: Mutex<files::Sessions>,
     /// The cloud computers' Agents (built-in PuppyOne Agent and pinned CLIs),
     /// run by each computer's PuppyOne Server.
     pub agents: Arc<agents::AgentsCore>,

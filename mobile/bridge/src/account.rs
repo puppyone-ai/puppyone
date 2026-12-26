@@ -84,7 +84,7 @@ pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<Brows
             let binding = signed_in.then(|| s.broker.signed_in_binding()).flatten();
             if previous.is_some() && previous != binding {
                 crate::places::clear(&s);
-                crate::files::clear(&s);
+                crate::files::account_changed(&s);
                 s.agents.clear_all();
                 s.events.changed(Change::AccountReset);
             }

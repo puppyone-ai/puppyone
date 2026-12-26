@@ -12,8 +12,17 @@ impl crate::MobileEvents for Events {
 fn fixture() -> (tempfile::TempDir, Arc<Shared>, Arc<Workspace>) {
     let temp = tempfile::tempdir().unwrap();
     let ws = Workspace::open(temp.path()).unwrap();
-    let mut places = crate::places::State::default();
-    places.computers.push(ComputerInfo {
+    let shared = Arc::new(Shared {
+        deployment: std::sync::Mutex::new(
+            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
+        ),
+        broker: account_fixture().0,
+        events: Arc::new(Events),
+        places: Mutex::default(),
+        files: Mutex::default(),
+        agents: crate::agents::AgentsCore::new(Pace::FAST),
+    });
+    shared.places().computers.push(ComputerInfo {
         compute: Default::default(),
         id: "project".into(),
         name: "Test".into(),
@@ -25,16 +34,6 @@ fn fixture() -> (tempfile::TempDir, Arc<Shared>, Arc<Workspace>) {
         updated_ms: None,
         can_rename: false,
         can_delete: false,
-    });
-    let shared = Arc::new(Shared {
-        deployment: std::sync::Mutex::new(
-            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
-        ),
-        broker: account_fixture().0,
-        events: Arc::new(Events),
-        places: Mutex::new(places),
-        files: Mutex::default(),
-        agents: crate::agents::AgentsCore::new(Pace::FAST),
     });
     files::install_fixture(&shared, ws.clone());
     (temp, shared, ws)
@@ -146,4 +145,27 @@ fn file_watch_rejects_escape_and_wakes_an_idle_consumer_on_stop() {
         reader.stop();
         tokio::time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap();
     });
+}
+
+#[test]
+fn relogin_hides_open_cloud_files_even_before_the_account_event() {
+    let (root, shared, ws) = fixture();
+    fs::write(root.path().join("note.txt"), "old login").unwrap();
+    let edit = begin(&shared, "note.txt").unwrap();
+    let project = shared.places().computers[0].clone();
+    assert!(files::read(&shared, "project", "note.txt").is_ok());
+    po_client::cloud_access::account::sign_in_again(&shared.broker, "alice");
+    // The same project may already have reappeared in the new directory.
+    shared.places().computers.push(project);
+    assert!(files::read(&shared, "project", "note.txt").is_err());
+    assert!(files::list(&shared, "project", "").is_err());
+    assert!(files::workspace_handle(&shared, "project").is_none());
+    assert_eq!(files::state(&shared, "project"), files::FilesState::Closed);
+    assert!(ws.read(std::path::Path::new("note.txt")).is_err());
+    assert!(begin(&shared, "note.txt").is_err());
+    assert!(edit.handle.submit("old login", "changed".into()).is_err());
+    assert_eq!(
+        fs::read_to_string(root.path().join("note.txt")).unwrap(),
+        "old login"
+    );
 }
