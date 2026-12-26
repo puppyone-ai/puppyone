@@ -6,7 +6,7 @@ const proofPattern = /^po\.([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.(\d{10
 
 // Browser WebSockets cannot set the three native proof headers. Translate the
 // offer at upgrade time, without putting tokens in URLs or terminating SSH.
-export function hostUpgrade(request: NextRequest) {
+export function relayUpgrade(request: NextRequest) {
   const { headers, nextUrl } = request;
   const target = route.exec(nextUrl.pathname);
   const [version, bearer, proof, extra] = (headers.get('sec-websocket-protocol') || '').split(/,\s*/);

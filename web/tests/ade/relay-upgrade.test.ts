@@ -1,13 +1,13 @@
 // @vitest-environment node
 import { NextRequest } from 'next/server';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { hostUpgrade } from '@/lib/hostUpgrade';
+import { relayUpgrade } from '@/lib/relayUpgrade';
 
 const id = '00000000-0000-4000-8000-000000000003';
 const offer = 'version.v1, version.bearer.qa.test.only, po.' + id + '.1888000000.' + 'a'.repeat(86);
 function upgrade(path: string, origin = 'https://app.local', protocol = offer) {
   vi.stubEnv('API_INTERNAL_URL', 'https://backend.local');
-  return hostUpgrade(new NextRequest('https://app.local/api/host-socket/' + path, {
+  return relayUpgrade(new NextRequest('https://app.local/api/host-socket/' + path, {
     headers: { host: 'app.local', origin, upgrade: 'websocket', cookie: 'session=unused',
       'sec-websocket-protocol': protocol },
   }));

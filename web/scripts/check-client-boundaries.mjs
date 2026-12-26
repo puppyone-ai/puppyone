@@ -8,7 +8,7 @@ import ts from 'typescript';
 const script = fileURLToPath(import.meta.url);
 const root = dirname(dirname(script));
 const server = new Set([
-  'middleware', 'lib/hostUpgrade', 'lib/server-env', 'lib/server-deployment',
+  'middleware', 'lib/relayUpgrade', 'lib/server-env', 'lib/server-deployment',
   'app/api/_shared/transfer', 'app/api/backend/[...path]/route',
   'app/api/deployment/route', 'app/api/health/route', 'app/api/ingest/route', 'app/api/upload/route',
   'app/auth/_shared/initialize', 'app/auth/_shared/serverClient',
