@@ -6,7 +6,7 @@
  * Ingest task endpoints.
  */
 
-import { transfer } from '@/client/bindings/transfers';
+import { transfer } from '@/client/cloud_access/api';
 
 // ============= Types =============
 

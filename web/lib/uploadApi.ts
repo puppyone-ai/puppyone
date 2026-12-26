@@ -36,7 +36,7 @@
  */
 
 import { currentLogin } from '@/client/application/login';
-import { transfer, uploadPart } from '@/client/bindings/transfers';
+import { transfer, uploadPart } from '@/client/cloud_access/api';
 
 // ----- Tunables --------------------------------------------------
 

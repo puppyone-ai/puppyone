@@ -1,5 +1,5 @@
 import { relayProof, type Caller } from '../../cloud_access/computerIdentity';
-import { openRelay } from '../../bindings/realtime';
+import { openRelay } from '../../server_access/api';
 
 export async function openServerRelay(caller: Caller, kind: 'screen' | 'tunnel', target: string, signal: AbortSignal) {
   signal.throwIfAborted();

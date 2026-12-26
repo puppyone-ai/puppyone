@@ -1,7 +1,7 @@
 'use client';
 
-import { ticketSocket } from '../../bindings/realtime';
-import { raw as sendRaw } from '@/client/bindings/api';
+import { ticketSocket } from '../api';
+import type { ScreenSessionTicket } from '../../application/screen/ticket';
 import type { RfbCommand } from './keys';
 import {
   ENC_COMPRESS_LEVEL_2,
@@ -27,36 +27,12 @@ import {
 } from './rfbDecoder';
 import { canDecodeTightJpeg, decodeTightRect } from './rfbTight';
 
-export interface ScreenSessionTicket {
-  ticket: string;
-  protocol: string;
-  ticket_protocol_prefix: string;
-  transport: string;
-  expires_at: number;
-  /** e.g. `["webrtc", "vnc"]` when the machine can stream WebRTC. */
-  transports?: string[];
-  /** `puppyone.screen.signal.v1` with `webrtc`. */
-  signal_protocol?: string;
-  ice_servers?: Array<{ urls: string | string[]; username?: string; credential?: string }>;
-  region?: string | null;
-}
-
 export interface RfbDiagnosticsStats {
   fps: number;
   rttMs: number | null;
   encoding: string;
   continuousUpdates: boolean;
   fenceSupported: boolean;
-}
-
-export async function requestScreenSession(projectId: string, signal?: AbortSignal): Promise<ScreenSessionTicket> {
-  return sendRaw<ScreenSessionTicket>(
-    ['screens.admit', projectId],
-    {
-      signal,
-      timeoutMs: 90_000,
-    },
-  );
 }
 
 class SocketByteReader {

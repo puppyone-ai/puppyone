@@ -11,7 +11,7 @@
  * Access 页（mcpEndpointsApi + /api/v1/mcp-endpoints）管理。
  */
 
-import { json as sendJson } from '@/client/bindings/api';
+import { json as sendJson } from '@/client/cloud_access/api';
 
 // ============================================
 // 类型定义

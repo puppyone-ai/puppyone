@@ -1,5 +1,5 @@
 import { readDeployment } from '@/lib/deployment';
-import { publicData } from '../bindings/api';
+import { publicData } from '../cloud_access/api';
 
 export async function refreshDeployment() {
   const next = readDeployment(await publicData(['deployment.read']));

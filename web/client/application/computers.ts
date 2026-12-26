@@ -1,6 +1,6 @@
 import { currentLogin } from './login';
 import { loadClient, loadedClient, type Client } from '../bindings/runtime';
-import { raw } from '../bindings/api';
+import { raw } from '../cloud_access/api';
 
 export interface PersonalComputerRow {
   deviceId: string;

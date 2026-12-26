@@ -1,4 +1,5 @@
-import { raw as sendRaw } from '@/client/bindings/api';
+import { raw as cloudRequest } from '@/client/cloud_access/api';
+import { raw as sendRaw } from '@/client/server_access/api';
 import * as published from '@/lib/contentTreeApi';
 import { resolveFormat } from '@/lib/fileFormats';
 
@@ -9,7 +10,7 @@ export interface LiveWorkspace {
 interface NativeEntry { name: string; kind: string; size: number; modified_ns: string }
 interface NativeFile extends NativeEntry { content_base64: string; revision: string }
 export const workspaceStatus = (project: string, signal?: AbortSignal) =>
-  sendRaw<{workspace: LiveWorkspace | null}>(['computers.status', project], {signal});
+  cloudRequest<{workspace: LiveWorkspace | null}>(['computers.status', project], {signal});
 
 const decode = (data: string) => Uint8Array.from(atob(data), c => c.charCodeAt(0));
 const encode = (data: Uint8Array) => {

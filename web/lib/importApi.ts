@@ -5,7 +5,7 @@
  * then renders/polls job status; it never owns the import lifecycle.
  */
 
-import { json as sendJson } from '@/client/bindings/api';
+import { json as sendJson } from '@/client/cloud_access/api';
 
 // === Types ===
 

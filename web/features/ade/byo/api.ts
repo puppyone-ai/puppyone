@@ -6,7 +6,7 @@
  * are discovered and run exclusively through the owner-only Host HTTP/SSE proxy
  * (`/api/v1/projects/{project_id}/host/*`).
  */
-import { raw as sendRaw } from '@/client/bindings/api';
+import { raw as sendRaw } from '@/client/cloud_access/api';
 import { WebAgentClient, type HostCapabilitiesResponse } from '@/features/agent/runtime/client';
 
 /** The three cloud CLIs offered on cloud computers. */

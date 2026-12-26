@@ -1,4 +1,4 @@
-import { publicData, raw } from '@/client/bindings/api';
+import { publicData, raw } from '@/client/cloud_access/api';
 
 // ---------------------------------------------------------------------------
 // Generic types

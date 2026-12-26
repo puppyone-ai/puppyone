@@ -2,7 +2,7 @@
  * Projects API 客户端
  */
 
-import { json as sendJson } from '@/client/bindings/api';
+import { json as sendJson } from '@/client/cloud_access/api';
 import { resolveFormat } from './fileFormats';
 
 /**

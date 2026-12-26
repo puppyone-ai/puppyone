@@ -1,4 +1,4 @@
-import { json as sendJson } from '@/client/bindings/api';
+import { json as sendJson } from '@/client/cloud_access/api';
 
 export interface ResourceEntry {
   name: string;

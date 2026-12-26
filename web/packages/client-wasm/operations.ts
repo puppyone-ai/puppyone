@@ -1,5 +1,5 @@
 // Generated from po-client by npm run wasm:build.
-export type Operation =
+export type CloudOperation =
   | [name: 'computers.list']
   | [name: 'computers.enroll']
   | [name: 'computers.certificate', registration: string]
@@ -214,7 +214,9 @@ export type Operation =
   | [name: 'account.updateUser']
   | [name: 'account.signOut']
   | [name: 'account.delegated']
-  | [name: 'account.exchange']
+  | [name: 'account.exchange'];
+
+export type ServerOperation =
   | [name: 'screens.personal', registration: string]
   | [name: 'folders.tunnel', folder: string]
   | [name: 'screens.signal', project: string]
@@ -235,6 +237,8 @@ export type Operation =
   | [name: 'workspace.write', project: string]
   | [name: 'workspace.change', project: string]
   | [name: 'workspace.events', project: string];
+
+export type Operation = CloudOperation | ServerOperation;
 
 type SharedName =
   | 'mcp.list'

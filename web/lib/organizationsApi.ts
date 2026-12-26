@@ -1,4 +1,4 @@
-import { json as sendJson } from '@/client/bindings/api';
+import { json as sendJson } from '@/client/cloud_access/api';
 
 export type OrganizationInfo = {
   /** Unified Space; historical server fields do not select another membership model. */

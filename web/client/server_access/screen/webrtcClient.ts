@@ -11,11 +11,12 @@
  * within 12 s, or the streamer reports an error, the caller falls back to
  * RFB with a fresh ticket, as the desktop does.
  */
-import { ticketSocket } from '../../bindings/realtime';
+import { ticketSocket } from '../api';
 import { createPeer } from '../../browser/realtime';
 import { screenPeerConfig } from './screenRelay';
 import type { RfbCommand } from './keys';
-import type { RfbDiagnosticsStats, ScreenSessionTicket } from './rfbClient';
+import type { ScreenSessionTicket } from '../../application/screen/ticket';
+import type { RfbDiagnosticsStats } from './rfbClient';
 
 export const SIGNAL_PROTOCOL = 'puppyone.screen.signal.v1';
 export const FIRST_FRAME_TIMEOUT_MS = 12_000;

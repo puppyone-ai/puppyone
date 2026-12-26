@@ -5,8 +5,8 @@
  * Reading needs AGENT_READ, everything else AGENT_MANAGE. No route returns a
  * customer secret, and none is kept here after it is sent.
  */
-import { raw as sendRaw } from '@/client/bindings/api';
-import type { Operation } from '@/client/bindings/operations';
+import { raw as sendRaw } from '@/client/cloud_access/api';
+import type { CloudOperation } from '@/client/cloud_access/api';
 
 export type ChatPlatform = 'telegram' | 'slack' | 'wecom';
 export const CHAT_PLATFORMS: readonly ChatPlatform[] = ['telegram', 'slack', 'wecom'];
@@ -161,7 +161,7 @@ export function parseChatsOverview(raw: unknown): ChatsOverview {
   };
 }
 
-async function call<T>(action: Operation, input?: { body: unknown }, query = ''): Promise<T> {
+async function call<T>(action: CloudOperation, input?: { body: unknown }, query = ''): Promise<T> {
   const options = input && { body: JSON.stringify(input.body) };
   return unwrap(await sendRaw<unknown>(action, options, query)) as T;
 }

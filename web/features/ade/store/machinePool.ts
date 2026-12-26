@@ -1,6 +1,6 @@
 'use client';
 
-import { raw as sendRaw } from '@/client/bindings/api';
+import { raw as sendRaw } from '@/client/cloud_access/api';
 import { adeT } from '../i18n';
 import { chatAppsApi } from '../chatApps/api';
 import { type LiveWorkspace } from '@/lib/workspaceFiles';

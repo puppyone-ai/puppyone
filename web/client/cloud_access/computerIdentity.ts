@@ -1,5 +1,5 @@
 import { currentLogin, checkOwner } from '../application/login';
-import { deviceProof } from '../bindings/api';
+import { deviceProof } from './api';
 
 type Identity = { publicKey: string; privateKey: CryptoKey; clientId?: string };
 export type Caller = Readonly<{ owner: string; clientId: string }>;

@@ -6,7 +6,7 @@
  * All responses wrapped in { code: 0, message: "success", data: {...} }
  */
 
-import { json as sendJson, publishedBytes, signedResource } from '@/client/bindings/api';
+import { json as sendJson, publishedBytes, signedResource } from '@/client/cloud_access/api';
 import {
   normalizeVersionCommitChange,
   type VersionChangeAction,

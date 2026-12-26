@@ -1,5 +1,9 @@
-import { execute, readyPlan, type Operation, type Plan } from './operations';
-import { apiBlob, publicJson, submitDeviceProof, signedApiResource, apiRequest, apiRawRequest, apiStreamRequest, type ApiRequestOptions } from '@/client/browser/http';
+import { execute, readyPlan, type Plan } from './operations';
+import type { CloudOperation, ServerOperation } from '@/packages/client-wasm/operations';
+import {
+  apiBlob, publicJson, submitDeviceProof, signedApiResource, apiRequest,
+  apiRawRequest, apiStreamRequest, type ApiRequestOptions,
+} from '@/client/browser/http';
 
 type Options = Pick<ApiRequestOptions, 'signal' | 'body' | 'headers' | 'timeoutMs' | 'cache' | 'keepalive'>;
 
@@ -17,20 +21,34 @@ function request(plan: Plan, options?: Options): ApiRequestOptions {
   };
 }
 
-/** Authenticated API envelope. The route, target and retry policy come from Rust. */
-export function json<T>(action: Operation, options?: Options, query = '') {
-  return execute(action, query, plan => apiRequest<T>(plan.endpoint, request(plan, options)));
-}
+type Catalog = { cloud: CloudOperation; server: ServerOperation };
 
-export function raw<T>(action: Operation, options?: Options, query = '') {
-  return execute(action, query, plan => apiRawRequest<T>(plan.endpoint, request(plan, options)));
-}
+/** Check the intended service twice. TypeScript narrows the visible
+ * operations and Rust decides their actual destination at runtime. */
+export function requestsFor<Service extends keyof Catalog>(service: Service) {
+  function planRequest<T>(action: Catalog[Service], options: Options | undefined, query: string,
+    send: (endpoint: string, init: ApiRequestOptions) => Promise<T>,
+  ) {
+    return execute(action, query, plan => {
+      if (plan.access !== service) throw new Error('wrong_service');
+      return send(plan.endpoint, request(plan, options));
+    });
+  }
 
-export function stream(action: Operation, options?: Options, query = '') {
-  return execute(action, query, plan => {
-    if (plan.method !== 'GET') throw new Error('invalid_stream');
-    return apiStreamRequest(plan.endpoint, request(plan, options));
-  });
+  return {
+    json<T>(action: Catalog[Service], options?: Options, query = '') {
+      return planRequest<T>(action, options, query, apiRequest);
+    },
+    raw<T>(action: Catalog[Service], options?: Options, query = '') {
+      return planRequest<T>(action, options, query, apiRawRequest);
+    },
+    stream(action: Catalog[Service], options?: Options, query = '') {
+      return planRequest(action, options, query, (endpoint, init) => {
+        if ((init.method ?? 'GET') !== 'GET') throw new Error('invalid_stream');
+        return apiStreamRequest(endpoint, init);
+      });
+    },
+  };
 }
 
 export function publishedBytes(project: string, query: URLSearchParams, signal?: AbortSignal) {

@@ -10,8 +10,8 @@
  * Backend: /api/v1/upload/*, /api/v1/imports, and legacy /api/v1/ingest/*
  */
 
-import { transfer } from '@/client/bindings/transfers';
-import { json as sendJson } from '@/client/bindings/api';
+import { transfer } from '@/client/cloud_access/api';
+import { json as sendJson } from '@/client/cloud_access/api';
 
 
 // === Enums ===

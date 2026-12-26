@@ -1,5 +1,5 @@
 import type { RepositoryTarget } from '@puppyone/cloud-core';
-import { json } from '../bindings/api';
+import { json } from '../cloud_access/api';
 
 export type GitCredentialIntent = {
   readonly operationKey: string;

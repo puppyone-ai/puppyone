@@ -3,7 +3,7 @@
  * member's own CLIs (Codex, Claude Code, GitHub Copilot) live in
  * `features/ade/byo`.
  */
-import { raw as sendRaw } from '@/client/bindings/api';
+import { raw as sendRaw } from '@/client/cloud_access/api';
 
 export type HostedReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'max';
 

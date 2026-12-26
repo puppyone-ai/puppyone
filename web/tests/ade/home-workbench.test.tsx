@@ -113,8 +113,6 @@ vi.mock('@/client/server_access/screen/rfbClient', async original => {
   const actual = await original<typeof import('@/client/server_access/screen/rfbClient')>();
   return {
     ...actual,
-    requestScreenSession: (projectId: string) =>
-      mocks.apiRaw(`/api/v1/projects/${projectId}/workbench/screen/session`, { method: 'POST' }),
     get RfbWebSocketClient() {
       return FakeScreenTransport;
     },

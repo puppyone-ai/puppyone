@@ -31,8 +31,8 @@ class MockTransport {
   }
 }
 
+vi.mock('@/client/cloud_access/screen', () => ({ requestScreenSession: mocks.ticket }));
 vi.mock('@/client/server_access/screen/rfbClient', () => ({
-  requestScreenSession: mocks.ticket,
   get RfbWebSocketClient() {
     return MockTransport;
   },

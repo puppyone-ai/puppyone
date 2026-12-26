@@ -6,7 +6,8 @@
  */
 import { getErrorCode } from '@/features/agent/runtime/errors';
 import { billingMessage, openingBlock } from './openingFailure';
-import { raw as sendRaw } from '@/client/bindings/api';
+import { raw as cloudRequest } from '@/client/cloud_access/api';
+import { raw as serverRequest } from '@/client/server_access/api';
 import {
   workspaceFailure as failure,
   type CloudWorkbench,
@@ -91,7 +92,9 @@ export function createCloudWorkspaceSession({ userId, projectId, assertCurrent, 
   ): Promise<T> => {
     assertCurrent();
     try {
-      const value = await sendRaw<T>([operation, projectId], init, query);
+      const value = operation === 'computers.open' || operation === 'computers.status'
+        ? await cloudRequest<T>([operation, projectId], init, query)
+        : await serverRequest<T>([operation, projectId], init, query);
       assertCurrent();
       return value;
     } catch (error) {

@@ -1,5 +1,6 @@
+import { projectAgents } from '@/client/application/agent/projectAgents';
 import { reduceLiveBatch } from '@/features/agent/runtime/liveBatch';
-import { raw as sendRaw } from '@/client/bindings/api';
+import { raw as sendRaw } from '@/client/cloud_access/api';
 import type { WebAgentClient } from '@/features/agent/runtime/client';
 import { AgentProtocolError, runActive, type AgentRun, type AgentSession } from '@/features/agent/runtime/types';
 import { chatAppsApi, type SlackOrigin } from '../chatApps/api';
@@ -194,7 +195,7 @@ export async function fetchProjectSessionBundle(client: WebAgentClient, signal: 
   origins: Map<string, SlackOrigin> | null;
 }> {
   const [agentIds, hostSessions, origins] = await Promise.all([
-    client.projectAgents(signal).catch(() => [] as string[]),
+    projectAgents(client.projectId, signal).catch(() => [] as string[]),
     client.projectSessions(signal),
     chatAppsApi.origins(client.projectId).catch(() => null),
   ]);

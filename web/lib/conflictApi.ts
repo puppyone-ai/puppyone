@@ -1,4 +1,4 @@
-import { json as sendJson } from '@/client/bindings/api';
+import { json as sendJson } from '@/client/cloud_access/api';
 
 /** A single conflict record carried inside a pending row.
  * Mirrors backend ``ConflictRecord`` in

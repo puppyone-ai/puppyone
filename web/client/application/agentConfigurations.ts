@@ -1,4 +1,4 @@
-import { json } from '../bindings/api';
+import { json } from '../cloud_access/api';
 
 const payload = (data: unknown) => ({ body: JSON.stringify(data) });
 

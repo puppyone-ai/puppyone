@@ -22,8 +22,8 @@ class Transport {
   close = vi.fn();
   constructor(readonly target: string, _ticket: unknown, readonly events: Events) { clients.push(this); }
 }
+vi.mock('@/client/cloud_access/screen', () => ({ requestScreenSession: ticket }));
 vi.mock('@/client/server_access/screen/rfbClient', () => ({
-  requestScreenSession: ticket,
   get RfbWebSocketClient() { return Transport; },
 }));
 vi.mock('@/client/server_access/screen/webrtcClient', () => ({ offersWebRtc: () => true, get WebRtcScreenClient() { return Transport; } }));

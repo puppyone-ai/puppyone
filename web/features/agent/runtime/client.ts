@@ -1,4 +1,5 @@
-import { raw as sendRaw, stream as openEvents } from '@/client/bindings/api';
+import { unwrapMaybeEnvelope } from '@/client/application/envelope';
+import { raw as sendRaw, stream as openEvents } from '@/client/server_access/api';
 import { projectChatHistoryToRuns } from './chatHistory';
 import { readAgentEvents } from './events';
 import { AgentProtocolError } from './types';
@@ -8,20 +9,6 @@ import type {
   HostChatHistoryEventsResponse,
   Submission,
 } from './types';
-
-function unwrapMaybeEnvelope<T>(value: unknown): T {
-  if (
-    value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    'code' in value &&
-    'data' in value &&
-    (value as { code?: unknown }).code === 0
-  ) {
-    return (value as { data: T }).data;
-  }
-  return value as T;
-}
 
 function unwrapSessions(value: unknown): AgentSession[] {
   const unwrapped = unwrapMaybeEnvelope<unknown>(value);
@@ -247,20 +234,6 @@ export class WebAgentClient {
       if (signal.aborted || error instanceof AgentProtocolError || [401, 403].includes((error as {status?: number})?.status ?? 0)) throw error;
       return '';
     }
-  }
-
-  async projectAgents(signal?: AbortSignal): Promise<string[]> {
-    const raw = await sendRaw<unknown>(['agents.list'], { signal }, `project_id=${encodeURIComponent(this.projectId)}`);
-    const items = unwrapMaybeEnvelope<unknown>(raw);
-    if (!Array.isArray(items)) return [];
-    const sorted = [...items].sort((a, b) => {
-      const ad = a && typeof a === 'object' && (a as { is_default?: unknown }).is_default === true ? 0 : 1;
-      const bd = b && typeof b === 'object' && (b as { is_default?: unknown }).is_default === true ? 0 : 1;
-      return ad - bd;
-    });
-    return sorted
-      .map(item => (item && typeof item === 'object' ? (item as { id?: unknown }).id : null))
-      .filter((id): id is string => typeof id === 'string' && id.length > 0);
   }
 
   async sessions(signal?: AbortSignal, explicitAgentId?: string) {

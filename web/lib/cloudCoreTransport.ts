@@ -1,5 +1,5 @@
 import type { CloudTransport } from '@puppyone/cloud-core';
-import { json } from '@/client/bindings/api';
+import { json } from '@/client/cloud_access/api';
 
 export const webCloudTransport: CloudTransport = {
   request: (action, { body, query } = {}) =>

@@ -4,7 +4,7 @@
   "wasm/src/computers.rs": "5788d281a8895db9d3a1109e24caa8f1729d5bd4e34c5d74d7925e5c2e269d25",
   "wasm/src/lib.rs": "d862b8702eca47afb6f9f149b9a872739a8f5e99f061841d99f1818635f9ebde",
   "wasm/src/screen.rs": "6bcfcb14d82ee87749225c9818ba7b4c8f1cecd6b776bb3ff92f914e528f0d5c",
-  "packages/client-wasm/operations.ts": "879cd53ba6fc283fab465e95de0be8febb66e7333e8fb9f0a49be2d55e7acb3d",
+  "packages/client-wasm/operations.ts": "1cab8372bb2ad9548a425061b4997cb39dba4f825acf5afa793bad9209700419",
   "packages/client-wasm/client_core.js": "b635129d4afb90971acb3cab03a009f81961a0f6cb29b7e502f85d359312df41",
   "packages/client-wasm/client_core.d.ts": "5865c348e156513c803260f55e4771ec158a1d36db2e218296d8a34449f92155",
   "packages/client-wasm/client_core_bg.wasm": "0852f93ada18d244fc378a6614b9f6022775dcabda44b275a8bddbd974f7dbf8",

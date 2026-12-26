@@ -81,8 +81,9 @@ function generateOperations() {
     JSON.parse(read('../client/src/' + area + '/operations.json').toString()));
   const actions = new Set();
   const shared = [];
-  const lines = ['// Generated from po-client by npm run wasm:build.', 'export type Operation ='];
-  for (const entries of catalogs) {
+  const lines = ['// Generated from po-client by npm run wasm:build.'];
+  for (const [index, entries] of catalogs.entries()) {
+    lines.push(index === 0 ? 'export type CloudOperation =' : 'export type ServerOperation =');
     for (const [name, [, path, transport]] of Object.entries(entries)) {
       if (actions.has(name)) throw new Error('Duplicate action ' + name);
       actions.add(name);
@@ -90,8 +91,10 @@ function generateOperations() {
       lines.push("  | [name: '" + name + "'" + slots.map(field => ', ' + field).join('') + ']');
       if (transport === 'shared') shared.push("  | '" + name + "'");
     }
+    lines[lines.length - 1] += ';';
+    lines.push('');
   }
-  lines[lines.length - 1] += ';';
+  lines.push('export type Operation = CloudOperation | ServerOperation;');
   shared[shared.length - 1] += ';';
   lines.push('', 'type SharedName =', ...shared, '',
     'export type SharedOperation = Extract<Operation, [SharedName, ...string[]]>;', '');

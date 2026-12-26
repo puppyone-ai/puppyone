@@ -22,7 +22,7 @@
  *   Clients that don't recognise a ``type`` should ignore the frame.
  */
 
-import { openHistory } from '@/client/bindings/realtime';
+import { openHistory } from '@/client/cloud_access/api';
 import { currentLogin } from '@/client/application/login';
 import { getProjectHead, getProjectHistory, type VersionCommitInfo } from './contentTreeApi';
 
