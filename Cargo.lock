@@ -7337,6 +7337,7 @@ dependencies = [
  "po-host-execute",
  "po-host-files",
  "po-host-git",
+ "po-host-screen",
  "po-host-terminal",
  "po-platform",
  "po-providers",
@@ -7394,9 +7395,13 @@ dependencies = [
 name = "po-host-screen"
 version = "0.1.0"
 dependencies = [
+ "po-platform",
+ "po-workspace",
  "puppyone-stream",
+ "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

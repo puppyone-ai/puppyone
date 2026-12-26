@@ -182,6 +182,7 @@ enum Ended {
 }
 
 struct Shared {
+    screen_factory: Option<super::screen::Factory>,
     screen_policy: super::screen::Policy,
     viewing: std::sync::atomic::AtomicBool,
     gateway: Arc<dyn Gateway>,
@@ -230,6 +231,7 @@ impl Connector {
             })
             .unwrap_or("unknown");
         Self(Arc::new(Shared {
+            screen_factory: None,
             screen_policy: Arc::new(|_| None),
             viewing: Default::default(),
             gateway,
@@ -247,10 +249,14 @@ impl Connector {
             power: tokio::sync::watch::channel(Power::default()).0,
         }))
     }
-    pub(super) fn with_screen(mut self, policy: super::screen::Policy) -> Self {
-        Arc::get_mut(&mut self.0)
-            .expect("unpublished connector")
-            .screen_policy = policy;
+    pub(super) fn with_screen(
+        mut self,
+        factory: Option<super::screen::Factory>,
+        policy: super::screen::Policy,
+    ) -> Self {
+        let shared = Arc::get_mut(&mut self.0).expect("unpublished connector");
+        shared.screen_factory = factory;
+        shared.screen_policy = policy;
         self
     }
     pub(super) fn viewing(&self) -> bool {
@@ -606,7 +612,7 @@ async fn serve(
     {
         let _ = out.send(json!({"type":"exec_grant","grant":id}));
     }
-    let mut screens = super::screen::Sessions::default();
+    let mut screens = shared.screen_factory.map(|make| make());
     let mut tunnels: HashMap<String, Tunnel> = HashMap::new();
     let (ended_tx, mut ended_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let mut heard = Instant::now();
@@ -662,6 +668,12 @@ async fn serve(
                     Some("heartbeat_ack") => {}
                     Some("screen") => {
                         let state=shared.clone();
+                        let Some(screens) = screens.as_mut() else {
+                            if let Some(id) = frame["stream"].as_str().filter(|s| uuid::Uuid::parse_str(s).is_ok()) {
+                                let _ = out.send(json!({"type":"screen","stream":id,"data":{"type":"error","code":"disabled"}}));
+                            }
+                            continue;
+                        };
                         screens.receive(owner,frame,&out,&shared.screen_policy,Arc::new(move |viewing| {
                             state.viewing.store(viewing,std::sync::atomic::Ordering::Release);
                             state.update(|_| {});

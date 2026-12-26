@@ -61,7 +61,7 @@ pub(crate) fn run_with(config: &HostConfig, seams: Seams) -> i32 {
         files: Some(po_host_files::module()),
         git: Some(po_host_git::service),
         terminal: Some(po_host_terminal::service),
-        screen: true,
+        screen: Some(po_host_screen::sessions),
         agent_runtime: true,
         ..Default::default()
     };

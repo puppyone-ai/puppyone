@@ -5,6 +5,9 @@
 //! sharing after the App quits. The App lends it the signed-in person only
 //! for the Cloud calls that need one ([`Person`]); that credential never
 //! enters the host.
+mod device_exec;
+mod screen_access;
+
 use super::{
     access::FolderAccess,
     connector::{Connector, Gateway, HttpGateway, Status as Connection},
@@ -473,16 +476,19 @@ impl HostService {
                 }
             },
         )
-        .with_screen(Arc::new(move |owner| {
-            let host = screen.upgrade()?;
-            let state = host.sharing();
-            state.screen.filter(|g| {
-                g.owner == *owner
-                    && !state.paused
-                    && host.screen_available()
-                    && state.deployment.as_deref() == Some(screen_deployment.as_str())
-            })
-        }))
+        .with_screen(
+            self.modules.screen,
+            Arc::new(move |owner| {
+                let host = screen.upgrade()?;
+                let state = host.sharing();
+                state.screen.filter(|g| {
+                    g.owner == *owner
+                        && !state.paused
+                        && host.screen_available()
+                        && state.deployment.as_deref() == Some(screen_deployment.as_str())
+                })
+            }),
+        )
         .with_instance(self.instance_id);
         Arc::new(Services {
             deployment: deployment.to_owned(),
@@ -554,7 +560,7 @@ impl HostService {
         if sharing.paused || services.connector.is_active() {
             return;
         }
-        let Some(owner) = sharing.active.filter(|o| {
+        let Some(owner) = sharing.active.clone().filter(|o| {
             (self.supported.read && services.registry.has_active(o))
                 || sharing
                     .device_exec
@@ -562,7 +568,15 @@ impl HostService {
                     .is_some_and(|(who, _)| who == o && self.device_exec_available())
         }) else {
             let presence = services.presence.lock().unwrap().clone();
+            // A standalone screen receiver only needs a presence socket, never SSH.
+            let presence = presence.or_else(|| {
+                self.screen_presence(&sharing.screen)
+                    .filter(|owner| sharing.active.as_ref().is_none_or(|active| active == owner))
+            });
             if let Some(owner) = presence {
+                // A later sign-in must see the resumed identity and retire the
+                // previous lease before a different account can announce.
+                *services.presence.lock().unwrap() = Some(owner.clone());
                 services.connector.announce(owner);
             }
             return;
@@ -660,89 +674,10 @@ impl HostService {
         self.connect_active(&services);
         Ok(self.status_value(false))
     }
-    fn screen_available(&self) -> bool {
-        self.modules.screen && self.personal_device_available()
-    }
     fn personal_device_available(&self) -> bool {
         self.sharing_available()
             && self.authority == super::access::AgentAuthority::PersonalOwner
             && !crate::platform::paths::isolated_host()
-    }
-    fn device_exec_available(&self) -> bool {
-        self.modules.execute.is_some()
-            && self.personal_device_available()
-            && crate::platform::process::unprivileged_user()
-    }
-
-    fn set_device_exec(&self, enabled: bool) -> Result<Value, String> {
-        let _serial = self.serial.lock().unwrap();
-        let services = self.services()?;
-        let grant = if enabled {
-            if !self.device_exec_available() || self.sharing().paused {
-                return Err(SHARING_UNAVAILABLE.into());
-            }
-            let (_, session) = self.session(&services)?;
-            let owner = services
-                .presence
-                .lock()
-                .unwrap()
-                .clone()
-                .filter(|o| o.account_id == session.user_id)
-                .ok_or("Sign in on this computer first.")?;
-            if self.sharing().active.as_ref().is_some_and(|o| o != &owner) {
-                return Err(SHARING_UNAVAILABLE.into());
-            }
-            Some((owner, uuid::Uuid::new_v4().to_string()))
-        } else {
-            None
-        };
-        self.save(|s| {
-            if let Some((owner, _)) = &grant {
-                s.active = Some(owner.clone());
-            }
-            s.device_exec = grant.clone();
-        })?;
-        let ssh = services.ssh.lock().unwrap().clone();
-        if let Some(ssh) = ssh {
-            ssh.set_device_grant(grant.and_then(|(o, id)| {
-                (o.device_id == ssh.identity.device && o.account_id == ssh.identity.account)
-                    .then_some(id)
-            }));
-        } else if enabled {
-            // Upgrade an announcement-only socket without requiring a shared folder.
-            services.connector.stop();
-            self.connect_active(&services);
-        }
-        self.emit("status", self.status_value(false));
-        Ok(self.status())
-    }
-
-    fn set_screen(&self, mode: &str) -> Result<Value, String> {
-        let _serial = self.serial.lock().unwrap();
-        let grant = match mode {
-            "off" => None,
-            "view" | "control" if self.screen_available() => {
-                let services = self.services()?;
-                let (_, session) = self.session(&services)?;
-                let owner = services
-                    .presence
-                    .lock()
-                    .unwrap()
-                    .clone()
-                    .or_else(|| self.sharing().active)
-                    .filter(|o| o.account_id == session.user_id)
-                    .ok_or("Sign in on this computer first.")?;
-                Some(super::screen::Grant {
-                    owner,
-                    control: mode == "control",
-                    revision: uuid::Uuid::new_v4().to_string(),
-                })
-            }
-            _ => return Err(SHARING_UNAVAILABLE.into()),
-        };
-        self.save(|s| s.screen = grant)?;
-        self.emit("status", self.status_value(false));
-        Ok(self.status())
     }
     fn status_value(&self, folders: bool) -> Value {
         let sharing = self.sharing();
@@ -768,18 +703,7 @@ impl HostService {
             let (current, old) = proof.as_ref()?;
             (Some(current) == registered.as_ref()).then(|| old.clone())
         });
-        let screen_mode = self.screen_available().then(|| {
-            let owner = registered.as_ref().or(sharing.active.as_ref());
-            match sharing
-                .screen
-                .as_ref()
-                .filter(|grant| Some(&grant.owner) == owner)
-            {
-                Some(grant) if grant.control => "control",
-                Some(_) => "view",
-                None => "off",
-            }
-        });
+        let screen_mode = self.screen_mode(&sharing, registered.as_ref());
         let mut status = json!({
             "hostProtocol": super::control::HOST_PROTOCOL,
             "appVersion": self.app_version,
@@ -1425,7 +1349,7 @@ impl HostService {
         }
         // Do not expose retained folder grants when Files was not selected.
         if self.modules.files.is_none()
-            && self.modules.execute.is_some()
+            && (self.modules.execute.is_some() || self.modules.screen.is_some())
             && !matches!(
                 method,
                 "configure"
@@ -1446,7 +1370,7 @@ impl HostService {
         if method == "setDeviceExec" {
             return self.set_device_exec(params["enabled"].as_bool().ok_or("Invalid setting.")?);
         }
-        if method == "setScreenAccess" && !self.modules.screen {
+        if method == "setScreenAccess" && self.modules.screen.is_none() {
             return Err(SHARING_UNAVAILABLE.into());
         }
         if method == "setScreenAccess" {

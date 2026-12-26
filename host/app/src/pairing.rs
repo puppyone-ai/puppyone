@@ -17,17 +17,21 @@ use std::{
 };
 
 const HELP: &str = "Start: puppyone-host [--data-dir PATH]
-Authorize: puppyone-host --pair NAME [--data-dir PATH]
+Authorize commands: puppyone-host --pair NAME [--data-dir PATH]
+Authorize viewing only: puppyone-host --pair-screen NAME [--data-dir PATH]
+Revoke viewing: puppyone-host --revoke-screen [--data-dir PATH]
 Revoke: puppyone-host --revoke-execute [--data-dir PATH]
 Pairing requires an interactive terminal and a browser on this computer.";
 
 pub fn command(args: &[String]) -> Option<Result<(), String>> {
-    let (name, rest) = match args.first()?.as_str() {
+    let flag = args.first()?.as_str();
+    let screen = matches!(flag, "--pair-screen" | "--revoke-screen");
+    let (name, rest) = match flag {
         "--help" => {
             println!("{HELP}");
             return Some(Ok(()));
         }
-        "--pair" => match args.get(1).map(|s| s.trim()) {
+        "--pair" | "--pair-screen" => match args.get(1).map(|s| s.trim()) {
             Some(s)
                 if !s.is_empty()
                     && !s.starts_with('-')
@@ -38,7 +42,7 @@ pub fn command(args: &[String]) -> Option<Result<(), String>> {
             }
             _ => return Some(Err(HELP.into())),
         },
-        "--revoke-execute" => (None, &args[1..]),
+        "--revoke-execute" | "--revoke-screen" => (None, &args[1..]),
         _ => return None,
     };
     let root = match rest {
@@ -49,7 +53,7 @@ pub fn command(args: &[String]) -> Option<Result<(), String>> {
     if name.is_some() && !io::stdin().is_terminal() {
         return Some(Err("Pairing requires an interactive terminal.".into()));
     }
-    Some(runtime().block_on(setup(root, name)))
+    Some(runtime().block_on(setup(root, name, screen)))
 }
 
 type Login = Arc<OnceLock<(Arc<Broker>, Binding)>>;
@@ -108,7 +112,7 @@ fn handler(login: Login, machine: Arc<OnceLock<Value>>) -> control::Handler {
     })
 }
 
-async fn setup(root: PathBuf, name: Option<&str>) -> Result<(), String> {
+async fn setup(root: PathBuf, name: Option<&str>, screen: bool) -> Result<(), String> {
     let login = Login::default();
     let machine = Arc::new(OnceLock::new());
     let peer = control::connect(
@@ -135,17 +139,31 @@ async fn setup(root: PathBuf, name: Option<&str>) -> Result<(), String> {
         return Err("The Host identity changed.".into());
     }
     machine.get_or_init(|| json!(id));
+    if screen && !cfg!(feature = "screen") || !screen && !cfg!(feature = "execute") {
+        return Err("This module is not included in the running Server.".into());
+    }
     let Some(name) = name else {
+        if screen {
+            peer.call("setScreenAccess", json!({"mode":"off"})).await?;
+            println!("Screen access revoked.");
+            return Ok(());
+        }
         peer.call("setDeviceExec", json!({"enabled":false})).await?;
         println!("Computer execution revoked.");
         return Ok(());
     };
-    if !status["deviceExec"].is_boolean() || status["paused"] == true {
+    if screen {
+        if status["screenMode"] != "off" || status["paused"] == true {
+            return Err(
+                "Screen sharing must be available, unpaused and off before pairing.".into(),
+            );
+        }
+    } else if !status["deviceExec"].is_boolean() || status["paused"] == true {
         return Err(
             "Execute is unavailable. Check the rollout, pause setting and user privileges.".into(),
         );
     }
-    if status["deviceExec"] == true {
+    if !screen && status["deviceExec"] == true {
         return Err("Revoke the current grant before pairing again.".into());
     }
     let environment = Environment::configured().map_err(|e| e.to_string())?;
@@ -180,21 +198,36 @@ async fn setup(root: PathBuf, name: Option<&str>) -> Result<(), String> {
         .clone()
         .ok_or("Sign-in did not complete.")?;
     let who = session(&account.binding);
-    eprintln!(
-        "Allow {:?} on {} to run commands as your OS user on {:?} ({id})? This includes files and desktop automation. Access persists until revoked. Type EXECUTE to allow.",
-        account.email, who.api_base_url, name
-    );
+    if screen {
+        eprintln!(
+            "Allow {:?} to view the desktop on {:?} ({id}) via {}? No keyboard, mouse or command access is granted. Type VIEW to allow.",
+            account.email, name, who.api_base_url
+        );
+    } else {
+        eprintln!(
+            "Allow {:?} on {} to run commands as your OS user on {:?} ({id})? This includes files and desktop automation. Access persists until revoked. Type EXECUTE to allow.",
+            account.email, who.api_base_url, name
+        );
+    }
     let mut answer = String::new();
     io::stdin()
         .read_line(&mut answer)
         .map_err(|e| e.to_string())?;
-    if answer.trim() != "EXECUTE" {
+    if answer.trim() != if screen { "VIEW" } else { "EXECUTE" } {
         return Err("Pairing cancelled.".into());
     }
     login.get_or_init(|| (broker, account.binding));
     peer.call("configure", json!({"apiBase":who.api_base_url}))
         .await?;
     peer.call("ensurePresence",json!({"accountId":who.user_id,"generation":who.session_generation,"name":name,"personalHome":false})).await?;
+    if screen {
+        let saved = peer.call("setScreenAccess", json!({"mode":"view"})).await?;
+        if saved["screenMode"] != "view" {
+            return Err("The Host did not confirm view-only screen sharing.".into());
+        }
+        println!("Paired {name} ({id}) for viewing. Use --revoke-screen to stop.");
+        return Ok(());
+    }
     let saved = peer.call("setDeviceExec", json!({"enabled":true})).await?;
     if saved["deviceExec"] != true {
         return Err("The Host did not confirm the grant.".into());

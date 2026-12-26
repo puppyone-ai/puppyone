@@ -101,7 +101,7 @@ pub struct HostModules {
     pub files: Option<FilesModule>,
     pub git: Option<GitFactory>,
     pub terminal: Option<TerminalFactory>,
-    pub screen: bool,
+    pub screen: Option<super::screen::Factory>,
     pub agent_runtime: bool,
 }
 
@@ -110,11 +110,12 @@ impl HostModules {
         match (
             self.files.is_some(),
             self.git.is_some(),
-            self.screen,
+            self.screen.is_some(),
             self.terminal.is_some(),
             self.agent_runtime,
         ) {
-            (false, false, false, false, false) => "execute-only",
+            (false, false, true, false, false) if self.execute.is_none() => "screen-only",
+            (false, false, false, false, false) if self.execute.is_some() => "execute-only",
             (true, true, true, true, false) => "human-agent",
             (true, true, true, true, true) => "full",
             _ => "custom",
@@ -128,7 +129,7 @@ impl HostModules {
             ("execute", self.execute.is_some()),
             ("files", self.files.is_some()),
             ("git", self.git.is_some()),
-            ("screen", self.screen),
+            ("screen", self.screen.is_some()),
             ("terminal", self.terminal.is_some()),
             ("agent-runtime", self.agent_runtime),
         ]
@@ -138,9 +139,13 @@ impl HostModules {
     }
 
     pub fn valid(&self) -> bool {
-        self.execute.is_some()
-            && (self.files.is_some()
-                || (self.git.is_none() && self.terminal.is_none() && !self.agent_runtime))
+        if self.files.is_some() {
+            return self.execute.is_some();
+        }
+        (self.execute.is_some() || self.screen.is_some())
+            && self.git.is_none()
+            && self.terminal.is_none()
+            && !self.agent_runtime
     }
 
     pub fn folder_access(
@@ -218,7 +223,6 @@ impl Default for HostProcessOptions {
 pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions) -> i32 {
     if (!options.modules.agent_runtime && options.channel1.is_some())
         || (options.modules.files.is_none()
-            && options.modules.execute.is_some()
             && (!options.gated
                 || options.agent_authority != super::access::AgentAuthority::PersonalOwner))
     {

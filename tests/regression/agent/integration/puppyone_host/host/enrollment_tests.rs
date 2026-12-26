@@ -81,7 +81,7 @@ fn cloud_workspace_enrolls_without_an_engine_or_an_implicit_agent_grant() {
         files: Some(po_host_files::module()),
         git: Some(po_host_git::service),
         terminal: Some(po_host_terminal::service),
-        screen: true,
+        screen: Some(po_host_screen::sessions),
         ..Default::default()
     };
     let host = std::thread::spawn(move || {

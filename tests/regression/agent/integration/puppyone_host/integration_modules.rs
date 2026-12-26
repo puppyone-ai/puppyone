@@ -6,8 +6,9 @@ use puppyone_host::modules;
 fn dependency_and_authority_matrix() {
     let installed = modules();
     assert!(installed.valid());
-    let mut expected = vec!["execute"];
+    let mut expected = vec![];
     for (name, enabled) in [
+        ("execute", cfg!(feature = "execute")),
         ("files", cfg!(feature = "files")),
         ("git", cfg!(feature = "git")),
         ("screen", cfg!(feature = "screen")),
@@ -26,7 +27,14 @@ fn dependency_and_authority_matrix() {
         assert_eq!(installed.profile(), "human-agent");
     }
     if expected.len() == 1 {
-        assert_eq!(installed.profile(), "execute-only");
+        assert_eq!(
+            installed.profile(),
+            if cfg!(feature = "execute") {
+                "execute-only"
+            } else {
+                "screen-only"
+            }
+        );
     } else if !cfg!(all(
         feature = "files",
         feature = "git",
@@ -70,6 +78,13 @@ fn dependency_and_authority_matrix() {
 fn impossible_combinations_are_rejected() {
     let mut invalid = modules();
     invalid.execute = None;
+    if invalid.files.is_some() {
+        assert!(
+            !invalid.valid(),
+            "files still requires an execution adapter"
+        );
+    }
+    invalid.screen = None;
     assert!(!invalid.valid());
     let mut invalid = modules();
     invalid.agent_runtime = true;

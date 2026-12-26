@@ -27,7 +27,14 @@ fn launch(root: &std::path::Path) -> Command {
 #[test]
 fn unattended_pairing_is_rejected_without_opening_a_browser() {
     let result = Command::new(env!("CARGO_BIN_EXE_puppyone-host"))
-        .args(["--pair", "test"])
+        .args([
+            if cfg!(feature = "screen") {
+                "--pair-screen"
+            } else {
+                "--pair"
+            },
+            "test",
+        ])
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
@@ -37,7 +44,7 @@ fn unattended_pairing_is_rejected_without_opening_a_browser() {
 
 #[cfg(not(feature = "files"))]
 #[test]
-fn execute_only_rejects_cloud_configuration_before_claiming_an_identity() {
+fn personal_only_build_rejects_cloud_configuration_before_claiming_an_identity() {
     let dir = tempfile::tempdir().unwrap();
     for args in [
         &["--headless"][..],
@@ -154,6 +161,9 @@ fn check_host(cloud: bool) {
         }
         if cloud || !cfg!(feature = "screen") {
             assert!(s["screenMode"].is_null());
+        }
+        if !cfg!(feature = "execute") {
+            assert!(s["deviceExec"].is_null());
         }
         assert_ne!(s["deviceExec"], true);
         for (name, args) in [

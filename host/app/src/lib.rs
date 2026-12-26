@@ -1,11 +1,12 @@
 //! Host entry points shared by Desktop and the standalone binary.
 //! Only the composition root selects modules. Protocol and app versions
 //! remain independent of the Host release.
-#[cfg(not(feature = "execute"))]
-compile_error!("Host requires the execute feature");
+#[cfg(not(any(feature = "execute", feature = "screen")))]
+compile_error!("Host requires at least one module (execute or screen)");
 
 pub use po_host_core::config::{HostConfig, KeyStorage, Records};
 use po_workspace::workspace::hosts::process::HostModules;
+#[cfg(feature = "execute")]
 use std::sync::Arc;
 #[cfg(not(feature = "agent-runtime"))]
 pub mod pairing;
@@ -66,7 +67,10 @@ pub fn modules() -> HostModules {
         terminal: Some(po_host_terminal::service),
         #[cfg(not(feature = "terminal"))]
         terminal: None,
-        screen: cfg!(feature = "screen"),
+        #[cfg(feature = "screen")]
+        screen: Some(po_host_screen::sessions),
+        #[cfg(not(feature = "screen"))]
+        screen: None,
         agent_runtime: cfg!(feature = "agent-runtime"),
     }
 }

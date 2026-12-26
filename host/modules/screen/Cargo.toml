@@ -10,6 +10,10 @@ description = "Personal desktop capture and input"
 doctest = false
 
 [dependencies]
+po-platform = { path = "../../../core/platform" }
+po-workspace = { path = "../../../core/workspace" }
+serde = { version = "1", features = ["derive"] }
+uuid = "1"
 puppyone-stream = { path = "../../../vendor/puppyone-stream" }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util"] }

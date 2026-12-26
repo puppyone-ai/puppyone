@@ -477,7 +477,7 @@ fn verify_consent(minimal: bool) {
         super::super::process::HostModules {
             execute: Some(Arc::new(super::super::testing::Plain)),
             host_version: Some("0.1.3"),
-            screen: !minimal,
+            screen: (!minimal).then_some(test_screen),
             agent_runtime: !minimal,
             files: (!minimal).then_some(super::super::process::FilesModule {
                 available: || true,
@@ -534,5 +534,80 @@ fn verify_consent(minimal: bool) {
     assert_ne!(host.sharing().device_exec.unwrap().1, old);
     host.stop_sharing().unwrap();
     assert!(host.sharing().device_exec.is_none());
+    host.dispose();
+}
+
+fn test_screen() -> Box<dyn super::super::screen::ScreenServer> {
+    use super::super::screen::{Events, Policy, ScreenServer};
+    struct NoCapture;
+    impl ScreenServer for NoCapture {
+        fn receive(
+            &mut self,
+            _: &Owner,
+            _: Value,
+            _: &Events,
+            _: &Policy,
+            _: Arc<dyn Fn(bool) + Send + Sync>,
+        ) {
+        }
+    }
+    Box::new(NoCapture)
+}
+
+#[test]
+fn screen_only_requires_its_own_grant_and_never_starts_ssh() {
+    let temp = tempfile::tempdir().unwrap();
+    let host = HostService::with_access(
+        temp.path().join("host"),
+        vec![],
+        "0.4.0",
+        Some(Arc::new(|_| Arc::new(Unreachable))),
+        Arc::new(|| Box::new(MemoryKeys::default())),
+        None,
+        FolderAccess::personal(false, false),
+        super::super::access::AgentAuthority::PersonalOwner,
+        super::super::process::HostModules {
+            screen: Some(test_screen),
+            ..Default::default()
+        },
+    );
+    host.configure(API).unwrap();
+    let set = |mode: &str| host.call("setScreenAccess", &json!({"mode":mode}));
+    assert!(set("view").is_err());
+    host.set_person(Some(Arc::new(App::default())));
+    let state = host
+        .call(
+            "ensurePresence",
+            &json!({"name":"Mac", "accountId": ACCOUNT, "generation":"g1"}),
+        )
+        .unwrap();
+    assert_eq!(state["screenMode"], "off");
+    assert_eq!(set("view").unwrap()["screenMode"], "view");
+    let grant = host.sharing().screen.unwrap();
+    assert!(!grant.control);
+    assert_eq!(
+        host.screen_presence(&Some(grant.clone())),
+        Some(grant.owner.clone())
+    );
+    let services = host.services().unwrap();
+    services.connector.stop();
+    *services.presence.lock().unwrap() = None;
+    host.connect_active(&services);
+    assert_eq!(
+        services.presence.lock().unwrap().as_ref(),
+        Some(&grant.owner)
+    );
+    assert!(
+        host.call("setDeviceExec", &json!({"enabled":true}))
+            .is_err()
+    );
+    assert!(host.call("registryList", &json!({})).is_err());
+    assert!(host.services().unwrap().ssh.lock().unwrap().is_none());
+    assert_eq!(set("control").unwrap()["screenMode"], "control");
+    assert_ne!(host.sharing().screen.unwrap().revision, grant.revision);
+    host.set_paused(true).unwrap();
+    assert!(set("view").is_err());
+    assert_eq!(set("off").unwrap()["screenMode"], "off");
+    assert!(host.sharing().screen.is_none());
     host.dispose();
 }

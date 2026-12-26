@@ -27,6 +27,7 @@ url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+po-host-screen = { path = "../screen" }
 po-host-files = { path = "../files" }
 po-host-git = { path = "../git" }
 po-host-terminal = { path = "../terminal" }
