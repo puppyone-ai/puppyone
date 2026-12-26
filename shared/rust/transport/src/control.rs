@@ -228,15 +228,18 @@ pub fn platform() -> &'static str {
         _ => "linux",
     }
 }
-/// `HOST_ROUTE`: the only routes the host may ask the App to call.
+/// Only device registration and its folder resources can be delegated
+/// to the signed-in Client. Match full path segments at both ends of IPC.
 pub fn is_registration_route(route: &str) -> bool {
-    let Some(rest) = route.strip_prefix("/hosts/devices") else {
+    if route == "/hosts/devices" {
+        return true;
+    }
+    let Some(rest) = route.strip_prefix("/hosts/devices/") else {
         return false;
     };
-    let parts: Vec<&str> = rest.split('/').skip(1).collect();
-    let id = |s: &str| s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    let parts: Vec<&str> = rest.split('/').collect();
+    let id = |s: &str| s.len() == 36 && uuid::Uuid::try_parse(s).is_ok();
     match parts.as_slice() {
-        [] => rest.is_empty(),
         [device] => id(device),
         [device, "folders"] => id(device),
         [device, "folders", folder] => id(device) && id(folder),

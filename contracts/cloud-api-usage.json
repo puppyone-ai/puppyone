@@ -69,7 +69,7 @@
       "method": "POST",
       "path": "/api/v1/ai/model-tokens",
       "sources": [
-        "desktop/app/src/features/computers/server_connection.rs:256"
+        "client/src/cloud_access/devices/registration.rs:15"
       ]
     },
     {
@@ -241,8 +241,8 @@
       "method": "GET",
       "path": "/api/v1/hosts",
       "sources": [
-        "client/src/cloud_access/devices/mod.rs:10",
-        "desktop/app/src/features/computers/server_connection.rs:1231",
+        "client/src/cloud_access/devices/mod.rs:12",
+        "desktop/app/src/features/computers/server_connection.rs:1095",
         "shared/rust/transport/src/auth/service.rs:918"
       ]
     },
@@ -278,7 +278,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/access/{param}",
       "sources": [
-        "client/src/cloud_access/devices/mod.rs:53"
+        "client/src/cloud_access/devices/mod.rs:55"
       ]
     },
     {
@@ -391,7 +391,7 @@
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "desktop/app/src/features/computers/server_connection.rs:1251"
+        "desktop/app/src/features/computers/server_connection.rs:1115"
       ]
     },
     {

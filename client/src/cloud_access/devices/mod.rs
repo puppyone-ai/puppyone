@@ -2,6 +2,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod clients;
 #[cfg(not(target_arch = "wasm32"))]
+mod registration;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod status;
 
 use po_contracts::cloud::ApiRequest;

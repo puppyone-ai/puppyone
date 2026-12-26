@@ -4,12 +4,13 @@
 //! person for the few Cloud calls that need one, reconciles the owner's
 //! personal paths, and shows its status. Changing what a folder
 //! allows is done here, on this computer, never from another.
+use po_client::application::computers::registration::{Account, Payments, callbacks};
 use po_client::cloud_access::account::{
-    Broker, Cancellation,
+    Cancellation,
     model::{ApiRequest, Binding},
 };
 use po_client::server_access::{
-    control::{self, Handler, Peer},
+    control::{self, Peer},
     access::Execution,
     connections::runtime,
 };
@@ -100,7 +101,6 @@ impl LocalServerStatus {
     }
 }
 
-type Account = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
 
 /// The Server engine's session statuses as its control channel tells them,
 /// for the status reporter.
@@ -148,8 +148,6 @@ impl super::status_reporter::StatusSource for LocalServerStatuses {
         })
     }
 }
-/// Whether the person lets PuppyOne compute bill them (`experimental.payments`).
-type Payments = Arc<dyn Fn() -> bool + Send + Sync>;
 
 pub struct LocalServerConnection {
     /// Display metadata shared by the registration request and local settings.
@@ -221,140 +219,6 @@ pub fn global(cx: &mut App) -> Entity<LocalServerConnection> {
 }
 pub fn read(cx: &App) -> Option<&LocalServerConnection> {
     cx.try_global::<Service>().map(|s| s.0.read(cx))
-}
-
-/// What the host asks of the App: who is signed in (never a credential)
-/// and whether they let PuppyOne compute bill them, its own routes as that
-/// person, and a short-lived model token for its PuppyOne compute
-/// (ADR-025 C), asked for as that person while they allow it.
-fn desktop(account: Account, payments: Payments) -> Handler {
-    Arc::new(move |method, params| {
-        let account = account.lock().unwrap().clone();
-        let payments = payments();
-        Box::pin(async move {
-            let Some((broker, binding)) = account else {
-                return match method.as_str() {
-                    "session" => Ok(Value::Null),
-                    _ => Err("Sign in before changing what this computer shares.".into()),
-                };
-            };
-            match method.as_str() {
-                "session" => Ok(json!({
-                    "user_id": binding.user,
-                    "session_generation": format!("{}:{}", binding.instance, binding.epoch),
-                    "api_base_url": binding.environment.api(),
-                    "payments": payments,
-                })),
-                "modelToken" => {
-                    if !payments {
-                        return Err("PuppyOne compute is off in this App's settings.".into());
-                    }
-                    // Only for the person still signed in.
-                    if params["user_id"].as_str() != Some(binding.user.as_str()) {
-                        return Err("Another person is signed in to PuppyOne now.".into());
-                    }
-                    let request = ApiRequest {
-                        idempotency_key: None,
-                        method: reqwest::Method::POST,
-                        path: "/ai/model-tokens".into(),
-                        query: vec![],
-                        body: None,
-                    };
-                    tokio::task::spawn_blocking(move || {
-                        broker
-                            .request_scoped(&binding, &request, &Cancellation::default())
-                            .map_err(|e| format!("{e:?}"))
-                    })
-                    .await
-                    .map_err(|e| e.to_string())?
-                }
-                "api" | "verifyRegistration" => {
-                    if let Some(expected) = params.get("expected")
-                        && (expected["user_id"] != binding.user
-                            || expected["api_base_url"] != binding.environment.api()
-                            || expected["session_generation"]
-                                != format!("{}:{}", binding.instance, binding.epoch))
-                    {
-                        return Err("The sign-in changed.".into());
-                    }
-                    if method == "verifyRegistration" {
-                        if params.get("expected").is_none() {
-                            return Err("The sign-in changed.".into());
-                        }
-                        return tokio::task::spawn_blocking(move || {
-                            use po_client::cloud_access::gateway::{CloudGateway, AccessGateway};
-                            let cloud = CloudGateway {
-                                broker,
-                                binding,
-                                cancel: Default::default(),
-                            };
-                            let value = cloud
-                                .catalog()
-                                .map_err(|_| "Sign in again to reconnect this computer.")?;
-                            verified_registration(&value, &params["deviceId"]).map(Value::Bool)
-                        })
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    }
-                    let route = params["route"].as_str().unwrap_or_default().to_owned();
-                    let method = params["init"]["method"]
-                        .as_str()
-                        .unwrap_or("GET")
-                        .to_owned();
-                    if !po_transport::control::is_registration_route(&route) {
-                        return Err("This request is not available to the host service.".into());
-                    }
-                    let method = reqwest::Method::from_bytes(method.as_bytes())
-                        .ok()
-                        .filter(|m| ["GET", "POST", "PATCH", "DELETE"].contains(&m.as_str()))
-                        .ok_or("This request is not available to the host service.")?;
-                    let request = ApiRequest {
-                        idempotency_key: None,
-                        method,
-                        path: route,
-                        query: vec![],
-                        body: Some(params["init"]["body"].clone()).filter(|b| !b.is_null()),
-                    };
-                    tokio::task::spawn_blocking(move || {
-                        broker
-                            .request_scoped(&binding, &request, &Cancellation::default())
-                            .map_err(|e| format!("{e:?}"))
-                    })
-                    .await
-                    .map_err(|e| e.to_string())?
-                }
-                _ => Err("Unknown method.".into()),
-            }
-        })
-    })
-}
-
-/// Only an authenticated, complete catalog can establish absence. Never
-/// replace a registration when the answer was ambiguous or unavailable.
-fn verified_registration(catalog: &Value, candidate: &Value) -> Result<bool, String> {
-    let invalid = "Unable to verify the registration.";
-    let devices = catalog["devices"].as_array().ok_or(invalid)?;
-    if candidate.is_null() {
-        return Ok(false);
-    }
-    let id = candidate.as_str().ok_or(invalid)?;
-    let mut found = false;
-    for device in devices {
-        if device["id"]
-            .as_str()
-            .ok_or(invalid)?
-            .eq_ignore_ascii_case(id)
-        {
-            if found
-                || !device["managed_by"].is_null()
-                || !matches!(device["state"].as_str(), Some("active" | "paused"))
-            {
-                return Err(invalid.into());
-            }
-            found = true;
-        }
-    }
-    Ok(found)
 }
 
 impl LocalServerConnection {
@@ -643,7 +507,7 @@ impl LocalServerConnection {
                     control::connect(
                         &path,
                         "desktop",
-                        desktop(account.clone(), payments.clone()),
+                        callbacks(account.clone(), payments.clone()),
                         events.clone(),
                         || {},
                     )
