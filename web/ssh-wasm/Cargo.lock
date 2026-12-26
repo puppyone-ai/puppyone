@@ -1033,7 +1033,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "puppyone-web-host"
+name = "puppyone-web-ssh"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.2.17",

@@ -27,7 +27,7 @@ npm run test:unit -- tests/agent tests/ade
 (cd .. && cargo test --locked -p po-contracts -p po-client --lib)
 ```
 
-提交共享源码、绑定、对应测试及 `web/packages/chat-wasm/` 下的生成文件和清单。变更工具版本时同步更新锁文件、构建脚本、CI 中的版本和下载校验值。生成文件由 Next.js 分包，服务器必须以 `application/wasm` 提供带内容哈希的资源。
+提交共享源码、绑定、对应测试及 `web/packages/client-wasm/` 下的生成文件和清单。变更工具版本时同步更新锁文件、构建脚本、CI 中的版本和下载校验值。生成文件由 Next.js 分包，服务器必须以 `application/wasm` 提供带内容哈希的资源。
 
 ## 调用契约
 

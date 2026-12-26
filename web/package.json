@@ -9,9 +9,9 @@
   },
   "scripts": {
     "dev": "next dev",
-    "wasm:build": "node scripts/chat-wasm.mjs build",
-    "host-wasm:build": "node scripts/host-wasm.mjs build",
-    "wasm:check": "node scripts/chat-wasm.mjs check && node scripts/host-wasm.mjs check",
+    "wasm:build": "node scripts/client-wasm.mjs build",
+    "ssh-wasm:build": "node scripts/ssh-wasm.mjs build",
+    "wasm:check": "node scripts/client-wasm.mjs check && node scripts/ssh-wasm.mjs check",
     "prebuild": "npm run wasm:check",
     "build": "next build",
     "build:local-login": "node scripts/build-local-login.mjs",

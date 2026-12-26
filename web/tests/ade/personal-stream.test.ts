@@ -5,7 +5,7 @@ import type { Run, RunEvent } from '@/features/ade/personal/directory';
 import { historyFor } from '@/features/ade/personal/hostResources';
 import { applyEvents, followRun } from '@/features/ade/personal/runStream';
 import { useHostRuns, warmChat } from '@/features/ade/personal/useHostRuns';
-import type { Session } from '@/packages/host-wasm/host_core';
+import type { Session } from '@/packages/ssh-wasm/ssh_core';
 
 const run: Run = {
   id: 'r', sessionId: 's', requestId: 'key', state: 'running', sequence: 2, prompt: 'Hello', assistantText: '你',

@@ -44,7 +44,7 @@ GET /api/v1/hosts → 当前账号的设备与共享目录 → 选择设备
                         ┌───────────────────┴────────────────┐
              短期 SSH 证书、主机公钥                    屏幕许可与显示器选择
                         │                                    │
-          浏览器 host-wasm / russh 客户端                WebRTC 只看模式
+          浏览器 ssh-wasm / russh 客户端                WebRTC 只看模式
                         │                                    │
                 文件夹 WebSocket 隧道                    TURN 中继
                         │                                    │
@@ -84,11 +84,11 @@ GET /api/v1/hosts → 当前账号的设备与共享目录 → 选择设备
 
 ```text
 共享源码 + web/wasm 绑定
-    → Cargo 锁定依赖 → wasm-bindgen → web/packages/chat-wasm
+    → Cargo 锁定依赖 → wasm-bindgen → web/packages/client-wasm
     → 独立 Web 构建校验 → Next.js 按需加载 JS 与 .wasm
 ```
 
-个人电脑的传输包由独立的 `web/host-wasm` 工程和仓库中的 `vendor/russh` 构建。使用相同版本的 Rust 和 wasm-bindgen，另需支持 wasm32 的 Clang 编译 ring。在 web 下执行 `npm run host-wasm:build` 生成，`npm run wasm:check` 校验两个包。
+个人电脑的传输包由独立的 `web/ssh-wasm` 工程和仓库中的 `vendor/russh` 构建。使用相同版本的 Rust 和 wasm-bindgen，另需支持 wasm32 的 Clang 编译 ring。在 web 下执行 `npm run ssh-wasm:build` 生成，`npm run wasm:check` 校验两个包。
 
 已生成的浏览器包随仓库提交，以便只提供 `web/` 的部署和本地登录构建不依赖 Rust。切勿手改生成文件。生成与测试方法见 [WASM 构建说明](./wasm/README.md)。Web CI 另从真实 Rust 源码构建并运行对照测试。
 

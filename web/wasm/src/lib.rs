@@ -1,8 +1,10 @@
-//! Stateless browser bindings. No accounts, storage, network or UI handles.
+//! PuppyOne Application bindings. Browser adapters own I/O, never credentials in WASM.
 use wasm_bindgen::prelude::*;
 
-#[path = "../../../shared/rust/contracts/src/agent/contract/chat_replay.rs"]
-mod replay;
+use po_client::application::chat::replay;
+
+mod computers;
+mod screen;
 
 #[wasm_bindgen]
 pub fn history_order(sequences: &[f64]) -> Vec<u32> {

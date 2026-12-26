@@ -1,4 +1,4 @@
-import type { Port, Session } from '@/packages/host-wasm/host_core';
+import type { Port, Session } from '@/packages/ssh-wasm/ssh_core';
 import { certificate, hostSocket, type Caller } from './identity';
 import type { Run, RunEvent } from './runTypes';
 
@@ -194,7 +194,7 @@ export function channels(session: Session, controller: AbortController): HostCon
 }
 
 async function loadBindings() {
-  const wasm = await import('@/packages/host-wasm/host_core');
+  const wasm = await import('@/packages/ssh-wasm/ssh_core');
   await wasm.default();
   return wasm;
 }

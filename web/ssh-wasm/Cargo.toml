@@ -1,5 +1,5 @@
 [package]
-name = "puppyone-web-host"
+name = "puppyone-web-ssh"
 edition = "2024"
 version = "0.1.0"
 publish = false

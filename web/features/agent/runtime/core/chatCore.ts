@@ -6,7 +6,7 @@ export type { ChatCore } from './contract';
 export { Frame } from './fallback';
 
 async function loadWasm(): Promise<ChatCore> {
-  const bindings = await import('@/packages/chat-wasm/chat_core');
+  const bindings = await import('@/packages/client-wasm/client_core');
   await bindings.default();
   return bindings;
 }

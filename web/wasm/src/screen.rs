@@ -1,0 +1,54 @@
+//! Display selection and the receipt that can only narrow its input grant.
+use po_client::application::screen::{ScreenCapabilities, ScreenSelection, SelectionError};
+use serde_json::Value;
+use wasm_bindgen::prelude::*;
+
+fn signal_error(error: SelectionError) -> JsError {
+    JsError::new(match error {
+        SelectionError::NoDesktop => "no_desktop",
+        SelectionError::Disabled => "disabled",
+    })
+}
+
+#[wasm_bindgen]
+pub struct DisplaySelection(ScreenSelection);
+
+#[wasm_bindgen]
+impl DisplaySelection {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        hello: &str,
+        display: Option<String>,
+        control: bool,
+        preview: bool,
+    ) -> Result<Self, JsError> {
+        let message: Value = serde_json::from_str(hello)?;
+        let max = message["max_displays"].as_u64();
+        let caps: ScreenCapabilities =
+            serde_json::from_value(message).map_err(|_| signal_error(SelectionError::NoDesktop))?;
+        caps.choose(display.as_deref(), max, control, preview)
+            .map(Self)
+            .map_err(signal_error)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn display(&self) -> String {
+        self.0.display.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn limit(&self) -> usize {
+        self.0.limit
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn control(&self) -> bool {
+        self.0.control
+    }
+
+    pub fn confirm(&self, receipt: &str) -> Result<bool, JsError> {
+        self.0
+            .confirm(&serde_json::from_str(receipt)?)
+            .map_err(signal_error)
+    }
+}

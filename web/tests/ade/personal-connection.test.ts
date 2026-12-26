@@ -3,7 +3,7 @@ import { channels, keepAlive, RpcChannel, type HostConnection } from '@/features
 import { readDirectory, submit } from '@/features/ade/personal/directory';
 import { HostReads, IdleLinks } from '@/features/ade/personal/hostResources';
 import type { Caller } from '@/features/ade/personal/identity';
-import type { Session } from '@/packages/host-wasm/host_core';
+import type { Session } from '@/packages/ssh-wasm/ssh_core';
 
 function loopback() {
   const bytes = new TextEncoder();
