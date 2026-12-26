@@ -177,3 +177,30 @@ it('does not silently cut off long diffs after the preview', () => {
   fireEvent.click(screen.getByText('Show less'));
   expect(screen.queryByText('+row 42')).toBeNull();
 });
+
+it.each([false, true])('tracks a jump to a growing live tail unless interrupted (%s)', interrupted => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  function Pane() {
+    const { scrollRef, handleScroll, scrollToBottom, atBottom } = useTranscriptScroll(undefined);
+    return <div ref={scrollRef} onScroll={handleScroll} data-bottom={atBottom}>
+      <button onClick={() => scrollToBottom(true)}>Jump</button>
+    </div>;
+  }
+  const pane = render(<Pane />).container.firstElementChild!;
+  const scrollTo = vi.fn();
+  let height = 1200;
+  Object.defineProperties(pane, {
+    scrollTo: { value: scrollTo }, scrollHeight: { get: () => height }, clientHeight: { value: 300 },
+  });
+  pane.scrollTop = 80;
+  fireEvent.scroll(pane);
+  fireEvent.click(screen.getByText('Jump'));
+  expect(scrollTo).toHaveBeenCalledWith({ top: 1200, behavior: 'smooth' });
+  height += 180;
+  if (interrupted) fireEvent.wheel(pane);
+  pane.scrollTop = 900;
+  fireEvent.scroll(pane);
+  expect(pane.getAttribute('data-bottom')).toBe(String(!interrupted));
+  if (interrupted) expect(scrollTo).toHaveBeenCalledOnce();
+  else expect(scrollTo).toHaveBeenCalledWith({ top: height, behavior: 'auto' });
+});
