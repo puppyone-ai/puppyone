@@ -2,7 +2,7 @@
 use super::{ContextDrawer, ContextDrawerEvent};
 use crate::theme::visuals;
 use crate::{
-    features::{cloud::ScreenState, settings::AdeFilesView},
+    features::{screen::ScreenState, settings::AdeFilesView},
     localization::t as tr,
     theme,
     ui::{
@@ -27,7 +27,7 @@ impl ContextDrawer {
         let a = crate::features::chat_session::AgentTheme::new(&t);
         let colors = t.drawer_colors();
         let zebra = colors.settings_row;
-        let screen = self.context.cloud_screen.read(cx);
+        let screen = self.context.machine_screen.read(cx);
         let screen_plan_required = computer.hosted && screen.screen_plan_required();
         let can_install_screen = computer.hosted && screen.can_install_screen(cx);
         let installing_screen = computer.hosted && screen.is_installing_screen();

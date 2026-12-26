@@ -21,10 +21,7 @@ use crate::{
         panes::PaneLayout,
         sessions::{Machine, Sessions},
     },
-    features::{
-        cloud::{CloudCatalog, ScreenState},
-        settings::PreferencesStore,
-    },
+    features::{cloud::CloudCatalog, screen::ScreenState, settings::PreferencesStore},
     localization::t as tr,
     theme::{self, metric},
     ui::{appearance::ActiveAppearance, components::ComputerIdentity},
@@ -141,7 +138,7 @@ impl ContextDrawer {
             cx.notify()
         })
         .detach();
-        cx.observe(&context.cloud_screen, |_, _, cx| cx.notify())
+        cx.observe(&context.machine_screen, |_, _, cx| cx.notify())
             .detach();
         cx.observe(&context.source_control, |_, _, cx| cx.notify())
             .detach();
@@ -280,7 +277,7 @@ impl ContextDrawer {
         bind!(host_tools, ComputerTools, changed(ComputerTools));
         // All ADE monitors measure their native viewport inline, including the
         // official skin. A custom Screen layout can still place its own controls.
-        bind!(cloud_screen, Screen, true);
+        bind!(machine_screen, Screen, true);
         let reading_style = if active == Some(Surface::Preview) {
             skin.drawer_reading_style()
         } else {
@@ -358,7 +355,7 @@ impl ContextDrawer {
 
     /// True once the Cloud Computer's desktop screen is activated and live.
     fn screen_live_available(&self, cx: &App) -> bool {
-        self.screen_tab_available(cx) && self.context.cloud_screen.read(cx).entry_available(cx)
+        self.screen_tab_available(cx) && self.context.machine_screen.read(cx).entry_available(cx)
     }
 
     /// Projects the active computer's identity & busy state for the collapsed
@@ -464,7 +461,7 @@ impl ContextDrawer {
         } else {
             crate::app::sessions::Library::default().resolve_computer_identities(&cloud_ids)
         };
-        let screen = self.context.cloud_screen.read(cx);
+        let screen = self.context.machine_screen.read(cx);
         let screen_working = self.screen_live_available(cx)
             && screen.operator().is_some()
             && screen.state(cx) == ScreenState::Running;
@@ -667,9 +664,9 @@ impl Render for ContextDrawer {
             Surface::Screen => {
                 if self.screen_live_available(cx)
                     || (self.screen_tab_available(cx)
-                        && !self.context.cloud_screen.read(cx).has_target())
+                        && !self.context.machine_screen.read(cx).has_target())
                 {
-                    self.context.cloud_screen.clone().into_any_element()
+                    self.context.machine_screen.clone().into_any_element()
                 } else if self.screen_tab_available(cx) {
                     self.render_screen_activation(cx)
                 } else {

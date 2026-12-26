@@ -15,7 +15,6 @@ mod clients;
 mod home_details_cache;
 mod organizations;
 mod repository;
-mod screen;
 mod workspace_agents;
 mod workspace_presence;
 
@@ -58,7 +57,6 @@ pub use organizations::{
     name as machine_name, read as global_machines_read, switch as switch_organization,
 };
 pub use repository::RepositoryCloud;
-pub use screen::{CloudScreen, CloudScreenEvent, Glance, ScreenLayout, ScreenState};
 #[cfg(test)]
 pub use workspace_agents::Invite;
 #[cfg(feature = "dev-capture")]

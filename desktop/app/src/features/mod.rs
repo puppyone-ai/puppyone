@@ -12,6 +12,7 @@ pub mod computers;
 pub mod local_agents;
 pub mod model_connections;
 pub mod project_import;
+pub mod screen;
 pub mod session_ports;
 pub mod settings;
 pub mod source_control;

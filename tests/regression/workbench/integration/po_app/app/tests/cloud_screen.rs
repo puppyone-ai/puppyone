@@ -374,7 +374,7 @@ fn experiment_flag_and_a_present_screen_gate_the_header_computer_settings_tab_an
     let screen = view.read_with(cx, |s, cx| s.cloud.read(cx).screen.clone());
     let _subscription = cx.update(|_, cx| {
         cx.subscribe(&screen, move |_, event, _| {
-            if *event == crate::features::cloud::CloudScreenEvent::VisibilityChanged {
+            if *event == crate::features::screen::ScreenEvent::VisibilityChanged {
                 heard.fetch_add(1, Ordering::AcqRel);
             }
         })
@@ -609,7 +609,7 @@ fn live_rfb_stream_auto_reconnects_three_times_recovers_on_retry_and_closes_on_f
     });
     assert_eq!(tickets_minted.load(Ordering::Acquire), 1);
 
-    // Force disconnect and make subsequent attempts fail: CloudScreen must auto-reconnect
+    // Force disconnect and make subsequent attempts fail: MachineScreen must auto-reconnect
     // CLOUD_SCREEN_RECONNECTS (3) times with a fresh single-use ticket each time before Failed.
     click_selector(cx, "cloud-screen-toolbar-control");
     view.read_with(cx, |s, cx| assert!(s.cloud.read(cx).screen_interactive(cx)));
@@ -1137,7 +1137,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
 
     let screen_tab = cx.debug_bounds("inspector-tab-screen").unwrap().center();
     cx.simulate_click(screen_tab, Modifiers::none());
-    settle_screen(&view, cx, "ADE View drawer CloudScreen", &|s, cx| {
+    settle_screen(&view, cx, "ADE View drawer MachineScreen", &|s, cx| {
         s.right_shows(Surface::Screen, cx)
             && s.cloud.read(cx).screen_shown(cx)
             && s.cloud.read(cx).screen.read(cx).has_live_frame()
@@ -1160,7 +1160,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         assert!(cx.debug_bounds("cloud-screen-modal-backdrop").is_none());
     }
 
-    // CloudScreen renders inside the right Context Drawer rather than covering
+    // MachineScreen renders inside the right Context Drawer rather than covering
     // AgentBench on the main canvas.
     let layout = view.read_with(cx, |s, _| s.frame.layout);
     let stage = cx
@@ -1168,13 +1168,13 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         .expect("cloud-screen-stage mounts inside the right drawer");
     assert!(
         f32::from(stage.origin.x) >= layout.auxiliary.x - 1.0,
-        "CloudScreen stage x ({:?}) must stay inside right drawer ({:?})",
+        "MachineScreen stage x ({:?}) must stay inside right drawer ({:?})",
         stage.origin.x,
         layout.auxiliary
     );
     let live = cx
         .debug_bounds("cloud-screen-live")
-        .expect("live CloudScreen frame renders inside the right drawer");
+        .expect("live MachineScreen frame renders inside the right drawer");
     assert!(
         f32::from(live.origin.x) >= layout.auxiliary.x - 1.0,
         "live screen frame x ({:?}) must stay inside right drawer ({:?})",
@@ -1207,7 +1207,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         draw(cx);
         assert!(cx.debug_bounds("cloud-screen-stage").is_none());
         view.read_with(cx, |s, cx| {
-            use crate::features::cloud::Glance;
+            use crate::features::screen::Glance;
             let screen = s.cloud.read(cx).screen.read(cx);
             let glance = |m: &Machine| screen.glance(m, 0., cx);
             assert!(matches!(
@@ -1268,7 +1268,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
             screen.update(cx, |screen, cx| screen.set_target(None, cx));
         });
         view.read_with(cx, |s, cx| {
-            use crate::features::cloud::Glance;
+            use crate::features::screen::Glance;
             let screen = s.cloud.read(cx).screen.read(cx);
             assert!(matches!(
                 screen.glance(&Machine::cloud("project-a"), 0., cx),
@@ -1353,7 +1353,7 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         assert_eq!(connections.load(Ordering::Acquire), count);
     }
 
-    // Switching back to Files closes CloudScreen cleanly.
+    // Switching back to Files closes MachineScreen cleanly.
     let files_tab = cx.debug_bounds("inspector-tab-files").unwrap().center();
     cx.simulate_click(files_tab, Modifiers::none());
     draw(cx);

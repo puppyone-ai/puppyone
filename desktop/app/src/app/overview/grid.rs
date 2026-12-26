@@ -4,7 +4,7 @@
 //! Agent activity opens that conversation beside the computers without leaving
 //! Home.
 use super::*;
-use crate::features::cloud::Glance;
+use crate::features::screen::Glance;
 use gpui_kit::component::Sizable as _;
 
 // Dispatch after the pointer event: navigation may swap panes or focus and may

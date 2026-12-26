@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rust_paths  # noqa: E402
 import style_ownership  # noqa: E402
 import source_view  # noqa: E402
+import native_platform  # noqa: E402
 
 # The rules name files in the one logical src/ tree; see source_view.py.
 real_root = Path(__file__).resolve().parents[1]
@@ -201,8 +202,10 @@ for manifest in [root / "Cargo.toml", *sorted((root / 'crates').glob('*/Cargo.to
     if re.search(r"^(?:egui|eframe|egui_extras|wgpu)\s*=", text, re.M):
         errors.append(f"{manifest.relative_to(root)}: retired UI framework dependency")
 for path in (root / 'src/platform').rglob('*.rs'):
-    if re.search(r'\b(?:gpui|wry|egui)\s*::|crate::features', path.read_text(encoding="utf-8")):
-        errors.append(f'{path.relative_to(root)}: platform worker depends on presentation')
+    rel = path.relative_to(root).as_posix()
+    physical = source_view.physical(rel, real_root)
+    if problem := native_platform.violation(physical, path.read_text(encoding="utf-8")):
+        errors.append(f'{rel}: {problem}')
 # Application identity policy (`application-identity.mjs`) stays pure of OS/UI
 # adapters, while Dock icon / dev-bundle assembly lives in `app_icon.rs` rather
 # than Finder/desktop launch helpers (`desktop.rs`).
@@ -649,13 +652,13 @@ for path in (root / 'src').rglob('*.rs'):
 #   foreground thread, bounds what it keeps and releases what it lets go of.
 picture_owners = (
     'src/ui/media/',                                   # the store and its helpers
-    'src/features/cloud/screen/video/',                # streamed frames (MediaPlayback)
+    'src/platform/views/screen.rs',                # streamed frames (MediaPlayback)
     'src/file_bench/viewers/',                         # viewers own their pages and frames
     'src/render_service/',                             # diagram and HTML snapshots
     'src/file_bench/workbench/pane_preview.rs',        # one drag preview, dropped with it
 )
 # Clipboard images are written, never painted.
-clipboard_images = ('src/app/file_mode.rs', 'src/features/cloud/screen/session.rs')
+clipboard_images = ('src/app/file_mode.rs', 'src/features/screen/session.rs')
 making_a_picture = re.compile(r'\bRenderImage::new\(|\bImage::from_bytes\(|\.to_image_data\(|ImageSource::from\(\s*(?:std::path::)?PathBuf')
 for path in (root / 'src').rglob('*.rs'):
     rel = path.relative_to(root).as_posix()

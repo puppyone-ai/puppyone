@@ -109,7 +109,7 @@ impl<'a> AdeChrome<'a> {
         let screen = self.chrome.owners.cloud.read(cx).screen.read(cx);
         let screen_working = screen.entry_available(cx)
             && screen.operator().is_some()
-            && screen.state(cx) == crate::features::cloud::ScreenState::Running;
+            && screen.state(cx) == crate::features::screen::ScreenState::Running;
         computer_toggle_button(
             &badge,
             self.chrome.right_collapse_gen,

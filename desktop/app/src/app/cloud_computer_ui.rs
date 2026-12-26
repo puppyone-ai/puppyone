@@ -11,7 +11,7 @@
 //!   pointer and never takes it.
 use super::window_cloud::WindowCloud;
 use super::*;
-use crate::features::cloud::ScreenState;
+use crate::features::screen::ScreenState;
 use crate::localization::t as tr;
 use crate::ui::components::{Button, ButtonVariant, Icon, SurfaceFrame};
 use gpui_kit::base::{Positioner, Selectable as _, h_flex};

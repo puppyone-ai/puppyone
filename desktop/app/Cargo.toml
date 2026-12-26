@@ -24,7 +24,7 @@ doctest = false
 po-server-runtime = { path = "../../server/runtime" }
 syn = { version = "2", features = ["full", "parsing"] }
 po-contracts = { path = "../../shared/rust/contracts" }
-po-platform = { path = "../../shared/rust/platform" }
+po-platform = { path = "../../shared/rust/platform", features = ["desktop-video"] }
 po-theme = { path = "../../shared/rust/theme" }
 po-provider-catalog = { path = "../../agent/provider-catalog" }
 po-client = { path = "../../client", features = ["screen-webrtc"] }
@@ -46,7 +46,6 @@ gpui-base = { version = "=0.8.0" }
 gpui-component = { version = "=0.8.0", features = ["tree-sitter-css", "tree-sitter-html", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-tsx", "tree-sitter-python", "tree-sitter-yaml", "tree-sitter-bash", "tree-sitter-toml", "tree-sitter-sql"] }
 async-channel = "2"
 anyhow = "1"
-raw-window-handle = { version = "0.6", features = ["std"] }
 unicode-segmentation = "1"
 unicode-normalization = "0.1"
 unicode-linebreak = "0.1"
@@ -104,12 +103,6 @@ openh264 = "0.9"
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "=0.6.4"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSView", "NSWindow"] }
-objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
-objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # Real Core Text shaping for the frame-cost benchmarks (src/bench.rs); the

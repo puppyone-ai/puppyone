@@ -152,7 +152,7 @@ impl ContextDrawer {
         };
 
         let current_view = browser.view_mode(cx);
-        let screen = self.context.cloud_screen.clone();
+        let screen = self.context.machine_screen.clone();
         let show_display_actions = screen_selected && screen.read(cx).display_actions_available(cx);
         let explorer = self.context.explorer.clone();
         let session = explorer.read(cx).session().read(cx);
@@ -374,8 +374,9 @@ impl ContextDrawer {
             );
 
         let can_install_screen =
-            hosted && self.context.cloud_screen.read(cx).can_install_screen(cx);
-        let installing_screen = hosted && self.context.cloud_screen.read(cx).is_installing_screen();
+            hosted && self.context.machine_screen.read(cx).can_install_screen(cx);
+        let installing_screen =
+            hosted && self.context.machine_screen.read(cx).is_installing_screen();
         let show_hidden_files = self.preferences.read(cx).state.files.show_hidden_files;
         let host = cx.weak_entity();
         let history_title = history_label.clone();

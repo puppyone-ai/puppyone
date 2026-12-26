@@ -264,7 +264,7 @@ fn screen() -> ScreenResponder {
 }
 
 impl Shell {
-    pub fn lab_cloud_screen(&mut self, case: &str, cx: &mut Context<Self>) {
+    pub fn lab_machine_screen(&mut self, case: &str, cx: &mut Context<Self>) {
         let state: &'static str = match state(case) {
             "preview" => "preview",
             "stage" => "stage",
@@ -337,7 +337,7 @@ impl Shell {
 
     /// The lab captures once the project shows its files and the screen is
     /// where the state puts it, at rest.
-    pub fn lab_cloud_screen_ready(&self, case: &str, cx: &App) -> bool {
+    pub fn lab_machine_screen_ready(&self, case: &str, cx: &App) -> bool {
         if self.hosted_project(cx).is_none()
             || self.explorer.session.read(cx).tree().rows.is_empty()
         {

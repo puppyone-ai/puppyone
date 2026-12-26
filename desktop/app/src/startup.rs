@@ -1,12 +1,13 @@
 // The layers below the window, under the names the sources use.
 use crate::{app, features};
 #[cfg(feature = "dev-capture")]
-use crate::{capture, lab};
+use crate::{lab, platform::views::capture};
 use gpui::*;
 pub(crate) use po_contracts::agent;
 pub(crate) use po_contracts::{clock, file_kind, formats, geometry, model, text, wake};
 pub(crate) use po_file_bench::{documents, file_bench, render_service, web_host};
-pub(crate) use po_platform::{localization, platform};
+pub(crate) use po_platform::localization;
+use crate::platform;
 pub(crate) use po_ui::{assets, theme, typography, ui};
 pub(crate) use po_client::application::workspace;
 /// `createCliControlServer` + `createCliControlRequests`: `puppyone open`

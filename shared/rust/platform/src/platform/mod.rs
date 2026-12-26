@@ -82,3 +82,6 @@ pub mod window_capture;
 pub fn data_dir() -> std::path::PathBuf {
     paths::data_dir()
 }
+
+#[cfg(all(target_os = "macos", feature = "desktop-video"))]
+pub mod videotoolbox;

@@ -22,10 +22,10 @@ use super::{
 };
 use crate::features::cloud::CloudCatalog;
 use crate::features::cloud::CloudPresence;
-use crate::features::cloud::CloudScreen;
-use crate::features::cloud::CloudScreenEvent;
+use crate::features::screen::MachineScreen;
+use crate::features::screen::ScreenEvent;
 use crate::features::cloud::RepositoryCloud;
-use crate::features::cloud::ScreenLayout;
+use crate::features::screen::ScreenLayout;
 use crate::features::cloud::{CloudAgents, CloudChats};
 use crate::features::settings::{Page, PreferencesStore};
 use crate::features::source_control::SourceControl;
@@ -52,9 +52,9 @@ pub(super) enum CloudEvent {
     Error(String),
     /// `CreateTeamDialog` made this space.
     SpaceCreated(String),
-    /// `CloudScreen`'s `Wake it` action asked to wake and reopen the workspace.
+    /// `MachineScreen`'s `Wake it` action asked to wake and reopen the workspace.
     WakeWorkspace,
-    /// `CloudScreen` entered or left the main editor area.
+    /// `MachineScreen` entered or left the main editor area.
     ScreenVisibilityChanged,
     /// Open Settings directly on a OrganizationMembership's livery picker.
     OpenSpaceLivery(Option<String>),
@@ -85,7 +85,7 @@ pub(super) struct WindowCloud {
     /// The line just copied in the chat steps ("Copied").
     pub(super) chat_copied: Option<String>,
     /// Cloud Computer Screen (`CloudComputerScreen.tsx`).
-    pub screen: Entity<CloudScreen>,
+    pub screen: Entity<MachineScreen>,
     pub agents_anchor: AgentsAnchor,
     /// The Header's Agents list is open.
     pub(super) agents_panel: bool,
@@ -196,11 +196,11 @@ impl WindowCloud {
         let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
         let chat_inputs = super::cloud_agents_ui::ChatInputs::new(window, cx);
-        let screen = cx.new(|cx| CloudScreen::new(preferences.clone(), window, cx));
-        cx.subscribe(&screen, |_, _, event: &CloudScreenEvent, cx| match event {
-            CloudScreenEvent::WakeWorkspace => cx.emit(CloudEvent::WakeWorkspace),
-            CloudScreenEvent::Billing => cx.emit(CloudEvent::ScreenBilling),
-            CloudScreenEvent::VisibilityChanged => cx.emit(CloudEvent::ScreenVisibilityChanged),
+        let screen = cx.new(|cx| MachineScreen::new(preferences.clone(), window, cx));
+        cx.subscribe(&screen, |_, _, event: &ScreenEvent, cx| match event {
+            ScreenEvent::WakeWorkspace => cx.emit(CloudEvent::WakeWorkspace),
+            ScreenEvent::Billing => cx.emit(CloudEvent::ScreenBilling),
+            ScreenEvent::VisibilityChanged => cx.emit(CloudEvent::ScreenVisibilityChanged),
         })
         .detach();
         cx.observe(&screen, |_, _, cx| cx.notify()).detach();

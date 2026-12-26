@@ -3,6 +3,11 @@
 //! web views included, scaled down for a drag preview. macOS only; other
 //! systems have none and their previews stay a plain shell.
 
+#[cfg(target_os = "macos")]
+mod appkit;
+#[cfg(all(target_os = "macos", feature = "dev-capture"))]
+pub use appkit::{display_callback, run_in_background, send_to_back};
+
 /// The window server's id of the window `window` belongs to.
 pub fn window_id(window: &impl raw_window_handle::HasWindowHandle) -> Option<u32> {
     imp::window_id(window)
@@ -74,12 +79,7 @@ mod imp {
     }
 
     pub(super) fn window_id(window: &impl raw_window_handle::HasWindowHandle) -> Option<u32> {
-        use raw_window_handle::RawWindowHandle;
-        let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
-            return None;
-        };
-        // SAFETY: GPUI owns this live NSView; read on AppKit's main thread.
-        let view = unsafe { &*handle.ns_view.as_ptr().cast::<objc2_app_kit::NSView>() };
+        let view = super::appkit::view(window).ok()?;
         u32::try_from(view.window()?.windowNumber()).ok()
     }
 

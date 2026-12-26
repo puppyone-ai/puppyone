@@ -20,7 +20,7 @@ impl ContextDrawer {
         let drawer_metrics = visuals::drawer();
         let t = cx.palette();
         let ty = theme::ty();
-        let screen = self.context.cloud_screen.read(cx);
+        let screen = self.context.machine_screen.read(cx);
         let has_target = screen.has_target();
         let activating = screen.is_installing_screen();
         let install_error = screen.last_install_error();

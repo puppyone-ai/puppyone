@@ -5,11 +5,11 @@
 //!   `AgentBench`, `SourceControl`, `CloudHistory`, and `ComputerTools`.
 //! - [`ContextDrawer`] (`WorkspaceView::Agent`): renders the computer drawer
 //!   (`[Computer] …                         Screen | Files`) over
-//!   `Explorer`, `EditorArea`, `CloudScreen`, `SourceControl`, `CloudHistory`,
+//!   `Explorer`, `EditorArea`, `MachineScreen`, `SourceControl`, `CloudHistory`,
 //!   and `ComputerTools`.
 //!
 //! [`RightSidebar`] owns **no** kernel entities (`AgentBench`, `Explorer`,
-//! `EditorArea`, `CloudScreen`, `SourceControl`, `CloudHistory`, `ComputerTools`
+//! `EditorArea`, `MachineScreen`, `SourceControl`, `CloudHistory`, `ComputerTools`
 //! all live as first-class cores on `Shell`). Whether the right column is open
 //! and how wide is owned by [`super::panes::PaneLayout`].
 mod browser;
@@ -44,7 +44,7 @@ pub(super) enum Surface {
     Preview,
     /// Embedded live web browser preview (`BrowserPane`, opened by clicking URL chips in ADE Chat).
     Browser,
-    /// Live Cloud Computer / local Computer Mode desktop (`CloudScreen`, ADE View `Screen` resource).
+    /// Live Cloud Computer / local Computer Mode desktop (`MachineScreen`, ADE View `Screen` resource).
     Screen,
     /// Changes, or History inside it (`changes` / `history`).
     Git,
@@ -264,7 +264,7 @@ impl RightSidebar {
             ContextDrawerEvent::ActivateScreen => {
                 s.reveal_screen(cx);
                 s.context
-                    .cloud_screen
+                    .machine_screen
                     .update(cx, |screen, cx| screen.install_screen_now(cx));
             }
             ContextDrawerEvent::OpenHistory => s.open_changes_or_history(cx),
@@ -310,7 +310,7 @@ impl RightSidebar {
             .detach();
         cx.observe(&context.host_tools, |_, _, cx| cx.notify())
             .detach();
-        cx.observe(&context.cloud_screen, |s, _, cx| {
+        cx.observe(&context.machine_screen, |s, _, cx| {
             let fell_back = s.guard_screen_surface(cx);
             s.sync_screen_visibility(cx);
             if fell_back {
@@ -486,7 +486,7 @@ impl RightSidebar {
         self.context_drawer.read(cx).screen_tab_available(cx)
     }
     fn screen_live_available(&self, cx: &App) -> bool {
-        self.screen_tab_available(cx) && self.context.cloud_screen.read(cx).entry_available(cx)
+        self.screen_tab_available(cx) && self.context.machine_screen.read(cx).entry_available(cx)
     }
     pub fn viewing_screen(&self, cx: &App) -> bool {
         self.shows(Surface::Screen, cx)
@@ -543,8 +543,8 @@ impl RightSidebar {
                     Surface::Agent | Surface::ComputerTools => Surface::Files,
                     other => other,
                 };
-                if self.context.cloud_screen.read(cx).is_shown(cx) {
-                    self.context.cloud_screen.update(cx, |s, cx| s.close(cx));
+                if self.context.machine_screen.read(cx).is_shown(cx) {
+                    self.context.machine_screen.update(cx, |s, cx| s.close(cx));
                 }
             }
         }
@@ -637,7 +637,7 @@ impl RightSidebar {
         }
         // The template is owned by ContextDrawer. Home borrows only the monitor.
         self.context
-            .cloud_screen
+            .machine_screen
             .update(cx, |s, cx| s.present_in_home(open, cx));
         if !open {
             let fell_back = self.guard_screen_surface(cx);
@@ -650,7 +650,7 @@ impl RightSidebar {
         }
     }
 
-    /// Keeps the shared `CloudScreen` visibility aligned with the ADE View's
+    /// Keeps the shared `MachineScreen` visibility aligned with the ADE View's
     /// `Screen` resource tab (no-op in IDE View where Header owns the screen).
     fn sync_screen_visibility(&self, cx: &mut App) {
         if !self.is_agent_shell() || self.home_pane.is_some() {
@@ -659,7 +659,7 @@ impl RightSidebar {
         let remote = self.context_drawer.read(cx).remote_device(cx);
         let personal = remote.is_some();
         let project = self.host.read(cx).project.clone();
-        self.context.cloud_screen.update(cx, |s, cx| {
+        self.context.machine_screen.update(cx, |s, cx| {
             s.bind_personal(remote, cx);
             // The old file workspace can outlive its chat for a few events.
             // Never offer its screen under the incoming project's header.
@@ -675,21 +675,21 @@ impl RightSidebar {
             && !self.home_visible
             && self.shows(Surface::Screen, cx)
             && self.screen_tab_available(cx)
-            && !self.context.cloud_screen.read(cx).has_target();
+            && !self.context.machine_screen.read(cx).has_target();
         let pending = project.filter(|_| connecting_cloud);
         self.context
-            .cloud_screen
+            .machine_screen
             .update(cx, |s, cx| s.set_pending_cloud_project(pending, cx));
         let wants_screen = !self.home_visible
             && self.shows(Surface::Screen, cx)
             && (self.screen_live_available(cx) || connecting_cloud);
-        let screen = self.context.cloud_screen.read(cx);
+        let screen = self.context.machine_screen.read(cx);
         if wants_screen {
             if !screen.is_shown(cx) {
-                self.context.cloud_screen.update(cx, |s, cx| s.show(cx));
+                self.context.machine_screen.update(cx, |s, cx| s.show(cx));
             }
         } else if screen.is_shown(cx) {
-            self.context.cloud_screen.update(cx, |s, cx| s.close(cx));
+            self.context.machine_screen.update(cx, |s, cx| s.close(cx));
         }
     }
 
@@ -743,7 +743,7 @@ impl RightSidebar {
         }
         if let Some(pane) = self.home_pane {
             if open && pane != HomePane::Wall && self.surface != Surface::Screen {
-                self.context.cloud_screen.update(cx, |s, cx| {
+                self.context.machine_screen.update(cx, |s, cx| {
                     s.release_control(cx);
                     s.set_expanded(false, cx);
                 });
@@ -921,7 +921,7 @@ impl RightSidebar {
         self.reveal_screen(cx);
         if self.shows(Surface::Screen, cx) && self.screen_tab_available(cx) {
             self.context
-                .cloud_screen
+                .machine_screen
                 .update(cx, |s, cx| s.request_screen_access(cx));
         }
     }

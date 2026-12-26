@@ -31,7 +31,7 @@ impl ThemeMode {
 /// - `Agent` (default): Agent-first outer shell (Sessions/Cards left, multi-pane
 ///   Agent Workbench center, Files/Preview/Changes Inspector Drawer right).
 /// - `Files`: Puppy One's classic document/workspace shell
-///   (Explorer left, Editor/CloudScreen center, Agent/Changes right).
+///   (Explorer left, Editor/MachineScreen center, Agent/Changes right).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceView {

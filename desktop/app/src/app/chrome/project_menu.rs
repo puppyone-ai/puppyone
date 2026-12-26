@@ -431,7 +431,7 @@ impl WindowChrome {
         let mut project = vec![];
         let screen = cloud.screen.read(cx);
         if screen.entry_available(cx) {
-            use crate::features::cloud::ScreenState;
+            use crate::features::screen::ScreenState;
             let dot = match screen.state(cx) {
                 ScreenState::Running => Some(t.success),
                 ScreenState::Provisioning => Some(t.warning),

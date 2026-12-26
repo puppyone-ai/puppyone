@@ -49,6 +49,8 @@ zeroize = "1"
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"
 objc2 = "=0.6.4"
+objc2-core-foundation = { version = "=0.3.2", optional = true, default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-video = { version = "=0.3.2", optional = true, default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSImage", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSGeometry", "NSDate", "NSDateFormatter", "NSFormatter", "NSLocale", "NSString", "NSObject", "NSURL"] }
 # CFNetwork proxy resolution (`platform::proxy`): the release already in the lockfile.
@@ -107,6 +109,7 @@ windows = { version = "=0.61.3", features = [
 ] }
 
 [features]
+desktop-video = ["dep:objc2-core-foundation", "dep:objc2-core-video"]
 test-support = ["po-contracts/test-support"]
 dev-capture = []
 native-probes = ["dev-capture"]

@@ -151,8 +151,8 @@ impl WindowChrome {
         })
         .detach();
         cx.observe(&owners.cloud, |_, _, cx| cx.notify()).detach();
-        let cloud_screen = owners.cloud.read(cx).screen.clone();
-        cx.observe(&cloud_screen, |_, _, cx| cx.notify()).detach();
+        let machine_screen = owners.cloud.read(cx).screen.clone();
+        cx.observe(&machine_screen, |_, _, cx| cx.notify()).detach();
         let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
         observe_slice(

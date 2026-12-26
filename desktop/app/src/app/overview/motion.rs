@@ -27,7 +27,7 @@ impl Overview {
     pub(super) fn measure_tile(
         &self,
         machine: &Machine,
-        monitor: Option<Entity<crate::features::cloud::CloudScreen>>,
+        monitor: Option<Entity<crate::features::screen::MachineScreen>>,
     ) -> AnyElement {
         let tiles = self.tiles.clone();
         let machine = machine.clone();
