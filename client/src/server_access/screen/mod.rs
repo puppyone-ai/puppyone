@@ -98,6 +98,7 @@ impl ScreenPreview {
     ) -> Result<(), ScreenFailure> {
         let expected = self.display().to_owned();
         let stop = cancel.clone();
+        let target = self.0.clone();
         let session = runtime()
             .spawn_blocking(move || self.0.connect(true, &stop))
             .await
@@ -118,10 +119,12 @@ impl ScreenPreview {
             return Err(ScreenFailure::Failed);
         };
         let (_hold, commands) = async_channel::bounded(1);
-        tokio::select! {
-            _ = cancel.cancelled() => Ok(()),
-            result = stream::webrtc::run_session(signal, ice_servers, commands, || {}, sink) =>
-                result.map_err(|_| ScreenFailure::Offline),
+        let stream = stream::webrtc::run_session(signal, ice_servers, commands, || {}, sink);
+        match target.run_stream(&cancel, stream).await {
+            Ok(()) => Ok(()),
+            Err(stream::TransportError::Closed) if cancel.is_cancelled() => Ok(()),
+            Err(stream::TransportError::Auth) => Err(ScreenFailure::Disabled),
+            Err(_) => Err(ScreenFailure::Offline),
         }
     }
 }
@@ -224,6 +227,35 @@ impl ScreenPort for ScreenTarget {
 }
 
 impl ScreenTarget {
+    /// Admission is not a perpetual grant. Stop either transport when the
+    /// owner cancels or a different login replaces the one on its ticket.
+    pub async fn run_stream(
+        &self,
+        cancel: &Cancellation,
+        stream: impl std::future::Future<Output = Result<(), stream::TransportError>>,
+    ) -> Result<(), stream::TransportError> {
+        use crate::cloud_access::account::LoginScope;
+        let login = match self {
+            Self::Personal {
+                broker, binding, ..
+            } => Some(LoginScope::pinned(broker, binding)),
+            Self::Cloud(target) => Some(target.login_scope()),
+            Self::Local(_) => None,
+        };
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => Err(stream::TransportError::Closed),
+            _ = async {
+                if let Some(login) = login {
+                    login.ended().await;
+                } else {
+                    std::future::pending().await
+                }
+            } => Err(stream::TransportError::Auth),
+            result = stream => result,
+        }
+    }
+
     fn connect_once(
         &self,
         prefer_webrtc: bool,

@@ -83,7 +83,17 @@ where
     // (GPUI's background executor is smol-based, whereas `webrtc-rs` requires Tokio).
     let (done_tx, done_rx) = async_channel::bounded::<Result<(), TransportError>>(1);
     webrtc_runtime().spawn(async move {
-        let result = run_session_tokio(signal, ice_servers, cmd_rx, on_connected, sink).await;
+        // The UI future can disappear before its command sender does. Its
+        // reply channel also owns the RTC worker and its negotiated resources.
+        let result = run_until_closed(
+            signal,
+            ice_servers,
+            cmd_rx,
+            on_connected,
+            sink,
+            done_tx.closed(),
+        )
+        .await;
         let _ = done_tx.send(result).await;
     });
     done_rx.recv().await.unwrap_or(Err(TransportError::Closed))
@@ -100,6 +110,30 @@ where
     F: FnOnce() + Send + 'static,
     S: H264Sink,
 {
+    run_until_closed(
+        signal,
+        ice_servers,
+        cmd_rx,
+        on_connected,
+        sink,
+        std::future::pending(),
+    )
+    .await
+}
+
+async fn run_until_closed<F, S>(
+    signal: ScreenSocket,
+    ice_servers: Vec<IceServerSpec>,
+    cmd_rx: async_channel::Receiver<ScreenCommand>,
+    on_connected: F,
+    sink: S,
+    owner_closed: impl std::future::Future<Output = ()>,
+) -> Result<(), TransportError>
+where
+    F: FnOnce() + Send + 'static,
+    S: H264Sink,
+{
+    tokio::pin!(owner_closed);
     let personal = signal.requires_live_signaling();
     let (sig_tx, sig_rx) = signal.into_split();
 
@@ -125,7 +159,11 @@ where
         .flat_map(|s| &s.urls)
         .any(|url| url.starts_with("turns:"));
     let fallback = if personal && tls_offered {
-        turn_tls::Relay::prepare(&ice_servers).await
+        tokio::select! {
+            biased;
+            _ = &mut owner_closed => return Ok(()),
+            relay = turn_tls::Relay::prepare(&ice_servers) => relay,
+        }
     } else {
         None
     };
@@ -320,9 +358,17 @@ where
     pc.set_local_description(offer)
         .await
         .map_err(|_| TransportError::Protocol)?;
-    send_signal(&sig_tx, &ClientSignal::Offer { sdp: offer_sdp })
-        .await
-        .map_err(|_| TransportError::Closed)?;
+    let offer = ClientSignal::Offer { sdp: offer_sdp };
+    let started = tokio::select! {
+        biased;
+        _ = &mut owner_closed => false,
+        sent = send_signal(&sig_tx, &offer) => sent.is_ok(),
+    };
+    if !started {
+        sig_tx.close();
+        let _ = pc.close().await;
+        return Err(TransportError::Closed);
+    }
 
     // Pump signaling messages (Answer, trickle ICE, Error) from sandbox.
     let sig_pc = Arc::clone(&pc);
@@ -444,12 +490,21 @@ where
         }
     });
 
-    let outcome = end_rx.recv().await.unwrap_or(Err(TransportError::Closed));
+    let outcome = tokio::select! {
+        biased;
+        _ = &mut owner_closed => Ok(()),
+        result = end_rx.recv() => result.unwrap_or(Err(TransportError::Closed)),
+    };
 
     watchdog_task.abort();
     sig_task.abort();
     cmd_task.abort();
-    let _ = send_signal(&sig_tx, &ClientSignal::Bye).await;
+    // A stalled signaling queue must not hold a closed login's peer open.
+    let _ = tokio::time::timeout(
+        Duration::from_millis(250),
+        send_signal(&sig_tx, &ClientSignal::Bye),
+    )
+    .await;
     sig_tx.close();
     let _ = pc.close().await;
     outcome

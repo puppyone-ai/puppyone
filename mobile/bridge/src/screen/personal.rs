@@ -25,7 +25,6 @@ pub(super) struct Personal {
     pub(super) display: Mutex<Option<String>>,
     pub(super) displays: Mutex<Vec<String>>,
     pub(super) allowed: AtomicBool,
-    pub(super) enabled: AtomicBool,
 }
 
 impl Personal {
@@ -56,7 +55,6 @@ impl Personal {
             display: Mutex::default(),
             displays: Mutex::default(),
             allowed: AtomicBool::new(false),
-            enabled: AtomicBool::new(false),
         };
         if !peer.current(shared) {
             return Err(MobileError::Failed {
@@ -197,8 +195,10 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
     let _ = webrtc::run_session(signal, ice_servers, rx, || {}, Video(inner.clone(), run)).await;
     {
         let mut commands = inner.commands.lock().unwrap();
-        if !inner.current(run) { return; }
-        peer.enabled.store(false, Ordering::Release);
+        if !inner.current(run) {
+            return;
+        }
+        inner.input_enabled.store(false, Ordering::Release);
         peer.allowed.store(false, Ordering::Release);
         *commands = None;
     }

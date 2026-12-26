@@ -1,6 +1,9 @@
 //! Account sign-in flow and authenticated Cloud authority.
 pub use po_transport::auth::*;
 
+mod login;
+pub use login::LoginScope;
+
 #[cfg(test)]
 mod main_flow;
 

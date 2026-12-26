@@ -234,3 +234,77 @@ async fn an_unplugged_monitor_offers_only_valid_replacements_without_selecting_o
         server.await.unwrap();
     }
 }
+
+#[cfg(feature = "screen-webrtc")]
+#[tokio::test]
+async fn cancelling_a_viewer_ends_the_rtc_worker_even_while_the_input_sender_is_retained() {
+    use stream::{H264Decoder, H264Sink, StreamStats, webrtc::run_session};
+    #[derive(Clone)]
+    struct NoVideo;
+    impl H264Sink for NoVideo {
+        type Decoder = Self;
+        fn create_decoder(&self) -> Self {
+            Self
+        }
+        fn update_stats(&self, _: StreamStats) {}
+    }
+    impl H264Decoder for NoVideo {
+        fn decode_annex_b(&mut self, _: &[u8]) -> bool {
+            false
+        }
+    }
+    let (viewer, peer) = ScreenSocket::personal_pair();
+    let (controls, commands) = async_channel::bounded(1);
+    let ice = IceServerSpec {
+        urls: vec!["turn:127.0.0.1:9?transport=udp".into()],
+        username: Some("test".into()),
+        credential: Some("test".into()),
+    };
+    let viewer = tokio::spawn(run_session(viewer, vec![ice], commands, || {}, NoVideo));
+    let first = tokio::time::timeout(Duration::from_secs(5), peer.recv())
+        .await
+        .unwrap();
+    assert!(first.is_some());
+    assert!(!viewer.is_finished());
+    viewer.abort();
+    assert!(viewer.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(Duration::from_secs(2), controls.closed())
+        .await
+        .expect("RTC worker kept accepting input after its viewer ended");
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while peer.recv().await.is_some() {}
+    })
+    .await
+    .expect("signaling stayed open after the viewer ended");
+}
+
+#[tokio::test]
+async fn a_screen_stops_on_login_change_but_an_on_device_view_only_stops_on_cancel() {
+    let personal = target(None, None);
+    let ScreenTarget::Personal { broker, .. } = &personal else {
+        unreachable!()
+    };
+    let local = ScreenTarget::Local(5900);
+    let cancel = Cancellation::default();
+    let external = personal.run_stream(&cancel, std::future::pending());
+    let internal = local.run_stream(&cancel, std::future::pending());
+    tokio::pin!(external, internal);
+    assert!(futures_util::poll!(&mut external).is_pending());
+    assert!(futures_util::poll!(&mut internal).is_pending());
+    crate::cloud_access::account::sign_in_again(broker, "alice");
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), external)
+            .await
+            .unwrap(),
+        Err(stream::TransportError::Auth)
+    );
+    assert_eq!(
+        personal
+            .run_stream(&cancel, async { panic!("stale stream must not start") })
+            .await,
+        Err(stream::TransportError::Auth)
+    );
+    assert!(futures_util::poll!(&mut internal).is_pending());
+    cancel.cancel();
+    assert_eq!(internal.await, Err(stream::TransportError::Closed));
+}

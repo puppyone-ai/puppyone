@@ -9,7 +9,7 @@ use std::time::Duration;
 use po_client::application::account::wake_policy::{
     ComputePlaneSnapshot, ComputeSurface, WakeReason, decide_wake,
 };
-use po_client::cloud_access::account::Cancellation;
+use po_client::cloud_access::account::{Cancellation, LoginScope};
 use po_client::cloud_access::computers::sandbox::{
     CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxError, SandboxTarget, ScreenAvailability,
 };
@@ -64,6 +64,8 @@ pub trait ScreenEvents: Send + Sync {
 
 struct Inner {
     shared: Arc<Shared>,
+    login: LoginScope,
+    input_enabled: AtomicBool,
     personal: Option<personal::Personal>,
     computer_id: String,
     rgba: bool,
@@ -94,15 +96,34 @@ impl Inner {
         self.pending.store(false, Ordering::Release);
     }
 
+    fn active(&self) -> bool {
+        !self.closed.load(Ordering::Acquire) && self.login.is_current()
+    }
+    fn current(&self, run: u64) -> bool {
+        self.active() && *self.run.lock().unwrap() == run
+    }
+    fn may_control(&self) -> bool {
+        self.active()
+            && matches!(*self.state.lock().unwrap(), ScreenState::Live { .. })
+            && self.personal.as_ref().is_none_or(|peer| {
+                peer.allowed.load(Ordering::Acquire) && peer.current(&self.shared)
+            })
+    }
     fn send(&self, command: ScreenCommand) {
-        if self.personal.as_ref().is_some_and(|peer| !peer.enabled.load(Ordering::Acquire)
-            || !peer.allowed.load(Ordering::Acquire) || !peer.current(&self.shared)) { return; }
-        if let Some(tx) = self.commands.lock().unwrap().as_ref() {
+        let commands = self.commands.lock().unwrap();
+        if self.input_enabled.load(Ordering::Acquire)
+            && self.may_control()
+            && let Some(tx) = commands.as_ref()
+        {
             let _ = tx.try_send(command);
         }
     }
-    fn current(&self, run: u64) -> bool {
-        !self.closed.load(Ordering::Acquire) && *self.run.lock().unwrap() == run
+    fn disconnect(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.cancel.lock().unwrap().cancel();
+        self.input_enabled.store(false, Ordering::Release);
+        *self.commands.lock().unwrap() = None;
+        self.clear_frame();
     }
 }
 
@@ -138,11 +159,21 @@ pub(crate) fn open_personal(shared: &Arc<Shared>, computer_id: String, events: A
     create(shared, computer_id, false, events, Some(peer))
 }
 
-fn create(shared: &Arc<Shared>, computer_id: String, rgba: bool, events: Arc<dyn ScreenEvents>, personal: Option<personal::Personal>) -> Result<Arc<LiveScreen>, MobileError> {
-    if shared.broker.signed_in_binding().is_none() {
-        return Err(MobileError::Failed { reason: "Signed out.".into() });
-    }
+fn create(
+    shared: &Arc<Shared>,
+    computer_id: String,
+    rgba: bool,
+    events: Arc<dyn ScreenEvents>,
+    personal: Option<personal::Personal>,
+) -> Result<Arc<LiveScreen>, MobileError> {
+    let login = LoginScope::capture(&shared.broker)
+        .filter(|_| personal.as_ref().is_none_or(|peer| peer.current(shared)))
+        .ok_or_else(|| MobileError::Failed {
+            reason: "Signed out.".into(),
+        })?;
     let inner = Arc::new(Inner {
+        login,
+        input_enabled: AtomicBool::new(false),
         personal,
         shared: shared.clone(),
         computer_id,
@@ -163,27 +194,42 @@ fn create(shared: &Arc<Shared>, computer_id: String, rgba: bool, events: Arc<dyn
 /// (Re)starts the stream; `reopen` reopens the computer's files when its
 /// sandbox went to sleep while the workspace handle stayed cached.
 fn start(inner: &Arc<Inner>, reason: Option<WakeReason>, reopen: bool) {
+    let cancel = Cancellation::default();
     let run = {
+        let mut commands = inner.commands.lock().unwrap();
+        if !inner.active() {
+            return;
+        }
         let mut run = inner.run.lock().unwrap();
         *run += 1;
+        std::mem::replace(&mut *inner.cancel.lock().unwrap(), cancel.clone()).cancel();
+        *commands = None;
+        inner.input_enabled.store(false, Ordering::Release);
         *run
     };
-    let cancel = Cancellation::default();
-    std::mem::replace(&mut *inner.cancel.lock().unwrap(), cancel.clone()).cancel();
-    *inner.commands.lock().unwrap() = None;
     inner.clear_frame();
     if let Some(peer) = &inner.personal {
-        peer.enabled.store(false, Ordering::Release);
         peer.allowed.store(false, Ordering::Release);
     }
     inner.set(run, ScreenState::Opening { stage: String::new() });
     let inner = inner.clone();
     crate::runtime::get().spawn(async move {
-        if inner.personal.is_some() {
-            return personal::stream(inner, run, cancel).await;
-        }
-        if let Some(target) = workspace_target(&inner, run, reason, reopen).await {
-            stream(&inner, run, target, cancel).await;
+        let playback = async {
+            if inner.personal.is_some() {
+                return personal::stream(inner.clone(), run, cancel.clone()).await;
+            }
+            if let Some(target) = workspace_target(&inner, run, reason, reopen).await {
+                stream(&inner, run, target, cancel.clone()).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {},
+            _ = inner.login.ended() => {
+                inner.disconnect();
+                inner.events.changed();
+            },
+            _ = playback => {},
         }
     });
 }
@@ -196,7 +242,13 @@ async fn workspace_target(
     reopen: bool,
 ) -> Option<SandboxTarget> {
     let id = inner.computer_id.clone();
-    files::open(&inner.shared, id.clone(), reason, reopen);
+    files::open_for(
+        &inner.shared,
+        inner.login.binding(),
+        id.clone(),
+        reason,
+        reopen,
+    );
     loop {
         if !inner.current(run) {
             return None;
@@ -213,7 +265,13 @@ async fn workspace_target(
                     inner.set(run, ScreenState::Asleep);
                     return None;
                 }
-                files::open(&inner.shared, id.clone(), reason, false);
+                files::open_for(
+                    &inner.shared,
+                    inner.login.binding(),
+                    id.clone(),
+                    reason,
+                    false,
+                );
             }
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -280,7 +338,10 @@ async fn stream(inner: &Arc<Inner>, run: u64, target: SandboxTarget, cancel: Can
         let _ = rfb::run_session(socket, rx, move || mark.store(true, Ordering::Release), Sink(inner.clone(), run)).await;
         {
             let mut commands = inner.commands.lock().unwrap();
-            if !inner.current(run) { return; }
+            if !inner.current(run) {
+                return;
+            }
+            inner.input_enabled.store(false, Ordering::Release);
             *commands = None;
         }
         if !inner.current(run) {
@@ -372,20 +433,40 @@ impl LiveScreen {
     }
 
     pub fn can_control(&self) -> bool {
-        !self.inner.closed.load(Ordering::Acquire) && matches!(self.state(), ScreenState::Live { .. })
-            && self.inner.personal.as_ref().is_none_or(|p| p.allowed.load(Ordering::Acquire) && p.current(&self.inner.shared))
+        self.inner
+            .commands
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|tx| !tx.is_closed())
+            && self.inner.may_control()
     }
 
     pub fn enable_input(&self, enabled: bool) -> bool {
-        if enabled && !self.can_control() { return false; }
-        let Some(peer) = &self.inner.personal else { return true };
-        peer.enabled.store(false, Ordering::Release);
-        let ok = self.inner.commands.lock().unwrap().as_ref().is_some_and(|tx| tx.try_send(ScreenCommand::Control(enabled)).is_ok());
-        peer.enabled.store(ok && enabled, Ordering::Release);
-        ok
+        let commands = self.inner.commands.lock().unwrap();
+        self.inner.input_enabled.store(false, Ordering::Release);
+        let Some(tx) = commands.as_ref() else {
+            return !enabled;
+        };
+        if tx.is_closed() || (enabled && !self.inner.may_control()) {
+            return false;
+        }
+        // Cloud RFB has no takeover command. Both transports still require
+        // an explicit live takeover here, and both release it on reconnect.
+        if self.inner.personal.is_some() && tx.try_send(ScreenCommand::Control(enabled)).is_err() {
+            if !enabled {
+                tx.close();
+            }
+            return false;
+        }
+        self.inner.input_enabled.store(enabled, Ordering::Release);
+        true
     }
 
     pub fn state(&self) -> ScreenState {
+        if !self.inner.active() {
+            return ScreenState::Unavailable;
+        }
         self.inner.state.lock().unwrap().clone()
     }
 
@@ -393,6 +474,9 @@ impl LiveScreen {
     pub fn take_frame(&self) -> Option<ScreenImage> {
         self.inner.pending.store(false, Ordering::Release);
         let frame = self.inner.latest.lock().unwrap().take()?;
+        if !self.inner.active() {
+            return None;
+        }
         let mut pixels = frame.bgra;
         if self.inner.rgba {
             for px in pixels.chunks_exact_mut(4) {
@@ -437,17 +521,14 @@ impl LiveScreen {
 
     /// Connects again; `wake` reopens an asleep computer's files first.
     pub fn retry(&self, wake: bool) {
-        if !self.inner.closed.load(Ordering::Acquire) {
+        if self.inner.active() {
             start(&self.inner, ComputeSurface::Screen.wake_reason(), wake);
         }
     }
 
     /// The screen left the phone's view: the stream ends.
     pub fn leave(&self) {
-        self.inner.closed.store(true, Ordering::Release);
-        self.inner.cancel.lock().unwrap().cancel();
-        *self.inner.commands.lock().unwrap() = None;
-        self.inner.clear_frame();
+        self.inner.disconnect();
     }
 }
 

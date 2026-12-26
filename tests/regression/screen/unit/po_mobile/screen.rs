@@ -53,6 +53,8 @@ fn make_screen(
     let events = RecordingScreenEvents::new();
     let (tx, rx) = async_channel::bounded::<ScreenCommand>(64);
     let inner = Arc::new(Inner {
+        login: LoginScope::capture(&shared.broker).unwrap(),
+        input_enabled: AtomicBool::new(false),
         personal: None,
         shared,
         computer_id: "comp-1".into(),
@@ -182,6 +184,14 @@ fn input_commands_enqueue_pointer_key_press_type_text_and_stop_after_leave() {
     let (broker, _browser) = account_fixture();
     let (screen, _events, rx) = make_screen(broker, false);
 
+    screen.inner.set(
+        1,
+        ScreenState::Live {
+            width: 640,
+            height: 480,
+        },
+    );
+    assert!(screen.enable_input(true));
     screen.pointer(320, 240, 1);
     screen.key(true, 0x0041);
     screen.key(false, 0x0041);
@@ -299,4 +309,57 @@ fn mobile_picker_keeps_a_single_alternative_after_unplug_and_numbers_the_active_
     assert_eq!(options[1].number, 2);
     assert!(options[1].selected);
     assert_eq!(choices(&ids[..1], Some("screen:two")), &options[..1]);
+}
+
+#[test]
+fn same_user_relogin_invalidates_the_cloud_screen_before_the_ui_notification() {
+    let (broker, _browser) = account_fixture();
+    let (screen, _, rx) = make_screen(broker.clone(), false);
+    let sink = Sink(screen.inner.clone(), 1);
+    let frame = ScreenFrame {
+        width: 1,
+        height: 1,
+        bgra: vec![0, 0, 0, 255],
+    };
+    sink.publish(frame.clone());
+    assert!(screen.enable_input(true));
+    po_client::cloud_access::account::sign_in_again(&broker, "alice");
+    screen.key(true, 65);
+    assert!(rx.try_recv().is_err());
+    assert!(!screen.accepts_frame(1));
+    assert!(screen.take_frame().is_none());
+    sink.publish(frame);
+    assert!(screen.take_frame().is_none());
+    assert!(!screen.can_control());
+    assert_eq!(screen.state(), ScreenState::Unavailable);
+    screen.retry(false);
+    assert_eq!(*screen.inner.run.lock().unwrap(), 1);
+}
+
+#[test]
+fn cloud_input_requires_an_explicit_live_takeover_and_stops_on_release() {
+    let (broker, _browser) = account_fixture();
+    let (screen, _, rx) = make_screen(broker, false);
+    assert!(!screen.enable_input(true));
+    screen.inner.set(
+        1,
+        ScreenState::Live {
+            width: 2,
+            height: 2,
+        },
+    );
+    screen.key(true, 65);
+    assert!(rx.try_recv().is_err());
+    assert!(screen.enable_input(true));
+    screen.key(true, 65);
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        ScreenCommand::Key {
+            down: true,
+            keysym: 65
+        }
+    );
+    assert!(screen.enable_input(false));
+    screen.key(true, 66);
+    assert!(rx.try_recv().is_err());
 }

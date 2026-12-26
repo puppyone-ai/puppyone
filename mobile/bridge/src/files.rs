@@ -172,9 +172,23 @@ pub(crate) fn state(shared: &Shared, id: &str) -> FilesState {
 /// Opens the computer's files when core's wake policy permits waking for
 /// `reason` (`None` = read-only browsing never wakes a sleeping computer).
 pub(crate) fn open(shared: &Arc<Shared>, id: String, reason: Option<WakeReason>, again: bool) {
+    let Some(binding) = shared.broker.signed_in_binding() else {
+        return;
+    };
+    open_for(shared, &binding, id, reason, again);
+}
+
+/// A queued screen retry cannot wake the same project under the next login.
+pub(crate) fn open_for(
+    shared: &Arc<Shared>,
+    owner: &Binding,
+    id: String,
+    reason: Option<WakeReason>,
+    again: bool,
+) {
     let (binding, run, cancel, old) = {
         let mut all = sessions(shared);
-        let Some(binding) = all.login.clone() else {
+        let Some(binding) = all.login.clone().filter(|current| current == owner) else {
             return;
         };
         let slot = all.slots.entry(id.clone()).or_default();

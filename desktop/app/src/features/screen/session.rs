@@ -158,8 +158,8 @@ impl MachineScreen {
                 let connected_screen = match opened {
                     Ok(session) => {
                         let active = this
-                            .update(cx, |s, _| {
-                                if s.generation != generation {
+                            .update(cx, |s, cx| {
+                                if s.generation != generation || !s.authorized(cx) {
                                     return false;
                                 }
                                 s.billing_requested = false;
@@ -282,7 +282,8 @@ impl MachineScreen {
                     }
                 });
                 let transport_slot = slot.clone();
-                let transport_job = cx.background_executor().spawn(async move {
+                let session_target = target.clone();
+                let playback = async move {
                     match connected_screen {
                         ConnectedScreen::Vnc(socket) => {
                             rfb::run_session(
@@ -335,6 +336,9 @@ impl MachineScreen {
                             .await
                         }
                     }
+                };
+                let transport_job = cx.background_executor().spawn(async move {
+                    session_target.run_stream(&stream_cancel, playback).await
                 });
 
                 let ui_this = this.clone();
@@ -345,7 +349,7 @@ impl MachineScreen {
                         };
                         let stats = slot.stats();
                         let ok = ui_this.update(cx, |s, cx| {
-                            if s.generation == generation {
+                            if s.generation == generation && s.authorized(cx) {
                                 s.stream_stats = stats;
                                 s.present_payload(payload, cx);
                             }

@@ -567,6 +567,9 @@ impl SandboxTarget {
     pub fn binding(&self) -> &Binding {
         &self.binding
     }
+    pub(crate) fn login_scope(&self) -> auth::LoginScope {
+        auth::LoginScope::pinned(&self.broker, &self.binding)
+    }
 }
 
 fn parse_ice_servers(value: &Value) -> Vec<IceServerSpec> {
