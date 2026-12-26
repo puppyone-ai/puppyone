@@ -1,7 +1,7 @@
 'use client';
 
 import { CommandBlock } from '@/features/files/components/access-points/connect-methods/CommandBlock';
-import { regenerateAccessSurfaceKey } from '@/lib/repoApi';
+import { regenerateAccessSurfaceKey } from '@/client/application/access/repository';
 import { useAuth } from '@/contexts/AccountProvider';
 import { repositoryTargetKey, sameRepositoryTarget, type RepositoryTarget } from '@puppyone/cloud-core';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';

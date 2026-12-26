@@ -1,4 +1,4 @@
-import type { SaasType } from '@/lib/oauthApi';
+import type { SaasType } from '@/client/application/imports/oauth';
 import type {
   SynchronizeBindingCreate as CreateWorkflowRequest,
   SynchronizeConfigField as WorkflowConfigField,
@@ -8,7 +8,7 @@ import type {
   SynchronizeProviderSpec as WorkflowProviderSpec,
   SynchronizeSourceResource as WorkflowSourceResource,
   SynchronizeStatusItem as WorkflowStatusItem,
-} from '@/lib/synchronizeApi';
+} from '@/client/application/imports/synchronize';
 
 export type BusyAction = 'refresh' | 'pause' | 'resume' | 'delete' | null;
 export type DetailMode = 'new' | 'detail';

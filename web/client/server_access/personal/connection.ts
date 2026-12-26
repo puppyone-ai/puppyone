@@ -1,6 +1,6 @@
 import { agentMessage } from '@/client/bindings/personal';
 import type { Port, Session } from '@/packages/ssh-wasm/ssh_core';
-import type { Run, RunEvent } from '@/client/application/personal/runTypes';
+import type { Run, RunEvent } from '@/client/application/personal/types';
 
 type Reply = { resolve: (result: unknown) => void; reject: (error: Error) => void };
 type Push = { subscription_id: string } & (

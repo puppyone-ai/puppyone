@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useAuth } from '@/contexts/AccountProvider';
-import { chatCore } from './core/chatCore';
-import { WebAgentClient } from './client';
-import { WebAgentController, EMPTY_STATE } from './controller';
+import { chatCore } from '@/client/application/agent/presentation/chatCore';
+import { WebAgentClient } from '@/client/application/agent/client';
+import { WebAgentController, EMPTY_STATE } from '@/client/application/agent/controller';
 
 const emptySubscribe = () => () => {};
 const emptySnapshot = () => EMPTY_STATE;

@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { Dots } from '@/components/loading';
-import { createImportJob, type ImportJob } from '@/lib/importApi';
-import { openOAuthPopup } from '@/lib/oauthApi';
+import { createImportJob, type ImportJob } from '@/client/application/imports/jobs';
+import { openOAuthPopup } from '@/client/application/imports/oauth';
 import { DialogBody, DialogHeader, DialogRoot, DialogSurface } from '@/components/ui/Dialog';
 import { BUTTON_HEIGHT } from '@/components/ui/buttonTokens';
 import { GitHubMark } from '@/features/projects/components/imports/github/GitHubMark';

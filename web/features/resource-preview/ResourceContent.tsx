@@ -4,7 +4,7 @@ import { FileViewer } from '@/lib/viewers/FileViewer';
 import { resolveViewer, type PreviewSource } from '@/lib/viewers/resolveViewer';
 import type { ViewerProps } from '@/lib/viewers/registry';
 import { isTextLikeCategory, resolveFormat } from '@/lib/fileFormats';
-import type { WorkspaceResource } from './resourceApi';
+import type { WorkspaceResource } from '@/client/application/repository/preview';
 import styles from './resource-preview.module.css';
 
 export type ResourceViewModes = Pick<ViewerProps, 'markdownViewMode' | 'csvViewMode' | 'htmlArtifactMode'>;

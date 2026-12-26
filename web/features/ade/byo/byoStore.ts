@@ -6,7 +6,7 @@
  * web ADE reflects Host capability status and refreshes on demand.
  */
 import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
-import { cloudCliCatalog, discoverAgents, type CliProviderId, type DiscoveredCli } from './api';
+import { cloudCliCatalog, discoverAgents, type CliProviderId, type DiscoveredCli } from '@/client/application/cloudComputers/cli';
 import { EMPTY_BYO_PROJECT, type ByoProjectState } from './readiness';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));

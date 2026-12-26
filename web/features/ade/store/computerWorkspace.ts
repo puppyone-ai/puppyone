@@ -1,4 +1,4 @@
-import { WebAgentClient } from '@/features/agent/runtime/client';
+import { WebAgentClient } from '@/client/application/agent/client';
 import type { CloudProjectFiles, CloudProjectFilesInput } from '@/features/cloud-files/cloudDataPort';
 
 /** One cloud project inside one account's pool. The Host client has no I/O

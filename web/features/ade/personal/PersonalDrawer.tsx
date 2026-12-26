@@ -1,7 +1,7 @@
 import { useDeployment } from '@/contexts/Deployment';
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, RotateCw } from 'lucide-react';
-import type { NodeInfo } from '@/lib/contentTreeApi';
+import type { NodeInfo } from '@/client/application/repository/published';
 import { PersonalSkeleton } from './PersonalSkeleton';
 import { PersonalComputerMark } from '../computer/PersonalComputer';
 import { DrawerFrame, DrawerHeader, DrawerSearchButton, DrawerToggle } from '../drawer/DrawerHeader';

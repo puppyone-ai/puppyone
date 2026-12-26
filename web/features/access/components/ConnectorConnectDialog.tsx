@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { DialogBody, DialogHeader, DialogRoot, DialogSurface } from '@/components/ui/Dialog';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { buildGitSyncPrompt, buildMcpSetupPrompt } from '@/lib/accessPointCliPrompt';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
 import { canonicalGitUrlForTarget } from '@/lib/gitRemote';
 import { isMcpProvider } from '@/lib/accessProviderRegistry';
 import { T } from '@/features/access/lib/tokens';

@@ -31,7 +31,7 @@ import {
   sortAccessSurfacesBuiltinFirst,
   type AccessSurface,
   type RepositoryView,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import { APP_Z_INDEX } from '@/lib/zIndex';
 import { ArrowLeft, BookOpen, ChevronRight, ExternalLink, Plus } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';

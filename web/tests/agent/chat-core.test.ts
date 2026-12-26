@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, expect, it, vi } from 'vitest';
 import * as bindings from '@/packages/client-wasm/client_core';
-import { chatCore, createChatCore, Frame } from '@/features/agent/runtime/core/chatCore';
-import { projectChatHistoryToRuns } from '@/features/agent/runtime/chatHistory';
-import { reduceLiveBatch } from '@/features/agent/runtime/liveBatch';
-import { replyParts } from '@/features/agent/runtime/replyParts';
-import { AgentProtocolError, type AgentRun, type AgentTool } from '@/features/agent/runtime/types';
+import { chatCore, createChatCore, Frame } from '@/client/application/agent/presentation/chatCore';
+import { projectChatHistoryToRuns } from '@/client/application/agent/chatHistory';
+import { reduceLiveBatch } from '@/client/application/agent/liveBatch';
+import { replyParts } from '@/client/application/agent/replyParts';
+import { AgentProtocolError, type AgentRun, type AgentTool } from '@/client/application/agent/types';
 import { makeRun, session } from './fixtures';
 
 beforeAll(async () => {

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { getErrorStatus } from '@/features/agent/runtime/errors';
+import { getErrorStatus } from '@/client/application/agent/errors';
 import { DrawerAction, DrawerSearchButton } from './DrawerHeader';
 import { RefreshCw } from 'lucide-react';
 import { AdeLoadingMark } from '../loading/AdeLoadingMark';
@@ -9,7 +9,7 @@ import { useWorkspacePreferences } from '@/lib/workspacePreferences';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 import { resolveDataTransferSnapshot, snapshotDataTransfer } from '@/lib/dropFiles';
 import type { PreviewTarget } from '../types';
-import type { NodeInfo } from '@/lib/contentTreeApi';
+import type { NodeInfo } from '@/client/application/repository/published';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useAdeFilesStatus } from './AdeFilesProvider';
 import {

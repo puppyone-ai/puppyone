@@ -1,9 +1,9 @@
 'use client';
 
 import { useCallback, useMemo } from 'react';
-import { nativeTextRevision } from '@/lib/workspaceFiles';
+import { nativeTextRevision } from '@/client/application/files/live';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
-import { type NodeType } from '@/lib/contentTreeApi';
+import { type NodeType } from '@/client/application/repository/published';
 import {
   useManualSave,
   type SaveStatus,
@@ -78,7 +78,7 @@ export function useEditorSaveSession({
         return;
       }
       const expected = identity === 'published' ? undefined : await nativeTextRevision(serverContent);
-      await files.writeFile(projectId, filePath, snapshot, nodeType, undefined, expected);
+      await files.writeFile(projectId, filePath, snapshot, nodeType, { baseRevision: expected });
     },
     [filePath, nodeType, projectId, saveContent, isContentReady, files, identity, serverContent],
   );

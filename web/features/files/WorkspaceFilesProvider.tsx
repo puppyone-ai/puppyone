@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import useSWR, {mutate} from 'swr';
-import { getErrorCode } from '@/features/agent/runtime/errors';
-import { billingMessage } from '@/features/cloud-files/openingFailure';
+import { getErrorCode } from '@/client/application/agent/errors';
+import { billingMessage } from '@/client/application/files/openingFailure';
 import { useAuth } from '@/contexts/AccountProvider';
 import { observeWorkspace, resumeWorkspace } from '@/client/application/workspace';
-import { createWorkspaceFiles, publishedFiles, workspaceStatus } from '@/lib/workspaceFiles';
+import { createWorkspaceFiles, publishedFiles, workspaceStatus } from '@/client/application/files/live';
 import { WorkspaceFilesContext as Context } from '@/lib/hooks/useWorkspaceFiles';
 
 function workspaceMessage(state: string) {

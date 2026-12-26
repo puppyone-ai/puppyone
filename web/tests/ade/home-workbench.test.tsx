@@ -91,12 +91,12 @@ vi.mock('@/lib/hooks/useData', () => ({
   refreshAllContentNodes: vi.fn(),
   refreshProjectHistory: vi.fn(),
 }));
-vi.mock('@/lib/projectsApi', async original => ({
-  ...(await original<typeof import('@/lib/projectsApi')>()),
+vi.mock('@/client/application/projects/catalog', async original => ({
+  ...(await original<typeof import('@/client/application/projects/catalog')>()),
   getProjects: vi.fn(async (orgId: string) => mocks.projectsByOrg[orgId] ?? []),
 }));
-vi.mock('@/lib/organizationsApi', async original => ({
-  ...(await original<typeof import('@/lib/organizationsApi')>()),
+vi.mock('@/client/application/projects/organizations', async original => ({
+  ...(await original<typeof import('@/client/application/projects/organizations')>()),
   getMembers: vi.fn(async () => [{ user_id: mocks.userId, role: 'owner', display_name: 'Owner' }]),
 }));
 vi.mock('@/client/browser/http', async original => ({
@@ -104,8 +104,8 @@ vi.mock('@/client/browser/http', async original => ({
   apiRawRequest: mocks.apiRaw,
   apiStreamRequest: mocks.apiStream,
 }));
-vi.mock('@/lib/contentTreeApi', async original => ({
-  ...(await original<typeof import('@/lib/contentTreeApi')>()),
+vi.mock('@/client/application/repository/published', async original => ({
+  ...(await original<typeof import('@/client/application/repository/published')>()),
   listDir: (...args: unknown[]) => mocks.publishedListDir(...args),
   readFile: (...args: unknown[]) => mocks.publishedReadFile(...args),
 }));

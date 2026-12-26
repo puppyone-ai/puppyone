@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Workbench } from '@/features/agent/workbench/AgentWorkbench';
 import { AgentWorkbenchController } from '@/features/agent/workbench/controller';
-import { WebAgentClient } from '@/features/agent/runtime/client';
-import type { AgentEvent, AgentRun, AgentSession, Submission } from '@/features/agent/runtime/types';
+import { WebAgentClient } from '@/client/application/agent/client';
+import type { AgentEvent, AgentRun, AgentSession, Submission } from '@/client/application/agent/types';
 import '@/app/globals.css';
 
 const sessions: AgentSession[] = ['Research notes', 'Organize project files', 'Review the writing plan'].map((title, index) => ({

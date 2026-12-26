@@ -15,7 +15,7 @@ export default defineConfig({
     { find: '@/lib/hooks/useData', replacement: ports },
     { find: '@/contexts/AccountProvider', replacement: ports },
     { find: '@/features/workspace/navigation', replacement: ports },
-    { find: '@/lib/projectsApi', replacement: ports },
+    { find: '@/client/application/projects/catalog', replacement: ports },
     { find: '@', replacement: root },
   ] },
   plugins: [{ name: 'resource-preview-fixture', enforce: 'pre', resolveId(source, importer) {

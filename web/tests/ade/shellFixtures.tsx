@@ -63,12 +63,12 @@ vi.mock('@/client/browser/http', async importOriginal => {
     apiStreamRequest: mocks.apiStream,
   };
 });
-vi.mock('@/lib/projectsApi', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/lib/projectsApi')>()),
+vi.mock('@/client/application/projects/catalog', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/client/application/projects/catalog')>()),
   deleteProject: mocks.deleteProject,
 }));
-vi.mock('@/lib/contentTreeApi', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/contentTreeApi')>();
+vi.mock('@/client/application/repository/published', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/client/application/repository/published')>();
   return {
     ...actual,
     listDir: (...args: unknown[]) => mocks.publishedListDir(...args),

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useAgent, AgentType } from '@/contexts/AgentContext';
-import type { Tool as DbTool } from '@/lib/mcpApi';
+import type { Tool as DbTool } from '@/client/application/access/mcp';
 import { ChatAgentConfig } from './configs/ChatAgentConfig';
 import { ScheduleAgentConfig } from './configs/ScheduleAgentConfig';
 import type { AgentConfigProps } from './configs/ChatAgentConfig';

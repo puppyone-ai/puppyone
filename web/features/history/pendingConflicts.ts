@@ -1,4 +1,4 @@
-import { listPendingConflicts, type PendingConflictSummary } from '@/lib/conflictApi';
+import { listPendingConflicts, type PendingConflictSummary } from '@/client/application/repository/conflicts';
 import type { ConflictItem, PendingReviewItem } from '@/lib/needsActionRegistry';
 import { workspaceKeys } from '@/lib/queryKeys';
 import { useMemo } from 'react';

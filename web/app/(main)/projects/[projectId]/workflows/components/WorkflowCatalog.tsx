@@ -14,7 +14,7 @@ import {
 import { ActionButton } from '@/components/ui/ActionButton';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { StatusIndicator, type StatusDotStatus } from '@/components/ui/StatusDot';
-import { oauth, openOAuthPopup, type OAuthStatusResponse } from '@/lib/oauthApi';
+import { oauth, openOAuthPopup, type OAuthStatusResponse } from '@/client/application/imports/oauth';
 import {
   DialogBody,
   DialogHeader,
@@ -27,7 +27,7 @@ import {
   type SynchronizeBinding as WorkflowConnection,
   type SynchronizeProviderSpec as WorkflowProviderSpec,
   type SynchronizeSourceResource as WorkflowSourceResource,
-} from '@/lib/synchronizeApi';
+} from '@/client/application/imports/synchronize';
 import {
   ConfigFieldInput,
   IconButton,

@@ -4,7 +4,7 @@ import {
   isAgentProvider,
   normalizeConnectorProvider,
 } from '@/lib/accessProviderRegistry';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
 
 export function providerLabel(provider: string): string {
   return getAccessProviderLabel(provider);

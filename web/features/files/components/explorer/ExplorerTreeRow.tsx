@@ -15,7 +15,7 @@ import {
 import type { ExplorerSidebarProps, MillerColumnItem } from '@/features/files/components/explorer/types';
 import type { ContentType } from '@/features/files/components/views/GridView';
 import type { FileImportTarget } from '@/features/files/hooks/useFileImport';
-import { directChildrenOf } from '@/lib/contentTreeApi';
+import { directChildrenOf } from '@/client/application/repository/published';
 import {
   resolveDataTransferSnapshot,
   snapshotDataTransfer,

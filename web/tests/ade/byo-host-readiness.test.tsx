@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ByoStatusStrip } from '@/features/ade/bench/AdeAgentPicker';
 import { byoStore } from '@/features/ade/byo/byoStore';
 import { cliReadiness } from '@/features/ade/byo/readiness';
-import { parseDiscoveredCli } from '@/features/ade/byo/api';
+import { parseDiscoveredCli } from '@/client/application/cloudComputers/cli';
 
 const raw = vi.hoisted(() => vi.fn());
 vi.mock('@/client/browser/http', () => ({ apiRawRequest: raw }));

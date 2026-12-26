@@ -66,7 +66,7 @@ export function signedResource(project: string, mode: 'inline' | 'download', url
   return signedApiResource(issuer.endpoint.replace(/\/sign$/, ''), url);
 }
 
-export function publicData<T>(operation: ['oauth.finish', string] | ['deployment.read'], body?: unknown) {
+export function publicData<T>(operation: ['oauth.finish', string] | ['deployment.read'] | ['samples.table', string, string], body?: unknown) {
   return execute(operation, '', (plan, login) => {
     if (plan.transport !== 'public' && plan.transport !== 'local') throw new Error('invalid_transport');
     return publicJson<T>(plan, login, body);

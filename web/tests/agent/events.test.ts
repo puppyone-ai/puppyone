@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readAgentEvents } from '@/features/agent/runtime/events';
+import { readAgentEvents } from '@/client/application/agent/events';
 import { eventResponse } from './fixtures';
 
 async function collect(response: Response) {

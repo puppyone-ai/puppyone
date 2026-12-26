@@ -24,7 +24,7 @@ import {
   rotateProjectShareToken,
   projectAllows,
   type ProjectMember,
-} from '@/lib/projectsApi';
+} from '@/client/application/projects/catalog';
 import { useTranslations } from 'next-intl';
 import { PageLoading, SkeletonBlock } from '@/components/loading';
 import { DialogRoot, DialogSurface } from '@/components/ui/Dialog';

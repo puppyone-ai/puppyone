@@ -116,6 +116,7 @@
   "oauth.finish": ["POST", "/api/v1/oauth/{provider}/callback", "public"],
   "oauth.status": ["GET", "/api/v1/oauth/{provider}/status"],
   "oauth.disconnect": ["DELETE", "/api/v1/oauth/{provider}/disconnect"],
+  "samples.table": ["GET", "/data/projects/{project}/{table}.json", "local"],
   "deployment.read": ["GET", "/api/deployment", "local"],
   "account.methods": ["GET", "/api/v1/auth/methods", "public"],
   "account.initialize": ["POST", "/api/v1/auth/initialize", "login"],

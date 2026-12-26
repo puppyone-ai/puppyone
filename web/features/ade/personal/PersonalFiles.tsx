@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, RotateCw } from 'lucide-react';
-import { entryToNodeInfo, type NodeInfo } from '@/lib/contentTreeApi';
+import { entryToNodeInfo, type NodeInfo } from '@/client/application/repository/published';
 import { useWorkspacePreferences } from '@/lib/workspacePreferences';
 import { DrawerBreadcrumbBar } from '../drawer/DrawerFilesExtras';
 import { FilesBody, FilesSubbar } from '../drawer/DrawerFilesViews';

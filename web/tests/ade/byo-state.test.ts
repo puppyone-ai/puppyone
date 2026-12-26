@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCliAgentId, parseDiscoveredCli, type DiscoveredCli } from '@/features/ade/byo/api';
+import { parseCliAgentId, parseDiscoveredCli, type DiscoveredCli } from '@/client/application/cloudComputers/cli';
 import { terminalStateOf } from '@/features/ade/byo/byoRecord';
 import { cliReadiness, EMPTY_BYO_PROJECT, preferredAuthMethod } from '@/features/ade/byo/readiness';
 import { byoErrorText } from '@/features/ade/byo/errors';

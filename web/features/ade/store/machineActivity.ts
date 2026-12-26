@@ -1,5 +1,5 @@
 import { providerMarkId } from '@/lib/providerMarks';
-import { pendingQuestion, runActive } from '@/features/agent/runtime/types';
+import { pendingQuestion, runActive } from '@/client/application/agent/types';
 import type {
   AdeCard,
   AdeSessionRef,

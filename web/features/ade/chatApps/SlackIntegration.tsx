@@ -5,7 +5,7 @@ import { ModalPortal } from '@/components/ui/ModalPortal';
 import { APP_Z_INDEX } from '@/lib/zIndex';
 import { useAdeI18n } from '../i18n';
 import { AddToChatDialog } from './AddToChatDialog';
-import { chatAppsApi, type ChatsOverview } from './api';
+import { chatAppsApi, type ChatsOverview } from '@/client/application/agent/chatApps';
 import { PlatformMark } from './chatParts';
 
 type Computer = { id: string; name: string };

@@ -23,12 +23,12 @@ import { useHistoryReconciliation } from '@/features/history/useHistoryReconcili
 import { useSessionValue } from '@/features/workspace/session';
 import {
   getProjectHistory
-} from '@/lib/contentTreeApi';
+} from '@/client/application/repository/published';
 import { useProject } from '@/lib/hooks/useData';
 import type {
   ResolvedResult
 } from '@/lib/needsActionRegistry';
-import { projectAllows } from '@/lib/projectsApi';
+import { projectAllows } from '@/client/application/projects/catalog';
 import { workspaceKeys } from '@/lib/queryKeys';
 import { Clock3, GitCommitHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

@@ -15,7 +15,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/contexts/AccountProvider', () => ({
   useAuth: () => ({ session: fixture.session, isAuthReady: fixture.ready }),
 }));
-vi.mock('@/lib/projectsApi', () => ({ getProject: fixture.getProject }));
+vi.mock('@/client/application/projects/catalog', () => ({ getProject: fixture.getProject }));
 
 import { OpenInPuppyOnePage } from '@/features/chat-apps/OpenInPuppyOnePage';
 import { desktopProjectUrl, desktopSchemeForHost, webAgentUrl } from '@/features/chat-apps/desktop-link';

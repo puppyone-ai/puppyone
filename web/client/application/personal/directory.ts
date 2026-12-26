@@ -1,20 +1,7 @@
-import type { PersonalSession, Turn } from '@/client/application/personal/session';
-import type { Run } from './runTypes';
+import type { PersonalSession } from './session';
+import type { Chat, Project, Directory, Page, Run, Turn } from './types';
+export type { Chat, Directory, Page, Provider, ProviderModel, Run, RunEvent } from './types';
 
-export type { Run, RunEvent } from './runTypes';
-
-export interface Chat { id: string; title?: string; projectId?: string; providerId?: string; updatedAt?: string; archived?: boolean; historyOnly?: boolean }
-interface Project { id: string; name: string; kind?: 'chats' | 'workspace' | 'custom' }
-export interface Directory { sessions: Chat[]; projects: Project[] }
-export interface Page { next: number; directory: Directory & { revision: string } }
-export interface ProviderModel {
-  id: string; displayName?: string; isDefault?: boolean;
-  reasoningEfforts?: string[]; defaultReasoningEffort?: string;
-}
-export interface Provider {
-  id: string; iconKey?: string; displayName: string; models?: string[];
-  modelInfos?: ProviderModel[]; modes?: string[];
-}
 export async function readDirectory(client: PersonalSession): Promise<Directory> {
   let revision = '';
   let projects: Project[] = [];

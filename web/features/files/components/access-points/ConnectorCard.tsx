@@ -15,7 +15,7 @@ import {
   COLOR_FG_DIM,
 } from '@/features/files/components/access-points/tokens';
 import type { ProviderIconLookup } from '@/features/files/components/access-points/types';
-import type { AccessSurface } from '@/lib/repoApi';
+import type { AccessSurface } from '@/client/application/access/repository';
 import { useMemo, useState } from 'react';
 
 /**

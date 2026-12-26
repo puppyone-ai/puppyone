@@ -1,5 +1,5 @@
 import { loadedClient } from './runtime';
-import type { Turn } from '../application/personal/session';
+import type { Turn } from '../application/personal/types';
 
 type AgentIntent =
   | { kind: 'inspectAgent'; runtime?: string; refresh: boolean }

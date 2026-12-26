@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebAgentClient } from '@/features/agent/runtime/client';
-import { WebAgentController } from '@/features/agent/runtime/controller';
-import type { AgentEvent } from '@/features/agent/runtime/types';
+import { WebAgentClient } from '@/client/application/agent/client';
+import { WebAgentController } from '@/client/application/agent/controller';
+import type { AgentEvent } from '@/client/application/agent/types';
 import { makeRun, session } from './fixtures';
 
 let client: WebAgentClient;

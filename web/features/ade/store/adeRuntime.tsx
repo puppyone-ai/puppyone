@@ -38,8 +38,8 @@ import { refreshProjects, upsertProjectCache, useProjects } from '@/lib/hooks/us
 import {
   deleteProject,
   type ProjectInfo,
-} from '@/lib/projectsApi';
-import type { OrgMember, OrganizationInfo } from '@/lib/organizationsApi';
+} from '@/client/application/projects/catalog';
+import type { OrgMember, OrganizationInfo } from '@/client/application/projects/organizations';
 import type { AdeLibraryStore, AdeLibraryState } from './libraryStore';
 import type { AdeMachinePool, MachinePoolSnapshot } from './machinePool';
 import type {

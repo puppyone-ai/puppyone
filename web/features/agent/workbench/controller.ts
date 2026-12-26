@@ -1,7 +1,7 @@
-import { WebAgentClient } from '../runtime/client';
-import { WebAgentController } from '../runtime/controller';
-import { EMPTY_SAVED, readConversation } from '../runtime/persistence';
-import type { AgentSession } from '../runtime/types';
+import { WebAgentClient } from '@/client/application/agent/client';
+import { WebAgentController } from '@/client/application/agent/controller';
+import { EMPTY_SAVED, readConversation } from '@/client/application/agent/persistence';
+import type { AgentSession } from '@/client/application/agent/types';
 
 export type WorkbenchAgent = { id: string; name: string };
 export type ChatTab = { id: string; kind: 'chat'; agentId: string };

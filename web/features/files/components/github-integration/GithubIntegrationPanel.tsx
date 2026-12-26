@@ -30,12 +30,12 @@ import { T } from '@/features/files/components/github-integration/tokens';
 import {
   getSynchronizeGithubBinding,
   type SynchronizeGithubBinding,
-} from '@/lib/synchronizeGithubApi';
+} from '@/client/application/imports/github';
 import {
   getGithubStatus as getOauthGithubStatus,
   connectGithub as startGithubOAuth,
   type OAuthStatusResponse,
-} from '@/lib/oauthApi';
+} from '@/client/application/imports/oauth';
 import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useState } from 'react';
 import useSWR from 'swr';

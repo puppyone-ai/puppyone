@@ -4,7 +4,7 @@
  * Cloud CLI turns now run through the same owner-only Host HTTP/SSE proxy
  * (`/api/v1/projects/{project_id}/host/*`) as built-in Agent turns.
  */
-import type { AgentSession } from '@/features/agent/runtime/types';
+import type { AgentSession } from '@/client/application/agent/types';
 import type { HostChatSummary } from '../byo/byoRecord';
 
 export function byoSummaryToSession(summary: HostChatSummary, ownerUserId: string | null): AgentSession {

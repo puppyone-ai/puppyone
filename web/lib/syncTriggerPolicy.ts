@@ -1,4 +1,4 @@
-import type { SynchronizeProviderSpec as ConnectorSpec } from './synchronizeApi';
+import type { SynchronizeProviderSpec as ConnectorSpec } from '../client/application/imports/synchronize';
 
 export type SyncModeType = 'manual' | 'scheduled' | 'realtime';
 

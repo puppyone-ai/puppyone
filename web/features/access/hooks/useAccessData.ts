@@ -37,7 +37,7 @@ import {
   updateAccessSurface,
   type AccessSurface,
   type RepositoryView,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import {
   getAccessProviderSortRank,
   isAgentProvider,

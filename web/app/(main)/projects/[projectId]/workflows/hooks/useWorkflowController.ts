@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import useSWR from 'swr';
-import { openOAuthPopup } from '@/lib/oauthApi';
+import { openOAuthPopup } from '@/client/application/imports/oauth';
 import {
   createSynchronizeBinding as createWorkflow,
   deleteSynchronizeBinding as deleteWorkflowConnection,
@@ -16,7 +16,7 @@ import {
   updateSynchronizeTrigger as updateWorkflowTrigger,
   type SynchronizeBinding as WorkflowConnection,
   type SynchronizeSourceResource as WorkflowSourceResource,
-} from '@/lib/synchronizeApi';
+} from '@/client/application/imports/synchronize';
 import {
   buildCreateWorkflowRequest,
   buildRecentRuns,

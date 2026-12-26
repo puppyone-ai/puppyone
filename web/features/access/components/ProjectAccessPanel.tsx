@@ -8,12 +8,12 @@ import { PageLoading } from '@/components/loading';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { useProjectSession } from '@/features/workspace/session';
 import { useProject } from '@/lib/hooks/useData';
-import { projectAllows } from '@/lib/projectsApi';
+import { projectAllows } from '@/client/application/projects/catalog';
 import {
   enableTargetAccess,
   repositoryViewKey,
   type RepositoryView,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import { useAccessData } from '@/features/access/hooks/useAccessData';
 import { CreateAccessModal } from '@/features/access/components/CreateAccessModal';
 import { ScopeSidebar } from '@/features/access/components/ScopeSidebar';

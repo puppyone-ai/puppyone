@@ -6,9 +6,9 @@ import { transcriptSteps, workGroups, workSummary } from '@/features/ade/bench/t
 import { useToolProgress } from '@/features/ade/bench/useToolProgress';
 import { useTranscriptScroll } from '@/features/ade/bench/useTranscriptScroll';
 import { translateAde } from '@/features/ade/i18n';
-import { replyParts } from '@/features/agent/runtime/replyParts';
-import { toolState } from '@/features/agent/runtime/toolState';
-import type { AgentTool } from '@/features/agent/runtime/types';
+import { replyParts } from '@/client/application/agent/replyParts';
+import { toolState } from '@/client/application/agent/toolState';
+import type { AgentTool } from '@/client/application/agent/types';
 
 const call = (id: string, name = 'bash', input: AgentTool['input'] = { command: id },
   state: AgentTool['state'] = 'completed'): AgentTool => ({ name, input, call_id: id, state });

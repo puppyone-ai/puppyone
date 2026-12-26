@@ -1,4 +1,4 @@
-import type { TreeEntry } from '@/lib/contentTreeApi';
+import type { TreeEntry } from '@/client/application/repository/published';
 import type { DashboardResource } from '@puppyone/cloud-core';
 
 export type { ResourceDashboard as ProjectDashboard } from '@puppyone/cloud-core';

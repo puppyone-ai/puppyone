@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { useAgent, type SavedAgent } from '@/contexts/AgentContext';
 import { agentConfigurations } from '@/client/application/agentConfigurations';
-import { pauseAgent, resumeAgent } from '@/lib/agentApi';
+import { pauseAgent, resumeAgent } from '@/client/application/access/agents';
 import { PageLoading } from '@/components/loading';
 import { IconButton } from '@/components/ui/IconButton';
 import { CountBadge } from '@/components/ui/CountBadge';

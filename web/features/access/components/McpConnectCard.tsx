@@ -2,8 +2,8 @@
 
 import { useCallback, useState } from 'react';
 import { StatusIndicator } from '@/components/ui/StatusDot';
-import { createMcpEndpoint, type McpEndpoint } from '@/lib/mcpEndpointsApi';
-import type { RepositoryView } from '@/lib/repoApi';
+import { createMcpEndpoint, type McpEndpoint } from '@/client/application/access/mcpEndpoints';
+import type { RepositoryView } from '@/client/application/access/repository';
 import { T } from '@/features/access/lib/tokens';
 import { ProviderIcon } from '@/features/access/components/icons';
 

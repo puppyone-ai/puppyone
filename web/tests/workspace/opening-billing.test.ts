@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { waitForCompute } from '@/features/ade/byo/byoTurn';
-import { createCloudWorkspaceSession } from '@/features/cloud-files/workspaceSession';
+import { createCloudWorkspaceSession } from '@/client/application/files/session';
 
 const api = vi.hoisted(() => vi.fn());
 vi.mock('@/client/browser/http', () => ({ apiRawRequest: api }));

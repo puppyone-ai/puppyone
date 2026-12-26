@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { buildDiffPreview, DIFF_MAX_ROWS } from '@/features/history/diffModel';
-import type { FileVersionDetail } from '@/lib/contentTreeApi';
+import type { FileVersionDetail } from '@/client/application/repository/published';
 const file = (text: string): FileVersionDetail => ({ path: 'a.md', commit_id: 'a', type: 'markdown', content_text: text });
 it('preserves both line numbers for a small modification', () => {
   const result = buildDiffPreview({ op: 'modified', previous: file('a\nb\nc'), current: file('a\nB\nc') });

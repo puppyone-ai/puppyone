@@ -6,7 +6,7 @@ import { useAuth } from '@/contexts/AccountProvider';
 import {
   joinProjectViaShareToken,
   type ProjectShareJoinResult,
-} from '@/lib/projectsApi';
+} from '@/client/application/projects/catalog';
 import { Dots } from '@/components/loading';
 
 /**

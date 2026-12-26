@@ -1,4 +1,4 @@
-import { McpToolPermissions } from '@/lib/mcpApi';
+import { McpToolPermissions } from '@/client/application/access/mcp';
 
 export type JsonValue =
   | string

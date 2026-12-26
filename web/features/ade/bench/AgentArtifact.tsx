@@ -1,4 +1,4 @@
-import type { RunArtifact } from '@/features/agent/runtime/types';
+import type { RunArtifact } from '@/client/application/agent/types';
 import { AdeFileChipCard } from './AdeArtifactCard';
 
 /** Never infer executable markup from a title, path or blob. Inline HTML uses the existing sandboxed preview. */

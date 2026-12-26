@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProjectHeaderContribution, ProjectWorkspaceShell } from '@/components/project/ProjectWorkspaceShell';
 import { ProjectSessionProvider, useWorkspaceChat } from '@/features/workspace/session';
 import ProjectSettingsDialog from '@/components/project/ProjectSettingsDialog';
-import { updateProject } from '@/lib/projectsApi';
+import { updateProject } from '@/client/application/projects/catalog';
 
 const fixture = vi.hoisted(() => ({
   project: { id: 'p', name: '合同合集', org_id: 'org', bound_git_branch: 'main', visibility: 'org', capabilities: ['project.settings.manage', 'project.member.manage'] },
@@ -24,8 +24,8 @@ vi.mock('@/lib/hooks/useData', () => ({
   refreshProjects: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('swr', () => ({ default: () => ({ data: [], isLoading: false, mutate: vi.fn().mockResolvedValue(undefined) }) }));
-vi.mock('@/lib/projectsApi', async importOriginal => ({
-  ...await importOriginal<typeof import('@/lib/projectsApi')>(),
+vi.mock('@/client/application/projects/catalog', async importOriginal => ({
+  ...await importOriginal<typeof import('@/client/application/projects/catalog')>(),
   getProjectShareInfo: vi.fn().mockResolvedValue({ share_token: null }),
   updateProject: vi.fn().mockResolvedValue(undefined),
 }));

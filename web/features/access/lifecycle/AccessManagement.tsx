@@ -3,8 +3,8 @@
 import { useRef, useState } from 'react';
 import useSWR from 'swr';
 import { useAuth } from '@/contexts/AccountProvider';
-import { workspaceStatus } from '@/lib/workspaceFiles';
-import { access, loadAccess, newInvitation, invitationLink, type Invitation, type AccessRecord } from './api';
+import { workspaceStatus } from '@/client/application/files/live';
+import { access, loadAccess, newInvitation, invitationLink, type Invitation, type AccessRecord } from '@/client/application/access/invitations';
 import styles from './lifecycle.module.css';
 
 const describe = (record: AccessRecord) => record.target_kind === 'workspace'

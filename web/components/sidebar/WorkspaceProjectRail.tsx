@@ -6,7 +6,7 @@ import clsx from 'clsx';
 import { Cloud, LoaderCircle, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
 
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
-import type { ProjectInfo } from '@/lib/projectsApi';
+import type { ProjectInfo } from '@/client/application/projects/catalog';
 import UserMenuPanel from '@/components/UserMenuPanel';
 import { SkeletonBlock } from '@/components/loading';
 import { useWorkspaceActions } from '@/features/workspace/responsive';

@@ -10,7 +10,7 @@
 
 import React, { use, useState, useMemo } from 'react';
 import { StatusDot } from '@/components/ui/StatusDot';
-import { getProjectAuditLogs } from '@/lib/contentTreeApi';
+import { getProjectAuditLogs } from '@/client/application/repository/published';
 import { PageLoading } from '@/components/loading';
 import { CHROME_LABEL_TYPOGRAPHY } from '@/lib/uiTypography';
 import useSWR from 'swr';

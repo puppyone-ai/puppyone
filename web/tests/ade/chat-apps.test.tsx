@@ -8,7 +8,7 @@ import {
   type ChatAppsApi,
   type ChatsOverview,
   type SlackChannels,
-} from '@/features/ade/chatApps/api';
+} from '@/client/application/agent/chatApps';
 import { ChatAddFlow, matchingChannels, seat, WAIT_MS } from '@/features/ade/chatApps/addFlow';
 import { AddToChatDialog } from '@/features/ade/chatApps/AddToChatDialog';
 import { SlackIntegration } from '@/features/ade/chatApps/SlackIntegration';
@@ -104,7 +104,7 @@ describe('chat apps API (desktop workspace/cloud/chat_apps.rs)', () => {
 
   it('binds a Slack channel with the chosen rule and the window language', async () => {
     api.raw.mockResolvedValueOnce(chat());
-    const { chatAppsApi } = await import('@/features/ade/chatApps/api');
+    const { chatAppsApi } = await import('@/client/application/agent/chatApps');
     await chatAppsApi.bind('p1', 'w1', 'C1', 'members', 'zh-CN');
     expect(api.raw).toHaveBeenCalledWith('/api/v1/projects/p1/chat-apps/conversations', {
       method: 'POST',

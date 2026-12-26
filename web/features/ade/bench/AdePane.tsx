@@ -2,19 +2,19 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Columns2, Rows2, X } from 'lucide-react';
-import { chatCore } from '@/features/agent/runtime/core/chatCore';
-import { runActive, runStopping } from '@/features/agent/runtime/types';
+import { chatCore } from '@/client/application/agent/presentation/chatCore';
+import { runActive, runStopping } from '@/client/application/agent/types';
 import { MAX_CARD_PANES, type DropEdge } from '../store/paneTree';
 import { extractFileMentions } from './fileMentions';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { PlaceTray } from './PlaceTray';
 import { AdeComposer } from './AdeComposer';
 import { ChatPane, ChatLauncher, Conversation } from './ChatPane';
-import { slackMessage } from '../chatApps/api';
+import { slackMessage } from '@/client/application/agent/chatApps';
 import type { AdeCard, AdeSessionRef } from '../types';
 import { useAdeI18n } from '../i18n';
 import { isComposingKey } from '../keys';
-import { parseCliAgentId, type CliProviderId } from '../byo/api';
+import { parseCliAgentId, type CliProviderId } from '@/client/application/cloudComputers/cli';
 import { useByoStore, useByoProject } from '../byo/byoStore';
 import { cliReadiness } from '../byo/readiness';
 import { providerOf, type CardProvider } from '../sidebar/sidebarHelpers';

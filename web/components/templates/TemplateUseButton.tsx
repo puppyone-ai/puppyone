@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { refreshProjects } from '@/lib/hooks/useData';
-import { instantiateTemplate } from '@/lib/templatesApi';
+import { instantiateTemplate } from '@/client/application/projects/templates';
 import { useOrganization } from '@/contexts/OrganizationContext';
 
 interface TemplateUseButtonProps {

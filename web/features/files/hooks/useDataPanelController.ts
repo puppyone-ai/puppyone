@@ -18,7 +18,7 @@ import {
   repositoryViewKey,
   type AccessSurface,
   type RepositoryView,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 
 function normalizeAccessPath(path: string | null | undefined): string {
   return (path ?? '').trim().replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');

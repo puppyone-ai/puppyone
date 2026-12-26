@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({ token: vi.fn(), head: vi.fn(), history: vi.fn() }));
 vi.mock('@/client/browser/credentials', () => ({ accessToken: api.token }));
 import { retireLogin } from '@/client/application/login';
-vi.mock('@/lib/contentTreeApi', () => ({ getProjectHead: api.head, getProjectHistory: api.history }));
-import { subscribeVersionNotifications, _resetAllForTests } from '@/lib/versionWebSocketClient';
+vi.mock('@/client/application/repository/published', () => ({ getProjectHead: api.head, getProjectHistory: api.history }));
+import { subscribeVersionNotifications, _resetAllForTests } from '@/client/application/repository/changes';
 
 class Socket {
   static instances: Socket[] = [];

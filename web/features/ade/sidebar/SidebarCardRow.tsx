@@ -6,7 +6,7 @@ import type { AdeSidebarCardMark } from '@/lib/workspacePreferences';
 import { memberAvatarColor, memberAvatarInitial } from '../livery/liveryEngine';
 import { CardMark } from './CardMark';
 import { PlatformMark } from '../chatApps/chatParts';
-import { slackMessage } from '../chatApps/api';
+import { slackMessage } from '@/client/application/agent/chatApps';
 import { useSlackOrigin } from '../store/adeRuntime';
 import { SessionRow, TwoLineBody } from './SessionList';
 import { StatusMark } from './StatusMark';

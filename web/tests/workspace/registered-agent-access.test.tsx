@@ -4,12 +4,12 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { AccessManagement } from '@/features/access/lifecycle/AccessManagement';
 import { AccessInvitation } from '@/features/access/lifecycle/AccessInvitation';
 import { apiRawRequest } from '@/client/browser/http';
-import { invitationLink, readInvitation } from '@/features/access/lifecycle/api';
+import { invitationLink, readInvitation } from '@/client/application/access/invitations';
 
 const auth = vi.hoisted(() => ({ userId: 'owner', session: { revision: 1, user: { id: 'owner', is_anonymous: false } }, isAuthReady: true }));
 vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => auth }));
 vi.mock('@/client/browser/http', () => ({ apiRawRequest: vi.fn() }));
-vi.mock('@/lib/workspaceFiles', () => ({ workspaceStatus: async () => ({ workspace: { id: 'workspace-1', state: 'running' } }) }));
+vi.mock('@/client/application/files/live', () => ({ workspaceStatus: async () => ({ workspace: { id: 'workspace-1', state: 'running' } }) }));
 const token = `pai_${'a'.repeat(43)}`;
 const initial = { id: 'request-1', state: 'pending', registration_name: 'Agent B', registration_id: 'client-1',
   applicant_user_id: 'guest', channels: ['ssh'], capabilities: ['workspace.read', 'workspace.write', 'workspace.shell'], target_kind: 'workspace' };
@@ -78,7 +78,7 @@ it('rejects an invitation for another service before making access requests', ()
 });
 
 it('resuming a paused workspace is a separate, explicit capability in the invitation', async () => {
-  const { newInvitation } = await import('@/features/access/lifecycle/api');
+  const { newInvitation } = await import('@/client/application/access/invitations');
   expect(newInvitation('workspace-1').capabilities).toEqual(['workspace.read', 'workspace.write', 'workspace.shell']);
   expect(newInvitation('workspace-1', true, true).capabilities).toContain('workspace.wake');
   expect(newInvitation(undefined, true, true).capabilities).toEqual(['repository.read']);

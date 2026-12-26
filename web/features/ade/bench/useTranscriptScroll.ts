@@ -1,5 +1,5 @@
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentRun } from '@/features/agent/runtime/types';
+import type { AgentRun } from '@/client/application/agent/types';
 
 /** Per-pane stickiness. A layout change isn't an explicit request to leave the live edge. */
 export function useTranscriptScroll(tail: AgentRun | undefined) {

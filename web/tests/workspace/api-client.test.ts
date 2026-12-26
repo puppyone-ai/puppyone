@@ -41,7 +41,7 @@ it('reads the actual workspace JSON contract through authenticated transport', a
     .mockResolvedValueOnce(reply({ revision: 'next' }));
   vi.stubGlobal('fetch', fetch);
   auth.refreshSession.mockResolvedValue({ data: { session: { ...session, access_token: 'refreshed' } } });
-  const { workspaceStatus, createWorkspaceFiles } = await import('@/lib/workspaceFiles');
+  const { workspaceStatus, createWorkspaceFiles } = await import('@/client/application/files/live');
   expect(await workspaceStatus('p')).toEqual({ workspace: null });
   expect(await workspaceStatus('p')).toEqual({ workspace });
   const files = createWorkspaceFiles(workspace);
@@ -177,7 +177,7 @@ it('uses the admitted project for byte reads and native media tickets', async ()
 it('keeps the upload proxy path fixed and escapes task identifiers', async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json({ status: 'done' }));
   vi.stubGlobal('fetch', fetch);
-  const { getETLTaskStatus } = await import('@/lib/etlApi');
+  const { getETLTaskStatus } = await import('@/client/application/imports/tasks');
   await getETLTaskStatus('one&two');
   expect(fetch.mock.calls[0][0]).toBe('/api/ingest?path=tasks/one%26two&source_type=file');
   const { transfer } = await import('@/client/bindings/transfers');
@@ -188,7 +188,7 @@ it('keeps the upload proxy path fixed and escapes task identifiers', async () =>
 it('does not send an account token when accepting a connector callback', async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: { success: true } }));
   vi.stubGlobal('fetch', fetch);
-  const { oauth } = await import('@/lib/oauthApi');
+  const { oauth } = await import('@/client/application/imports/oauth');
   expect(await oauth.notion.callback('code')).toEqual({ success: true });
   const [url, options] = fetch.mock.calls[0];
   expect(url).toBe('/api/backend/api/v1/oauth/notion/callback');
@@ -214,7 +214,7 @@ const partInit = { task_id: 'file&one', filename: file.name, total_parts: 2, chu
 it('tracks actual progress and assembles out-of-order part completions under one owner', async () => {
   PartRequest.sent = [];
   vi.stubGlobal('XMLHttpRequest', PartRequest);
-  const { uploadParts } = await import('@/lib/uploadApi');
+  const { uploadParts } = await import('@/client/application/imports/uploads');
   const progress = vi.fn();
   const result = uploadParts(file, partInit, { onProgress: progress });
   await vi.advanceTimersByTimeAsync(0);
@@ -234,7 +234,7 @@ it('aborts multipart workers at logout without sending task ids through the next
   vi.stubGlobal('XMLHttpRequest', PartRequest);
   const fetch = vi.fn().mockResolvedValueOnce(Response.json({ files: [partInit] }));
   vi.stubGlobal('fetch', fetch);
-  const { uploadFiles } = await import('@/lib/uploadApi');
+  const { uploadFiles } = await import('@/client/application/imports/uploads');
   const result = uploadFiles({ projectId: 'p', files: [file], parentPath: null });
   const assertion = expect(result).rejects.toMatchObject({ name: 'AbortError' });
   await vi.advanceTimersByTimeAsync(0);
@@ -254,7 +254,7 @@ it('finalizes exactly once and returns mixed upload outcomes in original file or
       { task_id: 'b', status: 'failed', error: 'rejected' }, { task_id: 'a', status: 'completed' },
     ] }));
   vi.stubGlobal('fetch', fetch);
-  const { uploadFiles } = await import('@/lib/uploadApi');
+  const { uploadFiles } = await import('@/client/application/imports/uploads');
   const files = tasks.map(({ filename }) => new File([], filename));
   const results = await uploadFiles({ projectId: 'p', files, parentPath: null });
   expect(results.map(({ filename, status }) => [filename, status])).toEqual([['a', 'completed'], ['b', 'failed']]);

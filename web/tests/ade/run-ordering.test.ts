@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AdeLibraryStore } from '@/features/ade/store/libraryStore';
 import { AdeMachinePool } from '@/features/ade/store/machinePool';
-import type { AgentRun } from '@/features/agent/runtime/types';
+import type { AgentRun } from '@/client/application/agent/types';
 import { makeRun, session } from '../agent/fixtures';
 
 const api = vi.hoisted(() => ({ raw: vi.fn(), stream: vi.fn() }));

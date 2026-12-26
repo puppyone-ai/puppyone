@@ -114,7 +114,7 @@ describe('canonical Access surface client', () => {
         }
       }
     }
-    for (const dir of ['app', 'components', 'contexts', 'features', 'lib', 'packages/cloud-core/src']) scan(dir);
+    for (const dir of ['app', 'client', 'components', 'contexts', 'features', 'lib', 'packages/cloud-core/src']) scan(dir);
     expect(readFileSync('features/access/hooks/useAccessData.ts', 'utf8')).not.toMatch(/mcpEndpointToConnector|scopeByPath|listMcpEndpoints/);
   });
 });

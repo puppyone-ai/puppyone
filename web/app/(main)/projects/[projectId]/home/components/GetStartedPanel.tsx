@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/contexts/AccountProvider';
 import { canonicalProjectGitUrl } from '@/lib/gitRemote';
-import { uploadFiles as uploadFilesApi } from '@/lib/uploadApi';
+import { uploadFiles as uploadFilesApi } from '@/client/application/imports/uploads';
 import { useTaskActions } from '@/contexts/TaskProvider';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import {

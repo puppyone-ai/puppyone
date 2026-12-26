@@ -1,8 +1,8 @@
-import type { WebAgentClient } from '@/features/agent/runtime/client';
-import { AgentProtocolError, pendingQuestion, runActive, runCanApprove, type AgentRun } from '@/features/agent/runtime/types';
+import type { WebAgentClient } from '@/client/application/agent/client';
+import { AgentProtocolError, pendingQuestion, runActive, runCanApprove, type AgentRun } from '@/client/application/agent/types';
 import { adeT } from '../i18n';
 import type { AdeSessionRef, TranscriptSessionState } from '../types';
-import { parseCliAgentId } from '../byo/api';
+import { parseCliAgentId } from '@/client/application/cloudComputers/cli';
 import { providerMatches } from './agentAdmission';
 import { getErrorCode, getErrorStatus, sortRuns } from './machinePoolHelpers';
 

@@ -3,7 +3,7 @@ import { type ReactNode } from 'react';
 import { SWRConfig } from 'swr';
 import { expect, it, vi } from 'vitest';
 const list = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/conflictApi', () => ({ listPendingConflicts: list }));
+vi.mock('@/client/application/repository/conflicts', () => ({ listPendingConflicts: list }));
 import { usePendingItems } from '@/features/history/pendingConflicts';
 it('conflict and review selectors share one request without sharing results across projects', async () => {
   list.mockResolvedValue([

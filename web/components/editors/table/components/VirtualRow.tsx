@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef, useMemo } from 'react';
-import { McpToolPermissions } from '../../../../lib/mcpApi';
+import { McpToolPermissions } from '@/client/application/access/mcp';
 import { ValueRenderer } from './ValueRenderer';
 import { FlatNode, JsonValue } from '../types';
 import {

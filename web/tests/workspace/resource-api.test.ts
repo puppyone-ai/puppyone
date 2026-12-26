@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { readWorkspaceResource } from '@/features/resource-preview/resourceApi';
+import { readWorkspaceResource } from '@/client/application/repository/preview';
 
 const api = vi.hoisted(() => ({ apiRequest: vi.fn().mockResolvedValue({}) }));
 vi.mock('@/client/browser/http', () => api);

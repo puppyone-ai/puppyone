@@ -4,7 +4,7 @@ import { ResourceContent, resourceViewerId } from '@/features/resource-preview/R
 import { FileViewer } from '@/lib/viewers/FileViewer';
 import { resolveViewer } from '@/lib/viewers/resolveViewer';
 import { FileViewerModePicker } from '@/features/files/components/FileViewerHeaderActions';
-import type { WorkspaceResource } from '@/features/resource-preview/resourceApi';
+import type { WorkspaceResource } from '@/client/application/repository/preview';
 
 // Keep real adapters/editors; only replace Monaco's browser/worker boundary in jsdom.
 vi.mock('@monaco-editor/react', () => ({ default: (props: any) => <textarea aria-label="Code source"
@@ -12,7 +12,7 @@ vi.mock('@monaco-editor/react', () => ({ default: (props: any) => <textarea aria
   onChange={event => props.onChange?.(event.target.value)} /> }));
 vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: null }) }));
 const files = vi.hoisted(() => ({ raw: vi.fn(), inline: vi.fn() }));
-vi.mock('@/lib/contentTreeApi', () => ({ fetchRawBlob: files.raw, getInlinePreviewUrl: files.inline }));
+vi.mock('@/client/application/repository/published', () => ({ fetchRawBlob: files.raw, getInlinePreviewUrl: files.inline }));
 vi.mock('next/navigation', () => ({ useParams: () => ({}) }));
 
 function file(name: string, text: string, extra: Partial<WorkspaceResource> = {}): WorkspaceResource {

@@ -1,11 +1,11 @@
 'use client';
 
-import { raw as sendRaw } from '@/client/cloud_access/api';
+import { cloudWorkbench, type ComputerSettings } from '@/client/application/cloudComputers/workbench';
 import { adeT } from '../i18n';
-import { chatAppsApi } from '../chatApps/api';
-import { type LiveWorkspace } from '@/lib/workspaceFiles';
+import { chatAppsApi } from '@/client/application/agent/chatApps';
+import { type LiveWorkspace } from '@/client/application/files/live';
 import { ComputerWorkspace } from './computerWorkspace';
-import type { WebAgentClient } from '@/features/agent/runtime/client';
+import type { WebAgentClient } from '@/client/application/agent/client';
 import {
   pendingQuestion,
   type QuestionResolution,
@@ -14,7 +14,7 @@ import {
   type AgentRun,
   type AgentSession,
   type SessionVisibility,
-} from '@/features/agent/runtime/types';
+} from '@/client/application/agent/types';
 import type {
   AdeSessionRef,
   ComputeState,
@@ -44,9 +44,9 @@ import {
   type MachinePoolSnapshot,
   type WorkbenchStatusPayload,
 } from './machinePoolHelpers';
-import { createWorkbenchReader, fetchProjectSessionBundle, projectPresence, type PresencePayload, runSseObservationLoop, runWorkbenchWakeFlow, workspaceFromPayload } from './machinePoolNetwork';
+import { createWorkbenchReader, fetchProjectSessionBundle, projectPresence, runSseObservationLoop, runWorkbenchWakeFlow, workspaceFromPayload } from './machinePoolNetwork';
 import { controlFeedback, decisionKey, LiveApprovalQueue, questionKey, readSessionRuns, sendRunControl } from './machinePoolRun';
-import { parseCliAgentId, vmIsRunning, type CliProviderId } from '../byo/api';
+import { parseCliAgentId, vmIsRunning, type CliProviderId } from '@/client/application/cloudComputers/cli';
 import { startFailure } from '../byo/byoTurn';
 import { AgentAdmission, recoverReceipt } from './agentAdmission';
 
@@ -480,20 +480,9 @@ export class AdeMachinePool {
   /** Activate or toggle Cloud Computer desktop screen settings (`PUT /workbench/sandbox`). */
   async updateSandboxSettings(
     projectId: string,
-    patch: {
-      desktop?: boolean;
-      screen_stream?: boolean;
-      isolated_agent_sandboxes?: boolean;
-      apply_now?: boolean;
-    },
+    patch: ComputerSettings,
   ): Promise<WorkbenchSandboxInfo> {
-    const sandbox = await sendRaw<WorkbenchSandboxInfo>(
-      ['computers.configure', projectId],
-      {
-        body: JSON.stringify(patch),
-        timeoutMs: patch.apply_now ? 90_000 : undefined,
-      },
-    );
+    const sandbox = await cloudWorkbench.configure(projectId, patch);
     this.emit({
       sandbox: { ...this.snapshot.sandbox, [projectId]: sandbox },
     });
@@ -873,12 +862,7 @@ export class AdeMachinePool {
   async heartbeatPresence(projectId: string, activePath: string | null = null, leaving = false) {
     if (this.presenceUnsupported) return;
     try {
-      const payload = await sendRaw<PresencePayload>(
-        ['computers.presence', projectId],
-        {
-          body: JSON.stringify({ active_path: activePath, leaving }), keepalive: leaving,
-       },
-      );
+      const payload = await cloudWorkbench.presence(projectId, activePath, leaving);
       this.emit({ presence: { ...this.snapshot.presence, [projectId]: projectPresence(payload) } });
     } catch (error) {
       const status = getErrorStatus(error);

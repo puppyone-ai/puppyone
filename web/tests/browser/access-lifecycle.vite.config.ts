@@ -6,7 +6,7 @@ export default defineConfig({
   root,
   define: { 'process.env.NEXT_PUBLIC_API_URL': JSON.stringify('http://localhost:9090') },
   resolve: { alias: [
-    ...['@/contexts/AccountProvider', '@/client/browser/http', '@/lib/workspaceFiles'].map(find => ({ find, replacement: ports })),
+    ...['@/contexts/AccountProvider', '@/client/browser/http', '@/client/application/files/live'].map(find => ({ find, replacement: ports })),
     { find: '@', replacement: root },
   ] },
   oxc: { jsx: { runtime: 'automatic' } },

@@ -3,7 +3,7 @@
 // Legacy editor styles; removed with the legacy editors (the Desktop editor ships its own).
 import '@/shared-ui/src/styles/editor.css';
 import React, { useEffect, useMemo, useState } from 'react';
-import { getInlinePreviewUrl } from '@/lib/contentTreeApi';
+import { getInlinePreviewUrl } from '@/client/application/repository/published';
 import { resolveFormat } from '@/lib/fileFormats';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 import { OfficeViewer } from '@/shared-ui/src/editor/viewers/OfficeViewer';

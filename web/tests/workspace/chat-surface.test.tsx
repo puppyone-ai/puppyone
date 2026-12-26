@@ -4,7 +4,7 @@ import { AgentChatHeader } from '@/components/chat/AgentChatChrome';
 import ChatInputArea from '@/components/chat/ChatInputArea';
 import { ChatRuntimeView } from '@/features/agent/components/ChatRuntimeView';
 import { makeRun, eventResponse } from '../agent/fixtures';
-import type { AgentRun } from '@/features/agent/runtime/types';
+import type { AgentRun } from '@/client/application/agent/types';
 
 const chat = vi.hoisted(() => ({
   sessions: [] as { id: string; title: string; agent_id: string; mode: null; created_at: string; updated_at: string }[],

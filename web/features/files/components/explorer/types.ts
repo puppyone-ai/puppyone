@@ -1,7 +1,7 @@
 import type { ContentType } from '@/features/files/components/views/GridView';
 import type { EntrypointBadge as DataEntrypointBadge } from '@/features/files/DataLayoutContext';
 import type { FileImportTarget } from '@/features/files/hooks/useFileImport';
-import type { IntegrityStatus } from '@/lib/contentTreeApi';
+import type { IntegrityStatus } from '@/client/application/repository/published';
 import type { CSSProperties, MouseEvent } from 'react';
 
 export type EntrypointBadge = DataEntrypointBadge;

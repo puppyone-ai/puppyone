@@ -8,7 +8,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ token: fixture.token }), useRouter: () => fixture.router }));
 vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ session: fixture.session, isAuthReady: fixture.ready, signOut: fixture.signOut }) }));
-vi.mock('@/lib/organizationsApi', () => ({ acceptInvitation: fixture.accept }));
+vi.mock('@/client/application/projects/organizations', () => ({ acceptInvitation: fixture.accept }));
 vi.mock('@/components/loading', () => ({ PulseGrid: () => null, Dots: () => null }));
 import InviteAcceptPage from '@/app/invite/[token]/page';
 

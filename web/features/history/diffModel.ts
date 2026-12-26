@@ -1,4 +1,4 @@
-import type { FileVersionDetail } from '@/lib/contentTreeApi';
+import type { FileVersionDetail } from '@/client/application/repository/published';
 
 export type DiffLineKind = 'add' | 'remove' | 'context' | 'hunk';
 export interface DiffLine {

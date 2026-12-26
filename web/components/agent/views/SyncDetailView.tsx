@@ -6,7 +6,7 @@ import {
   getSynchronizeStatus, refreshSynchronizeBinding, pauseSynchronizeBinding,
   resumeSynchronizeBinding, deleteSynchronizeBinding, updateSynchronizeTrigger,
   type SynchronizeStatus, type SynchronizeStatusItem,
-} from '@/lib/synchronizeApi';
+} from '@/client/application/imports/synchronize';
 import { SYNC_MODE_META, getProviderDisplayLabel, getSyncTriggerPolicy } from '@/lib/syncTriggerPolicy';
 import type { SyncModeType } from '@/lib/syncTriggerPolicy';
 import { useConnectorSpecs } from '@/lib/hooks/useData';

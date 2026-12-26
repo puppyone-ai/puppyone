@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import { useAuth } from '@/contexts/AccountProvider';
-import { batchGetETLTaskStatus } from '@/lib/etlApi';
+import { batchGetETLTaskStatus } from '@/client/application/imports/tasks';
 import { usePendingTasks, useTaskActions } from '@/contexts/TaskProvider';
 import { isPollable } from '@/lib/tasks/model';
 

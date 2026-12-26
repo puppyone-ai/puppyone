@@ -53,7 +53,7 @@ import {
   isGitRemoteProvider,
 } from '@/lib/accessProviderRegistry';
 import { GithubIcon, GmailIcon, NotionIcon } from '@/lib/nodeTypeConfig';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 interface Props {

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import useSWR from 'swr';
 import Link from 'next/link';
 import { useAuth } from '@/contexts/AccountProvider';
-import { access, type AgentConnectionReview } from './api';
+import { access, type AgentConnectionReview } from '@/client/application/access/invitations';
 import styles from './lifecycle.module.css';
 
 const outcomes: Record<Exclude<AgentConnectionReview['state'], 'pending'>, { title: string; detail: string }> = {

@@ -42,7 +42,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { StatusIndicator } from '@/components/ui/StatusDot';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { getAccessProviderMethodMeta, isMcpProvider } from '@/lib/accessProviderRegistry';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
 import { PROJECT_CONTENT_RAIL_WIDTH } from '@/lib/layout';
 import { T } from '@/features/access/lib/tokens';
 import { STATUS_LABEL } from '@/features/access/lib/constants';

@@ -6,7 +6,7 @@ const front = here('../');
 
 /* Swap real modules for fakes however they are imported (aliases miss relative imports). */
 const FAKES = {
-  [front + 'lib/apiClient.ts']: here('./mocks/api.ts'),
+  [front + 'client/browser/http.ts']: here('./mocks/api.ts'),
   [front + 'contexts/AccountProvider.tsx']: here('./mocks/auth.tsx'),
   [front + 'contexts/OrganizationContext.tsx']: here('./mocks/org.tsx'),
   [front + 'components/UserMenuPanel.tsx']: here('./mocks/empty.tsx'),

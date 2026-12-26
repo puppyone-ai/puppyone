@@ -8,7 +8,7 @@ import {
   getVersionContent,
   type VersionCommitChange,
   type VersionCommitInfo
-} from '@/lib/contentTreeApi';
+} from '@/client/application/repository/published';
 import { PROJECT_CONTENT_RAIL_WIDTH } from '@/lib/layout';
 import { ChevronRight } from 'lucide-react';
 import { useMemo, useState } from 'react';

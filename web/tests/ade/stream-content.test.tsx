@@ -5,9 +5,9 @@ import { AssistantCodeBlock, LiveThinkingTail } from '@/features/ade/bench/AdeTr
 import { ToolActivity } from '@/features/ade/bench/ToolActivity';
 import { transcriptSteps } from '@/features/ade/bench/toolSteps';
 import { WorkspaceMarkdownImage, WorkspaceMarkdownLink } from '@/features/ade/bench/AdeTranscriptExtras';
-import { projectChatHistoryToRuns } from '@/features/agent/runtime/chatHistory';
-import { WebAgentClient } from '@/features/agent/runtime/client';
-import type { HostChatRecordEvent } from '@/features/agent/runtime/types';
+import { projectChatHistoryToRuns } from '@/client/application/agent/chatHistory';
+import { WebAgentClient } from '@/client/application/agent/client';
+import type { HostChatRecordEvent } from '@/client/application/agent/types';
 import { makeRun, session } from '../agent/fixtures';
 
 const files = vi.hoisted(() => ({ fetchRawBlob: vi.fn() }));

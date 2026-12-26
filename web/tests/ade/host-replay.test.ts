@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AdeLibraryStore } from '@/features/ade/store/libraryStore';
 import { AdeMachinePool } from '@/features/ade/store/machinePool';
-import { runCanApprove, type AgentRun } from '@/features/agent/runtime/types';
+import { runCanApprove, type AgentRun } from '@/client/application/agent/types';
 import contract from '../../../contracts/host-agent-session-v2.json';
 import wire from '../agent/host-stream.generated.json';
 import { eventResponse, session } from '../agent/fixtures';

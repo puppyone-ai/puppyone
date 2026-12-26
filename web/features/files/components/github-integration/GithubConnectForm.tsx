@@ -21,9 +21,9 @@ import {
   type SynchronizeGithubBranch,
   type SynchronizeGithubBinding,
   type SynchronizeGithubRepo,
-} from '@/lib/synchronizeGithubApi';
+} from '@/client/application/imports/github';
 import { useTranslations } from 'next-intl';
-import { useEntrypointRequestContext } from '@/lib/hooks/useEntrypointRequestContext';
+import { useEntrypointRequestContext } from '@/hooks/useEntrypointRequestContext';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 interface Props {

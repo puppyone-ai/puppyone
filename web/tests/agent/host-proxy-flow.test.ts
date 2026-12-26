@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebAgentClient } from '@/features/agent/runtime/client';
+import { WebAgentClient } from '@/client/application/agent/client';
 import { AdeLibraryStore } from '@/features/ade/store/libraryStore';
 import { AdeMachinePool } from '@/features/ade/store/machinePool';
 import { eventResponse, makeRun } from './fixtures';

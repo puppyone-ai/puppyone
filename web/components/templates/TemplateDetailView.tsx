@@ -10,7 +10,7 @@ import remarkGfm from 'remark-gfm';
 import useSWR from 'swr';
 import { OrganizationPageShell } from '@/components/organization/OrganizationPageShell';
 import { SkeletonBlock } from '@/components/loading';
-import { getTemplate, getTemplateRegistryStatus } from '@/lib/templatesApi';
+import { getTemplate, getTemplateRegistryStatus } from '@/client/application/projects/templates';
 import { TemplateUseButton } from './TemplateUseButton';
 
 export function TemplateDetailView({ templateId }: { templateId: string }) {

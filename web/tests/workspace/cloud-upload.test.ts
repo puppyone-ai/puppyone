@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createCloudWorkspaceFiles } from '@/features/cloud-files/workspaceFiles';
-import type { CloudWorkspaceSession } from '@/features/cloud-files/workspaceSession';
+import { createCloudWorkspaceFiles } from '@/client/application/files/workspace';
+import type { CloudWorkspaceSession } from '@/client/application/files/session';
 
 vi.mock('@puppyone/shared-ui', () => ({ getFileSemanticKind: () => 'file' }));
 

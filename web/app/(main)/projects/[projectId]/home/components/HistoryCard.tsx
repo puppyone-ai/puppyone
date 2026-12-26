@@ -5,7 +5,7 @@ import type { useWorkspaceRouter as useRouter } from '@/features/workspace/navig
 import { CountBadge } from '@/components/ui/CountBadge';
 import { T } from '../lib/tokens';
 import { formatRelative } from '../lib/format';
-import type { VersionCommitInfo } from '@/lib/contentTreeApi';
+import type { VersionCommitInfo } from '@/client/application/repository/published';
 
 // HistoryCard — Right-rail card showing the project's commit history
 // in the layout the OLD GitHub-style page used: a vertical timeline of

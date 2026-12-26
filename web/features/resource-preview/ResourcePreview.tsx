@@ -22,9 +22,9 @@ import { DataNoFileSelectedState } from '@/features/files/components/DataNoFileS
 import { EditorLoadingSurface } from '@/components/loading';
 import { ReadErrorState } from '@/components/loading/ReadErrorState';
 import { FileViewerModePicker } from '@/features/files/components/FileViewerHeaderActions';
-import { getProject } from '@/lib/projectsApi';
+import { getProject } from '@/client/application/projects/catalog';
 import { ResourceContent, resourceViewerId, type ResourceViewModes } from './ResourceContent';
-import type { WorkspaceResource } from './resourceApi';
+import type { WorkspaceResource } from '@/client/application/repository/preview';
 import { ResourceExplorer } from './ResourceExplorer';
 import { useResource, defaultPreview } from './resourceQueries';
 import styles from './resource-preview.module.css';

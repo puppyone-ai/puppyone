@@ -4,7 +4,8 @@ import { currentLogin } from '../login';
 import { openServerRelay } from './admission';
 import { type Caller, enroll, knownCaller, certificate } from '../../cloud_access/computerIdentity';
 import { connectServer, type ServerChannel } from '../../server_access/personal/connection';
-import type { Chat, Page, Provider, Run, RunEvent } from './directory';
+import type { Chat, Page, Provider, Run, RunEvent, Turn } from './types';
+export type { Turn } from './types';
 
 export { enroll, knownCaller, type Caller };
 type Entry = { name: string; size: number; kind: 'file' | 'directory'; modified_ns?: string };
@@ -14,13 +15,6 @@ export type Catalog = {
   agentList?: { id: string; availability: string }[];
   runtimeReadiness?: { status: string; code: string };
 };
-export type Turn = {
-  sessionId?: string; requestId: string; providerId?: string; modelId?: string; effort?: string; modeId?: string;
-  parts: ({ type: 'text'; text: string } | {
-    type: 'attachment'; kind: 'image'; name: string; mimeType: string; dataBase64: string;
-  })[];
-};
-
 /** A session can only be used through the actions supported by the portable
  * application. Protocol messages and connection details never reach React. */
 export class PersonalSession {

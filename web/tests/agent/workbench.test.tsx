@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AgentWorkbenchController, type ChatTab } from '@/features/agent/workbench/controller';
 import { AgentWorkbench, Workbench } from '@/features/agent/workbench/AgentWorkbench';
 import { useConversationScroll } from '@/features/agent/components/useConversationScroll';
-import { WebAgentClient } from '@/features/agent/runtime/client';
+import { WebAgentClient } from '@/client/application/agent/client';
 import { resolveWorkbenchSessionHeaderLayout } from '@/features/agent/workbench/tabLayout';
 import { makeRun } from './fixtures';
 

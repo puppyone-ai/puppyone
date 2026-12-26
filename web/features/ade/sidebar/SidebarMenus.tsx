@@ -5,7 +5,7 @@ import { setLeftSidebarLayout } from '@/lib/workspacePreferences';
 import { ADE_DRAWER_WIDTH, GRID_SIDEBAR_WIDTH } from '../store/libraryPersistence';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { createOrganization } from '@/lib/organizationsApi';
+import { createOrganization } from '@/client/application/projects/organizations';
 import {
   ArrowLeft,
   Check,

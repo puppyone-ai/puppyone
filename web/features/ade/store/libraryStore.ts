@@ -1,6 +1,6 @@
 'use client';
 
-import type { AgentSession, SessionVisibility } from '@/features/agent/runtime/types';
+import type { AgentSession, SessionVisibility } from '@/client/application/agent/types';
 import {
   setAdeFilesViewMode,
   type AdeFilesViewMode,

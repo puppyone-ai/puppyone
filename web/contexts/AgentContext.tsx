@@ -3,8 +3,8 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react';
 import { type SavedAgent, type AgentType, type TriggerType, type TriggerConfig, type ExternalConfig } from '@/components/AgentRail';
 import { agentConfigurations } from '@/client/application/agentConfigurations';
-import { bootstrapSynchronizeBindings } from '@/lib/synchronizeApi';
-import { stat } from '@/lib/contentTreeApi';
+import { bootstrapSynchronizeBindings } from '@/client/application/imports/synchronize';
+import { stat } from '@/client/application/repository/published';
 
 /**
  * Sidebar state machine:

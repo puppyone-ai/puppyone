@@ -18,7 +18,7 @@ const GithubRepoView = dynamic(
 
 import { ProjectWorkspaceView } from '@/components/ProjectWorkspaceView';
 import type { EditorType } from '@/components/ProjectsHeader';
-import type { McpToolPermissions } from '@/lib/mcpApi';
+import type { McpToolPermissions } from '@/client/application/access/mcp';
 
 interface EditorAreaProps {
   activeNodeId: string;

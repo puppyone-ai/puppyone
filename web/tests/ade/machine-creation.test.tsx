@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import { AdeMachinePool } from '@/features/ade/store/machinePool';
 import { resetWorkspacePreferencesForTests, updateWorkspacePreferences } from '@/lib/workspacePreferences';
-import type { ProjectInfo } from '@/lib/projectsApi';
+import type { ProjectInfo } from '@/client/application/projects/catalog';
 
 // Exercise the real runtime, SWR cache, modal, sidebar, tray and selection effects.
 const api = vi.hoisted(() => ({ create: vi.fn(), list: vi.fn(), raw: vi.fn(), update: vi.fn() }));
@@ -16,8 +16,8 @@ vi.mock('@/contexts/AccountProvider', () => ({
 vi.mock('@/contexts/OrganizationContext', () => ({
   useOrganization: () => ({ orgs, currentOrg: orgs[0], isLoading: false }),
 }));
-vi.mock('@/lib/projectsApi', async original => ({
-  ...(await original<typeof import('@/lib/projectsApi')>()),
+vi.mock('@/client/application/projects/catalog', async original => ({
+  ...(await original<typeof import('@/client/application/projects/catalog')>()),
   createProject: api.create, getProjects: api.list, updateProject: api.update,
 }));
 vi.mock('@/client/browser/http', async original => ({

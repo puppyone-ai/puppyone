@@ -1,10 +1,10 @@
 'use client';
 
-import { getSynchronizeStatus, type SynchronizeStatus } from '@/lib/synchronizeApi';
+import { getSynchronizeStatus, type SynchronizeStatus } from '@/client/application/imports/synchronize';
 import { useProjectTools, useTreeDir } from '@/lib/hooks/useData';
-import { listMcpEndpoints } from '@/lib/mcpEndpointsApi';
-import { getRepoIdentity, listAccessSurfaces, listScopes } from '@/lib/repoApi';
-import { listSandboxEndpoints } from '@/lib/sandboxEndpointsApi';
+import { listMcpEndpoints } from '@/client/application/access/mcpEndpoints';
+import { getRepoIdentity, listAccessSurfaces, listScopes } from '@/client/application/access/repository';
+import { listSandboxEndpoints } from '@/client/application/access/sandboxEndpoints';
 import useSWR from 'swr';
 
 const decorationConfig = { revalidateOnFocus: false, dedupingInterval: 60000, keepPreviousData: false };

@@ -1,5 +1,5 @@
-import { adeT } from '@/features/ade/i18n';
-import type { ComputeState, WorkbenchSandboxInfo } from '@/features/ade/types';
+import { adeT } from '@/client/application/localization/messages';
+import type { ComputeState, WorkbenchSandboxInfo } from '../cloudComputers/types';
 import {
   RfbWebSocketClient,
   type RfbDiagnosticsStats,
@@ -11,7 +11,7 @@ import {
   type ScreenTransportClient,
   type WebRtcScreenTicket,
 } from '@/client/server_access/screen/webrtcClient';
-import type { StreamPhase } from '@/features/ade/screen/ScreenChrome';
+import type { StreamPhase } from './types';
 
 export const DEFAULT_DESKTOP_RES: [number, number] = [1024, 768];
 export const MAX_STILL_WIDTH = 480;

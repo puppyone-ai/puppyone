@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { useAgentWorkspace } from '@/features/agent/runtime/useAgentWorkspace';
-import { WebAgentClient } from '@/features/agent/runtime/client';
+import { WebAgentClient } from '@/client/application/agent/client';
 import { makeRun } from './fixtures';
 const identity = vi.hoisted(() => ({ userId: 'actor-1', isAuthReady: true }));
 vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => identity }));

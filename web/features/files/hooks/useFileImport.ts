@@ -2,7 +2,7 @@
 
 import { useTaskActions } from '@/contexts/TaskProvider';
 import { pickDirectoryFiles } from '@/lib/directoryPicker';
-import { uploadFiles } from '@/lib/uploadApi';
+import { uploadFiles } from '@/client/application/imports/uploads';
 import {
   applyPolicy,
   collectIgnoreRulesFromDrop,

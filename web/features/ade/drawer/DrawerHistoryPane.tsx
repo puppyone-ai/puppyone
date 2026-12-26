@@ -14,7 +14,7 @@ import {
   getProjectHistory,
   rollbackToVersion,
   type VersionCommitInfo,
-} from '@/lib/contentTreeApi';
+} from '@/client/application/repository/published';
 import { workspaceKeys } from '@/lib/queryKeys';
 import { useCommitUpdates } from '@/contexts/VersionWebSocketContext';
 import { CommitDetail } from '@/features/history/components/CommitDetail';

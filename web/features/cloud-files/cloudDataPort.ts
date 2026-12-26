@@ -30,9 +30,9 @@ import {
   waitForCloudRead,
   type CloudEntry,
   type CloudWorkbench,
-} from './protocol';
-import { createCloudWorkspaceFiles, type CloudWorkspaceFiles } from './workspaceFiles';
-import { createCloudWorkspaceSession, type CloudWorkspaceOpeningPhase } from './workspaceSession';
+} from '@/client/application/files/protocol';
+import { createCloudWorkspaceFiles, type CloudWorkspaceFiles } from '@/client/application/files/workspace';
+import { createCloudWorkspaceSession, type CloudWorkspaceOpeningPhase } from '@/client/application/files/session';
 
 export type CloudProjectFilesInput = Readonly<{
   userId: string;

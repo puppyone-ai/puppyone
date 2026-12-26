@@ -1,5 +1,5 @@
-import type { AgentTool } from '@/features/agent/runtime/types';
-import { toolState } from '@/features/agent/runtime/toolState';
+import type { AgentTool } from '@/client/application/agent/types';
+import { toolState } from '@/client/application/agent/toolState';
 import type { useAdeI18n } from '../i18n';
 
 type Translate = ReturnType<typeof useAdeI18n>['t'];

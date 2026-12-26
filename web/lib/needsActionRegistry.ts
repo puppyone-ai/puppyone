@@ -24,8 +24,8 @@
  */
 
 import type { ReactNode } from 'react';
-import type { PendingConflictSummary } from '@/lib/conflictApi';
-import type { SynchronizeFailedRun } from '@/lib/synchronizeApi';
+import type { PendingConflictSummary } from '@/client/application/repository/conflicts';
+import type { SynchronizeFailedRun } from '@/client/application/imports/synchronize';
 
 // ── Discriminated union of every concrete item the page knows about ──
 // A new plugin extends this union by declaration-merging a new

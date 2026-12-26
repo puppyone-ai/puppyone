@@ -17,20 +17,20 @@ import {
   type ProjectInfo,
   type TableData,
   type TableInfo,
-} from '../projectsApi';
+} from '@/client/application/projects/catalog';
 import {
   getToolsByProjectId,
   getToolsByPath,
   type Tool,
-} from '../mcpApi';
+} from '@/client/application/access/mcp';
 import {
   directChildrenOf,
   listDir,
   normalizeTreePath,
   sortNodes,
   type NodeInfo,
-} from '../contentTreeApi';
-import { listSynchronizeProviders as getConnectorSpecs, type SynchronizeProviderSpec as ConnectorSpec } from '../synchronizeApi';
+} from '@/client/application/repository/published';
+import { listSynchronizeProviders as getConnectorSpecs, type SynchronizeProviderSpec as ConnectorSpec } from '@/client/application/imports/synchronize';
 
 // Shared immutable-by-convention fallback: effect dependencies must not
 // change identity merely because a disabled/pending query has no payload.

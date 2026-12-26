@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { observeWorkspace } from '@/client/application/workspace';
-import { publishedFiles, type FileClient } from '@/lib/workspaceFiles';
+import { publishedFiles, type FileClient } from '@/client/application/files/live';
 import { createCloudFileClient } from '@/features/cloud-files/cloudFileClient';
 import { createCloudProjectFiles, type CloudProjectFiles } from '@/features/cloud-files/cloudDataPort';
 import { WorkspaceFilesContext } from '@/lib/hooks/useWorkspaceFiles';

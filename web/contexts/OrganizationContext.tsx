@@ -7,7 +7,7 @@ import {
   getMembers,
   type OrganizationInfo,
   type OrgMember,
-} from '@/lib/organizationsApi';
+} from '@/client/application/projects/organizations';
 import { useAuth } from '@/contexts/AccountProvider';
 
 interface OrganizationContextValue {

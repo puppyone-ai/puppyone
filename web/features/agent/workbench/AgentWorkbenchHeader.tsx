@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState, useEffect, type CSSProperties, type KeyboardEvent } from 'react';
 import { ChevronDown, History, Plus, SquareDashed, X } from 'lucide-react';
 import { AgentChatBrand } from '@/components/chat/AgentChatChrome';
-import { runActive } from '../runtime/types';
+import { runActive } from '@/client/application/agent/types';
 import type { AgentWorkbenchController, WorkbenchTab, WorkbenchState } from './controller';
 import { useWorkbenchSessionHeaderLayout } from './useTabLayout';
 import styles from './workbench.module.css';

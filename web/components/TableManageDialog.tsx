@@ -5,13 +5,13 @@ import {
   resolveDataTransferSnapshot,
   snapshotDataTransfer,
 } from '@/lib/dropFiles';
-import type { ProjectInfo } from '../lib/projectsApi';
-import { updateTable, deleteTable } from '../lib/projectsApi';
+import type { ProjectInfo } from '../client/application/projects/catalog';
+import { updateTable, deleteTable } from '../client/application/projects/catalog';
 import { refreshProjects } from '../lib/hooks/useData';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { useAuth } from '@/contexts/AccountProvider';
 import { ImportModal } from './editors/table/components/ImportModal';
-import { uploadFiles } from '../lib/uploadApi';
+import { uploadFiles } from '../client/application/imports/uploads';
 import { Dots } from './loading';
 import { ActivityIconButton } from './ActivityIconButton';
 import { ModalPortal } from './ui/ModalPortal';
@@ -23,7 +23,7 @@ import {
   detectImportType,
   supportsCrawlOptions,
   type CrawlOptions,
-} from '../lib/importApi';
+} from '../client/application/imports/jobs';
 import CrawlOptionsPanel from './CrawlOptionsPanel';
 
 type StartOption = 'documents' | 'url';

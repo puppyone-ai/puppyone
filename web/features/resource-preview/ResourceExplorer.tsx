@@ -9,7 +9,7 @@ import { DirectoryLoadingState } from '@/components/loading/DirectoryLoadingStat
 import { ReadErrorState } from '@/components/loading/ReadErrorState';
 import { explorerRowStyle, explorerLabelStyle, explorerIconStyle, TreeIndentGuide } from '@/features/files/components/explorer/ExplorerRowChrome';
 import { useWorkspaceActions } from '@/features/workspace/responsive';
-import type { ResourceEntry } from './resourceApi';
+import type { ResourceEntry } from '@/client/application/repository/preview';
 import { useResource, entryIdentity, visibleEntries } from './resourceQueries';
 import styles from './resource-preview.module.css';
 

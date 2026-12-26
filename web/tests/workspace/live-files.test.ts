@@ -1,6 +1,6 @@
 import {beforeEach, expect, it, vi} from 'vitest';
 import {apiRawRequest} from '@/client/browser/http';
-import {createWorkspaceFiles} from '@/lib/workspaceFiles';
+import {createWorkspaceFiles} from '@/client/application/files/live';
 import {dataDirectoryCacheKeys} from '@/lib/dataTreeCache';
 vi.mock('@/client/browser/http', () => ({apiRawRequest: vi.fn()}));
 const request = vi.mocked(apiRawRequest);

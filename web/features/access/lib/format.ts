@@ -8,7 +8,7 @@
  * 1498-1505, 1622-1653, 1671-1694, 1994-2000 in the legacy file).
  */
 
-import type { AccessSurface } from '@/lib/repoApi';
+import type { AccessSurface } from '@/client/application/access/repository';
 import {
   getAccessProviderFixedTypeLine,
   getAccessProviderGroup,
@@ -16,7 +16,7 @@ import {
   getAccessProviderTypeLineLabel,
   isGitRemoteProvider,
 } from '@/lib/accessProviderRegistry';
-import type { NodeInfo } from '@/lib/contentTreeApi';
+import type { NodeInfo } from '@/client/application/repository/published';
 import { accessPointProfileSlug } from '@/lib/accessPointCliPrompt';
 import {
   type ConnectorGroupKey,

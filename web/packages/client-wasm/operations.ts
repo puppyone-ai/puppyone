@@ -117,6 +117,7 @@ export type CloudOperation =
   | [name: 'oauth.finish', provider: string]
   | [name: 'oauth.status', provider: string]
   | [name: 'oauth.disconnect', provider: string]
+  | [name: 'samples.table', project: string, table: string]
   | [name: 'deployment.read']
   | [name: 'account.methods']
   | [name: 'account.initialize']

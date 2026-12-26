@@ -15,14 +15,14 @@
  * - Fullscreen is presentation-only and never sends a remote `resize`.
  */
 import { currentLogin } from '../login';
-import { getErrorCode, getErrorStatus } from '@/features/agent/runtime/errors';
-import { adeT } from '@/features/ade/i18n';
-import type { ComputeState, WorkbenchSandboxInfo } from '@/features/ade/types';
-import type { AdeMachinePool } from '@/features/ade/store/machinePool';
+import { getErrorCode, getErrorStatus } from '@/client/application/agent/errors';
+import { adeT } from '@/client/application/localization/messages';
+import type { ComputeState, WorkbenchSandboxInfo } from '../cloudComputers/types';
+import type { ScreenComputers, PoolSlice } from './types';
 import { ScreenInputState, type RfbCommand } from '@/client/server_access/screen/keys';
 import { requestScreenSession } from '../../cloud_access/screen';
 import type { ScreenTransportClient } from '@/client/server_access/screen/webrtcClient';
-import type { StreamPhase } from '@/features/ade/screen/ScreenChrome';
+import type { StreamPhase } from './types';
 import {
   DEFAULT_DESKTOP_RES,
   MAX_RECONNECT_ATTEMPTS,
@@ -47,8 +47,6 @@ export {
   type ScreenRuntimeSnapshot,
   type SeenScreenFrame,
 } from './screenRuntimeHelpers';
-
-type PoolSlice = Pick<ReturnType<AdeMachinePool['getSnapshot']>, 'agentCompute' | 'sandbox'>;
 
 export class AdeScreenRuntime {
   private listeners = new Set<() => void>();
@@ -77,7 +75,7 @@ export class AdeScreenRuntime {
   readonly input = new ScreenInputState();
 
   constructor(
-    private readonly pool: AdeMachinePool,
+    private readonly pool: ScreenComputers,
     ownerUserId: string | null = null,
     getPoolSnapshot?: () => PoolSlice,
   ) {

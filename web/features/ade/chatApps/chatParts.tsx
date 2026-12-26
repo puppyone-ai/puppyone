@@ -5,7 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
 import { AdeSpinner } from '../loading/AdeLoadingMark';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
-import type { ChatPlatform } from './api';
+import type { ChatPlatform } from '@/client/application/agent/chatApps';
 import type { FlowError } from './addFlow';
 
 const LOGOS: Record<ChatPlatform, string> = {

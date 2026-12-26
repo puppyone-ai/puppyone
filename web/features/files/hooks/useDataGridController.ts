@@ -3,7 +3,7 @@
 import { type MillerColumnItem } from '@/features/files/components/explorer';
 import type { ContentType } from '@/features/files/components/views';
 import { useGridSelection } from '@/features/files/hooks/useGridSelection';
-import type { NodeInfo } from '@/lib/contentTreeApi';
+import type { NodeInfo } from '@/client/application/repository/published';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 export function useDataGridController({

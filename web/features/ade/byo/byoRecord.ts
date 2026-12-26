@@ -2,10 +2,10 @@
  * Cloud CLI conversation projections backed by the cloud computer's PuppyOne Host
  * (`/api/v1/projects/{project_id}/host/sessions`, step 17c).
  */
-import { projectChatHistoryToRuns } from '@/features/agent/runtime/chatHistory';
-import { WebAgentClient } from '@/features/agent/runtime/client';
-import type { AgentRun } from '@/features/agent/runtime/types';
-import { parseCliAgentId, type CliProviderId } from './api';
+import { projectChatHistoryToRuns } from '@/client/application/agent/chatHistory';
+import { WebAgentClient } from '@/client/application/agent/client';
+import type { AgentRun } from '@/client/application/agent/types';
+import { parseCliAgentId, type CliProviderId } from '@/client/application/cloudComputers/cli';
 
 export const BYO_SESSION_PREFIX = 'byo-session-';
 

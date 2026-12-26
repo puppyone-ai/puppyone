@@ -2,7 +2,7 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { githubCallback } from '@/lib/oauthApi';
+import { githubCallback } from '@/client/application/imports/oauth';
 import { PageLoading } from '@/components/loading';
 
 const OAUTH_RETURN_KEY = 'oauth_return_to';

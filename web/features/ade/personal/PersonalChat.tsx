@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { RotateCw } from 'lucide-react';
-import type { AgentRun, AgentTool } from '@/features/agent/runtime/types';
-import { toolState } from '@/features/agent/runtime/toolState';
+import type { AgentRun, AgentTool } from '@/client/application/agent/types';
+import { toolState } from '@/client/application/agent/toolState';
 import { ChatPane, ChatLauncher, Conversation as ChatConversation } from '../bench/ChatPane';
 import { AdeComposer } from '../bench/AdeComposer';
 import { useAdeI18n } from '../i18n';

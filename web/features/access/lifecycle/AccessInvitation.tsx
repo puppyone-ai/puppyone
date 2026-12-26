@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import Link from 'next/link';
 import { useAuth } from '@/contexts/AccountProvider';
-import { access, readInvitation, invitationLink, type AccessRecord, type Registration } from './api';
+import { access, readInvitation, invitationLink, type AccessRecord, type Registration } from '@/client/application/access/invitations';
 import styles from './lifecycle.module.css';
 
 const pendingKey = 'puppyone.access-invitation';

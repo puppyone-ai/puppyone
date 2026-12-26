@@ -11,7 +11,12 @@ fn every_operation_has_one_owner_a_known_adapter_and_a_fixed_destination() {
         let operation = plan(name, &args, "").unwrap();
         assert!(seen.insert((verb, template)), "duplicate operation: {name}");
         assert!(!operation.endpoint.contains(['{', '}']));
-        assert!(operation.endpoint.starts_with("/api/") || *transport == Transport::Sdk);
+        assert!(
+            operation.endpoint.starts_with("/api/")
+                || *transport == Transport::Sdk
+                || (*transport == Transport::Local
+                    && operation.endpoint.starts_with("/data/projects/"))
+        );
         if verb != "GET" {
             assert!(!operation.retry, "unsafe retry: {name}");
         }

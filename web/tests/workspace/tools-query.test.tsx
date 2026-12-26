@@ -3,9 +3,9 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { expect, it, vi } from 'vitest';
 import { useToolsByPath, useProjectTools } from '@/lib/hooks/useData';
-import { getToolsByPath, getToolsByProjectId, type Tool } from '@/lib/mcpApi';
+import { getToolsByPath, getToolsByProjectId, type Tool } from '@/client/application/access/mcp';
 
-vi.mock('@/lib/mcpApi', () => ({ getToolsByPath: vi.fn(), getToolsByProjectId: vi.fn() }));
+vi.mock('@/client/application/access/mcp', () => ({ getToolsByPath: vi.fn(), getToolsByProjectId: vi.fn() }));
 
 function isolatedCache() {
   const cache = new Map();

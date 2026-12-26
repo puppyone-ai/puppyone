@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { StatusDot, StatusIndicator } from '@/components/ui/StatusDot';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
 import { T } from '@/features/access/lib/tokens';
 import { STATUS_LABEL } from '@/features/access/lib/constants';
 import { SectionLabel } from '@/features/access/components/ui-blocks';

@@ -1,8 +1,8 @@
-import { AgentProtocolError } from '@/features/agent/runtime/types';
-import { billingKey, openingBlock } from '@/features/cloud-files/openingFailure';
+import { AgentProtocolError } from '@/client/application/agent/types';
+import { billingKey, openingBlock } from '@/client/application/files/openingFailure';
 import { adeT } from '../i18n';
 import { delay, formatError, getErrorCode, getErrorStatus } from '../store/machinePoolHelpers';
-import { getAgentComputeStatus, openAgentCompute, vmIsRunning, vmIsWaking, type PersonalAgentWorkbench } from './api';
+import { getAgentComputeStatus, openAgentCompute, vmIsRunning, vmIsWaking, type PersonalAgentWorkbench } from '@/client/application/cloudComputers/cli';
 
 export const WAKE_TIMEOUT_MS = 180_000;
 const guidance = {

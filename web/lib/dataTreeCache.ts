@@ -3,7 +3,7 @@ import {
   normalizeTreePath,
   sortNodes,
   type NodeInfo,
-} from './contentTreeApi';
+} from '../client/application/repository/published';
 
 export type DataDirectoryCacheKind = 'tree' | 'explorer-tree';
 export type DataDirectoryCacheKey = readonly [DataDirectoryCacheKind, string, string, string?];

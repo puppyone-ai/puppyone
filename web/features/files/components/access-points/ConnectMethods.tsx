@@ -56,7 +56,7 @@ import {
   resumeAccessSurface,
   type AccessSurface,
   type RepositoryView,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
 interface ConnectMethodsBlockProps {

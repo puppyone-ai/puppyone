@@ -29,7 +29,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { CountBadge } from '@/components/ui/CountBadge';
 import { buildGitSyncPrompt, buildMcpSetupPrompt, buildTerminalCliPrompt } from '@/lib/accessPointCliPrompt';
-import { activateAccessSurfaceAgent, type AccessSurface, type RepositoryView } from '@/lib/repoApi';
+import { activateAccessSurfaceAgent, type AccessSurface, type RepositoryView } from '@/client/application/access/repository';
 import { canonicalGitUrlForTarget } from '@/lib/gitRemote';
 import {
   getAccessProviderLabel,

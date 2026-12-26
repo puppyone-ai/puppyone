@@ -14,10 +14,10 @@ import {
   pullSynchronizeGithubBinding,
   type SynchronizeGithubBinding,
   type SynchronizeGithubResult,
-} from '@/lib/synchronizeGithubApi';
+} from '@/client/application/imports/github';
 import { useFormatter, useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
-import { useEntrypointRequestContext } from '@/lib/hooks/useEntrypointRequestContext';
+import { useEntrypointRequestContext } from '@/hooks/useEntrypointRequestContext';
 
 interface Props {
   projectId: string;

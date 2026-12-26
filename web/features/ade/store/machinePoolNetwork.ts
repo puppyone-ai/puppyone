@@ -1,10 +1,10 @@
 import { projectAgents } from '@/client/application/agent/projectAgents';
-import { reduceLiveBatch } from '@/features/agent/runtime/liveBatch';
-import { raw as sendRaw } from '@/client/cloud_access/api';
-import type { WebAgentClient } from '@/features/agent/runtime/client';
-import { AgentProtocolError, runActive, type AgentRun, type AgentSession } from '@/features/agent/runtime/types';
-import { chatAppsApi, type SlackOrigin } from '../chatApps/api';
-import type { ComputeState, MachinePresence, WorkbenchMemberPresence } from '../types';
+import { reduceLiveBatch } from '@/client/application/agent/liveBatch';
+import { cloudWorkbench, type PresencePayload } from '@/client/application/cloudComputers/workbench';
+import type { WebAgentClient } from '@/client/application/agent/client';
+import { AgentProtocolError, runActive, type AgentRun, type AgentSession } from '@/client/application/agent/types';
+import { chatAppsApi, type SlackOrigin } from '@/client/application/agent/chatApps';
+import type { ComputeState, MachinePresence } from '../types';
 import {
   delay,
   formatError,
@@ -15,11 +15,7 @@ import { startFailure, waitForCompute } from '../byo/byoTurn';
 import { providerMatches } from './agentAdmission';
 import { canFollowPersistedHistory } from './machinePoolRun';
 
-export interface PresencePayload {
-  members?: WorkbenchMemberPresence[];
-  activity_buckets?: number[];
-  active_runs?: number;
-}
+export type { PresencePayload } from '@/client/application/cloudComputers/workbench';
 
 export function projectPresence(payload: PresencePayload): MachinePresence {
   const members = Array.isArray(payload?.members) ? payload.members : [];
@@ -48,7 +44,7 @@ export function createWorkbenchReader(
   return (projectId: string): Promise<WorkbenchStatusPayload | null> => {
     const existing = pending.get(projectId);
     if (existing) return existing;
-    const task = sendRaw<WorkbenchStatusPayload>(['computers.status', projectId])
+    const task = cloudWorkbench.status(projectId)
       .then(payload => {
         const workspace = record(projectId, payload);
         return { workspace, sandbox: workspace?.sandbox ?? payload?.sandbox };
@@ -69,10 +65,7 @@ export async function runWorkbenchWakeFlow(params: {
 }): Promise<string | null> {
   const { projectId, prevCompute, recordPayload, setCompute, signal } = params;
   const read = async (step: 'open' | 'poll' | 'status') => {
-    const payload = await sendRaw<WorkbenchStatusPayload>(
-      [step === 'open' ? 'computers.open' : 'computers.status', projectId],
-      { signal }, step === 'poll' ? 'wait_seconds=10' : '',
-    );
+    const payload = await cloudWorkbench.status(projectId, step, signal);
     signal.throwIfAborted();
     return recordPayload(payload);
   };

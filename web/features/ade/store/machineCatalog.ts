@@ -1,5 +1,5 @@
-import type { OrganizationInfo } from '@/lib/organizationsApi';
-import { projectAllows, type ProjectInfo } from '@/lib/projectsApi';
+import type { OrganizationInfo } from '@/client/application/projects/organizations';
+import { projectAllows, type ProjectInfo } from '@/client/application/projects/catalog';
 import type { AdeCreatingMachine, CloudMachineCatalogItem } from '../types';
 
 export function spaceDisplayName(org: OrganizationInfo, personalLabel: string): string {

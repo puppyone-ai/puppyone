@@ -9,7 +9,7 @@ import {
   type NeedsActionRenderContext,
 } from '@/lib/needsActionRegistry';
 import { snoozeUntil } from '@/lib/needsActionSnooze';
-import { listFailedSynchronizeRuns, resumeSynchronizeBinding } from '@/lib/synchronizeApi';
+import { listFailedSynchronizeRuns, resumeSynchronizeBinding } from '@/client/application/imports/synchronize';
 import React, { useState } from 'react';
 
 /**

@@ -18,7 +18,7 @@ import {
 } from '@/components/dashboard/DashboardView';
 import { useOnboarding } from '@/lib/hooks/useOnboarding';
 import { nextUntitledProjectName } from '@/lib/projectNames';
-import { createProject } from '@/lib/projectsApi';
+import { createProject } from '@/client/application/projects/catalog';
 import { getLastProjectId, rememberLastProject } from '@/lib/lastProject';
 
 function DashboardPageContent() {

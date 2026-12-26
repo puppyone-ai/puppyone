@@ -1,12 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { CliCredentialIssuePanel } from '@/features/files/components/access-points/connect-methods/CliCredentialIssuePanel';
-import { regenerateAccessSurfaceKey } from '@/lib/repoApi';
+import { regenerateAccessSurfaceKey } from '@/client/application/access/repository';
 import type { AccessCredentialIssued } from '@puppyone/cloud-core';
 
 const auth = vi.hoisted(() => ({ userId: 'user-1', session: { revision: 1 }, isAuthReady: true }));
 vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => auth }));
-vi.mock('@/lib/repoApi', () => ({ regenerateAccessSurfaceKey: vi.fn() }));
+vi.mock('@/client/application/access/repository', () => ({ regenerateAccessSurfaceKey: vi.fn() }));
 const target = { kind: 'project_root' as const, project_id: 'p1' };
 const credential = `cli_${'A'.repeat(40)}`;
 const issued: AccessCredentialIssued = { access_surface_id: 'surface-1', target, credential };

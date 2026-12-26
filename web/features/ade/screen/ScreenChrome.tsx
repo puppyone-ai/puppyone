@@ -27,7 +27,8 @@ export const RESOLUTION_PRESETS = [
   { w: 900, h: 1200, ratio: '3:4', tag: 'dr.tagTall' as const },
 ] as const;
 
-export type StreamPhase = 'idle' | 'connecting' | 'connected' | 'asleep' | 'failed';
+export type { StreamPhase } from '@/client/application/screen/types';
+import type { StreamPhase } from '@/client/application/screen/types';
 
 function ScreenActivateActions({
   activating,

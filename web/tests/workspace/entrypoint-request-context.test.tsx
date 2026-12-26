@@ -1,12 +1,12 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useEntrypointRequestContext } from '@/lib/hooks/useEntrypointRequestContext';
+import { useEntrypointRequestContext } from '@/hooks/useEntrypointRequestContext';
 import { SupabaseConnectDialog } from '@/components/SupabaseConnectDialog';
 import { SupabaseSQLEditorDialog } from '@/components/SupabaseSQLEditorDialog';
 
 const state = vi.hoisted(() => ({ auth: { userId: 'user-1', session: { revision: 1 }, isAuthReady: true }, create: vi.fn(), list: vi.fn(), preview: vi.fn(), save: vi.fn() }));
 vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => state.auth }));
-vi.mock('@/lib/importDatabaseApi', () => ({ createImportDatabaseSource: state.create, listImportDatabaseTables: state.list, previewImportDatabaseTable: state.preview, saveImportDatabaseTable: state.save }));
+vi.mock('@/client/application/imports/database', () => ({ createImportDatabaseSource: state.create, listImportDatabaseTables: state.list, previewImportDatabaseTable: state.preview, saveImportDatabaseTable: state.save }));
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 
 beforeEach(() => {

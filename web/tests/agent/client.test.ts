@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebAgentClient } from '@/features/agent/runtime/client';
+import { WebAgentClient } from '@/client/application/agent/client';
 import { makeRun, session, eventResponse } from './fixtures';
 
 const api = vi.hoisted(() => ({ request: vi.fn(), stream: vi.fn() }));

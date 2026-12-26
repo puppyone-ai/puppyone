@@ -1,4 +1,4 @@
-import { chatCore, Frame } from '@/features/agent/runtime/core/chatCore';
+import { chatCore, Frame } from '@/client/application/agent/presentation/chatCore';
 import type { PersonalSession } from '@/client/application/personal/session';
 import { type Run, type RunEvent, running } from './directory';
 
