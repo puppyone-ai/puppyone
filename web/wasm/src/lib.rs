@@ -6,6 +6,16 @@ use po_client::application::chat::replay;
 mod computers;
 mod screen;
 
+/// Receives an operation name and data, never an origin, protocol, or verb.
+#[wasm_bindgen]
+pub fn plan_operation(name: &str, args: &str, query: &str) -> Result<String, JsError> {
+    let arguments: Vec<String> =
+        serde_json::from_str(args).map_err(|_| JsError::new("invalid_arguments"))?;
+    let plan =
+        po_client::application::requests::plan(name, &arguments, query).map_err(JsError::new)?;
+    Ok(serde_json::to_string(&plan)?)
+}
+
 /// Only typed user actions cross the boundary. File paths, the owning chat,
 /// and the SSH subsystem all come from the common application contract.
 #[wasm_bindgen]

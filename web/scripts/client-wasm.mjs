@@ -21,7 +21,7 @@ const hash = file => {
 };
 const local = ['wasm/Cargo.toml', 'wasm/Cargo.lock',
   ...readdirSync(resolve(root, 'wasm/src'), { recursive: true }).filter(file => file.endsWith('.rs')).sort().map(file => 'wasm/src/' + file),
-  ...['client_core.js', 'client_core.d.ts', 'client_core_bg.wasm', 'client_core_bg.wasm.d.ts'].map(file => pkg + file)];
+  ...['operations.ts', 'client_core.js', 'client_core.d.ts', 'client_core_bg.wasm', 'client_core_bg.wasm.d.ts'].map(file => pkg + file)];
 const artifact = 'wasm/target/wasm32-unknown-unknown/release/puppyone_web_client';
 
 function sources() {
@@ -56,6 +56,7 @@ if (command === 'build') {
   execFileSync(binding, [
     '--target', 'web', '--out-dir', pkg, '--out-name', 'client_core', artifact + '.wasm',
   ], options);
+  generateOperations();
   const hashes = Object.fromEntries([...local, ...sources()].map(file => [file, hash(file)]));
   writeFileSync(manifest, JSON.stringify(hashes, null, 2) + '\n');
 } else if (command !== 'check') {
@@ -72,3 +73,25 @@ if (!hashes['../client/src/lib.rs']) throw new Error('Missing shared client');
 const bytes = read(pkg + 'client_core_bg.wasm');
 if (!WebAssembly.validate(bytes)) throw new Error('Invalid WebAssembly binary');
 console.log('Checked Client WASM (' + bytes.length + ' bytes, ' + (standalone ? 'web only' : 'full checkout') + ')');
+
+// The shared Cloud endpoint package supplies relative paths. Generate its
+// inverse lookup and the typed actions from Rust's actual inputs.
+function generateOperations() {
+  const catalogs = ['cloud_access', 'server_access'].map(area =>
+    JSON.parse(read('../client/src/' + area + '/operations.json').toString()));
+  const actions = new Set();
+  const shared = [];
+  const lines = ['// Generated from po-client by npm run wasm:build.', 'export type Operation ='];
+  for (const entries of catalogs) {
+    for (const [name, [method, path, transport]] of Object.entries(entries)) {
+      if (actions.has(name)) throw new Error('Duplicate action ' + name);
+      actions.add(name);
+      const slots = [...path.matchAll(/\{\*?(\w+)\}/g)].map(([, field]) => field + ': string');
+      lines.push("  | [name: '" + name + "'" + slots.map(field => ', ' + field).join('') + ']');
+      if (transport === 'shared') shared.push("  ['" + method + "', '" + path + "', '" + name + "'],");
+    }
+  }
+  lines[lines.length - 1] += ';';
+  lines.push('', 'export const sharedEndpoints = [', ...shared, '] as const;', '');
+  writeFileSync(resolve(root, pkg, 'operations.ts'), lines.join('\n'));
+}

@@ -51,6 +51,11 @@ export function history_state(raw: string): string | undefined;
 export function personal_action(intent: string): string;
 
 /**
+ * Receives an operation name and data, never an origin, protocol, or verb.
+ */
+export function plan_operation(name: string, args: string, query: string): string;
+
+/**
  * A validated inventory can be shown for reselection after a hot unplug,
  * even if the specifically pinned display has disappeared.
  */
@@ -92,6 +97,7 @@ export interface InitOutput {
     readonly history_order: (a: number, b: number, c: number) => void;
     readonly history_state: (a: number, b: number, c: number) => void;
     readonly personal_action: (a: number, b: number, c: number) => void;
+    readonly plan_operation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly screen_inventory: (a: number, b: number, c: number) => void;
     readonly stream_plan: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly tool_cuts: (a: number, b: number, c: number, d: number, e: number) => void;

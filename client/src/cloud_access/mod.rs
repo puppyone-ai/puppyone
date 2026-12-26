@@ -1,6 +1,8 @@
 //! Cloud request contracts are shared by all client platforms.
 //! Native sign-in and the mounted filesystem use platform-specific adapters.
 pub mod agents;
+
+pub(crate) const OPERATIONS: &str = include_str!("operations.json");
 pub mod billing;
 pub mod cache;
 pub mod catalog;

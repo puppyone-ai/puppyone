@@ -1,6 +1,8 @@
 //! Connect a client to an authorized computer over IPC or a Cloud relay.
 pub use po_contracts::server::{access, protocol};
 pub mod session;
+
+pub(crate) const OPERATIONS: &str = include_str!("operations.json");
 #[cfg(not(target_arch = "wasm32"))]
 pub use po_transport::{agent_session, control, identity, profile::AVAILABLE};
 #[cfg(not(target_arch = "wasm32"))]
