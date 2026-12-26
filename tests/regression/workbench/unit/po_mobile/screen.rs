@@ -126,7 +126,7 @@ fn take_frame_respects_bgra_and_rgba_and_resets_frame_notification() {
     );
     assert!(bgra_screen.take_frame().is_none());
 
-    let sink = Sink(bgra_screen.inner.clone());
+    let sink = Sink(bgra_screen.inner.clone(), 1);
     sink.publish(ScreenFrame {
         width: 2,
         height: 1,
@@ -167,7 +167,7 @@ fn take_frame_respects_bgra_and_rgba_and_resets_frame_notification() {
 
     // RGBA mode swaps B and R bytes for every pixel.
     let (rgba_screen, _rgba_events, _rx2) = make_screen(broker, true);
-    Sink(rgba_screen.inner.clone()).publish(ScreenFrame {
+    Sink(rgba_screen.inner.clone(), 1).publish(ScreenFrame {
         width: 1,
         height: 1,
         bgra: vec![0x10, 0x20, 0x30, 0xff],
@@ -259,4 +259,15 @@ fn input_commands_enqueue_pointer_key_press_type_text_and_stop_after_leave() {
     assert_eq!(*screen.inner.run.lock().unwrap(), 2);
     screen.pointer(10, 10, 1);
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn superseded_renderer_cannot_publish_into_a_new_screen_run() {
+    let (broker, _browser) = account_fixture();
+    let (screen, _, _rx) = make_screen(broker, false);
+    let old = Sink(screen.inner.clone(), 1);
+    *screen.inner.run.lock().unwrap() = 2;
+    old.publish(ScreenFrame { width: 1, height: 1, bgra: vec![1, 2, 3, 255] });
+    assert!(screen.take_frame().is_none());
+    screen.leave();
 }

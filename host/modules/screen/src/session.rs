@@ -1,4 +1,5 @@
-//! One personal screen per Host connection. No folder, Agent or SSH authority
+//! One primary subscription and optional read-only displays per Host connection.
+//! No folder, Agent or SSH authority
 //! enters the media session. A lost gateway lease must also stop a direct peer.
 use po_workspace::workspace::hosts::{
     identity::Owner,
@@ -6,7 +7,12 @@ use po_workspace::workspace::hosts::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{process::Stdio, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     sync::mpsc,
@@ -14,6 +20,7 @@ use tokio::{
 };
 
 // Serialise across connector epochs as well as within one connection.
+const MAX_DISPLAYS: usize = 4;
 static SEAT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 #[derive(Deserialize)]
@@ -38,9 +45,76 @@ fn emit(out: &Events, id: &str, data: Value) {
     let _ = out.send(json!({"type":"screen","stream":id,"data":data}));
 }
 
+// The primary owns the only input-capable sender. Secondary streams are
+// tied to its id on this connector epoch and cannot outlive its grant.
+#[derive(Default)]
+struct Group {
+    primary: Option<String>,
+    displays: HashSet<String>,
+    seat: Option<tokio::sync::SemaphorePermit<'static>>,
+}
+
+struct Subscription {
+    group: Arc<Mutex<Group>>,
+    primary: String,
+    display: String,
+    secondary: bool,
+}
+
+impl Subscription {
+    fn reserve(
+        group: Arc<Mutex<Group>>,
+        id: &str,
+        display: &str,
+        parent: Option<&str>,
+        control: bool,
+    ) -> Result<Self, &'static str> {
+        let mut state = group.lock().unwrap();
+        if state.displays.len() >= MAX_DISPLAYS || state.displays.contains(display) {
+            return Err("busy");
+        }
+        if let Some(root) = parent {
+            if control || state.primary.as_deref() != Some(root) || root == id {
+                return Err("disabled");
+            }
+        } else {
+            if !state.displays.is_empty() {
+                return Err("busy");
+            }
+            state.seat = Some(SEAT.try_acquire().map_err(|_| "busy")?);
+            state.primary = Some(id.to_owned());
+        }
+        state.displays.insert(display.to_owned());
+        drop(state);
+        Ok(Self {
+            group,
+            primary: parent.unwrap_or(id).to_owned(),
+            display: display.to_owned(),
+            secondary: parent.is_some(),
+        })
+    }
+    fn current(&self) -> bool {
+        self.group.lock().unwrap().primary.as_deref() == Some(self.primary.as_str())
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        let mut state = self.group.lock().unwrap();
+        if !self.secondary {
+            state.primary = None;
+        }
+        state.displays.remove(&self.display);
+        if state.displays.is_empty() {
+            state.seat = None;
+        }
+    }
+}
+
 #[derive(Default)]
 struct Sessions {
-    live: Option<(String, mpsc::Sender<Value>)>,
+    live: HashMap<String, mpsc::Sender<Value>>,
+    group: Arc<Mutex<Group>>,
 }
 
 pub fn sessions() -> Box<dyn ScreenServer> {
@@ -64,7 +138,8 @@ impl ScreenServer for Sessions {
         };
         let msg = &frame["data"];
         if msg["type"] == "probe" && msg["version"] == 1 {
-            if self.live.as_ref().is_some_and(|(_, tx)| !tx.is_closed()) {
+            self.live.retain(|_, tx| !tx.is_closed());
+            if self.live.len() >= MAX_DISPLAYS || self.live.contains_key(id) {
                 emit(out, id, json!({"type":"error","code":"busy"}));
                 return;
             }
@@ -72,28 +147,22 @@ impl ScreenServer for Sessions {
                 emit(out, id, json!({"type":"error","code":"disabled"}));
                 return;
             };
-            let Ok(seat) = SEAT.try_acquire() else {
-                emit(out, id, json!({"type":"error","code":"busy"}));
-                return;
-            };
+            let group = self.group.clone();
             let (tx, rx) = mpsc::channel(64);
-            self.live = Some((id.to_owned(), tx));
+            self.live.insert(id.to_owned(), tx);
             let (id, out, policy) = (id.to_owned(), out.clone(), policy.clone());
             tokio::spawn(async move {
-                let result = stream(&id, rx, &out, grant, policy, &*changed).await;
-                changed(false);
-                drop(seat);
+                let result = stream(&id, rx, &out, grant, policy, &*changed, group).await;
                 emit(
                     &out,
                     &id,
                     json!({"type":"error","code":result.err().unwrap_or("closed")}),
                 );
             });
-        } else if let Some((key, tx)) = &self.live
-            && key == id
+        } else if let Some(tx) = self.live.get(id)
             && (msg["type"] == "close" || tx.try_send(msg.clone()).is_err())
         {
-            self.live = None;
+            self.live.remove(id);
         }
     }
 }
@@ -115,6 +184,7 @@ async fn stream(
     grant: Grant,
     policy: Policy,
     changed: &(dyn Fn(bool) + Send + Sync),
+    group: Arc<Mutex<Group>>,
 ) -> Result<(), &'static str> {
     let valid = || policy(&grant.owner).as_ref() == Some(&grant);
     let probe = timeout(
@@ -136,7 +206,7 @@ async fn stream(
     emit(
         out,
         id,
-        json!({"type":"displays","control":control_allowed,"displays":displays.iter().map(|d|json!({"id":d})).collect::<Vec<_>>()}),
+        json!({"type":"displays","max_displays":MAX_DISPLAYS,"control":control_allowed,"displays":displays.iter().map(|d|json!({"id":d})).collect::<Vec<_>>()}),
     );
     let open = timeout(Duration::from_secs(15), rx.recv())
         .await
@@ -154,6 +224,11 @@ async fn stream(
     {
         return Err("disabled");
     }
+    let parent = open
+        .get("parent")
+        .map(|v| v.as_str().ok_or("disabled"))
+        .transpose()?;
+    let subscription = Subscription::reserve(group, id, display, parent, control)?;
     let mut child = helper("--puppyone-screen")?
         .arg(display)
         .arg(if control { "control" } else { "view" })
@@ -167,7 +242,12 @@ async fn stream(
         .write_all(format!("{config}\n").as_bytes())
         .await
         .map_err(|_| "unavailable")?;
-    changed(true);
+    if !subscription.current() || !valid() || rx.is_closed() {
+        return Err("disabled");
+    }
+    if !subscription.secondary {
+        changed(true);
+    }
     emit(out, id, json!({"type":"opened"}));
     let mut check = tokio::time::interval(Duration::from_millis(250));
     let mut renewed = Instant::now();
@@ -176,14 +256,14 @@ async fn stream(
             break Ok(());
         }
         tokio::select! {
-            _=check.tick()=>if !valid() || rx.is_closed() || renewed.elapsed()>Duration::from_secs(20) || out.is_closed(){
+            _=check.tick()=>if !subscription.current() || !valid() || rx.is_closed() || renewed.elapsed()>Duration::from_secs(20) || out.is_closed(){
                 break Err("disabled")
             },
             msg=rx.recv()=>{
                 let Some(msg)=msg else {break Ok(())};
                 match msg["type"].as_str(){
                     Some("renew")=>{ renewed=Instant::now();continue; }
-                    Some("offer"|"ice") if valid()=>{},
+                    Some("offer"|"ice") if valid() && subscription.current()=>{},
                     _=>break Err("disabled")
                 }
                 let line=format!("{msg}\n");
@@ -197,6 +277,10 @@ async fn stream(
             }
         }
     };
+    if !subscription.secondary {
+        subscription.group.lock().unwrap().primary = None;
+        changed(false);
+    }
     drop(stdin);
     if timeout(Duration::from_millis(750), child.wait())
         .await

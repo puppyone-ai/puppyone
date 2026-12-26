@@ -159,8 +159,7 @@ impl CloudScreen {
                                     // Pin even the initial default display. A reordered
                                     // list must not redirect a retry to another monitor.
                                     if let ScreenTarget::Personal { display, .. } = &mut target {
-                                        *display =
-                                            caps.select(display.as_deref()).map(|d| d.id.clone());
+                                        *display = session.selected_display;
                                         s.display_id = display.clone();
                                     }
                                     s.capabilities = Some(caps);
@@ -213,9 +212,6 @@ impl CloudScreen {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
                                 s.teardown_active_handles(cx);
-                                if error == ScreenConnectError::NoDesktop {
-                                    s.display_id = None;
-                                }
                                 s.failure = Some(error);
                                 s.phase = StreamPhase::Failed;
                                 s.check_requested_billing(cx);

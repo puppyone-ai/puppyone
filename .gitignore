@@ -37,6 +37,7 @@ yarn-error.log*
 
 # Rust: core/, desktop/ and their shared folders.
 /target/
+/host/modules/screen/stream/target/
 /artifacts/
 **/__pycache__/
 /vendor/*

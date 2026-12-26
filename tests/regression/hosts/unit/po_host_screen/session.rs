@@ -48,3 +48,25 @@ fn denied_and_mismatched_owners_never_spawn_a_worker() {
         assert_eq!(rx.try_recv().unwrap()["data"]["code"], "disabled");
     }
 }
+
+#[test]
+fn additional_displays_are_distinct_read_only_and_bound_to_one_connection() {
+    let g = Arc::new(Mutex::new(Group::default()));
+    let reserve = |id: &str, display: &str, parent, control| {
+        Subscription::reserve(g.clone(), id, display, parent, control)
+    };
+    let main = reserve("main", "one", None, true).unwrap();
+    assert!(reserve("second", "two", None, false).is_err());
+    assert!(reserve("second", "one", Some("main"), false).is_err());
+    assert!(reserve("second", "two", Some("main"), true).is_err());
+    assert!(reserve("second", "two", Some("other"), false).is_err());
+    let second = reserve("second", "two", Some("main"), false).unwrap();
+    assert!(second.current());
+    let other = Arc::new(Mutex::new(Group::default()));
+    assert!(Subscription::reserve(other.clone(), "new", "other", None, true).is_err());
+    drop(main);
+    assert!(!second.current());
+    assert!(reserve("third", "three", Some("main"), false).is_err());
+    drop(second);
+    assert!(Subscription::reserve(other, "new", "other", None, true).is_ok());
+}

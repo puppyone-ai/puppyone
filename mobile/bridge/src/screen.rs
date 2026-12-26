@@ -13,9 +13,11 @@ use po_client::features::cloud::wake_policy::{
 };
 use po_workspace::cloud::auth::Cancellation;
 use po_workspace::workspace::cloud::sandbox::{
-    CLOUD_SCREEN_RECONNECTS, SandboxError, SandboxTarget, ScreenAvailability, ScreenConnectError,
+    CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxError, SandboxTarget, ScreenAvailability,
 };
 use po_workspace::workspace::cloud::screen::{FrameSink, ScreenCommand, ScreenFrame, keys, rfb};
+
+use po_workspace::workspace::screen::{ScreenFailure, ScreenPort, ScreenTarget};
 
 mod personal;
 pub use personal::{VideoOutput, VideoSize};
@@ -98,9 +100,10 @@ impl Inner {
     }
 }
 
-struct Sink(Arc<Inner>);
+struct Sink(Arc<Inner>, u64);
 impl FrameSink for Sink {
     fn publish(&self, frame: ScreenFrame) {
+        if !self.0.current(self.1) { return; }
         let (width, height) = (frame.width, frame.height);
         *self.0.latest.lock().unwrap() = Some(frame);
         self.0.set(ScreenState::Live { width, height });
@@ -233,16 +236,21 @@ async fn stream(inner: &Arc<Inner>, run: u64, target: SandboxTarget, cancel: Can
             return;
         }
         inner.set(ScreenState::Opening { stage: String::new() });
-        let connect = target.clone();
+        let connect = ScreenTarget::Cloud(target.clone());
         let connect_cancel = cancel.clone();
-        let socket = match blocking(move || connect.connect_screen(&connect_cancel)).await {
-            Ok(socket) => socket,
-            Err(ScreenConnectError::Asleep) => return inner.set(ScreenState::Asleep),
-            Err(ScreenConnectError::PlanRequired) => return inner.set(ScreenState::PlanRequired),
-            Err(ScreenConnectError::HoursExhausted) => {
+        // The mobile project renderer consumes raw frames. Negotiate RFB via
+        // the common port until that surface supplies a video decoder.
+        let socket = match blocking(move || connect.connect(false, &connect_cancel)).await {
+            Ok(session) => match session.transport {
+                ConnectedScreen::Vnc(socket) => socket,
+                _ => return inner.set(ScreenState::Unavailable),
+            },
+            Err(ScreenFailure::Asleep) => return inner.set(ScreenState::Asleep),
+            Err(ScreenFailure::PlanRequired) => return inner.set(ScreenState::PlanRequired),
+            Err(ScreenFailure::HoursExhausted) => {
                 return inner.set(ScreenState::Failed { message: "No cloud computer hours left for this organization.".into() });
             }
-            Err(ScreenConnectError::Failed) => {
+            Err(_) => {
                 return inner.set(ScreenState::Failed { message: "The screen couldn’t connect.".into() });
             }
         };
@@ -251,11 +259,19 @@ async fn stream(inner: &Arc<Inner>, run: u64, target: SandboxTarget, cancel: Can
         }
         let (tx, rx) = async_channel::bounded::<ScreenCommand>(256);
         let _ = tx.try_send(ScreenCommand::Resize { width: DESKTOP.0, height: DESKTOP.1 });
-        *inner.commands.lock().unwrap() = Some(tx);
+        {
+            let mut commands = inner.commands.lock().unwrap();
+            if !inner.current(run) { return; }
+            *commands = Some(tx);
+        }
         let connected = Arc::new(AtomicBool::new(false));
         let mark = connected.clone();
-        let _ = rfb::run_session(socket, rx, move || mark.store(true, Ordering::Release), Sink(inner.clone())).await;
-        *inner.commands.lock().unwrap() = None;
+        let _ = rfb::run_session(socket, rx, move || mark.store(true, Ordering::Release), Sink(inner.clone(), run)).await;
+        {
+            let mut commands = inner.commands.lock().unwrap();
+            if !inner.current(run) { return; }
+            *commands = None;
+        }
         if !inner.current(run) {
             return;
         }

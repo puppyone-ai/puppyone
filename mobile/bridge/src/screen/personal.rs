@@ -139,10 +139,11 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
     if !peer.current(&inner.shared) {
         return inner.set(ScreenState::Unavailable);
     }
+    let requested = peer.display.lock().unwrap().clone();
     let target = peer.client.target(
         inner.shared.broker.clone(),
         peer.account.clone(),
-        peer.display.lock().unwrap().clone(),
+        requested.clone(),
     );
     let stop = cancel.clone();
     let session = blocking(move || target.connect(true, &stop)).await;
@@ -170,6 +171,9 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
         if !inner.current(run) || !peer.current(&inner.shared) {
             return;
         }
+        let mut display = peer.display.lock().unwrap();
+        if *display != requested { return; }
+        *display = session.selected_display;
         peer.allowed.store(caps.control, Ordering::Release);
         *peer.displays.lock().unwrap() = caps.displays.into_iter().map(|d| d.id).collect();
         *commands = Some(tx);

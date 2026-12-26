@@ -42,6 +42,7 @@ impl ScreenClient {
             device: self.registration.clone(),
             display,
             allow_control: self.allow_control,
+            preview_of: None,
         }
     }
 }
@@ -56,6 +57,7 @@ pub enum ScreenTarget {
         device: String,
         display: Option<String>,
         allow_control: bool,
+        preview_of: Option<String>,
     },
 }
 #[derive(Clone, Default, Debug, Deserialize, PartialEq, Eq)]
@@ -70,7 +72,43 @@ pub struct ScreenCapabilities {
 pub struct ScreenSession {
     pub transport: ConnectedScreen,
     pub capabilities: Option<ScreenCapabilities>,
+    pub selected_display: Option<String>,
+    group: Option<(String, usize)>,
 }
+impl ScreenSession {
+    /// Only the gateway can bind a preview to the same login and Host connection.
+    /// Reuse the primary's route, never its ticket, transport or input grant.
+    pub fn preview(&self, primary: &ScreenTarget, id: &str) -> Option<ScreenTarget> {
+        let (root, _) = self.group.as_ref()?;
+        if self.selected_display.as_deref() == Some(id) {
+            return None;
+        }
+        let display = self.capabilities.as_ref()?.select(Some(id))?;
+        let ScreenTarget::Personal {
+            broker,
+            binding,
+            device,
+            preview_of: None,
+            ..
+        } = primary
+        else {
+            return None;
+        };
+        Some(ScreenTarget::Personal {
+            broker: broker.clone(),
+            binding: binding.clone(),
+            device: device.clone(),
+            display: Some(display.id.clone()),
+            allow_control: false,
+            preview_of: Some(root.clone()),
+        })
+    }
+
+    pub fn display_limit(&self) -> usize {
+        self.group.as_ref().map_or(1, |(_, limit)| *limit)
+    }
+}
+
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum ScreenFailure {
     PlanRequired,
@@ -127,6 +165,7 @@ impl ScreenPort for ScreenTarget {
                 device,
                 display,
                 allow_control,
+                preview_of,
             } => {
                 let device = uuid::Uuid::parse_str(device)
                     .map_err(|_| Failed)?
@@ -147,7 +186,7 @@ impl ScreenPort for ScreenTarget {
                 return runtime().block_on(async {
                     tokio::select! {
                         _=cancel.cancelled()=>Err(Failed),
-                        r=tokio::time::timeout(Duration::from_secs(15),admit(socket,display.as_deref(),*allow_control,cancel.clone()))=>r.unwrap_or(Err(Offline))
+                        r=tokio::time::timeout(Duration::from_secs(15),admit(socket,display.as_deref(),*allow_control,preview_of.as_deref(),cancel.clone()))=>r.unwrap_or(Err(Offline))
                     }
                 });
             }
@@ -155,6 +194,8 @@ impl ScreenPort for ScreenTarget {
         Ok(ScreenSession {
             transport,
             capabilities: None,
+            selected_display: None,
+            group: None,
         })
     }
 }
@@ -181,17 +222,36 @@ async fn admit(
     mut socket: HostTunnel,
     display: Option<&str>,
     allow_control: bool,
+    parent: Option<&str>,
     cancel: Cancellation,
 ) -> Result<ScreenSession, ScreenFailure> {
     use ScreenFailure::*;
     let hello = read(&mut socket).await?;
-    if hello["type"] != "displays" || !hello["ticket"].is_string() {
+    if hello["type"] != "displays" || hello["ticket"].as_str().is_none_or(str::is_empty) {
         return Err(Failed);
     }
     let mut caps: ScreenCapabilities = serde_json::from_value(hello.clone()).map_err(|_| Failed)?;
-    caps.control &= allow_control;
-    let selected = caps.select(display).ok_or(NoDesktop)?;
-    let selection = json!({"type":"select","ticket":hello["ticket"],"display":selected.id,"control":caps.control});
+    let mut ids = std::collections::HashSet::new();
+    if !(1..=64).contains(&caps.displays.len())
+        || caps
+            .displays
+            .iter()
+            .any(|d| d.id.trim().is_empty() || d.id.chars().count() > 256 || !ids.insert(&d.id))
+    {
+        return Err(NoDesktop);
+    }
+    let limit = hello["max_displays"].as_u64().unwrap_or(1).clamp(1, 4) as usize;
+    let limit = limit.min(caps.displays.len());
+    caps.control &= allow_control && parent.is_none();
+    let selected = caps.select(display).ok_or(NoDesktop)?.id.clone();
+    let mut selection =
+        json!({"type":"select","ticket":hello["ticket"],"display":selected,"control":caps.control});
+    if let Some(parent) = parent {
+        if limit == 1 || display.is_none() {
+            return Err(Disabled);
+        }
+        selection["parent"] = json!(parent);
+    }
     socket
         .send(Message::Text(selection.to_string().into()))
         .await
@@ -200,6 +260,22 @@ async fn admit(
     if ready["type"] != "session" {
         return Err(Failed);
     }
+    if ready
+        .get("display")
+        .is_some_and(|d| d.as_str() != Some(&selected))
+    {
+        return Err(NoDesktop);
+    }
+    if parent.is_some() && ready["control"] != false {
+        return Err(Disabled);
+    }
+    if let Some(grant) = ready.get("control") {
+        caps.control &= grant == true;
+    }
+    let group = ready["subscription"]
+        .as_str()
+        .filter(|id| parent.is_none() && limit > 1 && uuid::Uuid::parse_str(id).is_ok())
+        .map(|id| (id.to_owned(), limit));
     let ice_servers: Vec<IceServerSpec> =
         serde_json::from_value(ready["ice_servers"].clone()).map_err(|_| Failed)?;
     let (tx, cmd) = async_channel::bounded::<Vec<u8>>(64);
@@ -232,6 +308,8 @@ async fn admit(
             region: None,
         },
         capabilities: Some(caps),
+        selected_display: Some(selected),
+        group,
     })
 }
 

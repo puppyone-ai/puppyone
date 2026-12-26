@@ -30,7 +30,7 @@ async fn machine_screen_requires_paid_seat_before_display_selection() {
                 .unwrap();
         });
         let socket = socket(addr).await;
-        let result = admit(socket, None, true, Cancellation::default()).await;
+        let result = admit(socket, None, true, None, Cancellation::default()).await;
         assert_eq!(result.err(), Some(expected));
         server.await.unwrap();
     }
@@ -76,7 +76,11 @@ async fn machine_screen_socket_admits_one_display_and_cancels_signaling() {
     });
     let socket = socket(addr).await;
     let cancel = Cancellation::default();
-    let session = admit(socket, Some("B"), true, cancel.clone()).await.unwrap();
+    let session = admit(socket, Some("B"), true, None, cancel.clone())
+        .await
+        .unwrap();
+    assert_eq!(session.selected_display.as_deref(), Some("B"));
+    assert_eq!(session.display_limit(), 1);
     let ConnectedScreen::WebRtc { signal, .. } = session.transport else {
         panic!("personal screen must use WebRTC")
     };
@@ -88,4 +92,47 @@ async fn machine_screen_socket_admits_one_display_and_cancels_signaling() {
         .await
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn machine_screen_selection_requires_matching_receipt_and_can_only_lose_control() {
+    for preview in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            ws.send(Message::Text(
+                json!({
+                    "type":"displays","ticket":"once","control":true,"max_displays":4,
+                    "displays":[{"id":"A"},{"id":"B"}]
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .unwrap();
+            let choice: Value =
+                serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+            assert_eq!(choice["display"], "B");
+            assert_eq!(choice["control"], !preview);
+            assert_eq!(choice["parent"].as_str(), preview.then_some("primary"));
+            ws.send(Message::Text(json!({
+                "type":"session","ice_servers":[{"urls":["turn:example.invalid"]}],
+                "display":"B","control":false,"subscription":"cf652e69-710c-41eb-855d-66551d6885c5"
+            }).to_string().into())).await.unwrap();
+        });
+        let session = admit(
+            socket(addr).await,
+            Some("B"),
+            true,
+            preview.then_some("primary"),
+            Cancellation::default(),
+        )
+        .await
+        .unwrap();
+        assert!(!session.capabilities.as_ref().unwrap().control);
+        assert_eq!(session.display_limit(), if preview { 1 } else { 2 });
+        server.await.unwrap();
+    }
 }
