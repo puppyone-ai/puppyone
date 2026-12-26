@@ -15,7 +15,7 @@ use crate::localization::t;
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
-use crate::workspace::model_connections::{
+use po_client::cloud_access::model_connections::{
     ManagedComputeSnapshot, ModelConnectionSnapshot, catalog_revision,
 };
 use gpui::{prelude::*, *};

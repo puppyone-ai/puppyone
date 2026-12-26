@@ -8,7 +8,7 @@ pub(crate) use po_contracts::{clock, file_kind, formats, geometry, model, text, 
 pub(crate) use po_file_bench::{documents, file_bench, render_service, web_host};
 pub(crate) use po_platform::{localization, platform};
 pub(crate) use po_ui::{assets, theme, typography, ui};
-pub(crate) use po_workspace::{cloud, workspace};
+pub(crate) use po_client::application::workspace;
 /// `createCliControlServer` + `createCliControlRequests`: `puppyone open`
 /// over the per-user endpoint, answered by this app's windows. The first
 /// answer settles a launch by the command line: whether anything opened.

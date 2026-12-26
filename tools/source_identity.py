@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = ('Cargo.toml', 'Cargo.lock', 'README.md', 'THIRD_PARTY.md', 'package.json', 'package-lock.json')
-SOURCE_DIRS = ('core', 'client', 'agent', 'desktop', 'styles', 'server', 'tools', 'assets', 'fixtures', 'vendor',
+SOURCE_DIRS = ('client', 'agent', 'desktop', 'styles', 'server', 'tools', 'assets', 'fixtures', 'vendor',
                'tests', '.config', '.github/actions', '.github/workflows', '.github/scripts',
                'scripts', 'shared', 'web-ui', 'locales', 'contracts', 'mobile/bridge', 'mobile/bindgen')
 

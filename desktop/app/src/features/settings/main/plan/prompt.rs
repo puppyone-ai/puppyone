@@ -12,12 +12,12 @@ use crate::features::{
     flags, model_connections as models,
     settings::{Page, SettingsEvent},
 };
-use crate::workspace::{
-    cloud::{
+use po_client::{
+    cloud_access::{
         billing::{self, Operation, Quote},
         pricing::{self, PlanId},
     },
-    machine::ConnectionTarget,
+    application::computers::ConnectionTarget,
 };
 use gpui::*;
 use std::rc::Rc;

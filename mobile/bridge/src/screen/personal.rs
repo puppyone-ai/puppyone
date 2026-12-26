@@ -1,9 +1,9 @@
 //! Personal screens use the machine relay, not a project workspace.
 use super::*;
-use po_workspace::cloud::auth::model::Binding;
-use po_workspace::workspace::cloud::sandbox::ConnectedScreen;
-use po_workspace::workspace::cloud::screen::{H264Decoder, H264Sink, StreamStats, webrtc};
-use po_workspace::workspace::screen::{ScreenClient, ScreenFailure, ScreenPort};
+use po_client::cloud_access::account::model::Binding;
+use po_client::cloud_access::sandbox::ConnectedScreen;
+use po_client::server_access::screen::stream::{H264Decoder, H264Sink, StreamStats, webrtc};
+use po_client::server_access::screen::{ScreenClient, ScreenFailure, ScreenPort};
 
 #[derive(uniffi::Record)]
 pub struct VideoSize {
@@ -110,8 +110,8 @@ impl H264Decoder for Video {
 }
 
 pub(super) fn connection_failure(error: ScreenFailure) -> ScreenState {
-    use po_workspace::cloud::auth::Error;
-    use po_workspace::workspace::hosts::status_client::removal_code;
+    use po_client::cloud_access::account::Error;
+    use po_client::cloud_access::devices::status::removal_code;
     use ScreenFailure::*;
     let message = match error {
         Disabled => return ScreenState::Off,

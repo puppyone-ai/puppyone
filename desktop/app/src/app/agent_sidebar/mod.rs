@@ -40,10 +40,10 @@ use crate::{
         },
         form_input::{InputEvent, TextInput},
     },
-    workspace::cloud::{
-        catalog::CloudEntry,
-        machines::{mark_initial, mark_tone},
-    },
+};
+use po_client::cloud_access::{
+    catalog::CloudEntry,
+    machines::{mark_initial, mark_tone},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{

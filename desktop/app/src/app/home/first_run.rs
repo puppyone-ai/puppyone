@@ -3,11 +3,11 @@
 //! restoration settle. Signing in, having any project, or Continue locally
 //! completes it for good.
 use super::*;
-use crate::cloud::auth::Status;
 use gpui_kit::base::v_flex;
+use po_client::cloud_access::account::Status;
 
 impl Homepage {
-    fn account_status(&self, cx: &App) -> Option<crate::cloud::auth::Snapshot> {
+    fn account_status(&self, cx: &App) -> Option<po_client::cloud_access::account::Snapshot> {
         crate::features::cloud::account::snapshot(cx)
     }
     /// `required`: available, settled, not completed, signed out, no project.

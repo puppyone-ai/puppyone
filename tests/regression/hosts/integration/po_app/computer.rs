@@ -1,5 +1,5 @@
 use super::{Action, commands};
-use po_workspace::workspace::hosts::{protocol::Capability, remote::ServerConnections};
+use po_client::server_access::{connections::ServerConnections, protocol::Capability};
 use po_server_runtime::testing::{DEVICE, FOLDER, fake};
 
 #[test]

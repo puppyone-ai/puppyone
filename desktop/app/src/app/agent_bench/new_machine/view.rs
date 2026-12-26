@@ -12,7 +12,7 @@ use crate::ui::{
         Spinner, SurfaceFrame, computer_color_label_key, tooltip,
     },
 };
-use crate::workspace::cloud::machines::{OrganizationMembership, mark_initial, mark_tone};
+use po_client::cloud_access::machines::{OrganizationMembership, mark_initial, mark_tone};
 use gpui::{prelude::*, *};
 use gpui_kit::{
     base::{Dialog as BaseDialog, Disableable as _, h_flex, v_flex},

@@ -17,7 +17,7 @@ mod status_feed;
 mod status_reporter;
 mod tools;
 mod visibility;
-use crate::workspace::hosts::status_client::is_removed;
+use po_client::cloud_access::devices::status::is_removed;
 #[allow(unused_imports)]
 pub use crate::agent::contract::session_status::HOST_VIRTUAL_WINDOW_ID;
 #[allow(unused_imports)]
@@ -59,8 +59,8 @@ pub fn forget_last_active(api: &str, account: &str) {
     recents::clear_last_active(&crate::platform::data_dir(), api, account);
 }
 
-use crate::workspace::cloud::catalog::{Item, RemoteFolder};
-use crate::workspace::hosts::{protocol::Capability, remote::Folder};
+use po_client::cloud_access::catalog::{Item, RemoteFolder};
+use po_client::server_access::{protocol::Capability, connections::Folder};
 
 fn project_folder(device: &Device, folder: &Folder, host: String) -> RemoteFolder {
     let access = folder.access();
@@ -78,7 +78,7 @@ fn project_folder(device: &Device, folder: &Folder, host: String) -> RemoteFolde
         paused: device.state != "active" || folder.state != "active" || !access.read,
     }
 }
-use crate::workspace::hosts::remote::{BrokerCloud, Device, ServerConnections, runtime};
+use po_client::server_access::connections::{BrokerCloud, Device, ServerConnections, runtime};
 use gpui::*;
 use std::{
     collections::HashSet,
@@ -109,7 +109,7 @@ pub(crate) fn saved_account_key(cx: &App) -> Option<String> {
     )
 }
 
-fn account_key(binding: &crate::cloud::auth::model::Binding) -> String {
+fn account_key(binding: &po_client::cloud_access::account::model::Binding) -> String {
     serde_json::json!([
         binding.environment.api(),
         binding.user,
@@ -221,7 +221,7 @@ pub fn refresh_computers(enabled: bool, retry: bool, cx: &mut App) {
     });
 }
 
-use crate::workspace::machine::{LocalMachine, MachineRegistry, PeerView};
+use po_client::application::computers::{LocalMachine, MachineRegistry, PeerView};
 
 /// `CATALOG_REFRESH_MS`: presence changes while the page is open.
 pub const REFRESH: Duration = Duration::from_secs(30);
@@ -509,7 +509,7 @@ impl DesktopComputerDirectory {
         self.authority = crate::features::cloud::account::broker_and_binding(cx)
             .map(|(_, binding)| account_key(&binding));
         self.registry.replace_devices(
-            crate::workspace::hosts::remote::parse_catalog(catalog).unwrap_or_default(),
+            po_client::server_access::connections::parse_catalog(catalog).unwrap_or_default(),
         );
         self.registry.observe_local(LocalMachine {
             current: Some(this_device.to_owned()),

@@ -4,11 +4,15 @@
 //! person for the few Cloud calls that need one, reconciles the owner's
 //! personal paths, and shows its status. Changing what a folder
 //! allows is done here, on this computer, never from another.
-use crate::cloud::auth::{
+use po_client::cloud_access::account::{
     Broker, Cancellation,
     model::{ApiRequest, Binding},
 };
-use crate::workspace::hosts::{control::{self, Handler, Peer}, access::Execution, remote::runtime};
+use po_client::server_access::{
+    control::{self, Handler, Peer},
+    access::Execution,
+    connections::runtime,
+};
 use po_server_runtime::process::{SERVER_ARGUMENT, state_dir};
 use gpui::*;
 use serde::Deserialize;
@@ -47,9 +51,9 @@ pub struct LocalServerStatus {
     #[serde(default)]
     pub paused: bool,
     /// Presence is independent of active path sharing.
-    pub registered: Option<crate::workspace::hosts::identity::Owner>,
-    pub active: Option<crate::workspace::hosts::identity::Owner>,
-    pub previous_registration: Option<crate::workspace::hosts::identity::Owner>,
+    pub registered: Option<po_client::server_access::identity::Owner>,
+    pub active: Option<po_client::server_access::identity::Owner>,
+    pub previous_registration: Option<po_client::server_access::identity::Owner>,
     pub machine_id: Option<uuid::Uuid>,
     pub reconnect_account: Option<String>,
     pub sandbox: Option<String>,
@@ -59,7 +63,7 @@ pub struct LocalServerStatus {
     pub home_pending: bool,
     pub deployment: Option<String>,
     #[serde(default)]
-    pub supported: Option<crate::workspace::hosts::access::FolderAccess>,
+    pub supported: Option<po_client::server_access::access::FolderAccess>,
     #[serde(default)]
     pub folders: Vec<SharedFolder>,
     /// Terminals and Agents other computers run here now.
@@ -73,7 +77,7 @@ impl LocalServerStatus {
     pub fn owner_paths(&self) -> bool {
         self.personal_owner
             && self.supported.is_some_and(|access| {
-                access.allows(crate::workspace::hosts::protocol::Capability::Agent)
+                access.allows(po_client::server_access::protocol::Capability::Agent)
             })
     }
 
@@ -88,10 +92,10 @@ impl LocalServerStatus {
 
     /// Older ServerConnections only reported the sandbox. Unknown sandbox names must
     /// never enable guest programs.
-    pub fn access(&self) -> crate::workspace::hosts::access::FolderAccess {
+    pub fn access(&self) -> po_client::server_access::access::FolderAccess {
         self.supported.unwrap_or_else(|| {
             let sandbox = matches!(self.sandbox.as_deref(), Some("seatbelt" | "bubblewrap"));
-            crate::workspace::hosts::access::FolderAccess::personal(true, sandbox)
+            po_client::server_access::access::FolderAccess::personal(true, sandbox)
         })
     }
 }
@@ -278,7 +282,7 @@ fn desktop(account: Account, payments: Payments) -> Handler {
                             return Err("The sign-in changed.".into());
                         }
                         return tokio::task::spawn_blocking(move || {
-                            use crate::workspace::hosts::remote::{BrokerCloud, Cloud};
+                            use po_client::server_access::connections::{BrokerCloud, Cloud};
                             let cloud = BrokerCloud {
                                 broker,
                                 binding,
@@ -706,7 +710,7 @@ impl LocalServerConnection {
                         });
                     }
                     *s.statuses.peer.lock().unwrap() = Some(peer.clone());
-                    if crate::workspace::hosts::AVAILABLE {
+                    if po_client::server_access::AVAILABLE {
                         let scope = super::agent_scope::shared_agent_scope(cx);
                         super::status_reporter::start_status_reporter(
                             cx,
@@ -1189,7 +1193,7 @@ impl LocalServerConnection {
                 query: vec![],
                 body,
             };
-            let failed = |e: crate::cloud::auth::Error| format!("{e:?}");
+            let failed = |e: po_client::cloud_access::account::Error| format!("{e:?}");
             // The change is for the folder as the Cloud has it now.
             let catalog = broker
                 .request_scoped(
@@ -1198,7 +1202,7 @@ impl LocalServerConnection {
                     &Cancellation::default(),
                 )
                 .map_err(failed)?;
-            let revision = crate::workspace::hosts::remote::parse_catalog(&catalog)
+            let revision = po_client::server_access::connections::parse_catalog(&catalog)
                 .map_err(|e| e.code)?
                 .into_iter()
                 .find(|d| d.registration() == device && (!personal || d.state == "active"))

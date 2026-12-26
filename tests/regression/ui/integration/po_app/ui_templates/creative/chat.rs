@@ -9,7 +9,7 @@ use crate::agent::contract::{
     },
 };
 use crate::features::{desktop_agent::AgentChats, settings::AgentRoutePreference};
-use crate::workspace::hosts::agent_session::{
+use po_client::server_access::agent_session::{
     Channel1Handler,
     protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
 };

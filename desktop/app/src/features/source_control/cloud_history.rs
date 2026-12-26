@@ -13,8 +13,12 @@
 //! opened in: another Project, account, session or API closes it, and late
 //! results of an older request are dropped.
 use super::{diff, history, view_action, view_header, view_title};
+use po_client::cloud_access::{
+    account::{Broker, Cancellation, Error as AuthError, model::Binding},
+    graph, history as model,
+    history::{CACHE_ENTRIES, ChangeKind, Commit, History, Invalid, Label, LabelKind},
+};
 use crate::{
-    cloud::auth::{Broker, Cancellation, Error as AuthError, model::Binding},
     localization::{self, t as tr, tf},
     platform::{
         git_diff::{FileDiff, Status},
@@ -24,12 +28,6 @@ use crate::{
     ui::{
         appearance::ActiveAppearance,
         components::{Button, ButtonVariant, Icon, IconButton},
-    },
-    workspace::cloud::{
-        graph,
-        history::{
-            self as model, CACHE_ENTRIES, ChangeKind, Commit, History, Invalid, Label, LabelKind,
-        },
     },
 };
 use futures_util::{FutureExt as _, future::Shared};
@@ -70,13 +68,13 @@ struct Subscription<T: 'static> {
 }
 /// One resource kind of [`Repository`]: snapshots and flights.
 struct Store<T: 'static> {
-    cache: crate::workspace::cloud::cache::Cache<T>,
+    cache: po_client::cloud_access::cache::Cache<T>,
     flights: HashMap<String, Flight<T>>,
 }
 impl<T: Clone + 'static> Store<T> {
     fn new() -> Self {
         Self {
-            cache: crate::workspace::cloud::cache::Cache::new(CACHE_ENTRIES, model::TTL),
+            cache: po_client::cloud_access::cache::Cache::new(CACHE_ENTRIES, model::TTL),
             flights: HashMap::new(),
         }
     }

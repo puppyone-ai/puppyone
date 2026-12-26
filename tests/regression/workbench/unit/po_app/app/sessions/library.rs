@@ -90,7 +90,7 @@ fn applying_host_groups_preserves_layout_and_fold_and_publishes_only_user_edits(
 #[test]
 fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path() {
     use crate::agent::contract::session_port::SessionSummary;
-    use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};
+    use po_client::cloud_access::devices::status::{RemoteSessionEntry, RemoteSessionState};
     let mut library = Library::default();
     let status = RemoteSessionEntry {
         device_id: "studio".into(),
@@ -177,7 +177,7 @@ fn history_ignores_invalid_and_archived_entries_and_leaves_drafts_alone() {
 
 #[test]
 fn status_updates_cannot_retarget_an_existing_conversation() {
-    use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};
+    use po_client::cloud_access::devices::status::{RemoteSessionEntry, RemoteSessionState};
     let mut library = Library::default();
     let mut entry = RemoteSessionEntry {
         device_id: "studio".into(),
@@ -528,7 +528,7 @@ fn reconcile_cloud_sessions_preserves_spaces_splits_and_removals() {
     let mut l = Library::default();
     let machine = Machine::cloud("project-a");
     let server_sessions = vec![
-        crate::workspace::cloud::agent::Session {
+        po_client::cloud_access::agent::Session {
             id: "srv-team".into(),
             agent_id: "agent-1".into(),
             title: Some("Team Channel".into()),
@@ -538,7 +538,7 @@ fn reconcile_cloud_sessions_preserves_spaces_splits_and_removals() {
             owner_name: None,
             updated_at: "2026-12-03T02:00:00Z".into(),
         },
-        crate::workspace::cloud::agent::Session {
+        po_client::cloud_access::agent::Session {
             id: "srv-priv".into(),
             agent_id: "agent-1".into(),
             title: Some("Private Review".into()),
@@ -627,7 +627,7 @@ fn rehome_card_moves_unsent_draft_to_target_machine_and_space() {
 fn cloud_reconcile_tracks_owners_and_prunes_locked_teammate_tasks() {
     let mut l = Library::default();
     let sessions = vec![
-        crate::workspace::cloud::agent::Session {
+        po_client::cloud_access::agent::Session {
             id: "alice-task".into(),
             agent_id: "agent-1".into(),
             title: Some("Alice's report".into()),
@@ -637,7 +637,7 @@ fn cloud_reconcile_tracks_owners_and_prunes_locked_teammate_tasks() {
             owner_name: Some("Alice".into()),
             updated_at: "2026-12-04T02:00:00Z".into(),
         },
-        crate::workspace::cloud::agent::Session {
+        po_client::cloud_access::agent::Session {
             id: "bob-task".into(),
             agent_id: "agent-1".into(),
             title: Some("Bob's draft".into()),
@@ -729,7 +729,7 @@ fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respect
     );
 
     // Hosted server reconciliation never overwrites or removes the Host's cards.
-    let hosted = vec![crate::workspace::cloud::agent::Session {
+    let hosted = vec![po_client::cloud_access::agent::Session {
         id: "hosted-1".into(),
         agent_id: "agent-1".into(),
         title: Some("Hosted task".into()),
@@ -823,8 +823,10 @@ fn deduplicate_threads_and_ownership_guard_enforce_one_card_per_local_thread() {
 
 #[test]
 fn cloud_identities_are_order_independent_and_converge_on_cloud_appearance() {
-    use crate::workspace::cloud::services::{ProjectAppearance, ProjectAppearanceBanner};
-    use crate::workspace::computer_identity::{COMPUTER_COLORS, ComputerBanner, ComputerShape};
+    use po_client::application::computers::identity::{
+        COMPUTER_COLORS, ComputerBanner, ComputerShape,
+    };
+    use po_client::cloud_access::services::{ProjectAppearance, ProjectAppearanceBanner};
 
     let mut lib = Library::default();
     let order_ab = lib.resolve_computer_identities(&["proj-alpha", "proj-beta"]);
@@ -859,7 +861,7 @@ fn cloud_identities_are_order_independent_and_converge_on_cloud_appearance() {
 }
 
 fn cloud_entry(id: &str, manage: bool, color: Option<u32>) -> CloudEntry {
-    use crate::workspace::cloud::services::ProjectAppearance;
+    use po_client::cloud_access::services::ProjectAppearance;
     CloudEntry {
         id: id.into(),
         name: id.into(),
@@ -883,7 +885,7 @@ fn identity_colored(id: &str, color: u32) -> ComputerIdentity {
 
 #[test]
 fn a_look_chosen_here_is_kept_until_the_cloud_has_it() {
-    use crate::workspace::computer_identity::COMPUTER_COLORS;
+    use po_client::application::computers::identity::COMPUTER_COLORS;
     let (rose, sage) = (COMPUTER_COLORS[5], COMPUTER_COLORS[3]);
     let mut lib = Library::default();
     lib.set_computer_identity("proj-a".into(), identity_colored("proj-a", rose));
@@ -915,7 +917,7 @@ fn a_look_chosen_here_is_kept_until_the_cloud_has_it() {
 
 #[test]
 fn a_look_only_on_this_computer_is_queued_for_the_cloud() {
-    use crate::workspace::computer_identity::COMPUTER_COLORS;
+    use po_client::application::computers::identity::COMPUTER_COLORS;
     let mut lib = Library::default();
     lib.set_computer_identity("mine".into(), identity_colored("mine", COMPUTER_COLORS[5]));
     lib.set_computer_identity("team".into(), identity_colored("team", COMPUTER_COLORS[2]));
@@ -941,7 +943,7 @@ fn a_look_only_on_this_computer_is_queued_for_the_cloud() {
 
 #[test]
 fn uncustomised_cloud_machines_never_share_a_color() {
-    use crate::workspace::computer_identity::COMPUTER_COLORS;
+    use po_client::application::computers::identity::COMPUTER_COLORS;
     let ids: Vec<String> = (0..7).map(|n| format!("01a2-proj-{n}")).collect();
     let entries: Vec<CloudEntry> = ids.iter().map(|id| cloud_entry(id, true, None)).collect();
     let hashed: HashSet<u32> = ids

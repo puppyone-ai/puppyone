@@ -41,11 +41,11 @@ impl Fixture {
         app.executor().allow_parking();
         crate::localization::set_current("en");
         let (broker, browser) = if signed_in {
-            crate::cloud::auth::responding_account_fixture(Arc::new(|_| {
-                Err(crate::cloud::auth::Error::Unavailable)
+            po_client::cloud_access::account::responding_account_fixture(Arc::new(|_| {
+                Err(po_client::cloud_access::account::Error::Unavailable)
             }))
         } else {
-            let (broker, browser, _control) = crate::cloud::auth::sign_in_fixture();
+            let (broker, browser, _control) = po_client::cloud_access::account::sign_in_fixture();
             (broker, browser)
         };
         app.update(|cx| {
@@ -54,9 +54,9 @@ impl Fixture {
         });
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let settled = if signed_in {
-            crate::cloud::auth::Status::Authenticated
+            po_client::cloud_access::account::Status::Authenticated
         } else {
-            crate::cloud::auth::Status::SignedOut
+            po_client::cloud_access::account::Status::SignedOut
         };
         while app.update(|cx| crate::features::cloud::account::status(cx)) != Some(settled) {
             app.run_until_parked();

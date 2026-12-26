@@ -604,7 +604,7 @@ fn open_template_link(url: &str, cx: &mut App) -> bool {
 /// malformed is ignored. `true` when the link is ours.
 fn open_project_link(url: &str, cx: &mut App) -> bool {
     use crate::platform::{build_identity, templates::link};
-    use crate::workspace::cloud::open_link;
+    use po_client::cloud_access::open_link;
     let scheme = link::scheme(build_identity::current().channel);
     if !open_link::is_project_link(url, scheme) {
         return false;

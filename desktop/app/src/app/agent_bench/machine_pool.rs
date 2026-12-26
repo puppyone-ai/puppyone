@@ -22,8 +22,8 @@ use crate::features::cloud::CloudComputerChats;
 use crate::features::cloud::agent_compute::built_in_agent;
 use crate::features::session_ports::{AgentClient, LazyRemoteAgentSessionPort};
 use crate::wake::Wake;
-use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment};
-use crate::workspace::hosts::remote::ServerConnections;
+use po_client::cloud_access::agent::{AgentTarget, CloudAttachment};
+use po_client::server_access::connections::ServerConnections;
 use gpui::{App, AppContext, Entity, Window};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -62,7 +62,7 @@ pub(crate) enum ConnectionState {
 pub(crate) struct MachinePool {
     chats: CloudComputerChats,
     states: HashMap<String, ConnectionState>,
-    boot_stages: HashMap<String, crate::workspace::cloud::opening::BootStage>,
+    boot_stages: HashMap<String, po_client::cloud_access::opening::BootStage>,
     next_generation: u64,
 }
 
@@ -173,7 +173,7 @@ impl MachinePool {
     pub(crate) fn set_boot_stage(
         &mut self,
         project_id: &str,
-        stage: crate::workspace::cloud::opening::BootStage,
+        stage: po_client::cloud_access::opening::BootStage,
     ) -> bool {
         if self.is_live(project_id) {
             return false;
@@ -188,7 +188,7 @@ impl MachinePool {
     pub(crate) fn boot_stage(
         &self,
         project_id: &str,
-    ) -> Option<crate::workspace::cloud::opening::BootStage> {
+    ) -> Option<po_client::cloud_access::opening::BootStage> {
         self.boot_stages.get(project_id).copied()
     }
 

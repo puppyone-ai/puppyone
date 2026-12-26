@@ -30,7 +30,10 @@ fn chat(id: &str, name: &str, state: &str) -> Value {
         "working": false})
 }
 
-fn answer(server: &Shared, request: &crate::cloud::auth::model::ApiRequest) -> Option<Value> {
+fn answer(
+    server: &Shared,
+    request: &po_client::cloud_access::account::model::ApiRequest,
+) -> Option<Value> {
     let path = request.path.as_str();
     let rest = path.strip_prefix("/projects/project-a/chat-apps")?;
     let mut s = server.lock().unwrap();
@@ -119,12 +122,12 @@ fn open(cx: &mut TestAppContext, server: Shared) -> (Entity<Shell>, &mut VisualT
             if server.lock().unwrap().invites {
                 Ok(json!({"code": 0, "data": {"links": [], "connections": []}}))
             } else {
-                Err(crate::cloud::auth::Error::Http(403))
+                Err(po_client::cloud_access::account::Error::Http(403))
             }
         }
         None => base(request),
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -253,7 +256,7 @@ fn a_start_view_row_opens_its_steps(cx: &mut TestAppContext) {
         s.editor.update(cx, |_, cx| {
             cx.emit(crate::app::editor_area::EditorEvent::AddAgent(
                 crate::app::cloud_agents_ui::AddTarget::Chat(
-                    crate::workspace::cloud::chat_apps::Platform::Wecom,
+                    po_client::cloud_access::chat_apps::Platform::Wecom,
                 ),
             ))
         })
@@ -387,7 +390,7 @@ fn managing_a_chat_asks_once_before_removing_it(cx: &mut TestAppContext) {
         let chat = chats.managed().unwrap();
         assert_eq!(
             chat.who_can_ask,
-            crate::workspace::cloud::chat_apps::WhoCanAsk::Owner
+            po_client::cloud_access::chat_apps::WhoCanAsk::Owner
         );
         assert_eq!(chat.daily_limit_units, Some(60));
     });
@@ -502,7 +505,7 @@ fn ade_cloud_settings_opens_chat_application_chooser(cx: &mut TestAppContext) {
         }
         None => base(request),
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -613,7 +616,7 @@ fn open_cloud_link_in_ade_view_opens_the_session_card(cx: &mut TestAppContext) {
         }
         base(request)
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -756,7 +759,7 @@ fn ade_chat_origin_card_badge_sync_toggle_and_message_origin(cx: &mut TestAppCon
         }
         base(request)
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -952,7 +955,7 @@ fn slack_manage_view_offers_reconnect_for_media(cx: &mut TestAppContext) {
                 f.reconnecting_chat.as_deref()
             )),
             Some((
-                crate::workspace::cloud::chat_apps::Platform::Slack,
+                po_client::cloud_access::chat_apps::Platform::Slack,
                 crate::features::cloud::ChatStage::Installing,
                 Some("c-slack-old")
             ))
@@ -1123,8 +1126,8 @@ fn a_slack_chat_only_offers_removal(cx: &mut TestAppContext) {
     // A Telegram chat has no "Project members" and no language from an
     // older Cloud.
     assert_eq!(
-        crate::workspace::cloud::chat_apps::WhoCanAsk::choices(
-            crate::workspace::cloud::chat_apps::Platform::Telegram
+        po_client::cloud_access::chat_apps::WhoCanAsk::choices(
+            po_client::cloud_access::chat_apps::Platform::Telegram
         )
         .len(),
         2
@@ -1492,7 +1495,7 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
         }
         base(request)
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -1518,7 +1521,7 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
     // headers so raw backend titles never leak onto sidebar cards.
     let mut lib = crate::app::sessions::Library::default();
     let raw_sessions = vec![
-        crate::workspace::cloud::agent::Session {
+        po_client::cloud_access::agent::Session {
             id: "sess-kyoto-approve".into(),
             agent_id: "agent-1".into(),
             title: Some("[Slack · #kyoto-trip · 小林]\n把第三天改成岚山".into()),
@@ -1528,7 +1531,7 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
             owner_name: Some("小林".into()),
             updated_at: "2026-12-08T00:02:30Z".into(),
         },
-        crate::workspace::cloud::agent::Session {
+        po_client::cloud_access::agent::Session {
             id: "sess-slack-no-approve".into(),
             agent_id: "agent-1".into(),
             title: Some("[Slack · #design · 阿杰]\n删掉草稿".into()),

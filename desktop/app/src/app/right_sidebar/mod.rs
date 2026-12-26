@@ -60,8 +60,8 @@ impl Surface {
     /// Maps this right-column surface to the core wake-policy surface kind.
     pub(super) const fn compute_surface(
         self,
-    ) -> po_client::features::cloud::wake_policy::ComputeSurface {
-        use po_client::features::cloud::wake_policy::ComputeSurface;
+    ) -> po_client::application::account::wake_policy::ComputeSurface {
+        use po_client::application::account::wake_policy::ComputeSurface;
         match self {
             Self::Agent => ComputeSurface::ChatHistory,
             Self::Files => ComputeSurface::Files,
@@ -664,7 +664,7 @@ impl RightSidebar {
             // The old file workspace can outlive its chat for a few events.
             // Never offer its screen under the incoming project's header.
             if !personal
-                && let Some(crate::workspace::machine::ConnectionTarget::Cloud(bound)) =
+                && let Some(po_client::application::computers::ConnectionTarget::Cloud(bound)) =
                     s.bound_machine()
                 && project.as_ref().is_some_and(|id| id != &bound)
             {
@@ -726,7 +726,7 @@ impl RightSidebar {
     /// or `CloudHistory`).
     pub(super) fn needs_cloud_compute(&self, cx: &App) -> bool {
         self.is_agent_shell()
-            && po_client::features::cloud::wake_policy::surface_needs_compute(
+            && po_client::application::account::wake_policy::surface_needs_compute(
                 self.open(cx),
                 self.surface.compute_surface(),
             )

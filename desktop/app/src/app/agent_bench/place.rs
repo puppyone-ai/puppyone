@@ -18,11 +18,11 @@ use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{
     ComputerBanner, ComputerIdentity, ComputerMark, ProductIcon, Spinner, SurfaceFrame,
 };
-use crate::workspace::cloud::catalog::CloudEntry;
-use crate::workspace::cloud::livery::{
+use po_client::cloud_access::catalog::CloudEntry;
+use po_client::cloud_access::livery::{
     LiverySpec, LiveryStarMember, livery_is_dark, resolve_machine_livery,
 };
-use crate::workspace::cloud::machines::OrganizationMembership;
+use po_client::cloud_access::machines::OrganizationMembership;
 use gpui_kit::base::{POPUP_PRIORITY, Positioner, h_flex, v_flex};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -862,7 +862,7 @@ impl AgentBenchLauncher {
                                 return None;
                             }
                             let uid = acc.binding.user;
-                            let member = crate::workspace::cloud::presence::self_member(
+                            let member = po_client::cloud_access::presence::self_member(
                                 &uid,
                                 None,
                                 Some(acc.email.as_str()),

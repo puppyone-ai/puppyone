@@ -59,7 +59,7 @@ def main():
     cargo("test", "-p", "puppyone-server", "-p", "po-server-runtime", "-p", "po-server-execute",
           "-p", "po-server-files", "-p", "po-server-git", "-p", "po-server-screen",
           "-p", "po-server-terminal", "-p", "po-server-agent-runtime")
-    cargo("test", "-p", "po-workspace", "--lib", "--", "hosts::")
+    cargo("test", "-p", "po-client", "--lib", "--", "server_access::", "cloud_access::devices::", "application::computers::")
 
 
 if __name__ == "__main__":

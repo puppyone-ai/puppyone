@@ -245,7 +245,7 @@ suites = {
     ],
 }
 paths = [root / p for p in ['Cargo.toml', 'Cargo.lock', 'tools/verify-native-editor.py']]
-paths.extend(p for folder in ['core', 'client', 'shared/rust', 'agent', 'server', 'desktop', 'assets'] for p in sorted((root / folder).rglob('*')) if p.is_file())
+paths.extend(p for folder in ['client', 'shared/rust', 'agent', 'server', 'desktop', 'assets'] for p in sorted((root / folder).rglob('*')) if p.is_file())
 def hashes():
     return {os.path.relpath(p, root): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 before = hashes()

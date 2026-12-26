@@ -39,7 +39,7 @@ fn the_agents_are_one_quiet_header_entry_with_their_list(cx: &mut TestAppContext
         }
         base(request)
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -194,7 +194,7 @@ fn the_invite_waits_for_the_agent_and_lets_it_in_where_it_asks(cx: &mut TestAppC
         drop(stage);
         base(request)
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -278,8 +278,8 @@ fn open_with_agents(
     view: &Entity<Shell>,
     cx: &mut VisualTestContext,
     agents: impl Fn(
-        &crate::cloud::auth::model::ApiRequest,
-    ) -> Option<crate::cloud::auth::model::Result<serde_json::Value>>
+        &po_client::cloud_access::account::model::ApiRequest,
+    ) -> Option<po_client::cloud_access::account::model::Result<serde_json::Value>>
     + Send
     + Sync
     + 'static,
@@ -289,7 +289,7 @@ fn open_with_agents(
         Some(answer) => answer.map(|data| serde_json::json!({"code": 0, "data": data})),
         None => base(request),
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     let kept = broker.clone();
     view.update(cx, |s, cx| {
         s.prefs
@@ -301,7 +301,7 @@ fn open_with_agents(
         crate::features::cloud::account::has_account(cx)
     });
     view.update(cx, |s, cx| s.open_cloud("project-a".into(), cx));
-    Box::new(move |user| crate::cloud::auth::sign_in_again(&kept, user))
+    Box::new(move |user| po_client::cloud_access::account::sign_in_again(&kept, user))
 }
 fn connection(id: &str, name: &str) -> serde_json::Value {
     serde_json::json!({"id": id, "name": name, "admission": "sign_in",
@@ -431,7 +431,7 @@ fn the_list_writes_nothing_until_asked_and_the_entry_stays_when_the_last_one_goe
         }
         if path.ends_with("/agent-links") && request.method == reqwest::Method::GET {
             if room.denied {
-                return Some(Err(crate::cloud::auth::Error::Http(403)));
+                return Some(Err(po_client::cloud_access::account::Error::Http(403)));
             }
             let mut inventory = serde_json::json!({"links": [], "connections": room.here});
             if room.asking {
@@ -659,13 +659,13 @@ fn plan_responder(
     usage_org: &'static str,
     reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     down: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> crate::cloud::auth::Responder {
+) -> po_client::cloud_access::account::Responder {
     use std::sync::atomic::Ordering;
     std::sync::Arc::new(move |request| {
         if request.path.starts_with("/billing") {
             reads.fetch_add(1, Ordering::SeqCst);
             if down.load(Ordering::SeqCst) {
-                return Err(crate::cloud::auth::Error::Response(
+                return Err(po_client::cloud_access::account::Error::Response(
                     503,
                     None,
                     Default::default(),
@@ -697,7 +697,7 @@ fn plan_responder(
 /// Signed in with Cloud on, the account's spaces read, and Settings.
 fn plan_window(
     cx: &mut TestAppContext,
-    responder: crate::cloud::auth::Responder,
+    responder: po_client::cloud_access::account::Responder,
 ) -> (
     Entity<Shell>,
     &mut VisualTestContext,
@@ -709,7 +709,7 @@ fn plan_window(
             .store
             .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "the account's spaces", &|_, cx| {
         crate::features::cloud::global_machines_read(cx).is_some_and(|s| !s.machines().is_empty())
@@ -745,7 +745,7 @@ fn new_account_can_see_team_as_an_offer_without_holding_it(cx: &mut TestAppConte
     cx.simulate_resize(size(px(1280.), px(960.)));
     let fallback = plan_responder("org-1", Default::default(), Default::default());
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(std::sync::Arc::new(move |request| {
+        po_client::cloud_access::account::responding_account_fixture(std::sync::Arc::new(move |request| {
             match request.path.as_str() {
                 "/organizations/" => Ok(serde_json::json!([{
                     "id":"org-1", "name":"Personal", "is_default":true, "role":"owner",
@@ -903,7 +903,7 @@ fn a_space_made_from_the_place_menu_opens_its_members_ready_to_invite(cx: &mut T
     };
     let created = Arc::new(AtomicBool::new(false));
     let base = plan_responder("org-1", Default::default(), Default::default());
-    let responder: crate::cloud::auth::Responder = Arc::new({
+    let responder: po_client::cloud_access::account::Responder = Arc::new({
         let created = created.clone();
         move |request| {
             let made = created.load(Ordering::SeqCst);
@@ -1035,7 +1035,7 @@ fn a_linked_folder_offers_no_share(cx: &mut TestAppContext) {
 /// Two spaces the account is in: its own, and a team it owns.
 fn two_spaces_responder(
     removed: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-) -> crate::cloud::auth::Responder {
+) -> po_client::cloud_access::account::Responder {
     let base = plan_responder("org-1", Default::default(), Default::default());
     std::sync::Arc::new(
         move |request| match (request.method.as_str(), request.path.as_str()) {

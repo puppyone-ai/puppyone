@@ -6,7 +6,7 @@ use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, PersonMark, Spinner};
-use crate::workspace::cloud::machines::{mark_initial, mark_tone};
+use po_client::cloud_access::machines::{mark_initial, mark_tone};
 use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
 use gpui_kit::component::Sizable as _;

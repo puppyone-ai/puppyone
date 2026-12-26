@@ -463,7 +463,7 @@ impl Homepage {
     pub(in crate::app::home) fn cloud_session_restoring(&self, cx: &App) -> bool {
         crate::features::flags::cloud_enabled(&self.preferences, cx)
             && crate::features::cloud::account::status(cx)
-                == Some(crate::cloud::auth::Status::Restoring)
+                == Some(po_client::cloud_access::account::Status::Restoring)
     }
 
     /// Tests: whether the list still waits for its first paint.

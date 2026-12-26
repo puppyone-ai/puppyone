@@ -9,7 +9,7 @@ use crate::ui::components::{
     tooltip,
 };
 use crate::ui::livery::LiverySurface;
-use crate::workspace::cloud::livery::{
+use po_client::cloud_access::livery::{
     LiveryFamily, LiverySpec, format_livery_serial, reroll_livery_seed, resolve_machine_livery,
 };
 use gpui_kit::base::{POPUP_PRIORITY, Positioner};

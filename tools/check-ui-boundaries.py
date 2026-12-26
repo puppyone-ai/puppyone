@@ -103,7 +103,7 @@ for path in primitives:
 # Asset data must not grow an application/renderer dependency. Tests may
 # verify that the separate GPUI asset adapter embeds each catalog entry.
 asset_model = (root / 'src/asset_catalog.rs').read_text(encoding="utf-8").split('#[cfg(test)]')[0]
-if re.search(r'\bgpui\s*::|crate::(?:assets|features|app)|\bstd::(?:fs|process|thread)', asset_model):
+if re.search(r'\bgpui\s*::|crate::(?:assets|features|app)\b|\bstd::(?:fs|process|thread)', asset_model):
     errors.append('src/asset_catalog.rs: catalog data depends on composition/rendering')
 
 # Product meanings have one typed registry entry. Views must not select an
@@ -116,9 +116,9 @@ for base in ['src/app','src/features','src/ui']:
 
 # Workspace consumers use the admitted handle/ports, never the concrete local
 # adapter. Relative paths in the single-root tree are not ambient OS grants.
-for relative in ['src/workspace/contracts.rs', 'src/workspace/ports.rs']:
+for relative in ['src/workspace/contracts.rs', 'src/application/workspace/ports.rs']:
     source = (root / relative).read_text(encoding="utf-8")
-    if re.search(r'\b(?:gpui|cap_std|reqwest|tokio)\s*::|\bstd\s*::\s*(?:fs|net|thread|process)|crate::(?:app|features)', source):
+    if re.search(r'\b(?:gpui|cap_std|reqwest|tokio)\s*::|\bstd\s*::\s*(?:fs|net|thread|process)|crate::(?:app|features)\b', source):
         errors.append(f'{relative}: provider contract owns an implementation/UI dependency')
 for relative in ['src/documents/mod.rs', 'src/app/explorer', 'src/features/create_new', 'src/file_bench/host', 'src/file_bench/viewers']:
     base = root / relative
@@ -157,32 +157,32 @@ for path in discovery:
 
 # Native auth has one credential/transport owner, outside presentation. Only
 # features/cloud/account.rs projects public snapshots and opens validated URLs.
-for path in (root / 'src/cloud/auth').rglob('*.rs'):
-    if re.search(r'\bgpui\s*::|crate::(?:features|app|ui)', path.read_text(encoding="utf-8")):
+for path in (root / 'src/auth').rglob('*.rs'):
+    if re.search(r'\bgpui\s*::|crate::(?:features|app|ui)\b', path.read_text(encoding="utf-8")):
         errors.append(f'{path.relative_to(root)}: auth authority depends on presentation')
 for base in ['src/features/settings/main', 'src/app']:
     paths = [root / base] if (root / base).is_file() else (root / base).rglob('*.rs')
     for path in paths:
         source = path.read_text(encoding="utf-8").split('#[cfg(test)]')[0]
-        if re.search(r'\b(?:access_token|refresh_token|code_verifier)\b|bearer_auth|security_framework::|cloud::auth::(?:Broker|http|store)', source):
+        if re.search(r'\b(?:access_token|refresh_token|code_verifier)\b|bearer_auth|security_framework::|(?:cloud_access::account|po_transport::auth)::(?:Broker|http|store)', source):
             errors.append(f'{path.relative_to(root)}: account view bypasses the public auth projection')
 
 # The first-publication service (like `cloud::auth`) owns Git, keychain and its
 # journal; it never depends on presentation or reads credentials itself.
-for path in (root / 'src/cloud/publication').rglob('*.rs'):
+for path in (root / 'src/cloud_access/projects/publication').rglob('*.rs'):
     if path.name == 'tests.rs':
         continue
     source = path.read_text(encoding="utf-8")
-    if re.search(r'\bgpui\s*::|crate::(?:features|app|ui|file_bench)|bearer_auth|\b(?:access_token|refresh_token)\b|reqwest::(?:Client|RequestBuilder|blocking)', source):
+    if re.search(r'\bgpui\s*::|crate::(?:features|app|ui|file_bench)\b|bearer_auth|\b(?:access_token|refresh_token)\b|reqwest::(?:Client|RequestBuilder|blocking)', source):
         errors.append(f'{path.relative_to(root)}: publication service depends on presentation or credentials')
 
 # Live Cloud files consume admitted auth transport, not credentials, a private
 # HTTP client, local mirrors or a second presentation/save owner.
-for path in (root / 'src/workspace/cloud').rglob('*.rs'):
-    if path.name == 'tests.rs':
+for path in (root / 'src/cloud_access').rglob('*.rs'):
+    if 'publication' in path.parts or path.name == 'tests.rs':
         continue
     source = path.read_text(encoding="utf-8")
-    if re.search(r'\b(?:gpui|cap_std|security_framework)\s*::|crate::(?:features|app|ui|file_bench)|bearer_auth|\b(?:access_token|refresh_token)\b|reqwest::(?:Client|RequestBuilder|blocking)|std::(?:fs|process|net)', source):
+    if re.search(r'\b(?:gpui|cap_std|security_framework)\s*::|crate::(?:features|app|ui|file_bench)\b|bearer_auth|\b(?:access_token|refresh_token)\b|reqwest::(?:Client|RequestBuilder|blocking)|std::(?:fs|process|net)', source):
         errors.append(f'{path.relative_to(root)}: live Cloud adapter bypasses its authority/port boundary')
 
 # The retired Markdown prototype must not come back.
@@ -224,9 +224,9 @@ for path in (root / 'src/agent').rglob('*.rs'):
     if re.search(r'\b(?:gpui|wry)\s*::|crate::features', path.read_text(encoding="utf-8")):
         errors.append(f'{path.relative_to(root)}: Agent host depends on presentation')
 for folder in [
-    'src/features/session_ports/local/domain',
-    'src/features/session_ports/local/engine',
-    'src/features/chat_session/domain',
+    'src/server_access/agent/local/domain',
+    'src/server_access/agent/local/engine',
+    'src/application/chat/domain',
 ]:
     for path in (root / folder).rglob('*.rs'):
         if re.search(r'\bgpui\s*::|\bstd\s*::\s*(?:fs|process)|runtimes::|transports::|infrastructure::', path.read_text(encoding="utf-8")):
@@ -243,7 +243,7 @@ for path in (root / 'src/features/chat_session/ui').rglob('*.rs'):
 # The Agent window works on the contract's types (`agent::contract::dto`,
 # `agent::contract::protocol`); JSON stays in the contract, and in the Cloud
 # Agent's API client.
-window_agent = ['src/features/desktop_agent', 'src/features/chat_session', 'src/features/session_ports/local']
+window_agent = ['src/features/desktop_agent', 'src/features/chat_session', 'src/application/chat', 'src/server_access/agent/local']
 for folder in window_agent:
     for path in (root / folder).rglob('*.rs'):
         if fixture(path):
@@ -288,7 +288,7 @@ for folder in window_agent:
 # (`features/desktop_agent`) are host-neutral: Cloud composes `chat_session`
 # and NEVER reaches into `desktop_agent`; neither `chat_session` nor
 # `desktop_agent` imports `features::cloud` (outside tests).
-hosted_agent = re.compile(r'features\s*::\s*cloud\b|workspace\s*::\s*cloud\s*::\s*agent\b')
+hosted_agent = re.compile(r'features\s*::\s*cloud\b|cloud_access\s*::\s*agent\b')
 for folder in window_agent:
     for path in (root / folder).rglob('*.rs'):
         if fixture(path):
@@ -297,10 +297,10 @@ for folder in window_agent:
             errors.append(f'{path.relative_to(root)}: shared chat/local-host code imports features::cloud; depend on AgentSessionPort instead')
 # One path for every chat: the chat (`features/chat_session`) reaches every
 # machine through its session client and `AgentSessionPort`, never a
-# machine's adapter (`features/session_ports`) or engine (`desktop_agent`);
+# machine's adapter (`server_access/agent`) or engine (`desktop_agent`);
 # only its tests and recorded fixtures build one.
-machine_side = re.compile(r'features\s*::\s*(?:session_ports|desktop_agent)\b')
-for path in (root / 'src/features/chat_session').rglob('*.rs'):
+machine_side = re.compile(r'features\s*::\s*(?:session_ports|desktop_agent)\b|server_access\s*::\s*agent\b')
+for path in [*(root / 'src/features/chat_session').rglob('*.rs'), *(root / 'src/application/chat').rglob('*.rs')]:
     if fixture(path):
         continue
     if machine_side.search(code(path)):
@@ -384,7 +384,7 @@ for path in [root / 'src/features/model_connections/ui.rs']:
     if re.search(r'\b(?:security_framework|reqwest)\s*::|\bstd\s*::\s*(?:fs|process|thread|net)|configuration::', path.read_text(encoding="utf-8")):
         errors.append(f'{path.relative_to(root)}: model configuration view bypasses native client')
 # Product-level owners must survive the language port; views do not persist data.
-for relative in ['src/file_bench/document_session/document_editing_session.rs','src/file_bench/document_session/types.rs','src/features/settings/preference_types.rs','src/features/settings/sidebar/settings_sidebar_model.rs','src/features/create_new/create_entry_menu_registry.rs','src/features/create_new/create_entry_draft.rs','src/typography/mod.rs']:
+for relative in ['src/file_bench/document_session/document_editing_session.rs','src/file_bench/document_session/types.rs','src/application/settings/preference_types.rs','src/features/settings/sidebar/settings_sidebar_model.rs','src/application/create_new/create_entry_menu_registry.rs','src/application/create_new/create_entry_draft.rs','src/typography/mod.rs']:
     path=root / relative
     if re.search(r'\b(?:gpui|gpui_kit|cap_std)\s*::|\bstd\s*::\s*(?:fs|process|thread)',path.read_text(encoding="utf-8")):
         errors.append(f'{relative}: pure product model owns presentation or I/O')
@@ -428,8 +428,8 @@ for path in (root / "src").rglob("*.rs"):
 # services dialog and its pages, Share with people, Project Reach and the
 # missing-project replacement. They stay retired.
 for retired in ["src/features/cloud/services", "src/app/share_panel.rs",
-                "src/workspace/cloud/share.rs", "src/workspace/cloud/access_points.rs",
-                "src/workspace/cloud/permissions.rs"]:
+                "src/cloud_access/share.rs", "src/cloud_access/access_points.rs",
+                "src/cloud_access/permissions.rs"]:
     if (root / retired).exists():
         errors.append(f"{retired}: retired Cloud surface returned")
 for path in (root / 'src').rglob('*.rs'):
@@ -549,7 +549,7 @@ for path in (root / 'src').rglob('*.rs'):
                     '(or .restrict_scroll_to_axis()) so vertical wheel never drifts wide blocks sideways'
                 )
 # Crates: every source file belongs to the one crate whose src/ holds it
-# (core/*/src, desktop/*/src). Its crate root (src/lib.rs, or src/main.rs for
+# (client/src, shared/rust/*/src, desktop/*/src). Its crate root (src/lib.rs, or src/main.rs for
 # the app) declares each top-level module there, and an inline module
 # (`pub mod workspace { pub mod contracts; }`) each file of a folder another
 # crate continues; an undeclared file is silently never compiled. Crate roots

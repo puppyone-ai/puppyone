@@ -6,8 +6,11 @@ use crate::agent::contract::session_port::{
     DurableRunState, InputPart, ProviderCapability, SessionControlAction, SessionPortError,
     SessionPortErrorCode, SubmitTurn, project_durable_runs,
 };
-use crate::workspace::hosts::agent_session::*;
-use crate::workspace::hosts::{protocol::{Capability, Request}, ssh::{Access, new_key, public_line}};
+use po_client::server_access::agent_session::*;
+use po_client::server_access::{
+    protocol::{Capability, Request},
+    ssh::{Access, new_key, public_line},
+};
 use po_server_runtime::ssh::{ServerIdentity, ServerSsh};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::AtomicUsize};
@@ -1070,9 +1073,9 @@ async fn channel1_v2_ops_parity_across_local_unix_socket_and_ssh_loopback() {
     });
     let local_service = Arc::new(AgentSessionService::new(local_exec));
     let root_for_local = root.clone();
-    let resolve_root: crate::workspace::hosts::agent_session::server::RootResolver =
+    let resolve_root: po_client::server_access::agent_session::server::RootResolver =
         Arc::new(move |fid| (fid == FOLDER).then(|| root_for_local.clone()));
-    let allow: crate::workspace::hosts::lines::Allow = Arc::new(|cap| cap == Capability::Agent);
+    let allow: po_client::server_access::lines::Allow = Arc::new(|cap| cap == Capability::Agent);
     let local_server = local_socket::LocalChannel1Server::bind(
         sock_dir.path().to_path_buf(),
         local_service.clone(),
@@ -1714,7 +1717,7 @@ fn personal_projects_page_legacy_catalog_chats_but_never_trust_a_layout_alone() 
             )
         })
         .collect();
-    crate::workspace::hosts::remote::runtime()
+    po_client::server_access::connections::runtime()
         .block_on(store.sync_directory(edits, 0))
         .unwrap();
     let (_, remote) = AgentSessionService::paired_owners(Arc::new(Legacy), Arc::new(Legacy));

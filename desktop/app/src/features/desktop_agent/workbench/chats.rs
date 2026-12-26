@@ -16,7 +16,7 @@ use crate::features::local_agents::hidden_agent_chat_runtime_ids;
 use crate::features::session_ports::{AgentClient, ServerHistorySource};
 use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
 #[cfg(any(test, feature = "dev-capture"))]
-use crate::workspace::hosts::agent_session::Channel1Handler;
+use po_client::server_access::agent_session::Channel1Handler;
 use futures_util::future::LocalBoxFuture;
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::collections::HashMap;
@@ -386,7 +386,7 @@ impl AgentChats {
         let client = self.catalog_client(root, cx)?;
         let runtime_id = runtime_id.to_owned();
         let (tx, rx) = tokio::sync::oneshot::channel();
-        crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
+        po_client::server_access::connections::runtime().spawn_blocking(move || {
             // Only this Agent is inspected: a model check never waits for
             // every other Agent on the computer.
             let result = client
@@ -585,7 +585,7 @@ impl AgentChats {
         let sid = payload.session_id;
         let rid = payload.runtime_id;
         let (tx, rx) = tokio::sync::oneshot::channel();
-        crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
+        po_client::server_access::connections::runtime().spawn_blocking(move || {
             let outcome = loader
                 .open_saved_session(&sid, Some(&rid))
                 .map_err(|error| OpenFailure::from_port_error(&error));

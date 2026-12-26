@@ -29,11 +29,11 @@ use crate::features::cloud::ScreenLayout;
 use crate::features::cloud::{CloudAgents, CloudChats};
 use crate::features::settings::{Page, PreferencesStore};
 use crate::features::source_control::SourceControl;
-use crate::workspace::cloud::livery::{LiverySpec, resolve_machine_livery};
-use crate::workspace::cloud::machines::OrganizationMembership;
-use crate::workspace::cloud::opening::Failure;
-use crate::workspace::cloud::sandbox::{CloudSandbox, SandboxTarget};
 use gpui::{prelude::*, *};
+use po_client::cloud_access::livery::{LiverySpec, resolve_machine_livery};
+use po_client::cloud_access::machines::OrganizationMembership;
+use po_client::cloud_access::opening::Failure;
+use po_client::cloud_access::sandbox::{CloudSandbox, SandboxTarget};
 use std::path::{Path, PathBuf};
 
 pub(super) mod sign_in;
@@ -485,7 +485,9 @@ impl WindowCloud {
         let task = cx.background_executor().spawn({
             let root = root.clone();
             async move {
-                use crate::cloud::publication::git::{Cli, GitOps as _, Remote};
+                use po_client::cloud_access::projects::publication::git::{
+                    Cli, GitOps as _, Remote,
+                };
                 match (Cli { helper: None }).remote(&root) {
                     Ok(Remote::Exact(url)) => Some(url),
                     _ => None,
@@ -912,7 +914,7 @@ impl WindowCloud {
             .zip(self.session.cloud_project.clone())
             .ok_or("Cloud link unavailable")
             .and_then(|((_, binding), project)| {
-                crate::workspace::cloud::locator::resource_url(
+                po_client::cloud_access::locator::resource_url(
                     binding.environment.web(),
                     &project,
                     &path.to_string_lossy(),

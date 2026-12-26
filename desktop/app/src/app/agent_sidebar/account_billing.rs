@@ -128,11 +128,11 @@ impl AgentSidebar {
         cx: &Context<Self>,
     ) -> Option<(AnyElement, Vec<MenuItem>)> {
         use crate::features::settings::usage_summary;
-        use crate::workspace::cloud::machines::PlanKey;
+        use po_client::cloud_access::machines::PlanKey;
         let active = cloud::active_organization(cx);
         #[cfg(feature = "dev-capture")]
         let fixture = crate::lab::billing_frame("account").then(|| {
-            crate::workspace::cloud::machines::OrganizationMembership {
+            po_client::cloud_access::machines::OrganizationMembership {
                 id: "o1".into(),
                 name: "Acme Research".into(),
                 ..Default::default()

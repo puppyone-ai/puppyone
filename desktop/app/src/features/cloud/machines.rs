@@ -1,12 +1,12 @@
 //! Organization memberships for GPUI,
 //! delegating all state transitions and `cloud-spaces.v1.json` caching to
-//! `po_client::features::cloud::machines_store::CloudMachinesCore`.
+//! `po_client::application::account::machines_store::CloudMachinesCore`.
 use crate::localization::t;
 use crate::ui::components::MachineMark;
-use crate::workspace::cloud::livery::LiveryFamily;
-use crate::workspace::cloud::machines::{self, OrganizationMembership};
 use gpui::*;
-pub use po_client::features::cloud::machines_store::{CloudMachinesCore, Status};
+pub use po_client::application::account::machines_store::{CloudMachinesCore, Status};
+use po_client::cloud_access::livery::LiveryFamily;
+use po_client::cloud_access::machines::{self, OrganizationMembership};
 use std::ops::{Deref, DerefMut};
 
 /// `MachineMark` for `machine`: a tinted rounded square with the Space's
@@ -104,7 +104,7 @@ impl CloudMachines {
         }
         let account = crate::features::cloud::account::broker_and_binding(cx);
         let signed_out = crate::features::cloud::account::status(cx)
-            == Some(crate::cloud::auth::Status::SignedOut);
+            == Some(po_client::cloud_access::account::Status::SignedOut);
         let expected = account.as_ref().map(|(_, binding)| binding.clone());
         let step = self
             .core

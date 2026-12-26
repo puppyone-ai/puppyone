@@ -23,11 +23,11 @@ pub use wallet::{
     parse_usage,
 };
 
-use crate::cloud::auth::{Broker, model::ApiRequest};
-use crate::workspace::model_connections::ManagedComputeSnapshot;
-pub use crate::workspace::model_connections::TopUp;
 use futures_util::future::{Either, select};
 use gpui::*;
+use po_client::cloud_access::account::{Broker, model::ApiRequest};
+use po_client::cloud_access::model_connections::ManagedComputeSnapshot;
+pub use po_client::cloud_access::model_connections::TopUp;
 use reqwest::Method;
 use serde_json::Value;
 use std::{
@@ -73,9 +73,9 @@ pub struct Session {
     pub user: String,
 }
 impl Session {
-    pub fn of(binding: &crate::cloud::auth::model::Binding) -> Self {
+    pub fn of(binding: &po_client::cloud_access::account::model::Binding) -> Self {
         Self {
-            key: crate::cloud::auth::reservation::key(binding),
+            key: po_client::cloud_access::account::reservation::key(binding),
             user: binding.user.clone(),
         }
     }
@@ -97,7 +97,7 @@ pub struct Hooks {
 
 struct BrokerGateway {
     broker: Arc<Broker>,
-    binding: Option<crate::cloud::auth::model::Binding>,
+    binding: Option<po_client::cloud_access::account::model::Binding>,
 }
 impl Gateway for BrokerGateway {
     fn public(&self, path: &str) -> Answer {
@@ -280,7 +280,7 @@ impl ManagedCompute {
         broker.signed_in_binding().is_some_and(|b| {
             self.session
                 .as_ref()
-                .is_some_and(|s| s.key == crate::cloud::auth::reservation::key(&b))
+                .is_some_and(|s| s.key == po_client::cloud_access::account::reservation::key(&b))
         })
     }
     /// `managed.reason`.
@@ -473,7 +473,7 @@ impl ManagedCompute {
         let Some(session) = &self.session else {
             return;
         };
-        if let Some((id, model)) = crate::cloud::auth::reservation::take(&session.key)
+        if let Some((id, model)) = po_client::cloud_access::account::reservation::take(&session.key)
             && self.last_reservation.as_ref() != Some(&id)
         {
             self.last_usage = Some(Usage::pending(&id, &model));

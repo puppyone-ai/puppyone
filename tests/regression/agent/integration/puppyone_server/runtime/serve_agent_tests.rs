@@ -11,13 +11,11 @@ use crate::agent::model_connections::configuration::{
 use crate::agent::model_connections::fake_managed_cloud::{self, ManagedCloud, SharedCloud};
 use crate::agent::storage::fake_records_cloud::{self, SharedRecords};
 use crate::runtime::testing::{ACCOUNT, DEVICE, Relay, gateways, provision_at};
-use crate::workspace::hosts::agent_session::{
-    RemoteAgentSessionClient, connect_local_socket,
-};
-use crate::workspace::hosts::control;
-use crate::workspace::hosts::identity::CALLER_DEVICE_HEADER;
+use po_client::server_access::agent_session::{RemoteAgentSessionClient, connect_local_socket};
+use po_client::server_access::control;
+use po_client::server_access::identity::CALLER_DEVICE_HEADER;
 use po_server_runtime::process::state_dir;
-use crate::workspace::hosts::remote::runtime;
+use po_client::server_access::connections::runtime;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

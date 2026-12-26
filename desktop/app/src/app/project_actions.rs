@@ -25,7 +25,7 @@ use crate::ui::components::Menu;
 use crate::ui::components::MenuItem;
 use crate::ui::form_input::InputEvent;
 use crate::ui::form_input::TextInput;
-use crate::workspace::cloud::catalog::Item;
+use po_client::cloud_access::catalog::Item;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, v_flex};
 use std::path::PathBuf;
@@ -528,7 +528,7 @@ impl ProjectActions {
                 if let Some(rename) = self.rename.as_mut() {
                     rename.pending = true;
                 }
-                let update = crate::workspace::cloud::services::ProjectUpdate {
+                let update = po_client::cloud_access::services::ProjectUpdate {
                     name: Some(name.clone()),
                     ..Default::default()
                 };
@@ -805,8 +805,8 @@ impl Render for ProjectActions {
 }
 
 /// The reason a Cloud project refused a change, as the dialog states it.
-fn project_change_error(error: &crate::workspace::cloud::services::Error) -> String {
-    use crate::workspace::cloud::services::Error;
+fn project_change_error(error: &po_client::cloud_access::services::Error) -> String {
+    use po_client::cloud_access::services::Error;
     match error {
         Error::Status(403) => tr("cloud.message.project-access-denied").into(),
         Error::Status(404) => tr("cloud.message.project-unavailable").into(),

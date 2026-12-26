@@ -44,7 +44,7 @@ class CloudApiContractExtractorTests(unittest.TestCase):
 
     def _build_fixture_repo(self, root: Path) -> None:
         (root / "package.json").write_text(json.dumps({"version": "0.6.0"}), encoding="utf-8")
-        sample = root / "core" / "workspace" / "src" / "sample_cloud.rs"
+        sample = root / "client" / "src" / "sample_cloud.rs"
         sample.parent.mkdir(parents=True, exist_ok=True)
         sample.write_text(
             """
@@ -100,7 +100,7 @@ mod unit_tests {
             encoding="utf-8",
         )
         # Excluded test-only file (#![cfg(test)])
-        test_only = root / "core" / "workspace" / "src" / "acceptance.rs"
+        test_only = root / "client" / "src" / "acceptance.rs"
         test_only.write_text(
             """#![cfg(test)]
 fn ignored() {
@@ -275,7 +275,7 @@ fn ignored() {
     def test_only_presence_client_with_a_fallback_is_optional(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            client = root / "core/workspace/src/workspace/cloud/presence.rs"
+            client = root / "client/src/cloud_access/presence.rs"
             client.parent.mkdir(parents=True)
             source = '''fn ping() {
                 let path = format!("/projects/{}/workbench/presence", project);

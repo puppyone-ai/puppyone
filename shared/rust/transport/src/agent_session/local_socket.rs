@@ -2,7 +2,7 @@
 //! (`puppyone-agent-session`), serving the exact same wire protocol and
 //! [`Channel1Handler`] as remote SSH connections.
 //!
-//! Security model (mirroring `workspace::hosts::control` and `bridge`):
+//! Security model (mirroring `server_access::control` and `bridge`):
 //! - Private `0700` directory, `0600` socket (`channel1.sock`), and `0600`
 //!   per-launch random 32-byte token (`channel1.token`) written only after the
 //!   listener is bound.

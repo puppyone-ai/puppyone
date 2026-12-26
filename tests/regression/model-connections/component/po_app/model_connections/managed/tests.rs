@@ -304,7 +304,7 @@ fn a_receipt_still_loading_never_holds_the_wallet(cx: &mut TestAppContext) {
     let compute = wallet(&world, cx);
     refresh(&compute, false, cx);
     let key = world.lock().unwrap().session.clone().unwrap().key;
-    crate::cloud::auth::reservation::note_for(&key, RESERVATION, "test/model");
+    po_client::cloud_access::account::reservation::note_for(&key, RESERVATION, "test/model");
     let receipt = hold(&world, &format!("/ai/usage/{RESERVATION}"));
     refresh(&compute, true, cx);
     compute.read_with(cx, |c, _| {
@@ -337,7 +337,7 @@ fn the_settled_charge_is_read_after_a_call_and_cleared_with_its_account(cx: &mut
         let compute = wallet(&world, cx);
         refresh(&compute, false, cx);
         let key = world.lock().unwrap().session.clone().unwrap().key;
-        crate::cloud::auth::reservation::note_for(&key, RESERVATION, "test/model");
+        po_client::cloud_access::account::reservation::note_for(&key, RESERVATION, "test/model");
         refresh(&compute, true, cx);
         let usage = compute.read_with(cx, |c, _| c.last_usage.clone()).unwrap();
         assert_eq!(

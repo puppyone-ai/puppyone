@@ -113,30 +113,30 @@ impl DocumentSession {
     }
     pub fn open_device(
         &mut self,
-        hosts: std::sync::Arc<crate::workspace::hosts::remote::ServerConnections>,
-        opened: crate::workspace::hosts::device::Opened,
+        hosts: std::sync::Arc<po_client::server_access::connections::ServerConnections>,
+        opened: po_client::server_access::files::Opened,
     ) {
         self.files.open_device(hosts, opened, &self.wake);
     }
     pub fn open_cloud(
         &mut self,
-        broker: std::sync::Arc<crate::cloud::auth::Broker>,
-        binding: crate::cloud::auth::model::Binding,
+        broker: std::sync::Arc<po_client::cloud_access::account::Broker>,
+        binding: po_client::cloud_access::account::model::Binding,
         project: String,
     ) {
         self.files.open_cloud(broker, binding, project, &self.wake);
     }
     pub fn has_warm_cloud(
         &self,
-        binding: &crate::cloud::auth::model::Binding,
+        binding: &po_client::cloud_access::account::model::Binding,
         project: &str,
     ) -> bool {
         self.files.has_warm_cloud(binding, project)
     }
     pub fn prewarm_cloud(
         &mut self,
-        broker: std::sync::Arc<crate::cloud::auth::Broker>,
-        binding: crate::cloud::auth::model::Binding,
+        broker: std::sync::Arc<po_client::cloud_access::account::Broker>,
+        binding: po_client::cloud_access::account::model::Binding,
         project: String,
     ) {
         self.files
@@ -161,8 +161,8 @@ impl DocumentSession {
     }
     pub fn recover_cloud(
         &mut self,
-        broker: std::sync::Arc<crate::cloud::auth::Broker>,
-        binding: crate::cloud::auth::model::Binding,
+        broker: std::sync::Arc<po_client::cloud_access::account::Broker>,
+        binding: po_client::cloud_access::account::model::Binding,
         project: String,
     ) {
         self.files
@@ -222,7 +222,7 @@ pub(super) struct SessionView {
     /// The hosted Project on screen: a Cloud workspace with no local root.
     pub hosted: Option<String>,
     /// The other computer's folder on screen.
-    pub device: Option<crate::workspace::cloud::catalog::RemoteFolder>,
+    pub device: Option<po_client::cloud_access::catalog::RemoteFolder>,
     /// A project is on its way in and the window shows its preparation.
     pub opening: bool,
     /// A file window (File Mode): one file, no project.

@@ -1,22 +1,22 @@
 //! GPUI shell for workspace Cloud Agents (`CloudAgents`), delegating all state
 //! transitions, invite flow, and job descriptions to
-//! `po_client::features::cloud::workspace_agents_store::CloudAgentsCore`.
-#[cfg(test)]
-use crate::workspace::cloud::{agents, services::Error};
+//! `po_client::application::account::workspace_agents_store::CloudAgentsCore`.
 use crate::{
     features::{cloud::account, source_control::relative_time},
     localization::{t as tr, tf},
-    workspace::cloud::{
-        agents::{Client, WorkspaceAgent},
-        services,
-    },
 };
 use gpui::*;
 #[allow(unused_imports)]
-pub use po_client::features::cloud::workspace_agents_store::{
+pub use po_client::application::account::workspace_agents_store::{
     AgentsEffects, AgentsScope, CONNECT_WAIT, COPIED_FLASH, CloudAgentsCore, CopyStatus,
     DONE_SHOWN, INVITE_WAIT, Invite, InvitePhase, Opener, REFRESH, WAITING_REFRESH, connected,
     scope_key,
+};
+#[cfg(test)]
+use po_client::cloud_access::{agents, services::Error};
+use po_client::cloud_access::{
+    agents::{Client, WorkspaceAgent},
+    services,
 };
 use std::{
     ops::{Deref, DerefMut},
@@ -344,7 +344,7 @@ impl CloudAgents {
 /// `invite-connecting`, the same, but allowed it never reaches the workspace.
 #[cfg(feature = "dev-capture")]
 pub fn lab_client(variant: &str) -> Client {
-    use crate::{cloud::auth::model::ApiRequest, workspace::cloud::services::Transport};
+    use po_client::cloud_access::{account::model::ApiRequest, services::Transport};
     use serde_json::{Value, json};
     use std::sync::atomic::{AtomicU8, Ordering};
     struct Lab(String, AtomicU8);

@@ -1,8 +1,9 @@
 //! A read-only file picker is bound to the same account, device registration
 //! and path revision until the attachment reaches its original draft.
 use super::{ServerConnections, current};
-use crate::workspace::{Workspace, hosts::device};
+use crate::workspace::Workspace;
 use gpui::App;
+use po_client::server_access::files as device;
 use std::sync::Arc;
 
 #[derive(Clone)]

@@ -585,7 +585,6 @@ fn main() {
     // Desktop crates also compile Rust modules from styles/ via #[path].
     // src/ and crates/ are the old one-tree layout.
     for directory in [
-        "core",
         "desktop",
         "styles",
         "client",

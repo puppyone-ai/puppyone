@@ -100,7 +100,7 @@ impl ProjectLifecycle {
         // the mark is announced by that line, else as the project loading
         // (`ProjectOpeningSurface`).
         let stage = cloud.map(|phase| {
-            use crate::workspace::cloud::opening::Phase;
+            use po_client::cloud_access::opening::Phase;
             tr(match phase {
                 Phase::Checking | Phase::Connecting => "cloud.loading.startingWorkspace",
                 Phase::Files => "cloud.loading.files",

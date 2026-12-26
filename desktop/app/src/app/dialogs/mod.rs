@@ -165,7 +165,7 @@ pub(super) enum DialogEvent {
     /// Settings › Computer updated a Cloud project's sandbox configuration.
     CloudSandboxChanged {
         project: String,
-        sandbox: crate::workspace::cloud::sandbox::CloudSandbox,
+        sandbox: po_client::cloud_access::sandbox::CloudSandbox,
     },
     /// Settings › Computer updated a Cloud Computer's composer banner.
     CloudComputerBannerChanged {

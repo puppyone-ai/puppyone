@@ -61,7 +61,7 @@ use crate::features::terminal::TerminalItem;
 use crate::ui::components::Icon;
 use crate::ui::form_input::{InputEvent, PastedFiles, TextInput};
 use crate::wake::Wake;
-use crate::workspace::machine::ConnectionTarget;
+use po_client::application::computers::ConnectionTarget;
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 use state::{
@@ -124,7 +124,7 @@ struct PendingCloudPrompt {
     tab: Option<Id>,
     project_id: String,
     prompt: String,
-    attachments: Vec<crate::workspace::cloud::agent::CloudAttachment>,
+    attachments: Vec<po_client::cloud_access::agent::CloudAttachment>,
     shared: bool,
 }
 
@@ -631,7 +631,7 @@ impl AgentBenchLauncher {
         else {
             return false;
         };
-        let Some(target) = crate::workspace::cloud::agent::AgentTarget::control_plane(
+        let Some(target) = po_client::cloud_access::agent::AgentTarget::control_plane(
             broker,
             binding,
             project_id.to_owned(),
@@ -839,7 +839,7 @@ impl AgentBenchLauncher {
     ) -> Option<Entity<crate::features::terminal::TerminalView>> {
         let workbench = self.workbench.upgrade()?;
         let group = workbench.read(cx).active_group_id()?;
-        let launcher = crate::workspace::hosts::protocol::sign_in_launcher(agent);
+        let launcher = po_client::server_access::protocol::sign_in_launcher(agent);
         let title = target.host.clone();
         let id = workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx))?;
         if workbench.read(cx).is_global_tabs() {
@@ -955,7 +955,7 @@ impl AgentBenchLauncher {
     /// leaving the unified global container or rebuilding any blank composer.
     pub(crate) fn register_cloud_machine(
         &mut self,
-        target: crate::workspace::cloud::agent::AgentTarget,
+        target: po_client::cloud_access::agent::AgentTarget,
         cx: &mut Context<Self>,
     ) {
         let project_id = target.project.clone();
@@ -1188,7 +1188,7 @@ impl AgentBenchLauncher {
     ///   and attaches the project's isolated right-sidebar container.
     pub fn show_hosted(
         &mut self,
-        target: crate::workspace::cloud::agent::AgentTarget,
+        target: po_client::cloud_access::agent::AgentTarget,
         cx: &mut Context<Self>,
     ) {
         let project_id = target.project.clone();
@@ -2381,7 +2381,7 @@ impl AgentBenchLauncher {
         group: Id,
         tab: Option<Id>,
         prompt: String,
-        attachments: Vec<crate::workspace::cloud::agent::CloudAttachment>,
+        attachments: Vec<po_client::cloud_access::agent::CloudAttachment>,
         shared: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2671,7 +2671,7 @@ impl AgentBenchLauncher {
     pub(crate) fn update_cloud_boot_stage(
         &mut self,
         project_id: &str,
-        stage: crate::workspace::cloud::opening::BootStage,
+        stage: po_client::cloud_access::opening::BootStage,
         cx: &mut Context<Self>,
     ) {
         if self.pool.set_boot_stage(project_id, stage) {
@@ -2682,7 +2682,7 @@ impl AgentBenchLauncher {
     pub(crate) fn cloud_boot_stage(
         &self,
         project_id: &str,
-    ) -> Option<crate::workspace::cloud::opening::BootStage> {
+    ) -> Option<po_client::cloud_access::opening::BootStage> {
         self.pool.boot_stage(project_id)
     }
     /// The chats each cloud computer's Host keeps, as of the last time it
@@ -3072,7 +3072,7 @@ impl AgentBenchLauncher {
         device_id: &str,
         folder_id: &str,
         cx: &App,
-    ) -> Result<(Arc<crate::workspace::hosts::remote::ServerConnections>, String, String), String> {
+    ) -> Result<(Arc<po_client::server_access::connections::ServerConnections>, String, String), String> {
         let denied = || crate::localization::t("hosts.folder.denied").to_string();
         let catalog = crate::features::computers::current(cx).ok_or_else(denied)?;
         let (device, folder) = catalog

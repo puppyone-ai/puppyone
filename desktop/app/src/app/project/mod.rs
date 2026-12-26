@@ -21,7 +21,7 @@ use crate::file_bench::workbench::runtime::FailedCloudOpen;
 use crate::model::Node;
 use crate::workspace;
 use crate::workspace::Workspace;
-use crate::workspace::machine::WorkspaceTarget;
+use po_client::application::computers::WorkspaceTarget;
 use gpui::{prelude::*, *};
 use std::{path::PathBuf, sync::Arc};
 
@@ -50,7 +50,7 @@ pub(super) struct WindowProject {
     /// The hosted Project this window opened (links, Share, History).
     pub cloud: Option<String>,
     /// The other computer's folder this window opened, and its name.
-    pub device: Option<(crate::workspace::cloud::catalog::RemoteFolder, String)>,
+    pub device: Option<(po_client::cloud_access::catalog::RemoteFolder, String)>,
     /// The account (user, session generation, API) the Cloud this window
     /// opened, prepares or keeps alive belongs to.
     pub authority: Option<String>,
@@ -108,7 +108,7 @@ pub(super) struct Pumped {
     /// A Cloud opening that failed: the Project and why.
     pub cloud_failure: Option<FailedCloudOpen>,
     /// Live server boot stage of an in-flight Cloud opening: `(project_id, stage)`.
-    pub cloud_boot_stage: Option<(String, crate::workspace::cloud::opening::BootStage)>,
+    pub cloud_boot_stage: Option<(String, po_client::cloud_access::opening::BootStage)>,
     /// A close a document could not finish (`finishInterceptedClose`).
     pub close_refused: bool,
     /// Resource operations that finished, by owner.
@@ -157,7 +157,7 @@ pub(super) struct ProjectLifecycle {
 
 /// `cloudSessionRestoring`: Cloud is on and its session is not known yet.
 fn session_restoring(cx: &App) -> bool {
-    use crate::cloud::auth::Status;
+    use po_client::cloud_access::account::Status;
     crate::features::cloud::account::available(cx)
         && matches!(
             crate::features::cloud::account::status(cx),
@@ -231,11 +231,11 @@ impl ProjectLifecycle {
     fn on_device(ws: &Workspace) -> bool {
         matches!(
             ws.target(),
-            Some(crate::workspace::machine::WorkspaceTarget::Remote { .. })
+            Some(po_client::application::computers::WorkspaceTarget::Remote { .. })
         )
     }
     /// The other computer's folder this window shows.
-    pub fn device(&self, cx: &App) -> Option<crate::workspace::cloud::catalog::RemoteFolder> {
+    pub fn device(&self, cx: &App) -> Option<po_client::cloud_access::catalog::RemoteFolder> {
         let ws = self.files(cx).workspace.as_ref()?;
         let (remote, _) = self.record.device.as_ref()?;
         ws.matches_remote(&remote.device, &remote.folder)
@@ -713,7 +713,7 @@ impl ProjectLifecycle {
         }
         self.awaiting_session = None;
         self.awaiting_session_silent = false;
-        let opened = crate::workspace::hosts::device::Opened {
+        let opened = po_client::server_access::files::Opened {
             api: binding.environment.api().to_owned(),
             account: binding.user.clone(),
             device: remote.device.clone(),

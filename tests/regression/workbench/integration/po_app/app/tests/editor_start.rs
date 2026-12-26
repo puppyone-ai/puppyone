@@ -5,9 +5,9 @@ use crate::{
     app::editor_start::{StartAgent, StartContext, StartHandoff},
     features::create_new::Entry,
     file_bench::workbench::layout::Direction,
-    workspace::cloud::chat_apps::Platform,
 };
 use core::prelude::v1::test;
+use po_client::cloud_access::chat_apps::Platform;
 use std::path::Path;
 
 fn settle(view: &Entity<Shell>, cx: &mut VisualTestContext, ready: &dyn Fn(&Shell, &App) -> bool) {

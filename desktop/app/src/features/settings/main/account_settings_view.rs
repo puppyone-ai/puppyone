@@ -12,8 +12,8 @@ use crate::{
         Button, ButtonVariant, PersonMark, SettingRow, SettingsList, SettingsNote, SettingsSection,
         SettingsSubsection, Switch,
     },
-    workspace::cloud::machines::{mark_initial, mark_tone},
 };
+use po_client::cloud_access::machines::{mark_initial, mark_tone};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
 

@@ -35,15 +35,13 @@ ROOT = Path(__file__).resolve().parents[1]
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 # The layers each guarded tree may reach by path.
 REACH = {
-    "core": ("core", "shared", "vendor"),
     "shared": ("shared", "vendor"),
-    "agent": ("core", "shared", "agent", "vendor"),
-    "client": ("core", "shared", "client", "agent", "vendor"),
-    "server": ("core", "shared", "agent", "server", "vendor"),
-    "mobile": ("core", "shared", "client", "agent", "mobile", "vendor"),
+    "agent": ("shared", "agent", "vendor"),
+    "client": ("shared", "client", "agent", "vendor"),
+    "server": ("shared", "agent", "server", "vendor"),
+    "mobile": ("shared", "client", "agent", "mobile", "vendor"),
 }
 CRATES = {
-    "core": ("core/*/Cargo.toml",),
     "shared": ("shared/rust/*/Cargo.toml",),
     "agent": ("agent/*/Cargo.toml",),
     "client": ("client/Cargo.toml",),
@@ -53,7 +51,7 @@ CRATES = {
 
 # The client crate. The Server application serves clients and never links one;
 # only its tests drive it through the real client.
-CLIENT_PACKAGES = {"po-client", "po-workspace"}
+CLIENT_PACKAGES = {"po-client"}
 # The phone bridge crate: like the client, it never links the Agent engine or
 # the products crate directly or transitively.
 MOBILE_PACKAGES = {"po-mobile"}

@@ -9,11 +9,14 @@ use crate::localization::{t as tr, tf};
 use crate::platform::terminal::{Event, Request as TerminalRequest, Terminal};
 use crate::theme;
 use crate::ui::appearance::ActiveAppearance as _;
-use crate::ui::components::{
-    Button, ButtonVariant, Segment, SegmentedControl, Select, SelectOption,
-};
+use crate::ui::components::{Button, ButtonVariant, Segment, SegmentedControl, Select, SelectOption};
 use crate::ui::form_input::TextInput;
-use crate::workspace::hosts::{protocol::{GitRequest, Request}, lines::ServerError, remote::{ServerConnections, runtime}, ssh::Output};
+use po_client::server_access::{
+    protocol::{GitRequest, Request},
+    lines::ServerError,
+    connections::{ServerConnections, runtime},
+    ssh::Output,
+};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
 use serde_json::Value;
@@ -759,7 +762,10 @@ async fn run_terminal(
         outlet.notify();
     };
     let opened = async {
-        target.hosts.terminal(&target.folder, &launcher, 80, 24).await
+        target
+            .hosts
+            .terminal(&target.folder, &launcher, 80, 24)
+            .await
     };
     let mut session = match opened.await {
         Ok(channel) => channel,

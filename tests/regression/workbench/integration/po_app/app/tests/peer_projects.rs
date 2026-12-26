@@ -5,8 +5,19 @@ use crate::agent::contract::session_port::{
     DurableRun, DurableRunState, MachineCapabilities, ProviderCapability, SessionPortError,
     SessionSummary, SubmitTurn,
 };
-use crate::workspace::hosts::{agent_session::{Channel1Handler, protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response}}, lines::ServerError, protocol::Capability, remote::{Cloud, ServerConnections, Socket, parse_catalog}};
-use po_server_runtime::{files::{Folders, Grant}, testing::{ACCOUNT, Fake, fake_computer}};
+use po_client::server_access::{
+    agent_session::{
+        Channel1Handler,
+        protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
+    },
+    lines::ServerError,
+    protocol::Capability,
+    connections::{Cloud, ServerConnections, Socket, parse_catalog},
+};
+use po_server_runtime::{
+    files::{Folders, Grant},
+    testing::{ACCOUNT, Fake, fake_computer},
+};
 use core::prelude::v1::test;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -336,8 +347,8 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         crate::features::flags::open_host_devices_rollout(cx);
     });
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(cloud_project_responder());
-    crate::cloud::auth::relogin(&broker, ACCOUNT);
+        po_client::cloud_access::account::responding_account_fixture(cloud_project_responder());
+    po_client::cloud_access::account::relogin(&broker, ACCOUNT);
     view.update(cx, |s, cx| {
         s.session
             .project

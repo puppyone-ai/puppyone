@@ -7,7 +7,7 @@
 //! back gracefully to organization members + signed-in self on servers that
 //! predate the `/workbench/presence` route (404 / 405).
 use crate::features::cloud::account;
-use crate::workspace::cloud::{
+use po_client::cloud_access::{
     livery::LiveryStarMember,
     presence::{self, WorkbenchMemberPresence, WorkbenchPresenceSnapshot},
     services::{self, BrokerTransport, Client as ServicesClient},

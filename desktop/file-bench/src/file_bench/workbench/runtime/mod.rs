@@ -91,7 +91,7 @@ pub struct FailedCloudOpen {
     pub action_generation: Option<u64>,
     pub authority: crate::documents::AuthorityKey,
     pub project: String,
-    pub failure: crate::workspace::cloud::opening::Failure,
+    pub failure: po_client::cloud_access::opening::Failure,
 }
 
 #[derive(Default)]

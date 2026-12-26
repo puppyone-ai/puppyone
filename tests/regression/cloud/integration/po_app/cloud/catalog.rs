@@ -1,6 +1,6 @@
 use super::*;
-use crate::cloud::auth::Status;
 use core::prelude::v1::test;
+use po_client::cloud_access::account::Status;
 use serde_json::{Value, json};
 use std::{
     rc::Rc,
@@ -22,7 +22,7 @@ impl Script {
             None => answers.remove(path),
         };
     }
-    fn responder(self: &Arc<Self>) -> crate::cloud::auth::Responder {
+    fn responder(self: &Arc<Self>) -> po_client::cloud_access::account::Responder {
         let script = self.clone();
         Arc::new(move |request| {
             script
@@ -31,7 +31,7 @@ impl Script {
                 .unwrap()
                 .get(&request.path)
                 .cloned()
-                .ok_or(crate::cloud::auth::Error::Unavailable)
+                .ok_or(po_client::cloud_access::account::Error::Unavailable)
         })
     }
 }
@@ -51,13 +51,14 @@ fn commits(id: &str) -> String {
 struct Fixture {
     script: Arc<Script>,
     catalog: Entity<CloudCatalog>,
-    broker: Arc<crate::cloud::auth::Broker>,
+    broker: Arc<po_client::cloud_access::account::Broker>,
     dir: tempfile::TempDir,
 }
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     cx.executor().allow_parking();
     let script = Arc::new(Script::default());
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(script.responder());
+    let (broker, browser) =
+        po_client::cloud_access::account::responding_account_fixture(script.responder());
     let dir = tempfile::tempdir().unwrap();
     let catalog = cx.update(|cx| {
         crate::features::cloud::account::install_fixture(broker.clone(), browser, cx);
@@ -264,7 +265,9 @@ fn malformed_listing_keeps_rows_but_a_real_empty_list_removes_them(cx: &mut Test
         .advance_clock(std::time::Duration::from_secs(5));
     cx.run_until_parked();
     assert_eq!(ids(&f, cx), Some(vec![]));
-    assert!(!retryable_listing(crate::cloud::auth::Error::Http(403)));
+    assert!(!retryable_listing(
+        po_client::cloud_access::account::Error::Http(403)
+    ));
 }
 
 #[gpui::test]
@@ -313,7 +316,7 @@ fn known_dates_and_rows_survive_failures_and_a_new_session(cx: &mut TestAppConte
     let epoch =
         |cx: &App| crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.epoch);
     let before = cx.update(|cx| epoch(cx));
-    crate::cloud::auth::sign_in_again(&f.broker, "alice");
+    po_client::cloud_access::account::sign_in_again(&f.broker, "alice");
     settle(cx, |cx| epoch(cx).is_some_and(|now| Some(now) != before));
     f.script.answer(LISTING, Some(listing(&["new"])));
     ensure(&f, cx);
@@ -368,9 +371,9 @@ fn the_project_envelope_parses_into_catalog_entries() {
 /// skips SigningIn, which hid an early request consuming the pending epoch.
 #[gpui::test]
 fn verifying_access_keeps_projects_and_recovers_mac_windows_and_cloud(cx: &mut TestAppContext) {
-    use crate::cloud::auth;
     use crate::features::{cloud::account, computers};
-    use crate::workspace::machine::MachineRoute;
+    use po_client::application::computers::MachineRoute;
+    use po_client::cloud_access::account as auth;
     cx.executor().allow_parking();
     let (broker, browser, control) = auth::sign_in_fixture();
     let script = Arc::new(Script::default());

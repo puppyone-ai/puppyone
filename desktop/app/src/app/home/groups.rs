@@ -10,7 +10,7 @@
 //! spaces lead, then the computers on this computer, then the other
 //! computers, and the plain folders last, quietly.
 use crate::localization::t as tr;
-use crate::workspace::cloud::{catalog::Item, machines::OrganizationMembership};
+use po_client::cloud_access::{catalog::Item, machines::OrganizationMembership};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::app) enum GroupId {

@@ -93,14 +93,15 @@ fn an_opening_stays_open_until_its_result_is_applied(cx: &mut TestAppContext) {
 /// stand in), and Escape abandons it for the Homepage again.
 #[gpui::test]
 fn a_cloud_project_is_entered_at_once_and_escape_abandons_it(cx: &mut TestAppContext) {
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(|request| {
+    let responder: po_client::cloud_access::account::Responder = std::sync::Arc::new(|request| {
         if request.path.ends_with("/workbench/files") {
             std::thread::sleep(std::time::Duration::from_millis(600));
         }
         cloud_project_responder()(request)
     });
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(with_catalog(responder));
+    let (broker, browser) =
+        po_client::cloud_access::account::responding_account_fixture(with_catalog(responder));
     view.update(cx, |s, cx| {
         s.session
             .project
@@ -142,7 +143,7 @@ fn a_cloud_project_is_entered_at_once_and_escape_abandons_it(cx: &mut TestAppCon
 /// Header, and both column edges stay so the layout never jumps.
 #[gpui::test]
 fn the_right_sidebar_waits_in_its_column_while_a_project_opens(cx: &mut TestAppContext) {
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(|request| {
+    let responder: po_client::cloud_access::account::Responder = std::sync::Arc::new(|request| {
         if request.path.ends_with("/workbench/files") {
             std::thread::sleep(std::time::Duration::from_millis(600));
         }
@@ -152,7 +153,8 @@ fn the_right_sidebar_waits_in_its_column_while_a_project_opens(cx: &mut TestAppC
     // The column's place, not its opening motion: a frame drawn a few
     // milliseconds after the pane opened has not slid it in yet.
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(with_catalog(responder));
+    let (broker, browser) =
+        po_client::cloud_access::account::responding_account_fixture(with_catalog(responder));
     view.update(cx, |s, cx| {
         s.session
             .project

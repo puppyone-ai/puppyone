@@ -14,7 +14,7 @@ use crate::ui::components::{Icon, IconButton, Menu, PopoverMenu};
 use crate::ui::resource_drag::ResourceDrag;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::Sizable as _;
-use po_client::features::session_ports::cloud_computer::{CloudComputerHost, ComputerState};
+use po_client::server_access::agent::cloud_computer::{CloudComputerHost, ComputerState};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct DraftAgent {

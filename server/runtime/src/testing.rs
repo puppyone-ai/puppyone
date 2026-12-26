@@ -139,12 +139,10 @@ impl Fake {
     pub fn device_exec(&self, grant: Option<String>) {
         self.host.set_device_grant(grant);
     }
-    #[cfg(unix)]
     pub fn enforce(&self) {
         self.host.enforce(FOLDER);
     }
 
-    #[cfg(unix)]
     pub fn disconnect(&self) {
         self.host.close_all();
     }

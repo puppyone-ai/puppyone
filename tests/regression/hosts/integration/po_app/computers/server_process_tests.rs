@@ -5,7 +5,7 @@ use core::prelude::v1::test;
 
 #[test]
 fn shared_protocol_and_legacy_versions_are_checked_separately() {
-    use crate::workspace::hosts::{
+    use po_client::server_access::{
         agent_session::{local_socket::LocalWelcome, protocol::AGENT_SESSION_PROTOCOL_VERSION},
         control::HOST_PROTOCOL,
     };
@@ -73,8 +73,8 @@ fn different_builds_share_a_compatible_host() {
 
     let dir = po_server_runtime::process::state_dir(&data_dir);
     let app = loop {
-        let connected = crate::workspace::hosts::remote::runtime().block_on(
-            crate::workspace::hosts::control::connect(
+        let connected = po_client::server_access::connections::runtime().block_on(
+            po_client::server_access::control::connect(
                 &dir,
                 "desktop",
                 std::sync::Arc::new(|_, _| Box::pin(async { Ok(serde_json::Value::Null) })),
@@ -91,9 +91,9 @@ fn different_builds_share_a_compatible_host() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    let runtime = crate::workspace::hosts::remote::runtime();
+    let runtime = po_client::server_access::connections::runtime();
     let agent = runtime
-        .block_on(crate::workspace::hosts::agent_session::probe_local_socket_version(&data_dir))
+        .block_on(po_client::server_access::agent_session::probe_local_socket_version(&data_dir))
         .unwrap();
     let status = runtime
         .block_on(app.call("status", serde_json::json!({})))
@@ -105,7 +105,7 @@ fn different_builds_share_a_compatible_host() {
     assert_eq!(status["machineId"], serde_json::json!(agent.machine_id));
     assert_ne!(status["machineId"], status["instanceId"]);
     assert!(status["registered"].is_null());
-    let _ = crate::workspace::hosts::remote::runtime()
+    let _ = po_client::server_access::connections::runtime()
         .block_on(app.call("shutdown", serde_json::json!({})));
     assert_eq!(running.join().unwrap(), 0);
 }

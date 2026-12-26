@@ -6,7 +6,7 @@ use crate::agent::contract::session_port::{
     DurableRun, InputPart, ProviderCapability, SessionControlAction, SessionPortError,
     SessionPortErrorCode, SubmitTurn,
 };
-use crate::workspace::hosts::agent_session::protocol::{
+use po_client::server_access::agent_session::protocol::{
     AgentSessionRequest as Req, AgentSessionResponse as Resp,
 };
 use std::sync::{

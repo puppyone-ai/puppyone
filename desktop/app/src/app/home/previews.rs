@@ -5,9 +5,8 @@
 //! by preview priority (`html` → `md` → `csv` → `other`) and collated by name,
 //! so a project folder on Home shows a sheet printed for each kind inside it.
 use super::projects::collate;
-use crate::{
-    features::cloud::CachedFilePreview, model::Node, workspace::cloud::services::TreeEntry,
-};
+use crate::{features::cloud::CachedFilePreview, model::Node};
+use po_client::cloud_access::services::TreeEntry;
 use std::path::Path;
 
 pub const MAX_PROJECT_PREVIEWS: usize = 3;

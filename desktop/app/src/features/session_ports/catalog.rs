@@ -4,7 +4,7 @@ use crate::agent::contract::session_port::{
     AgentCatalogMode, MachineCapabilities, SessionPortError,
 };
 use gpui::{Context, Task};
-pub(crate) use po_client::features::session_ports::host::CatalogStart;
+pub(crate) use po_client::server_access::agent::channel::CatalogStart;
 
 pub(crate) fn follow_catalog<T: 'static>(
     cx: &mut Context<T>,

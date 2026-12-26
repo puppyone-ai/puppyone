@@ -1,7 +1,7 @@
 //! Render access installations without exposing an arbitrary-id mutation to native UI.
 use crate::{Mobile, MobileError, Shared, blocking};
-use po_workspace::cloud::auth::Error;
-use po_workspace::workspace::hosts::{clients, status_client::removal_code};
+use po_client::cloud_access::account::Error;
+use po_client::cloud_access::devices::{clients, status::removal_code};
 use std::sync::{Arc, Weak};
 
 #[derive(uniffi::Object)]

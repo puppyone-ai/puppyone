@@ -360,9 +360,9 @@ Desktop and mobile share **one** Rust parser (*pulldown-cmark*), `inline code`, 
 | Crate | Role | Mobile |
 | :--- | :---: | ---: |
 | `po-contracts` | Shared DTOs | Yes |
-| `po-workspace` | Cloud & files | Yes |
+| `po-transport` | Auth & protocols | Yes |
 | `po-agent` | CLI adapters | Yes |
-| `po-client` | Chat & Markdown | Yes |
+| `po-client` | Chat, Cloud & files | Yes |
 
 ## Verification Checklist
 

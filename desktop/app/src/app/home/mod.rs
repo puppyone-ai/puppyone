@@ -39,7 +39,7 @@ use crate::ui::components::PopoverMenu;
 use crate::ui::components::ProductIcon;
 use crate::ui::components::Spinner;
 use crate::ui::components::cover;
-use crate::workspace::cloud::{
+use po_client::cloud_access::{
     catalog::{self, Item},
     locator::{self, Locator},
 };

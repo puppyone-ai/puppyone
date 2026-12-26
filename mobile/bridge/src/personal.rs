@@ -2,12 +2,12 @@
 //! owner's Host, with the same device/folder binding and grants as desktop.
 use std::sync::{Arc, Weak};
 
-use po_client::features::machine_directory::DirectoryFailure;
-use po_client::features::session_ports::AgentClient;
-use po_client::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
-use po_workspace::cloud::auth::model::Binding;
-use po_workspace::workspace::Workspace;
-use po_workspace::workspace::hosts::{device, protocol::Capability, remote::ServerConnections};
+use po_client::application::computers::directory::DirectoryFailure;
+use po_client::server_access::agent::AgentClient;
+use po_client::server_access::agent::remote::LazyRemoteAgentSessionPort;
+use po_client::cloud_access::account::model::Binding;
+use po_client::application::workspace::Workspace;
+use po_client::server_access::{files as device, protocol::Capability, connections::ServerConnections};
 
 use crate::{
     ChatEvents, FileContent, FileEntry, LiveChat, MobileError, SessionInfo, Shared, blocking, chat,
@@ -192,7 +192,7 @@ fn computer(
     shared: &Arc<Shared>,
     account: &Binding,
     hosts: &Arc<ServerConnections>,
-    view: po_workspace::workspace::machine::PeerView<'_>,
+    view: po_client::application::computers::PeerView<'_>,
     stale: bool,
 ) -> PersonalComputerInfo {
     let device = view.device;

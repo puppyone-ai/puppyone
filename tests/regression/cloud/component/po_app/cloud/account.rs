@@ -9,7 +9,7 @@ fn public_account_projection_observes_restore_and_logout_without_a_native_vault(
         install(false, cx);
         assert!(cx.try_global::<CloudAccountService>().is_none());
     });
-    let (broker, browser) = crate::cloud::auth::account_fixture();
+    let (broker, browser) = po_client::cloud_access::account::account_fixture();
     let account = cx.new(|cx| CloudAccount::attach(broker, browser, cx));
     cx.update(|cx| cx.set_global(CloudAccountService(account.clone())));
     for expected in [Status::Authenticated, Status::SignedOut] {

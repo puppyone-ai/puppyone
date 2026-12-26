@@ -1,5 +1,5 @@
 use super::*;
-use po_workspace::cloud::auth::account_fixture;
+use po_client::cloud_access::account::account_fixture;
 
 async fn client(path: &Path) -> Session {
     let (broker, browser) = account_fixture();

@@ -53,8 +53,8 @@ struct ProductPorts {
 #[cfg(not(test))]
 impl activation::Ports for ProductPorts {
     fn resolve(&self, id: &str) -> Result<bool, ErrorCode> {
-        use po_client::features::local_agent_ports::InstallationObservation as Observation;
-        let observation = po_client::features::local_agent_ports::resolve_installation_now(id);
+        use po_client::application::local_agent_ports::InstallationObservation as Observation;
+        let observation = po_client::application::local_agent_ports::resolve_installation_now(id);
         match observation {
             Ok(Observation::Found { .. }) => Ok(true),
             Ok(Observation::NotFound) => Ok(false),

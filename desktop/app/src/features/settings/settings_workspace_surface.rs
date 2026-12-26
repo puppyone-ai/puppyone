@@ -44,7 +44,7 @@ pub enum SettingsEvent {
     /// `CloudComputerSettings`: updated sandbox choices for an open Cloud project.
     CloudSandboxChanged {
         project: String,
-        sandbox: crate::workspace::cloud::sandbox::CloudSandbox,
+        sandbox: po_client::cloud_access::sandbox::CloudSandbox,
     },
     /// `CloudComputerSettings`: updated the composer banner for a Cloud Computer.
     CloudComputerBannerChanged {
@@ -277,7 +277,7 @@ impl SettingsWorkspaceSurface {
     pub fn settings_machine(
         &self,
         cx: &App,
-    ) -> Option<crate::workspace::cloud::machines::OrganizationMembership> {
+    ) -> Option<po_client::cloud_access::machines::OrganizationMembership> {
         // The OrganizationMembership group follows Cloud (`requiresCloud`).
         if !crate::features::flags::cloud_enabled(&self.preferences, cx) {
             return None;
@@ -465,7 +465,7 @@ impl SettingsWorkspaceSurface {
                 ide_view: true,
                 local_workspace: true,
                 other_app_imports: true,
-                host_devices: crate::workspace::hosts::AVAILABLE,
+                host_devices: po_client::server_access::AVAILABLE,
                 cloud_enabled: true,
                 payments_enabled: true,
                 account_available: true,
@@ -569,7 +569,7 @@ impl SettingsWorkspaceSurface {
             ide_view: state.workspace_view == super::preference_types::WorkspaceView::Files,
             local_workspace: self.root.is_some(),
             other_app_imports: state.experimental.other_app_imports,
-            host_devices: crate::workspace::hosts::AVAILABLE,
+            host_devices: po_client::server_access::AVAILABLE,
             cloud_enabled: crate::features::flags::cloud_enabled(&self.preferences, cx),
             payments_enabled: crate::features::flags::payments_enabled(&self.preferences, cx),
             account_available: crate::features::flags::account_available(cx),

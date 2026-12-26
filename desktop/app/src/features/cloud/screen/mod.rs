@@ -16,8 +16,11 @@ mod transport;
 mod ui;
 mod video;
 
+use po_client::cloud_access::{
+    account::{Cancellation, model::Binding},
+    sandbox::{CloudSandbox, SandboxError, SandboxSettings, SandboxTarget, ScreenAvailability},
+};
 use crate::{
-    cloud::auth::{Cancellation, model::Binding},
     features::{
         computer_mode, flags,
         settings::{PreferencesChanged, PreferencesStore},
@@ -27,9 +30,6 @@ use crate::{
     platform::local_computers::Record,
     theme::{self, metric},
     ui::appearance::ActiveAppearance,
-    workspace::cloud::sandbox::{
-        CloudSandbox, SandboxError, SandboxSettings, SandboxTarget, ScreenAvailability,
-    },
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
@@ -110,10 +110,10 @@ pub struct MachineScreen {
     /// What this window last saw of other machines: a small still (never This
     /// Mac's, never after the person switched it off) or that it has no screen.
     /// Memory only; the overview never connects to refresh it.
-    seen: std::collections::HashMap<crate::workspace::machine::ConnectionTarget, Seen>,
+    seen: std::collections::HashMap<po_client::application::computers::ConnectionTarget, Seen>,
     display_id: Option<String>,
-    capabilities: Option<crate::workspace::screen::ScreenCapabilities>,
-    failure: Option<crate::workspace::screen::ScreenFailure>,
+    capabilities: Option<po_client::server_access::screen::ScreenCapabilities>,
+    failure: Option<po_client::server_access::screen::ScreenFailure>,
     target: Option<SandboxTarget>,
     /// Computer Mode: the window's workspace folder, and the computer it is
     /// on this computer, when it is one.
@@ -489,7 +489,7 @@ impl MachineScreen {
         // Reopen the monitor pictured on the wall, never another display
         // selected by enumeration order. Admission still rechecks the id.
         self.display_id = self.personal.as_ref().and_then(|(device, expected)| {
-            let key = crate::workspace::machine::ConnectionTarget::Remote(device.clone());
+            let key = po_client::application::computers::ConnectionTarget::Remote(device.clone());
             match self.seen.get(&key)? {
                 Seen::Frame {
                     binding,
@@ -632,7 +632,7 @@ impl MachineScreen {
         let blocked = self.screen_plan_required()
             || self.needs_hours()
             || self.last_error == Some(SandboxError::PlanRequired)
-            || self.failure == Some(crate::workspace::screen::ScreenFailure::PlanRequired);
+            || self.failure == Some(po_client::server_access::screen::ScreenFailure::PlanRequired);
         if blocked {
             self.billing_requested = false;
             if flags::payments_enabled(&self.preferences, cx) {
@@ -1015,7 +1015,7 @@ impl MachineScreen {
 
     pub(crate) fn retire_home_monitor(
         &mut self,
-        target: &crate::workspace::machine::ConnectionTarget,
+        target: &po_client::application::computers::ConnectionTarget,
         cx: &mut Context<Self>,
     ) {
         if self.in_home() && self.bound_machine().as_ref() == Some(target) {
@@ -1129,8 +1129,10 @@ impl MachineScreen {
     }
 
     /// The machine this screen is bound to now, as the overview names it.
-    pub(crate) fn bound_machine(&self) -> Option<crate::workspace::machine::ConnectionTarget> {
-        use crate::workspace::machine::ConnectionTarget;
+    pub(crate) fn bound_machine(
+        &self,
+    ) -> Option<po_client::application::computers::ConnectionTarget> {
+        use po_client::application::computers::ConnectionTarget;
         if let Some((device, _)) = &self.personal {
             return Some(ConnectionTarget::Remote(device.clone()));
         }
@@ -1238,7 +1240,7 @@ impl MachineScreen {
         }
     }
 
-    fn forget(&mut self, key: &crate::workspace::machine::ConnectionTarget, cx: &mut App) {
+    fn forget(&mut self, key: &po_client::application::computers::ConnectionTarget, cx: &mut App) {
         if let Some(Seen::Frame { surface, .. }) = self.seen.remove(key) {
             surface.drop_gpu_resources(cx);
         }
@@ -1246,7 +1248,7 @@ impl MachineScreen {
 
     /// A Cloud Computer reports whether it has a desktop at all.
     fn note_sandbox(&mut self, cx: &mut App) {
-        use crate::workspace::machine::ConnectionTarget;
+        use po_client::application::computers::ConnectionTarget;
         let Some(target) = &self.target else {
             return;
         };
@@ -1269,7 +1271,7 @@ impl MachineScreen {
     /// bound live picture, its state, or what this window last saw of it.
     pub(crate) fn glance(
         &self,
-        target: &crate::workspace::machine::ConnectionTarget,
+        target: &po_client::application::computers::ConnectionTarget,
         radius: f32,
         cx: &App,
     ) -> Glance {
@@ -1413,12 +1415,12 @@ impl MachineScreen {
     }
 
     pub(crate) fn needs_hours(&self) -> bool {
-        self.failure == Some(crate::workspace::screen::ScreenFailure::HoursExhausted)
+        self.failure == Some(po_client::server_access::screen::ScreenFailure::HoursExhausted)
             || self.last_error == Some(SandboxError::HoursExhausted)
     }
     pub(crate) fn resume_paid_screen(
         &mut self,
-        expected: &crate::workspace::machine::ConnectionTarget,
+        expected: &po_client::application::computers::ConnectionTarget,
         cx: &mut Context<Self>,
     ) {
         if self.bound_machine().as_ref() != Some(expected) {
@@ -1437,7 +1439,7 @@ impl MachineScreen {
         };
         let requested = target.clone();
         let task = cx.background_spawn(async move {
-            requested.refresh(&crate::cloud::auth::Cancellation::default())
+            requested.refresh(&po_client::cloud_access::account::Cancellation::default())
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;

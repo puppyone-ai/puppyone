@@ -1,10 +1,10 @@
 use super::Action;
 use po_platform::platform::{desktop, fs};
-use po_workspace::{
-    cloud::auth::{
+use po_client::{
+    cloud_access::account::{
         Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities,
     },
-    workspace::hosts::remote::{BrokerCloud, ServerConnections},
+    server_access::connections::{BrokerCloud, ServerConnections},
 };
 use std::{
     fs::{File, TryLockError},

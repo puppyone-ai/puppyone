@@ -19,8 +19,8 @@ use crate::{
             tooltip,
         },
     },
-    workspace::cloud::sandbox::ScreenAvailability,
 };
+use po_client::cloud_access::sandbox::ScreenAvailability;
 use gpui::{prelude::*, *};
 use gpui_kit::{
     base::{Disableable as _, h_flex},

@@ -17,26 +17,26 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use po_client::features::chat_session::domain::session_controls::AgentSessionControlId;
-use po_client::features::session_ports::cloud_computer::{
+use po_client::application::chat::domain::session_controls::AgentSessionControlId;
+use po_client::server_access::agent::cloud_computer::{
     Access, AgentChoice, CloudComputerSessionPort, ComputerAgents, ComputerState, Job, Pace, Reach,
     Readiness, StatusTone, Step, account_name, agent_icon_key, agent_label, cloud_agent,
     cloud_agents, reach_with, status_row_for,
 };
-use po_client::features::session_ports::host::CatalogStart;
+use po_client::server_access::agent::channel::CatalogStart;
 use po_contracts::agent::contract::session_port::{AgentAvailability, AgentCatalogMode};
 #[cfg(test)]
 use po_contracts::agent::contract::session_port::SessionSummary;
 use po_contracts::wake::Wake;
 use po_platform::localization::{Arg, tf};
-use po_workspace::cloud::auth::Cancellation;
-use po_workspace::workspace::cloud::{agent_compute_api, services};
-use po_workspace::workspace::hosts::remote::{BrokerCloud, ServerConnections};
+use po_client::cloud_access::account::Cancellation;
+use po_client::cloud_access::{agent_compute_api, services};
+use po_client::server_access::connections::{BrokerCloud, ServerConnections};
 
 use crate::Shared;
 
 /// Told each phase of reaching a cloud computer for a chat (the computer's
-/// own, then [`HOST_PHASE`](po_client::features::session_ports::cloud_computer::HOST_PHASE)),
+/// own, then [`HOST_PHASE`](po_client::server_access::agent::cloud_computer::HOST_PHASE)),
 /// and `None` once it is reached or given up on.
 pub(crate) type PhaseSink = Arc<dyn Fn(Option<&str>) + Send + Sync>;
 
@@ -533,7 +533,7 @@ impl AgentsCore {
     fn hosts_for(
         &self,
         shared: &Shared,
-        binding: &po_workspace::cloud::auth::model::Binding,
+        binding: &po_client::cloud_access::account::model::Binding,
     ) -> Arc<ServerConnections> {
         let authority = format!(
             "{}|{}|{}",
@@ -711,7 +711,7 @@ pub fn debug_demo_agents(
     let handle = core.attach_events(events);
     #[cfg(debug_assertions)]
     {
-        use po_client::features::session_ports::cloud_computer::CloudComputerHost;
+        use po_client::server_access::agent::cloud_computer::CloudComputerHost;
         use po_contracts::agent::contract::session_port::ProviderCapability;
         let offered = |id: &str, models: &[&str]| ProviderCapability {
             id: id.into(),

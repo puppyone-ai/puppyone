@@ -27,7 +27,7 @@ fn push_contract(index: &Value) -> Result<(), String> {
                 .or_default()
                 .push(row["args"].clone());
         }
-        if path == "core/workspace/src/cloud/publication/git.rs" {
+        if path == "client/src/cloud_access/projects/publication/git.rs" {
             for row in file["pushBindings"]
                 .as_array()
                 .unwrap()
@@ -46,9 +46,12 @@ fn push_contract(index: &Value) -> Result<(), String> {
                 json!(["push", {"borrow":{"path":"remote"}}, {"borrow":{"macro":"format","tokens":"\"{head}:refs/heads/{target}\""}}]),
             ],
         ),
-        ("core/workspace/src/workspace/hosts/git.rs".into(), vec![json!(["push"])]),
         (
-            "core/workspace/src/cloud/publication/git.rs".into(),
+            "server/modules/git/src/operations.rs".into(),
+            vec![json!(["push"])],
+        ),
+        (
+            "client/src/cloud_access/projects/publication/git.rs".into(),
             vec![
                 // `--progress` only asks Git to report the transfer.
                 json!(["-c", {"borrow":{"path":"header"}}, "push", "--porcelain", "--progress", {"borrow":{"path":"lease"}}, {"path":"url"}, {"borrow":{"path":"refspec"}}]),
@@ -116,7 +119,7 @@ fn every_production_push_site_preserves_the_reviewed_non_overwrite_contract() {
             files.push(json!({"path":"src/new_sender.rs","verificationOnly":false,"excluded":[],"pushes":[{"line":1,"args":["push"]}]}));
         } else {
             let path = if mutation == 3 {
-                "core/workspace/src/cloud/publication/git.rs"
+                "client/src/cloud_access/projects/publication/git.rs"
             } else {
                 "shared/rust/platform/src/platform/git.rs"
             };

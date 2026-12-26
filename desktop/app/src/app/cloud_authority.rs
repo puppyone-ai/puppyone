@@ -18,10 +18,10 @@ use crate::{
         appearance::ActiveAppearance,
         components::{Button, ButtonVariant, Dialog},
     },
-    workspace::cloud::{
-        failure,
-        opening::{Failure, Recovery},
-    },
+};
+use po_client::cloud_access::{
+    failure,
+    opening::{Failure, Recovery},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;

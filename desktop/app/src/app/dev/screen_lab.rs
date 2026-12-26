@@ -7,7 +7,9 @@
 //! `asleep`; `off` (its desktop stream turned off). The capture waits for
 //! the screen to settle where the state puts it.
 use crate::app::*;
-use crate::cloud::auth::{Error as AuthError, Responder, ScreenResponder, ScreenSocket};
+use po_client::cloud_access::account::{
+    Error as AuthError, Responder, ScreenResponder, ScreenSocket,
+};
 use serde_json::json;
 
 /// The desktop fixture's size: a 16:10 remote screen.
@@ -275,8 +277,10 @@ impl Shell {
             p.state.experimental.cloud_workspace = true;
             p.state.experimental.cloud_computer_screen = true;
         });
-        let (broker, browser) =
-            crate::cloud::auth::responding_screen_account_fixture(responder(state), screen());
+        let (broker, browser) = po_client::cloud_access::account::responding_screen_account_fixture(
+            responder(state),
+            screen(),
+        );
         crate::features::cloud::account::install_fixture(broker, browser, cx);
         self.open_cloud("project-a".into(), cx);
         // The project and its screen arrive on their own; open the screen

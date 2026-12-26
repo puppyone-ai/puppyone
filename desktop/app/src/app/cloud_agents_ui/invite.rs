@@ -7,7 +7,7 @@
 //! it asks; letting it in ends the invite on the Agent itself.
 use super::*;
 use crate::features::cloud::{CopyStatus, InvitePhase};
-use crate::workspace::cloud::agents::AgentRequest;
+use po_client::cloud_access::agents::AgentRequest;
 
 /// The steps' numbers, and the thread between them.
 const NODE: f32 = 22.;

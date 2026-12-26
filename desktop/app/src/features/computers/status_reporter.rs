@@ -14,10 +14,17 @@ use super::agent_scope::SharedAgentScope;
 use crate::agent::contract::session_status::{
     HOST_VIRTUAL_WINDOW_ID, ServerSessionState, SessionStatusObservation,
 };
-use crate::cloud::auth::{Broker, Cancellation, model::Binding};
-use po_server_runtime::process::{ServerLease, claim_reporter, state_dir};
-use crate::workspace::hosts::{remote::runtime, status_client::{LocalSessionObservation, RemoteSessionState, SessionStatusPayload, StatusReporterCore, StatusTransport, close_window_heartbeat, next_status_generation, renew_window_heartbeat, report_session_snapshot, report_session_status}};
 use gpui::{App, AppContext, Context, Entity, Global};
+use po_client::cloud_access::account::{Broker, Cancellation, model::Binding};
+use po_client::{
+    cloud_access::devices::status::{
+        LocalSessionObservation, RemoteSessionState, SessionStatusPayload, StatusReporterCore,
+        StatusTransport, close_window_heartbeat, next_status_generation, renew_window_heartbeat,
+        report_session_snapshot, report_session_status,
+    },
+    server_access::connections::runtime,
+};
+use po_server_runtime::process::{ServerLease, claim_reporter, state_dir};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -198,7 +205,7 @@ fn to_local_observation(obs: &SessionStatusObservation) -> LocalSessionObservati
 
 /// Starts the App's background coarse session status reporter (P4), once.
 pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope: SharedAgentScope) {
-    if !crate::workspace::hosts::AVAILABLE || cfg!(test) {
+    if !po_client::server_access::AVAILABLE || cfg!(test) {
         return;
     }
     if cx.try_global::<ReporterGlobal>().is_some() {

@@ -8,7 +8,7 @@ use super::{
 use crate::agent::contract::session_port::{ChatComputer, ComputerIntent};
 use crate::features::chat_session::session::ComputerSelection;
 use crate::localization::bidi_isolate;
-use crate::workspace::hosts::{computer::cli::CommandAccess, remote::ServerConnections};
+use po_client::server_access::{execute::cli::CommandAccess, connections::ServerConnections};
 use gpui::*;
 use std::sync::Arc;
 use tokio::sync::oneshot;

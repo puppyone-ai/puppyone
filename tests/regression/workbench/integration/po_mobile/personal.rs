@@ -1,9 +1,9 @@
 use super::*;
-use po_client::features::session_ports::cloud_computer::Access;
+use po_client::server_access::agent::cloud_computer::Access;
 use po_contracts::agent::contract::session_port::{
     ProviderCapability, ProviderModelInfo, SessionPortError, SubmitTurn,
 };
-use po_workspace::workspace::hosts::remote::ServerConnections;
+use po_client::server_access::connections::ServerConnections;
 use po_server_runtime::testing::{ACCOUNT, FOLDER, Fake, agent_peer, fake};
 
 fn choice(provider: &str) -> ServerAgentChoice {
@@ -30,7 +30,7 @@ fn phone(host: Arc<Fake>) -> Mobile {
     auth::sign_in_again(&broker, ACCOUNT);
     let shared = Arc::new(Shared {
         deployment: std::sync::Mutex::new(
-            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
         events: Arc::new(Listener),
@@ -88,7 +88,7 @@ fn personal_folder_is_scoped_to_the_login_and_does_not_implicitly_grant_agent_ac
 
 #[test]
 fn personal_folder_reports_unsupported_and_denial_without_requesting_flat_history() {
-    use po_workspace::workspace::hosts::agent_session::{
+    use po_client::server_access::agent_session::{
         Channel1Handler,
         protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
     };
@@ -304,9 +304,9 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
 
 #[test]
 fn phone_edits_the_granted_host_file_and_rechecks_write_independently_of_agent() {
-    use po_workspace::workspace::hosts::{
+    use po_client::server_access::{
         protocol::Capability,
-        remote::{Cloud, parse_catalog},
+        connections::{Cloud, parse_catalog},
     };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("note.md");

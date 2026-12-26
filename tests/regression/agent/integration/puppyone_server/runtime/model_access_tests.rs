@@ -5,7 +5,7 @@ use crate::agent::model_connections::fake_managed_cloud::{self, SharedCloud};
 use crate::runtime::config::ServerConfig;
 use crate::runtime::file_keys::{FileKeys, key_dir};
 use crate::runtime::testing::{ACCOUNT, DEVICE, provision_at};
-use crate::workspace::hosts::identity::{
+use po_client::server_access::identity::{
     CALLER_DEVICE_HEADER, CALLER_SIGNATURE_HEADER, CALLER_TIMESTAMP_HEADER,
 };
 use po_server_runtime::service::{Person, PersonSession};

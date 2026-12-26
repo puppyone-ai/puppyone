@@ -13,8 +13,8 @@ use crate::{
         components::{Button, ButtonVariant},
         loading::LoadingMark,
     },
-    workspace::machine::ConnectionTarget,
 };
+use po_client::application::computers::ConnectionTarget;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 

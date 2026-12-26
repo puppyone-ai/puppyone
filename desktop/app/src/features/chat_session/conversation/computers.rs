@@ -8,7 +8,7 @@ use crate::localization::t;
 mod access;
 mod browser;
 mod picker;
-use crate::workspace::hosts::computer::Target;
+use po_client::server_access::execute::Target;
 pub(crate) use browser::Attachment;
 use browser::Browser;
 use gpui::*;

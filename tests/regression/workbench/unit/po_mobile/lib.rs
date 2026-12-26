@@ -1,9 +1,9 @@
 use super::*;
-use po_client::features::session_ports::cloud_computer::Access;
-use po_workspace::cloud::auth::model::ApiRequest;
-use po_workspace::cloud::auth::{responding_account_fixture, sign_in_fixture};
-use po_workspace::workspace::cloud::{agent_compute_api, services};
-use po_workspace::workspace::hosts::remote::ServerConnections;
+use po_client::server_access::agent::cloud_computer::Access;
+use po_client::cloud_access::account::model::ApiRequest;
+use po_client::cloud_access::account::{responding_account_fixture, sign_in_fixture};
+use po_client::cloud_access::{agent_compute_api, services};
+use po_client::server_access::connections::ServerConnections;
 use po_server_runtime::testing::{DEVICE, fake};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -145,7 +145,7 @@ fn mobile_from_broker(
     let events = RecordingMobileEvents::new();
     let shared = Arc::new(Shared {
         deployment: std::sync::Mutex::new(
-            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
         events: events.clone(),
@@ -493,7 +493,7 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
                         {
                             "id": "sess-newer",
                             "workspace_root": "/workspace",
-                            "provider_id": po_client::features::session_ports::cloud_computer::built_in_agent(),
+                            "provider_id": po_client::server_access::agent::cloud_computer::built_in_agent(),
                             "title": "Newer",
                             "last_state": "needs_approval",
                             "last_sequence": 1,

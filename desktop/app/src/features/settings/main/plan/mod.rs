@@ -15,7 +15,7 @@ use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
 use crate::features::cloud::{
     PlanSnapshot, billing_namespace, cached_billing, fetch_billing, settle_billing,
 };
-use crate::workspace::cloud::{
+use po_client::cloud_access::{
     billing::{self, Keys, Operation, Plan, Quote},
     pricing::{self, PlanId},
     services::Error,
@@ -85,7 +85,7 @@ pub(in crate::features::settings) struct PlanPage {
     /// Captures: `#cloud-plans-visual-smoke`'s space, signed in, with its
     /// fixed readings; nothing is read.
     #[cfg(feature = "dev-capture")]
-    lab: Option<crate::workspace::cloud::machines::OrganizationMembership>,
+    lab: Option<po_client::cloud_access::machines::OrganizationMembership>,
 }
 
 impl SettingsWorkspaceSurface {
@@ -152,7 +152,7 @@ impl SettingsWorkspaceSurface {
         cx: &App,
     ) -> (
         bool,
-        Option<crate::workspace::cloud::machines::OrganizationMembership>,
+        Option<po_client::cloud_access::machines::OrganizationMembership>,
     ) {
         #[cfg(feature = "dev-capture")]
         if let Some(space) = &self.plan_page.lab {
@@ -236,7 +236,7 @@ impl SettingsWorkspaceSurface {
                 can_manage_billing: Some(true),
                 ..Default::default()
             },
-            lab: Some(crate::workspace::cloud::machines::OrganizationMembership {
+            lab: Some(po_client::cloud_access::machines::OrganizationMembership {
                 id: "o1".into(),
                 name: "Acme Research".into(),
                 role: Some("owner".into()),

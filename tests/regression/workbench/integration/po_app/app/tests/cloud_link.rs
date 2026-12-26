@@ -2,7 +2,7 @@
 //! conversations (`<scheme>://cloud/projects/{id}?session={id}`).
 use super::*;
 use crate::agent::contract::session_port::{DurableRun, DurableRunState, SessionSummary};
-use crate::cloud::auth::{Error as AuthError, Responder};
+use po_client::cloud_access::account::{Error as AuthError, Responder};
 use crate::features::agent_bench::ItemKind;
 use crate::features::chat_session::UnifiedChatConversation;
 use crate::features::cloud::agent_compute::{global_computer_agents, testing as computer_testing};
@@ -100,7 +100,7 @@ fn signed_in(
         let store = global_computer_agents(cx);
         computer_testing::install(&store, &comp, cx);
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store

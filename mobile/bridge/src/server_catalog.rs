@@ -1,13 +1,11 @@
 //! Native view of a scoped Host catalog. The Host, not the phone's icon map,
 //! supplies the provider identity, readiness and model choices.
 use crate::{AgentModelInfo, MobileError, SharedFolder};
-use po_client::features::session_ports::host::CatalogStart;
-use po_client::features::session_ports::remote_host::RemoteSelection;
-use po_contracts::agent::contract::session_port::{
-    AgentAvailability, MachineCapabilities,
-};
-use po_workspace::cloud::auth::Cancellation;
-use po_workspace::workspace::hosts::protocol::Capability;
+use po_client::server_access::agent::channel::CatalogStart;
+use po_client::server_access::agent::remote::RemoteSelection;
+use po_contracts::agent::contract::session_port::{AgentAvailability, MachineCapabilities};
+use po_client::cloud_access::account::Cancellation;
+use po_client::server_access::protocol::Capability;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]

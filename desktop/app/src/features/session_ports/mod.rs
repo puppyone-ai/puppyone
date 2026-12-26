@@ -13,8 +13,8 @@ pub(crate) use catalog::{CatalogStart, follow_catalog};
 #[path = "local/infrastructure/host/agent_host_global.rs"]
 mod agent_host_global;
 #[allow(unused_imports)]
-pub use po_client::features::session_ports::cloud_computer;
-use po_client::features::session_ports::{local, memory, remote_host};
+pub use po_client::server_access::agent::cloud_computer;
+use po_client::server_access::agent::{local, memory, remote as remote_host};
 
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -23,7 +23,7 @@ pub use agent_host_global::install_for_test;
 #[allow(unused_imports)]
 pub use agent_host_global::in_process_channel1_service;
 #[allow(unused_imports)]
-pub use po_client::features::session_ports::host::{
+pub use po_client::server_access::agent::channel::{
     AgentClient, ServerHistorySource, inspection_from_capabilities,
 };
 #[allow(unused_imports)]

@@ -28,7 +28,7 @@ fn project_names_follow_the_product_rules() {
 /// offered; a retry of the same project repeats its operation.
 #[test]
 fn the_audience_decides_where_a_new_project_is_kept() {
-    use crate::workspace::cloud::machines::OrganizationMembership;
+    use po_client::cloud_access::machines::OrganizationMembership;
     assert_eq!(audiences(false, 0), vec![Audience::Local]);
     assert_eq!(
         audiences(true, 2),

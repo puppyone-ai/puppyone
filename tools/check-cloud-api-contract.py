@@ -2,7 +2,7 @@
 """Extract and verify Desktop/Mobile Rust Cloud API usage against backend OpenAPI.
 
 Modes:
-  --generate                Extract Cloud API usage from core/, desktop/, mobile/bridge/
+  --generate                Extract Cloud API usage from client/, shared/rust/, desktop/, mobile/bridge/
                             and write contracts/cloud-api-usage.json (or --output).
   --check-manifest          Fail if the committed manifest differs from what the source
                             code currently calls.
@@ -29,7 +29,7 @@ from typing import Iterable
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = REPO_ROOT / "contracts" / "cloud-api-usage.json"
-DEFAULT_SCAN_ROOTS = ("core", "client", "shared/rust", "agent", "server", "desktop", "mobile/bridge")
+DEFAULT_SCAN_ROOTS = ("client", "shared/rust", "agent", "server", "desktop", "mobile/bridge")
 HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 API_PREFIX = "/api/v1"
 
@@ -569,7 +569,7 @@ def extract_from_rust_file(file_path: Path, rel_path: str) -> list[CallSite]:
         re.search(r"\bfn\s+get\s*\(&self,\s*path\b[^{]*\{[^}]*Method::GET", clean, re.DOTALL)
     )
     # - `fn request(..., method: Method, ...)` wrapping `ApiRequest { method, path: format!(...) }`
-    #   (used in core/workspace/src/workspace/cloud/opening.rs)
+    #   (used in client/src/cloud_access/opening.rs)
     param_method_wrappers: dict[str, list[str]] = {}
     for fn_name, params, _, body in _extract_functions(clean):
         if re.search(r"\bmethod\s*:\s*(?:reqwest::)?Method\b", params):
@@ -842,7 +842,7 @@ def extract_usage_manifest(
         optional_presence = (
             method in ("GET", "POST")
             and path == "/api/v1/projects/{param}/workbench/presence"
-            and all(ref.rsplit(":", 1)[0] == "core/workspace/src/workspace/cloud/presence.rs"
+            and all(ref.rsplit(":", 1)[0] == "client/src/cloud_access/presence.rs"
                     for ref in sources)
         )
         optional_push = method == "PUT" and path == "/api/v1/hosts/mobile-push"
@@ -1014,7 +1014,7 @@ def main(argv: list[str] | None = None) -> int:
         "--repo-root",
         type=Path,
         default=REPO_ROOT,
-        help="Repository root containing core/, desktop/, mobile/bridge/",
+        help="Repository root containing client/, shared/rust/, desktop/, mobile/bridge/",
     )
     parser.add_argument(
         "--manifest",

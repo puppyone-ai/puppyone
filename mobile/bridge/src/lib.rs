@@ -30,8 +30,8 @@ mod screen;
 
 use std::sync::{Arc, Mutex};
 
-use po_client::features::session_ports::cloud_computer::Pace;
-use po_workspace::cloud::auth::{self, Broker};
+use po_client::server_access::agent::cloud_computer::Pace;
+use po_client::cloud_access::{account as auth, account::Broker};
 
 pub use account::{AccountState, AccountInfo};
 pub use agents::{
@@ -291,7 +291,7 @@ impl Mobile {
         files::open(
             &self.shared,
             computer_id,
-            po_client::features::cloud::wake_policy::ComputeSurface::Files.wake_reason(),
+            po_client::application::account::wake_policy::ComputeSurface::Files.wake_reason(),
             again,
         );
     }

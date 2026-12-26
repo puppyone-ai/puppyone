@@ -12,14 +12,14 @@
 //! here can be ended from its notice (`CloudLinkDisconnectDialog`).
 use super::window_cloud::{CloudEvent, WindowCloud};
 use super::*;
-use crate::workspace::cloud::catalog::Item;
+use po_client::cloud_access::catalog::Item;
 use crate::{
     localization::{t as tr, tf},
     ui::components::{
         Button, ButtonVariant, Dialog, FloatingNotice, Icon, NoticeAction, NoticeTone, ProductIcon,
     },
-    workspace::cloud::repository::Context as Association,
 };
+use po_client::cloud_access::repository::Context as Association;
 use gpui_kit::{base::Disableable as _, component::Sizable as _};
 
 /// What a local folder's Cloud association means for the person.
@@ -133,7 +133,7 @@ pub(super) struct PlaceMenu {
     pub address: Option<Address>,
     /// The space that holds a Cloud project, once the account's catalog
     /// names it; the Header then names the space.
-    pub space: Option<crate::workspace::cloud::machines::OrganizationMembership>,
+    pub space: Option<po_client::cloud_access::machines::OrganizationMembership>,
     /// The open local folder's Cloud link: what it means, and whether this
     /// app can end it.
     pub link: Option<(Notice, bool)>,
@@ -142,7 +142,7 @@ pub(super) struct PlaceMenu {
 pub(super) fn resolve(
     place: Place,
     address: Option<Address>,
-    space: Option<crate::workspace::cloud::machines::OrganizationMembership>,
+    space: Option<po_client::cloud_access::machines::OrganizationMembership>,
     cloud_enabled: bool,
     notice: Option<Notice>,
     disconnectable: bool,
@@ -359,7 +359,7 @@ impl WindowCloud {
             .unwrap_or_default();
         let (place, address, space) = match &hosted {
             Some(project) => {
-                let space = crate::workspace::cloud::machines::project_machine(
+                let space = po_client::cloud_access::machines::project_machine(
                     &spaces,
                     Some(project.as_str()),
                     items,
@@ -623,7 +623,7 @@ impl WindowCloud {
         self.show_popover(None, cx);
         let remotes = self
             .root()
-            .map(|root| crate::cloud::publication::git::reviewed_remotes(&root))
+            .map(|root| po_client::cloud_access::projects::publication::git::reviewed_remotes(&root))
             .unwrap_or_default();
         self.disconnect = Some(Disconnect {
             project_name,
@@ -663,7 +663,7 @@ impl WindowCloud {
         cx.notify();
         let task = cx
             .background_executor()
-            .spawn(async move { crate::cloud::publication::git::detach(&root, &url, &remotes) });
+            .spawn(async move { po_client::cloud_access::projects::publication::git::detach(&root, &url, &remotes) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
@@ -766,7 +766,7 @@ pub(super) struct Disconnect {
     /// The `puppyone` remote's URL, compared again under the lock.
     pub url: String,
     /// Every remote as reviewed; the link ends only while they are unchanged.
-    pub remotes: crate::cloud::publication::git::Reviewed,
+    pub remotes: po_client::cloud_access::projects::publication::git::Reviewed,
     pub busy: bool,
     pub failed: bool,
 }

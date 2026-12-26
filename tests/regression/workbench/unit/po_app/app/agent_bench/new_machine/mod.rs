@@ -1,6 +1,6 @@
 use super::{BootDetail, BootStep, pick_random_appearance, step_for_boot_stage};
 use crate::ui::components::{COMPUTER_COLORS, ComputerShape};
-use crate::workspace::cloud::opening::BootStage;
+use po_client::cloud_access::opening::BootStage;
 use std::collections::HashSet;
 
 #[test]

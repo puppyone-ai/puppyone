@@ -1,6 +1,9 @@
 use super::*;
 use crate::features::computers::server_connection::SharedFolder;
-use crate::workspace::hosts::{access::{FolderAccess, Execution}, identity::Owner};
+use po_client::server_access::{
+    access::{Execution, FolderAccess},
+    identity::Owner,
+};
 
 #[test]
 fn reporting_requires_a_live_matching_grant_and_a_working_sandbox() {

@@ -83,9 +83,8 @@ fn connect_at(
     version: &str,
     start: impl FnOnce(),
 ) -> Result<LocalServerEndpoint, String> {
-    let probe = crate::workspace::hosts::remote::runtime().block_on(
-        crate::workspace::hosts::agent_session::probe_local_socket_version(data_dir),
-    );
+    let probe = po_client::server_access::connections::runtime()
+        .block_on(po_client::server_access::agent_session::probe_local_socket_version(data_dir));
     match probe {
         Ok(welcome) if welcome.compatible(version) => Ok(LocalServerEndpoint {
             data_dir: data_dir.to_path_buf(),
@@ -112,9 +111,9 @@ pub fn stop_for_update(data_dir: &Path) {
         return;
     }
     let dir = po_server_runtime::process::state_dir(data_dir);
-    crate::workspace::hosts::remote::runtime().block_on(async move {
+    po_client::server_access::connections::runtime().block_on(async move {
         let connect = || {
-            crate::workspace::hosts::control::connect(
+            po_client::server_access::control::connect(
                 &dir,
                 "desktop",
                 std::sync::Arc::new(|_, _| Box::pin(async { Ok(serde_json::Value::Null) })),

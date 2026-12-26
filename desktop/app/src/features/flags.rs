@@ -80,12 +80,12 @@ pub fn host_devices_enabled(preferences: &Entity<PreferencesStore>, cx: &App) ->
 
 #[cfg(not(test))]
 fn rollout(_: &App) -> bool {
-    crate::workspace::hosts::AVAILABLE
+    po_client::server_access::AVAILABLE
 }
 #[cfg(test)]
 fn rollout(cx: &App) -> bool {
     cx.try_global::<ComputersRollout>()
-        .map_or(crate::workspace::hosts::AVAILABLE, |gate| gate.0)
+        .map_or(po_client::server_access::AVAILABLE, |gate| gate.0)
 }
 /// Exercise both release states in tests, independent of the build default.
 #[cfg(test)]

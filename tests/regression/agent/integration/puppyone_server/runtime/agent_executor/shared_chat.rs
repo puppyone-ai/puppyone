@@ -2,9 +2,9 @@
 //! is simulated; the peer traverses SSH and the local client uses Channel 1.
 use super::*;
 use crate::agent::contract::session_port::{FollowedDisplay, MachineKind};
-use crate::workspace::hosts::agent_session::server::Channel1Handler;
+use po_client::server_access::agent_session::server::Channel1Handler;
 use po_server_runtime::testing::fake_with_handler;
-use po_client::features::session_ports::AgentClient;
+use po_client::server_access::agent::AgentClient;
 use std::time::{Duration, Instant};
 
 fn pair(host: &AgentHostHandle, root: &Path) -> ([AgentClient; 2], Arc<AgentSessionService>) {
@@ -145,7 +145,7 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
             .session_root(Some(home.clone()), &redirected)
             .is_err()
     );
-    use crate::workspace::hosts::agent_session::protocol::AgentSessionRequest;
+    use po_client::server_access::agent_session::protocol::AgentSessionRequest;
     let folder_peer = AgentClient::remote_ssh(
         ServerConnections::new(fake_with_handler(child.clone(), Some(service.clone()))),
         FOLDER.into(),

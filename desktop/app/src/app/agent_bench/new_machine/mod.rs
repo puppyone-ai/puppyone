@@ -15,7 +15,7 @@ use crate::ui::{
     components::{ComputerIdentity, ComputerShape},
     form_input::{InputEvent, TextInput},
 };
-use crate::workspace::cloud::{
+use po_client::cloud_access::{
     machines::OrganizationMembership,
     opening::BootStage,
     services::{Error as ServiceError, Member, MemberRole, ProjectUpdate},

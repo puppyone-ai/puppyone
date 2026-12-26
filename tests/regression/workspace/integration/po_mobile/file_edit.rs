@@ -1,7 +1,7 @@
 use super::*;
 use crate::{Change, ComputerInfo, ComputerKind};
-use po_client::features::session_ports::cloud_computer::Pace;
-use po_workspace::cloud::auth::account_fixture;
+use po_client::server_access::agent::cloud_computer::Pace;
+use po_client::cloud_access::account::account_fixture;
 use std::fs;
 
 struct Events;
@@ -28,7 +28,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Shared>, Arc<Workspace>) {
     });
     let shared = Arc::new(Shared {
         deployment: std::sync::Mutex::new(
-            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker: account_fixture().0,
         events: Arc::new(Events),
@@ -98,7 +98,9 @@ fn nonuniform_text_stale_binding_deleted_file_and_replaced_lease_fail_closed() {
 
 #[test]
 fn file_watch_filters_named_changes_but_honors_rescans() {
-    use po_workspace::workspace::{contracts::RelativePath, ports::WatchEvent, testing::Resources};
+    use po_client::application::workspace::{
+        contracts::RelativePath, ports::WatchEvent, testing::Resources,
+    };
     use std::{path::Path, time::Duration};
     use tokio::time::timeout;
 

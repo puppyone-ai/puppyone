@@ -4,7 +4,7 @@
 //! (`devices`, `control`, `team`) before browser OAuth, while dismissals leave
 //! OAuth untouched and completion closes the dialog or runs its continuation.
 use super::*;
-use crate::cloud::auth::{Error as AuthError, SignInControl, sign_in_fixture};
+use po_client::cloud_access::account::{Error as AuthError, SignInControl, sign_in_fixture};
 use crate::features::cloud::account::{self, Status};
 use core::prelude::v1::test;
 use std::{sync::Arc, time::Duration};

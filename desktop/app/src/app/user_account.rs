@@ -4,14 +4,18 @@
 //! Consumed by BOTH outer workspace shells — IDE View ([`super::chrome`]) and
 //! ADE View ([`super::agent_sidebar`]) — so authentication state, avatar marks,
 //! sign-in triggers, and the Account menu are decoupled from any single view.
+use po_client::cloud_access::{
+    account::Status,
+    machines::{mark_initial, mark_tone},
+};
 use crate::{
-    cloud::auth::Status,
     features::{cloud::account as auth, flags},
     localization::t as tr,
     theme,
-    ui::appearance::ActiveAppearance,
-    ui::components::{Menu, MenuItem, MenuVariant, PersonMark},
-    workspace::cloud::machines::{mark_initial, mark_tone},
+    ui::{
+        appearance::ActiveAppearance,
+        components::{Menu, MenuItem, MenuVariant, PersonMark},
+    },
 };
 use gpui::{prelude::*, *};
 
@@ -106,7 +110,7 @@ pub(in crate::app) fn organization_items(
     on_create: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Vec<MenuItem> {
     use crate::features::cloud;
-    use crate::workspace::cloud::machines::PlanKey;
+    use po_client::cloud_access::machines::PlanKey;
     let Some(store) = cloud::current_memberships(cx) else {
         return Vec::new();
     };

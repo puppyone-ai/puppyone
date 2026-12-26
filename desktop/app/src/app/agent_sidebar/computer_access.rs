@@ -3,10 +3,12 @@
 use super::*;
 use crate::{
     app::command::Escape,
-    cloud::auth::model::Binding,
     features::cloud::{account, services_client},
     ui::components::{Button, ButtonVariant, SurfaceFrame},
-    workspace::cloud::services::{Client, Error, Member},
+};
+use po_client::cloud_access::{
+    account::model::Binding,
+    services::{Client, Error, Member},
 };
 use gpui_kit::base::{POPUP_PRIORITY, Positioner};
 

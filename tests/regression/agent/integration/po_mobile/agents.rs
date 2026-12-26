@@ -3,8 +3,8 @@ use po_contracts::agent::contract::session_port::{
     AgentSessionPort, InputPart, ProviderCapability, SessionPortError, SessionPortErrorCode,
     SubmitTurn,
 };
-use po_workspace::cloud::auth::model::ApiRequest;
-use po_workspace::workspace::cloud::services::{Error as ServiceError, Transport};
+use po_client::cloud_access::account::model::ApiRequest;
+use po_client::cloud_access::services::{Error as ServiceError, Transport};
 use po_server_runtime::testing::DEVICE;
 use po_server_runtime::testing::agent_peer::{Agent as TestAgent, fake_with_agent};
 use serde_json::{Value, json};
@@ -41,7 +41,7 @@ impl TestAgent for CloudHost {
     fn reply(&self, turn: SubmitTurn) -> Result<String, SessionPortError> {
         let provider = turn.provider_id.as_deref().unwrap_or_default();
         if provider != "codex"
-            && !po_client::features::session_ports::cloud_computer::is_built_in_agent(provider)
+            && !po_client::server_access::agent::cloud_computer::is_built_in_agent(provider)
         {
             return Err(SessionPortError::new(
                 SessionPortErrorCode::Unauthorized,
@@ -261,7 +261,7 @@ fn a_chat_says_how_reaching_its_computer_goes() {
     let phases = phases.lock().unwrap().clone();
     assert!(
         phases.contains(&Some(
-            po_client::features::session_ports::cloud_computer::HOST_PHASE.to_owned()
+            po_client::server_access::agent::cloud_computer::HOST_PHASE.to_owned()
         )),
         "got {phases:?}"
     );
@@ -310,7 +310,7 @@ fn debug_demo_agents_shows_menu_waking_and_sign_in_states() {
 
 #[test]
 fn built_in_agent_chat_runs_on_host_and_lists_sessions_without_hub() {
-    use po_client::features::session_ports::cloud_computer::built_in_agent;
+    use po_client::server_access::agent::cloud_computer::built_in_agent;
 
     let (agents, events, _root) = agents_on_a_computer();
     let built_in = built_in_agent();

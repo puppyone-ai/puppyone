@@ -1,7 +1,7 @@
 use super::{CloudMachines, CloudMachinesCore, OrganizationMembership};
-use crate::workspace::cloud::livery::{LiveryFamily, LiverySpec};
 use gpui::{AppContext as _, TestAppContext};
-use po_client::features::cloud::machines_store::cache;
+use po_client::application::account::machines_store::cache;
+use po_client::cloud_access::livery::{LiveryFamily, LiverySpec};
 
 fn fixture_machines() -> Vec<OrganizationMembership> {
     vec![

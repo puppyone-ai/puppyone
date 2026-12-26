@@ -2,8 +2,8 @@
 //! Project requests (the Homepage's rename and delete, the spaces) and
 //! billing (Settings → Plan).
 use crate::features::cloud::account;
-use crate::workspace::cloud::services::{self, Client};
 use gpui::App;
+use po_client::cloud_access::services::{self, Client};
 use std::sync::Arc;
 
 /// The signed-in account's Project requests.
@@ -17,9 +17,9 @@ pub fn services_client(cx: &App) -> Option<Client> {
 }
 
 /// The signed-in account's billing requests (Settings → Plan).
-pub fn billing_client(cx: &App) -> Option<crate::workspace::cloud::billing::Client> {
+pub fn billing_client(cx: &App) -> Option<po_client::cloud_access::billing::Client> {
     let (broker, binding) = account::broker_and_binding(cx)?;
-    Some(crate::workspace::cloud::billing::Client::new(Arc::new(
+    Some(po_client::cloud_access::billing::Client::new(Arc::new(
         services::BrokerTransport {
             broker,
             binding,
@@ -29,9 +29,9 @@ pub fn billing_client(cx: &App) -> Option<crate::workspace::cloud::billing::Clie
 }
 
 /// The signed-in account's Project Agent requests (`agent-links` & `access/sessions`).
-pub fn agents_client(cx: &App) -> Option<crate::workspace::cloud::agents::Client> {
+pub fn agents_client(cx: &App) -> Option<po_client::cloud_access::agents::Client> {
     let (broker, binding) = account::broker_and_binding(cx)?;
-    Some(crate::workspace::cloud::agents::Client::new(Arc::new(
+    Some(po_client::cloud_access::agents::Client::new(Arc::new(
         services::BrokerTransport {
             broker,
             binding,
@@ -43,9 +43,9 @@ pub fn agents_client(cx: &App) -> Option<crate::workspace::cloud::agents::Client
 /// The signed-in account's Cloud Agent Compute requests (`/workbench/personal-agent/*`).
 pub fn personal_agent_client(
     cx: &App,
-) -> Option<crate::workspace::cloud::agent_compute_api::Client> {
+) -> Option<po_client::cloud_access::agent_compute_api::Client> {
     let (broker, binding) = account::broker_and_binding(cx)?;
-    Some(crate::workspace::cloud::agent_compute_api::Client::new(
+    Some(po_client::cloud_access::agent_compute_api::Client::new(
         Arc::new(services::BrokerTransport {
             broker,
             binding,

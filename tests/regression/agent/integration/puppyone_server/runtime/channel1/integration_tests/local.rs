@@ -9,9 +9,9 @@ use crate::runtime::channel1::{
     ServerAgentExecutor, AgentSessionService, ServerExecutionContext, ServerExecutionMode,
     ServerExecutionOutput, ServerRunSink,
 };
-use crate::workspace::hosts::agent_session::LocalChannel1Server;
-use crate::workspace::hosts::remote::runtime;
-use po_client::features::session_ports::host::AgentClient;
+use po_client::server_access::agent_session::LocalChannel1Server;
+use po_client::server_access::connections::runtime;
+use po_client::server_access::agent::channel::AgentClient;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{

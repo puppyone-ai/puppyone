@@ -1,10 +1,10 @@
-use po_workspace::workspace::hosts::{
-    computer::{
+use po_client::server_access::{
+    connections::{Device, ServerConnections},
+    execute::{
         Output, Target,
         cli::{Listing, parse_execute, write_list},
     },
     lines::ServerError,
-    remote::{Device, ServerConnections},
 };
 use std::io::{self, IsTerminal, Write};
 

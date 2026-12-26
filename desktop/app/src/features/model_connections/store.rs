@@ -1,13 +1,13 @@
-//! GPUI global projection over [`crate::workspace::model_connections::ModelConnectionsPort`].
+//! GPUI global projection over [`po_client::cloud_access::model_connections::ModelConnectionsPort`].
 //!
 //! Owns zero domain logic, zero HTTP requests, and zero lease state: it simply
 //! watches the authority's `watch::Receiver<Arc<ModelConnectionSnapshot>>`
 //! and notifies observing GPUI views whenever the snapshot revision advances.
-use crate::cloud::auth::Broker;
-use crate::workspace::model_connections::{
+use gpui::*;
+use po_client::cloud_access::account::Broker;
+use po_client::cloud_access::model_connections::{
     ModelConnectionSnapshot, ModelConnectionsPort, create_model_connections_port,
 };
-use gpui::*;
 use std::sync::Arc;
 
 struct StoreGlobal(Entity<ModelConnectionsStore>);

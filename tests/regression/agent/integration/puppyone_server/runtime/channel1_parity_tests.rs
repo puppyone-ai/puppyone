@@ -17,11 +17,11 @@ use crate::agent::contract::session_port::{
 use crate::agent::host::agent_host::{AgentHostHandle, AgentHostServices, window_root_authorizer};
 use crate::runtime::agent_executor::build_local_host_agent_executor_with_models;
 use crate::runtime::channel1::AgentSessionService;
-use crate::workspace::hosts::agent_session::{
+use po_client::server_access::agent_session::{
     LocalChannel1Server, connect_local_socket_with_welcome, probe_local_socket_version,
 };
-use crate::workspace::hosts::remote::runtime;
-use po_client::features::session_ports::host::AgentClient;
+use po_client::server_access::connections::runtime;
+use po_client::server_access::agent::channel::AgentClient;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};

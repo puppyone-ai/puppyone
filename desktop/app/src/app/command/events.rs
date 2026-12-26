@@ -1,7 +1,7 @@
 //! What the window's owners ask of it: their events routed to the window
 //! and to each other.
 use super::super::*;
-pub(in crate::app) use po_client::features::cloud::wake_policy::{
+pub(in crate::app) use po_client::application::account::wake_policy::{
     ComputePlaneSnapshot, ComputeSurface, WakeDecision, WakeReason, decide_wake,
 };
 
@@ -255,13 +255,11 @@ impl Shell {
             .update(cx, |s, cx| s.open_billing(intent, None, cx));
     }
     fn open_screen_billing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::{
-            features::{
-                computers,
-                settings::{BillingIntent, Page},
-            },
-            workspace::machine::ConnectionTarget,
+        use crate::features::{
+            computers,
+            settings::{BillingIntent, Page},
         };
+        use po_client::application::computers::ConnectionTarget;
         if !crate::features::flags::payments_enabled(&self.prefs.store, cx) {
             self.open_settings(Page::Account, window, cx);
             return;
@@ -581,7 +579,7 @@ impl Shell {
     /// folder, or a Cloud project (`selectCloudProject`).
     pub(in crate::app) fn open_item(
         &mut self,
-        item: &crate::workspace::cloud::catalog::Item,
+        item: &po_client::cloud_access::catalog::Item,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -816,7 +814,7 @@ impl Shell {
                     return;
                 };
                 let target = crate::app::cloud_agents_ui::AddTarget::Chat(
-                    crate::workspace::cloud::chat_apps::Platform::Slack,
+                    po_client::cloud_access::chat_apps::Platform::Slack,
                 );
                 self.cloud.update(cx, |c, cx| {
                     c.open_agents_add_for_project(id.clone(), name, Some(target), window, cx)
@@ -1730,7 +1728,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::workspace::hosts::protocol::Capability;
+        use po_client::server_access::protocol::Capability;
         let need = if new_chat {
             Capability::Agent
         } else {
@@ -2120,7 +2118,9 @@ impl Shell {
                     return;
                 }
                 if let Some(project_id) =
-                    crate::workspace::machine::ConnectionTarget::cloud_project_from_tab_root(root)
+                    po_client::application::computers::ConnectionTarget::cloud_project_from_tab_root(
+                        root,
+                    )
                 {
                     let rows = &self.explorer.session.read(cx).tree().rows;
                     if let Some(rel_path) = resolve_cloud_agent_file_relative(&clean, rows) {
@@ -2230,7 +2230,7 @@ impl Shell {
                 }
                 if self.is_agent_view(cx) && !self.agent.sessions.read(cx).has_pending_card() {
                     if let Some(project_id) =
-                        crate::workspace::machine::ConnectionTarget::cloud_project_from_tab_root(
+                        po_client::application::computers::ConnectionTarget::cloud_project_from_tab_root(
                             root,
                         )
                     {
@@ -2278,7 +2278,9 @@ impl Shell {
                     return;
                 }
                 if let Some(project_id) =
-                    crate::workspace::machine::ConnectionTarget::cloud_project_from_tab_root(root)
+                    po_client::application::computers::ConnectionTarget::cloud_project_from_tab_root(
+                        root,
+                    )
                 {
                     let reason = if *submit {
                         WakeReason::Submit
@@ -2582,7 +2584,7 @@ impl Shell {
                 .read(cx)
                 .machine_visible(&sessions::Machine::cloud(&project))
         {
-            use crate::workspace::cloud::opening::{Failure, Recovery};
+            use po_client::cloud_access::opening::{Failure, Recovery};
             let failure = Failure::new("project-access-denied", Recovery::None);
             self.cloud
                 .update(cx, |c, cx| c.show_recovery(project, failure, cx));

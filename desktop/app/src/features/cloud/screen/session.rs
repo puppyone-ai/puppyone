@@ -6,10 +6,14 @@ use super::{
     transport::{FramePayload, FrameSlot, ScreenCommand, TransportError, rfb, webrtc},
     video::ScreenSurface,
 };
-use crate::{
-    cloud::auth::Cancellation,
-    workspace::cloud::sandbox::{CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxSettings},
-    workspace::screen::{ScreenFailure as ScreenConnectError, ScreenClient, ScreenPort, ScreenTarget},
+use po_client::{
+    cloud_access::{
+        account::Cancellation,
+        sandbox::{CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxSettings},
+    },
+    server_access::screen::{
+        ScreenFailure as ScreenConnectError, ScreenClient, ScreenPort, ScreenTarget,
+    },
 };
 use gpui::{
     Bounds, ClipboardItem, Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent,
@@ -89,10 +93,13 @@ impl CloudScreen {
                 return;
             };
             let Some(client) = ScreenClient::for_device(peer) else {
-                let failure = match peer.availability(crate::workspace::machine::Operation::View) {
-                    crate::workspace::machine::Availability::Offline => ScreenConnectError::Offline,
-                    _ => ScreenConnectError::Disabled,
-                };
+                let failure =
+                    match peer.availability(po_client::application::computers::Operation::View) {
+                        po_client::application::computers::Availability::Offline => {
+                            ScreenConnectError::Offline
+                        }
+                        _ => ScreenConnectError::Disabled,
+                    };
                 self.teardown_session(cx);
                 self.forget_bound_frame(cx);
                 self.capabilities = None;
@@ -180,7 +187,7 @@ impl CloudScreen {
                                 s.teardown_active_handles(cx);
                                 s.sandbox.desktop_entitled = Some(false);
                                 s.last_error = Some(
-                                    crate::workspace::cloud::sandbox::SandboxError::PlanRequired,
+                                    po_client::cloud_access::sandbox::SandboxError::PlanRequired,
                                 );
                                 s.phase = StreamPhase::Idle;
                                 s.check_requested_billing(cx);

@@ -3,7 +3,7 @@
 # browsers reuse po-client without linking an execution engine. CI checks
 # the dependency boundary in tools/check-core-dependencies.py.
 members = [
-    "client", "agent/*", "shared/rust/*", "core/workspace",
+    "client", "agent/*", "shared/rust/*",
     "desktop/*", "server/app", "server/runtime", "server/runtime/ports", "server/modules/*",
     "mobile/bridge", "mobile/bindgen",
 ]

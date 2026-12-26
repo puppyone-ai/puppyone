@@ -1,11 +1,9 @@
 use super::*;
 use crate::runtime::testing::{API, DEVICE, Relay, gateways, provision};
-use crate::workspace::hosts::agent_session::{
-    local_socket_paths, probe_local_socket_version,
-};
-use crate::workspace::hosts::control;
+use po_client::server_access::agent_session::{local_socket_paths, probe_local_socket_version};
+use po_client::server_access::control;
 use po_server_runtime::process::state_dir;
-use crate::workspace::hosts::remote::runtime;
+use po_client::server_access::connections::runtime;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -209,7 +207,7 @@ fn the_desktops_host_runs_its_engine_whether_or_not_it_shares() {
     });
     let app = app.unwrap();
     let registered = runtime().block_on(app.call("identityRegister", json!({"name": "Mac"})));
-    if !crate::workspace::hosts::AVAILABLE {
+    if !po_client::server_access::AVAILABLE {
         assert_eq!(
             registered,
             Err(po_server_runtime::service::SHARING_UNAVAILABLE.to_owned())

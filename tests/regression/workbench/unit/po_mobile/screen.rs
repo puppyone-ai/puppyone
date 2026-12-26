@@ -1,7 +1,7 @@
 use super::*;
 use crate::Change;
-use po_client::features::session_ports::cloud_computer::Pace;
-use po_workspace::cloud::auth::{account_fixture, sign_in_fixture};
+use po_client::server_access::agent::cloud_computer::Pace;
+use po_client::cloud_access::account::{account_fixture, sign_in_fixture};
 use std::sync::atomic::AtomicUsize;
 
 struct NoopMobileEvents;
@@ -33,7 +33,7 @@ impl ScreenEvents for RecordingScreenEvents {
 }
 
 fn make_screen(
-    broker: Arc<po_workspace::cloud::auth::Broker>,
+    broker: Arc<po_client::cloud_access::account::Broker>,
     rgba: bool,
 ) -> (
     LiveScreen,
@@ -42,7 +42,7 @@ fn make_screen(
 ) {
     let shared = Arc::new(Shared {
         deployment: std::sync::Mutex::new(
-            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
         events: Arc::new(NoopMobileEvents),
@@ -73,8 +73,8 @@ fn make_screen(
 
 #[test]
 fn only_an_explicit_target_denial_reports_screen_off() {
-    use po_workspace::cloud::auth::Error;
-    use po_workspace::workspace::screen::ScreenFailure;
+    use po_client::cloud_access::account::Error;
+    use po_client::server_access::screen::ScreenFailure;
     use super::personal::connection_failure;
 
     assert_eq!(connection_failure(ScreenFailure::Disabled), ScreenState::Off);
@@ -97,7 +97,7 @@ fn open_requires_signed_in_account() {
     let (broker, _browser, _control) = sign_in_fixture();
     let shared = Arc::new(Shared {
         deployment: std::sync::Mutex::new(
-            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
         events: Arc::new(NoopMobileEvents),

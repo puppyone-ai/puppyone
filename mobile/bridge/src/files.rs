@@ -15,13 +15,11 @@ use std::sync::Arc;
 use po_contracts::formats;
 use po_contracts::model::{DEFAULT_EXCLUDE_PATTERNS, Visibility};
 use po_platform::localization::t;
-use po_client::features::cloud::wake_policy::{
-    ComputePlaneSnapshot, WakeReason, decide_wake,
-};
-use po_workspace::cloud::auth::Cancellation;
-use po_workspace::workspace::Workspace;
-use po_workspace::workspace::cloud::{Target, history, opening};
-use po_workspace::workspace::files_browser;
+use po_client::application::account::wake_policy::{ComputePlaneSnapshot, WakeReason, decide_wake};
+use po_client::cloud_access::account::Cancellation;
+use po_client::application::workspace::Workspace;
+use po_client::cloud_access::{Target, history, opening};
+use po_client::application::workspace::files_browser;
 
 use crate::{Change, MobileError, Shared};
 

@@ -2,7 +2,7 @@
 //! execution locations: Local (`This Computer`), Remote Host (`russh`), and
 //! Cloud (`HTTP/SSE`).
 //!
-//! Lives in `po-contracts` so `po-workspace` (`workspace/hosts`,
+//! Lives in `po-contracts` so `po-client` (`workspace/hosts`,
 //! `workspace/cloud`), `po-agent`, and `po-app` (`features/chat_session`,
 //! `features/desktop_agent`, `features/cloud`, `app/agent_bench`) speak one
 //! typed vocabulary with zero reverse dependencies.

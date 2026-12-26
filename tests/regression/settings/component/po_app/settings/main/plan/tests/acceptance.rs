@@ -4,7 +4,7 @@
 use super::*;
 use crate::features::settings::{Page, PreferencesStore};
 use crate::test_support::RecordingText;
-use crate::workspace::cloud::{
+use po_client::cloud_access::{
     billing::{Summary, Usage},
     pricing::PlanHolding,
 };
@@ -87,7 +87,7 @@ impl Fixture {
         signed_in: bool,
         error: bool,
         restoring: bool,
-        responder: Option<crate::cloud::auth::Responder>,
+        responder: Option<po_client::cloud_access::account::Responder>,
     ) -> Self {
         let text = Arc::new(RecordingText::default());
         let mut app =
@@ -95,17 +95,17 @@ impl Fixture {
         app.executor().allow_parking();
         crate::localization::set_current("en");
         let (broker, browser) = if signed_in {
-            crate::cloud::auth::responding_account_fixture(responder.unwrap_or_else(||Arc::new(|request| {
+            po_client::cloud_access::account::responding_account_fixture(responder.unwrap_or_else(||Arc::new(|request| {
                 if request.path.ends_with("/organizations/") {
                     Ok(
                         json!([{"id":"o1","name":"Space","is_default":true,"can_create_projects":true,"role":"owner"}]),
                     )
                 } else {
-                    Err(crate::cloud::auth::Error::Unavailable)
+                    Err(po_client::cloud_access::account::Error::Unavailable)
                 }
             })))
         } else {
-            let (broker, browser, _control) = crate::cloud::auth::sign_in_fixture();
+            let (broker, browser, _control) = po_client::cloud_access::account::sign_in_fixture();
             (broker, browser)
         };
         let account = app.update(|cx| {
@@ -118,9 +118,9 @@ impl Fixture {
             let ready = app.update(|cx| {
                 crate::features::cloud::account::status(cx)
                     == Some(if signed_in {
-                        crate::cloud::auth::Status::Authenticated
+                        po_client::cloud_access::account::Status::Authenticated
                     } else {
-                        crate::cloud::auth::Status::SignedOut
+                        po_client::cloud_access::account::Status::SignedOut
                     })
             });
             if ready {
@@ -146,7 +146,8 @@ impl Fixture {
         }
         if restoring {
             account.update(&mut app, |a, _| {
-                a.snapshot.as_mut().unwrap().status = crate::cloud::auth::Status::Restoring
+                a.snapshot.as_mut().unwrap().status =
+                    po_client::cloud_access::account::Status::Restoring
             });
         }
         let (window, surface) = app.update(|cx| {
@@ -453,7 +454,7 @@ fn actual_usage_text_distinguishes_reserved_legacy_empty_and_missing_readings() 
 
 #[test]
 fn scheduled_changes_render_the_renewal_and_deliver_one_keep_action() {
-    use crate::workspace::cloud::pricing::Scheduled;
+    use po_client::cloud_access::pricing::Scheduled;
     for (current, next, seats, label) in [
         ("team", "team", 2, "2 people from Dec 8"),
         ("team", "pro", 1, "Pro from Dec 8"),

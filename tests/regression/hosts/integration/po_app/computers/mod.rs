@@ -31,18 +31,18 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
     let revoked = retired.clone();
     let reads = Arc::new(AtomicUsize::new(0));
     let (fail, read) = (failing.clone(), reads.clone());
-    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+    let responder: po_client::cloud_access::account::Responder = Arc::new(move |request| {
         if request.path == "/hosts" {
             read.fetch_add(1, Ordering::SeqCst);
             if *revoked.lock().unwrap() {
-                return Err(crate::cloud::auth::Error::Response(
+                return Err(po_client::cloud_access::account::Error::Response(
                     403,
                     Some("session_revoked"),
                     Default::default(),
                 ));
             }
             if *fail.lock().unwrap() {
-                return Err(crate::cloud::auth::Error::Unavailable);
+                return Err(po_client::cloud_access::account::Error::Unavailable);
             }
             let device = |id: &str, name: &str| {
                 serde_json::json!({"id": id, "name": name, "online": true, "state": "active",
@@ -56,7 +56,7 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
             request.path
         );
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     cx.update(|cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle(cx, |cx| {
         cx.update(|cx| crate::features::cloud::account::has_account(cx))
@@ -176,7 +176,7 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
     managed["managed_by"] = "cloud".into();
     catalog.update(cx, |c, cx| {
         c.registry.replace_devices(
-            crate::workspace::hosts::remote::parse_catalog(
+            po_client::server_access::connections::parse_catalog(
                 &serde_json::json!({"devices":[row(THIS), row(previous), row(OFFICE), managed]}),
             )
             .unwrap(),

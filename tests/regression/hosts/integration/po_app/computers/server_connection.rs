@@ -48,12 +48,13 @@ fn the_host_gets_a_model_token_for_the_signed_in_person_only_as_they_allow() {
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     let asked = Arc::new(Mutex::new(Vec::new()));
     let seen = asked.clone();
-    let (broker, _) = crate::cloud::auth::responding_account_fixture(Arc::new(move |request| {
-        seen.lock()
-            .unwrap()
-            .push(format!("{} {}", request.method, request.path));
-        Ok(json!({"token": "pmt1.person", "expires_at": 4_000_000_000u64}))
-    }));
+    let (broker, _) =
+        po_client::cloud_access::account::responding_account_fixture(Arc::new(move |request| {
+            seen.lock()
+                .unwrap()
+                .push(format!("{} {}", request.method, request.path));
+            Ok(json!({"token": "pmt1.person", "expires_at": 4_000_000_000u64}))
+        }));
     let binding = broker.signed_in_binding().unwrap();
     let account: Account = Arc::new(Mutex::new(Some((broker, binding.clone()))));
     let payments = Arc::new(AtomicBool::new(false));
@@ -145,7 +146,8 @@ fn only_a_signed_in_personal_desktop_can_upgrade_its_registration() {
 
 #[gpui::test]
 fn only_the_bound_local_host_can_identify_this_computer(cx: &mut gpui::TestAppContext) {
-    let (broker, _) = crate::cloud::auth::responding_account_fixture(Arc::new(|_| panic!()));
+    let (broker, _) =
+        po_client::cloud_access::account::responding_account_fixture(Arc::new(|_| panic!()));
     let binding = broker.signed_in_binding().unwrap();
     let link = cx.update(global);
     link.update(cx, |l, _| {
@@ -204,7 +206,7 @@ fn disconnected_host_is_not_a_complete_empty_inventory() {
     use crate::features::computers::status_reporter::StatusSource;
     let statuses = LocalServerStatuses::default();
     assert!(
-        crate::workspace::hosts::remote::runtime()
+        po_client::server_access::connections::runtime()
             .block_on(statuses.snapshot())
             .is_none()
     );

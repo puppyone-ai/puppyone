@@ -11,8 +11,8 @@ class SourceIdentity(unittest.TestCase):
         self.root = Path(self.directory.name)
         for name in ROOT_FILES:
             (self.root / name).write_text(name)
-        (self.root / 'core/kit/src').mkdir(parents=True)
-        (self.root / 'core/kit/src/lib.rs').write_text('pub fn shipped() {}')
+        (self.root / 'client/src').mkdir(parents=True)
+        (self.root / 'client/src/lib.rs').write_text('pub fn shipped() {}')
         self.receipt = dict(passed=True, sourceUnchangedDuringVerification=True,
                             sourceHashes=source_hashes(self.root))
 
@@ -28,12 +28,12 @@ class SourceIdentity(unittest.TestCase):
 
     def test_added_removed_and_modified_source_invalidates_the_receipt(self):
         verify_source_receipt(self.receipt, self.root)
-        extra = self.root / 'core/kit/src/added.rs'
+        extra = self.root / 'client/src/added.rs'
         extra.write_text('new implementation')
         with self.assertRaisesRegex(ValueError, 'added.rs'):
             verify_source_receipt(self.receipt, self.root)
         extra.unlink()
-        source = self.root / 'core/kit/src/lib.rs'
+        source = self.root / 'client/src/lib.rs'
         source.write_text('changed implementation')
         with self.assertRaisesRegex(ValueError, 'lib.rs'):
             verify_source_receipt(self.receipt, self.root)
@@ -65,7 +65,7 @@ class SourceIdentity(unittest.TestCase):
     def test_empty_partial_or_failed_receipts_cannot_authorize_packaging(self):
         for overrides in [dict(passed=False), dict(sourceUnchangedDuringVerification=False),
                           dict(sourceUnchangedDuringVerification=None), dict(sourceHashes={}),
-                          dict(sourceHashes={'core/kit/src/lib.rs': self.receipt['sourceHashes']['core/kit/src/lib.rs']})]:
+                          dict(sourceHashes={'client/src/lib.rs': self.receipt['sourceHashes']['client/src/lib.rs']})]:
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 verify_source_receipt({**self.receipt, **overrides}, self.root)
 

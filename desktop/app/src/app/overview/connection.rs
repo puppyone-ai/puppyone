@@ -2,15 +2,12 @@
 //! Re-entering Home validates each bookmark independently; no transport or
 //! permission is stored in a bookmark.
 use super::*;
-use crate::{
-    cloud::auth::Cancellation,
-    features::{
-        cloud::{CloudScreen, account},
-        flags,
-        settings::PreferencesStore,
-    },
-    workspace::cloud::{Target, opening, sandbox::SandboxTarget},
+use crate::features::{
+    cloud::{CloudScreen, account},
+    flags,
+    settings::PreferencesStore,
 };
+use po_client::cloud_access::{Target, account::Cancellation, opening, sandbox::SandboxTarget};
 
 pub(super) struct Lookup {
     cancel: Cancellation,

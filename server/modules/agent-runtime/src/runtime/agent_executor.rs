@@ -2,7 +2,7 @@
 //! backed by `po-agent`'s real [`AgentHostHandle`].
 //!
 //! Keeps the crate DAG strictly downward (the Server program composes the
-//! engine, the products and `po-workspace`; `po-workspace` never depends on
+//! engine, the products and `po-client`; `po-client` never depends on
 //! `po-agent`).
 //!
 //! Security boundary:

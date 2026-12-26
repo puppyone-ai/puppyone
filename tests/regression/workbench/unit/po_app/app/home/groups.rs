@@ -32,7 +32,7 @@ fn spaces() -> Vec<OrganizationMembership> {
 }
 fn items() -> Vec<Item> {
     let mut linked = item("linked", Some("/fixture/linked"), None, None);
-    linked.linked = Some(crate::workspace::cloud::catalog::Linked {
+    linked.linked = Some(po_client::cloud_access::catalog::Linked {
         id: "remote".into(),
         name: "Remote".into(),
     });

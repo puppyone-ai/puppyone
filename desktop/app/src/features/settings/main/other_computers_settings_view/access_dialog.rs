@@ -25,7 +25,7 @@ pub(super) enum Action {
 
 #[derive(PartialEq)]
 struct Grant {
-    binding: crate::cloud::auth::model::Binding,
+    binding: po_client::cloud_access::account::model::Binding,
     device: String,
     previous_screen: Option<String>,
 }

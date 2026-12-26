@@ -3,7 +3,7 @@ mod account;
 mod commands;
 
 use commands::Action;
-use po_workspace::workspace::hosts::{AVAILABLE, computer::cli, remote::runtime};
+use po_client::server_access::{AVAILABLE, connections::runtime, execute::cli};
 use std::io::{self, Write};
 
 const HELP: &str = "PuppyOne Computer CLI

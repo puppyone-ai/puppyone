@@ -6,7 +6,7 @@ use crate::agent::contract::session_port::{
     SessionControlAction, SessionPortErrorCode, SubmitTurn,
 };
 use crate::runtime::channel1::fake_with_agent_executor;
-use crate::workspace::hosts::remote::ServerConnections;
+use po_client::server_access::connections::ServerConnections;
 use po_server_runtime::testing::FOLDER;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -276,7 +276,7 @@ fn discovers_providers_and_executes_multimodal_turn_over_russh_with_host_resolve
     let hosts = ServerConnections::new(cloud);
     let port = runtime()
         .block_on(hosts.agent_session(FOLDER))
-        .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
+        .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port over real russh");
 
     let caps = port.capabilities();
@@ -323,7 +323,7 @@ fn forwards_approval_resolution_and_stop_to_runtime_driver_over_russh() {
     let hosts = ServerConnections::new(cloud);
     let port = runtime()
         .block_on(hosts.agent_session(FOLDER))
-        .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
+        .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port over real russh");
 
     let waiting = port
@@ -587,7 +587,7 @@ fn recovered_ids_are_repeatable_and_scoped_to_folder_and_session() {
 fn lifecycle_queued_command_and_resync_keep_independent_sinks_and_core_outcomes() {
     use crate::agent::contract::display_state::create_empty_agent_display;
     use crate::runtime::channel1::AgentSessionService;
-    use crate::workspace::hosts::agent_session::protocol::{
+    use po_client::server_access::agent_session::protocol::{
         AgentSessionRequest as Request, AgentSessionResponse as Response,
     };
     struct Queued(Arc<SessionFrameDispatcher>);
@@ -859,7 +859,7 @@ fn session_frame_dispatcher_streams_delta_patches_with_zero_resume_calls_and_ack
     use crate::agent::contract::dto::{DisplayPatch, SessionControl, SessionMetadata};
     use crate::agent::contract::session_port::RunEventKind;
     use crate::runtime::channel1::AgentSessionService;
-    use crate::workspace::hosts::agent_session::protocol::{
+    use po_client::server_access::agent_session::protocol::{
         AgentSessionRequest, AgentSessionResponse,
     };
 
@@ -1174,7 +1174,7 @@ fn session_frame_dispatcher_recovers_with_one_shot_resync_on_gap_or_resync_requi
     use crate::agent::contract::dto::{DisplayPatch, SessionControl, SessionMetadata};
     use crate::agent::contract::session_port::RunEventKind;
     use crate::runtime::channel1::AgentSessionService;
-    use crate::workspace::hosts::agent_session::protocol::{
+    use po_client::server_access::agent_session::protocol::{
         AgentSessionRequest, AgentSessionResponse,
     };
 
@@ -1419,7 +1419,7 @@ fn runtime_host_agent_executor_streams_incremental_deltas_over_real_russh() {
     let hosts = ServerConnections::new(cloud);
     let port = runtime()
         .block_on(hosts.agent_session(FOLDER))
-        .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
+        .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port");
 
     let mut replica = port
@@ -1474,7 +1474,7 @@ fn remote_turn(turns: RemoteTurns) -> (DurableRunState, PathBuf, Option<PathBuf>
     let hosts = ServerConnections::new(cloud);
     let port = runtime()
         .block_on(hosts.agent_session(FOLDER))
-        .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
+        .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port over real russh");
 
     if turns == RemoteTurns::Guest {
@@ -1646,7 +1646,7 @@ fn another_computer_reads_a_conversation_from_this_computers_records_without_its
     let hosts = ServerConnections::new(cloud);
     let port = runtime()
         .block_on(hosts.agent_session(FOLDER))
-        .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
+        .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port over real russh");
 
     let listed = port.list_sessions(10).expect("list");
@@ -1687,12 +1687,12 @@ fn restartable_host_dirs() -> (tempfile::TempDir, PathBuf, PathBuf) {
 fn local_port(
     host: &AgentHostHandle,
     root: &Path,
-) -> po_client::features::session_ports::RemoteAgentSessionPort {
+) -> po_client::server_access::agent::RemoteAgentSessionPort {
     let executor = build_local_host_agent_executor_with_models(host.clone(), None);
     let hosts = ServerConnections::new(fake_with_agent_executor(root.to_path_buf(), executor));
     runtime()
         .block_on(hosts.agent_session(FOLDER))
-        .map(po_client::features::session_ports::RemoteAgentSessionPort::new)
+        .map(po_client::server_access::agent::RemoteAgentSessionPort::new)
         .expect("Channel 1 port")
 }
 
@@ -1735,7 +1735,7 @@ fn send_turn(
 fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
     use crate::agent::contract::session_port::MachineKind;
     use crate::runtime::channel1::AgentSessionService;
-    use po_client::features::session_ports::AgentClient;
+    use po_client::server_access::agent::AgentClient;
 
     for remote_first in [false, true] {
         let (_temp, root, db) = restartable_host_dirs();
@@ -1906,7 +1906,7 @@ fn a_restart_keeps_the_recorded_binding_and_rejects_unknown_continuations() {
         build_window_host_agent_executor(host.clone()),
     ));
     let in_folder = |root: PathBuf| {
-        po_client::features::session_ports::AgentClient::duplex_service(
+        po_client::server_access::agent::AgentClient::duplex_service(
             service.clone(),
             FOLDER.into(),
             Arc::new(move |_| Some(root.clone())),
@@ -1954,14 +1954,14 @@ fn a_restart_keeps_the_recorded_binding_and_rejects_unknown_continuations() {
         let receipt = service
             .handle(
                 FOLDER,
-                crate::workspace::hosts::agent_session::protocol::AgentSessionRequest::Receipt {
+                po_client::server_access::agent_session::protocol::AgentSessionRequest::Receipt {
                     request_id: request.into(),
                 },
             )
             .unwrap();
         assert!(matches!(
             receipt,
-            crate::workspace::hosts::agent_session::protocol::AgentSessionResponse::Receipt {
+            po_client::server_access::agent_session::protocol::AgentSessionResponse::Receipt {
                 run: None
             }
         ));
@@ -2388,7 +2388,7 @@ fn start_multi_runtime_host(
 #[test]
 fn asking_one_agents_capabilities_inspects_that_agent_alone() {
     use crate::runtime::channel1::AgentSessionService;
-    use crate::workspace::hosts::agent_session::protocol::{
+    use po_client::server_access::agent_session::protocol::{
         AgentSessionRequest as Request, AgentSessionResponse as Response,
     };
     let discoveries = crate::agent::application::tests::harness::Discoveries::default();
@@ -2456,7 +2456,7 @@ fn asking_one_agents_capabilities_inspects_that_agent_alone() {
 #[test]
 fn host_catalog_summary_refresh_and_invalidation_are_shared_across_principals() {
     use crate::runtime::channel1::AgentSessionService;
-    use crate::workspace::hosts::agent_session::protocol::{
+    use po_client::server_access::agent_session::protocol::{
         AgentSessionRequest as Request, AgentSessionResponse as Response,
     };
     let discoveries = crate::agent::application::tests::harness::Discoveries::default();

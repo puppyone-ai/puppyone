@@ -1,4 +1,4 @@
-use po_workspace::workspace::hosts::lines::FilesClient;
+use po_client::server_access::lines::FilesClient;
 use super::super::files::{FileService, Folders, Grant};
 use super::*;
 

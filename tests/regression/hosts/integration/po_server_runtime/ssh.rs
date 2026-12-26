@@ -1,4 +1,4 @@
-use po_workspace::workspace::hosts::ssh::{Access, Output};
+use po_client::server_access::ssh::{Access, Output};
 use super::super::files::Grant;
 use super::super::protocol::Request;
 use super::*;

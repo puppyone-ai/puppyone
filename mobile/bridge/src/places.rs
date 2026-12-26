@@ -4,11 +4,13 @@
 use std::sync::Arc;
 
 use po_platform::platform;
-use po_client::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
-use po_client::features::session_ports::cloud_computer::cloud_computer_agent;
-use po_workspace::cloud::auth::model::Binding;
-use po_workspace::workspace::cloud::{catalog, machines, services};
-use po_workspace::workspace::computer_identity::{ComputerIdentity, ComputerShape, resolve_cloud_entries};
+use po_client::application::account::machines_store::{CloudMachinesCore, Status as MachinesStatus};
+use po_client::server_access::agent::cloud_computer::cloud_computer_agent;
+use po_client::cloud_access::account::model::Binding;
+use po_client::cloud_access::{catalog, machines, services};
+use po_client::application::computers::identity::{
+    ComputerIdentity, ComputerShape, resolve_cloud_entries,
+};
 
 use crate::{Change, Shared};
 
@@ -66,7 +68,7 @@ pub enum SessionActivity {
 }
 
 fn activity(raw: Option<&str>) -> Option<SessionActivity> {
-    use po_client::features::session_ports::cloud_computer::map_run_state;
+    use po_client::server_access::agent::cloud_computer::map_run_state;
     use po_contracts::agent::contract::session_port::DurableRunState as Run;
     let state = raw?.trim().to_ascii_lowercase();
     if matches!(state.as_str(), "needs_answer" | "waiting_answer") {
@@ -111,7 +113,7 @@ struct SessionDirectory {
 }
 
 pub(crate) struct State {
-    pub peers: po_client::features::machine_directory::ComputerDirectory,
+    pub peers: po_client::application::computers::directory::ComputerDirectory,
     sessions: std::collections::HashMap<String, SessionDirectory>,
     pub load: LoadState,
     pub spaces: Vec<SpaceInfo>,
@@ -323,7 +325,7 @@ pub(crate) fn create_computer(
     let client = services::Client::new(Arc::new(services::BrokerTransport {
         broker: shared.broker.clone(),
         binding: binding.clone(),
-        cancel: po_workspace::cloud::auth::Cancellation::default(),
+        cancel: po_client::cloud_access::account::Cancellation::default(),
     }));
     let project = client
         .create_project_with_appearance(name, &space_id, operation, Some(&identity.to_cloud_appearance()))
@@ -447,11 +449,11 @@ pub(crate) fn sessions_loading(shared: &Shared, computer_id: &str) -> bool {
 }
 
 fn read_directory(
-    client: &po_workspace::workspace::cloud::agent_compute_api::Client,
+    client: &po_client::cloud_access::agent_compute_api::Client,
     id: &str,
     device: &str,
 ) -> services::Result<Vec<SessionInfo>> {
-    use po_client::features::session_ports::cloud_computer::session_record_to_summary;
+    use po_client::server_access::agent::cloud_computer::session_record_to_summary;
     let mut seen = std::collections::HashSet::new();
     let mut rows = Vec::new();
     const PAGE: usize = 100;

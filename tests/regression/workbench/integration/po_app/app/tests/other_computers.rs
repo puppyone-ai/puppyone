@@ -4,7 +4,7 @@
 //! that computer.
 use super::*;
 use crate::features::computers::Tool;
-use crate::workspace::hosts::remote::{ServerConnections, runtime};
+use po_client::server_access::connections::{ServerConnections, runtime};
 use po_server_runtime::testing::fake;
 use core::prelude::v1::test;
 
@@ -14,7 +14,7 @@ use core::prelude::v1::test;
 fn a_saved_choice_cannot_open_other_computers_past_the_release_gate(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(cloud_project_responder());
+        po_client::cloud_access::account::responding_account_fixture(cloud_project_responder());
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, _| {
             p.state.experimental.cloud_workspace = true;
@@ -29,7 +29,7 @@ fn a_saved_choice_cannot_open_other_computers_past_the_release_gate(cx: &mut Tes
         assert!(crate::features::flags::account_available(cx));
         assert_eq!(
             crate::features::flags::host_devices_available(cx),
-            crate::workspace::hosts::AVAILABLE
+            po_client::server_access::AVAILABLE
         );
         crate::features::flags::close_host_devices_rollout(cx);
         assert!(!crate::features::flags::host_devices_available(cx));
@@ -56,8 +56,8 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.update(|_, cx| crate::features::flags::open_host_devices_rollout(cx));
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(cloud_project_responder());
-    crate::cloud::auth::relogin(&broker, ACCOUNT);
+        po_client::cloud_access::account::responding_account_fixture(cloud_project_responder());
+    po_client::cloud_access::account::relogin(&broker, ACCOUNT);
     view.update(cx, |s, cx| {
         s.session
             .project
@@ -87,7 +87,7 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("from-windows.txt"), "example").unwrap();
     let hosts = ServerConnections::new(fake(root));
-    let devices = crate::workspace::hosts::remote::parse_catalog(&serde_json::json!({
+    let devices = po_client::server_access::connections::parse_catalog(&serde_json::json!({
         "devices": [{
             "id": id, "name": "Office PC", "platform": "windows", "online": true,
             "state": "active", "folders": [{
@@ -142,7 +142,7 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
             p.open_device_silently(DEVICE, FOLDER, cx).unwrap();
             assert!(p.opening(cx) && p.silent_opening(cx));
             p.cancel_superseded(
-                &crate::workspace::machine::WorkspaceTarget::Cloud("other".into()),
+                &po_client::application::computers::WorkspaceTarget::Cloud("other".into()),
                 cx,
             );
             assert!(!p.opening(cx) && !p.silent_opening(cx));
@@ -264,7 +264,7 @@ fn open_remote_fixture(cx: &mut TestAppContext) -> (
     tempfile::TempDir,
     Entity<Shell>,
     &mut VisualTestContext,
-    crate::workspace::cloud::catalog::RemoteFolder,
+    po_client::cloud_access::catalog::RemoteFolder,
 ) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
@@ -272,9 +272,9 @@ fn open_remote_fixture(cx: &mut TestAppContext) -> (
     let (view, cx) = setup(cx);
     cx.update(|_, cx| crate::features::flags::open_host_devices_rollout(cx));
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(cloud_project_responder());
+        po_client::cloud_access::account::responding_account_fixture(cloud_project_responder());
     // Accounts are IDs, as the Cloud issues them.
-    crate::cloud::auth::relogin(&broker, po_server_runtime::testing::ACCOUNT);
+    po_client::cloud_access::account::relogin(&broker, po_server_runtime::testing::ACCOUNT);
     view.update(cx, |s, cx| {
         s.session
             .project
@@ -420,7 +420,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
     // A second, identically named folder may allow Agent. A new chat must
     // never leave the folder shown by the file tree just to get permission.
     cx.update(|_, cx| {
-        use crate::workspace::hosts::protocol::Capability;
+        use po_client::server_access::protocol::Capability;
         let catalog = crate::features::computers::global(cx);
         catalog.update(cx, |c, cx| {
             let mut devices = c.devices().to_vec();
@@ -457,7 +457,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
             let mut devices = c.devices().to_vec();
             devices[0].folders[0]
                 .capabilities
-                .push(crate::workspace::hosts::protocol::Capability::Agent);
+                .push(po_client::server_access::protocol::Capability::Agent);
             devices[0].folders.swap(0, 1);
             c.install(c.hosts().unwrap(), devices, cx);
         });
@@ -566,7 +566,7 @@ impl po_server_runtime::connector::Gateway for Offline {
         _: url::Url,
     ) -> futures_util::future::BoxFuture<
         'static,
-        Result<Box<dyn crate::workspace::hosts::remote::Socket>, String>,
+        Result<Box<dyn po_client::server_access::connections::Socket>, String>,
     > {
         Box::pin(async { Err("offline".into()) })
     }
@@ -606,7 +606,7 @@ fn host_with_authority<'a>(
     personal: bool,
 ) -> (Entity<Shell>, &'a mut VisualTestContext, HostHere) {
     use po_server_runtime::{control, service::ServerService};
-    use crate::workspace::hosts::identity::{KeyStore, MemoryKeys};
+    use po_client::server_access::identity::{KeyStore, MemoryKeys};
     let temp = tempfile::tempdir().unwrap();
     let folders: Vec<_> = remember
         .iter()
@@ -621,7 +621,7 @@ fn host_with_authority<'a>(
     // The Cloud's view: the folder this computer registered, at its revision.
     let registered = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
     let profile = std::sync::Mutex::new(None::<String>);
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
+    let responder: po_client::cloud_access::account::Responder = std::sync::Arc::new(move |request| {
         let path = request.path.clone();
         seen.lock()
             .unwrap()
@@ -661,8 +661,8 @@ fn host_with_authority<'a>(
     });
     let (view, cx) = setup(cx);
     cx.update(|_, cx| crate::features::flags::open_host_devices_rollout(cx));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
-    crate::cloud::auth::relogin(&broker, USER);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
+    po_client::cloud_access::account::relogin(&broker, USER);
     let kept = broker.clone();
     view.update(cx, |s, cx| {
         s.session
@@ -725,7 +725,7 @@ fn host_with_authority<'a>(
         HostHere {
             host,
             asked,
-            sign_in_again: Box::new(move || crate::cloud::auth::sign_in_again(&kept, USER)),
+            sign_in_again: Box::new(move || po_client::cloud_access::account::sign_in_again(&kept, USER)),
             temp,
             _shutdown: shutdown,
         },

@@ -24,7 +24,7 @@ import shutil
 import subprocess
 import tempfile
 
-LAYERS = ('core', 'shared/rust', 'agent', 'desktop', 'server', 'server/modules')
+LAYERS = ('shared/rust', 'agent', 'desktop', 'server', 'server/modules')
 _REAL = {}
 _JUNCTIONS = []
 
@@ -32,8 +32,9 @@ _JUNCTIONS = []
 def crate_dirs(root):
     dirs = [p for layer in LAYERS if (root / layer).is_dir()
             for p in (root / layer).iterdir() if (p / 'Cargo.toml').is_file()]
-    if (root / 'client/Cargo.toml').is_file():
-        dirs.append(root / 'client')
+    for name in ('client', 'server/runtime/ports'):
+        if (root / name / 'Cargo.toml').is_file():
+            dirs.append(root / name)
     return sorted(dirs)
 
 
@@ -104,7 +105,9 @@ def view(root):
                 logical = path.relative_to(src)
                 # A module owns its service.rs and platform/ adapter names.
                 # Preserve the existing Agent logical paths for policy checks.
-                if crate.parent == root / 'server':
+                if crate == root / 'server/runtime/ports':
+                    logical = Path('server/runtime/ports') / logical
+                elif crate.parent == root / 'server':
                     logical = Path('server') / crate.name / logical
                 elif crate.parent == root / 'server/modules' and crate.name != 'agent-runtime':
                     logical = Path('server_modules') / crate.name / logical

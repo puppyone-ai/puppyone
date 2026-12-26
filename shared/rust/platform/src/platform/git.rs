@@ -340,7 +340,7 @@ fn default_remote(remotes: &[Remote]) -> Option<&Remote> {
         .or_else(|| remotes.iter().find(|r| r.name == "origin"))
         .or(remotes.first())
 }
-/// `parsePuppyoneRemoteInfo(url) !== null` (`workspace::cloud::locator`,
+/// `parsePuppyoneRemoteInfo(url) !== null` (`cloud_access::locator`,
 /// which this crate cannot reach): a credential-free http(s) URL whose path
 /// is `/git/ap/<key>.git`, `/git/<project>.git` or
 /// `/git/<project>/scopes/<scope>.git`.

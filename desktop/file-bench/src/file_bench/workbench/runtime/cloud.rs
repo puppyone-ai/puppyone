@@ -13,8 +13,8 @@ impl Runtime {
     ///   keeps its drafts; only a read root replaces what the window shows.
     pub fn open_cloud(
         &mut self,
-        broker: std::sync::Arc<crate::cloud::auth::Broker>,
-        binding: crate::cloud::auth::model::Binding,
+        broker: std::sync::Arc<po_client::cloud_access::account::Broker>,
+        binding: po_client::cloud_access::account::model::Binding,
         project: String,
         wake: &Wake,
     ) {
@@ -66,7 +66,7 @@ impl Runtime {
     /// the warm `WorkspacePool` (zero-latency hit without waking compute).
     pub fn has_warm_cloud(
         &self,
-        binding: &crate::cloud::auth::model::Binding,
+        binding: &po_client::cloud_access::account::model::Binding,
         project: &str,
     ) -> bool {
         let authority = crate::documents::AuthorityKey::from_binding(binding);
@@ -81,8 +81,8 @@ impl Runtime {
     /// background lane without disturbing the active workspace or `preparing`.
     pub fn prewarm_cloud(
         &mut self,
-        broker: std::sync::Arc<crate::cloud::auth::Broker>,
-        binding: crate::cloud::auth::model::Binding,
+        broker: std::sync::Arc<po_client::cloud_access::account::Broker>,
+        binding: po_client::cloud_access::account::model::Binding,
         project: String,
         wake: &Wake,
     ) {
@@ -178,8 +178,8 @@ impl Runtime {
     /// Another computer's folder opens here; what shows stays until it is in.
     pub fn open_device(
         &mut self,
-        hosts: std::sync::Arc<crate::workspace::hosts::remote::ServerConnections>,
-        opened: crate::workspace::hosts::device::Opened,
+        hosts: std::sync::Arc<po_client::server_access::connections::ServerConnections>,
+        opened: po_client::server_access::files::Opened,
         wake: &Wake,
     ) {
         if self.quitting {
@@ -262,8 +262,8 @@ impl Runtime {
     /// start replaces this.
     pub fn recover_cloud(
         &mut self,
-        broker: std::sync::Arc<crate::cloud::auth::Broker>,
-        binding: crate::cloud::auth::model::Binding,
+        broker: std::sync::Arc<po_client::cloud_access::account::Broker>,
+        binding: po_client::cloud_access::account::model::Binding,
         project: String,
         wake: &Wake,
     ) {
@@ -310,7 +310,7 @@ impl Runtime {
         true
     }
     /// The visible phase of a Cloud opening in progress.
-    pub fn cloud_opening(&self) -> Option<crate::workspace::cloud::opening::Phase> {
+    pub fn cloud_opening(&self) -> Option<po_client::cloud_access::opening::Phase> {
         self.preparing
             .as_ref()
             .and_then(|p| *p.cloud_phase.lock().unwrap())
@@ -320,7 +320,7 @@ impl Runtime {
     /// with its `project_id`.
     pub fn cloud_boot_stage(
         &self,
-    ) -> Option<(String, crate::workspace::cloud::opening::BootStage)> {
+    ) -> Option<(String, po_client::cloud_access::opening::BootStage)> {
         let (project, _) = self.preparing_cloud.as_ref()?;
         let stage = self
             .preparing

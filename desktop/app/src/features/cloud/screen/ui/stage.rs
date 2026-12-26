@@ -14,8 +14,8 @@ use crate::{
     localization::{t as tr, tf},
     theme::{self, metric},
     ui::components::Icon,
-    workspace::cloud::sandbox::{SandboxSettings, ScreenAvailability},
 };
+use po_client::cloud_access::sandbox::{SandboxSettings, ScreenAvailability};
 use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
 use std::time::Instant;
@@ -284,70 +284,75 @@ impl CloudScreen {
             let billing = matches!(
                 self.failure,
                 Some(
-                    crate::workspace::screen::ScreenFailure::PlanRequired
-                        | crate::workspace::screen::ScreenFailure::HoursExhausted
+                    po_client::server_access::screen::ScreenFailure::PlanRequired
+                        | po_client::server_access::screen::ScreenFailure::HoursExhausted
                 )
             ) && crate::features::flags::payments_enabled(&self.preferences, cx);
-            live_viewport = live_viewport.child(monitor_notice(
-                "cloud-screen-failed-surface",
-                tr(match self.failure {
-                    Some(crate::workspace::screen::ScreenFailure::PlanRequired) => {
-                        "hosts.screen.planRequired"
-                    }
-                    Some(crate::workspace::screen::ScreenFailure::HoursExhausted) => {
-                        "cloud.message.workspace-hours-exhausted"
-                    }
-                    Some(crate::workspace::screen::ScreenFailure::Disabled) => {
-                        "hosts.screen.disabled"
-                    }
-                    Some(crate::workspace::screen::ScreenFailure::NoDesktop) => {
-                        "hosts.screen.noDesktop"
-                    }
-                    Some(crate::workspace::screen::ScreenFailure::Busy) => "hosts.screen.busy",
-                    Some(crate::workspace::screen::ScreenFailure::Caller(error)) => {
-                        use crate::workspace::hosts::{
-                            device::Availability, remote::caller_failure,
-                        };
-                        Availability::of(&caller_failure(error))
-                            .access_key()
-                            .unwrap_or("hosts.access.registration")
-                    }
-                    Some(crate::workspace::screen::ScreenFailure::Signaling(error)) => {
-                        use crate::workspace::hosts::{device::Availability, remote::auth_failure};
-                        let failure = auth_failure(&error);
-                        Availability::of(&failure)
-                            .access_key()
-                            .unwrap_or(match failure.status {
-                                401 => "hosts.access.session",
-                                403 => "hosts.screen.denied",
-                                _ => "hosts.access.network",
+            live_viewport =
+                live_viewport.child(monitor_notice(
+                    "cloud-screen-failed-surface",
+                    tr(match self.failure {
+                        Some(po_client::server_access::screen::ScreenFailure::PlanRequired) => {
+                            "hosts.screen.planRequired"
+                        }
+                        Some(po_client::server_access::screen::ScreenFailure::HoursExhausted) => {
+                            "cloud.message.workspace-hours-exhausted"
+                        }
+                        Some(po_client::server_access::screen::ScreenFailure::Disabled) => {
+                            "hosts.screen.disabled"
+                        }
+                        Some(po_client::server_access::screen::ScreenFailure::NoDesktop) => {
+                            "hosts.screen.noDesktop"
+                        }
+                        Some(po_client::server_access::screen::ScreenFailure::Busy) => {
+                            "hosts.screen.busy"
+                        }
+                        Some(po_client::server_access::screen::ScreenFailure::Caller(error)) => {
+                            use po_client::server_access::{
+                                files::Availability, connections::caller_failure,
+                            };
+                            Availability::of(&caller_failure(error))
+                                .access_key()
+                                .unwrap_or("hosts.access.registration")
+                        }
+                        Some(po_client::server_access::screen::ScreenFailure::Signaling(error)) => {
+                            use po_client::server_access::{
+                                files::Availability, connections::auth_failure,
+                            };
+                            let failure = auth_failure(&error);
+                            Availability::of(&failure).access_key().unwrap_or(
+                                match failure.status {
+                                    401 => "hosts.access.session",
+                                    403 => "hosts.screen.denied",
+                                    _ => "hosts.access.network",
+                                },
+                            )
+                        }
+                        Some(po_client::server_access::screen::ScreenFailure::Offline) => {
+                            "hosts.screen.offline"
+                        }
+                        _ => "cloud.sandbox.screen.disconnected",
+                    })
+                    .into(),
+                    Some((
+                        "cloud-screen-retry",
+                        tr(if billing {
+                            "native.billing.reviewPlanAction"
+                        } else {
+                            "cloud.sandbox.screen.retry"
+                        }),
+                        false,
+                        Box::new(move |cx| {
+                            retry.update(cx, |s, cx| {
+                                if billing {
+                                    cx.emit(crate::features::cloud::CloudScreenEvent::Billing)
+                                } else {
+                                    s.retry(cx)
+                                }
                             })
-                    }
-                    Some(crate::workspace::screen::ScreenFailure::Offline) => {
-                        "hosts.screen.offline"
-                    }
-                    _ => "cloud.sandbox.screen.disconnected",
-                })
-                .into(),
-                Some((
-                    "cloud-screen-retry",
-                    tr(if billing {
-                        "native.billing.reviewPlanAction"
-                    } else {
-                        "cloud.sandbox.screen.retry"
-                    }),
-                    false,
-                    Box::new(move |cx| {
-                        retry.update(cx, |s, cx| {
-                            if billing {
-                                cx.emit(crate::features::cloud::CloudScreenEvent::Billing)
-                            } else {
-                                s.retry(cx)
-                            }
-                        })
-                    }),
-                )),
-            ));
+                        }),
+                    )),
+                ));
         } else if self.display_sleeping {
             let wake_entity = entity.clone();
             let caption: SharedString = match &self.operator {

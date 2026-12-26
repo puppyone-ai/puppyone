@@ -32,7 +32,7 @@ po-server-files = { path = "../modules/files", optional = true }
 po-server-git = { path = "../modules/git", optional = true }
 
 [dev-dependencies]
-po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+po-client = { path = "../../client", features = ["test-support"] }
 po-platform = { path = "../../shared/rust/platform", features = ["test-support"] }
 po-transport = { path = "../../shared/rust/transport", features = ["test-support"] }
 po-server-files = { path = "../modules/files" }

@@ -10,8 +10,8 @@ use crate::{
         components::{Button, ButtonVariant, ComputerBanner, ComputerMark, Icon},
         livery::LiverySurface,
     },
-    workspace::cloud::{livery::LiverySpec, sandbox::SandboxError},
 };
+use po_client::cloud_access::{livery::LiverySpec, sandbox::SandboxError};
 use gpui::{prelude::*, *};
 use gpui_kit::{
     base::{h_flex, v_flex},

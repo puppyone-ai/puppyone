@@ -1,15 +1,15 @@
 //! Machine B status feed: SSE stream + `GET /hosts/statuses` reconciliation +
 //! per-computer OS notification dispatch (P5). Sidebar reads ONLY the Cloud
 //! status table (zero SSH tunnels on expand).
-use crate::cloud::auth::{Broker, Cancellation, model::Binding};
-use crate::workspace::hosts::{
-    remote::runtime,
-    status_client::{
-        ServerStatusStreamEvent, RemoteDeviceEntry, RemoteDeviceStatuses, RemoteSessionState,
-        RemoteStatusStore, StatusNotification, fetch_statuses, stream_status_events,
-    },
-};
 use gpui::*;
+use po_client::cloud_access::account::{Broker, Cancellation, model::Binding};
+use po_client::{
+    cloud_access::devices::status::{
+        RemoteDeviceEntry, RemoteDeviceStatuses, RemoteSessionState, RemoteStatusStore,
+        ServerStatusStreamEvent, StatusNotification, fetch_statuses, stream_status_events,
+    },
+    server_access::connections::runtime,
+};
 use std::{sync::Arc, time::Duration};
 
 enum FeedMessage {

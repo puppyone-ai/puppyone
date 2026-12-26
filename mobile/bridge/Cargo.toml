@@ -14,8 +14,7 @@ doctest = false
 [dependencies]
 po-contracts = { path = "../../shared/rust/contracts" }
 po-platform = { path = "../../shared/rust/platform" }
-po-workspace = { path = "../../core/workspace", features = ["screen-webrtc"] }
-po-client = { path = "../../client" }
+po-client = { path = "../../client", features = ["screen-webrtc"] }
 # Offline product metadata (names, icons, cloud CLI defaults) without linking
 # the Agent engine (`po-agent`) or adapters (`po-providers`).
 po-provider-catalog = { path = "../../agent/provider-catalog" }
@@ -31,5 +30,5 @@ uniffi = "0.33"
 
 [dev-dependencies]
 po-server-runtime = { path = "../../server/runtime", features = ["test-support"] }
-po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+po-client = { path = "../../client", features = ["test-support"] }
 tempfile = "3"

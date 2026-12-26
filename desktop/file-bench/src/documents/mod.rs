@@ -360,15 +360,16 @@ pub fn localized_save_error(kind: Option<workspace::ErrorKind>, detail: &str) ->
 pub struct Documents {
     pub copy: WorkingCopy,
     /// Cloud opening phase (`Waking up…` / `Taking out your files…`).
-    pub cloud_phase: Arc<std::sync::Mutex<Option<crate::workspace::cloud::opening::Phase>>>,
+    pub cloud_phase: Arc<std::sync::Mutex<Option<po_client::cloud_access::opening::Phase>>>,
     /// Fine-grained server boot stage observed during Cloud opening.
-    pub cloud_boot_stage: Arc<std::sync::Mutex<Option<crate::workspace::cloud::opening::BootStage>>>,
+    pub cloud_boot_stage:
+        Arc<std::sync::Mutex<Option<po_client::cloud_access::opening::BootStage>>>,
     /// Why the last Cloud opening failed (`describeCloudOpeningFailure`).
-    pub cloud_failure: Arc<std::sync::Mutex<Option<crate::workspace::cloud::opening::Failure>>>,
+    pub cloud_failure: Arc<std::sync::Mutex<Option<po_client::cloud_access::opening::Failure>>>,
     /// The explicit UI action that joined this opening, even if later promoted.
     pub(crate) cloud_action_generation: Option<u64>,
     cloud_run: Arc<std::sync::atomic::AtomicU64>,
-    cloud_cancel: Option<crate::cloud::auth::Cancellation>,
+    cloud_cancel: Option<po_client::cloud_access::account::Cancellation>,
     pub tree_update: Option<Vec<Node>>,
     pub children_update: Option<(PathBuf, workspace::Result<Vec<Node>>)>,
     pub folder_busy: bool,
@@ -483,8 +484,8 @@ impl Documents {
 
     pub fn open_cloud(
         &mut self,
-        broker: Arc<crate::cloud::auth::Broker>,
-        binding: crate::cloud::auth::model::Binding,
+        broker: Arc<po_client::cloud_access::account::Broker>,
+        binding: po_client::cloud_access::account::model::Binding,
         project_id: String,
         ctx: &Wake,
     ) {
@@ -495,8 +496,8 @@ impl Documents {
     /// lane without competing with interactive opens or saves.
     pub fn prewarm_cloud(
         &mut self,
-        broker: Arc<crate::cloud::auth::Broker>,
-        binding: crate::cloud::auth::model::Binding,
+        broker: Arc<po_client::cloud_access::account::Broker>,
+        binding: po_client::cloud_access::account::model::Binding,
         project_id: String,
         ctx: &Wake,
     ) {
@@ -505,16 +506,16 @@ impl Documents {
 
     fn open_cloud_on_lane(
         &mut self,
-        broker: Arc<crate::cloud::auth::Broker>,
-        binding: crate::cloud::auth::model::Binding,
+        broker: Arc<po_client::cloud_access::account::Broker>,
+        binding: po_client::cloud_access::account::model::Binding,
         project_id: String,
         lane: io::IoLane,
         ctx: &Wake,
     ) {
-        use crate::workspace::cloud::{Target, opening};
+        use po_client::cloud_access::{Target, opening};
         use std::sync::atomic::Ordering;
         self.cancel_cloud();
-        let cancel = crate::cloud::auth::Cancellation::default();
+        let cancel = po_client::cloud_access::account::Cancellation::default();
         self.cloud_cancel = Some(cancel.clone());
         let phase = self.cloud_phase.clone();
         *phase.lock().unwrap() = Some(opening::Phase::Checking);
@@ -574,8 +575,8 @@ impl Documents {
 
     pub fn open_device(
         &mut self,
-        hosts: Arc<crate::workspace::hosts::remote::ServerConnections>,
-        opened: crate::workspace::hosts::device::Opened,
+        hosts: Arc<po_client::server_access::connections::ServerConnections>,
+        opened: po_client::server_access::files::Opened,
         ctx: &Wake,
     ) {
         self.cancel_cloud();
@@ -584,7 +585,7 @@ impl Documents {
         let tx = self.folder_tx.clone();
         let ctx = ctx.clone();
         io::submit_serialized(None, io::IoLane::InteractiveOpen, move || {
-            let result = crate::workspace::hosts::device::open(hosts, opened);
+            let result = po_client::server_access::files::open(hosts, opened);
             let _ = tx.send(FolderCompleted::Root(result));
             ctx.notify();
         });

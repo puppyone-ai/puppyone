@@ -17,8 +17,8 @@ use crate::{
             Icon, MenuItem, PopoverMenu, RowVariant, SidebarRow, SurfaceCorners, SurfaceStyledExt,
         },
     },
-    workspace::cloud::machines::{OrganizationMembership, PlanKey},
 };
+use po_client::cloud_access::machines::{OrganizationMembership, PlanKey};
 use gpui::{prelude::*, *};
 use gpui_kit::{
     base::{Selectable as _, v_flex},

@@ -9,12 +9,10 @@
 //! jitter; a returning window may probe once more. A hidden window waits:
 //! a retry that comes due then runs as the window's probe when it is
 //! visible again. Late results of an older key are dropped.
-use crate::{
-    cloud::auth::Cancellation,
-    workspace::cloud::{
-        recovery::{Controller, Next},
-        repository::{self, Context as Association, Precheck},
-    },
+use po_client::cloud_access::{
+    account::Cancellation,
+    recovery::{Controller, Next},
+    repository::{self, Context as Association, Precheck},
 };
 use gpui::*;
 use std::{

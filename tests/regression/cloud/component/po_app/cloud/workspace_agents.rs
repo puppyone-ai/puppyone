@@ -1,8 +1,8 @@
 use super::*;
-use crate::cloud::auth::model::ApiRequest;
-use crate::workspace::cloud::services::Transport;
 use core::prelude::v1::test;
 use gpui::TestAppContext;
+use po_client::cloud_access::account::model::ApiRequest;
+use po_client::cloud_access::services::Transport;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 

@@ -4,7 +4,7 @@ use super::*;
 use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCode};
 use crate::app::cloud_authority::account_key;
 use crate::features::session_ports::AgentClient;
-use crate::workspace::hosts::remote::ServerConnections;
+use po_client::server_access::connections::ServerConnections;
 use std::sync::Arc;
 use std::time::Duration;
 

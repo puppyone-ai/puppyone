@@ -33,7 +33,7 @@ use super::{
 use crate::features::settings::{PreferencesStore, WorkspaceView, observe_slice};
 use crate::theme;
 use crate::ui::components::{Button, ButtonVariant, IconButton};
-use crate::workspace::cloud::catalog::Item;
+use po_client::cloud_access::catalog::Item;
 use gpui::{prelude::*, *};
 #[cfg(test)]
 pub(super) use project_menu::PROJECT_MIN_WIDTH;

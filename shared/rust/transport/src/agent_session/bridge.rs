@@ -1,7 +1,7 @@
 //! Local Unix-socket bridge forwarding Channel 1 (`puppyone-agent-session`)
 //! from PuppyOne Server (`--puppyone-server`) to the running PuppyOne Window process.
 //!
-//! Security model (mirroring `workspace::hosts::control`):
+//! Security model (mirroring `server_access::control`):
 //! - Private `0700` state directory, `0600` socket (`agent-bridge.sock`),
 //!   and `0600` per-launch random token (`agent-bridge-token`) written only
 //!   after the listener is bound.

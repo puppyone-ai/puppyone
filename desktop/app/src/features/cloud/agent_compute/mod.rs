@@ -21,7 +21,7 @@ pub use picker_rows::{
     cloud_session_menu, cloud_trigger_summary, cloud_visible_installations,
 };
 #[allow(unused_imports)]
-pub use po_client::features::session_ports::cloud_computer::{
+pub use po_client::server_access::agent::cloud_computer::{
     AgentChoice, CloudComputerSessionPort, ComputerAgents, Readiness, SignIn, StatusAction,
     StatusRow, StatusTone, account_name, agent_icon_key, agent_label, built_in_agent, cloud_agent,
     cloud_agents, cloud_computer_agent, is_built_in_agent, plan_name,

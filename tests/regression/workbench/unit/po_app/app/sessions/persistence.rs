@@ -106,7 +106,7 @@ fn legacy_client_origin_is_ignored_without_changing_a_split_card_or_its_agent() 
 #[test]
 fn peer_updates_reuse_local_chats_and_never_mark_their_origin() {
     use crate::features::computers::LocalRemoteSessionInfo;
-    use crate::workspace::hosts::status_client::RemoteSessionState;
+    use po_client::cloud_access::devices::status::RemoteSessionState;
 
     let mut library = Library::default();
     let mut existing = card("existing");

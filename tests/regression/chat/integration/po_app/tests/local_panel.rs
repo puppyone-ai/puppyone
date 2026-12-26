@@ -757,7 +757,7 @@ fn production_store_projects_wallet_and_rediscovers_on_first_ready_snapshot(
         managed::{Answer, Failed, ManagedGateway, ManagedSession},
         wallet::Reason,
     };
-    use crate::cloud::auth::model::{Binding, Environment};
+    use po_client::cloud_access::account::model::{Binding, Environment};
     use serde_json::{Value, json};
     use std::{
         cell::RefCell,

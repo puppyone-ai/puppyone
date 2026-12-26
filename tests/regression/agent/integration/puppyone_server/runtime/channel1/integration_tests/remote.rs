@@ -11,10 +11,8 @@ use crate::agent::contract::session_port::{
     InputPart, MachineKind, ProviderCapability, RunEventKind, RunSource, SessionControlAction,
     SessionPortError, SessionPortErrorCode, SubmitTurn, apply_run_event, project_durable_runs,
 };
-use crate::workspace::hosts::protocol::{Capability, Request};
-use po_client::features::session_ports::remote_host::{
-    LazyRemoteAgentSessionPort, RemoteAgentSessionPort,
-};
+use po_client::server_access::protocol::{Capability, Request};
+use po_client::server_access::agent::remote::{LazyRemoteAgentSessionPort, RemoteAgentSessionPort};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{
@@ -248,8 +246,8 @@ async fn cursor_resume_approval_control_and_dynamic_revocation_over_russh() {
 
 #[test]
 fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel1() {
-    use crate::workspace::hosts::device::{Opened, open as open_device_folder};
-    use crate::workspace::hosts::remote::{ServerConnections, runtime};
+    use po_client::server_access::files::{Opened, open as open_device_folder};
+    use po_client::server_access::connections::{ServerConnections, runtime};
     use po_server_runtime::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER};
 
     let temp = tempfile::tempdir().unwrap();
@@ -875,7 +873,7 @@ async fn the_remote_host_port_passes_the_conformance_suite() {
 /// there shows up, named by the Agent that ran it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn another_computers_history_lists_its_conversations_over_the_port() {
-    use po_client::features::chat_session::{ConversationHistorySource, PortHistory};
+    use po_client::application::chat::{ConversationHistorySource, PortHistory};
     let (port, _connection) = conformance_port().await;
     tokio::task::spawn_blocking(move || {
         let run = port
@@ -918,8 +916,8 @@ async fn another_computers_history_lists_its_conversations_over_the_port() {
 
 #[test]
 fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_disconnect() {
-    use crate::workspace::hosts::device::{Opened, open as open_device_folder};
-    use crate::workspace::hosts::remote::ServerConnections;
+    use po_client::server_access::files::{Opened, open as open_device_folder};
+    use po_client::server_access::connections::ServerConnections;
     use po_server_runtime::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER};
 
     let temp = tempfile::tempdir().unwrap();
@@ -979,10 +977,10 @@ fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_discon
 fn remote_restore_keeps_the_original_agent_through_history_and_the_next_submit() {
     use crate::agent::contract::session_port::SessionBindingMode;
     use crate::runtime::channel1::{ServerAgentExecutor, ServerExecutionContext, ServerExecutionOutput};
-    use crate::workspace::hosts::remote::ServerConnections;
+    use po_client::server_access::connections::ServerConnections;
     use po_server_runtime::testing::FOLDER;
-    use po_client::features::{
-        chat_session::session::UnifiedSessionController, session_ports::AgentClient,
+    use po_client::{
+        application::chat::session::UnifiedSessionController, server_access::agent::AgentClient,
     };
     use po_contracts::wake::Wake;
     use std::time::{Duration, Instant};
@@ -1087,7 +1085,7 @@ fn remote_host_session_port_surfaces_per_model_reasoning_efforts_in_status() {
     use crate::runtime::channel1::{
         ServerAgentExecutor, AgentSessionService, ServerExecutionContext, ServerExecutionOutput,
     };
-    use crate::workspace::hosts::remote::{ServerConnections, runtime};
+    use po_client::server_access::connections::{ServerConnections, runtime};
     use po_server_runtime::testing::FOLDER as TEST_FOLDER;
 
     struct EffortExecutor;

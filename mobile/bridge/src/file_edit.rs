@@ -2,8 +2,11 @@
 //! actual document (including its opaque revision) and the lease that read it.
 use crate::{FileContent, Mobile, MobileError, Shared, SharedFolder, blocking, files};
 use po_contracts::formats::{self, markdown::MarkdownDialect};
-use po_workspace::cloud::auth::model::Binding;
-use po_workspace::workspace::{Document, Workspace, hosts::protocol::Capability};
+use po_client::cloud_access::account::model::Binding;
+use po_client::{
+    application::workspace::{Document, Workspace},
+    server_access::protocol::Capability,
+};
 use sha2::{Digest, Sha256};
 mod watch;
 pub use watch::MobileFileWatch;

@@ -1,4 +1,4 @@
-use po_workspace::workspace::hosts::ssh::Access;
+use po_client::server_access::ssh::Access;
 use super::super::{
     identity::MemoryKeys,
     ssh::{Authorities, ServerIdentity, new_key, public_line},

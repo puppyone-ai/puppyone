@@ -98,7 +98,7 @@ def impacted(files, base=None, head=None):
             continue
         affected = classify(path)
         targets.update(affected)
-        if affected == ALL and not path.startswith(('core/', 'client/', 'shared/rust/', 'agent/', 'vendor/', 'contracts/', 'tests/regression/')):
+        if affected == ALL and not path.startswith(('client/', 'shared/rust/', 'agent/', 'vendor/', 'contracts/', 'tests/regression/')):
             # No known owner, including changes to the planner and lockfiles.
             targets.update(('windows-package', 'linux-package'))
         if (path.startswith(('server/', 'shared/rust/platform/src/platform/updates/',
@@ -132,7 +132,7 @@ def plan(event, branch, files, *, full=False, packages=False, reuse=None, releas
     # Preserve the Host workflow's shared dependency coverage even when a
     # narrower installer or desktop routing rule determines the other jobs.
     host = 'host' in targets or any(
-        path.startswith(('core/', 'client/', 'shared/rust/', 'agent/', 'vendor/'))
+        path.startswith(('client/', 'shared/rust/', 'agent/', 'vendor/'))
         or (path.startswith('tests/regression/') and '/po_platform/' in path)
         for path in files or ()
     )

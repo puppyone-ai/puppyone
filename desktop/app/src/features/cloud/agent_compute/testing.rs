@@ -7,17 +7,17 @@ use crate::agent::contract::session_port::{
     DurableRun, DurableRunState, ProviderCapability, SessionPortError, SessionPortErrorCode,
     SessionSummary,
 };
-use crate::cloud::auth::model::ApiRequest;
-use crate::workspace::cloud::agent_compute_api::Client;
-use crate::workspace::cloud::services::{self, Error};
+use po_client::cloud_access::account::model::ApiRequest;
+use po_client::cloud_access::agent_compute_api::Client;
+use po_client::cloud_access::services::{self, Error};
 use puppyone_server::runtime::channel1::{
     ServerAgentExecutor, ServerExecutionContext, ServerExecutionOutput,
 };
-use crate::workspace::hosts::remote::ServerConnections;
+use po_client::server_access::connections::ServerConnections;
 use puppyone_server::runtime::channel1::fake_with_agent_executor;
 use po_server_runtime::testing::DEVICE;
 use gpui::{App, Entity};
-use po_client::features::session_ports::cloud_computer::{
+use po_client::server_access::agent::cloud_computer::{
     Access, agent_icon_key, agent_label, built_in_agent, cloud_agent, is_built_in_agent,
 };
 use serde_json::{Value, json};

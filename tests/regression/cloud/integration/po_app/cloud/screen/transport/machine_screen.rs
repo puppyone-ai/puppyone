@@ -1,6 +1,6 @@
 use super::*;
-use crate::cloud::auth::ScreenSocket;
-use crate::workspace::cloud::screen::{H264Decoder, webrtc::run_session_tokio};
+use po_client::cloud_access::account::ScreenSocket;
+use po_client::server_access::screen::stream::{H264Decoder, webrtc::run_session_tokio};
 use puppyone_stream::{
     Access,
     peer::{StreamOptions, run_with_policy},
@@ -102,7 +102,7 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
         username: Some("viewer".into()),
         credential: Some("temporary".into()),
     };
-    let viewer_ice = crate::workspace::cloud::sandbox::IceServerSpec {
+    let viewer_ice = po_client::cloud_access::sandbox::IceServerSpec {
         urls: ice.urls.clone(),
         username: ice.username.clone(),
         credential: ice.credential.clone(),

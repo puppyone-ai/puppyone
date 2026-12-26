@@ -70,7 +70,7 @@ pub(super) struct CardPresentation {
     pub owner_tone_key: Option<String>,
     pub is_locked_own: bool,
     pub is_shared_team: bool,
-    pub chat_origin: Option<(crate::workspace::cloud::chat_apps::Platform, String)>,
+    pub chat_origin: Option<(po_client::cloud_access::chat_apps::Platform, String)>,
     pub updated_at_ms: Option<i64>,
 }
 
@@ -147,7 +147,7 @@ impl AgentSidebar {
         cloud_entries: &[CloudEntry],
         cx: &App,
     ) -> Vec<MachineDescriptor> {
-        use crate::workspace::machine::{MachineRegistry, MachineRoute};
+        use po_client::application::computers::{MachineRegistry, MachineRoute};
         let catalog = crate::features::computers::current(cx)
             .filter(|_| crate::features::flags::host_devices_enabled(&self.preferences, cx));
         let offline = MachineRegistry::default();

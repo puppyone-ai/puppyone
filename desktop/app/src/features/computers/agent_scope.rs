@@ -1,8 +1,8 @@
 //! Only changes to the local Host's Agent grants affect the reported sessions.
 //! Screen viewers, tunnel counts and connection heartbeats are independent.
 use super::server_connection::LocalServerStatus;
-use crate::workspace::hosts::{agent_session::is_home_directory, protocol::Capability};
 use gpui::{App, Global};
+use po_client::server_access::{agent_session::is_home_directory, protocol::Capability};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},

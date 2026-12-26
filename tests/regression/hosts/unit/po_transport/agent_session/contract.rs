@@ -9,7 +9,7 @@
 //! (`tests/platform/hosts/contract/test_agent_session_protocol.py`).
 //!
 //! After a deliberate wire change, regenerate and re-pin:
-//! `PUPPYONE_WRITE_AGENT_SESSION_CONTRACT=1 cargo test -p po-workspace agent_session::contract`,
+//! `PUPPYONE_WRITE_AGENT_SESSION_CONTRACT=1 cargo test -p po-client agent_session::contract`,
 //! then copy the file to `puppyone-cloud/contracts/` and update both pins.
 use super::local_socket::LOCAL_CHANNEL1_SOCKET;
 use super::protocol::{

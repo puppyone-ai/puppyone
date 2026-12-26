@@ -1000,7 +1000,7 @@ impl Surface {
             .filter(|p| p.price_cents > 0)
             .collect();
         #[cfg(feature = "dev-capture")]
-        let lab_pack = crate::workspace::model_connections::wallet::Pack {
+        let lab_pack = po_client::cloud_access::model_connections::wallet::Pack {
             id: "fixture".into(),
             price_cents: 500,
         };

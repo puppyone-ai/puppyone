@@ -22,6 +22,21 @@ const fn build_flag_on(value: Option<&str>) -> bool {
     }
 }
 
+/// Returns a strictly monotonic generation counter persisted under `dir`, so
+/// every PuppyOne Window restart increments `generation` even when in-memory
+/// session `revision` counters restart from 0.
+pub fn next_status_generation(dir: &Path) -> u64 {
+    let path = dir.join("status-generation.txt");
+    let current = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let next = current.saturating_add(1).max(1);
+    let _ = std::fs::create_dir_all(dir);
+    let _ = crate::identity::save_private(&path, format!("{next}\n").as_bytes());
+    next
+}
+
 #[cfg(test)]
 #[path = "../../../../tests/regression/hosts/unit/po_transport/profile.rs"]
 mod unit_tests;

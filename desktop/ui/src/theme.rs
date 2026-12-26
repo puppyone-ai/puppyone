@@ -207,7 +207,7 @@ pub fn computer_banner_surface(
 /// The stored identity stays unchanged when the style or mode changes.
 pub fn computer_mark_body(color: u32, dark: bool) -> Rgba {
     visuals::in_mode(dark, |v| {
-        if color == crate::workspace::computer_identity::COMPUTER_COLORS[0] {
+        if color == po_client::application::computers::identity::COMPUTER_COLORS[0] {
             rgba(v.marks.slate)
         } else {
             tint(rgb(color), v.tints.computer_color)

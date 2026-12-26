@@ -68,7 +68,9 @@ fn commit_json(n: u8, parents: &[u8]) -> serde_json::Value {
             "created_at": "2026-10-28T10:00:00Z"})
 }
 /// A Cloud API that serves two pages and commit detail, counting reads.
-fn responder(reads: Arc<std::sync::Mutex<Vec<String>>>) -> crate::cloud::auth::Responder {
+fn responder(
+    reads: Arc<std::sync::Mutex<Vec<String>>>,
+) -> po_client::cloud_access::account::Responder {
     Arc::new(move |request| {
         let cursor = request
             .query
@@ -123,7 +125,7 @@ fn the_sidebar_pages_reads_detail_on_demand_and_shares_snapshots(cx: &mut gpui::
     cx.executor().allow_parking();
     let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(responder(reads.clone()));
+        po_client::cloud_access::account::responding_account_fixture(responder(reads.clone()));
     cx.update(|cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle(cx, |cx| {
         cx.update(|cx| crate::features::cloud::account::has_account(cx))
@@ -226,7 +228,8 @@ fn the_sidebar_pages_reads_detail_on_demand_and_shares_snapshots(cx: &mut gpui::
 fn the_list_and_detail_render_in_a_window(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder(reads));
+    let (broker, browser) =
+        po_client::cloud_access::account::responding_account_fixture(responder(reads));
     cx.update(|cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle(cx, |cx| {
         cx.update(|cx| crate::features::cloud::account::has_account(cx))
@@ -279,7 +282,7 @@ fn check_graph(cx: &mut gpui::TestAppContext, custom: bool) {
     use gpui_kit::test::TestQueryExt as _;
     cx.executor().allow_parking();
     crate::localization::set_current("en");
-    let responder: crate::cloud::auth::Responder = Arc::new(|request| {
+    let responder: po_client::cloud_access::account::Responder = Arc::new(|request| {
         Ok(match request.path.as_str() {
             "/content/p1/commits" => serde_json::json!({"code": 0, "data": {
                     "project_id": "p1",
@@ -299,7 +302,7 @@ fn check_graph(cx: &mut gpui::TestAppContext, custom: bool) {
             _ => return Err(AuthError::Http(404)),
         })
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     cx.update(|cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle(cx, |cx| {
         cx.update(|cx| crate::features::cloud::account::has_account(cx))

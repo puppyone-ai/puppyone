@@ -1,21 +1,19 @@
 //! GPUI shell for Telegram, Slack and WeCom chat integrations (`CloudChats`)
 //! and the multi-project chat-session index (`ChatSessionIndex`), delegating
 //! all state transitions and job descriptions to
-//! `po_client::features::cloud::chat_apps_store`.
-#[cfg(test)]
-use crate::workspace::cloud::{chat_apps::Chat, services::Error};
-use crate::{
-    features::cloud::account,
-    workspace::cloud::{
-        chat_apps::{Change, ChatSessions, Client, Platform, SessionLink, WhoCanAsk},
-        services,
-    },
-};
+//! `po_client::application::account::chat_apps_store`.
+use crate::features::cloud::account;
 use gpui::*;
 #[allow(unused_imports)]
-pub use po_client::features::cloud::chat_apps_store::{
+pub use po_client::application::account::chat_apps_store::{
     AddFlow, ChatSessionIndexCore, ChatsEffects, ChatsScope, CloudChatsCore, FlowError, NAME_MAX,
     PollEffect, REFRESH, SlackInstallFailure, Stage, WAIT, WAITING_REFRESH,
+};
+#[cfg(test)]
+use po_client::cloud_access::{chat_apps::Chat, services::Error};
+use po_client::cloud_access::{
+    chat_apps::{Change, ChatSessions, Client, Platform, SessionLink, WhoCanAsk},
+    services,
 };
 use std::{
     ops::{Deref, DerefMut},
@@ -136,7 +134,7 @@ impl CloudChats {
         }
     }
 
-    fn key(binding: &crate::cloud::auth::model::Binding, project: &str) -> String {
+    fn key(binding: &po_client::cloud_access::account::model::Binding, project: &str) -> String {
         format!(
             "{}\n{}\n{}\n{project}",
             binding.environment.api(),
@@ -516,7 +514,7 @@ impl ChatSessionIndex {
 /// workspace already in, whose channels are picked from.
 #[cfg(feature = "dev-capture")]
 pub fn lab_client(slack: bool) -> Client {
-    use crate::{cloud::auth::model::ApiRequest, workspace::cloud::services::Transport};
+    use po_client::cloud_access::{account::model::ApiRequest, services::Transport};
     use serde_json::{Value, json};
     struct Lab {
         slack: bool,

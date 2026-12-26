@@ -65,20 +65,20 @@ class CheckCoreDependenciesTests(unittest.TestCase):
     def test_gpui_is_refused_under_any_key_rename_or_target(self) -> None:
         found = self.scan(
             {
-                "core/workspace/Cargo.toml": crate(
-                    "po-workspace",
+                "client/Cargo.toml": crate(
+                    "po-client",
                     '[dependencies]\ngpui = "0.2"\nui = { package = "gpui-component", version = "0.8" }\n'
                     '[target.\'cfg(target_os = "macos")\'.dev-dependencies]\n'
-                    'base = { path = "../../vendor/gpui-base" }\n',
+                    'base = { path = "../vendor/gpui-base" }\n',
                 ),
             }
         )
         self.assertEqual(
             found,
             [
-                "core/workspace/Cargo.toml [dependencies] gpui: GPUI crate gpui",
-                "core/workspace/Cargo.toml [dependencies] ui: GPUI crate gpui-component",
-                "core/workspace/Cargo.toml [target.cfg(target_os = \"macos\").dev-dependencies] base: "
+                "client/Cargo.toml [dependencies] gpui: GPUI crate gpui",
+                "client/Cargo.toml [dependencies] ui: GPUI crate gpui-component",
+                "client/Cargo.toml [target.cfg(target_os = \"macos\").dev-dependencies] base: "
                 "GPUI crate gpui-base",
             ],
         )
@@ -95,9 +95,9 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         self.assertEqual(
             found,
             [
-                "agent/engine/Cargo.toml [dependencies] app: path ../../desktop/app leaves core/shared/agent/vendor",
+                "agent/engine/Cargo.toml [dependencies] app: path ../../desktop/app leaves shared/agent/vendor",
                 "agent/engine/Cargo.toml [dependencies] app: desktop crate po-app",
-                "mobile/bridge/Cargo.toml [dependencies] po-ui: path desktop/ui leaves core/shared/client/agent/mobile/vendor",
+                "mobile/bridge/Cargo.toml [dependencies] po-ui: path desktop/ui leaves shared/client/agent/mobile/vendor",
                 "mobile/bridge/Cargo.toml [dependencies] po-ui: desktop crate po-ui",
             ],
         )
@@ -113,7 +113,7 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         )
         self.assertEqual(
             found,
-            ["client/Cargo.toml [dev-dependencies] po-mobile: path ../mobile/bridge leaves core/shared/client/agent/vendor"],
+            ["client/Cargo.toml [dev-dependencies] po-mobile: path ../mobile/bridge leaves shared/client/agent/vendor"],
         )
 
 
@@ -137,7 +137,7 @@ class CheckCoreDependenciesTests(unittest.TestCase):
             [
                 "server/app/Cargo.toml [dependencies] po-client: the Server application may not depend on the client"
                 " (only its tests may)",
-                "server/app/Cargo.toml [dependencies] po-ui: path ../../desktop/ui leaves core/shared/agent/server/vendor",
+                "server/app/Cargo.toml [dependencies] po-ui: path ../../desktop/ui leaves shared/agent/server/vendor",
                 "server/app/Cargo.toml [dependencies] po-ui: desktop crate po-ui",
                 "server/app/Cargo.toml [dependencies] gpui: GPUI crate gpui",
             ],
@@ -204,7 +204,7 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         )
         self.assertEqual(
             found,
-            ["client/Cargo.toml [dev-dependencies] host: path ../server/app leaves core/shared/client/agent/vendor"],
+            ["client/Cargo.toml [dev-dependencies] host: path ../server/app leaves shared/client/agent/vendor"],
         )
 
 
@@ -331,7 +331,7 @@ class RetiredNameGuardTests(unittest.TestCase):
                     "use crate::features::session_ports::cloud_byo::ByoSessionSummary;\n"
                     "fn x(_: CliAgentId) {}\n"
                 ),
-                "core/workspace/src/bad.rs": "pub trait RemoteByoDriver {}\n",
+                "client/src/cloud_access/bad.rs": "pub trait RemoteByoDriver {}\n",
                 "target/debug/ignored.rs": "cloud_byo remote_byo RemoteByoDriver\n",
                 "client/src/good.rs": "pub struct CloudComputerSessionPort;\n",
             }
@@ -342,7 +342,7 @@ class RetiredNameGuardTests(unittest.TestCase):
                 "client/src/bad.rs:1: retired name cloud_byo",
                 "client/src/bad.rs:2: retired name CliAgentId",
                 "client/src/bad.rs:1: retired name ByoSessionSummary",
-                "core/workspace/src/bad.rs:1: retired name RemoteByoDriver",
+                "client/src/cloud_access/bad.rs:1: retired name RemoteByoDriver",
             ],
         )
 
@@ -388,11 +388,11 @@ class Step19EngineBoundaryGuardTests(unittest.TestCase):
                 "agent/providers/Cargo.toml": crate(
                     "po-providers", '[dependencies]\npo-agent = { path = "../agent/engine" }\n'
                 ),
-                "core/helper/Cargo.toml": crate(
+                "shared/rust/helper/Cargo.toml": crate(
                     "po-helper", '[dependencies]\npo-agent = { path = "../agent/engine" }\n'
                 ),
                 "client/Cargo.toml": crate(
-                    "po-client", '[dependencies]\npo-helper = { path = "../helper" }\n'
+                    "po-client", '[dependencies]\npo-helper = { path = "../shared/rust/helper" }\n'
                 ),
                 "mobile/bridge/Cargo.toml": crate(
                     "po-mobile",

@@ -9,14 +9,12 @@
 //! Homepage can appear whole at once. They prove nothing (every Cloud open is
 //! still authorized). Never read them on an offline launch. A transient
 //! refresh failure keeps the visible rows until a definitive answer arrives.
-use crate::{
-    cloud::auth::model::ApiRequest,
-    ui::components::ComputerShape,
-    workspace::cloud::{
-        catalog::{ACTIVITY_CONCURRENCY, CloudEntry},
-        services::ProjectAppearance,
-    },
+use po_client::cloud_access::{
+    account::model::ApiRequest,
+    catalog::{ACTIVITY_CONCURRENCY, CloudEntry},
+    services::ProjectAppearance,
 };
+use crate::ui::components::ComputerShape;
 use gpui::*;
 use reqwest::Method;
 use std::collections::HashMap;
@@ -56,7 +54,7 @@ pub struct CloudCatalog {
     /// A refresh failed, possibly with a previous, display-only list still visible.
     pub refresh_failed: bool,
     epoch: u64,
-    loaded_for: Option<crate::cloud::auth::model::Binding>,
+    loaded_for: Option<po_client::cloud_access::account::model::Binding>,
     /// Where the account's last list is kept; none in tests unless given.
     pub cache_dir: Option<std::path::PathBuf>,
     /// History reads still on their way for this listing.
@@ -202,8 +200,8 @@ pub fn name_of(project: &str, cx: &App) -> Option<String> {
 }
 
 // The listing's request and parsing live in core, shared with the phone app.
-pub use crate::workspace::cloud::catalog::parse_projects;
-use crate::workspace::cloud::catalog::{parse_time, projects_request};
+pub use po_client::cloud_access::catalog::parse_projects;
+use po_client::cloud_access::catalog::{parse_time, projects_request};
 
 /// `main.log`: a Cloud Machine's look reached the cloud after `attempts` tries.
 pub fn log_appearance_saved(project_id: &str, attempts: u32) {
@@ -217,7 +215,7 @@ pub fn log_appearance_saved(project_id: &str, attempts: u32) {
 /// it stays queued.
 pub fn log_appearance_save_failed(
     project_id: &str,
-    error: &crate::workspace::cloud::services::Error,
+    error: &po_client::cloud_access::services::Error,
     attempts: u32,
     retrying: bool,
 ) {
@@ -401,7 +399,7 @@ impl CloudCatalog {
             // Signed out (not merely restoring): the names leave with it.
             if enabled
                 && crate::features::cloud::account::status(cx)
-                    == Some(crate::cloud::auth::Status::SignedOut)
+                    == Some(po_client::cloud_access::account::Status::SignedOut)
                 && let Some(dir) = &self.cache_dir
             {
                 cache::clear(dir);
@@ -438,7 +436,7 @@ impl CloudCatalog {
         // account's cached list stands in for its first answer (never
         // offline, where the listing cannot answer).
         let offline = crate::features::cloud::account::status(cx)
-            == Some(crate::cloud::auth::Status::Offline);
+            == Some(po_client::cloud_access::account::Status::Offline);
         let scope = Self::scope(cx);
         let cached = (!own && !offline)
             .then(|| self.cache_dir.as_deref().zip(scope.as_deref()))
@@ -465,7 +463,7 @@ impl CloudCatalog {
             let value = b.request(&bind, &request)?;
             // A missing list is a broken response, not an authoritative empty list.
             if !value["data"].is_array() {
-                return Err(crate::cloud::auth::Error::InvalidResponse);
+                return Err(po_client::cloud_access::account::Error::InvalidResponse);
             }
             Ok(parse_projects(&value))
         });
@@ -519,7 +517,7 @@ impl CloudCatalog {
     fn retry_later(
         &self,
         attempt: usize,
-        binding: crate::cloud::auth::model::Binding,
+        binding: po_client::cloud_access::account::model::Binding,
         cx: &mut Context<Self>,
     ) {
         let Some(&seconds) = [3, 10, 30, 60].get(attempt) else {
@@ -548,8 +546,8 @@ impl CloudCatalog {
     fn enrich(
         &mut self,
         projects: &[CloudEntry],
-        broker: std::sync::Arc<crate::cloud::auth::Broker>,
-        binding: crate::cloud::auth::model::Binding,
+        broker: std::sync::Arc<po_client::cloud_access::account::Broker>,
+        binding: po_client::cloud_access::account::model::Binding,
         epoch: u64,
         cx: &mut Context<Self>,
     ) {
@@ -616,8 +614,8 @@ impl CloudCatalog {
     }
 }
 
-fn retryable_listing(error: crate::cloud::auth::Error) -> bool {
-    use crate::cloud::auth::Error;
+fn retryable_listing(error: po_client::cloud_access::account::Error) -> bool {
+    use po_client::cloud_access::account::Error;
     match error {
         Error::Timeout | Error::Unavailable | Error::InvalidResponse => true,
         Error::Http(408 | 429 | 500..=599) | Error::Service(408 | 429 | 500..=599, _) => true,

@@ -1,14 +1,16 @@
 use super::*;
 use crate::Change;
-use po_client::features::session_ports::cloud_computer::Pace;
-use po_workspace::cloud::auth::{account_fixture, responding_account_fixture, sign_in_fixture};
-use po_workspace::workspace::contracts::{
+use po_client::application::workspace::contracts::{
     Capabilities, Descriptor, Entry, EntryStat, Error as WsError, ErrorKind, Limits, PreviewData,
     RelativePath, Result as WsResult, Revision, StorageId, TextSnapshot, WriteResult,
 };
-use po_workspace::workspace::ports::{
+use po_client::application::workspace::ports::{
     DataPort, DocumentStoragePort, Notify, ResourcePort, ResourceWatchPort, WatchSubscription,
 };
+use po_client::cloud_access::account::{
+    account_fixture, responding_account_fixture, sign_in_fixture,
+};
+use po_client::server_access::agent::cloud_computer::Pace;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -166,12 +168,12 @@ impl ResourceWatchPort for InMemoryFilesProvider {
 }
 
 fn make_shared(
-    broker: Arc<po_workspace::cloud::auth::Broker>,
+    broker: Arc<po_client::cloud_access::account::Broker>,
 ) -> (Arc<Shared>, Arc<RecordingEvents>) {
     let events = Arc::new(RecordingEvents(Mutex::new(Vec::new())));
     let shared = Arc::new(Shared {
         deployment: std::sync::Mutex::new(
-            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
         events: events.clone(),
@@ -406,7 +408,7 @@ fn versions_and_version_paginate_merge_and_decode_changes() {
                 }
             }));
         }
-        Err(po_workspace::cloud::auth::Error::Http(404))
+        Err(po_client::cloud_access::account::Error::Http(404))
     }));
 
     let (shared, _) = make_shared(broker);

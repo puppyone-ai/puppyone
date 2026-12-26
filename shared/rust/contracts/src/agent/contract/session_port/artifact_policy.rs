@@ -1,5 +1,5 @@
 //! Unified Single-Source-of-Truth Artifact Policy across all crates
-//! (`po-contracts`, `po-workspace`, `po-agent`, `po-file-bench`, `po-app`).
+//! (`po-contracts`, `po-client`, `po-agent`, `po-file-bench`, `po-app`).
 //!
 //! Decouples **how** an artifact is produced (`write` tool, `file-change`,
 //! shell `cat > demo.html`, Python script writing `chart.png`, Markdown link,
@@ -614,7 +614,7 @@ pub fn extract_explicit_markdown_artifact_paths(
 }
 
 /// Fast, allocation-light HTML `<title>...</title>` extractor usable across
-/// `po-workspace` and `po-agent` without pulling in `po-file-bench`.
+/// `po-client` and `po-agent` without pulling in `po-file-bench`.
 pub fn extract_html_title_fast(html: &str) -> Option<String> {
     let lower = html.to_ascii_lowercase();
     let start_tag = lower.find("<title")?;

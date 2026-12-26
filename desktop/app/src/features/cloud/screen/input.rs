@@ -1,8 +1,8 @@
 //! Aspect-fit screen geometry, GPUI keyboard/mouse translation to X11 keysyms
 //! & button masks, and pointer-move coalescing.
 use super::transport::ScreenCommand;
-use crate::workspace::cloud::screen::keys::{named_keysym, unicode_to_keysym};
 use gpui::{Bounds, Keystroke, Modifiers, MouseButton, Pixels, Point};
+use po_client::server_access::screen::stream::keys::{named_keysym, unicode_to_keysym};
 use std::time::{Duration, Instant};
 
 pub(super) const XK_SHIFT_L: u32 = 0xffe1;

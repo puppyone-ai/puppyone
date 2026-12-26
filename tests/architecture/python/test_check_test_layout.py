@@ -52,7 +52,7 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "core/workspace/src/workspace/local.rs",
+                    "path": "client/src/application/workspace/local.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -96,7 +96,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/workspace/src/workspace/local.rs",
+                    "path": "client/src/application/workspace/local.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -181,7 +181,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/workspace/src/workspace/acceptance.rs",
+                    "path": "client/src/application/workspace/acceptance.rs",
                     "verificationOnly": True,
                     "modules": [],
                     "fileSignals": ["network"],
@@ -197,11 +197,11 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "core/workspace/src/workspace/mod.rs",
+                    "path": "client/src/application/workspace/mod.rs",
                     "verificationOnly": False,
                     "modules": [
                         {
-                            "path": "core/workspace/src/workspace/acceptance.rs",
+                            "path": "client/src/application/workspace/acceptance.rs",
                             "excluded": True,
                             "modName": "e2e_live_tests",
                             "features": ["live-tests"],
@@ -260,7 +260,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/workspace/src/workspace/forgotten_tests.rs",
+                    "path": "client/src/application/workspace/forgotten_tests.rs",
                     "verificationOnly": True,
                     "modules": [],
                     "fileSignals": [],
@@ -270,7 +270,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         }
         res = MOD.validate_layout(index, self.contract)
         self.assertFalse(res["passed"])
-        self.assertEqual(res["new_violations"][0][0], "orphan:core/workspace/src/workspace/forgotten_tests.rs")
+        self.assertEqual(res["new_violations"][0][0], "orphan:client/src/application/workspace/forgotten_tests.rs")
 
 
 

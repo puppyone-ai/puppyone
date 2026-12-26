@@ -86,7 +86,7 @@ use std::{
     sync::mpsc,
 };
 
-use crate::workspace::machine::WorkspaceTarget;
+use po_client::application::computers::WorkspaceTarget;
 
 /// The same thread ID on a different machine or in another folder is unrelated.
 type RemoteSessionKey = (String, String, String);
@@ -1024,7 +1024,7 @@ impl Sessions {
     fn remote_hint(
         &self,
         key: &RemoteSessionKey,
-    ) -> Option<crate::workspace::hosts::status_client::RemoteSessionState> {
+    ) -> Option<po_client::cloud_access::devices::status::RemoteSessionState> {
         self.remote_states
             .get(key)?
             .after(self.retired_remote.get(key).copied())
@@ -1361,7 +1361,7 @@ impl Sessions {
                 }
                 let attachments = images
                     .into_iter()
-                    .map(|image| crate::workspace::cloud::agent::CloudAttachment {
+                    .map(|image| po_client::cloud_access::agent::CloudAttachment {
                         kind: "image".into(),
                         name: image.name,
                         mime_type: image.mime_type,
@@ -2341,7 +2341,7 @@ impl Sessions {
     /// then sends the looks still waiting to be saved in the cloud.
     pub fn sync_cloud_appearances(
         &mut self,
-        entries: &[crate::workspace::cloud::catalog::CloudEntry],
+        entries: &[po_client::cloud_access::catalog::CloudEntry],
         cx: &mut Context<Self>,
     ) {
         if self.library.sync_cloud_appearances(entries) {
@@ -2654,7 +2654,7 @@ impl Sessions {
     pub(in crate::app) fn lab_slack_cloud_cards(
         &mut self,
         project_id: &str,
-        sessions: &[crate::workspace::cloud::agent::Session],
+        sessions: &[po_client::cloud_access::agent::Session],
         running_thread: Option<&str>,
         cx: &mut Context<Self>,
     ) {
@@ -2682,7 +2682,7 @@ impl Sessions {
     pub(in crate::app) fn reconcile_cloud_sessions_for_test(
         &mut self,
         project_id: &str,
-        sessions: &[crate::workspace::cloud::agent::Session],
+        sessions: &[po_client::cloud_access::agent::Session],
         cx: &mut Context<Self>,
     ) {
         self.library.reconcile_cloud_sessions(project_id, sessions);

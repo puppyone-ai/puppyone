@@ -4,8 +4,8 @@
 use crate::{
     features::settings::RecentProject,
     localization::{TimeUnit, bidi_isolate, relative_past, t as tr, tf},
-    workspace::cloud::catalog::Item,
 };
+use po_client::cloud_access::catalog::Item;
 use std::{
     path::Path,
     time::{Duration, SystemTime},

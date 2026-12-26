@@ -13,7 +13,7 @@ fn member(id: &str, name: &str, email: &str, role: &str) -> serde_json::Value {
 }
 
 /// The fixture account's spaces, their people and their plans.
-fn responder() -> crate::cloud::auth::Responder {
+fn responder() -> po_client::cloud_access::account::Responder {
     std::sync::Arc::new(|request| {
         let path = request.path.as_str();
         // Every answer names the space it was asked about.
@@ -108,7 +108,8 @@ impl Shell {
             "models" => Page::ModelConnections,
             _ => Page::Space,
         };
-        let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder());
+        let (broker, browser) =
+            po_client::cloud_access::account::responding_account_fixture(responder());
         crate::features::cloud::account::install_fixture(broker, browser, cx);
         self.prefs.store.update(cx, |p, _| {
             p.state.experimental.cloud_workspace = true;

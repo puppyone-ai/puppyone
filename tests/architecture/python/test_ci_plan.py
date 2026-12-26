@@ -101,15 +101,15 @@ class RoutingTests(unittest.TestCase):
 
     def test_prior_evidence_only_applies_to_the_same_main_promotion(self):
         candidate = dict(branch='main', event='push')
-        prior = select('core/x', reuse='regression', **candidate)
+        prior = select('client/x', reuse='regression', **candidate)
         self.assertEqual(prior['sections'], ['release'])
         self.assertTrue(prior['windows'] and prior['packages'] and prior['receipt'])
-        full = select('core/x', reuse='full', **candidate)
+        full = select('client/x', reuse='full', **candidate)
         self.assertFalse(full['mac'] or full['cross'])
         self.assertTrue(full['receipt'])
         for event, branch in [('push', 'qubits'), ('pull_request', 'main'), ('workflow_dispatch', 'main')]:
             with self.assertRaises(ValueError):
-                select('core/x', reuse='full', branch=branch, event=event)
+                select('client/x', reuse='full', branch=branch, event=event)
 
     def test_candidate_covers_the_whole_release_and_promotion_runs_no_second_matrix(self):
         files = ['client/src/lib.rs', 'tools/release/identity.py', 'mobile/ios/App.swift']
@@ -164,7 +164,7 @@ class RoutingTests(unittest.TestCase):
                 ci_plan.validate_jobs(release, {**selected, name: {'result': wrong}})
 
     def test_host_is_required_on_affected_pr_and_has_one_owner_on_push(self):
-        for path in ('server/app/src/lib.rs', 'core/workspace/src/lib.rs',
+        for path in ('server/app/src/lib.rs', 'client/src/lib.rs',
                      'tests/regression/agent/integration/puppyone_server/bridge.rs',
                      'shared/rust/platform/src/platform/updates/installer/windows.rs',
                      'tests/regression/release/integration/po_platform/updates/installer/linux.rs',

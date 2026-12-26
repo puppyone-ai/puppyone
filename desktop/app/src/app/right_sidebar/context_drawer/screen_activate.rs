@@ -8,8 +8,8 @@ use crate::{
         appearance::ActiveAppearance,
         components::{Button, ButtonVariant, Icon},
     },
-    workspace::cloud::sandbox::SandboxError,
 };
+use po_client::cloud_access::sandbox::SandboxError;
 use gpui::{prelude::*, *};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 

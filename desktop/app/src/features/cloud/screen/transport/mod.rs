@@ -2,12 +2,12 @@
 //!
 //! Keeps session lifecycle, input mapping, and UI presentation decoupled from
 //! wire protocols so accelerated RFB (`transport::rfb`) and WebRTC H.264
-//! (`transport::webrtc`, backed by `po-workspace` + macOS VideoToolbox) share
+//! (`transport::webrtc`, backed by `po-client` + macOS VideoToolbox) share
 //! one clean command & frame boundary.
 /// Both wire-level transports (RFB and WebRTC) and the frame/input types live
 /// in core and are shared with phone apps. The desktop supplies VideoToolbox
 /// on macOS and the portable OpenH264 decoder on Linux and Windows.
-pub(super) use crate::workspace::cloud::screen::{
+pub(super) use po_client::server_access::screen::stream::{
     ScreenCommand, ScreenFrame, StreamStats, TransportError, rfb,
 };
 
@@ -68,7 +68,7 @@ impl FrameSlot {
     }
 }
 
-impl crate::workspace::cloud::screen::FrameSink for FrameSlot {
+impl po_client::server_access::screen::stream::FrameSink for FrameSlot {
     fn publish(&self, frame: ScreenFrame) {
         FrameSlot::publish(self, frame);
     }
@@ -81,7 +81,7 @@ pub(super) struct VideoToolboxSlotDecoder {
 }
 
 #[cfg(target_os = "macos")]
-impl crate::workspace::cloud::screen::H264Decoder for VideoToolboxSlotDecoder {
+impl po_client::server_access::screen::stream::H264Decoder for VideoToolboxSlotDecoder {
     fn decode_annex_b(&mut self, annex_b: &[u8]) -> bool {
         if let Some(hw_buf) = self.decoder.decode_annex_b(annex_b) {
             self.slot.publish_payload(FramePayload::Hardware(hw_buf));
@@ -93,7 +93,7 @@ impl crate::workspace::cloud::screen::H264Decoder for VideoToolboxSlotDecoder {
 }
 
 #[cfg(target_os = "macos")]
-impl crate::workspace::cloud::screen::H264Sink for FrameSlot {
+impl po_client::server_access::screen::stream::H264Sink for FrameSlot {
     type Decoder = VideoToolboxSlotDecoder;
 
     fn create_decoder(&self) -> Self::Decoder {
@@ -118,7 +118,7 @@ pub(super) struct CpuDecoder {
     decoder: Option<openh264::decoder::Decoder>,
 }
 #[cfg(any(test, not(target_os = "macos")))]
-impl crate::workspace::cloud::screen::H264Decoder for CpuDecoder {
+impl po_client::server_access::screen::stream::H264Decoder for CpuDecoder {
     fn decode_annex_b(&mut self, data: &[u8]) -> bool {
         use openh264::formats::YUVSource;
         let Some(decoder) = self.decoder.as_mut() else {
@@ -145,7 +145,7 @@ impl crate::workspace::cloud::screen::H264Decoder for CpuDecoder {
     }
 }
 #[cfg(not(target_os = "macos"))]
-impl crate::workspace::cloud::screen::H264Sink for FrameSlot {
+impl po_client::server_access::screen::stream::H264Sink for FrameSlot {
     type Decoder = CpuDecoder;
     fn create_decoder(&self) -> Self::Decoder {
         CpuDecoder {
@@ -163,7 +163,7 @@ impl crate::workspace::cloud::screen::H264Sink for FrameSlot {
 
 pub(super) mod webrtc {
     use super::{FrameSlot, ScreenCommand, TransportError};
-    use crate::{cloud::auth::ScreenSocket, workspace::cloud::sandbox::IceServerSpec};
+    use po_client::cloud_access::{account::ScreenSocket, sandbox::IceServerSpec};
 
     pub(in crate::features::cloud::screen) async fn run_session<F>(
         signal: ScreenSocket,
@@ -176,7 +176,7 @@ pub(super) mod webrtc {
         F: FnOnce() + Send + 'static,
     {
         {
-            crate::workspace::cloud::screen::webrtc::run_session(
+            po_client::server_access::screen::stream::webrtc::run_session(
                 signal,
                 ice_servers,
                 cmd_rx,

@@ -6,8 +6,14 @@ use crate::agent::contract::dto::ActivityMedia;
 use crate::agent::contract::session_port::{
     DurableRunState, DurableToolCall, ProviderCapability, SessionPortError,
 };
-use po_server_runtime::{files::{Folders, Grant}, ssh::{Authorities, ServerIdentity, ServerSsh}};
-use crate::workspace::hosts::{protocol::Capability, ssh::{Access, new_key, public_line}};
+use po_server_runtime::{
+    files::{Folders, Grant},
+    ssh::{Authorities, ServerIdentity, ServerSsh},
+};
+use po_client::server_access::{
+    protocol::Capability,
+    ssh::{Access, new_key, public_line},
+};
 use russh::keys::{
     PrivateKey, PublicKey,
     ssh_key::{self, certificate::CertType},
@@ -190,7 +196,7 @@ pub async fn connect_pair(
         None,
     );
     host.agent_sessions =
-        service.map(|s| s as Arc<dyn crate::workspace::hosts::agent_session::Channel1Handler>);
+        service.map(|s| s as Arc<dyn po_client::server_access::agent_session::Channel1Handler>);
 
     let user = new_key();
     let cert = issue_cert(&ca, &user);

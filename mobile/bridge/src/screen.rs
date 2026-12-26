@@ -8,16 +8,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use po_client::features::cloud::wake_policy::{
+use po_client::application::account::wake_policy::{
     ComputePlaneSnapshot, ComputeSurface, WakeReason, decide_wake,
 };
-use po_workspace::cloud::auth::Cancellation;
-use po_workspace::workspace::cloud::sandbox::{
+use po_client::cloud_access::account::Cancellation;
+use po_client::cloud_access::sandbox::{
     CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxError, SandboxTarget, ScreenAvailability,
 };
-use po_workspace::workspace::cloud::screen::{FrameSink, ScreenCommand, ScreenFrame, keys, rfb};
+use po_client::server_access::screen::stream::{FrameSink, ScreenCommand, ScreenFrame, keys, rfb};
 
-use po_workspace::workspace::screen::{ScreenFailure, ScreenPort, ScreenTarget};
+use po_client::server_access::screen::{ScreenFailure, ScreenPort, ScreenTarget};
 
 mod personal;
 pub use personal::{VideoOutput, VideoSize};

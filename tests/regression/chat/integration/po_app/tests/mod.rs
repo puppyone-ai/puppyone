@@ -28,8 +28,8 @@ use crate::features::session_ports::RemoteAgentSessionPort;
 use puppyone_server::runtime::channel1::{
     ServerAgentExecutor, ServerExecutionContext, ServerExecutionOutput,
 };
-use crate::workspace::hosts::device::{Opened, open as open_device_folder};
-use crate::workspace::hosts::remote::{ServerConnections, runtime};
+use po_client::server_access::files::{Opened, open as open_device_folder};
+use po_client::server_access::connections::{ServerConnections, runtime};
 use puppyone_server::runtime::channel1::fake_with_agent_executor;
 use po_server_runtime::testing::{
     ACCOUNT, DEVICE, FOLDER,

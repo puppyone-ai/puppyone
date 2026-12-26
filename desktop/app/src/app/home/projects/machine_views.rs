@@ -29,7 +29,7 @@ fn is_local_group(id: &super::super::groups::GroupId) -> bool {
 fn group_tone(group: &super::super::groups::Group) -> Option<usize> {
     match &group.mark {
         Some(super::super::groups::Mark::Space(space)) => {
-            Some(crate::workspace::cloud::machines::mark_tone(&space.id) as usize)
+            Some(po_client::cloud_access::machines::mark_tone(&space.id) as usize)
         }
         _ => None,
     }
@@ -407,7 +407,7 @@ impl Homepage {
         use super::super::groups::DropAction;
         let can_sign_in = crate::features::flags::account_available(cx)
             && crate::features::cloud::account::status(cx)
-                != Some(crate::cloud::auth::Status::Restoring)
+                != Some(po_client::cloud_access::account::Status::Restoring)
             && !crate::features::cloud::account::has_account(cx);
         if groups.len() <= 1 && !can_sign_in {
             return vec![];

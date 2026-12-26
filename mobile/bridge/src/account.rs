@@ -7,7 +7,7 @@ use std::sync::Arc;
 use po_platform::platform::credentials::{self, CredentialStore, Namespace};
 use po_platform::platform::unsupported::Availability;
 use po_platform::platform::os::Os;
-use po_workspace::cloud::auth::{self as auth, BrowserEvent, Status};
+use po_client::cloud_access::account::{self as auth, BrowserEvent, Status};
 
 use crate::{Change, SecureStore, Shared};
 

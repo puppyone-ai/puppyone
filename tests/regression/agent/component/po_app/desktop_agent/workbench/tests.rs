@@ -9,7 +9,7 @@ use crate::agent::contract::session_port::{
 use crate::features::chat_session::{
     ConversationHistorySource, ConversationHistoryState, HistoryBrowser, HistoryBrowserEvent,
 };
-use po_client::features::chat_session::NativeScanContinuation;
+use po_client::application::chat::NativeScanContinuation;
 use crate::features::session_ports::{AgentClient, ServerHistorySource, typed};
 use crate::wake::Wake;
 use puppyone_server::runtime::channel1::{

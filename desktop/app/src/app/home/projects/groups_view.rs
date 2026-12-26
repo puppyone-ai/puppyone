@@ -391,7 +391,7 @@ impl Homepage {
         // The plan and whether this account owns a shared space, said
         // quietly after the name rather than as badges.
         let plan = group.plan.as_deref().map(|plan| {
-            let key = crate::workspace::cloud::machines::PlanKey::of(plan).key();
+            let key = po_client::cloud_access::machines::PlanKey::of(plan).key();
             tr(&format!("native.plan.name.{key}")).to_owned()
         });
         let owner = group

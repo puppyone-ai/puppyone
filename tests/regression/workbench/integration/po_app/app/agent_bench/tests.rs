@@ -675,7 +675,7 @@ fn cloud_launcher<'a>(
 /// `project`'s computer is reached and its Host runs `signed_in`.
 fn computer_reached(cx: &mut VisualTestContext, project: &str, signed_in: &[&str]) {
     use crate::agent::contract::session_port::ProviderCapability;
-    use po_client::features::session_ports::cloud_computer::CloudComputerHost;
+    use po_client::server_access::agent::cloud_computer::CloudComputerHost;
     let offered = signed_in
         .iter()
         .map(|id| ProviderCapability {
@@ -718,7 +718,7 @@ fn draw(cx: &mut VisualTestContext) {
 #[gpui::test]
 fn permission_picker_is_bound_to_the_offering_cloud_host(cx: &mut TestAppContext) {
     use crate::agent::contract::session_port::{ProviderCapability, permission};
-    use po_client::features::session_ports::cloud_computer::CloudComputerHost;
+    use po_client::server_access::agent::cloud_computer::CloudComputerHost;
     let project = "project-modes";
     let (_bench, launcher, tab, cx) = cloud_launcher(cx, project);
     let slot = LauncherSlot::Tab(tab);
@@ -819,7 +819,7 @@ fn cloud_launcher_picker_shows_the_computers_clis_sign_in_and_models(cx: &mut Te
 
 #[gpui::test]
 fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(cx: &mut TestAppContext) {
-    use po_client::features::session_ports::cloud_computer::ComputerState;
+    use po_client::server_access::agent::cloud_computer::ComputerState;
     const PROJECT: &str = "project-status-row";
     let (_workbench, _launcher, _tab, cx) = cloud_launcher(cx, PROJECT);
     let state = |cx: &mut VisualTestContext, state: ComputerState| {
@@ -3197,7 +3197,7 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     assert_eq!(cx.debug_bounds("launcher-composer-input"), Some(bounds));
 
     cx.update(|_,cx| {
-        let (broker,browser) = crate::cloud::auth::account_fixture();
+        let (broker,browser) = po_client::cloud_access::account::account_fixture();
         account::install_fixture(broker,browser,cx);
         flags::open_host_devices_rollout(cx);
         let catalog = serde_json::json!({"devices":[
@@ -3297,7 +3297,7 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
 fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mut TestAppContext) {
     use crate::features::chat_session::SeededAttachment;
     use crate::features::{cloud::account, flags, computers};
-    use crate::workspace::hosts::remote::ServerConnections;
+    use po_client::server_access::connections::ServerConnections;
     use po_server_runtime::testing;
     let (workbench, launcher, cx) = compose(cx);
     let source = tempfile::tempdir().unwrap();
@@ -3309,8 +3309,8 @@ fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mu
         .update(cx, |w, cx| w.new_launcher_tab(0, cx))
         .unwrap();
     cx.update(|_, cx| {
-        let (broker, browser) = crate::cloud::auth::account_fixture();
-        crate::cloud::auth::sign_in_again(&broker, testing::ACCOUNT);
+        let (broker, browser) = po_client::cloud_access::account::account_fixture();
+        po_client::cloud_access::account::sign_in_again(&broker, testing::ACCOUNT);
         account::install_fixture(broker, browser, cx);
         flags::open_host_devices_rollout(cx);
         let data = serde_json::json!({"devices":[

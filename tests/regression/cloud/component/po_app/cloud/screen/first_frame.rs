@@ -2,7 +2,7 @@ use super::{
     CloudScreen, PreferencesStore, StreamPhase,
     transport::{FramePayload, FrameSlot, ScreenFrame},
 };
-use crate::cloud::auth::{Broker, Status, model::Binding};
+use po_client::cloud_access::account::{Broker, Status, model::Binding};
 use crate::features::cloud::account;
 use gpui::{AppContext, TestAppContext};
 use std::sync::Arc;
@@ -22,7 +22,7 @@ async fn install_screen_account(cx: &mut TestAppContext) -> (Arc<Broker>, Bindin
     // Restore and sign-out publish from OS threads. Let GPUI process each
     // transition on this test's executor before the window or test goes away.
     cx.executor().allow_parking();
-    let (broker, browser) = crate::cloud::auth::account_fixture();
+    let (broker, browser) = po_client::cloud_access::account::account_fixture();
     cx.update(|cx| account::install_fixture(broker, browser, cx));
     wait_for_account(cx, Status::Authenticated).await;
     cx.read(account::broker_and_binding)
@@ -66,7 +66,7 @@ async fn takeover_requires_a_live_authorized_target_and_respects_reduced_motion(
     cx: &mut TestAppContext,
 ) {
     use super::ScreenCommand;
-    use crate::workspace::screen::ScreenCapabilities;
+    use po_client::server_access::screen::ScreenCapabilities;
     let (_, binding) = install_screen_account(cx).await;
     let (view, cx) = cx.add_window_view(|window, cx| {
         let preferences = cx.new(|cx| PreferencesStore::controlled(cx).0);
@@ -130,7 +130,7 @@ async fn reconnect_holds_one_read_only_picture_until_a_valid_frame_and_never_tra
     cx: &mut TestAppContext,
 ) {
     use super::{Glance, ScreenCommand};
-    use crate::workspace::screen::{DisplayInfo, ScreenCapabilities};
+    use po_client::server_access::screen::{DisplayInfo, ScreenCapabilities};
     let (broker, binding) = install_screen_account(cx).await;
     let (view, cx) = cx.add_window_view(|window, cx| {
         let preferences = cx.new(|cx| PreferencesStore::controlled(cx).0);
@@ -215,7 +215,7 @@ async fn reconnect_holds_one_read_only_picture_until_a_valid_frame_and_never_tra
 fn machine_screen_preserves_same_machine_and_drops_old_frame_on_machine_or_account_change(
     cx: &mut TestAppContext,
 ) {
-    use crate::cloud::auth::{Cancellation, model::Environment};
+    use po_client::cloud_access::account::{Cancellation, model::Environment};
     let (view, cx) = cx.add_window_view(|window, cx| {
         let preferences = cx.new(|cx| PreferencesStore::controlled(cx).0);
         CloudScreen::new(preferences, window, cx)

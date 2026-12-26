@@ -10,9 +10,9 @@ use crate::{
     agent::contract::local_installation::Installation,
     features::local_agents::{local_agent_chat_recipes, local_agent_id_for_agent_chat_runtime},
     platform::agent_activity::{host::Host, registration::Enrollment},
-    workspace::cloud::catalog::Item,
 };
 use gpui::{App, Context};
+use po_client::cloud_access::catalog::Item;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -493,8 +493,8 @@ impl Homepage {
             && self.has_projects(cx)
             && crate::features::flags::cloud_enabled(&self.preferences, cx);
         let status = crate::features::cloud::account::status(cx);
-        let signed_out = status == Some(crate::cloud::auth::Status::SignedOut);
-        let offline = status == Some(crate::cloud::auth::Status::Offline);
+        let signed_out = status == Some(po_client::cloud_access::account::Status::SignedOut);
+        let offline = status == Some(po_client::cloud_access::account::Status::Offline);
         let account_scope = crate::features::cloud::account::broker_and_binding(cx)
             .filter(|_| enabled)
             .map(|(_, b)| format!("{}:{}", b.environment.api(), b.user));
@@ -588,7 +588,7 @@ impl Homepage {
                                     return Vec::new();
                                 }
                                 let sessions = agents_client.sessions(&project_id).ok();
-                                let resolved = crate::workspace::cloud::agents::resolve(
+                                let resolved = po_client::cloud_access::agents::resolve(
                                     &inventory.connections,
                                     sessions.as_deref(),
                                     now_millis(),

@@ -16,25 +16,23 @@ use po_contracts::agent::contract::reference_identity::normalize_agent_workspace
 #[cfg(test)]
 use po_contracts::agent::contract::session_port::AgentSessionPort;
 use po_contracts::agent::contract::session_port::{InputPart, SubmitTurn};
-use po_client::features::session_ports::remote_host::{LazyRemoteAgentSessionPort, RemoteSelection};
+use po_client::server_access::agent::remote::{LazyRemoteAgentSessionPort, RemoteSelection};
 use po_contracts::wake::Wake;
-use po_client::features::chat_session::domain::activity_presentation::{
+use po_client::application::chat::domain::activity_presentation::{
     agent_activity_summary, command_metadata, format_agent_activity_label, output_for_activity,
 };
-use po_client::features::chat_session::domain::agent_tool_steps::{
+use po_client::application::chat::domain::agent_tool_steps::{
     AgentToolStepSegment, agent_tool_step_segments_with, is_active_tool_status,
 };
-use po_client::features::chat_session::domain::error_presentation::present_turn_ending;
-use po_client::features::chat_session::domain::folding_policy::{FoldingPolicy, StepGroupKind};
-use po_client::features::chat_session::domain::stream_presentation::{
+use po_client::application::chat::domain::error_presentation::present_turn_ending;
+use po_client::application::chat::domain::folding_policy::{FoldingPolicy, StepGroupKind};
+use po_client::application::chat::domain::stream_presentation::{
     heal_streaming_markdown_tail, split_streaming_blocks,
 };
-use po_client::features::chat_session::domain::transcript_rows::{
-    STANDARD_CONTROL_SIZE, build_agent_timeline,
-};
-use po_client::features::chat_session::domain::turn_timeline::{TimelineLane, classify_part_lane};
-use po_client::features::chat_session::session::{UnifiedSessionController, UnifiedSessionState};
-use po_client::features::session_ports::cloud_computer::{
+use po_client::application::chat::domain::transcript_rows::{STANDARD_CONTROL_SIZE, build_agent_timeline};
+use po_client::application::chat::domain::turn_timeline::{TimelineLane, classify_part_lane};
+use po_client::application::chat::session::{UnifiedSessionController, UnifiedSessionState};
+use po_client::server_access::agent::cloud_computer::{
     AgentChoice, CloudComputerSessionPort, HOST_PHASE, built_in_agent, cloud_agent,
 };
 
@@ -172,7 +170,7 @@ enum Target {
 
 struct CloudTarget {
     shared: std::sync::Weak<Shared>,
-    account: po_workspace::cloud::auth::model::Binding,
+    account: po_client::cloud_access::account::model::Binding,
     computer: String,
     phase: PhaseSink,
     port: Mutex<Arc<CloudComputerSessionPort>>,
@@ -299,7 +297,7 @@ fn uuid_like() -> String {
 impl LiveChat {
     fn active(&self) -> bool {
         !self.closed.load(Ordering::SeqCst) && match &self.target {
-            Some(Target::Personal(folder, _)) => folder.current(po_workspace::workspace::hosts::protocol::Capability::Agent).is_ok(),
+            Some(Target::Personal(folder, _)) => folder.current(po_client::server_access::protocol::Capability::Agent).is_ok(),
             Some(Target::Cloud(target)) => target.shared.upgrade().and_then(|s| s.broker.signed_in_binding()).as_ref() == Some(&target.account),
             None => true,
         }

@@ -1,17 +1,17 @@
 //! Desktop composition root bridging Host-owned engine services (`po-agent`,
-//! `po-providers`) to the engine-free client ports (`po-workspace`, `po-client`).
+//! `po-providers`) to the engine-free client ports (`po-client`, `po-client`).
 //!
 //! Only this module, `main.rs`, `server_process.rs`, and the test/capture-only
 //! `agent_host_global.rs` may touch `po-agent`, `po-providers`, or
 //! `puppyone-server`. Every desktop UI module goes exclusively through
-//! `po-contracts` + `po-workspace` + `po-client`.
+//! `po-contracts` + `po-client` + `po-client`.
 use po_agent::agent::host::{
     InstallationEvent as EngineInstallationEvent, InstallationHost as EngineInstallationHost,
     InstallationObservation as EngineObservation, InstallationProgress as EngineProgress,
     InstallationResult as EngineResult, InstallationSnapshot as EngineSnapshot,
     InstallationStatus as EngineStatus,
 };
-use po_client::features::local_agent_ports::{
+use po_client::application::local_agent_ports::{
     InstallationCandidate, InstallationEvent, InstallationPort, InstallationObservation,
     InstallationProgress, InstallationResult, InstallationSnapshot, InstallationStatus,
     TerminalAgentLaunch, register_installation_discovery, register_installation_resolver,
@@ -19,8 +19,8 @@ use po_client::features::local_agent_ports::{
 };
 use po_providers::agent::model_connections::ModelConnectionService;
 #[cfg(any(test, feature = "dev-capture"))]
-use po_workspace::workspace::model_connections::ModelConnectionsPort;
-use po_workspace::workspace::model_connections::register_model_connections_factory;
+use po_client::cloud_access::model_connections::ModelConnectionsPort;
+use po_client::cloud_access::model_connections::register_model_connections_factory;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Once};
 
@@ -93,7 +93,7 @@ pub(crate) fn adapt_installation_host(
     tokio::sync::mpsc::UnboundedReceiver<InstallationEvent>,
 ) {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    crate::workspace::hosts::remote::runtime().spawn(async move {
+    po_client::server_access::connections::runtime().spawn(async move {
         while let Some(event) = events.recv().await {
             let mapped = match event {
                 EngineInstallationEvent::Progress(p) => {

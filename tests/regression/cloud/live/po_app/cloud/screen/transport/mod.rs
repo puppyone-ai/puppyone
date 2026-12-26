@@ -1,7 +1,7 @@
 use super::*;
-use crate::cloud::auth::ScreenSocket;
-use crate::workspace::cloud::sandbox::IceServerSpec;
-use crate::workspace::cloud::screen::webrtc::{run_session_tokio, webrtc_runtime};
+use po_client::cloud_access::account::ScreenSocket;
+use po_client::cloud_access::sandbox::IceServerSpec;
+use po_client::server_access::screen::stream::webrtc::{run_session_tokio, webrtc_runtime};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 

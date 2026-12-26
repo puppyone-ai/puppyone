@@ -13,7 +13,7 @@ po-provider-catalog = { path = "../../agent/provider-catalog" }
 po-theme = { path = "../../shared/rust/theme" }
 po-contracts = { path = "../../shared/rust/contracts" }
 po-platform = { path = "../../shared/rust/platform" }
-po-workspace = { path = "../../core/workspace" }
+po-client = { path = "../../client" }
 anyhow = "1"
 gpui-kit = { version = "=0.8.0" }
 # Procedural Space livery textures (`src/ui/livery.rs`).
@@ -32,9 +32,9 @@ tempfile = "3"
 gpui-pre-apple = { version = "=0.3.9", features = ["font-kit"] }
 
 [features]
-dev-capture = ["gpui-kit/test-support", "po-platform/dev-capture", "po-workspace/dev-capture"]
-test-support = ["po-platform/test-support", "po-workspace/test-support"]
-native-probes = ["dev-capture", "po-platform/native-probes", "po-workspace/native-probes"]
+dev-capture = ["gpui-kit/test-support", "po-platform/dev-capture", "po-client/dev-capture"]
+test-support = ["po-platform/test-support", "po-client/test-support"]
+native-probes = ["dev-capture", "po-platform/native-probes", "po-client/native-probes"]
 
 [[test]]
 name = "integration_file_icon_pipeline"

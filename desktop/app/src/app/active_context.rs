@@ -10,12 +10,12 @@
 //!   right drawer.
 //! - Pure Rust with zero GPUI or I/O dependencies so state transitions are
 //!   deterministically unit-tested.
-use crate::workspace::machine::ConnectionTarget;
+use po_client::application::computers::ConnectionTarget;
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
 
-pub(in crate::app) use crate::workspace::machine::WorkspaceTarget;
+pub(in crate::app) use po_client::application::computers::WorkspaceTarget;
 
 /// High-level user intent of the current active context.
 ///

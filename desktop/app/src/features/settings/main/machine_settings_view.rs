@@ -14,10 +14,10 @@ use crate::ui::components::{
     SettingRow, SettingsChange, SettingsList, SettingsNote, SettingsSection, SettingsSubsection,
 };
 use crate::ui::form_input::TextInput;
-use crate::workspace::cloud::machines::{OrganizationMembership, mark_initial, mark_tone};
-use crate::workspace::cloud::services::{self, Member, MemberRole, SPACE_NAME_MAX};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
+use po_client::cloud_access::machines::{OrganizationMembership, mark_initial, mark_tone};
+use po_client::cloud_access::services::{self, Member, MemberRole, SPACE_NAME_MAX};
 
 /// The role picker's width in a member's row.
 const ROLE_WIDTH: f32 = 168.;

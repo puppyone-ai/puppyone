@@ -6,15 +6,17 @@
 //!
 //! Boundary note (desktop-only): machine ownership classification
 //! (`ConnectionTarget::{from_session_target, classify, classify_session}`) and
-//! computer-identity / appearance resolution (`workspace::computer_identity`)
-//! live in `po-workspace`. The remainder of this file stays in `desktop/app`
+//! computer-identity / appearance resolution (`po_client::application::computers::identity`)
+//! live in `po-client`. The remainder of this file stays in `desktop/app`
 //! because `Card`, `SessionGroup`, `Place`, `CardPlacement`, multi-pane `Arrangement`
 //! splits (`Edge`), `RetainedItem`, and sidebar drag/drop reconciliation are
 //! desktop ADE workbench layout persistence concepts not used by mobile.
 use super::arrangement::Arrangement;
 use crate::features::agent_bench::{Edge, MAX_PANES, RetainedItem};
-use crate::workspace::cloud::catalog::CloudEntry;
-use crate::workspace::computer_identity::{self, ComputerIdentity};
+use po_client::application::computers::{
+    identity as computer_identity, identity::ComputerIdentity,
+};
+use po_client::cloud_access::catalog::CloudEntry;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -34,7 +36,7 @@ pub const CARD_SESSIONS: usize = MAX_PANES;
 
 /// The computer a session runs on (`This Mac`, `Personal Machine`,
 /// `<Team> Machine`, or `Other Machine`), shared directly with IDE View.
-pub type Machine = crate::workspace::machine::ConnectionTarget;
+pub type Machine = po_client::application::computers::ConnectionTarget;
 
 /// A group of cards on one computer. Keep the saved `spaces` and `space` keys.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -740,7 +742,7 @@ impl Library {
     pub fn reconcile_cloud_sessions(
         &mut self,
         project_id: &str,
-        sessions: &[crate::workspace::cloud::agent::Session],
+        sessions: &[po_client::cloud_access::agent::Session],
     ) -> bool {
         use crate::agent::contract::runtime::Runtime;
         let machine = Machine::cloud(project_id);
@@ -828,7 +830,7 @@ impl Library {
         folder_id: &str,
         history: &[crate::agent::contract::session_port::SessionSummary],
     ) -> bool {
-        use crate::workspace::hosts::status_client::is_safe_opaque_session_id;
+        use po_client::cloud_access::devices::status::is_safe_opaque_session_id;
 
         let machine = Machine::remote(device_id);
         let hidden: std::collections::HashSet<_> = history
@@ -912,7 +914,7 @@ impl Library {
     pub fn reconcile_remote_host_sessions(
         &mut self,
         device_id: &str,
-        sessions: &[crate::workspace::hosts::status_client::RemoteSessionEntry],
+        sessions: &[po_client::cloud_access::devices::status::RemoteSessionEntry],
         keep_missing: impl Fn(&str) -> bool,
     ) -> (bool, Vec<String>) {
         let dev_lower = device_id.to_lowercase();
@@ -1018,7 +1020,7 @@ impl Library {
     ) -> bool {
         let mut changed = false;
         for info in sessions {
-            if info.state == crate::workspace::hosts::status_client::RemoteSessionState::Closed {
+            if info.state == po_client::cloud_access::devices::status::RemoteSessionState::Closed {
                 continue;
             }
             let updated_ms = (!info.occurred_at.is_empty())

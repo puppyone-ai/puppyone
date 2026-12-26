@@ -428,7 +428,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
 #[gpui::test]
 fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut TestAppContext) {
     use crate::features::{cloud::account, flags, computers};
-    use crate::workspace::hosts::computer::cli::CommandAccess;
+    use po_client::server_access::execute::cli::CommandAccess;
     let (chat, cx) = history(cx);
     cx.update(|_, cx| {
         account::install_signed_in_fixture(cx);

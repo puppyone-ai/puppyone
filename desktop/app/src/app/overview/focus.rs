@@ -5,9 +5,9 @@ use super::*;
 use crate::{
     features::{cloud::CloudScreen, ui_templates::pane_title},
     ui::components::{Button, ButtonVariant},
-    workspace::cloud::sandbox::SandboxError,
 };
 use gpui_kit::component::{Disableable as _, Sizable as _};
+use po_client::cloud_access::sandbox::SandboxError;
 
 impl Scene<'_> {
     pub(super) fn overview_focus(

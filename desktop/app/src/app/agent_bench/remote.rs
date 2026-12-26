@@ -11,7 +11,7 @@ use crate::features::session_ports::{
     CatalogStart, AgentClient, follow_catalog, inspection_from_capabilities,
 };
 use crate::localization::t;
-use crate::workspace::hosts::remote::ServerConnections;
+use po_client::server_access::connections::ServerConnections;
 use std::path::Path;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -115,7 +115,7 @@ impl RemoteDraft {
         // choice must stay unresolved until a person chooses a replacement.
         if self.choices.selected_runtime_id.is_none() {
             self.choices.selected_runtime_id =
-                po_client::features::session_ports::remote_host::RemoteSelection::sole_default(&caps)
+                po_client::server_access::agent::remote::RemoteSelection::sole_default(&caps)
                     .map(|choice| choice.provider);
         }
         self.inventory = Inventory::Ready(Box::new(caps));

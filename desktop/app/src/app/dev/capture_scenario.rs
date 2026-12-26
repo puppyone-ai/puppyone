@@ -841,15 +841,16 @@ impl Shell {
                         "state":"active", "revision":1, "capabilities":["folder.read"]}]
                 }]});
                 let response = catalog.clone();
-                let (broker, browser) = crate::cloud::auth::responding_account_fixture(
-                    std::sync::Arc::new(move |request| {
-                        if request.path.starts_with("/hosts") {
-                            Ok(response.clone())
-                        } else {
-                            Ok(serde_json::json!({"code": 0, "data": []}))
-                        }
-                    }),
-                );
+                let (broker, browser) =
+                    po_client::cloud_access::account::responding_account_fixture(
+                        std::sync::Arc::new(move |request| {
+                            if request.path.starts_with("/hosts") {
+                                Ok(response.clone())
+                            } else {
+                                Ok(serde_json::json!({"code": 0, "data": []}))
+                            }
+                        }),
+                    );
                 crate::features::cloud::account::install_fixture(broker, browser, cx);
                 crate::features::computers::global(cx).update(cx, |h, cx| {
                     h.ensure(true, false, false, cx);
@@ -1127,8 +1128,8 @@ impl Shell {
                 chats.update(cx, |c, cx| c.capture_slack_fail(reason, cx));
             }
             Step::ChatCardFixture(variant) => {
-                use crate::workspace::cloud::agent::Session as CloudSession;
-                use crate::workspace::cloud::chat_apps::{ChatSessions, Platform, SessionLink};
+                use po_client::cloud_access::agent::Session as CloudSession;
+                use po_client::cloud_access::chat_apps::{ChatSessions, Platform, SessionLink};
                 self.command(
                     Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
                     window,
@@ -1248,7 +1249,7 @@ impl Shell {
             }
             Step::AgentsAdd(place) => {
                 use crate::app::cloud_agents_ui::AddTarget;
-                use crate::workspace::cloud::chat_apps::Platform;
+                use po_client::cloud_access::chat_apps::Platform;
                 let cloud = self.cloud.read(cx);
                 if !cloud.agents.read(cx).manageable || !cloud.chats.read(cx).available() {
                     return false;
