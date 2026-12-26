@@ -23,7 +23,7 @@ pub struct ScreenClient {
 }
 
 impl ScreenClient {
-    pub fn for_device(device: &crate::server_access::connections::Device) -> Option<Self> {
+    pub fn for_device(device: &crate::application::computers::Device) -> Option<Self> {
         use crate::application::computers::{Availability, Operation};
         Some(Self {
             registration: device.screen_registration()?.to_owned(),

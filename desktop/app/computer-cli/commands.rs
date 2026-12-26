@@ -1,11 +1,4 @@
-use po_client::server_access::{
-    connections::{Device, ServerConnections},
-    execute::{
-        Output, Target,
-        cli::{Listing, parse_execute, write_list},
-    },
-    lines::ServerError,
-};
+use po_client::{application::computers::Device, server_access::{connections::ServerConnections, execute::{Output, Target, cli::{Listing, parse_execute, write_list}}, lines::ServerError}};
 use std::io::{self, IsTerminal, Write};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]

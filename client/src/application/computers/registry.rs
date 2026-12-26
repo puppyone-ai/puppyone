@@ -4,10 +4,8 @@
 use super::{ConnectionTarget, DeviceId};
 use crate::{
     cloud_access::catalog::CloudEntry,
-    server_access::{
-        protocol::Capability,
-        connections::{Device, Folder},
-    },
+    server_access::protocol::Capability,
+    application::computers::{Device, Folder},
 };
 use std::collections::HashSet;
 use uuid::Uuid;

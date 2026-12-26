@@ -304,9 +304,9 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
 
 #[test]
 fn phone_edits_the_granted_host_file_and_rechecks_write_independently_of_agent() {
-    use po_client::server_access::{
-        protocol::Capability,
-        connections::{Cloud, parse_catalog},
+    use po_client::{
+        server_access::protocol::Capability, cloud_access::gateway::AccessGateway,
+        application::computers::parse_catalog,
     };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("note.md");

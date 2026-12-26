@@ -5,7 +5,10 @@ use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCod
 use crate::localization::t;
 use crate::cloud_access::agent_compute_api::Client;
 use crate::server_access::protocol::Capability;
-use crate::server_access::connections::{Device, ServerConnections, runtime};
+use crate::{
+    application::computers::Device,
+    server_access::connections::{ServerConnections, runtime},
+};
 use std::sync::Arc;
 use std::time::Instant;
 

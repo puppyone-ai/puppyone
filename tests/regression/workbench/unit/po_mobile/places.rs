@@ -26,7 +26,7 @@ fn directory_hints_follow_the_history_fold_without_granting_approval() {
 #[test]
 fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
     use po_client::application::computers::directory::{DirectoryFailure, ComputerDirectory};
-    use po_client::server_access::connections::parse_catalog;
+    use po_client::application::computers::parse_catalog;
     use po_server_runtime::testing::DEVICE;
     let mut dir = ComputerDirectory::default();
     let load = dir.begin().unwrap();
@@ -52,7 +52,7 @@ fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
 #[test]
 fn retiring_a_login_clears_personal_routes_and_stops_pending_retries() {
     use po_client::application::computers::directory::{DirectoryFailure, ComputerDirectory};
-    use po_client::server_access::connections::parse_catalog;
+    use po_client::application::computers::parse_catalog;
     use po_server_runtime::testing::DEVICE;
     let mut dir = ComputerDirectory::default();
     let load = dir.begin().unwrap();
@@ -75,7 +75,7 @@ fn retiring_a_login_clears_personal_routes_and_stops_pending_retries() {
 #[test]
 fn screen_route_uses_current_registration_not_the_stable_computer_id() {
     use po_client::application::computers::directory::{DirectoryFailure, ComputerDirectory};
-    use po_client::server_access::connections::parse_catalog;
+    use po_client::application::computers::parse_catalog;
     use po_server_runtime::testing::DEVICE;
     let mut dir = ComputerDirectory::default();
     let stable = "43124816-c549-4a0d-9608-88ae1778aad8";

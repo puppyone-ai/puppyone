@@ -4,9 +4,11 @@ pub mod agent;
 pub mod connections;
 pub mod execute;
 pub mod files;
+pub mod git;
 pub mod lines;
 pub mod screen;
 pub mod ssh;
+pub mod terminal;
 #[cfg(test)]
 pub use po_server_runtime::testing;
 #[cfg(all(test, feature = "live-tests"))]

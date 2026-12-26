@@ -3,6 +3,9 @@
 //! local / remote:<id> / cloud:<project> serialization for saved workspaces.
 //! Only MachineRegistry resolves an address to an admitted connection.
 mod capabilities;
+mod catalog;
+pub use catalog::{Device, Folder, RelayRoute, parse_catalog};
+pub(crate) use catalog::valid_id;
 pub mod directory;
 pub mod identity;
 pub use capabilities::{Availability, Module, Operation};

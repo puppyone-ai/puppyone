@@ -87,7 +87,7 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("from-windows.txt"), "example").unwrap();
     let hosts = ServerConnections::new(fake(root));
-    let devices = po_client::server_access::connections::parse_catalog(&serde_json::json!({
+    let devices = po_client::application::computers::parse_catalog(&serde_json::json!({
         "devices": [{
             "id": id, "name": "Office PC", "platform": "windows", "online": true,
             "state": "active", "folders": [{
@@ -368,7 +368,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
     });
     view.read_with(cx, |s, cx| {
         let tools = s.context.host_tools.read(cx);
-        assert_eq!(tools.status().unwrap()["isRepo"], false);
+        assert!(!tools.status().unwrap().is_repo);
         assert!(s.sidebar.read(cx).shows_host_tool(Tool::Git, cx));
     });
     // A terminal there: what it prints comes back here.
@@ -566,7 +566,7 @@ impl po_server_runtime::connector::Gateway for Offline {
         _: url::Url,
     ) -> futures_util::future::BoxFuture<
         'static,
-        Result<Box<dyn po_client::server_access::connections::Socket>, String>,
+        Result<Box<dyn po_client::cloud_access::gateway::Socket>, String>,
     > {
         Box::pin(async { Err("offline".into()) })
     }

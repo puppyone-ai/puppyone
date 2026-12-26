@@ -31,7 +31,7 @@ use po_contracts::wake::Wake;
 use po_platform::localization::{Arg, tf};
 use po_client::cloud_access::account::Cancellation;
 use po_client::cloud_access::{agent_compute_api, services};
-use po_client::server_access::connections::{BrokerCloud, ServerConnections};
+use po_client::{cloud_access::gateway::CloudGateway, server_access::connections::ServerConnections};
 
 use crate::Shared;
 
@@ -548,7 +548,7 @@ impl AgentsCore {
             }
             hosts.close_all();
         }
-        let hosts = ServerConnections::new(Arc::new(BrokerCloud {
+        let hosts = ServerConnections::new(Arc::new(CloudGateway {
             broker: shared.broker.clone(),
             binding: binding.clone(),
             cancel: Cancellation::default(),

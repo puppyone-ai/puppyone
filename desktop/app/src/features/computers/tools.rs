@@ -12,14 +12,13 @@ use crate::ui::appearance::ActiveAppearance as _;
 use crate::ui::components::{Button, ButtonVariant, Segment, SegmentedControl, Select, SelectOption};
 use crate::ui::form_input::TextInput;
 use po_client::server_access::{
-    protocol::{GitRequest, Request},
+    git::{Change, GitStatus},
     lines::ServerError,
     connections::{ServerConnections, runtime},
-    ssh::Output,
+    terminal::Output,
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
-use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -97,7 +96,7 @@ struct Session {
 
 #[derive(Default)]
 struct Changes {
-    status: Option<Value>,
+    status: Option<GitStatus>,
     error: Option<String>,
     busy: bool,
 }
@@ -242,100 +241,81 @@ impl ComputerTools {
     }
 
     // ----------------------------------------------------------- Changes
-    fn call(
-        &mut self,
-        request: GitRequest,
-        cx: &mut Context<Self>,
-        done: impl FnOnce(&mut Self, Result<Value, String>, &mut Context<Self>) + 'static,
-    ) {
+    fn call(&mut self, change: Option<Change>, cx: &mut Context<Self>) {
         let Some(target) = self.target.clone() else {
             return;
         };
-        if !target.tools().contains(&Tool::Git) {
+        if self.changes.busy || !target.tools().contains(&Tool::Git) {
             return;
         }
+        let modifying = change.is_some();
+        self.changes.busy = modifying;
+        self.git_generation = self.git_generation.wrapping_add(1);
         let generation = self.git_generation;
-        let host = target.host.clone();
+        let commit = matches!(change, Some(Change::Commit(_)));
         let task = cx.background_executor().spawn(async move {
+            let git = target.hosts.git(&target.folder);
             runtime()
-                .block_on(target.hosts.request(&target.folder, &Request::Git(request)))
-                .map_err(|error| git_failure(&error, &host))
+                .block_on(async {
+                    if let Some(change) = change {
+                        git.apply(change).await?;
+                        Ok(None)
+                    } else {
+                        git.status().await.map(Some)
+                    }
+                })
+                .map_err(|error| git_failure(&error, &target.host))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
-                if generation == s.git_generation {
-                    done(s, result, cx);
-                    cx.notify();
+                if generation != s.git_generation {
+                    return;
                 }
+                s.changes.busy = false;
+                match result {
+                    Ok(Some(status)) => {
+                        s.changes.status = Some(status);
+                        s.changes.error = None;
+                    }
+                    Ok(None) => {
+                        if commit {
+                            s.message.update(cx, |m, cx| m.clear(cx));
+                        }
+                        s.reload(cx);
+                    }
+                    Err(error) => {
+                        s.changes.error = Some(error);
+                        // A lost mutation reply may still have changed the tree.
+                        // Refresh status once without replaying the change.
+                        if modifying {
+                            s.reload(cx);
+                        }
+                    }
+                }
+                cx.notify();
             });
         })
         .detach();
+        cx.notify();
     }
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        self.call(
-            GitRequest {
-                op: "status".into(),
-                ..Default::default()
-            },
-            cx,
-            |s, result, _| match result {
-                Ok(status) => {
-                    s.changes.status = Some(status);
-                    s.changes.error = None;
-                }
-                Err(error) => s.changes.error = Some(error),
-            },
-        );
+        self.call(None, cx);
     }
-    fn run(&mut self, request: GitRequest, cx: &mut Context<Self>) {
-        if self.changes.busy {
-            return;
-        }
-        self.changes.busy = true;
-        let commit = request.op == "commit";
-        self.call(request, cx, move |s, result, cx| {
-            s.changes.busy = false;
-            match result {
-                Ok(_) if commit => s.message.update(cx, |m, cx| m.clear(cx)),
-                Ok(_) => {}
-                Err(error) => s.changes.error = Some(error),
-            }
-            s.reload(cx);
-        });
-        cx.notify();
+    fn run(&mut self, change: Change, cx: &mut Context<Self>) {
+        self.call(Some(change), cx);
     }
     fn commit(&mut self, cx: &mut Context<Self>) {
         let message = self.message.read(cx).text().trim().to_owned();
         if message.is_empty() {
             return;
         }
-        self.run(
-            GitRequest {
-                op: "commit".into(),
-                message: Some(message),
-                ..Default::default()
-            },
-            cx,
-        );
-    }
-    fn paths(&self, key: &str) -> Vec<String> {
-        self.changes
-            .status
-            .as_ref()
-            .and_then(|s| s[key].as_array())
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(|e| e["path"].as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.run(Change::Commit(message), cx);
     }
 
     /// Tests: the Changes panel's last status, and the running session.
     #[cfg(test)]
-    pub fn status(&self) -> Option<&Value> {
+    pub fn status(&self) -> Option<&GitStatus> {
         self.changes.status.as_ref()
     }
     #[cfg(test)]
@@ -464,12 +444,7 @@ impl ComputerTools {
     fn render_changes(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.palette();
         let ty = theme::ty().ui;
-        if self
-            .changes
-            .status
-            .as_ref()
-            .is_some_and(|s| s["isRepo"] == false)
-        {
+        if self.changes.status.as_ref().is_some_and(|s| !s.is_repo) {
             return div()
                 .p(px(8.))
                 .text_size(px(ty.body))
@@ -478,26 +453,22 @@ impl ComputerTools {
                 .into_any_element();
         }
         let busy = self.changes.busy;
-        let staged = self.paths("stagedEntries");
-        let mut changed = self.paths("unstagedEntries");
-        changed.extend(self.paths("untrackedEntries"));
+        let status = self.changes.status.as_ref();
+        let staged: Vec<_> = status.into_iter().flat_map(GitStatus::staged).collect();
+        let changed: Vec<_> = status.into_iter().flat_map(GitStatus::changed).collect();
         let branch = self
             .changes
             .status
             .as_ref()
-            .and_then(|s| s["branch"].as_str())
+            .and_then(|s| s.branch.as_deref())
             .unwrap_or_default()
             .to_owned();
         let row = |id: (&'static str, usize),
                    path: String,
                    sign: &'static str,
-                   op: &'static str,
+                   action: fn(String) -> Change,
                    cx: &mut Context<Self>| {
-            let request = GitRequest {
-                op: op.into(),
-                paths: vec![path.clone()],
-                ..Default::default()
-            };
+            let request = action(path.clone());
             h_flex()
                 .gap(px(8.))
                 .items_center()
@@ -527,12 +498,20 @@ impl ComputerTools {
         let staged_rows: Vec<_> = staged
             .iter()
             .enumerate()
-            .map(|(i, p)| row(("host-git-unstage", i), p.clone(), "−", "unstage", cx))
+            .map(|(i, p)| {
+                row(
+                    ("host-git-unstage", i),
+                    (*p).into(),
+                    "−",
+                    Change::Unstage,
+                    cx,
+                )
+            })
             .collect();
         let changed_rows: Vec<_> = changed
             .iter()
             .enumerate()
-            .map(|(i, p)| row(("host-git-stage", i), p.clone(), "+", "stage", cx))
+            .map(|(i, p)| row(("host-git-stage", i), (*p).into(), "+", Change::Stage, cx))
             .collect();
         let clean = staged.is_empty() && changed.is_empty() && self.changes.status.is_some();
         let can_commit =
@@ -600,15 +579,7 @@ impl ComputerTools {
                                 .variant(ButtonVariant::GitAction)
                                 .label(tr("hosts.git.unstageAll"))
                                 .disabled(busy)
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    s.run(
-                                        GitRequest {
-                                            op: "unstage_all".into(),
-                                            ..Default::default()
-                                        },
-                                        cx,
-                                    )
-                                })),
+                                .on_click(cx.listener(|s, _, _, cx| s.run(Change::UnstageAll, cx))),
                         )
                     }),
             )
@@ -624,15 +595,7 @@ impl ComputerTools {
                                 .variant(ButtonVariant::GitAction)
                                 .label(tr("hosts.git.stageAll"))
                                 .disabled(busy)
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    s.run(
-                                        GitRequest {
-                                            op: "stage_all".into(),
-                                            ..Default::default()
-                                        },
-                                        cx,
-                                    )
-                                })),
+                                .on_click(cx.listener(|s, _, _, cx| s.run(Change::StageAll, cx))),
                         )
                     }),
             )

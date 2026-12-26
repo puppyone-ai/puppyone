@@ -1,11 +1,6 @@
 use super::Action;
 use po_platform::platform::{desktop, fs};
-use po_client::{
-    cloud_access::account::{
-        Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities,
-    },
-    server_access::connections::{BrokerCloud, ServerConnections},
-};
+use po_client::{cloud_access::{account::{Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities}, gateway::CloudGateway}, server_access::connections::ServerConnections};
 use std::{
     fs::{File, TryLockError},
     io::{Read, Write},
@@ -183,7 +178,7 @@ impl Session {
             .pin_computer_access(&account.binding)
             .map_err(|e| e.to_string())?;
         self.lock.take();
-        Ok(Some(ServerConnections::new(Arc::new(BrokerCloud {
+        Ok(Some(ServerConnections::new(Arc::new(CloudGateway {
             broker: self.broker.clone(),
             binding: account.binding,
             cancel: Default::default(),

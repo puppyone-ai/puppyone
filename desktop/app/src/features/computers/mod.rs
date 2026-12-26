@@ -60,7 +60,7 @@ pub fn forget_last_active(api: &str, account: &str) {
 }
 
 use po_client::cloud_access::catalog::{Item, RemoteFolder};
-use po_client::server_access::{protocol::Capability, connections::Folder};
+use po_client::{server_access::protocol::Capability, application::computers::Folder};
 
 fn project_folder(device: &Device, folder: &Folder, host: String) -> RemoteFolder {
     let access = folder.access();
@@ -78,7 +78,11 @@ fn project_folder(device: &Device, folder: &Folder, host: String) -> RemoteFolde
         paused: device.state != "active" || folder.state != "active" || !access.read,
     }
 }
-use po_client::server_access::connections::{BrokerCloud, Device, ServerConnections, runtime};
+use po_client::{
+    cloud_access::gateway::CloudGateway,
+    application::computers::Device,
+    server_access::connections::{ServerConnections, runtime},
+};
 use gpui::*;
 use std::{
     collections::HashSet,
@@ -161,7 +165,7 @@ pub fn account_connections(cx: &mut App) -> Option<Arc<ServerConnections>> {
         }
         current.hosts.close_all();
     }
-    let hosts = ServerConnections::new(Arc::new(BrokerCloud {
+    let hosts = ServerConnections::new(Arc::new(CloudGateway {
         broker,
         binding,
         cancel: Default::default(),
@@ -336,7 +340,7 @@ impl DesktopComputerDirectory {
             );
             let agents = crate::features::cloud::agent_compute::store::global_computer_agents(cx);
             self.registry.set_managed(agents.read(cx).linked_hosts());
-            self.hosts = Some(ServerConnections::new(Arc::new(BrokerCloud {
+            self.hosts = Some(ServerConnections::new(Arc::new(CloudGateway {
                 broker,
                 binding: binding.clone(),
                 cancel: Default::default(),
@@ -458,7 +462,7 @@ impl DesktopComputerDirectory {
         let target = device.registration().to_owned();
         self.reporting_pause = true;
         let task = cx.background_executor().spawn(async move {
-            BrokerCloud {
+            CloudGateway {
                 broker,
                 binding,
                 cancel: Default::default(),
@@ -509,7 +513,7 @@ impl DesktopComputerDirectory {
         self.authority = crate::features::cloud::account::broker_and_binding(cx)
             .map(|(_, binding)| account_key(&binding));
         self.registry.replace_devices(
-            po_client::server_access::connections::parse_catalog(catalog).unwrap_or_default(),
+            po_client::application::computers::parse_catalog(catalog).unwrap_or_default(),
         );
         self.registry.observe_local(LocalMachine {
             current: Some(this_device.to_owned()),

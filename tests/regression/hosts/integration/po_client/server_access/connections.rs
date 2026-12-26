@@ -1,5 +1,10 @@
 use super::super::testing::{FOLDER, fake};
 use super::*;
+use crate::cloud_access::{
+    authorization::{auth_failure, caller_failure},
+    account::Error as AuthError,
+};
+use serde_json::json;
 
 #[test]
 fn old_and_new_catalogs_keep_same_name_paths_separate_without_implicit_home_access() {
@@ -161,7 +166,7 @@ fn caller_setup_failure_does_not_revoke_a_folder_or_retry_the_read() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct RefusingCaller(AtomicUsize);
-    impl Cloud for RefusingCaller {
+    impl AccessGateway for RefusingCaller {
         fn catalog(&self) -> Result<Value, ServerError> {
             Ok(serde_json::json!({"devices": [{
                 "id": super::super::testing::DEVICE, "name": "Windows", "platform": "win32",

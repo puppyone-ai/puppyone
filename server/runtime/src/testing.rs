@@ -3,7 +3,7 @@
 //! and tunnels that end at a real host SSH server for a local directory.
 use po_transport::lines::ServerError;
 use super::protocol::Capability;
-use super::relay::{AccessGateway as Cloud, Socket, bytes, runtime};
+use super::relay::{AccessGateway, Socket, bytes, runtime};
 use super::ssh::{new_key, public_line};
 use super::{
     files::{Folders, Grant},
@@ -181,7 +181,7 @@ impl Fake {
     }
 }
 
-impl Cloud for Fake {
+impl AccessGateway for Fake {
     fn catalog(&self) -> Result<Value, ServerError> {
         let mut capabilities = vec![
             "folder.read",

@@ -176,7 +176,7 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
     managed["managed_by"] = "cloud".into();
     catalog.update(cx, |c, cx| {
         c.registry.replace_devices(
-            po_client::server_access::connections::parse_catalog(
+            po_client::application::computers::parse_catalog(
                 &serde_json::json!({"devices":[row(THIS), row(previous), row(OFFICE), managed]}),
             )
             .unwrap(),

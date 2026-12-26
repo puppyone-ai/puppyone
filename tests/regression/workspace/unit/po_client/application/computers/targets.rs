@@ -153,7 +153,7 @@ fn machine_and_session_classification_separates_computers_from_membership() {
 
 #[test]
 fn discovery_is_local_first_and_scoped_to_the_current_owner() {
-    use crate::server_access::{connections::parse_catalog, protocol::Capability};
+    use crate::{application::computers::parse_catalog, server_access::protocol::Capability};
     let mut registry = MachineRegistry::default();
     let here = uuid::Uuid::new_v4();
     let current = uuid::Uuid::new_v4().to_string();
@@ -244,7 +244,7 @@ fn discovery_is_local_first_and_scoped_to_the_current_owner() {
 
 #[test]
 fn one_device_id_follows_a_profile_across_clients_and_new_registrations() {
-    use crate::server_access::connections::parse_catalog;
+    use crate::application::computers::parse_catalog;
     use uuid::Uuid;
     let stable = Uuid::new_v4();
     let id = DeviceId::personal(stable);
@@ -310,10 +310,9 @@ fn one_device_id_follows_a_profile_across_clients_and_new_registrations() {
 
 mod effective_capabilities {
     use super::{Availability::*, Operation::*};
-    use crate::server_access::{
-        connections::{Device, parse_catalog},
-        execute::Target,
-        protocol::Capability,
+    use crate::{
+        application::computers::{Device, parse_catalog},
+        server_access::{execute::Target, protocol::Capability},
     };
     use serde_json::json;
     const REG: &str = "c0000000-0000-4000-8000-000000000001";

@@ -5,14 +5,18 @@ use crate::agent::contract::session_port::{
     DurableRun, DurableRunState, MachineCapabilities, ProviderCapability, SessionPortError,
     SessionSummary, SubmitTurn,
 };
-use po_client::server_access::{
-    agent_session::{
-        Channel1Handler,
-        protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
+use po_client::{
+    server_access::{
+        agent_session::{
+            Channel1Handler,
+            protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
+        },
+        lines::ServerError,
+        protocol::Capability,
+        connections::ServerConnections,
     },
-    lines::ServerError,
-    protocol::Capability,
-    connections::{Cloud, ServerConnections, Socket, parse_catalog},
+    cloud_access::gateway::{AccessGateway, Socket},
+    application::computers::parse_catalog,
 };
 use po_server_runtime::{
     files::{Folders, Grant},
@@ -219,7 +223,7 @@ struct Account {
     computers: Vec<Arc<Fake>>,
     endpoints: Vec<Arc<Computer>>,
 }
-impl Cloud for Account {
+impl AccessGateway for Account {
     fn catalog(&self) -> Result<Value, ServerError> {
         Ok(self.catalog.clone())
     }

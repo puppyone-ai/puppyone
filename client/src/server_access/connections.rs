@@ -10,13 +10,8 @@ use super::{
     protocol::{Capability, Request},
     ssh::{Access, new_key, public_line},
 };
-use crate::cloud_access::account::{
-    Broker, Cancellation, Error as AuthError,
-    model::{ApiRequest, Binding},
-};
 use futures_util::StreamExt;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
@@ -26,556 +21,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub use po_transport::relay::runtime;
 
-fn uuid(value: &str) -> bool {
-    uuid::Uuid::parse_str(value).is_ok_and(|id| id.hyphenated().to_string() == value.to_lowercase())
-        && value.len() == 36
-}
-
-/// One of the owner's computers in `GET /hosts`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-pub struct RelayRoute {
-    pub instance_id: uuid::Uuid,
-    pub epoch: uuid::Uuid,
-}
-
-/// One Machine, including a snapshot of its currently usable transports.
-/// None denotes an older catalog. An empty list explicitly means no route.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-pub struct Device {
-    #[serde(default, deserialize_with = "relay_routes")]
-    pub routes: Option<Vec<RelayRoute>>,
-    /// Canonical DeviceId after catalog normalization.
-    pub id: String,
-    /// Replaceable authority address. Legacy catalogs used id for both.
-    #[serde(default)]
-    pub registration_id: String,
-    pub name: String,
-    #[serde(default)]
-    pub platform: String,
-    /// Provider association, never an authorization decision.
-    #[serde(default)]
-    pub managed_by: Option<String>,
-    /// Absent on servers that cannot synchronize the inbound pause setting.
-    #[serde(default)]
-    pub inbound_paused: Option<bool>,
-    /// "active" or "paused".
-    #[serde(default)]
-    pub state: String,
-    #[serde(default)]
-    pub revision: i64,
-    #[serde(default)]
-    pub online: bool,
-    #[serde(default)]
-    pub last_seen_at: Option<String>,
-    #[serde(default)]
-    pub folders: Vec<Folder>,
-    #[serde(default)]
-    pub exec_grant: Option<String>,
-    /// Deployment rollout narrows the catalog; never a grant.
-    #[serde(default)]
-    pub client_disabled: Vec<String>,
-}
-/// A folder a computer offers, with what it allows.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-pub struct Folder {
-    pub id: String,
-    /// Presentation only. Every access still resolves the exact folder ID.
-    #[serde(default)]
-    pub is_home: bool,
-    pub name: String,
-    #[serde(default)]
-    pub state: String,
-    #[serde(default)]
-    pub revision: i64,
-    #[serde(default, deserialize_with = "known_capabilities")]
-    pub capabilities: Vec<Capability>,
-}
-/// Capabilities this App knows; anything newer is ignored, never guessed.
-fn known_capabilities<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Capability>, D::Error> {
-    let values = Vec::<Value>::deserialize(d)?;
-    Ok(values
-        .into_iter()
-        .filter_map(|v| serde_json::from_value(v).ok())
-        .collect())
-}
-fn relay_routes<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<Option<Vec<RelayRoute>>, D::Error> {
-    let routes = Vec::<Value>::deserialize(d)?;
-    Ok(Some(
-        routes
-            .into_iter()
-            .filter(|r| r["kind"] == "relay")
-            .filter_map(|r| serde_json::from_value(r).ok())
-            .collect(),
-    ))
-}
-
-impl Device {
-    pub fn registration(&self) -> &str {
-        if self.registration_id.is_empty() {
-            &self.id
-        } else {
-            &self.registration_id
-        }
-    }
-
-    pub fn matches_address(&self, id: &str) -> bool {
-        self.id.eq_ignore_ascii_case(id) || self.registration().eq_ignore_ascii_case(id)
-    }
-
-    pub fn paused(&self) -> bool {
-        self.state == "paused"
-    }
-
-    /// Offline path groups can still show known chats. This metadata must not
-    /// be used to open a channel. resolve_folder rechecks liveness and consent.
-    pub fn shared_paths(&self) -> impl Iterator<Item = &Folder> {
-        self.folders
-            .iter()
-            .filter(|f| self.state == "active" && f.state == "active" && f.access().read)
-    }
-
-    /// Native paths are optional and may be unavailable until the first
-    /// authorized listing. Keep even same-name siblings distinguishable.
-    pub fn path_label(&self, folder: &Folder) -> String {
-        let width = self
-            .shared_paths()
-            .filter(|p| p.id != folder.id && p.name.eq_ignore_ascii_case(&folder.name))
-            .map(|p| {
-                let common =
-                    p.id.bytes()
-                        .rev()
-                        .zip(folder.id.bytes().rev())
-                        .take_while(|(a, b)| a == b)
-                        .count();
-                (common + 1).max(4)
-            })
-            .max();
-        match width {
-            Some(n) => {
-                let id = folder
-                    .id
-                    .get(folder.id.len().saturating_sub(n)..)
-                    .unwrap_or(&folder.id);
-                format!("{} · {id}", folder.name)
-            }
-            None => folder.name.clone(),
-        }
-    }
-
-    /// Only active, readable projects belong in the computer picker.
-    pub fn readable_projects(&self) -> impl Iterator<Item = &Folder> {
-        self.shared_paths()
-            .filter(|_| self.online && self.inbound_paused != Some(true))
-    }
-
-    /// Navigation has no implicit preference for a more powerful grant. Once
-    /// remembered, a missing project requires another explicit user choice.
-    pub fn entry_project(&self, remembered: Option<&str>) -> Option<&Folder> {
-        if let Some(id) = remembered {
-            return self.resolve_folder(Some(id), Capability::Read);
-        }
-        if let Some(home) = self.readable_projects().find(|p| p.is_home) {
-            return Some(home);
-        }
-        let mut projects = self.readable_projects();
-        let only = projects.next()?;
-        projects.next().is_none().then_some(only)
-    }
-
-    /// Resolve once for the file tree, tools and Agent. Explicit requests never
-    /// drift to a sibling folder when an earlier grant disappears.
-    pub fn resolve_folder(&self, requested: Option<&str>, need: Capability) -> Option<&Folder> {
-        use crate::application::computers::Operation;
-        let eligible_folder = |folder: &&Folder| {
-            if self.managed_by.is_some() || self.id.starts_with("vm:") {
-                return self.online
-                    && self.state == "active"
-                    && folder.state == "active"
-                    && folder.access().allows(need);
-            }
-            let id = &folder.id;
-            self.availability(match need {
-                Capability::Read => Operation::Read(id),
-                Capability::Write => Operation::Write(id),
-                Capability::Agent => Operation::Agent(id),
-                Capability::Git => Operation::Git(id),
-                Capability::Shell => Operation::Terminal(id),
-            })
-            .ready()
-        };
-        let mut eligible = self.folders.iter().filter(eligible_folder);
-        match requested {
-            Some(id) => self.exact_folder(id).filter(eligible_folder),
-            None => eligible
-                .clone()
-                .find(|f| f.access().execution.agent)
-                .or_else(|| eligible.next()),
-        }
-    }
-}
-
-impl Folder {
-    pub fn access(&self) -> super::access::FolderAccess {
-        super::access::FolderAccess::from_grants(&self.capabilities)
-    }
-    pub fn paused(&self) -> bool {
-        self.state == "paused"
-    }
-    pub fn writable(&self) -> bool {
-        self.access().write
-    }
-    pub fn agent(&self) -> bool {
-        self.access().execution.agent
-    }
-}
-/// The catalog's computers with valid identities; names are display text.
-pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, ServerError> {
-    let devices = value["devices"]
-        .as_array()
-        .ok_or_else(|| ServerError::new("file_operation_failed"))?;
-    let mut seen = std::collections::HashSet::new();
-    Ok(devices
-        .iter()
-        .filter_map(|row| {
-            let mut d = serde_json::from_value::<Device>(row.clone()).ok()?;
-            if !uuid(&d.id)
-                || d.state == "revoked"
-                || row
-                    .get("registration_id")
-                    .is_some_and(|_| !d.registration_id.eq_ignore_ascii_case(&d.id))
-            {
-                return None;
-            }
-            d.id.make_ascii_lowercase();
-            d.registration_id = d.id.clone();
-            if let Some(identity) = row.get("device_id") {
-                let id = identity.as_str()?;
-                if id.starts_with("vm:") && id.len() > 3 {
-                    d.managed_by = Some("cloud".into());
-                    d.id = id.to_owned();
-                } else {
-                    if !uuid(id) || uuid::Uuid::parse_str(id).ok()?.is_nil() {
-                        return None;
-                    }
-                    d.id = id.to_ascii_lowercase();
-                }
-            }
-            seen.insert(d.id.clone()).then_some(d)
-        })
-        .map(|mut d| {
-            if let Some(routes) = &mut d.routes {
-                if !d.online {
-                    routes.clear();
-                }
-                d.online &= !routes.is_empty();
-            }
-            d.name = d.name.trim().chars().take(120).collect();
-            d.folders
-                .retain(|f| uuid(&f.id) && !f.name.trim().is_empty());
-            let personal_home =
-                d.managed_by.is_none() && d.folders.iter().filter(|f| f.is_home).count() == 1;
-            if d.client_disabled.iter().any(|key| key == "files") {
-                d.folders.clear();
-            }
-            if d.client_disabled.iter().any(|key| key == "exec") {
-                d.exec_grant = None;
-            }
-            for folder in &mut d.folders {
-                folder.capabilities.retain(|cap| {
-                    let key = match cap {
-                        Capability::Agent => "agent",
-                        Capability::Shell => "terminal",
-                        Capability::Git => "git",
-                        _ => return true,
-                    };
-                    !d.client_disabled.iter().any(|disabled| disabled == key)
-                });
-                folder.is_home &= personal_home;
-                folder.id = folder.id.to_lowercase();
-                folder.name = folder.name.trim().chars().take(120).collect();
-            }
-            d
-        })
-        .collect())
-}
-
-pub use po_transport::relay::{AccessGateway as Cloud, Socket, bytes};
-
-/// `normalize`: a Cloud refusal keeps its status; anything else is a lost network.
-pub fn auth_failure(error: &AuthError) -> ServerError {
-    if crate::cloud_access::devices::status::removal_code(error).is_some() {
-        // This computer was removed from the account: say so, not "folder unavailable".
-        return ServerError {
-            code: "computer_removed".into(),
-            status: 403,
-            outcome_unknown: false,
-        };
-    }
-    let status = match error {
-        AuthError::Http(status)
-        | AuthError::Service(status, _)
-        | AuthError::Response(status, ..) => *status,
-        AuthError::InvalidCredentials | AuthError::Expired => 401,
-        AuthError::Unavailable
-        | AuthError::Timeout
-        | AuthError::Cancelled
-        | AuthError::SessionChanged => 0,
-        _ => 400,
-    };
-    let code = match status {
-        0 => "network_unavailable",
-        403 | 404 => "folder_unavailable",
-        _ => "file_operation_failed",
-    };
-    ServerError {
-        code: code.into(),
-        status,
-        outcome_unknown: matches!(error, AuthError::OutcomeUnknown),
-    }
-}
-
-/// A caller failure happens before the target even gets a chance to authorize a folder.
-/// In particular a 403 here is not evidence that the folder was revoked.
-pub fn caller_failure(error: AuthError) -> ServerError {
-    let mut failure = auth_failure(&error);
-    if crate::cloud_access::devices::status::removal_code(&error).is_some() {
-        return failure;
-    }
-    failure.code = match error {
-        AuthError::SecureStorage => "caller_identity",
-        AuthError::Expired | AuthError::InvalidCredentials | AuthError::SessionChanged => {
-            "caller_session"
-        }
-        _ if failure.status == 401 => "caller_session",
-        _ if matches!(failure.status, 404 | 405 | 422) => "caller_protocol",
-        _ if matches!(failure.status, 0 | 502..=504) => "caller_network",
-        _ => "caller_registration",
-    }
-    .into();
-    // Registration did not write a file. An ambiguous response concerns only the registration.
-    failure.outcome_unknown = false;
-    failure
-}
-
-/// The access side through the account's broker.
-pub struct BrokerCloud {
-    pub broker: Arc<Broker>,
-    pub binding: Binding,
-    pub cancel: Cancellation,
-}
-impl BrokerCloud {
-    /// Sign the action and target together. Never fall back to legacy DELETE
-    /// on an older server, where it could also purge the computer's history.
-    fn access(&self, device: &str, action: &str) -> Result<Value, ServerError> {
-        if !uuid(device) {
-            return Err(ServerError::new("invalid_request"));
-        }
-        let headers = crate::cloud_access::devices::status::caller_headers_for_account(
-            &self.broker,
-            &self.binding,
-            &format!("{action}-access"),
-            device,
-            &self.cancel,
-        )
-        .map_err(|e| auth_failure(&e))?;
-        let request = ApiRequest {
-            idempotency_key: None,
-            method: reqwest::Method::POST,
-            path: format!("/hosts/devices/{device}/access/{action}"),
-            query: vec![],
-            body: None,
-        };
-        let result = self.broker.request_scoped_with_headers(
-            &self.binding,
-            &request,
-            &headers,
-            &self.cancel,
-        );
-        if let Err(ref error) = result {
-            crate::cloud_access::devices::status::note_signed_refusal(
-                &self.broker,
-                &self.binding,
-                &headers,
-                error,
-            );
-        }
-        result.map_err(|e| auth_failure(&e))
-    }
-
-    pub fn report_pause(&self, device: &str, paused: bool) -> Result<(), ServerError> {
-        let result = self.access(device, if paused { "pause" } else { "resume" })?;
-        if result["paused"] != paused {
-            return Err(ServerError::new("invalid_response"));
-        }
-        Ok(())
-    }
-
-    fn issue(
-        &self,
-        device: &str,
-        public_key: &str,
-        folder: Option<(&str, super::execute::Purpose)>,
-    ) -> Result<Value, ServerError> {
-        use super::execute::Purpose;
-        if !uuid(device) || folder.is_some_and(|(f, _)| !uuid(f)) {
-            return Err(ServerError::new("invalid_request"));
-        }
-        let mut body = json!({ "public_key": public_key });
-        let target = match folder {
-            Some((id, purpose)) => {
-                let field = match purpose {
-                    Purpose::Read => "read_folder_id",
-                    Purpose::Exec => "exec_folder_id",
-                    Purpose::Device => "exec_grant",
-                };
-                body[field] = json!(id);
-                format!("{}:{device}:{id}:{public_key}", purpose.prefix())
-            }
-            None => device.to_owned(),
-        };
-        let headers = crate::cloud_access::devices::status::caller_headers_for_account(
-            &self.broker,
-            &self.binding,
-            "ssh-certificate",
-            &target,
-            &self.cancel,
-        )
-        .map_err(caller_failure)?;
-        let request = ApiRequest {
-            idempotency_key: None,
-            method: reqwest::Method::POST,
-            path: format!("/hosts/devices/{device}/ssh-certificate"),
-            query: vec![],
-            body: Some(body),
-        };
-        let result = self.broker.request_scoped_with_headers(
-            &self.binding,
-            &request,
-            &headers,
-            &self.cancel,
-        );
-        if let Err(ref err) = result {
-            crate::cloud_access::devices::status::note_signed_refusal(
-                &self.broker,
-                &self.binding,
-                &headers,
-                err,
-            );
-        }
-        result.map_err(|e| auth_failure(&e))
-    }
-}
-
-impl Cloud for BrokerCloud {
-    fn catalog(&self) -> Result<Value, ServerError> {
-        let request = ApiRequest {
-            idempotency_key: None,
-            method: reqwest::Method::GET,
-            path: "/hosts".into(),
-            query: vec![],
-            body: None,
-        };
-        self.broker
-            .request_scoped(&self.binding, &request, &self.cancel)
-            .map_err(|e| {
-                let mut failure = auth_failure(&e);
-                if let Some(code) = crate::cloud_access::devices::status::removal_code(&e) {
-                    crate::cloud_access::devices::status::note_caller_refusal(&self.binding, &e);
-                    failure.code = code.into();
-                }
-                failure
-            })
-    }
-    fn certificate(&self, device: &str, public_key: &str) -> Result<Value, ServerError> {
-        self.issue(device, public_key, None)
-    }
-    fn device_certificate(
-        &self,
-        device: &str,
-        grant: &str,
-        key: &str,
-    ) -> Result<Value, ServerError> {
-        self.issue(device, key, Some((grant, super::execute::Purpose::Device)))
-    }
-
-    fn exec_certificate(
-        &self,
-        device: &str,
-        folder: &str,
-        public_key: &str,
-    ) -> Result<Value, ServerError> {
-        self.issue(
-            device,
-            public_key,
-            Some((folder, super::execute::Purpose::Exec)),
-        )
-    }
-
-    fn read_certificate(
-        &self,
-        device: &str,
-        folder: &str,
-        public_key: &str,
-    ) -> Result<Value, ServerError> {
-        self.issue(
-            device,
-            public_key,
-            Some((folder, super::execute::Purpose::Read)),
-        )
-    }
-
-    fn revoke(&self, device: &str) -> Result<Value, ServerError> {
-        let result = self.access(device, "revoke")?;
-        if result["revoked"].as_bool().is_none() {
-            return Err(ServerError::new("invalid_response"));
-        }
-        Ok(result)
-    }
-    fn origin(&self) -> url::Url {
-        let api = url::Url::parse(self.binding.environment.api()).expect("validated API");
-        url::Url::parse(&api.origin().ascii_serialization()).expect("origin")
-    }
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, ServerError> {
-        let device_scope;
-        let folder = if let Some(id) = url
-            .path()
-            .strip_prefix("/api/v1/hosts/devices/")
-            .and_then(|p| p.strip_suffix("/tunnel"))
-        {
-            device_scope = format!("device-exec-v1:{id}");
-            &device_scope
-        } else {
-            url.path()
-                .strip_prefix("/api/v1/hosts/folders/")
-                .and_then(|rest| rest.strip_suffix("/tunnel"))
-                .unwrap_or("")
-        };
-        let headers = crate::cloud_access::devices::status::caller_headers_for_account(
-            &self.broker,
-            &self.binding,
-            "tunnel",
-            folder,
-            &self.cancel,
-        )
-        .map_err(caller_failure)?;
-        let result =
-            self.broker
-                .host_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
-        if let Err(ref err) = result {
-            crate::cloud_access::devices::status::note_signed_refusal(
-                &self.broker,
-                &self.binding,
-                &headers,
-                err,
-            );
-        }
-        result
-            .map(|socket| Box::new(socket) as Box<dyn Socket>)
-            .map_err(|e| auth_failure(&e))
-    }
-}
+use crate::application::computers::{Device, RelayRoute, parse_catalog, valid_id};
+use po_transport::relay::{AccessGateway, Socket, bytes};
 
 /// Waits for the tunnel's `ready`; a refusal arrives as `{type: "error", code}`.
 async fn ready(socket: &mut Box<dyn Socket>) -> Result<(), ServerError> {
@@ -660,7 +107,7 @@ struct FolderSlot {
 type Slot = Arc<FolderSlot>;
 /// The access side's connections, one per folder.
 pub struct ServerConnections {
-    cloud: Arc<dyn Cloud>,
+    cloud: Arc<dyn AccessGateway>,
     slots: Mutex<HashMap<String, Slot>>,
     // Folder UUIDs are immutable within a deployment and account. Keep the
     // binding across tunnel eviction, for both the file and Agent channels.
@@ -670,7 +117,7 @@ pub struct ServerConnections {
     retry_delays: Vec<Duration>,
 }
 impl ServerConnections {
-    pub fn new(cloud: Arc<dyn Cloud>) -> Arc<Self> {
+    pub fn new(cloud: Arc<dyn AccessGateway>) -> Arc<Self> {
         let hosts = Arc::new(Self {
             cloud,
             slots: Mutex::default(),
@@ -726,7 +173,7 @@ impl ServerConnections {
     }
     async fn blocking<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&dyn Cloud) -> Result<T, ServerError> + Send + 'static,
+        work: impl FnOnce(&dyn AccessGateway) -> Result<T, ServerError> + Send + 'static,
     ) -> Result<T, ServerError> {
         let cloud = self.cloud.clone();
         tokio::task::spawn_blocking(move || work(cloud.as_ref()))
@@ -794,7 +241,7 @@ impl ServerConnections {
     /// Bind the exact target before passing a folder-only handle to a client.
     /// A new login uses a new pool. Reconnection must never change devices.
     pub fn bind_folder(&self, device: &str, folder: &str) -> Result<(), ServerError> {
-        if !uuid(device) || !uuid(folder) {
+        if !valid_id(device) || !valid_id(folder) {
             return Err(ServerError::new("invalid_request"));
         }
         let mut bindings = self.devices_by_folder.lock().unwrap();
@@ -822,7 +269,7 @@ impl ServerConnections {
         need: Capability,
     ) -> Result<(Access, Option<FolderScope>), ServerError> {
         let devices = self.catalog().await?;
-        let computer = target.is_some_and(|t| t.purpose == Purpose::Device);
+        let computer = target.is_some_and(|t| t.purpose == CertificateScope::Device);
         let mut owners = devices.iter().filter(|d| {
             if computer {
                 d.exec_grant.as_deref() == Some(folder)
@@ -852,13 +299,19 @@ impl ServerConnections {
         }
         let key = new_key();
         let (id, line) = (device.registration().to_owned(), public_line(&key));
-        use super::execute::Purpose;
+        use crate::cloud_access::authorization::CertificateScope;
         let scoped = target.map(|t| (folder.to_owned(), t.purpose));
         let issued = self
             .blocking(move |cloud| match scoped {
-                Some((grant, Purpose::Device)) => cloud.device_certificate(&id, &grant, &line),
-                Some((folder, Purpose::Exec)) => cloud.exec_certificate(&id, &folder, &line),
-                Some((folder, Purpose::Read)) => cloud.read_certificate(&id, &folder, &line),
+                Some((grant, CertificateScope::Device)) => {
+                    cloud.device_certificate(&id, &grant, &line)
+                }
+                Some((folder, CertificateScope::Exec)) => {
+                    cloud.exec_certificate(&id, &folder, &line)
+                }
+                Some((folder, CertificateScope::Read)) => {
+                    cloud.read_certificate(&id, &folder, &line)
+                }
                 None => cloud.certificate(&id, &line),
             })
             .await?;
@@ -913,8 +366,12 @@ impl ServerConnections {
         self.access_for(folder, Capability::Read).await
     }
 
-    async fn access_for(&self, folder: &str, need: Capability) -> Result<Arc<Access>, ServerError> {
-        if !uuid(folder) {
+    pub(super) async fn access_for(
+        &self,
+        folder: &str,
+        need: Capability,
+    ) -> Result<Arc<Access>, ServerError> {
+        if !valid_id(folder) {
             return Err(ServerError::new("invalid_request"));
         }
         let folder = folder.to_lowercase();
@@ -967,18 +424,6 @@ impl ServerConnections {
             .await
     }
 
-    pub async fn terminal(
-        &self,
-        folder: &str,
-        launcher: &str,
-        cols: u16,
-        rows: u16,
-    ) -> Result<super::ssh::RemoteSession, ServerError> {
-        self.access_for(folder, Capability::Shell)
-            .await?
-            .session(launcher, cols, rows)
-            .await
-    }
     /// Display only. Never interpret a peer's native path on this computer.
     pub fn display_path(&self, device: &str, folder: &str) -> Option<String> {
         let id = folder.to_ascii_lowercase();

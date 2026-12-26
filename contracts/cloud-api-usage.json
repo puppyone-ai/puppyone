@@ -241,7 +241,7 @@
       "method": "GET",
       "path": "/api/v1/hosts",
       "sources": [
-        "client/src/server_access/connections.rs:473",
+        "client/src/cloud_access/devices/mod.rs:52",
         "desktop/app/src/features/computers/server_connection.rs:1201",
         "shared/rust/transport/src/auth/service.rs:889"
       ]
@@ -278,7 +278,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/access/{param}",
       "sources": [
-        "client/src/server_access/connections.rs:383"
+        "client/src/cloud_access/devices/mod.rs:25"
       ]
     },
     {
@@ -419,7 +419,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "client/src/server_access/connections.rs:446"
+        "client/src/cloud_access/authorization/mod.rs:56"
       ]
     },
     {
@@ -727,7 +727,7 @@
       "method": "POST",
       "path": "/api/v1/projects/{param}/repository-context",
       "sources": [
-        "client/src/cloud_access/mod.rs:147"
+        "client/src/cloud_access/mod.rs:149"
       ]
     },
     {
@@ -735,7 +735,7 @@
       "path": "/api/v1/projects/{param}/workbench",
       "sources": [
         "client/src/cloud_access/agents.rs:234",
-        "client/src/cloud_access/mod.rs:96",
+        "client/src/cloud_access/mod.rs:98",
         "client/src/cloud_access/opening.rs:508",
         "client/src/cloud_access/opening.rs:531",
         "client/src/cloud_access/opening.rs:598",
@@ -857,14 +857,14 @@
     {
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
-        "client/src/server_access/connections.rs:896",
+        "client/src/server_access/connections.rs:349",
         "server/runtime/src/testing.rs:244"
       ]
     },
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "client/src/server_access/connections.rs:898"
+        "client/src/server_access/connections.rs:351"
       ]
     },
     {

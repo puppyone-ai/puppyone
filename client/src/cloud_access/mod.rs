@@ -1,6 +1,8 @@
 //! Authenticated access to PuppyOne Cloud.
 pub mod account;
+pub mod authorization;
 pub mod devices;
+pub mod gateway;
 pub mod projects;
 pub use po_transport::model_connections;
 pub mod agent;

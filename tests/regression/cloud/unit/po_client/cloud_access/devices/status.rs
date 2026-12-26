@@ -53,7 +53,7 @@ fn a_removed_sign_in_sends_nothing_more_until_the_person_signs_in_again() {
 }
 
 fn remote_failure_code(error: &AuthError) -> String {
-    crate::server_access::connections::auth_failure(error).code
+    crate::cloud_access::authorization::auth_failure(error).code
 }
 
 #[test]

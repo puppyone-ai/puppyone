@@ -1,7 +1,7 @@
 //! Passive projection for one catalog snapshot. Never open a connection during discovery.
-use crate::server_access::{
-    connections::{Device, Folder},
-    protocol::Capability,
+use crate::{
+    application::computers::{Device, Folder},
+    server_access::protocol::Capability,
 };
 pub use po_contracts::computer::{Availability, Module, Operation};
 

@@ -19,12 +19,14 @@ use po_server_runtime::{
     service::{Person, PersonSession, ServerService},
 };
 use super::{
-    protocol::GitRequest,
+    protocol::{GitRequest, Request},
     identity::{DeviceIdentity, KeyStore, MemoryKeys, Owner},
     lines::ServerError,
-    protocol::Request,
-    connections::{Cloud, FolderEvent, ServerConnections, Socket, runtime},
-    ssh::Output,
+    connections::{FolderEvent, ServerConnections, runtime},
+};
+use crate::{
+    cloud_access::gateway::{AccessGateway, Socket},
+    server_access::terminal::Output,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -234,7 +236,7 @@ impl Access {
     }
 }
 
-impl Cloud for Access {
+impl AccessGateway for Access {
     fn revoke(&self, device: &str) -> Result<Value, ServerError> {
         self.account
             .blocking("DELETE", &format!("/hosts/devices/{device}"), None)

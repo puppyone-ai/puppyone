@@ -1,30 +1,13 @@
 //! Computer CLI's access to a personal Host. The Desktop connection pool
 //! never lends this caller a channel or accepts its restricted connections.
-use super::{
-    lines::ServerError,
-    connections::{Device, ServerConnections},
-};
+use super::{lines::ServerError, connections::ServerConnections};
+use crate::application::computers::Device;
 use crate::agent::contract::session_port::ComputerShell;
 use crate::application::computers::Operation;
 use russh::ChannelMsg;
 pub mod cli;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Purpose {
-    Read,
-    Exec,
-    Device,
-}
-
-impl Purpose {
-    pub(super) fn prefix(self) -> &'static str {
-        match self {
-            Self::Read => "read-v1",
-            Self::Exec => "exec-v1",
-            Self::Device => "device-exec-v1",
-        }
-    }
-}
+use crate::cloud_access::authorization::CertificateScope;
 
 /// A choice made by the user. Names are for presentation only.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,12 +18,12 @@ pub struct Target {
     revision: i64,
     shell: ComputerShell,
     platform: String,
-    pub(super) purpose: Purpose,
+    pub(super) purpose: CertificateScope,
 }
 
 impl Target {
     pub fn folder_revision(&self) -> (String, i64) {
-        if self.purpose == Purpose::Device {
+        if self.purpose == CertificateScope::Device {
             (format!("device:{}", self.folder), 1)
         } else {
             (self.folder.clone(), self.revision)
@@ -63,23 +46,23 @@ impl Target {
             } else {
                 ComputerShell::Posix
             },
-            purpose: Purpose::Device,
+            purpose: CertificateScope::Device,
         })
     }
 
     pub fn resolve(device: &Device, folder: &str) -> Option<Self> {
-        Self::for_action(device, folder, Purpose::Exec)
+        Self::for_action(device, folder, CertificateScope::Exec)
     }
 
     pub fn readable(device: &Device, folder: &str) -> Option<Self> {
-        Self::for_action(device, folder, Purpose::Read)
+        Self::for_action(device, folder, CertificateScope::Read)
     }
 
-    fn for_action(device: &Device, folder: &str, purpose: Purpose) -> Option<Self> {
+    fn for_action(device: &Device, folder: &str, purpose: CertificateScope) -> Option<Self> {
         let operation = match purpose {
-            Purpose::Device => return Self::device(device).filter(|t| t.folder == folder),
-            Purpose::Read => Operation::Read(folder),
-            Purpose::Exec => Operation::ProjectExec(folder),
+            CertificateScope::Device => return Self::device(device).filter(|t| t.folder == folder),
+            CertificateScope::Read => Operation::Read(folder),
+            CertificateScope::Exec => Operation::ProjectExec(folder),
         };
         if !device.availability(operation).ready() {
             return None;
@@ -174,7 +157,10 @@ impl ExecClient<'_> {
         if !cli::valid_command(cmd) {
             return Err(ServerError::new("invalid_request"));
         }
-        if !matches!(target.purpose, Purpose::Exec | Purpose::Device) {
+        if !matches!(
+            target.purpose,
+            CertificateScope::Exec | CertificateScope::Device
+        ) {
             return Err(ServerError::new("not_allowed"));
         }
         let (access, _) = hosts.connect(&target.folder, Some(target)).await?;

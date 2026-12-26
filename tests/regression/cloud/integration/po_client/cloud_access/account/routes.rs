@@ -4,10 +4,12 @@ use po_transport::auth::{Error, Routes};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::{handshake, protocol::Role};
 use url::Url;
-use crate::server_access::{
-    protocol::Request,
-    connections::Cloud,
-    ssh::{Access, new_key, public_line},
+use crate::{
+    server_access::{
+        protocol::Request,
+        ssh::{Access, new_key, public_line},
+    },
+    cloud_access::gateway::AccessGateway,
 };
 use po_server_runtime::testing::{DEVICE, FOLDER, fake};
 use futures_util::StreamExt;

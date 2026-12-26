@@ -282,8 +282,8 @@ fn desktop(account: Account, payments: Payments) -> Handler {
                             return Err("The sign-in changed.".into());
                         }
                         return tokio::task::spawn_blocking(move || {
-                            use po_client::server_access::connections::{BrokerCloud, Cloud};
-                            let cloud = BrokerCloud {
+                            use po_client::cloud_access::gateway::{CloudGateway, AccessGateway};
+                            let cloud = CloudGateway {
                                 broker,
                                 binding,
                                 cancel: Default::default(),
@@ -1202,7 +1202,7 @@ impl LocalServerConnection {
                     &Cancellation::default(),
                 )
                 .map_err(failed)?;
-            let revision = po_client::server_access::connections::parse_catalog(&catalog)
+            let revision = po_client::application::computers::parse_catalog(&catalog)
                 .map_err(|e| e.code)?
                 .into_iter()
                 .find(|d| d.registration() == device && (!personal || d.state == "active"))

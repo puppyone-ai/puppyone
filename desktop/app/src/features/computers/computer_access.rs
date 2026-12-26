@@ -1,7 +1,7 @@
 //! Permissions are per folder. Online status belongs to the computer.
 use super::server_connection::LocalServerStatus;
 use crate::localization::{self, TimeUnit, t, tf};
-use po_client::server_access::{access::FolderAccess, connections::Device};
+use po_client::{server_access::access::FolderAccess, application::computers::Device};
 
 pub(crate) fn this_machine_label() -> &'static str {
     let os = crate::platform::conventions::Conventions::current().os;

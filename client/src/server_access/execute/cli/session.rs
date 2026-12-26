@@ -3,7 +3,7 @@
 use super::{ComputerShell, Target, invoke};
 use crate::agent::contract::session_port::ComputerReferences;
 use crate::platform::process::{COMPUTER_CONTEXT_ENV, MANAGED_AGENT_ENV};
-use crate::server_access::connections::Device;
+use crate::application::computers::Device;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},

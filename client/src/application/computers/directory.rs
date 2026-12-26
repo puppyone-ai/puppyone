@@ -1,6 +1,6 @@
 //! Account-scoped projection of the same registry used by desktop. No UI or FFI types.
 use crate::application::computers::{MachineRegistry, PeerView};
-use crate::server_access::connections::Device;
+use crate::application::computers::Device;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
