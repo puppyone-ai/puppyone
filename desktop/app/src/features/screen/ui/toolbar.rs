@@ -151,6 +151,14 @@ impl MachineScreen {
                     .child(res_heading),
             );
         if personal {
+            if self.can_preview_displays(cx) {
+                let screen = entity.clone();
+                menu = menu.item(
+                    MenuItem::new(tr("native.screen.multiView"))
+                        .checked(self.previews.enabled)
+                        .on_click(move |_, cx| screen.update(cx, |s, cx| s.toggle_previews(cx))),
+                );
+            }
             for (index, display) in displays.iter().enumerate() {
                 let id = display.id.clone();
                 let screen = entity.clone();
@@ -298,9 +306,9 @@ impl MachineScreen {
             .opacity(opacity)
             .when(in_modal, |d| {
                 d.rounded(px(visuals::corners().card))
-                    .bg(rgba(visuals::screen().toolbar))
+                    .bg(theme::screen_toolbar())
                     .border_1()
-                    .border_color(rgba(visuals::screen().toolbar_border))
+                    .border_color(theme::screen_toolbar_border())
             })
             .items_center()
             .justify_between()
@@ -352,17 +360,17 @@ impl MachineScreen {
         let can_screenshot = live_connected;
         let in_modal = self.expanded;
         let muted_ink = if in_modal {
-            rgba(visuals::screen().toolbar_text)
+            theme::screen_toolbar_text()
         } else {
             t.muted
         };
         let subtle_ink = if in_modal {
-            rgba(visuals::screen().toolbar_disabled)
+            theme::screen_toolbar_disabled()
         } else {
             t.subtle
         };
         let divider_color = if in_modal {
-            rgba(visuals::screen().toolbar_divider)
+            theme::screen_toolbar_divider()
         } else {
             t.border_subtle
         };
@@ -496,7 +504,7 @@ impl MachineScreen {
         // Fullscreen lightbox modal toggle button (always physically mounted).
         let expand_entity = entity.clone();
         let expand_color = if in_modal {
-            rgba(visuals::screen().toolbar_ink)
+            theme::screen_toolbar_ink()
         } else if can_display_menu {
             muted_ink
         } else {
@@ -609,9 +617,9 @@ impl MachineScreen {
             )
         } else if in_modal {
             (
-                rgba(visuals::screen().toolbar_button),
-                rgba(visuals::screen().toolbar_hover),
-                rgba(visuals::screen().toolbar_hover),
+                theme::screen_toolbar_button(),
+                theme::screen_toolbar_hover(),
+                theme::screen_toolbar_hover(),
                 if power_disabled {
                     subtle_ink
                 } else {

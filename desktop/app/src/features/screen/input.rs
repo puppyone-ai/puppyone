@@ -54,6 +54,9 @@ pub(super) fn map_pointer(
     let fit = fit_rect(vw, vh, fw, fh)?;
     let local_x = f32::from(position.x - bounds.origin.x) - fit.x;
     let local_y = f32::from(position.y - bounds.origin.y) - fit.y;
+    if !(0.0..fit.width).contains(&local_x) || !(0.0..fit.height).contains(&local_y) {
+        return None;
+    }
     let rx = ((local_x / fit.width) * (fw as f32))
         .floor()
         .clamp(0., (fw.saturating_sub(1)) as f32) as u16;

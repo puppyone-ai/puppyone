@@ -5,8 +5,6 @@
     "src/app/cloud_members_ui.rs: colour literal outside theme.rs": 1,
     "src/features/chat_session/ui/theme.rs: colour literal outside theme.rs": 7,
     "src/features/cloud/mod.rs: `pub mod agent_compute` exposes internals; export its items": 1,
-    "src/features/screen/ui/stage.rs: colour literal outside theme.rs": 19,
-    "src/features/screen/ui/toolbar.rs: colour literal outside theme.rs": 9,
     "src/file_bench/viewers/code/extension.rs: colour literal outside theme.rs": 1,
     "src/file_bench/viewers/code/lexical.rs: colour literal outside theme.rs": 1,
     "src/ui/agent_brands.rs: makes a picture outside its owner; ask ui::media::pictures": 1,

@@ -131,8 +131,8 @@ impl MachineScreen {
             return None;
         }
         let pose = shown.pose;
-        let stage = layout.stage;
-        let clip = stage;
+        let clip = layout.stage;
+        let stage = self.primary_stage(clip);
         if clip.w <= 0. {
             return None;
         }
@@ -195,7 +195,7 @@ impl MachineScreen {
                         div()
                             .absolute()
                             .inset_0()
-                            .bg(theme::alpha(rgba(visuals::screen().flash), shutter_alpha)),
+                            .bg(theme::alpha(theme::screen_flash(), shutter_alpha)),
                     )
                 })
                 .when(veil_alpha > 0.005, |d| {
@@ -203,7 +203,7 @@ impl MachineScreen {
                         div()
                             .absolute()
                             .inset_0()
-                            .bg(theme::alpha(rgba(visuals::screen().curtain), veil_alpha)),
+                            .bg(theme::alpha(theme::screen_curtain(), veil_alpha)),
                     )
                 })
                 .when(scanline_alpha > 0.005, |d| {
@@ -215,10 +215,10 @@ impl MachineScreen {
                             .items_center()
                             .justify_center()
                             .child(
-                                div().w_full().h(px(2.)).bg(theme::alpha(
-                                    rgba(visuals::screen().flash),
-                                    scanline_alpha,
-                                )),
+                                div()
+                                    .w_full()
+                                    .h(px(2.))
+                                    .bg(theme::alpha(theme::screen_flash(), scanline_alpha)),
                             ),
                     )
                 })
@@ -301,7 +301,15 @@ impl MachineScreen {
                         "hosts.screen.disabled"
                     }
                     Some(po_client::server_access::screen::ScreenFailure::NoDesktop) => {
-                        "hosts.screen.noDesktop"
+                        if self
+                            .capabilities
+                            .as_ref()
+                            .is_some_and(|caps| !caps.displays.is_empty())
+                        {
+                            "native.screen.chooseAnother"
+                        } else {
+                            "hosts.screen.noDesktop"
+                        }
                     }
                     Some(po_client::server_access::screen::ScreenFailure::Busy) => {
                         "hosts.screen.busy"
@@ -382,9 +390,9 @@ impl MachineScreen {
                     .child(
                         div()
                             .text_size(px(visuals::labels().meta))
-                            .text_color(rgba(visuals::screen().hint))
+                            .text_color(theme::screen_hint())
                             .group_hover("cloud-screen-live", |s| {
-                                s.text_color(rgba(visuals::screen().hint_hover))
+                                s.text_color(theme::screen_hint_hover())
                             })
                             .child(caption),
                     ),
@@ -427,9 +435,9 @@ impl MachineScreen {
                 d.track_focus(&self.focus)
                     .rounded(px(visuals::corners().button))
                     .border_1()
-                    .border_color(rgba(visuals::screen().frame_border))
+                    .border_color(theme::screen_frame_border())
                     .shadow(vec![BoxShadow {
-                        color: rgba(visuals::screen().modal_shadow).into(),
+                        color: theme::screen_modal_shadow().into(),
                         offset: point(px(0.), px(20.)),
                         blur_radius: px(48.),
                         spread_radius: px(0.),
@@ -483,7 +491,10 @@ impl MachineScreen {
             .top(px(if inline { 0. } else { clip.y }))
             .w(px(clip.w))
             .h(px(clip.h))
-            .when(shown.moving || inline, |d| d.overflow_hidden());
+            .when(shown.moving || inline, |d| d.overflow_hidden())
+            .when(on_stage, |d| {
+                d.children(self.preview_strip(entity, clip, cx))
+            });
         if self.expanded {
             let dismiss_bg = entity.clone();
             let dismiss_btn = entity.clone();
@@ -491,7 +502,7 @@ impl MachineScreen {
                 container
                     .id("cloud-screen-modal-backdrop")
                     .debug_selector(|| "cloud-screen-modal-backdrop".into())
-                    .bg(theme::alpha(rgba(visuals::screen().backdrop), pose.opacity))
+                    .bg(theme::alpha(theme::screen_backdrop(), pose.opacity))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         dismiss_bg.update(cx, |s, cx| s.set_expanded(false, cx));
@@ -508,13 +519,13 @@ impl MachineScreen {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(rgba(visuals::screen().close_fill))
+                            .bg(theme::screen_close_fill())
                             .border_1()
-                            .border_color(rgba(visuals::screen().action_border))
+                            .border_color(theme::screen_action_border())
                             .cursor(theme::clickable_cursor())
                             .hover(|s| {
-                                s.bg(rgba(visuals::screen().action_border))
-                                    .border_color(rgba(visuals::screen().close_border_hover))
+                                s.bg(theme::screen_action_border())
+                                    .border_color(theme::screen_close_border_hover())
                             })
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(move |_, _, cx| {
@@ -525,7 +536,7 @@ impl MachineScreen {
                                 Icon::new("x")
                                     .with_size(px(16.))
                                     .stroke(2.)
-                                    .color(rgba(visuals::screen().close_ink)),
+                                    .color(theme::screen_close_ink()),
                             ),
                     )
                     .child(screen)
@@ -669,7 +680,7 @@ fn monitor_notice(
                 .max_w(px(300.))
                 .text_size(px(visuals::labels().tag))
                 .line_height(relative(1.45))
-                .text_color(rgba(visuals::screen().caption))
+                .text_color(theme::screen_caption())
                 .text_center()
                 .child(message),
         );
@@ -682,17 +693,17 @@ fn monitor_notice(
                 .py(px(visuals::spacing().tight))
                 .rounded(px(metric::CONTROL_RADIUS))
                 .border_1()
-                .border_color(rgba(visuals::screen().action_border))
-                .bg(rgba(visuals::screen().action_fill))
+                .border_color(theme::screen_action_border())
+                .bg(theme::screen_action_fill())
                 .text_size(px(visuals::labels().meta))
                 .text_color(if disabled {
-                    rgba(visuals::screen().action_disabled)
+                    theme::screen_action_disabled()
                 } else {
-                    rgba(visuals::screen().action_ink)
+                    theme::screen_action_ink()
                 })
                 .when(!disabled, |d| {
                     d.cursor(theme::clickable_cursor())
-                        .hover(|s| s.bg(rgba(visuals::screen().frame_border)))
+                        .hover(|s| s.bg(theme::screen_frame_border()))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();

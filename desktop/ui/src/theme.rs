@@ -461,6 +461,73 @@ pub fn screen_overlay_ink() -> Rgba {
 pub fn screen_overlay_muted() -> Rgba {
     rgba(visuals::screen().muted)
 }
+// Dedicated monitor controls and overlays follow the active visual style.
+pub fn screen_action_border() -> Rgba {
+    rgba(visuals::screen().action_border)
+}
+pub fn screen_action_disabled() -> Rgba {
+    rgba(visuals::screen().action_disabled)
+}
+pub fn screen_action_fill() -> Rgba {
+    rgba(visuals::screen().action_fill)
+}
+pub fn screen_action_ink() -> Rgba {
+    rgba(visuals::screen().action_ink)
+}
+pub fn screen_backdrop() -> Rgba {
+    rgba(visuals::screen().backdrop)
+}
+pub fn screen_caption() -> Rgba {
+    rgba(visuals::screen().caption)
+}
+pub fn screen_close_border_hover() -> Rgba {
+    rgba(visuals::screen().close_border_hover)
+}
+pub fn screen_close_fill() -> Rgba {
+    rgba(visuals::screen().close_fill)
+}
+pub fn screen_close_ink() -> Rgba {
+    rgba(visuals::screen().close_ink)
+}
+pub fn screen_curtain() -> Rgba {
+    rgba(visuals::screen().curtain)
+}
+pub fn screen_flash() -> Rgba {
+    rgba(visuals::screen().flash)
+}
+pub fn screen_frame_border() -> Rgba {
+    rgba(visuals::screen().frame_border)
+}
+pub fn screen_hint_hover() -> Rgba {
+    rgba(visuals::screen().hint_hover)
+}
+pub fn screen_modal_shadow() -> Rgba {
+    rgba(visuals::screen().modal_shadow)
+}
+pub fn screen_toolbar() -> Rgba {
+    rgba(visuals::screen().toolbar)
+}
+pub fn screen_toolbar_border() -> Rgba {
+    rgba(visuals::screen().toolbar_border)
+}
+pub fn screen_toolbar_button() -> Rgba {
+    rgba(visuals::screen().toolbar_button)
+}
+pub fn screen_toolbar_disabled() -> Rgba {
+    rgba(visuals::screen().toolbar_disabled)
+}
+pub fn screen_toolbar_divider() -> Rgba {
+    rgba(visuals::screen().toolbar_divider)
+}
+pub fn screen_toolbar_hover() -> Rgba {
+    rgba(visuals::screen().toolbar_hover)
+}
+pub fn screen_toolbar_ink() -> Rgba {
+    rgba(visuals::screen().toolbar_ink)
+}
+pub fn screen_toolbar_text() -> Rgba {
+    rgba(visuals::screen().toolbar_text)
+}
 /// The quietest words on a dark monitor.
 pub fn screen_hint() -> Rgba {
     rgba(visuals::screen().hint)

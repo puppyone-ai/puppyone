@@ -163,6 +163,7 @@ impl MachineScreen {
                                     return false;
                                 }
                                 s.billing_requested = false;
+                                s.previews.targets = session.previews;
                                 if let Some(caps) = session.capabilities {
                                     // Pin even the initial default display. A reordered
                                     // list must not redirect a retry to another monitor.
@@ -447,7 +448,8 @@ impl MachineScreen {
         };
         // VideoToolbox publishes the frame before the transport calls
         // on_connected. A static desktop may not send a second frame.
-        if self.phase == StreamPhase::Connecting {
+        let first_frame = self.phase == StreamPhase::Connecting;
+        if first_frame {
             self.phase = StreamPhase::Connected;
             if let Some(key) = self.bound_machine() {
                 self.forget(&key, cx);
@@ -455,6 +457,9 @@ impl MachineScreen {
             crate::platform::diagnostics::note("[cloud-screen] first frame presented", &[]);
         }
         self.present_surface(surface, cx);
+        if first_frame {
+            self.start_previews(cx);
+        }
     }
 
     pub(super) fn present_surface(&mut self, surface: ScreenSurface, cx: &mut Context<Self>) {
@@ -499,6 +504,8 @@ impl MachineScreen {
 
     fn detach_transport(&mut self, cx: &mut Context<Self>) {
         self.release_control(cx);
+        self.previews.detach(cx);
+        self.live_display_rect.set(None);
         self.command_tx = None;
         self.capabilities = None;
         self.transport = None;
@@ -522,6 +529,7 @@ impl MachineScreen {
     /// Terminal failures (including permission denial) must not leave even
     /// the wall thumbnail behind.
     fn teardown_active_handles(&mut self, cx: &mut Context<Self>) {
+        self.previews.enabled = false;
         self.detach_transport(cx);
         if let Some(old) = self.surface.take() {
             old.drop_gpu_resources(cx);
@@ -532,6 +540,7 @@ impl MachineScreen {
     pub(super) fn teardown_session(&mut self, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
         self.session_task = None;
+        self.previews.enabled = false;
         self.detach_transport(cx);
         if let Some(old) = self.surface.take() {
             self.remember_frame(&old, cx);

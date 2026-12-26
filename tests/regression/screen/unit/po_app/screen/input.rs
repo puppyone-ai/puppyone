@@ -17,6 +17,13 @@ fn fit_rect_and_pointer_mapping_letterbox_accurately() {
     assert!((fit.width - 1000.).abs() < 0.01);
     assert!((fit.height - 562.5).abs() < 0.01);
     assert!((fit.y - 218.75).abs() < 0.01);
+    // The margins around a wide or portrait display are not remote pixels.
+    let corner = Point {
+        x: px(110.),
+        y: px(60.),
+    };
+    assert_eq!(map_pointer(bounds, corner, 1920, 1080), None);
+    assert_eq!(map_pointer(bounds, corner, 1080, 1920), None);
 
     assert_eq!(
         map_pointer(

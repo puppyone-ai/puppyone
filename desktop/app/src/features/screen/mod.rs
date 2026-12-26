@@ -11,6 +11,7 @@
 #[path = "../../../../../tests/regression/screen/component/po_app/screen/first_frame.rs"]
 mod component_tests;
 mod input;
+mod previews;
 mod session;
 mod ui;
 
@@ -110,6 +111,7 @@ pub struct MachineScreen {
     /// Memory only; the overview never connects to refresh it.
     seen: std::collections::HashMap<po_client::application::computers::ConnectionTarget, Seen>,
     display_id: Option<String>,
+    previews: previews::Previews,
     capabilities: Option<po_client::server_access::screen::ScreenCapabilities>,
     failure: Option<po_client::server_access::screen::ScreenFailure>,
     target: Option<SandboxTarget>,
@@ -217,6 +219,10 @@ impl MachineScreen {
         })
         .detach();
         cx.on_release(|s, cx| {
+            s.previews.detach(cx);
+            if let Some(stop) = s.stream_cancel.take() {
+                stop.cancel();
+            }
             if let Some(old) = s.surface.take() {
                 old.drop_gpu_resources(cx);
             }
@@ -239,6 +245,7 @@ impl MachineScreen {
             personal: None,
             seen: Default::default(),
             display_id: None,
+            previews: Default::default(),
             capabilities: None,
             failure: None,
             target: None,
@@ -782,6 +789,8 @@ impl MachineScreen {
             self.forget(&key, cx);
         }
         self.display_sleeping = true;
+        self.previews.stop(cx);
+        self.previews.enabled = false;
         self.resolution_menu_open = false;
         self.shutter_flash = None;
         self.release_control(cx);
@@ -1070,7 +1079,7 @@ impl MachineScreen {
     /// The zoom ends on the actual picture, not twelve pixels outside it.
     pub(crate) fn monitor_picture(&self, stage: Rect) -> Rect {
         let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
-        Pose::in_drawer(stage, aspect, false).rect
+        Pose::in_drawer(self.primary_stage(stage), aspect, false).rect
     }
 
     fn render_inline(&self, entity: &Entity<Self>, stage: Rect, cx: &App) -> Option<AnyElement> {
@@ -1079,7 +1088,7 @@ impl MachineScreen {
             return None;
         }
         let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
-        let pose = Pose::in_drawer(stage, aspect, self.template_controls());
+        let pose = Pose::in_drawer(self.primary_stage(stage), aspect, self.template_controls());
         let layout = ScreenLayout {
             stage,
             shown: Some(Shown {
@@ -1117,7 +1126,7 @@ impl MachineScreen {
             stage.h - 2. * pad,
         );
         let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
-        Pose::in_drawer(stage, aspect, separate).rect
+        Pose::in_drawer(self.primary_stage(stage), aspect, separate).rect
     }
 
     /// The machine this screen is bound to now, as the overview names it.
@@ -1192,8 +1201,10 @@ impl MachineScreen {
             return;
         }
         // Retire the old image before changing its identity. Never relabel it.
+        let multi = self.previews.enabled;
         self.teardown_session(cx);
         self.forget_bound_frame(cx);
+        self.previews.enabled = multi;
         self.display_id = Some(id.to_owned());
         self.capabilities = None;
         self.reconcile_stream(cx);
@@ -1334,9 +1345,9 @@ impl MachineScreen {
                 Place::Away
             };
             let target = if self.expanded {
-                Pose::at_modal(place, stage, aspect)
+                Pose::at_modal(place, self.primary_stage(stage), aspect)
             } else {
-                Pose::at(place, stage, aspect)
+                Pose::at(place, self.primary_stage(stage), aspect)
             };
             Some(self.motion.borrow_mut().frame(place, target, animate, now))
         } else {
@@ -1522,9 +1533,9 @@ impl MachineScreen {
         );
         let aspect = motion::aspect(self.frame_dims().or(self.last_frame_dims));
         Some(if self.expanded {
-            motion::on_stage_modal(stage, aspect)
+            motion::on_stage_modal(self.primary_stage(stage), aspect)
         } else {
-            motion::on_stage(stage, aspect)
+            motion::on_stage(self.primary_stage(stage), aspect)
         })
     }
 

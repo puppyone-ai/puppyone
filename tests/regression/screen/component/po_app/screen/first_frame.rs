@@ -17,7 +17,7 @@ async fn wait_for_account(cx: &mut TestAppContext, expected: Status) {
     .await;
 }
 
-async fn install_screen_account(cx: &mut TestAppContext) -> (Arc<Broker>, Binding) {
+pub(super) async fn install_screen_account(cx: &mut TestAppContext) -> (Arc<Broker>, Binding) {
     // Restore and sign-out publish from OS threads. Let GPUI process each
     // transition on this test's executor before the window or test goes away.
     cx.executor().allow_parking();
