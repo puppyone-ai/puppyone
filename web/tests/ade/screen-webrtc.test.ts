@@ -118,7 +118,7 @@ function connect() {
   let socket!: FakeSocket;
   let peer!: FakePeer;
   const video = fakeVideo();
-  const callbacks = { onConnected: vi.fn(), onVideoFrame: vi.fn(), onDisconnected: vi.fn() };
+  const callbacks = { onConnected: vi.fn(), onVideoFrame: vi.fn(), onStats: vi.fn(), onDisconnected: vi.fn() };
   const client = new WebRtcScreenClient('p1', TICKET, callbacks, {
     socket: (url, protocols) => (socket = new FakeSocket(url, protocols)) as unknown as WebSocket,
     peer: config => (peer = new FakePeer(config)) as unknown as RTCPeerConnection,
@@ -138,6 +138,8 @@ describe('Cloud Screen over WebRTC (desktop screen/transport/webrtc)', () => {
   it('uses WebRTC only when the session offers it and the browser has it', () => {
     vi.stubGlobal('RTCPeerConnection', FakePeer);
     expect(offersWebRtc(TICKET)).toBe(true);
+    expect(offersWebRtc({ ...TICKET, ice_servers: [] })).toBe(false);
+    expect(offersWebRtc({ ...TICKET, ice_servers: [{ urls: ['stun:test'] }] })).toBe(false);
     expect(offersWebRtc({ ...TICKET, transports: ['vnc'] })).toBe(false);
     expect(offersWebRtc({ ...TICKET, signal_protocol: undefined })).toBe(false);
   });
@@ -168,7 +170,9 @@ describe('Cloud Screen over WebRTC (desktop screen/transport/webrtc)', () => {
     expect(peer.remote).toEqual({ type: 'answer', sdp: 'v=0 answer' });
     expect(peer.added).toEqual([{ candidate: 'candidate:1', sdpMid: '0', sdpMLineIndex: 0 }]);
 
-    peer.onicecandidate?.({ candidate: { candidate: 'candidate:local', sdpMid: '0', sdpMLineIndex: 0 } });
+    peer.onicecandidate?.({ candidate: { type: 'host', candidate: 'host' } });
+    expect(socket.sent).toHaveLength(1);
+    peer.onicecandidate?.({ candidate: { type: 'relay', candidate: 'candidate:local', sdpMid: '0', sdpMLineIndex: 0 } });
     expect(socket.sent.at(-1)).toEqual({ type: 'ice', candidate: 'candidate:local', sdp_mid: '0', sdp_mline_index: 0 });
 
     client.sendCommand({ kind: 'resize', width: 1440, height: 900 });
@@ -213,5 +217,59 @@ describe('Cloud Screen over WebRTC (desktop screen/transport/webrtc)', () => {
     peer.connectionState = 'failed';
     peer.onconnectionstatechange?.({});
     expect(callbacks.onDisconnected).toHaveBeenCalledWith('WebRTC failed', false);
+  });
+
+  it('distinguishes actual video frames from the encoder and expires old sender reports', async () => {
+    vi.useFakeTimers();
+    const { client, peer, video, callbacks } = connect();
+    peer.ontrack?.({ streams: [{}] });
+    peer.channel.onmessage?.({ data: '{"t":"s","fps":30,"br":4000,"loss":2,"encode_us":8217}' });
+    peer.channel.onmessage?.({ data: '{"t":"s","fps":-1}' });
+    video.frame(1920, 1246);
+    video.frame(1920, 1246);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(callbacks.onStats).toHaveBeenCalledWith(expect.objectContaining({
+      transport: 'webrtc', encoding: 'H.264', fps: 2,
+      sender: expect.objectContaining({ encoderFps: 30, targetKbps: 4000, lossPermille: 2, encodeUs: 8217 }),
+    }));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(callbacks.onStats).toHaveBeenLastCalledWith(expect.objectContaining({ fps: 0, sender: undefined }));
+    client.close();
+  });
+
+  it('will not revive a closed viewer with late stats, media or input', async () => {
+    vi.useFakeTimers();
+    const { client, peer, video, callbacks } = connect();
+    let finish!: (value: Map<unknown, unknown>) => void;
+    peer.getStats = vi.fn(() => new Promise<Map<unknown, unknown>>(resolve => { finish = resolve; }));
+    peer.ontrack?.({ streams: [{}] });
+    video.frame(640, 480);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(peer.getStats).toHaveBeenCalledOnce();
+    client.close();
+    finish(new Map());
+    await vi.advanceTimersByTimeAsync(1);
+    peer.ontrack?.({ streams: [{}] });
+    peer.channel.open();
+    expect(video.srcObject).toBeNull();
+    expect(peer.channel.sent).toEqual([]);
+    expect(callbacks.onStats).not.toHaveBeenCalled();
+  });
+
+  it('closes the peer on failed startup and bounds ICE received before the answer', () => {
+    const peer = new FakePeer({});
+    expect(() => new WebRtcScreenClient('p1', TICKET, {
+      onConnected: vi.fn(), onVideoFrame: vi.fn(), onDisconnected: vi.fn(),
+    }, {
+      socket: () => { throw new Error('expired ticket'); },
+      peer: () => peer as unknown as RTCPeerConnection,
+      video: () => fakeVideo() as unknown as HTMLVideoElement,
+    })).toThrow('expired ticket');
+    expect(peer.closed).toBe(true);
+
+    const viewer = connect();
+    for (let i = 0; i < 130; i++) viewer.socket.deliver({ type: 'ice', candidate: `ice-${i}` });
+    expect(viewer.callbacks.onDisconnected).toHaveBeenCalledExactlyOnceWith('Too many pending ICE candidates', true);
+    expect(viewer.peer.closed).toBe(true);
   });
 });

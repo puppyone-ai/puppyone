@@ -1,9 +1,7 @@
 import { adeT } from '@/client/application/localization/messages';
 import type { ComputeState, WorkbenchSandboxInfo } from '../cloudComputers/types';
-import {
-  RfbWebSocketClient,
-  type RfbDiagnosticsStats,
-} from '@/client/server_access/screen/rfbClient';
+import { RfbWebSocketClient } from '@/client/server_access/screen/rfbClient';
+import type { ScreenDiagnostics } from '@/client/server_access/screen/diagnostics';
 import type { RfbFramebuffer } from '@/client/server_access/screen/rfbDecoder';
 import {
   WebRtcScreenClient,
@@ -53,7 +51,7 @@ export interface ScreenRuntimeSnapshot {
   expanded: boolean;
   frameDims: [number, number];
   requestedRes: [number, number];
-  stats: RfbDiagnosticsStats | null;
+  stats: ScreenDiagnostics | null;
   transportKind: 'webrtc' | 'rfb' | null;
   statusError: string | null;
   inspecting: Readonly<Record<string, boolean>>;
@@ -153,7 +151,7 @@ export function openTransportClient(opts: {
   onConnected: (w: number, h: number) => void;
   paintFrame: (fb: RfbFramebuffer) => void;
   paintVideo: (video: HTMLVideoElement) => void;
-  onStats: (stats: RfbDiagnosticsStats) => void;
+  onStats: (stats: ScreenDiagnostics) => void;
   onDisconnected: (info: { reason: string; webrtcNeverShowed: boolean }) => void;
 }): { client: ScreenTransportClient; kind: 'webrtc' | 'rfb' } {
   if (opts.preferWebRtc && offersWebRtc(opts.ticket)) {

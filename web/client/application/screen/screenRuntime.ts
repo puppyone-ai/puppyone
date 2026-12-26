@@ -537,7 +537,7 @@ export class AdeScreenRuntime {
           },
         });
         this.client = opened.client;
-        this.emit({ transportKind: opened.kind });
+        this.emit({ transportKind: opened.kind, stats: null });
       })
       .catch(err => {
         if (!isCurrent()) return;
@@ -746,5 +746,5 @@ export class AdeScreenRuntime {
   }
 }
 
-export type { RfbDiagnosticsStats } from '../../server_access/screen/rfbClient';
+export type { ScreenDiagnostics } from '../../server_access/screen/diagnostics';
 export { domButtonBit, mapPointer, type ScreenInputState } from '../../server_access/screen/keys';

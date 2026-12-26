@@ -30,12 +30,17 @@ vi.mock('@/client/server_access/screen/webrtcClient', () => ({ offersWebRtc: () 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // jsdom has no native 2D surface. Exercise the headless path explicitly.
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   clients.length = 0;
   for (const id of Object.keys(agentCompute)) delete agentCompute[id];
   ticket.mockResolvedValue({});
   pool.wakeForScreen.mockResolvedValue(null);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it('does not use a running file workspace as permission to open a Screen ticket', async () => {
   const { rerender } = render(<DrawerScreenPane projectId="a" />);

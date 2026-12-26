@@ -3,6 +3,7 @@
 import { ticketSocket } from '../api';
 import type { ScreenSessionTicket } from '../../application/screen/ticket';
 import type { RfbCommand } from './keys';
+import type { ScreenDiagnostics } from './diagnostics';
 import {
   ENC_COMPRESS_LEVEL_2,
   ENC_CONTINUOUS_UPDATES,
@@ -26,14 +27,6 @@ import {
   encodeSetDesktopSize,
 } from './rfbDecoder';
 import { canDecodeTightJpeg, decodeTightRect } from './rfbTight';
-
-export interface RfbDiagnosticsStats {
-  fps: number;
-  rttMs: number | null;
-  encoding: string;
-  continuousUpdates: boolean;
-  fenceSupported: boolean;
-}
 
 class SocketByteReader {
   private buf = new Uint8Array(0);
@@ -154,7 +147,7 @@ function buildInitBatch(width: number, height: number): Uint8Array {
 export interface RfbClientCallbacks {
   onConnected: (width: number, height: number) => void;
   onFrame: (fb: RfbFramebuffer) => void;
-  onStats?: (stats: RfbDiagnosticsStats) => void;
+  onStats?: (stats: ScreenDiagnostics) => void;
   onDisconnected: (reason?: string) => void;
 }
 
@@ -226,6 +219,7 @@ export class RfbWebSocketClient {
     const now = Date.now();
     this.frameTimestamps = this.frameTimestamps.filter(t => now - t <= 1000);
     this.callbacks.onStats({
+      transport: 'rfb',
       fps: this.frameTimestamps.length,
       rttMs: this.rttMs,
       encoding: this.lastEncoding,

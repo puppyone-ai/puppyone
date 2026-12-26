@@ -42,12 +42,12 @@ export function openScreen(
         input(next ? activate : next);
       },
     });
-    ws.onclose = () => fail('closed');
+    ws.onclose = () => { if (!signal.aborted) fail('closed'); };
     let queue = Promise.resolve();
     ws.onmessage = event => {
       queue = queue.then(async () => {
         if (!signal.aborted) await accept(JSON.parse(event.data));
-      }).catch(error => fail(error.message));
+      }).catch(error => { if (!signal.aborted) fail(error.message); });
     };
   }
   void open().catch(() => { if (!signal.aborted) fail('closed'); });

@@ -89,6 +89,8 @@ vi.mock('@/features/ade/store/adeRuntime', () => ({ useAdeRuntime: () => runtime
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // jsdom has no native 2D surface. Exercise the headless path explicitly.
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   mocks.clients.length = 0;
   poolState.agentCompute = {};
   poolState.sandbox = {};
@@ -99,6 +101,7 @@ beforeEach(() => {
 afterEach(() => {
   sharedScreen.dispose();
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe('SharedMachineScreen continuity, first-frame safety, resize and billing (S02–S13 / B01–B04)', () => {

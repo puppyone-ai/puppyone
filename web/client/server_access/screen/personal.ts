@@ -1,7 +1,7 @@
 import { createPeer } from '../../browser/realtime';
 import type { DisplaySelection } from '@/packages/client-wasm/client_core';
 import { loadedClient, loadClient } from '@/client/bindings/runtime';
-import { screenPeerConfig } from './screenRelay';
+import { MAX_PENDING_ICE, screenPeerConfig } from './screenRelay';
 
 export type Display = { id: string };
 export type Subscription = { id: string; limit: number; display: string };
@@ -53,6 +53,7 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
     selection?.free();
     selection = undefined;
     onInput?.(undefined);
+    local.length = pending.length = 0;
     peer?.close();
     video.srcObject = null;
   }, { once: true });
@@ -95,7 +96,7 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
       }
     };
     pc.onicecandidate = ({ candidate }) => {
-      if (candidate?.type !== 'relay') return;
+      if (signal.aborted || candidate?.type !== 'relay') return;
       const ice = {
         type: 'ice', candidate: candidate.candidate,
         sdp_mid: candidate.sdpMid, sdp_mline_index: candidate.sdpMLineIndex,
@@ -159,11 +160,15 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
     if (message.type === 'session') return negotiate(message);
     if (message.type === 'answer' && peer) {
       await peer.setRemoteDescription({ type: 'answer', sdp: message.sdp });
-      for (const candidate of pending.splice(0)) await peer.addIceCandidate(candidate);
+      for (const candidate of pending.splice(0)) {
+        if (signal.aborted) return;
+        await peer.addIceCandidate(candidate);
+      }
     } else if (message.type === 'ice' && peer && message.candidate) {
       const ice = { candidate: message.candidate, sdpMid: message.sdp_mid, sdpMLineIndex: message.sdp_mline_index };
       if (peer.remoteDescription) await peer.addIceCandidate(ice);
-      else pending.push(ice);
+      else if (pending.length < MAX_PENDING_ICE) pending.push(ice);
+      else throw new Error('relay');
     }
   };
 }

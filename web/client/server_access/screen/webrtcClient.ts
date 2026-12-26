@@ -13,10 +13,10 @@
  */
 import { ticketSocket } from '../api';
 import { createPeer, peerSupported } from '../../browser/realtime';
-import { screenPeerConfig } from './screenRelay';
+import { MAX_PENDING_ICE, relaysForScreen, screenPeerConfig } from './screenRelay';
 import type { RfbCommand } from './keys';
 import type { ScreenSessionTicket } from '../../application/screen/ticket';
-import type { RfbDiagnosticsStats } from './rfbClient';
+import { senderReport, type ScreenDiagnostics } from './diagnostics';
 
 export const SIGNAL_PROTOCOL = 'puppyone.screen.signal.v1';
 export const FIRST_FRAME_TIMEOUT_MS = 12_000;
@@ -36,7 +36,7 @@ export interface WebRtcClientCallbacks {
   onConnected: (width: number, height: number) => void;
   /** A decoded frame is ready on `video` (draw it). */
   onVideoFrame: (video: HTMLVideoElement) => void;
-  onStats?: (stats: RfbDiagnosticsStats) => void;
+  onStats?: (stats: ScreenDiagnostics) => void;
   /** `beforeFirstFrame` = never showed a picture: fall back to RFB. */
   onDisconnected: (reason: string, beforeFirstFrame: boolean) => void;
 }
@@ -52,6 +52,7 @@ export function offersWebRtc(ticket: WebRtcScreenTicket): boolean {
     peerSupported() &&
     Array.isArray(ticket.transports) &&
     ticket.transports.includes('webrtc') &&
+    relaysForScreen(ticket.ice_servers).length > 0 &&
     ticket.signal_protocol === SIGNAL_PROTOCOL
   );
 }
@@ -93,8 +94,10 @@ export class WebRtcScreenClient implements ScreenTransportClient {
   private watchdog: ReturnType<typeof setTimeout>;
   private frameLoop = 0;
   private statsTimer: ReturnType<typeof setInterval> | null = null;
-  private encoderFps: number | null = null;
-  private framesThisSecond: number[] = [];
+  private sender?: { report: ScreenDiagnostics['sender']; at: number };
+  private measuredSince = 0;
+  private frameCount = 0;
+  private measuring = false;
 
   constructor(
     projectId: string,
@@ -106,12 +109,17 @@ export class WebRtcScreenClient implements ScreenTransportClient {
     this.pc = (deps.peer ?? createPeer)(
       screenPeerConfig(ticket.ice_servers),
     );
-    this.pc.addTransceiver('video', { direction: 'recvonly' });
-    this.dc = this.pc.createDataChannel('input');
-    this.ws = ticketSocket(['screens.signal', projectId], [
-      ticket.signal_protocol ?? SIGNAL_PROTOCOL,
-      `${ticket.ticket_protocol_prefix}${ticket.ticket}`,
-    ], deps.socket);
+    try {
+      this.pc.addTransceiver('video', { direction: 'recvonly' });
+      this.dc = this.pc.createDataChannel('input');
+      this.ws = ticketSocket(['screens.signal', projectId], [
+        ticket.signal_protocol ?? SIGNAL_PROTOCOL,
+        `${ticket.ticket_protocol_prefix}${ticket.ticket}`,
+      ], deps.socket);
+    } catch (error) {
+      this.pc.close();
+      throw error;
+    }
     this.watchdog = setTimeout(() => {
       if (!this.firstFrame) this.end('WebRTC timeout');
     }, FIRST_FRAME_TIMEOUT_MS);
@@ -122,7 +130,7 @@ export class WebRtcScreenClient implements ScreenTransportClient {
   private wirePeer() {
     this.pc.onicecandidate = event => {
       const c = event.candidate;
-      if (!c?.candidate) return;
+      if (this.closed || !c?.candidate || c.type !== 'relay') return;
       this.signal({
         type: 'ice',
         candidate: c.candidate,
@@ -131,38 +139,40 @@ export class WebRtcScreenClient implements ScreenTransportClient {
       });
     };
     this.pc.onconnectionstatechange = () => {
+      if (this.closed) return;
       const state = this.pc.connectionState;
       if (state === 'connected') this.sendText('{"t":"pli"}');
       else if (state === 'failed' || state === 'disconnected') this.end(`WebRTC ${state}`);
     };
     this.pc.ontrack = event => {
+      if (this.closed) return;
       const stream = event.streams[0] ?? new MediaStream([event.track]);
       this.video.srcObject = stream;
       void this.video.play().catch(() => {});
-      this.startFrameLoop();
+      if (!this.frameLoop) this.startFrameLoop();
     };
     this.dc.onopen = () => {
+      if (this.closed) return;
       // Flush a resolution asked for before the channel opened, then ask for a key frame.
       if (this.pendingResize) this.sendText(encodeInputCommand(this.pendingResize));
       this.pendingResize = null;
       this.sendText('{"t":"pli"}');
     };
     this.dc.onmessage = event => {
-      try {
-        const stats = JSON.parse(String(event.data)) as { t?: string; fps?: number };
-        if (stats.t === 's' && typeof stats.fps === 'number') this.encoderFps = stats.fps;
-      } catch {
-        // Not a stats message.
-      }
+      if (this.closed) return;
+      const report = senderReport(event.data);
+      if (report) this.sender = { report, at: performance.now() };
     };
   }
 
   private wireSocket() {
     this.ws.onopen = () => {
-      void this.offer();
+      if (!this.closed) void this.offer();
     };
     this.ws.onmessage = event => {
+      if (this.closed) return;
       for (const line of String(event.data).split('\n')) {
+        if (this.closed) return;
         if (!line.trim()) continue;
         try {
           void this.onSignal(JSON.parse(line) as SignalMessage);
@@ -180,8 +190,9 @@ export class WebRtcScreenClient implements ScreenTransportClient {
   private async offer() {
     try {
       const offer = await this.pc.createOffer();
+      if (this.closed) return;
       await this.pc.setLocalDescription(offer);
-      this.signal({ type: 'offer', sdp: offer.sdp ?? '' });
+      if (!this.closed) this.signal({ type: 'offer', sdp: offer.sdp ?? '' });
     } catch {
       this.end('WebRTC offer failed');
     }
@@ -192,6 +203,7 @@ export class WebRtcScreenClient implements ScreenTransportClient {
       case 'answer':
         try {
           await this.pc.setRemoteDescription({ type: 'answer', sdp: String(msg.sdp ?? '') });
+          if (this.closed) return;
           this.remoteSet = true;
           for (const candidate of this.pendingIce.splice(0)) await this.pc.addIceCandidate(candidate).catch(() => {});
         } catch {
@@ -205,7 +217,8 @@ export class WebRtcScreenClient implements ScreenTransportClient {
           sdpMLineIndex: typeof msg.sdp_mline_index === 'number' ? msg.sdp_mline_index : null,
         };
         if (this.remoteSet) await this.pc.addIceCandidate(candidate).catch(() => {});
-        else this.pendingIce.push(candidate);
+        else if (this.pendingIce.length < MAX_PENDING_ICE) this.pendingIce.push(candidate);
+        else this.end('Too many pending ICE candidates');
         break;
       }
       case 'error':
@@ -220,16 +233,22 @@ export class WebRtcScreenClient implements ScreenTransportClient {
     const video = this.video as HTMLVideoElement & {
       requestVideoFrameCallback?: (cb: () => void) => number;
     };
+    let previousTime: number | undefined;
     const onFrame = () => {
       if (this.closed) return;
-      if (video.videoWidth > 0 && video.videoHeight > 0) {
+      // Browsers without requestVideoFrameCallback may repaint the same
+      // picture repeatedly. Only count and copy a new video frame.
+      const fresh = Boolean(video.requestVideoFrameCallback) || previousTime !== video.currentTime;
+      if (fresh && video.videoWidth > 0 && video.videoHeight > 0) {
+        previousTime = video.currentTime;
         if (!this.firstFrame) {
           this.firstFrame = true;
           clearTimeout(this.watchdog);
           this.callbacks.onConnected(video.videoWidth, video.videoHeight);
           this.startStats();
         }
-        this.framesThisSecond.push(performance.now());
+        if (this.closed) return;
+        this.frameCount++;
         this.callbacks.onVideoFrame(video);
       }
       schedule();
@@ -243,13 +262,18 @@ export class WebRtcScreenClient implements ScreenTransportClient {
   }
 
   private startStats() {
-    if (!this.callbacks.onStats || this.statsTimer) return;
+    if (this.closed || !this.callbacks.onStats || this.statsTimer) return;
+    this.measuredSince = performance.now();
     this.statsTimer = setInterval(() => void this.emitStats(), 1_000);
   }
 
   private async emitStats() {
+    if (this.closed || this.measuring) return;
+    this.measuring = true;
     const now = performance.now();
-    this.framesThisSecond = this.framesThisSecond.filter(t => now - t <= 1_000);
+    const fps = Math.round(this.frameCount * 1000 / Math.max(1, now - this.measuredSince));
+    this.frameCount = 0;
+    this.measuredSince = now;
     let rttMs: number | null = null;
     try {
       const report = await this.pc.getStats();
@@ -260,13 +284,18 @@ export class WebRtcScreenClient implements ScreenTransportClient {
         }
       });
     } catch {
-      // Stats are best-effort.
+      // The frame count is usable even without ICE statistics.
+    } finally {
+      this.measuring = false;
     }
+    if (this.closed) return;
     this.callbacks.onStats?.({
-      fps: this.encoderFps ?? this.framesThisSecond.length,
+      transport: 'webrtc',
+      fps,
       rttMs,
-      encoding: 'WebRTC H.264',
-      continuousUpdates: true,
+      sender: this.sender && performance.now() - this.sender.at <= 3000 ? this.sender.report : undefined,
+      encoding: 'H.264',
+      continuousUpdates: false,
       fenceSupported: false,
     });
   }
@@ -276,7 +305,7 @@ export class WebRtcScreenClient implements ScreenTransportClient {
   }
 
   private sendText(text: string): boolean {
-    if (this.dc.readyState !== 'open') return false;
+    if (this.closed || this.dc.readyState !== 'open') return false;
     try {
       this.dc.send(text);
       return true;
@@ -306,7 +335,13 @@ export class WebRtcScreenClient implements ScreenTransportClient {
     const video = this.video as HTMLVideoElement & { cancelVideoFrameCallback?: (id: number) => void };
     if (video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(this.frameLoop);
     else cancelAnimationFrame(this.frameLoop);
-    this.signal({ type: 'bye' });
+    this.pendingIce.length = 0;
+    this.pendingResize = null;
+    try {
+      this.signal({ type: 'bye' });
+    } catch {
+      // Closing the peer and clearing the display must still happen.
+    }
     try {
       this.ws.close(1000);
     } catch {
