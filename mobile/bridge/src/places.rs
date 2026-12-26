@@ -204,11 +204,8 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
     let s = shared.clone();
     crate::runtime::get().spawn_blocking(move || {
         let machines_done = machines_job.map(|job| job.run());
-        let projects_res = s
-            .broker
-            .request(&binding, &catalog::projects_request())
-            .map(|listing| catalog::parse_projects(&listing))
-            .map_err(|e| format!("{e:?}"));
+        let projects_res =
+            catalog::read_projects(&s.broker, &binding).map_err(|e| format!("{e:?}"));
         let mut p = s.places.lock().unwrap();
         if p.generation != generation || self::binding(&s).as_ref() != Some(&binding) {
             return;

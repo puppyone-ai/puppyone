@@ -344,6 +344,15 @@ pub(crate) fn read_workspace(ws: &Workspace, path: &str) -> Result<FileContent, 
 
 // MARK: saved versions
 
+fn history_failure(error: history::Failure, label: &str, invalid: &str) -> MobileError {
+    let reason = match error {
+        history::Failure::Auth(e) => format!("{e:?}"),
+        history::Failure::Invalid(history::Invalid::Project) => invalid.to_owned(),
+        history::Failure::Invalid(e) => format!("{label}: {e:?}"),
+    };
+    MobileError::Failed { reason }
+}
+
 /// The first page of saved versions, or the next one when `more`.
 pub(crate) fn versions(shared: &Shared, id: &str, more: bool) -> Result<VersionList, MobileError> {
     let binding = shared
@@ -356,11 +365,14 @@ pub(crate) fn versions(shared: &Shared, id: &str, more: bool) -> Result<VersionL
         None
     };
     let cursor = current.as_ref().and_then(|h| h.next_cursor.clone());
-    let request = history::page_request(id, cursor.as_deref())
-        .ok_or_else(|| MobileError::Failed { reason: "Invalid computer.".into() })?;
-    let raw = shared.broker.request(&binding, &request).map_err(|e| MobileError::Failed { reason: format!("{e:?}") })?;
-    let page = history::parse_page(&raw, id, cursor.is_some())
-        .map_err(|e| MobileError::Failed { reason: format!("History: {e:?}") })?;
+    let page = history::read_page(
+        &shared.broker,
+        &binding,
+        &Cancellation::default(),
+        id,
+        cursor.as_deref(),
+    )
+    .map_err(|e| history_failure(e, "History", "Invalid computer."))?;
     // A page from another snapshot starts the list again.
     let merged = match current {
         Some(current) => history::merge(&current, page.clone()).unwrap_or(page),
@@ -380,12 +392,17 @@ pub(crate) fn version(shared: &Shared, id: &str, version_id: &str) -> Result<Ver
     let binding = shared
         .broker
         .signed_in_binding()
-        .ok_or_else(|| MobileError::Failed { reason: "Signed out.".into() })?;
-    let request = history::detail_request(id, version_id)
-        .ok_or_else(|| MobileError::Failed { reason: "Invalid version.".into() })?;
-    let raw = shared.broker.request(&binding, &request).map_err(|e| MobileError::Failed { reason: format!("{e:?}") })?;
-    let commit = history::parse_detail(&raw, version_id)
-        .map_err(|e| MobileError::Failed { reason: format!("Version: {e:?}") })?;
+        .ok_or_else(|| MobileError::Failed {
+            reason: "Signed out.".into(),
+        })?;
+    let commit = history::read_detail(
+        &shared.broker,
+        &binding,
+        &Cancellation::default(),
+        id,
+        version_id,
+    )
+    .map_err(|e| history_failure(e, "Version", "Invalid version."))?;
     let mut all = shared.files.lock().unwrap();
     if shared.broker.signed_in_binding().as_ref() != Some(&binding) {
         return Err(MobileError::Failed { reason: "Account changed.".into() });

@@ -10,13 +10,11 @@
 //! still authorized). Never read them on an offline launch. A transient
 //! refresh failure keeps the visible rows until a definitive answer arrives.
 use po_client::cloud_access::{
-    account::model::ApiRequest,
     catalog::{ACTIVITY_CONCURRENCY, CloudEntry},
     projects::ProjectAppearance,
 };
 use crate::ui::components::ComputerShape;
 use gpui::*;
-use reqwest::Method;
 use std::collections::HashMap;
 
 /// A Cloud Computer currently being created / provisioned in the background
@@ -200,8 +198,7 @@ pub fn name_of(project: &str, cx: &App) -> Option<String> {
 }
 
 // The listing's request and parsing live in core, shared with the phone app.
-pub use po_client::cloud_access::catalog::parse_projects;
-use po_client::cloud_access::catalog::{parse_time, projects_request};
+use po_client::cloud_access::catalog::{last_activity, read_projects};
 
 /// `main.log`: a Cloud Machine's look reached the cloud after `attempts` tries.
 pub fn log_appearance_saved(project_id: &str, attempts: u32) {
@@ -457,16 +454,10 @@ impl CloudCatalog {
             }
         }
         cx.notify();
-        let request = projects_request();
         let (b, bind) = (broker.clone(), binding.clone());
-        let task = cx.background_executor().spawn(async move {
-            let value = b.request(&bind, &request)?;
-            // A missing list is a broken response, not an authoritative empty list.
-            if !value["data"].is_array() {
-                return Err(po_client::cloud_access::account::Error::InvalidResponse);
-            }
-            Ok(parse_projects(&value))
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { read_projects(&b, &bind) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |c, cx| {
@@ -567,24 +558,7 @@ impl CloudCatalog {
                 chunk
                     .into_iter()
                     .filter_map(|id| {
-                        let request = ApiRequest {
-                            idempotency_key: None,
-                            method: Method::GET,
-                            path: format!("/content/{id}/commits"),
-                            query: vec![
-                                ("limit".into(), "1".into()),
-                                ("order".into(), "topo".into()),
-                            ],
-                            body: None,
-                        };
-                        let value = broker.request(&binding, &request).ok()?;
-                        let commits = value["data"]["commits"]
-                            .as_array()
-                            .or(value["data"].as_array())?;
-                        let time = commits
-                            .iter()
-                            .filter_map(|c| parse_time(&c["created_at"]))
-                            .max()?;
+                        let time = last_activity(&broker, &binding, &id)?;
                         Some((id, time))
                     })
                     .collect::<Vec<_>>()

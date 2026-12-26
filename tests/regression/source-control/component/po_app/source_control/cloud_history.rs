@@ -1,4 +1,5 @@
 use super::*;
+use po_client::cloud_access::account::Error as AuthError;
 use core::prelude::v1::test;
 
 #[test]

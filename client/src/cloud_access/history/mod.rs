@@ -8,6 +8,11 @@
 //! `has_more` agrees with the cursor. Pages merge only within one snapshot;
 //! a different snapshot, ancestry that changed between pages, a page that
 //! made no progress, or HTTP 409 restarts from the first page.
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{Failure, read_detail, read_page};
+
 use po_contracts::cloud::ApiRequest;
 use http::Method;
 use serde_json::Value;

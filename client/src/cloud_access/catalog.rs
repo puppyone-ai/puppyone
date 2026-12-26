@@ -2,6 +2,11 @@
 //! computer keeps its legacy project ID across changes of runtime or view.
 //! Its organization owns the subscription, never the connection address.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{last_activity, read_projects};
+
 use super::services::segment;
 use serde_json::Value;
 

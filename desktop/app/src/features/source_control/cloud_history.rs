@@ -14,9 +14,9 @@
 //! results of an older request are dropped.
 use super::{diff, history, view_action, view_header, view_title};
 use po_client::cloud_access::{
-    account::{Broker, Cancellation, Error as AuthError, model::Binding},
+    account::{Broker, Cancellation, model::Binding},
     graph, history as model,
-    history::{CACHE_ENTRIES, ChangeKind, Commit, History, Invalid, Label, LabelKind},
+    history::{CACHE_ENTRIES, ChangeKind, Commit, Failure, History, Label, LabelKind},
 };
 use crate::{
     localization::{self, t as tr, tf},
@@ -38,18 +38,6 @@ use gpui_kit::{
 };
 use std::{collections::HashMap, sync::Arc, time::Instant};
 
-/// Why a read failed; the view shows its own copy, never server prose.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure {
-    Auth(AuthError),
-    Invalid(Invalid),
-}
-impl Failure {
-    /// `isHistorySnapshotRestartError`: the server says the snapshot moved.
-    fn restarts(self) -> bool {
-        self == Self::Auth(AuthError::Http(409))
-    }
-}
 type Load<T> = Shared<Task<Result<T, Failure>>>;
 
 /// One in-flight read shared by every view that asked for it.
@@ -448,13 +436,7 @@ impl CloudHistory {
             .pages
             .acquire(&scope.namespace, key, next, move |cancel| {
                 executor.spawn(async move {
-                    let continuation = cursor.is_some();
-                    let request = model::page_request(&project, cursor.as_deref())
-                        .ok_or(Failure::Invalid(Invalid::Project))?;
-                    let value = broker
-                        .request_scoped(&binding, &request, &cancel)
-                        .map_err(Failure::Auth)?;
-                    model::parse_page(&value, &project, continuation).map_err(Failure::Invalid)
+                    model::read_page(&broker, &binding, &cancel, &project, cursor.as_deref())
                 })
             })
     }
@@ -619,12 +601,7 @@ impl CloudHistory {
             .details
             .acquire(&scope.namespace, key, next, move |cancel| {
                 executor.spawn(async move {
-                    let request = model::detail_request(&project, &id)
-                        .ok_or(Failure::Invalid(Invalid::Project))?;
-                    let value = broker
-                        .request_scoped(&binding, &request, &cancel)
-                        .map_err(Failure::Auth)?;
-                    model::parse_detail(&value, &id).map_err(Failure::Invalid)
+                    model::read_detail(&broker, &binding, &cancel, &project, &id)
                 })
             });
         self.detail_state = Some(match subscription.cached {
