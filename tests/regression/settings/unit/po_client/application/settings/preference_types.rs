@@ -304,3 +304,27 @@ fn an_explicit_explorer_width_survives_migration_and_round_trips() {
         assert_eq!(loaded.explorer_width, width);
     }
 }
+
+#[test]
+fn inbound_access_migrates_from_legacy_opt_out_without_becoming_a_discovery_setting() {
+    use super::Preferences;
+    use serde_json::json;
+    for previous in [json!(true), json!(false), json!("true"), json!(null)] {
+        let migrated =
+            Preferences::from_stored(json!({"experimental":{"host_devices": previous}})).unwrap();
+        assert_eq!(migrated.automatic_computer_access, previous == true);
+        let saved = serde_json::to_value(&migrated).unwrap();
+        assert!(saved["experimental"].get("host_devices").is_none());
+        assert_eq!(
+            Preferences::from_stored(saved)
+                .unwrap()
+                .automatic_computer_access,
+            previous == true
+        );
+    }
+    let explicit = Preferences::from_stored(json!({
+        "experimental":{"host_devices":true},"automatic_computer_access":false
+    }))
+    .unwrap();
+    assert!(!explicit.automatic_computer_access);
+}

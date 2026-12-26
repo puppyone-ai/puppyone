@@ -22,7 +22,7 @@
       "path": "/api/v1/ai/balance",
       "sources": [
         "desktop/app/src/features/model_connections/managed/mod.rs:385",
-        "shared/rust/transport/src/auth/service.rs:1032",
+        "shared/rust/transport/src/auth/service.rs:1061",
         "shared/rust/transport/src/model_connections/configuration.rs:365",
         "shared/rust/transport/src/model_connections/managed.rs:467"
       ]
@@ -242,8 +242,8 @@
       "path": "/api/v1/hosts",
       "sources": [
         "client/src/cloud_access/devices/mod.rs:10",
-        "desktop/app/src/features/computers/server_connection.rs:1201",
-        "shared/rust/transport/src/auth/service.rs:889"
+        "desktop/app/src/features/computers/server_connection.rs:1231",
+        "shared/rust/transport/src/auth/service.rs:918"
       ]
     },
     {
@@ -257,7 +257,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/clients",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:181"
+        "client/src/cloud_access/devices/status.rs:189"
       ]
     },
     {
@@ -391,7 +391,7 @@
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "desktop/app/src/features/computers/server_connection.rs:1221"
+        "desktop/app/src/features/computers/server_connection.rs:1251"
       ]
     },
     {
@@ -405,14 +405,14 @@
       "method": "PUT",
       "path": "/api/v1/hosts/devices/{param}/sessions/snapshot",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:325"
+        "client/src/cloud_access/devices/status.rs:333"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/sessions/status",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:300"
+        "client/src/cloud_access/devices/status.rs:308"
       ]
     },
     {
@@ -426,14 +426,14 @@
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/window/heartbeat",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:374"
+        "client/src/cloud_access/devices/status.rs:382"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/hosts/devices/{param}/window/heartbeat",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:352"
+        "client/src/cloud_access/devices/status.rs:360"
       ]
     },
     {
@@ -447,14 +447,14 @@
       "method": "GET",
       "path": "/api/v1/hosts/statuses",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:391"
+        "client/src/cloud_access/devices/status.rs:399"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/statuses/stream",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:531"
+        "client/src/cloud_access/devices/status.rs:539"
       ]
     },
     {
@@ -870,13 +870,13 @@
     {
       "path": "/api/v1/projects/{param}/workbench/screen/signal",
       "sources": [
-        "shared/rust/transport/src/auth/service.rs:998"
+        "shared/rust/transport/src/auth/service.rs:1027"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/stream",
       "sources": [
-        "shared/rust/transport/src/auth/service.rs:951"
+        "shared/rust/transport/src/auth/service.rs:980"
       ]
     }
   ]

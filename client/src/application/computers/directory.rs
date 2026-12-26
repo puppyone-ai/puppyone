@@ -54,11 +54,9 @@ impl ComputerDirectory {
     pub fn reset(&mut self) {
         self.registry.clear_account();
         self.links.clear();
-        self.reading = false;
-        self.again = false;
+        self.cancel_read();
         self.loaded = false;
         self.failure = None;
-        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn reading(&self) -> bool {
@@ -75,11 +73,14 @@ impl ComputerDirectory {
 
     /// Revocation wins over any list request that began before it.
     pub fn remove(&mut self, device: &str) -> Option<Device> {
-        let removed = self.registry.remove_device(device)?;
+        self.cancel_read();
+        self.registry.remove_device(device)
+    }
+
+    pub fn cancel_read(&mut self) {
         self.reading = false;
         self.again = false;
         self.revision = self.revision.wrapping_add(1);
-        Some(removed)
     }
 
     pub fn peers(&self) -> impl Iterator<Item = PeerView<'_>> {
@@ -127,6 +128,52 @@ impl ComputerDirectory {
         self.reading = true;
         self.revision = self.revision.wrapping_add(1);
         Some(self.revision)
+    }
+
+    /// Accept a result and reconcile the same login's active connections.
+    /// A stale completion must have no effects on a replacement pool.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn finish_connected(
+        &mut self,
+        revision: u64,
+        result: Result<Vec<Device>, DirectoryFailure>,
+        pool: &crate::server_access::connections::ServerConnections,
+    ) -> Option<bool> {
+        if !self.reading || self.revision != revision {
+            return None;
+        }
+        if let Ok(devices) = &result {
+            self.retired_paths(devices)
+                .into_iter()
+                .for_each(|id| pool.close(&id));
+            pool.observe_catalog(devices);
+        } else if !matches!(result, Err(DirectoryFailure::Unavailable)) {
+            pool.close_all();
+        }
+        self.finish(revision, result)
+    }
+
+    /// A folder handle is bound to the same registration and exact grant.
+    /// Reinstallation or loss of a capability cannot inherit an opened handle.
+    pub fn retired_paths(&self, devices: &[Device]) -> Vec<String> {
+        use po_contracts::server::protocol::Capability;
+        let mut retired = vec![];
+        for old in self.registry.peers() {
+            let current = devices.iter().find(|d| {
+                d.id == old.id && d.registration() == old.registration() && self.registry.is_peer(d)
+            });
+            for path in old.shared_paths() {
+                if current
+                    .and_then(|d| d.resolve_folder(Some(&path.id), Capability::Read))
+                    .is_none_or(|now| {
+                        now.capabilities != path.capabilities || now.is_home != path.is_home
+                    })
+                {
+                    retired.push(path.id.clone());
+                }
+            }
+        }
+        retired
     }
 
     /// Only an outage may retain display-only rows. A denial invalidates routes and live views.

@@ -53,13 +53,13 @@ impl SettingsWorkspaceSurface {
             l.ensure(false, cx);
             l.refresh(cx);
         });
-        computers::refresh_computers(true, true, cx);
+        computers::discover(&self.preferences, true, cx);
         let feed = computers::server_status_feed(cx);
         self.computers = vec![
             cx.observe(&feed, |_, _, cx| cx.notify()),
             cx.observe(&catalog, |_, _, cx| cx.notify()),
             cx.observe(&link, |_, _, cx| {
-                computers::refresh_computers(true, false, cx);
+                computers::refresh_computers(false, cx);
                 cx.notify();
             }),
         ];
@@ -227,6 +227,35 @@ impl SettingsWorkspaceSurface {
             content = content.child(access_note("hosts.settings.verifyHint"));
         }
         if state.available() {
+            if crate::features::flags::personal_computers_available(cx)
+                && computers::read_link(cx)
+                    .is_some_and(LocalServerConnection::supports_automatic_access)
+            {
+                let prefs = self.preferences.clone();
+                let current = prefs.read(cx);
+                let automatic = current.state.automatic_computer_access;
+                let pending = !current.loaded || current.error.is_some() || state.pending;
+                content = content
+                    .child(access_row(
+                        t,
+                        "laptop",
+                        tr("hosts.settings.automaticAccess"),
+                        access_description(t, tr("hosts.settings.automaticAccessHint")),
+                        Switch::new(
+                            "automatic-computer-access",
+                            tr("hosts.settings.automaticAccess"),
+                        )
+                        .checked(automatic)
+                        .disabled(pending || (!automatic && state.reason.is_some()))
+                        .on_change(move |enabled, _, cx| {
+                            prefs.update(cx, |store, cx| {
+                                store.change(|p| p.automatic_computer_access = enabled, cx)
+                            });
+                            computers::discover(&prefs, true, cx);
+                        }),
+                    ))
+                    .child(rule(t));
+            }
             let summary = if state.home_pending {
                 tr("hosts.paths.homePending").to_owned()
             } else {
@@ -431,7 +460,7 @@ impl SettingsWorkspaceSurface {
             .into_any_element()
     }
     pub(super) fn device_security(&self, t: Theme, cx: &mut Context<Self>) -> Option<Div> {
-        if !crate::features::flags::host_devices_available(cx)
+        if !crate::features::flags::personal_computers_available(cx)
             || crate::features::cloud::account::broker_and_binding(cx).is_none()
         {
             return None;
@@ -485,7 +514,7 @@ impl SettingsWorkspaceSurface {
                             .label(tr("common.action.retry"))
                             .disabled(catalog.is_some_and(|c| c.reading()))
                             .on_click(
-                                cx.listener(|_, _, _, cx| computers::refresh_computers(true, true, cx)),
+                                cx.listener(|_, _, _, cx| computers::refresh_computers(true, cx)),
                             ),
                     ),
             );
@@ -859,7 +888,8 @@ fn screen_selector(
                         let _ =
                             surface.update(cx, |s, cx| s.open_access_dialog(Action::Control, cx));
                     } else {
-                        computers::local_server(cx).update(cx, |l, cx| l.set_screen_access(target, cx));
+                        computers::local_server(cx)
+                            .update(cx, |l, cx| l.set_screen_access(target, cx));
                     }
                 })
         }))

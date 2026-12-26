@@ -123,7 +123,7 @@ fn the_directory_puts_agents_first_and_scopes_files_and_git_to_ide_view() {
         ide_view: false,
         local_workspace: true,
         other_app_imports: false,
-        host_devices: true,
+        personal_computers: true,
         cloud_enabled: true,
         payments_enabled: true,
         account_available: true,

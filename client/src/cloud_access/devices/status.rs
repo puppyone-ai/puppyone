@@ -114,12 +114,20 @@ pub enum ServerStatusStreamEvent {
     },
 }
 
-fn identity_for_binding(binding: &Binding) -> DeviceIdentity {
+fn identity_for_binding(_broker: &Broker, binding: &Binding) -> DeviceIdentity {
+    #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
+    if let Some(identity) = _broker.fixture_identity(false, binding.environment.api()) {
+        return identity;
+    }
     let dir = state_dir(&crate::platform::paths::server_data_dir());
     DeviceIdentity::personal(&dir, Box::new(Keychain), binding.environment.api())
 }
 
 pub(crate) fn client_identity(broker: &Broker, binding: &Binding) -> DeviceIdentity {
+    #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
+    if let Some(identity) = broker.fixture_identity(true, binding.environment.api()) {
+        return identity;
+    }
     DeviceIdentity::new(
         broker
             .computer_profile()
@@ -154,7 +162,7 @@ pub fn caller_headers_for_account(
         return Err(removed_error("session_revoked"));
     }
     if !client_scope(scope) {
-        let identity = identity_for_binding(binding);
+        let identity = identity_for_binding(broker, binding);
         let owner = identity
             .existing_for(&binding.user)
             .ok_or(AuthError::Unavailable)?;
@@ -256,7 +264,7 @@ pub(crate) fn note_signed_refusal(
     {
         let (identity, id) = match device.strip_prefix(CLIENT_PREFIX) {
             Some(id) => (client_identity(broker, binding), id),
-            None => (identity_for_binding(binding), device.as_str()),
+            None => (identity_for_binding(broker, binding), device.as_str()),
         };
         if let Some(owner) = identity.existing_for(&binding.user) {
             if owner.device_id != id {

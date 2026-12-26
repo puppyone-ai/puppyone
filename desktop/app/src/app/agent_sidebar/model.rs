@@ -148,8 +148,7 @@ impl AgentSidebar {
         cx: &App,
     ) -> Vec<MachineDescriptor> {
         use po_client::application::computers::{MachineRegistry, MachineRoute};
-        let catalog = crate::features::computers::current(cx)
-            .filter(|_| crate::features::flags::host_devices_enabled(&self.preferences, cx));
+        let catalog = crate::features::computers::current(cx);
         let offline = MachineRegistry::default();
         let registry = catalog.map_or(&offline, |c| c.registry());
         let feed = crate::features::computers::read_status_feed(cx);

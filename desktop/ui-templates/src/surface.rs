@@ -43,6 +43,8 @@ pub enum Region {
     History,
     Record,
     ComputerSettings,
+    // The native template ABI predates the product role rename.
+    #[serde(rename = "host_tools", alias = "computer_tools")]
     ComputerTools,
 }
 

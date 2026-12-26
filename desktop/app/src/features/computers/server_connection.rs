@@ -158,7 +158,7 @@ pub struct LocalServerConnection {
     peer: Option<Peer>,
     connecting: bool,
     announcing: bool,
-    discovery_enabled: bool,
+    automatic_access_enabled: bool,
     presence_retry: Option<std::time::Instant>,
     /// The account the host may borrow, as the App last saw it.
     account: Account,
@@ -197,7 +197,7 @@ pub fn global(cx: &mut App) -> Entity<LocalServerConnection> {
         peer: None,
         connecting: false,
         announcing: false,
-        discovery_enabled: false,
+        automatic_access_enabled: false,
         automatic_presence: crate::platform::paths::automatic_host_presence(),
         presence_retry: None,
         account: Arc::default(),
@@ -387,7 +387,7 @@ impl LocalServerConnection {
         }
         // Switching directly is serialized inside ensurePresence. A delayed
         // stop for the old user must not disconnect the next one.
-        if (user.is_none() || !self.discovery_enabled) && self.peer.is_some() {
+        if (user.is_none() || !self.automatic_access_enabled) && self.peer.is_some() {
             self.call("stopSharing", json!({}), cx, |s, _, cx| s.refresh(cx));
         }
     }
@@ -405,6 +405,12 @@ impl LocalServerConnection {
             })
     }
 
+    /// This flag controls the *local* Server only. A signed-in computer
+    /// reads the owner directory regardless of whether it can announce itself.
+    pub fn supports_automatic_access(&self) -> bool {
+        self.automatic_presence
+    }
+
     /// Called from account/link changes and the catalog timer. One attempt
     /// per sign-in, with bounded retries on unavailable key stores or network.
     pub fn ensure_presence(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -412,9 +418,13 @@ impl LocalServerConnection {
             return;
         }
         self.sync_account(cx);
-        if std::mem::replace(&mut self.discovery_enabled, enabled) && !enabled {
+        let changed = std::mem::replace(&mut self.automatic_access_enabled, enabled) != enabled;
+        if changed && !enabled {
             self.presence_retry = None;
             self.call("stopSharing", json!({}), cx, |s, _, cx| s.refresh(cx));
+        }
+        if changed && enabled {
+            self.presence_retry = None;
         }
         if !enabled || self.announcing || self.connecting || (cfg!(test) && !self.dir.is_dir()) {
             return;
@@ -456,13 +466,22 @@ impl LocalServerConnection {
                 "configure",
                 json!({"apiBase":api}),
                 cx,
-                move |s, reply, _| {
+                move |s, reply, cx| {
                     s.announcing = false;
-                    if scope == s.lent {
+                    if scope == s.lent && s.automatic_access_enabled {
                         if let Some(status) =
                             reply.ok().and_then(|r| serde_json::from_value(r).ok())
                         {
                             s.status = Some(status);
+                            // Continue the two-step handshake now instead of waiting
+                            // for a 30-second catalog tick or a UI redraw.
+                            if s.status.as_ref().and_then(|it| it.deployment.as_deref())
+                                == Some(api.as_str())
+                            {
+                                s.ensure_presence(true, cx);
+                            } else {
+                                s.presence_retry = Some(std::time::Instant::now());
+                            }
                         } else {
                             s.presence_retry = Some(std::time::Instant::now());
                         }
@@ -475,6 +494,12 @@ impl LocalServerConnection {
         self.call("ensurePresence", params, cx, move |s, reply, cx| {
             s.announcing = false;
             if scope != s.lent {
+                return;
+            }
+            if !s.automatic_access_enabled {
+                // A preceding stop can race the IPC response. A late success
+                // must not restore the opt-out user's registration.
+                s.call("stopSharing", json!({}), cx, |s, _, cx| s.refresh(cx));
                 return;
             }
             if let Some(status) = reply
@@ -723,6 +748,9 @@ impl LocalServerConnection {
                     s.status = serde_json::from_value(status).ok();
                     s.sync_owner_paths(cx);
                     super::agent_scope::shared_agent_scope(cx).sync_from_status(s.status.as_ref());
+                    if s.automatic_access_enabled {
+                        s.ensure_presence(true, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -767,8 +795,7 @@ impl LocalServerConnection {
                     return;
                 }
                 super::global(cx).update(cx, |catalog, cx| {
-                    catalog.epoch += 1;
-                    catalog.reading = false;
+                    catalog.directory.cancel_read();
                     catalog.ensure(true, true, true, cx);
                 });
                 for root in data["roots"].as_array().into_iter().flatten() {
@@ -855,6 +882,8 @@ impl LocalServerConnection {
         {
             return super::LocalMachine {
                 device_id,
+                // Login epochs cannot borrow one another's local aliases.
+                // discover() synchronizes the account even with inbound access off.
                 resolving: true,
                 ..Default::default()
             };
@@ -881,6 +910,7 @@ impl LocalServerConnection {
         super::LocalMachine {
             device_id,
             resolving: !recovering
+                && self.automatic_access_enabled
                 && (self.connecting || self.announcing)
                 && status
                     .and_then(|s| s.registered.as_ref())
@@ -1406,7 +1436,7 @@ impl LocalServerConnection {
         self.call("setPaused", json!({"paused": paused}), cx, |s, _, cx| {
             s.refresh_then(cx, |cx| {
                 // Read the link after this update releases its GPUI borrow.
-                cx.defer(|cx| super::refresh_computers(true, true, cx));
+                cx.defer(|cx| super::refresh_computers(true, cx));
             })
         });
     }

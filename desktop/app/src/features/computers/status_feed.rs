@@ -124,7 +124,7 @@ impl ServerStatusFeed {
 
     /// Ensures the SSE stream + reconciliation loop is running for the signed-in
     /// account while `enabled` is true. Stops and clears state on sign-out or
-    /// when `host_devices_enabled` is turned off.
+    /// when `personal_computers_available` is turned off.
     pub fn ensure(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let local = super::read(cx)
             .map(|c| c.registry().local().clone())

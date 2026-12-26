@@ -50,7 +50,7 @@ fn connections_are_independent_of_folders_and_screen_access() {
         ("online", true, "hosts.sharing.paused"),
         ("outdated", true, "hosts.sharing.outdated"),
         ("off", false, "hosts.settings.accessOff"),
-        ("online", false, "hosts.catalog.online"),
+        ("online", false, "hosts.settings.accessOn"),
         ("connecting", false, "hosts.sharing.connecting"),
         ("offline", false, "hosts.sharing.reconnecting"),
     ] {

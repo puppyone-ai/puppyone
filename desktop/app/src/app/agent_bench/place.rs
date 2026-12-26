@@ -1150,11 +1150,7 @@ impl AgentBenchLauncher {
         cx: &Context<Self>,
     ) -> Vec<Div> {
         let mut groups = Vec::new();
-        if !self
-            .preferences
-            .as_ref()
-            .is_some_and(|prefs| crate::features::flags::host_devices_enabled(prefs, cx))
-        {
+        if !crate::features::flags::personal_computers_available(cx) {
             return groups;
         }
         let (Some(catalog), Some(sessions), Some(account)) = (

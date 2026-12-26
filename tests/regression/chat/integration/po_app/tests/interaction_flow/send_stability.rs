@@ -323,7 +323,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
     let (chat, cx) = setup_on(cx, caps, None);
     cx.update(|_,cx| {
         account::install_signed_in_fixture(cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Desk","state":"active","online":true,
             "folders":[{"name":"Project","id":"11111111-1111-4111-8111-111111111111","revision":2,
@@ -432,7 +432,7 @@ fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut Tes
     let (chat, cx) = history(cx);
     cx.update(|_, cx| {
         account::install_signed_in_fixture(cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
                 "folders":[{"name":"Home","id":"11111111-1111-4111-8111-111111111111","revision":2,
@@ -523,7 +523,7 @@ fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAp
     let (chat, cx) = history_on(cx, false, caps);
     cx.update(|_, cx| {
         account::install_signed_in_fixture(cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","platform":"windows",
             "state":"active","online":true,"exec_grant":"11111111-1111-4111-8111-111111111111"},

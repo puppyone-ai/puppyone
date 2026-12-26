@@ -18,7 +18,7 @@ fn a_saved_choice_cannot_open_other_computers_past_the_release_gate(cx: &mut Tes
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, _| {
             p.state.experimental.cloud_workspace = true;
-            p.state.experimental.host_devices = true;
+            p.state.automatic_computer_access = true;
         });
     });
     cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
@@ -28,22 +28,19 @@ fn a_saved_choice_cannot_open_other_computers_past_the_release_gate(cx: &mut Tes
     view.update(cx, |s, cx| {
         assert!(crate::features::flags::account_available(cx));
         assert_eq!(
-            crate::features::flags::host_devices_available(cx),
+            crate::features::flags::personal_computers_available(cx),
             po_client::server_access::AVAILABLE
         );
-        crate::features::flags::close_host_devices_rollout(cx);
-        assert!(!crate::features::flags::host_devices_available(cx));
-        assert!(!crate::features::flags::host_devices_enabled(
-            &s.prefs.store,
-            cx
-        ));
+        crate::features::flags::close_personal_computers_rollout(cx);
+        assert!(!crate::features::flags::personal_computers_available(cx));
+        assert!(s.prefs.store.read(cx).state.automatic_computer_access);
     });
-    cx.update(|_, cx| crate::features::flags::open_host_devices_rollout(cx));
+    cx.update(|_, cx| crate::features::flags::open_personal_computers_rollout(cx));
     view.update(cx, |s, cx| {
-        assert!(crate::features::flags::host_devices_enabled(
-            &s.prefs.store,
-            cx
-        ));
+        s.prefs
+            .store
+            .update(cx, |p, _| p.state.automatic_computer_access = false);
+        assert!(crate::features::flags::personal_computers_available(cx));
     });
 }
 
@@ -54,7 +51,7 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     use po_server_runtime::testing::{ACCOUNT, DEVICE, FOLDER};
     let (view, cx) = setup(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    cx.update(|_, cx| crate::features::flags::open_host_devices_rollout(cx));
+    cx.update(|_, cx| crate::features::flags::open_personal_computers_rollout(cx));
     let (broker, browser) =
         po_client::cloud_access::account::responding_account_fixture(cloud_project_responder());
     po_client::cloud_access::account::relogin(&broker, ACCOUNT);
@@ -66,7 +63,7 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
             p.state.experimental.left_sidebar_layout =
                 crate::features::settings::LeftSidebarLayout::ComputerGrid;
             p.state.experimental.cloud_workspace = false;
-            p.state.experimental.host_devices = true;
+            p.state.automatic_computer_access = false;
         });
     });
     command(
@@ -270,7 +267,7 @@ fn open_remote_fixture(cx: &mut TestAppContext) -> (
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("note.md"), "hello").unwrap();
     let (view, cx) = setup(cx);
-    cx.update(|_, cx| crate::features::flags::open_host_devices_rollout(cx));
+    cx.update(|_, cx| crate::features::flags::open_personal_computers_rollout(cx));
     let (broker, browser) =
         po_client::cloud_access::account::responding_account_fixture(cloud_project_responder());
     // Accounts are IDs, as the Cloud issues them.
@@ -281,7 +278,7 @@ fn open_remote_fixture(cx: &mut TestAppContext) -> (
             .update(cx, |p, _| p.record.fixture = false);
         s.prefs.store.update(cx, |p, _| {
             p.state.experimental.cloud_workspace = true;
-            p.state.experimental.host_devices = true;
+            p.state.automatic_computer_access = true;
         });
     });
     cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
@@ -660,7 +657,7 @@ fn host_with_authority<'a>(
         })
     });
     let (view, cx) = setup(cx);
-    cx.update(|_, cx| crate::features::flags::open_host_devices_rollout(cx));
+    cx.update(|_, cx| crate::features::flags::open_personal_computers_rollout(cx));
     let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     po_client::cloud_access::account::relogin(&broker, USER);
     let kept = broker.clone();
@@ -670,7 +667,7 @@ fn host_with_authority<'a>(
             .update(cx, |p, _| p.record.fixture = false);
         s.prefs.store.update(cx, |p, _| {
             p.state.experimental.cloud_workspace = true;
-            p.state.experimental.host_devices = true;
+            p.state.automatic_computer_access = true;
             for folder in &folders {
                 p.state.remember_project(folder, 1);
             }

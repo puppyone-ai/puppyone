@@ -257,7 +257,7 @@ impl Homepage {
             if !h.session.restoring {
                 h.read_spaces(true, cx);
             }
-            h.read_hosts(true, cx);
+            h.read_computers(true, cx);
             if h.session.home {
                 h.refresh_local_agents(true, cx);
                 h.refresh_cloud_home_details(true, cx);
@@ -272,7 +272,7 @@ impl Homepage {
                 cx.background_executor()
                     .timer(crate::features::computers::REFRESH)
                     .await;
-                if this.update(cx, |h, cx| h.read_hosts(false, cx)).is_err() {
+                if this.update(cx, |h, cx| h.read_computers(false, cx)).is_err() {
                     break;
                 }
             }
@@ -443,7 +443,7 @@ impl Homepage {
     pub(in crate::app) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.sync_import_sources(cx);
         self.read_spaces(false, cx);
-        self.read_hosts(false, cx);
+        self.read_computers(false, cx);
         self.sync_sharing(cx);
         self.refresh_activity(cx);
         self.refresh_local_agents(false, cx);

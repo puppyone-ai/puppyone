@@ -102,7 +102,7 @@ pub fn connection_status(sharing: Option<&LocalServerStatus>) -> &'static str {
         "off" => "hosts.settings.accessOff",
         "connecting" => "hosts.sharing.connecting",
         "offline" => "hosts.sharing.reconnecting",
-        "online" => "hosts.catalog.online",
+        "online" => "hosts.settings.accessOn",
         _ => "hosts.settings.statusUnavailable",
     })
 }

@@ -398,7 +398,7 @@ impl Shell {
             sessions::Machine::Remote(_)
         );
         let enabled = if device {
-            crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
+            crate::features::flags::personal_computers_available(cx)
         } else {
             crate::features::flags::cloud_enabled(&self.prefs.store, cx)
         };
@@ -836,7 +836,7 @@ impl Shell {
                 }
             }),
             DialogEvent::AddSharedFolder => {
-                if crate::features::flags::host_devices_enabled(&self.prefs.store, cx) {
+                if crate::features::flags::personal_computers_available(cx) {
                     self.cloud
                         .update(cx, |c, cx| c.choose_shared_folder(window, cx));
                 }
@@ -1199,7 +1199,7 @@ impl Shell {
                 .project
                 .update(cx, |p, _| p.record.pending_create = None);
             // Ensure catalog refreshes in case the remote folder list was not yet loaded.
-            let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
+            let enabled = crate::features::flags::personal_computers_available(cx);
             crate::features::computers::global(cx)
                 .update(cx, |c, cx| c.ensure(enabled, true, true, cx));
             return;
@@ -1244,8 +1244,7 @@ impl Shell {
     /// tunnels so computers with >16 shared folders never hit `MAX_TUNNELS_PER_DEVICE`.
     /// Only the active path loads its history over the Host connection.
     fn sync_remote_sessions(&mut self, _device_id: String, cx: &mut Context<Self>) {
-        if self.file_mode() || !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
-        {
+        if self.file_mode() || !crate::features::flags::personal_computers_available(cx) {
             return;
         }
         crate::features::computers::server_status_feed(cx).update(cx, |f, cx| {
@@ -1254,11 +1253,12 @@ impl Shell {
     }
 
     /// Keeps `DesktopComputerDirectory` and `ServerStatusFeed` (P3/P5 SSE + reconcile) running
-    /// whenever `host_devices_enabled` is on and the user is signed in.
+    /// whenever `personal_computers_available` is on and the user is signed in.
     fn ensure_server_status_feed(&mut self, cx: &mut Context<Self>) {
-        let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
-        crate::features::computers::discover(enabled, false, cx);
-        crate::features::computers::server_status_feed(cx).update(cx, |f, cx| f.ensure(enabled, cx));
+        let enabled = crate::features::flags::personal_computers_available(cx);
+        crate::features::computers::discover(&self.prefs.store, false, cx);
+        crate::features::computers::server_status_feed(cx)
+            .update(cx, |f, cx| f.ensure(enabled, cx));
     }
 
     /// Attaches the zero-latency Chat Plane and probes Cloud Computer Host
@@ -1734,7 +1734,7 @@ impl Shell {
         } else {
             Capability::Read
         };
-        if !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
+        if !crate::features::flags::personal_computers_available(cx)
             || crate::features::computers::current(cx)
                 .and_then(|c| {
                     let host = c.other_device(device)?;
@@ -1849,7 +1849,7 @@ impl Shell {
             } => {
                 if self.active_context(cx).is_current(*generation)
                     && super::super::cloud_authority::account_key(cx).as_ref() == Some(authority)
-                    && crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
+                    && crate::features::flags::personal_computers_available(cx)
                     && crate::features::computers::current(cx)
                         .and_then(|c| c.other_device(device))
                         .is_some()
@@ -2763,7 +2763,7 @@ impl Shell {
             // the window bound to it.
             if catalog.is_some()
                 || crate::features::computers::read(cx).is_some_and(|c| c.reauth)
-                || !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
+                || !crate::features::flags::personal_computers_available(cx)
             {
                 self.show_remote_machine(&device_id, window, cx);
                 let root = self
@@ -3391,7 +3391,7 @@ impl Shell {
         // the PuppyOne compute wallet (throttled at 15 s).
         self.cloud.update(cx, |c, cx| c.probe(cx));
         crate::features::model_connections::refresh_managed(false, cx);
-        if crate::features::flags::host_devices_enabled(&self.prefs.store, cx) {
+        if crate::features::flags::personal_computers_available(cx) {
             self.ensure_server_status_feed(cx);
             crate::features::computers::server_status_feed(cx).update(cx, |f, cx| f.reconcile_now(cx));
             crate::features::computers::request_status_snapshot(cx);

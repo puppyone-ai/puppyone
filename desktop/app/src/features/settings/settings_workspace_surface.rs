@@ -147,7 +147,7 @@ impl SettingsWorkspaceSurface {
             self.load_space(cx);
         }
         if page == Page::OtherComputers
-            || (page == Page::Account && crate::features::flags::host_devices_available(cx))
+            || (page == Page::Account && crate::features::flags::personal_computers_available(cx))
         {
             self.read_computers(cx);
         }
@@ -466,7 +466,7 @@ impl SettingsWorkspaceSurface {
                 ide_view: true,
                 local_workspace: true,
                 other_app_imports: true,
-                host_devices: po_client::server_access::AVAILABLE,
+                personal_computers: po_client::server_access::AVAILABLE,
                 cloud_enabled: true,
                 payments_enabled: true,
                 account_available: true,
@@ -570,7 +570,7 @@ impl SettingsWorkspaceSurface {
             ide_view: state.workspace_view == super::preference_types::WorkspaceView::Files,
             local_workspace: self.root.is_some(),
             other_app_imports: state.experimental.other_app_imports,
-            host_devices: po_client::server_access::AVAILABLE,
+            personal_computers: po_client::server_access::AVAILABLE,
             cloud_enabled: crate::features::flags::cloud_enabled(&self.preferences, cx),
             payments_enabled: crate::features::flags::payments_enabled(&self.preferences, cx),
             account_available: crate::features::flags::account_available(cx),

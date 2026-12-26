@@ -12,12 +12,8 @@
 //! - `computer_mode_enabled`: projects are framed as miniature Cloud and
 //!   on-device computers (`useComputerModeEnabled`); it also shows the Cloud
 //!   Computer screen without its own switch.
-//! - `host_devices_available`: the account is available and this build
-//!   passes the Other computers release gate (`hosts::AVAILABLE`, closed in
-//!   v0.4.4); the experiment's switch shows only then.
-//! - `host_devices_enabled`: Other computers is available and the user
-//!   turned it on: the owner's other computers on the Homepage and opening
-//!   this computer's folders to them.
+//! - `personal_computers_available`: account, deployment and build support for
+//!   the owner's computer directory. Local inbound access uses a separate preference.
 use crate::features::cloud::account::capabilities;
 use crate::features::settings::PreferencesStore;
 use gpui::{App, Entity};
@@ -67,15 +63,10 @@ pub fn cloud_computer_settings_enabled(preferences: &Entity<PreferencesStore>, c
 pub fn computer_mode_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     preferences.read(cx).state.experimental.computer_mode
 }
-/// `useHostDevicesAvailable`: the release gate is independent of a saved
-/// experiment choice.
-pub fn host_devices_available(cx: &App) -> bool {
+/// Account discovery does not require a running local Server, any folder,
+/// or the user's consent to receive connections on this computer.
+pub fn personal_computers_available(cx: &App) -> bool {
     account_available(cx) && capabilities(cx).personal_computers && rollout(cx)
-}
-/// Enable personal discovery and ask this desktop's Host to offer home on
-/// first use. Existing path choices and withdrawals stay authoritative.
-pub fn host_devices_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
-    host_devices_available(cx) && preferences.read(cx).state.experimental.host_devices
 }
 
 #[cfg(not(test))]
@@ -93,11 +84,11 @@ struct ComputersRollout(bool);
 #[cfg(test)]
 impl gpui::Global for ComputersRollout {}
 #[cfg(test)]
-pub fn open_host_devices_rollout(cx: &mut App) {
+pub fn open_personal_computers_rollout(cx: &mut App) {
     cx.set_global(ComputersRollout(true));
 }
 #[cfg(test)]
-pub fn close_host_devices_rollout(cx: &mut App) {
+pub fn close_personal_computers_rollout(cx: &mut App) {
     cx.set_global(ComputersRollout(false));
 }
 

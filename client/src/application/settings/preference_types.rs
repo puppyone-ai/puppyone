@@ -235,8 +235,6 @@ pub enum HomeSpaceLayout {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Experimental {
-    /// `enableHostDevices`: the owner's other computers (`VITE_HOST_DEVICES_ENABLED`).
-    pub host_devices: bool,
     /// Replay the ADE opening scene at every application launch.
     pub always_onboarding: bool,
     pub always_show_onboarding_coachmarks: bool,
@@ -289,13 +287,9 @@ pub struct Experimental {
     pub payments: bool,
     pub puppy_flow_files: bool,
 }
-/// A missing preference follows the same build gate as the Host and window.
-pub const HOST_DEVICES_BUILD: bool = crate::server_access::AVAILABLE;
-
 impl Default for Experimental {
     fn default() -> Self {
         Self {
-            host_devices: HOST_DEVICES_BUILD,
             always_onboarding: false,
             always_show_onboarding_coachmarks: false,
             editor_tabs_in_header: false,
@@ -486,6 +480,8 @@ pub struct Preferences {
     /// `puppyone.desktop.headerCoachmarks.v1`: introductions acknowledged.
     pub header_coachmarks: HeaderCoachmarks,
     pub experimental: Experimental,
+    /// Connect this computer after sign-in. Never gates viewing the owner's directory.
+    pub automatic_computer_access: bool,
     /// Every remembered project, most recent first; the list is never cut.
     pub recent_projects: Vec<RecentProject>,
     /// `puppyone.desktop.homepageProjectLayout`.
@@ -611,6 +607,7 @@ impl Default for Preferences {
             agent_routing: Default::default(),
             header_coachmarks: HeaderCoachmarks::default(),
             experimental: Experimental::default(),
+            automatic_computer_access: crate::server_access::AVAILABLE,
             recent_projects: vec![],
             homepage_project_layout: HomepageLayout::Grid,
             homepage_project_sort: HomepageSort::Modified,
@@ -646,7 +643,18 @@ impl Preferences {
                     .map(str::to_owned)
             })
             .flatten();
+        // Older native builds stored this alongside experiments. An explicit
+        // opt-out must never turn into consent after a restart or upgrade.
+        let previous_access = value
+            .get("automatic_computer_access")
+            .is_none()
+            .then(|| value.pointer("/experimental/host_devices"))
+            .flatten()
+            .map(|v| v.as_bool().unwrap_or(false));
         let mut p: Self = serde_json::from_value(value)?;
+        if let Some(automatic) = previous_access {
+            p.automatic_computer_access = automatic;
+        }
         if let Some(pack) = legacy_pack {
             p.sub_theme_ids = SubThemeIds {
                 light: pack.clone(),

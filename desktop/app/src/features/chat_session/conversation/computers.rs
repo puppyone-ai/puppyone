@@ -136,7 +136,7 @@ impl Peer {
 
 // Presence, read access and terminal access are three separate questions.
 fn rows(cx: &App) -> Vec<Peer> {
-    if !flags::host_devices_available(cx) {
+    if !flags::personal_computers_available(cx) {
         return Vec::new();
     }
     let Some(catalog) = computers::current(cx) else {

@@ -102,13 +102,8 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
                 }
                 let again = state
                     .peers
-                    .finish(revision, result)
+                    .finish_connected(revision, result, &hosts)
                     .ok_or_else(unavailable)?;
-                match state.peers.failure {
-                    None => hosts.observe_catalog(state.peers.registry().devices()),
-                    Some(DirectoryFailure::Unavailable) => {}
-                    Some(_) => hosts.close_all(),
-                }
                 if again { state.peers.begin() } else { None }
             };
             shared.events.changed(crate::Change::Computers);

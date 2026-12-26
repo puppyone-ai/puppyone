@@ -307,7 +307,7 @@ fn computer_access_opens_account_then_the_shared_sign_in_dialog(cx: &mut TestApp
     let (view, cx, control) = signed_out_shell(cx);
     cx.update(|_, cx| {
         cx.set_reduce_motion(true);
-        crate::features::flags::open_host_devices_rollout(cx);
+        crate::features::flags::open_personal_computers_rollout(cx);
     });
     // The shell fixture installs its broker after constructing Settings.
     let settings = view.read_with(cx, |s, cx| s.dialogs.read(cx).settings.clone());

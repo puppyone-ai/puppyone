@@ -307,13 +307,25 @@ pub(super) fn unique_devices(devices: Vec<Device>) -> Vec<Device> {
     let mut addresses = HashMap::new();
     let mut conflicts = HashSet::new();
     let mut duplicates = HashSet::new();
+    let mut offline = HashSet::new();
     for (index, device) in devices.iter().enumerate() {
         let managed = device.managed_by.is_some();
         for address in [device.id.as_str(), device.registration()] {
             let key = (managed, address.to_ascii_lowercase());
             let first = *addresses.entry(key).or_insert(index);
             if first != index {
-                if devices[first] == *device {
+                let prior = &devices[first];
+                if prior == device {
+                    duplicates.insert(index);
+                } else if prior.online != device.online && {
+                    // Page boundaries can race a disconnect. Keep one
+                    // display-only row if all non-liveness fields agree.
+                    let mut row = device.clone();
+                    row.online = prior.online;
+                    row.routes.clone_from(&prior.routes);
+                    row == *prior
+                } {
+                    offline.insert(first);
                     duplicates.insert(index);
                 } else {
                     conflicts.insert(first);
@@ -325,7 +337,13 @@ pub(super) fn unique_devices(devices: Vec<Device>) -> Vec<Device> {
     devices
         .into_iter()
         .enumerate()
-        .filter_map(|(index, d)| {
+        .filter_map(|(index, mut d)| {
+            if offline.contains(&index) {
+                d.online = false;
+                if let Some(routes) = &mut d.routes {
+                    routes.clear();
+                }
+            }
             (!conflicts.contains(&index) && !duplicates.contains(&index)).then_some(d)
         })
         .collect()

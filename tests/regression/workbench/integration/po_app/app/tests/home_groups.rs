@@ -250,7 +250,7 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
             .update(cx, |p, _| p.record.fixture = false);
         s.prefs.store.update(cx, |p, _| {
             // Exercise only the local/team audiences in both build configurations.
-            p.state.experimental.host_devices = false;
+            p.state.automatic_computer_access = false;
             p.state.experimental.cloud_workspace = true;
             p.state.remember_project(&folder, 1);
         });

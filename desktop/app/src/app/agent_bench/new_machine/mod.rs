@@ -691,13 +691,7 @@ impl NewCloudMachine {
     }
 
     pub(super) fn can_connect_existing(&self, cx: &App) -> bool {
-        cloud::account::has_account(cx)
-            && self
-                .launcher
-                .read(cx)
-                .preferences
-                .as_ref()
-                .is_some_and(|prefs| crate::features::flags::host_devices_enabled(prefs, cx))
+        cloud::account::has_account(cx) && crate::features::flags::personal_computers_available(cx)
     }
 
     pub(super) fn open_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {

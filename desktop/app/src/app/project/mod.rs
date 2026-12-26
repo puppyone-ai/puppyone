@@ -796,7 +796,7 @@ impl ProjectLifecycle {
         let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
             return false;
         };
-        if !crate::features::flags::host_devices_enabled(&self.preferences, cx)
+        if !crate::features::flags::personal_computers_available(cx)
             || crate::features::computers::current(cx).is_none()
         {
             return false;

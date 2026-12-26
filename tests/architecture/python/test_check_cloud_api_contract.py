@@ -34,6 +34,23 @@ class CloudApiContractExtractorTests(unittest.TestCase):
             calls = CONTRACT.extract_from_rust_file(file, "service.rs")
             self.assertIn(("POST", "/api/v1/hosts/devices"), {(c.method, c.path) for c in calls})
 
+    def test_test_fields_do_not_hide_the_next_impl(self):
+        source = """
+struct Client {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) mock: Option<(TempDir, Keys)>,
+}
+impl Client {
+    #[cfg(test)]
+    fn fake(&self) { self.api("GET", "/test-only", None); }
+    fn register(&self) { self.api("POST", "/hosts/devices", Some(body)); }
+}
+"""
+        stripped = CONTRACT.strip_cfg_test_items(source)
+        self.assertIn("/hosts/devices", stripped)
+        self.assertNotIn("/test-only", stripped)
+        self.assertEqual(source.count("\n"), stripped.count("\n"))
+
     def test_device_ssh_is_a_websocket_tunnel(self):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "remote.rs"

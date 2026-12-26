@@ -13,7 +13,7 @@ use gpui_kit::base::{POPUP_PRIORITY, h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 
 fn empty_message(local: bool, filtered: bool, cx: &App) -> &'static str {
-    if !local || !flags::host_devices_available(cx) {
+    if !local || !flags::personal_computers_available(cx) {
         t("agent.computer.localOnly")
     } else if let Some(key) = computers::catalog_notice(cx) {
         t(key)

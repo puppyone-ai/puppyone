@@ -117,6 +117,9 @@ pub fn import(data: &ElectronData) -> Preferences {
 
     if let Some(experimental) = object(keys::EXPERIMENTAL) {
         (p.experimental, p.project_switcher_rail) = experimental_settings(&experimental);
+        if let Some(previous) = experimental.get("enableHostDevices") {
+            p.automatic_computer_access = previous.as_bool().unwrap_or(false);
+        }
     }
     // `parseFilesVisibilitySettings`.
     if let Some(files) = object(keys::FILES) {
@@ -494,11 +497,6 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
         left_sidebar_card_mark: Default::default(),
         hide_home_view_controls: true,
         start_with_agent: false,
-        // Older profiles can predate this setting. Keep an explicit opt-out.
-        host_devices: match v.get("enableHostDevices") {
-            None => super::preference_types::HOST_DEVICES_BUILD,
-            Some(value) => value.as_bool().unwrap_or(false),
-        },
         markdown_block_drag: on("enableMarkdownBlockDrag"),
         other_app_imports: on("enableOtherAppImports")
             || on("enableNotionImport")

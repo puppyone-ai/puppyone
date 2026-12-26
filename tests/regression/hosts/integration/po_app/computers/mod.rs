@@ -63,7 +63,7 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
     });
     let catalog = cx.update(global);
     let idle = |cx: &mut TestAppContext| {
-        catalog.read_with(cx, |c, _| c.loaded && !c.reading && !c.pending)
+        catalog.read_with(cx, |c, _| c.directory.loaded && !c.reading() && !c.pending)
     };
     catalog.update(cx, |c, cx| {
         c.ensure(true, true, true, cx);
@@ -111,7 +111,7 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
         c.set_local(
             LocalMachine {
                 previous: Some(OFFICE.to_uppercase()),
-                ..c.registry.local().clone()
+                ..c.registry().local().clone()
             },
             cx,
         );
@@ -120,7 +120,7 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
         c.set_local(
             LocalMachine {
                 previous: None,
-                ..c.registry.local().clone()
+                ..c.registry().local().clone()
             },
             cx,
         );
@@ -155,8 +155,8 @@ fn the_catalog_keeps_what_it_knew_and_removes_through_one_request(cx: &mut TestA
     settle(cx, |cx| catalog.read_with(cx, |c, _| c.reauth));
     catalog.update(cx, |c, cx| {
         c.ensure(true, true, true, cx);
-        assert!(c.registry.local().device_id.is_some());
-        assert!(!c.reading && !c.loaded() && c.devices().is_empty() && c.hosts.is_none());
+        assert!(c.registry().local().device_id.is_some());
+        assert!(!c.reading() && !c.loaded() && c.devices().is_empty() && c.hosts.is_none());
     });
 }
 
@@ -175,13 +175,12 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
     let mut managed = row(cloud);
     managed["managed_by"] = "cloud".into();
     catalog.update(cx, |c, cx| {
-        c.registry.replace_devices(
+        c.replace_for_test(
             po_client::application::computers::parse_catalog(
                 &serde_json::json!({"devices":[row(THIS), row(previous), row(OFFICE), managed]}),
             )
             .unwrap(),
         );
-        c.loaded = true;
         c.set_local(
             LocalMachine {
                 resolving: true,
@@ -202,7 +201,7 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
         );
         assert!(c.loaded());
         assert_eq!(c.this_registration().unwrap().id, THIS);
-        assert_eq!(c.registry.local().previous.as_deref(), Some(previous));
+        assert_eq!(c.registry().local().previous.as_deref(), Some(previous));
         assert_eq!(
             c.others().map(|d| d.id.as_str()).collect::<Vec<_>>(),
             [OFFICE]
@@ -245,10 +244,70 @@ fn local_resolution_excludes_loopback_without_merging_names_or_paths(cx: &mut Te
         assert!(c.remote_folder_for(THIS, Some(folder)).is_some());
         assert!(c.remote_agent_for(THIS, Some(folder)).is_some());
         assert!(c.remote_agent_for(OFFICE, Some(folder)).is_none());
-        assert!(c.registry.local().previous.is_none());
-        let profile = c.registry.local().device_id.unwrap();
+        assert!(c.registry().local().previous.is_none());
+        let profile = c.registry().local().device_id.unwrap();
         c.reset();
         assert_eq!(c.this_device(), None);
-        assert_eq!(c.registry.local().device_id, Some(profile));
+        assert_eq!(c.registry().local().device_id, Some(profile));
+    });
+}
+
+/// Regression for a controller with automatic inbound access disabled.
+/// A directory read is the only Cloud operation, even if local IPC never starts.
+#[gpui::test]
+fn signed_in_controller_sees_windows_and_offline_computers_with_inbound_access_off(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::{flags, settings::PreferencesStore, cloud::account};
+    cx.executor().allow_parking();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let observed = reads.clone();
+    let responder: po_client::cloud_access::account::Responder = Arc::new(move |request| {
+        assert_eq!(
+            request.path, "/hosts",
+            "passive discovery must not dial or enroll"
+        );
+        assert_eq!(request.method.as_str(), "GET");
+        observed.fetch_add(1, Ordering::SeqCst);
+        Ok(serde_json::json!({"devices":[
+            {"id":OFFICE,"platform":"win32","name":"Windows","state":"active","online":true,"folders":[]},
+            {"id":THIS,"platform":"linux","name":"Offline","state":"active","online":false,"folders":[]}
+        ]}))
+    });
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
+    let prefs = cx.update(|cx| {
+        flags::open_personal_computers_rollout(cx);
+        account::install_fixture(broker, browser, cx);
+        cx.new(|_| {
+            let mut prefs = PreferencesStore::memory();
+            prefs.state.automatic_computer_access = false;
+            prefs.state.experimental.cloud_workspace = false;
+            prefs
+        })
+    });
+    settle(cx, |cx| cx.update(|cx| account::has_account(cx)));
+    cx.update(|cx| discover(&prefs, false, cx));
+    settle(cx, |cx| {
+        cx.update(|cx| current(cx).is_some_and(|c| c.loaded() && !c.reading()))
+    });
+    cx.update(|cx| {
+        let account_pool = account_connections(cx).unwrap();
+        let directory = current(cx).unwrap();
+        assert_eq!(
+            directory
+                .others()
+                .map(|d| d.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Windows", "Offline"]
+        );
+        assert!(directory.reachable(directory.other_device(OFFICE).unwrap(), cx));
+        assert!(!directory.reachable(directory.other_device(THIS).unwrap(), cx));
+        assert!(Arc::ptr_eq(&directory.hosts().unwrap(), &account_pool));
+        assert!(directory.remote_folder_for(OFFICE, None).is_none());
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        flags::close_personal_computers_rollout(cx);
+        discover(&prefs, false, cx);
+        assert!(current(cx).is_none());
+        assert!(read(cx).unwrap().devices().is_empty());
     });
 }

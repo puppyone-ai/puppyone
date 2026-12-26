@@ -178,6 +178,12 @@ def strip_cfg_test_items(source: str) -> str:
             i = close_attr + 1
             while i < n and chars[i] in " \t\r\n":
                 i += 1
+        # A conditional struct field (or its initializer) is comma-delimited.
+        # Looking for a block/semicolon here would consume the next impl and
+        # silently drop production calls from the API manifest.
+        if re.match(r"(?:pub(?:\([^)]*\))?\s+)?\w+\s*:(?!:)", source[i:]):
+            pos = i
+            continue
         # Find the first '{' or ';' belonging to this item.
         brace_start = -1
         semi_end = -1

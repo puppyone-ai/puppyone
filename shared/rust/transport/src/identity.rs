@@ -48,8 +48,8 @@ impl KeyStore for Keychain {
     }
 }
 /// Keys in memory, for tests.
-#[derive(Default)]
-pub struct MemoryKeys(Mutex<std::collections::HashMap<String, Vec<u8>>>);
+#[derive(Clone, Default)]
+pub struct MemoryKeys(std::sync::Arc<Mutex<std::collections::HashMap<String, Vec<u8>>>>);
 impl KeyStore for MemoryKeys {
     fn put(&self, item: &str, secret: &[u8]) -> Result<(), String> {
         self.0.lock().unwrap().insert(item.into(), secret.to_vec());

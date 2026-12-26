@@ -1,18 +1,14 @@
-//! Folders on the owner's other computers as the window offers them
-//! (`useHostCatalog`, `host-ipc.mjs`): the account's computers and what
-//! each offers, read while the Homepage shows (again every 30 s and when
-//! the window comes forward), and the access side's connections for that
-//! account. Opening another computer's folder needs no device key, so it
-//! works where this computer cannot share its own. The folders this
-//! computer opened recently are kept for restoring a window ([`recents`]).
+//! GPUI subscription and native adapters for the shared ComputerDirectory.
+//! The account's computers are visible independent of local sharing and
+//! without opening a target connection. One connection pool per login.
 mod agent_scope;
 mod attachment;
 pub(crate) use attachment::AttachmentRoot;
 mod bootstrap;
 mod computer_access;
-mod server_process;
-mod server_connection;
 mod recents;
+mod server_connection;
+mod server_process;
 mod status_feed;
 mod status_reporter;
 mod tools;
@@ -21,9 +17,7 @@ use po_client::cloud_access::devices::status::is_removed;
 #[allow(unused_imports)]
 pub use crate::agent::contract::session_status::HOST_VIRTUAL_WINDOW_ID;
 #[allow(unused_imports)]
-pub use status_feed::{
-    ServerStatusFeed, global as server_status_feed, read as read_status_feed,
-};
+pub use status_feed::{ServerStatusFeed, global as server_status_feed, read as read_status_feed};
 #[allow(unused_imports)]
 pub use status_reporter::{
     LocalRemoteSessionInfo, LocalRemoteSessions, local_remote_sessions, request_status_snapshot,
@@ -41,8 +35,14 @@ pub use server_process::{
     start as start_server, stop_for_update as stop_server_for_update,
 };
 pub(crate) use computer_access::this_machine_label;
-pub use computer_access::{SharedRow, connection_status, mention_alias, no_folders, permission_labels, presence, shared_rows};
-pub use server_connection::{LocalServerConnection, LocalServerStatus, SharedFolder, global as local_server, read as read_link, start_at_login};
+pub use computer_access::{
+    SharedRow, connection_status, mention_alias, no_folders, permission_labels, presence,
+    shared_rows,
+};
+pub use server_connection::{
+    LocalServerConnection, LocalServerStatus, SharedFolder, global as local_server,
+    read as read_link, start_at_login,
+};
 pub use recents::Recent;
 pub use tools::{ComputerTools, Target, Tool, remote_terminal};
 
@@ -127,6 +127,9 @@ fn account_key(binding: &po_client::cloud_access::account::model::Binding) -> St
 /// installed list can outlive the login that produced it.
 pub fn current(cx: &App) -> Option<&DesktopComputerDirectory> {
     let catalog = read(cx)?;
+    if !catalog.is_fixture() && !crate::features::flags::personal_computers_available(cx) {
+        return None;
+    }
     let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
     (!is_removed(&binding)
         && catalog.loaded()
@@ -159,9 +162,18 @@ pub fn account_connections(cx: &mut App) -> Option<Arc<ServerConnections>> {
     {
         return None;
     }
+    Some(pool_for(broker, binding, cx))
+}
+
+fn pool_for(
+    broker: Arc<po_client::cloud_access::account::Broker>,
+    binding: po_client::cloud_access::account::model::Binding,
+    cx: &mut App,
+) -> Arc<ServerConnections> {
+    let authority = account_key(&binding);
     if let Some(current) = cx.try_global::<AccountConnections>() {
         if current.authority == authority {
-            return Some(current.hosts.clone());
+            return current.hosts.clone();
         }
         current.hosts.close_all();
     }
@@ -174,23 +186,35 @@ pub fn account_connections(cx: &mut App) -> Option<Arc<ServerConnections>> {
         authority,
         hosts: hosts.clone(),
     });
-    Some(hosts)
+    hosts
 }
 
-/// Merge the local control socket and the owner catalog in one place.
-/// Neither a missing sign-in nor a slow catalog blocks the local workspace.
-pub fn discover(enabled: bool, retry: bool, cx: &mut App) {
+/// Synchronize incoming connections and passive discovery independently.
+/// Unread preferences cannot opt a user into sharing, even briefly.
+pub fn discover(
+    preferences: &Entity<crate::features::settings::PreferencesStore>,
+    retry: bool,
+    cx: &mut App,
+) {
     let catalog = global(cx);
     if catalog.read(cx).is_fixture() {
         return;
     }
-    local_server(cx).update(cx, |link, cx| link.ensure_presence(enabled, cx));
-    refresh_computers(enabled, retry, cx);
+    let available = crate::features::flags::personal_computers_available(cx);
+    let preferences = preferences.read(cx);
+    let inbound = (preferences.loaded && preferences.error.is_none())
+        .then_some(available && preferences.state.automatic_computer_access);
+    local_server(cx).update(cx, |link, cx| match inbound {
+        Some(enabled) => link.ensure_presence(enabled, cx),
+        None => link.sync_account(cx),
+    });
+    refresh_computers(retry, cx);
 }
 
-/// Settings may inspect or revoke registrations even with discovery off.
+/// Settings may inspect registrations with inbound connections disabled.
 /// Reading the list alone must not announce a device or offer its home.
-pub fn refresh_computers(enabled: bool, retry: bool, cx: &mut App) {
+pub fn refresh_computers(retry: bool, cx: &mut App) {
+    let enabled = crate::features::flags::personal_computers_available(cx);
     if enabled && crate::features::cloud::account::signing_in(cx) {
         return;
     }
@@ -225,7 +249,10 @@ pub fn refresh_computers(enabled: bool, retry: bool, cx: &mut App) {
     });
 }
 
-use po_client::application::computers::{LocalMachine, MachineRegistry, PeerView};
+use po_client::application::computers::{
+    LocalMachine, MachineRegistry, PeerView,
+    directory::{ComputerDirectory, DirectoryFailure, read_inventory},
+};
 
 /// `CATALOG_REFRESH_MS`: presence changes while the page is open.
 pub const REFRESH: Duration = Duration::from_secs(30);
@@ -235,13 +262,9 @@ pub struct DesktopComputerDirectory {
     authority: Option<String>,
     /// The access side for that session.
     hosts: Option<Arc<ServerConnections>>,
-    registry: MachineRegistry,
+    directory: ComputerDirectory,
     visibility: visibility::Visibility,
     reporting_pause: bool,
-    loaded: bool,
-    error: bool,
-    reading: bool,
-    epoch: u64,
     read_at: Option<Instant>,
     /// Captures: a fixed catalog stands in, whatever the account.
     fixture: bool,
@@ -263,13 +286,9 @@ pub fn global(cx: &mut App) -> Entity<DesktopComputerDirectory> {
     let catalog = cx.new(|_| DesktopComputerDirectory {
         authority: None,
         hosts: None,
-        registry: MachineRegistry::default(),
+        directory: ComputerDirectory::default(),
         visibility: Default::default(),
         reporting_pause: false,
-        loaded: false,
-        error: false,
-        reading: false,
-        epoch: 0,
         read_at: None,
         fixture: false,
         pending: false,
@@ -339,12 +358,8 @@ impl DesktopComputerDirectory {
                 &binding.user,
             );
             let agents = crate::features::cloud::agent_compute::store::global_computer_agents(cx);
-            self.registry.set_managed(agents.read(cx).linked_hosts());
-            self.hosts = Some(ServerConnections::new(Arc::new(CloudGateway {
-                broker,
-                binding: binding.clone(),
-                cancel: Default::default(),
-            })));
+            self.directory.set_managed(agents.read(cx).linked_hosts());
+            self.hosts = Some(pool_for(broker, binding.clone(), cx));
             cx.notify();
         }
         if !self.reauth && is_removed(&binding) {
@@ -352,23 +367,22 @@ impl DesktopComputerDirectory {
             return;
         }
         let stale = self.read_at.is_none_or(|at| at.elapsed() >= REFRESH);
-        if self.reauth || !visible || self.reading || !(retry || stale) {
+        if self.reauth || !visible || self.reading() || !(retry || stale) {
             return;
         }
         let Some(hosts) = self.hosts.clone() else {
             return;
         };
-        self.reading = true;
-        self.epoch += 1;
-        let epoch = self.epoch;
+        let Some(ticket) = self.directory.begin() else {
+            return;
+        };
         let task = cx
             .background_executor()
-            .spawn(async move { runtime().block_on(hosts.catalog()) });
+            .spawn(async move { runtime().block_on(read_inventory(&hosts)) });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let result = task.await.map_err(DirectoryFailure::from);
             let _ = this.update(cx, |s, cx| {
-                if s.epoch != epoch
-                    || s.authority.as_ref() != Some(&authority)
+                if s.authority.as_ref() != Some(&authority)
                     || !crate::features::cloud::account::binding_is_current(cx, &binding)
                 {
                     return;
@@ -377,51 +391,35 @@ impl DesktopComputerDirectory {
                     s.end_access(cx);
                     return;
                 }
-                s.reading = false;
+                let Some(pool) = &s.hosts else { return };
+                let Some(again) = s.directory.finish_connected(ticket, result, pool) else {
+                    return;
+                };
                 s.read_at = Some(Instant::now());
-                s.loaded = true;
-                match result {
-                    Ok(devices) => {
-                        if let Some(hosts) = &s.hosts {
-                            for old in s.registry.peers() {
-                                let current = devices.iter().find(|d| {
-                                    d.id == old.id
-                                        && d.registration() == old.registration()
-                                        && s.registry.is_peer(d)
-                                });
-                                for folder in old.shared_paths() {
-                                    if current.and_then(|d| d.resolve_folder(Some(&folder.id), Capability::Read))
-                                        .is_none_or(|now| now.capabilities != folder.capabilities)
-                                    {
-                                        hosts.close(&folder.id);
-                                    }
-                                }
-                            }
+                if s.directory.failure.is_some_and(DirectoryFailure::retired) {
+                    s.end_access(cx);
+                    return;
+                }
+                if s.directory.failure.is_none() {
+                    for peer in s.directory.registry().peers() {
+                        if peer.id != peer.registration()
+                            && s.visibility.hidden(peer.registration())
+                            && s.visibility.set(&peer.id, true).is_ok()
+                        {
+                            let _ = s.visibility.set(peer.registration(), false);
                         }
-                        s.registry.replace_devices(devices);
-                        for peer in s.registry.peers() {
-                            if peer.id != peer.registration()
-                                && s.visibility.hidden(peer.registration())
-                                && s.visibility.set(&peer.id, true).is_ok()
-                            {
-                                let _ = s.visibility.set(peer.registration(), false);
-                            }
-                        }
-                        s.error = false;
-                        s.reconcile_pause(cx);
                     }
-                    Err(error) if error.code == "computer_removed" => {
-                        s.end_access(cx);
-                        return;
-                    }
-                    // Keep what this account already answered.
-                    Err(_) => s.error = true,
+                    s.reconcile_pause(cx);
+                }
+                if again {
+                    s.ensure(true, true, true, cx);
                 }
                 cx.notify();
             });
         })
         .detach();
     }
+
     fn end_access(&mut self, cx: &mut Context<Self>) {
         if let Some(pool) = cx.try_global::<AccountConnections>()
             && self.authority.as_ref() == Some(&pool.authority)
@@ -478,8 +476,7 @@ impl DesktopComputerDirectory {
                 s.reporting_pause = false;
                 if result.is_ok() {
                     // Re-read even if the user toggled again during the request.
-                    s.epoch += 1;
-                    s.reading = false;
+                    s.directory.cancel_read();
                     s.ensure(true, true, true, cx);
                 } else if result.is_err_and(|e| e.code == "computer_removed") {
                     s.end_access(cx);
@@ -495,16 +492,12 @@ impl DesktopComputerDirectory {
         if let Some(hosts) = self.hosts.take() {
             hosts.close_all();
         }
-        self.registry.clear_account();
+        self.directory.reset();
         self.pending = false;
         self.reauth = false;
         self.restart_required = false;
         self.action_error = None;
-        self.loaded = false;
-        self.error = false;
-        self.reading = false;
         self.read_at = None;
-        self.epoch += 1;
     }
     /// The access side for the signed-in account, once read for it.
     /// Captures and tests: the catalog of `#homepage-computers-visual-smoke`.
@@ -512,17 +505,13 @@ impl DesktopComputerDirectory {
     pub fn install_fixture(&mut self, catalog: &serde_json::Value, this_device: &str, cx: &App) {
         self.authority = crate::features::cloud::account::broker_and_binding(cx)
             .map(|(_, binding)| account_key(&binding));
-        self.registry.replace_devices(
+        self.replace_for_test(
             po_client::application::computers::parse_catalog(catalog).unwrap_or_default(),
         );
-        self.registry.observe_local(LocalMachine {
+        self.directory.observe_local(LocalMachine {
             current: Some(this_device.to_owned()),
             ..Default::default()
         });
-        self.reading = false;
-        self.error = false;
-        self.epoch += 1;
-        self.loaded = true;
         self.read_at = Some(Instant::now());
         self.fixture = true;
     }
@@ -534,13 +523,13 @@ impl DesktopComputerDirectory {
     }
     #[cfg(test)]
     pub fn devices(&self) -> &[Device] {
-        self.registry.devices()
+        self.registry().devices()
     }
     pub fn loaded(&self) -> bool {
-        self.loaded && !self.registry.local().resolving
+        self.directory.loaded && !self.registry().local().resolving
     }
     pub fn reading(&self) -> bool {
-        self.reading
+        self.directory.reading()
     }
     pub fn sidebar_hidden(&self, device: &str) -> bool {
         self.visibility.hidden(device)
@@ -577,7 +566,7 @@ impl DesktopComputerDirectory {
         device: &str,
         cx: &App,
     ) -> Option<(String, uuid::Uuid, String, String)> {
-        if !self.loaded() || self.error || self.other_device(device)?.managed_by.is_some() {
+        if !self.loaded() || self.error() || self.other_device(device)?.managed_by.is_some() {
             return None;
         }
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
@@ -587,7 +576,7 @@ impl DesktopComputerDirectory {
         }
         Some((
             authority,
-            self.registry.local().device_id?,
+            self.registry().local().device_id?,
             self.this_registration()?.registration().to_owned(),
             self.other_device(device)?.registration().to_owned(),
         ))
@@ -627,11 +616,10 @@ impl DesktopComputerDirectory {
                     Ok(()) => {
                         // Supersede any GET started before the removal. Even
                         // if the next read fails, an old row cannot return.
-                        s.epoch += 1;
-                        s.reading = false;
+                        s.directory.cancel_read();
                         if s.other_device(&device)
                             .is_some_and(|d| d.registration() == registration)
-                            && let Some(removed) = s.registry.remove_device(&device)
+                            && let Some(removed) = s.directory.remove(&device)
                         {
                             for folder in removed.folders {
                                 scope.close(&folder.id);
@@ -649,20 +637,20 @@ impl DesktopComputerDirectory {
     }
     /// The last read failed (`hosts.catalog.unavailable`).
     pub fn error(&self) -> bool {
-        self.error
+        self.directory.failure.is_some()
     }
     pub fn registry(&self) -> &MachineRegistry {
-        &self.registry
+        self.directory.registry()
     }
 
     fn set_local(&mut self, local: LocalMachine, cx: &mut Context<Self>) {
-        if self.registry.observe_local(local) {
+        if self.directory.observe_local(local) {
             self.routes_changed(cx);
         }
     }
 
     fn set_managed(&mut self, links: HashSet<String>, cx: &mut Context<Self>) {
-        if self.registry.set_managed(links) {
+        if self.directory.set_managed(links) {
             self.routes_changed(cx);
         }
     }
@@ -670,8 +658,8 @@ impl DesktopComputerDirectory {
     // An existing folder lease must not survive discovery of a local or VM alias.
     fn routes_changed(&self, cx: &mut Context<Self>) {
         if let Some(hosts) = &self.hosts {
-            for device in self.registry.devices() {
-                if !self.registry.is_peer(device) {
+            for device in self.registry().devices() {
+                if !self.registry().is_peer(device) {
                     for path in &device.folders {
                         hosts.close(&path.id);
                     }
@@ -682,15 +670,15 @@ impl DesktopComputerDirectory {
     }
 
     pub fn this_device(&self) -> Option<&str> {
-        self.registry.local().current.as_deref()
+        self.registry().local().current.as_deref()
     }
 
     pub fn this_registration(&self) -> Option<&Device> {
-        self.registry.this_registration()
+        self.registry().this_registration()
     }
 
     pub fn others(&self) -> impl Iterator<Item = &Device> {
-        self.registry.peers()
+        self.registry().peers()
     }
     pub fn offered_here(&self) -> Option<HashSet<String>> {
         let mine = self.this_registration()?;
@@ -782,23 +770,31 @@ impl DesktopComputerDirectory {
             &device.name
         };
         let mut width = 0;
-        for other in self.others().filter(|d| {
-            d.id != device.id && d.name.eq_ignore_ascii_case(&device.name)
-
-        }) {
-            let shared = device.id.bytes().rev().zip(other.id.bytes().rev())
-                .take_while(|(a,b)| a == b).count();
+        for other in self
+            .others()
+            .filter(|d| d.id != device.id && d.name.eq_ignore_ascii_case(&device.name))
+        {
+            let shared = device
+                .id
+                .bytes()
+                .rev()
+                .zip(other.id.bytes().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
             width = width.max((shared + 1).max(4));
         }
         if width == 0 {
             return name.to_owned();
         }
-        let suffix = device.id.get(device.id.len().saturating_sub(width)..).unwrap_or(&device.id);
+        let suffix = device
+            .id
+            .get(device.id.len().saturating_sub(width)..)
+            .unwrap_or(&device.id);
         format!("{name} · {suffix}")
     }
 
     pub fn other_device(&self, id: &str) -> Option<&Device> {
-        self.registry.relay(id)
+        self.registry().relay(id)
     }
 
     fn resolve(
@@ -807,7 +803,7 @@ impl DesktopComputerDirectory {
         folder_id: Option<&str>,
         need: Capability,
     ) -> Option<(&Device, &Folder)> {
-        self.registry.resolve_path(device_id, folder_id, need)
+        self.registry().resolve_path(device_id, folder_id, need)
     }
 
     pub fn remote_agent_for(
@@ -824,18 +820,34 @@ impl DesktopComputerDirectory {
         folder_id: Option<&str>,
     ) -> Option<(RemoteFolder, String)> {
         let (device, folder) = self.resolve(device_id, folder_id, Capability::Read)?;
-        Some((project_folder(device, folder, self.device_label(device)), device.path_label(folder)))
+        Some((
+            project_folder(device, folder, self.device_label(device)),
+            device.path_label(folder),
+        ))
+    }
+
+    #[cfg(any(test, feature = "dev-capture"))]
+    fn replace_for_test(&mut self, devices: Vec<Device>) {
+        self.directory.cancel_read();
+        let ticket = self.directory.begin().expect("active test account");
+        self.directory
+            .finish(ticket, Ok(devices))
+            .expect("current fixture");
     }
 
     /// Tests: stand in an answer for the signed-in account.
     #[cfg(test)]
-    pub fn install(&mut self, hosts: Arc<ServerConnections>, devices: Vec<Device>, cx: &mut Context<Self>) {
+    pub fn install(
+        &mut self,
+        hosts: Arc<ServerConnections>,
+        devices: Vec<Device>,
+        cx: &mut Context<Self>,
+    ) {
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx).unwrap();
         self.authority = Some(account_key(&binding));
         self.visibility = Default::default();
         self.hosts = Some(hosts);
-        self.registry.replace_devices(devices);
-        self.loaded = true;
+        self.replace_for_test(devices);
         self.read_at = Some(Instant::now());
         cx.notify();
     }

@@ -189,7 +189,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
     f.click("access-more");
     for said in [
         "MacBook Pro",
-        "Online",
+        "Access on",
         "Notes",
         "View only",
         "Pause",
@@ -413,4 +413,44 @@ fn the_mention_and_control_buttons_explain_scope_before_granting() {
     f.click("access-cancel");
     f.click("host-screen-control");
     assert!(f.cx.debug_bounds("access-confirm").is_none());
+}
+
+#[test]
+fn the_switch_changes_local_auto_connect_and_never_fakes_a_successful_registration() {
+    let mut f = Fixture::mount(true);
+    f.cx.update(|_, cx| {
+        crate::features::flags::open_personal_computers_rollout(cx);
+        computers::local_server(cx).update(cx, |server, _| {
+            server.use_dir(std::path::PathBuf::new());
+        });
+    });
+    f.sharing(Some(LocalServerStatus {
+        state: "off".into(),
+        ..Default::default()
+    }));
+    assert!(f.said("Connect this computer automatically"));
+    let switching_on =
+        f.cx.debug_bounds("switch:Connect this computer automatically:off")
+            .is_some();
+    let (before, after) = if switching_on {
+        (
+            "switch:Connect this computer automatically:off",
+            "switch:Connect this computer automatically:on",
+        )
+    } else {
+        (
+            "switch:Connect this computer automatically:on",
+            "switch:Connect this computer automatically:off",
+        )
+    };
+    assert!(f.said("Access off"));
+    f.click(before);
+    assert!(f.cx.debug_bounds(after).is_some());
+    assert!(!f.said("Access on"));
+    f.sharing(Some(LocalServerStatus {
+        state: "online".into(),
+        device_id: Some(THIS.into()),
+        ..Default::default()
+    }));
+    assert!(f.said("Access on"));
 }

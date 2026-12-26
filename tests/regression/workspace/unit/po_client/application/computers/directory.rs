@@ -142,3 +142,32 @@ fn rollout_and_malformed_grants_never_hide_the_machine_or_add_permissions() {
     read(&mut dir, &[row]);
     assert!(dir.summaries()[0].folders.is_empty());
 }
+
+#[test]
+fn a_new_registration_or_more_restrictive_grant_retires_open_paths() {
+    let mut dir = ComputerDirectory::default();
+    read(&mut dir, &[computer()]);
+    let snapshot = |row: Value| parse_catalog(&json!({"devices":[row]})).unwrap();
+    assert!(dir.retired_paths(&snapshot(computer())).is_empty());
+    let mut replacement = computer();
+    replacement["id"] = json!(OTHER);
+    let mut download_only = computer();
+    download_only["folders"][0]["capabilities"] = json!(["folder.read"]);
+    for row in [replacement, download_only] {
+        assert_eq!(dir.retired_paths(&snapshot(row)), vec![PATH]);
+    }
+    assert_eq!(dir.retired_paths(&[]), vec![PATH]);
+}
+
+#[test]
+fn repeated_pages_across_a_disconnect_keep_only_an_offline_row() {
+    let mut dir = ComputerDirectory::default();
+    let mut offline = computer();
+    offline["online"] = json!(false);
+    for pages in [[offline.clone(), computer()], [computer(), offline]] {
+        read(&mut dir, &pages);
+        assert_eq!(dir.peers().count(), 1);
+        assert_eq!(dir.summaries()[0].status, PeerPresence::Offline);
+        assert!(dir.registration(DEVICE).is_none());
+    }
+}

@@ -13,18 +13,16 @@ const FIRST_PAINT_BUDGET: Duration = Duration::from_millis(4000);
 const SPACES_WAIT: Duration = Duration::from_millis(3000);
 
 impl Homepage {
-    /// `useHostCatalog`: the account's computers, while Other computers is
-    /// on and the page shows.
-    pub(in crate::app) fn read_hosts(&mut self, retry: bool, cx: &mut Context<Self>) {
-        let enabled = crate::features::flags::host_devices_enabled(&self.preferences, cx);
-        crate::features::computers::discover(enabled, retry, cx);
+    /// The user's computers, independent of this computer's shared folders.
+    pub(in crate::app) fn read_computers(&mut self, retry: bool, cx: &mut Context<Self>) {
+        crate::features::computers::discover(&self.preferences, retry, cx);
     }
 
     /// This computer's own sharing (`HomepageComputers`): what it offers, its
     /// id among the account's computers, and whether a folder may be offered.
     pub(in crate::app::home) fn sync_sharing(&mut self, cx: &mut Context<Self>) {
         let fixture = self.hosts.read(cx).is_fixture();
-        let on = fixture || crate::features::flags::host_devices_enabled(&self.preferences, cx);
+        let on = fixture || crate::features::flags::personal_computers_available(cx);
         let account = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
         let link = crate::features::computers::local_server(cx);
         if on {
@@ -40,11 +38,7 @@ impl Homepage {
             .filter(|_| on)
             .map(|s| s.folders.iter().map(|f| f.folder_id.clone()).collect());
         let hosts = self.hosts.read(cx);
-        self.other_computers = hosts
-            .others()
-            .filter(|_| on)
-            .map(|d| d.name.clone())
-            .collect();
+        self.other_computers = hosts.others().map(|d| d.name.clone()).collect();
         self.shared_ids = own.or_else(|| hosts.offered_here().filter(|_| on && !hosts.error()));
         self.local_share = on
             && account.is_some()
@@ -82,7 +76,7 @@ impl Homepage {
 
     /// The folders my other computers offer, minus those this computer shares.
     pub(in crate::app::home) fn remote_items(&self, cx: &App) -> Vec<Item> {
-        if !crate::features::flags::host_devices_enabled(&self.preferences, cx)
+        if !crate::features::flags::personal_computers_available(cx)
             && !self.hosts.read(cx).is_fixture()
         {
             return vec![];

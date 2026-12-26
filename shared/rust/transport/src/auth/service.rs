@@ -60,6 +60,8 @@ struct State {
     sign_ins: u64,
 }
 pub struct Broker {
+    #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
+    test_profile: Option<(tempfile::TempDir, crate::identity::MemoryKeys)>,
     /// An independently authenticated terminal client has its own revocable registration.
     computer_profile: Option<std::path::PathBuf>,
     pub(super) control: Arc<Control>,
@@ -132,8 +134,33 @@ impl Broker {
         remote: Arc<dyn Remote>,
         store: Arc<dyn Store>,
     ) -> (Arc<Self>, async_channel::Receiver<BrowserEvent>) {
-        Self::build(environment, remote, store, None)
+        let (mut broker, browser) = Self::build(environment, remote, store, None);
+        Arc::get_mut(&mut broker)
+            .expect("new fixture broker")
+            .test_profile = Some((
+            tempfile::tempdir().expect("isolated fixture profile"),
+            Default::default(),
+        ));
+        (broker, browser)
     }
+
+    /// Keep registration files and signing prompts out of the user's profile
+    /// when exercising a simulated login, including in a linked desktop test.
+    #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
+    pub fn fixture_identity(
+        &self,
+        client: bool,
+        deployment: &str,
+    ) -> Option<crate::identity::DeviceIdentity> {
+        let (root, keys) = self.test_profile.as_ref()?;
+        let file = if client { "client.json" } else { "server.json" };
+        Some(crate::identity::DeviceIdentity::new(
+            root.path().join(file),
+            Box::new(keys.clone()),
+            deployment,
+        ))
+    }
+
     fn build(
         environment: Environment,
         remote: Arc<dyn Remote>,
@@ -151,6 +178,8 @@ impl Broker {
         };
         (
             Arc::new(Self {
+                #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
+                test_profile: None,
                 computer_profile,
                 control: Control::new(),
                 instance: uuid::Uuid::new_v4(),

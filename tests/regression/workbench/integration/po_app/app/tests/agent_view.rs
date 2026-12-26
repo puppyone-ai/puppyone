@@ -843,7 +843,7 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
                         p.experimental.left_sidebar_layout = layout;
                         p.experimental.cloud_workspace = cloud;
                         p.experimental.computer_mode = false;
-                        p.experimental.host_devices = true;
+                        p.automatic_computer_access = true;
                     },
                     cx,
                 )
@@ -891,7 +891,7 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
     click_add("agent-sidebar-grid-add", cx);
     assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
     command(&view, cx, Command::Escape);
-    cx.update(|_, cx| crate::features::flags::close_host_devices_rollout(cx));
+    cx.update(|_, cx| crate::features::flags::close_personal_computers_rollout(cx));
     configure(LeftSidebarLayout::ComputerRail, true, cx);
     click_add("agent-sidebar-rail-add", cx);
     assert!(cx.debug_bounds("ade-new-machine-carousel").is_some());
@@ -9548,7 +9548,7 @@ fn check_new_chat_computer(cx: &mut TestAppContext, template: Option<&'static st
         w.activate_window();
         let (broker, browser) = po_client::cloud_access::account::account_fixture();
         account::install_fixture(broker, browser, cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let data = serde_json::json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
             "folders":[{"name":"Project","id":"11111111-1111-4111-8111-111111111111","revision":2,

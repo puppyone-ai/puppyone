@@ -348,7 +348,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
     let (view, cx) = setup(cx);
     cx.update(|_, cx| {
         cx.set_reduce_motion(true);
-        crate::features::flags::open_host_devices_rollout(cx);
+        crate::features::flags::open_personal_computers_rollout(cx);
     });
     let (broker, browser) =
         po_client::cloud_access::account::responding_account_fixture(cloud_project_responder());
@@ -361,7 +361,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
             p.state.experimental.left_sidebar_layout =
                 crate::features::settings::LeftSidebarLayout::ComputerGrid;
             p.state.experimental.cloud_workspace = false;
-            p.state.experimental.host_devices = true;
+            p.state.automatic_computer_access = true;
         });
     });
     command(

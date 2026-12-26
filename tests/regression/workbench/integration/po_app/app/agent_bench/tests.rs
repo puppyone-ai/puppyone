@@ -3199,7 +3199,7 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     cx.update(|_,cx| {
         let (broker,browser) = po_client::cloud_access::account::account_fixture();
         account::install_fixture(broker,browser,cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let catalog = serde_json::json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Studio PC","online":true,"state":"active",
             "folders":[{"id":"11111111-1111-4111-8111-111111111111","name":"Project","state":"active","revision":7,
@@ -3312,7 +3312,7 @@ fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mu
         let (broker, browser) = po_client::cloud_access::account::account_fixture();
         po_client::cloud_access::account::sign_in_again(&broker, testing::ACCOUNT);
         account::install_fixture(broker, browser, cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let data = serde_json::json!({"devices":[
             {"id":testing::DEVICE,"name":"CNM","platform":"win32","online":true,"state":"active",
             "folders":[{"id":testing::FOLDER,"name":"Home","state":"active","revision":3,
