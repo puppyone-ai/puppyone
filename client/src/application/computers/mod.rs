@@ -11,6 +11,8 @@ pub mod directory;
 pub mod identity;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod registration;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sharing;
 pub mod projection;
 pub use capabilities::{Availability, Module, Operation};
 mod registry;

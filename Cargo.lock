@@ -7205,7 +7205,6 @@ dependencies = [
  "po-server-runtime",
  "po-server-screen",
  "po-theme",
- "po-transport",
  "po-ui",
  "po-ui-templates",
  "portable-pty",

@@ -21,7 +21,6 @@ test = false
 doctest = false
 
 [dependencies]
-po-transport = { path = "../../shared/rust/transport" }
 po-server-runtime = { path = "../../server/runtime" }
 syn = { version = "2", features = ["full", "parsing"] }
 po-contracts = { path = "../../shared/rust/contracts" }

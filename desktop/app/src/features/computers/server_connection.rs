@@ -6,18 +6,16 @@
 //! allows is done here, on this computer, never from another.
 use gpui::*;
 use po_client::application::computers::registration::{Account, Payments, callbacks, registration};
-use po_client::cloud_access::account::{
-    Cancellation,
-    model::{ApiRequest, Binding},
-};
+use po_client::application::computers::sharing::FolderChange;
+use po_client::cloud_access::account::model::Binding;
 pub use po_client::server_access::local::{LocalServerStatus, SharedFolder};
 use po_client::server_access::{
     access::Execution,
     connections::runtime,
-    local::{self, FolderUpdate, LocalCommand, LocalServer},
+    local::{self, LocalCommand, LocalServer},
 };
 use po_server_runtime::process::{SERVER_ARGUMENT, state_dir};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -925,8 +923,54 @@ impl LocalServerConnection {
         });
     }
 
-    /// `host:update-folder` (editing) and `host:set-execution`: narrow here
-    /// before the Cloud hears, widen here only after it agreed.
+    fn authorized_session(&self, cx: &App) -> Option<Binding> {
+        if !self.may_share(cx) {
+            return None;
+        }
+        self.account
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(_, binding)| binding.clone())
+    }
+
+    fn can_apply(&self, change: &FolderChange, cx: &App) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(|status| change.applies_to(status, self.authorized_session(cx).as_ref()))
+    }
+
+    fn apply_local_change(
+        &mut self,
+        change: FolderChange,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, Result<(), String>, &mut Context<Self>) + 'static,
+    ) {
+        let denied = || Err(crate::localization::t("hosts.folder.denied").into());
+        if !self.can_apply(&change, cx) {
+            return done(self, denied(), cx);
+        }
+        let (first, next) = change.commands();
+        self.call(first, cx, move |s, result, cx| {
+            let Some(command) = next else {
+                return done(s, result.map(|_| ()), cx);
+            };
+            if let Err(error) = result {
+                return done(s, Err(error), cx);
+            }
+            if !s.can_apply(&change, cx) {
+                s.refresh(cx);
+                return done(s, denied(), cx);
+            }
+            s.call(command, cx, move |s, result, cx| {
+                s.refresh(cx);
+                done(s, result.map(|_| ()), cx);
+            });
+        });
+    }
+
+    /// Schedule the operations in the order selected by Application. Keep
+    /// each result on the originating window and recheck before local grants.
     pub fn set_access(
         &mut self,
         folder: &SharedFolder,
@@ -935,195 +979,49 @@ impl LocalServerConnection {
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, Result<(), String>, &mut Context<Self>) + 'static,
     ) {
-        let Some(owner) = self.status.as_ref().and_then(|s| s.active.clone()) else {
+        let Some(status) = self.status.as_ref() else {
             return done(
                 self,
                 Err("This folder is not shared from this computer.".into()),
                 cx,
             );
         };
-        let execution = if writable {
-            execution
-        } else {
-            Execution::default()
-        };
-        if let Some(status) = self.status.as_ref() {
-            let access = status.access();
-            if (writable && !access.write) || !access.permits_execution(execution) {
-                return done(
-                    self,
-                    Err(crate::localization::t("hosts.folder.denied").into()),
-                    cx,
-                );
-            }
-        }
-        let widening = (writable && !folder.writable)
-            || (execution.terminal && !folder.execution.terminal)
-            || (execution.git && !folder.execution.git)
-            || (execution.agent && !folder.execution.agent);
-        if widening && !self.may_share(cx) {
+        let authorized = self.authorized_session(cx);
+        let Some(change) =
+            FolderChange::prepare(status, folder, writable, execution, authorized.as_ref())
+        else {
             return done(
                 self,
                 Err(crate::localization::t("hosts.folder.denied").into()),
                 cx,
             );
-        }
+        };
         let account = self.account.lock().unwrap().clone();
-        let personal = self
-            .status
-            .as_ref()
-            .is_some_and(LocalServerStatus::owner_paths)
-            && writable
-            && execution.agent
-            && (!folder.writable || !folder.execution.agent);
-        if personal
-            && !account.as_ref().is_some_and(|(_, binding)| {
-                self.status
-                    .as_ref()
-                    .is_some_and(|s| s.owner_matches(binding.environment.api(), &binding.user))
-            })
-        {
-            return done(
-                self,
-                Err(crate::localization::t("hosts.folder.denied").into()),
-                cx,
-            );
-        }
-        let authority = account.as_ref().map(|(_, b)| super::account_key(b));
-        let local = FolderUpdate {
-            owner: owner.clone(),
-            folder_id: folder.folder_id.clone(),
-            name: folder.name.clone(),
-            writable,
-            execution,
-        };
-        let route = format!(
-            "/hosts/devices/{}/folders/{}",
-            owner.device_id, folder.folder_id
-        );
-        let body = json!({"name": folder.name, "writable": writable,
-            "terminal": execution.terminal, "git": execution.git, "agent": execution.agent});
-        let (device, id) = (owner.device_id.clone(), folder.folder_id.clone());
-        let root = folder.root_path.clone();
-        let cloud = move || -> Result<(), String> {
-            if personal && !po_transport::profile::eligible_owner_path(&root) {
-                return Err("folder_unavailable".into());
-            }
-            let (broker, binding) =
-                account.ok_or("Sign in before changing what this computer shares.")?;
-            let request = |method: reqwest::Method, path: String, body: Option<Value>| ApiRequest {
-                idempotency_key: None,
-                method,
-                path,
-                query: vec![],
-                body,
-            };
-            let failed = |e: po_client::cloud_access::account::Error| format!("{e:?}");
-            // The change is for the folder as the Cloud has it now.
-            let catalog = broker
-                .request_scoped(
-                    &binding,
-                    &request(reqwest::Method::GET, "/hosts".into(), None),
-                    &Cancellation::default(),
-                )
-                .map_err(failed)?;
-            let revision = po_client::application::computers::parse_catalog(&catalog)
-                .map_err(|e| e.code)?
-                .into_iter()
-                .find(|d| d.registration() == device && (!personal || d.state == "active"))
-                .and_then(|d| {
-                    d.folders.into_iter().find(|f| {
-                        f.id == id && (!personal || (f.state == "active" && f.access().read))
-                    })
-                })
-                .map(|f| f.revision)
-                .ok_or("This folder is no longer available from that computer.")?;
-            let mut body = body;
-            body["expected_revision"] = revision.into();
-            broker
-                .request_scoped(
-                    &binding,
-                    &request(reqwest::Method::PATCH, route, Some(body)),
-                    &Cancellation::default(),
-                )
-                .map(|_| ())
-                .map_err(failed)
-        };
-        type Then = Box<
-            dyn FnOnce(
-                &mut LocalServerConnection,
-                Result<(), String>,
-                &mut Context<LocalServerConnection>,
-            ),
-        >;
-        let apply = move |s: &mut Self, cx: &mut Context<Self>, then: Then| {
-            if personal {
-                let current = s
-                    .account
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .map(|(_, b)| super::account_key(b));
-                if current != authority
-                    || s.status.as_ref().is_none_or(|status| {
-                        status.active.as_ref() != Some(&owner)
-                            || !status.owner_paths()
-                            || status.paused
-                    })
-                {
-                    return then(
-                        s,
-                        Err(crate::localization::t("hosts.folder.denied").into()),
-                        cx,
-                    );
-                }
-                return s.call(
-                    LocalCommand::EnableOwnerPath(local),
-                    cx,
-                    move |s, result, cx| {
-                        then(s, result.map(|_| ()), cx);
-                    },
-                );
-            }
-            let execution_local = local.clone();
-            s.call(LocalCommand::SetAccess(local), cx, move |s, result, cx| {
-                if let Err(error) = result {
-                    return then(s, Err(error), cx);
-                }
-                s.call(
-                    LocalCommand::SetExecution(execution_local),
-                    cx,
-                    move |s, result, cx| {
-                        s.refresh(cx);
-                        then(s, result.map(|_| ()), cx);
-                    },
-                );
-            });
-        };
-        let task = cx.background_executor().spawn(async move { cloud() });
-        if widening {
-            // The Cloud first: if it refuses, nothing was allowed here either.
+        let publish = change.clone();
+        if change.cloud_first() {
+            let task = cx
+                .background_executor()
+                .spawn(async move { publish.publish(account) });
             cx.spawn(async move |this, cx| {
                 let agreed = task.await;
                 let _ = this.update(cx, |s, cx| match agreed {
-                    Ok(()) => apply(s, cx, Box::new(done)),
+                    Ok(()) => s.apply_local_change(change, cx, done),
                     Err(error) => done(s, Err(error), cx),
                 });
             })
             .detach();
         } else {
-            apply(
-                self,
-                cx,
-                Box::new(move |s, local, cx| {
-                    cx.spawn(async move |this, cx| {
-                        let told = task.await;
-                        let _ = this.update(cx, |s, cx| done(s, local.and(told), cx));
-                    })
-                    .detach();
-                    let _ = s;
-                }),
-            );
+            // Even if the local Server went away, revoke on Cloud as well.
+            self.apply_local_change(change, cx, move |_, local, cx| {
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { publish.publish(account) });
+                cx.spawn(async move |this, cx| {
+                    let told = task.await;
+                    let _ = this.update(cx, |s, cx| done(s, local.and(told), cx));
+                })
+                .detach();
+            });
         }
     }
     /// Tests: a host of their own.

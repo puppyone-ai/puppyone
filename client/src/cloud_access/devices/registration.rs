@@ -11,6 +11,31 @@ impl CloudGateway {
             .map_err(|error| format!("{error:?}"))
     }
 
+    pub(crate) fn patch_shared_folder(
+        &self,
+        device: &str,
+        folder: &str,
+        name: &str,
+        writable: bool,
+        execution: po_contracts::server::access::Execution,
+        revision: i64,
+    ) -> Result<(), String> {
+        if !super::valid_id(device) || !super::valid_id(folder) {
+            return Err("folder_unavailable".into());
+        }
+        self.delegate(ApiRequest {
+            idempotency_key: None,
+            method: Method::PATCH,
+            path: format!("/hosts/devices/{device}/folders/{folder}"),
+            query: vec![],
+            body: Some(serde_json::json!({
+                "name": name, "writable": writable, "terminal": execution.terminal,
+                "git": execution.git, "agent": execution.agent, "expected_revision": revision,
+            })),
+        })
+        .map(|_| ())
+    }
+
     pub(crate) fn model_token(&self) -> Result<Value, String> {
         self.delegate(ApiRequest {
             idempotency_key: None,
