@@ -521,7 +521,7 @@ pub fn lab_client(slack: bool) -> Client {
     }
     impl Transport for Lab {
         fn request(&self, request: ApiRequest) -> services::Result<Value> {
-            let get = request.method == reqwest::Method::GET;
+            let get = request.method == http::Method::GET;
             let path = request.path.as_str();
             let connections = if self.slack {
                 json!([{"id": "lab-acme", "platform": "slack", "display_name": "Acme",

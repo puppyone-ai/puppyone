@@ -13,7 +13,7 @@ use po_client::cloud_access::{
         wallet::ErrorCode,
     },
 };
-use reqwest::Method;
+use http::Method;
 use serde_json::Value;
 use std::{
     collections::{HashMap, VecDeque},

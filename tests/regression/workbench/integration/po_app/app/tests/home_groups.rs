@@ -202,7 +202,7 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
     let posts: Posts = Default::default();
     let seen = posts.clone();
     let creating: po_client::cloud_access::account::Responder = Arc::new(move |request| {
-        if request.method == reqwest::Method::POST && request.path == "/projects/" {
+        if request.method == http::Method::POST && request.path == "/projects/" {
             let mut seen = seen.lock().unwrap();
             seen.push((
                 request.body.clone().unwrap(),
@@ -237,7 +237,7 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
                 if request.path.ends_with("/workbench/sandbox") {
                     puts.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 }
-                if request.method == reqwest::Method::POST {
+                if request.method == http::Method::POST {
                     creating(request)
                 } else {
                     spaces(request)
@@ -361,7 +361,7 @@ fn a_cloud_project_has_no_desktop_choice_and_saves_only_itself(cx: &mut TestAppC
             let spaces = with_spaces(cloud_project_responder());
             move |request| {
                 let creating =
-                    request.method == reqwest::Method::POST && request.path == "/projects/";
+                    request.method == http::Method::POST && request.path == "/projects/";
                 if creating || request.path.starts_with("/projects/p-new") {
                     seen.lock().unwrap().push(format!(
                         "{} {} {}",

@@ -1318,7 +1318,7 @@ fn open_post_and_root_files_failures_surface_diagnostics_in_recovery_dialog(
         let responder: po_client::cloud_access::account::Responder =
             std::sync::Arc::new(move |request| {
                 if stage == "open" && request.path.ends_with("/workbench") {
-                    if request.method == reqwest::Method::GET {
+                    if request.method == http::Method::GET {
                         return Ok(serde_json::json!({
                             "workspace": {
                                 "id": "workspace-a",

@@ -29,7 +29,7 @@ impl Transport for Server {
             .lock()
             .unwrap()
             .push(format!("{} {}", request.method, request.path));
-        if request.method != reqwest::Method::GET {
+        if request.method != http::Method::GET {
             self.writes.lock().unwrap().push((
                 request.path.clone(),
                 request.body.clone().unwrap_or(Value::Null),
@@ -40,12 +40,12 @@ impl Transport for Server {
             return Err(Error::Unavailable);
         }
         if request.path.ends_with("/agent-links")
-            && request.method == reqwest::Method::POST
+            && request.method == http::Method::POST
             && let Some(error) = self.link_failure.lock().unwrap().take()
         {
             return Err(error);
         }
-        if request.path.ends_with("/agent-links") && request.method == reqwest::Method::GET {
+        if request.path.ends_with("/agent-links") && request.method == http::Method::GET {
             if *self.denied.lock().unwrap() {
                 return Err(Error::Status(403));
             }

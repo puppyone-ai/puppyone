@@ -7184,6 +7184,7 @@ dependencies = [
  "gpui-kit",
  "gpui-pre-apple",
  "hmac 0.12.1",
+ "http",
  "httparse",
  "icu_collator",
  "icu_normalizer",
@@ -7235,7 +7236,6 @@ dependencies = [
  "vt100",
  "vte",
  "webrtc",
- "zed-reqwest",
  "zeroize",
 ]
 

@@ -737,7 +737,7 @@ fn ade_chat_origin_card_badge_sync_toggle_and_message_origin(cx: &mut TestAppCon
             }));
         }
         if request.path == "/projects/project-a/chat-apps/sessions/sess-slack-1/sync"
-            && request.method == reqwest::Method::PATCH
+            && request.method == http::Method::PATCH
         {
             let synced = request
                 .body
@@ -1473,7 +1473,7 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
             }));
         }
         if request.path == "/projects/project-a/chat-apps/sessions/sess-kyoto-approve/sync"
-            && request.method == reqwest::Method::PATCH
+            && request.method == http::Method::PATCH
         {
             let synced = request
                 .body

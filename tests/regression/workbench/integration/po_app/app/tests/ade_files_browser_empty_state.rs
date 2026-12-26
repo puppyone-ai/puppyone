@@ -343,7 +343,7 @@ fn empty_cloud_responder(
             return Ok(serde_json::json!({"entries": entries}));
         }
         if path.ends_with("/workbench/file") {
-            if request.method == reqwest::Method::PUT {
+            if request.method == http::Method::PUT {
                 put_calls.fetch_add(1, Ordering::SeqCst);
                 while hold_put.load(Ordering::SeqCst) {
                     std::thread::sleep(std::time::Duration::from_millis(5));

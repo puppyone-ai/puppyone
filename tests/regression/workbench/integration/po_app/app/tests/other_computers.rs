@@ -1412,7 +1412,7 @@ fn transfer_confirm_keeps_cloud_destination_live_through_the_write(cx: &mut Test
     let (view, cx, local) = linked_checkout(
         cx,
         with_catalog(Arc::new(move |request| {
-            if request.path.ends_with("/workbench/file") && request.method == reqwest::Method::PUT {
+            if request.path.ends_with("/workbench/file") && request.method == http::Method::PUT {
                 let body = request.body.as_ref().unwrap();
                 assert_eq!(body["path"], "local.md");
                 assert_eq!(

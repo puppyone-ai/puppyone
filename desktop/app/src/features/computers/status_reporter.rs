@@ -24,7 +24,7 @@ use po_client::{
     },
     server_access::connections::runtime,
 };
-use po_server_runtime::process::{ServerLease, claim_reporter, state_dir};
+use super::server_process::{ServerLease, claim_reporter, state_dir};
 use std::{
     collections::HashMap,
     path::PathBuf,

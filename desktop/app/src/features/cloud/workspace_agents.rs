@@ -359,10 +359,10 @@ pub fn lab_client(variant: &str) -> Client {
                 json!({"id": id, "name": name, "admission": admission, "grant_id": format!("g-{id}"),
                     "connected_at": ago(86_400), "expires_at": "2026-12-04T00:00:00Z"})
             };
-            if request.method == reqwest::Method::GET && request.path.ends_with("/workbench") {
+            if request.method == http::Method::GET && request.path.ends_with("/workbench") {
                 return Ok(json!({"workspace": {"id": "wb-lab"}}));
             }
-            if request.method == reqwest::Method::POST && request.path.ends_with("/agent-links") {
+            if request.method == http::Method::POST && request.path.ends_with("/agent-links") {
                 self.1.fetch_max(1, Ordering::SeqCst);
                 return Ok(json!({"agent_url": "https://api.puppyone.ai/agent/pai_lab0123456789"}));
             }

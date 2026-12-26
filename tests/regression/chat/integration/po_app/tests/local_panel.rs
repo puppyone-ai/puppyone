@@ -785,7 +785,7 @@ fn production_store_projects_wallet_and_rediscovers_on_first_ready_snapshot(
         fn request(
             &self,
             _binding: Option<Binding>,
-            method: reqwest::Method,
+            method: http::Method,
             path: &str,
             _body: Option<Value>,
             _idempotency_key: Option<String>,

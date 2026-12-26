@@ -4,6 +4,7 @@
 //! person for the few Cloud calls that need one, reconciles the owner's
 //! personal paths, and shows its status. Changing what a folder
 //! allows is done here, on this computer, never from another.
+use super::server_process;
 use gpui::*;
 use po_client::application::computers::registration::{Account, Payments, callbacks, registration};
 use po_client::application::computers::sharing::FolderChange;
@@ -14,7 +15,6 @@ use po_client::server_access::{
     connections::runtime,
     local::{self, LocalCommand, LocalServer},
 };
-use po_server_runtime::process::{SERVER_ARGUMENT, state_dir};
 use serde_json::Value;
 use std::{
     path::PathBuf,
@@ -131,7 +131,7 @@ pub fn global(cx: &mut App) -> Entity<LocalServerConnection> {
         dir: if cfg!(test) {
             std::env::temp_dir().join(format!("puppyone-no-host-{}", std::process::id()))
         } else {
-            state_dir(&crate::platform::paths::server_data_dir())
+            server_process::state_dir(&crate::platform::paths::server_data_dir())
         },
     });
     cx.set_global(Service(link.clone()));
@@ -384,7 +384,7 @@ impl LocalServerConnection {
         }
 
         // A computer that shares something restarts its host when the App opens.
-        let start = start || po_server_runtime::service::ServerService::has_state(&self.dir);
+        let start = start || server_process::has_state(&self.dir);
         if !start {
             return;
         }
@@ -435,15 +435,7 @@ impl LocalServerConnection {
                 let peer = match found {
                     Ok(peer) => peer,
                     Err(_) if manage_server && !cfg!(test) => {
-                        let program = std::env::current_exe().map_err(|e| e.to_string())?;
-                        let mut command = crate::platform::process::command(program);
-                        command
-                            .arg(SERVER_ARGUMENT)
-                            .stdin(std::process::Stdio::null())
-                            .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null());
-                        crate::platform::process::detach_daemon_std(&mut command);
-                        command.spawn().map_err(|e| e.to_string())?;
+                        server_process::launch_background()?;
                         let mut found = None;
                         for _ in 0..100 {
                             tokio::time::sleep(Duration::from_millis(150)).await;
@@ -461,7 +453,7 @@ impl LocalServerConnection {
                 // protocol must match the UI build exactly.
                 let status = peer.send(LocalCommand::Status).await?;
                 if !cfg!(test) {
-                    local::verify_status(&status, &super::server_process::app_version(), |id| {
+                    local::verify_status(&status, &server_process::app_version(), |id| {
                         path.parent().is_some_and(|root| {
                             crate::platform::paths::verify_server_machine(root, id)
                         })
@@ -1043,16 +1035,11 @@ impl LocalServerConnection {
             })
         })
     }
-    /// `host:autostart`: this installation's login entry, where the
-    /// system has one.
-    pub fn autostart() -> Option<po_server_runtime::process::Autostart> {
-        if crate::features::ui_templates::developer_mode() {
-            return None;
-        }
-        let program = std::env::current_exe().ok()?;
-        let home = crate::platform::paths::home_dir();
-        Some(po_server_runtime::process::Autostart::new(&home, &program)).filter(|a| a.supported())
+    /// This installation's login entry, where the OS supports it.
+    pub fn autostart() -> Option<server_process::Autostart> {
+        server_process::autostart()
     }
+
     pub fn set_screen_access(&mut self, mode: &'static str, cx: &mut Context<Self>) {
         self.screen_request = self.screen_request.wrapping_add(1);
         if mode == "off" {
@@ -1068,7 +1055,7 @@ impl LocalServerConnection {
         // them on the UI thread. A later Stop always wins against a late grant.
         let probe = cx
             .background_executor()
-            .spawn(async move { po_server_screen::permission(mode == "control", true) });
+            .spawn(async move { server_process::request_screen_permission(mode == "control") });
         cx.spawn(async move |this, cx| {
             let granted = probe.await;
             let _ = this.update(cx, |s, cx| {
@@ -1123,7 +1110,7 @@ impl LocalServerConnection {
 
 /// `setHostAutostart`: what to say when starting at login did not take.
 pub fn start_at_login(
-    autostart: &po_server_runtime::process::Autostart,
+    autostart: &server_process::Autostart,
     enabled: bool,
 ) -> Option<&'static str> {
     (autostart.set(enabled) != enabled).then_some("hosts.sharing.startAtLoginFailure")

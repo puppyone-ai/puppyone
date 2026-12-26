@@ -9,7 +9,40 @@
 //! Only tests and development captures run the engine in this process: a
 //! capture must leave no Server behind.
 use gpui::App;
+pub(super) use po_server_runtime::process::{Autostart, ServerLease, claim_reporter, state_dir};
 use std::path::{Path, PathBuf};
+
+/// OS integration stays in the platform adapter. Requests and status
+/// travel through Client Server Access, including on the local computer.
+pub(super) fn launch_background() -> Result<(), String> {
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut command = crate::platform::process::command(program);
+    command
+        .arg(po_server_runtime::process::SERVER_ARGUMENT)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::platform::process::detach_daemon_std(&mut command);
+    command.spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub(super) fn has_state(dir: &Path) -> bool {
+    po_server_runtime::service::ServerService::has_state(dir)
+}
+
+pub(super) fn request_screen_permission(control: bool) -> bool {
+    po_server_screen::permission(control, true)
+}
+
+pub(super) fn autostart() -> Option<Autostart> {
+    if crate::features::ui_templates::developer_mode() {
+        return None;
+    }
+    let program = std::env::current_exe().ok()?;
+    let home = crate::platform::paths::home_dir();
+    Some(Autostart::new(&home, &program)).filter(|a| a.supported())
+}
 
 /// The Server build this App expects: the one it ships.
 pub fn app_version() -> String {

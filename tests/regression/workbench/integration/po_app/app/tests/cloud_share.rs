@@ -18,7 +18,7 @@ fn the_agents_are_one_quiet_header_entry_with_their_list(cx: &mut TestAppContext
     let (asking, answers) = (pending.clone(), decided.clone());
     let responder = with_catalog(Arc::new(move |request| {
         let path = request.path.as_str();
-        if path.ends_with("/agent-links") && request.method == reqwest::Method::GET {
+        if path.ends_with("/agent-links") && request.method == http::Method::GET {
             let mut inventory = serde_json::json!({"links": [],
                 "connections": [{"id": "c1", "name": "Claude Code", "admission": "sign_in",
                     "grant_id": "g1", "connected_at": "2026-10-30T12:00:00Z", "expires_at": null}]});
@@ -153,7 +153,7 @@ fn the_invite_waits_for_the_agent_and_lets_it_in_where_it_asks(cx: &mut TestAppC
     let responder = with_catalog(Arc::new(move |request| {
         let path = request.path.as_str();
         let mut stage = state.lock().unwrap();
-        if path.ends_with("/agent-links") && request.method == reqwest::Method::POST {
+        if path.ends_with("/agent-links") && request.method == http::Method::POST {
             return Ok(serde_json::json!({"code": 0,
                 "data": {"agent_url": "https://api.puppyone.ai/agent/pai_secret0123456789"}}));
         }
@@ -426,10 +426,10 @@ fn the_list_writes_nothing_until_asked_and_the_entry_stays_when_the_last_one_goe
         let mut room = state.lock().unwrap();
         let path = request.path.as_str();
         let about_agents = path.contains("/agent-links") || path.contains("/access/grants/");
-        if request.method != reqwest::Method::GET && about_agents {
+        if request.method != http::Method::GET && about_agents {
             room.writes.push(format!("{} {path}", request.method));
         }
-        if path.ends_with("/agent-links") && request.method == reqwest::Method::GET {
+        if path.ends_with("/agent-links") && request.method == http::Method::GET {
             if room.denied {
                 return Some(Err(po_client::cloud_access::account::Error::Http(403)));
             }
