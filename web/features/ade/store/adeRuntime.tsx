@@ -1,5 +1,6 @@
 'use client';
 
+import { useDeployment } from '@/contexts/Deployment';
 import { overviewEnabled } from './overview';
 import type { WorkspaceLocation } from '@/features/workspace/navigation/routes';
 
@@ -448,6 +449,7 @@ export function AdeRuntimeProvider({
   initialSessionId?: string | null;
   children: ReactNode;
 }) {
+  const { personalComputers, cloudComputers } = useDeployment();
   const resolvedInitialView: AdeWorkspaceView = initialView ?? (initialProjectId ? 'computer' : 'home');
   const { session, userId, isAuthReady, signOut } = useAuth();
   const { orgs, currentOrg, switchOrg, refreshOrgs, isLoading: orgsLoading, error: orgsError } =
@@ -461,7 +463,7 @@ export function AdeRuntimeProvider({
     error: projectsError,
     refresh: refreshProjectList,
     publishProject,
-  } = useOrganizationProjects(currentOrg, session ? userId : null);
+  } = useOrganizationProjects(currentOrg, session && cloudComputers ? userId : null);
 
   // Scope stores by userId only so switching orgs/machines never wipes open streams/splits.
   const { library, pool, creations, home, screen } = useScopedAdeStores(userId, resolvedInitialView);
@@ -486,6 +488,9 @@ export function AdeRuntimeProvider({
   const { newMachineOpen, creatingMachine } = useSyncExternalStore(
     creation.subscribe, creation.getSnapshot, creation.getSnapshot,
   );
+  const setNewMachineOpen = useCallback((open: boolean) => {
+    if (!open || cloudComputers) creation.setOpen(open);
+  }, [cloudComputers, creation]);
   const { notices, pushNotice, dismissNotice } = useAdeNotices();
   const [searchRequestTick, setSearchRequestTick] = useState(0);
   const [newChatPickerOpen, setNewChatPickerOpen] = useState(false);
@@ -499,7 +504,7 @@ export function AdeRuntimeProvider({
   }, [library]);
 
   const { hosts, failed: personalHostsFailed, loading: hostsLoading, refresh: refreshHosts } =
-    usePersonalHosts(session ? userId : null);
+    usePersonalHosts(session && personalComputers ? userId : null);
   const { machines, machineRows: cloudRows } = useVisibleCatalog({
     projects, orgs, poolState, creation: creatingMachine,
   });
@@ -527,7 +532,7 @@ export function AdeRuntimeProvider({
       home.reset();
     }
   }, [creation, home, orgId, screen]);
-  useHomeDiscovery(pool, machines, Boolean(overviewEnabled && userId && homeState.view === 'home'));
+  useHomeDiscovery(pool, machines, Boolean(cloudComputers && overviewEnabled && userId && homeState.view === 'home'));
 
   const {
     goHome,
@@ -554,12 +559,12 @@ export function AdeRuntimeProvider({
     home,
     homeState,
     screen,
-    setNewMachineOpen: creation.setOpen,
+    setNewMachineOpen,
     setNewChatPickerOpen,
   });
 
   const createMachine = useCallback((input: MachineCreateInput) => {
-    if (!currentOrg || scope.current.creation !== creation || currentOrg.id !== input.targetOrg.id
+    if (!cloudComputers || !currentOrg || scope.current.creation !== creation || currentOrg.id !== input.targetOrg.id
         || currentOrg.role === 'viewer' || currentOrg.can_create_projects === false) return;
     creation.start({ ...input, targetOrg: currentOrg }, projects, {
       publishProject,
@@ -568,7 +573,7 @@ export function AdeRuntimeProvider({
       },
       onForegroundArrived: enterCreatedComputer,
     });
-  }, [creation, currentOrg, enterCreatedComputer, projects, publishProject, pushNotice]);
+  }, [cloudComputers, creation, currentOrg, enterCreatedComputer, projects, publishProject, pushNotice]);
 
   // Reconcile the single screen runtime whenever pool compute/sandbox state changes.
   useEffect(() => {
@@ -718,12 +723,12 @@ export function AdeRuntimeProvider({
       retryRouteSession,
       newChatPickerOpen,
       setNewChatPickerOpen,
-      newMachineOpen,
-      setNewMachineOpen: creation.setOpen,
+      newMachineOpen: cloudComputers && newMachineOpen,
+      setNewMachineOpen,
       creatingMachine,
       createMachine,
       retryMachineCreation: () => {
-        if (scope.current.creation === creation && currentOrg && currentOrg.role !== 'viewer'
+        if (cloudComputers && scope.current.creation === creation && currentOrg && currentOrg.role !== 'viewer'
             && currentOrg.can_create_projects !== false) creation.retry();
       },
       dismissMachineError: creation.dismissError,
@@ -741,7 +746,7 @@ export function AdeRuntimeProvider({
       activeCard, activeMachine, catalogSettled, creatingMachine, currentOrg, dark, deleteCloudMachine,
       dismissNotice, enterComputer, getIdentity, getMachineActivities, getMachineSummary, getPresence,
       getSessionStatus, getSpaceAccess, goHome, home, homeState, isAuthReady, library, libraryState,
-      machines, machineRows, personalHostsFailed, hostsLoading, newChatPickerOpen, newMachineOpen, notices, openChatCard, openChatResource,
+      machines, machineRows, personalHostsFailed, hostsLoading, newChatPickerOpen, newMachineOpen, cloudComputers, setNewMachineOpen, notices, openChatCard, openChatResource,
       moveDraft, openNewChat, orgs, orgsError, orgsLoading, pool, poolState, projectsError, projectsLoading, waitingForIcons,
       pushNotice, refreshMachines, refreshOrgs, requestSidebarSearch, retryRouteSession, screen,
       screenState, creation, createMachine, searchRequestTick, session, settingsTab, signOut, switchOrg,

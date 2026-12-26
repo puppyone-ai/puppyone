@@ -41,6 +41,9 @@ fn make_screen(
     async_channel::Receiver<ScreenCommand>,
 ) {
     let shared = Arc::new(Shared {
+        deployment: std::sync::Mutex::new(
+            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+        ),
         broker,
         events: Arc::new(NoopMobileEvents),
         places: Mutex::new(crate::places::State::default()),
@@ -93,6 +96,9 @@ fn only_an_explicit_target_denial_reports_screen_off() {
 fn open_requires_signed_in_account() {
     let (broker, _browser, _control) = sign_in_fixture();
     let shared = Arc::new(Shared {
+        deployment: std::sync::Mutex::new(
+            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+        ),
         broker,
         events: Arc::new(NoopMobileEvents),
         places: Mutex::new(crate::places::State::default()),

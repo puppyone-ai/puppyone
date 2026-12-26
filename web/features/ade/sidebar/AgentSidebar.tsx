@@ -1,5 +1,6 @@
 'use client';
 
+import { DeploymentFeature } from '@/contexts/Deployment';
 import { overviewEnabled } from '../store/overview';
 import type { ComputerTarget } from '../computer/useComputerTarget';
 import { usePersonal } from '../personal/navigation';
@@ -213,9 +214,11 @@ function SidebarEmptyNotices({
     return (
       <div className="ade-sidebar-empty">
         {!personalHostsLoading && !personalHostsFailed && <span>{t('sb.noMachines')}</span>}
-        <button type="button" className="ade-inline-link" onClick={onNewMachine}>
-          {t('sb.newMachinePlus')}
-        </button>
+        <DeploymentFeature name="cloudComputers">
+          <button type="button" className="ade-inline-link" onClick={onNewMachine}>
+            {t('sb.newMachinePlus')}
+          </button>
+        </DeploymentFeature>
       </div>
     );
   }
@@ -411,14 +414,16 @@ function SidebarScrollBody({
           })}
 
         {showNewMachineRow && (
-          <button
-            type="button"
-            className="ade-sidebar-new-machine-row"
-            onClick={() => setNewMachineOpen(true)}
-          >
-            <Plus size={14} strokeWidth={1.8} />
-            <span>{t('newCloudMachine')}</span>
-          </button>
+          <DeploymentFeature name="cloudComputers">
+            <button
+              type="button"
+              className="ade-sidebar-new-machine-row"
+              onClick={() => setNewMachineOpen(true)}
+            >
+              <Plus size={14} strokeWidth={1.8} />
+              <span>{t('newCloudMachine')}</span>
+            </button>
+          </DeploymentFeature>
         )}
       </SidebarScroll>
     </div>

@@ -170,6 +170,9 @@ fn make_shared(
 ) -> (Arc<Shared>, Arc<RecordingEvents>) {
     let events = Arc::new(RecordingEvents(Mutex::new(Vec::new())));
     let shared = Arc::new(Shared {
+        deployment: std::sync::Mutex::new(
+            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+        ),
         broker,
         events: events.clone(),
         places: Mutex::new(crate::places::State::default()),

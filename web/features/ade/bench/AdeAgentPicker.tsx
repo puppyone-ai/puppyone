@@ -18,6 +18,7 @@ import { CLI_CATALOG, cliEntry, type CliProviderId, type CloudCliModel, type Dis
 import { useByoStore, useByoProject } from '../byo/byoStore';
 import { byoErrorText } from '../byo/errors';
 import { cliReadiness, type ByoProjectState, type CliReadiness } from '../byo/readiness';
+import { useDeployment } from '@/contexts/Deployment';
 import { HOSTED_MODELS, HOSTED_REASONING_EFFORTS, type ProjectAgentConfig } from './hostedAgents';
 import { AgentLauncherIcon } from '../agentMarks';
 
@@ -444,8 +445,12 @@ export function ComposerSessionMenu({
   const { t } = useAdeI18n();
   const byoStore = useByoStore();
   const project = useByoProject(projectId, open || providerKind === 'byo');
+  const { inference } = useDeployment();
+  // Outside managed inference, a sleeping Host has no model catalog to advertise.
   const view = sessionMenuView({
-    project,
+    project: inference !== 'managed' && !project.hostedModels
+      ? { ...project, hostedModels: [] }
+      : project,
     launcher,
     hostedAgents,
     byo: providerKind === 'byo' ? selectedCli : null,

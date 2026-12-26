@@ -6,6 +6,7 @@
 //! requests made on the account's behalf) and the sign-in commands. No
 //! other module names the global.
 pub use crate::cloud::auth::Status;
+use crate::cloud::auth::deployment::DeploymentCapabilities;
 use crate::cloud::auth::{Broker, Environment, Error, Snapshot};
 use gpui::*;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ struct CloudAccountService(Entity<CloudAccount>);
 impl Global for CloudAccountService {}
 pub struct CloudAccount {
     pub snapshot: Option<Snapshot>,
+    capabilities: DeploymentCapabilities,
     pub unavailable: Option<Error>,
     broker: Option<Arc<Broker>>,
     pub closing: bool,
@@ -23,16 +25,18 @@ pub struct CloudAccount {
 impl CloudAccount {
     fn new(enabled: bool, cx: &mut Context<Self>) -> Self {
         let configured = if enabled {
-            Environment::configured().and_then(Broker::native)
+            Environment::configured()
+                .and_then(|env| Broker::native(env.clone()).map(|pair| (env, pair)))
         } else {
             Err(Error::Unsupported)
         };
-        let (broker, browser) = match configured {
+        let (environment, (broker, browser)) = match configured {
             Ok(value) => value,
             Err(error) => {
                 return Self {
                     snapshot: None,
                     unavailable: Some(error),
+                    capabilities: DeploymentCapabilities::LOCAL,
                     broker: None,
                     closing: false,
                     close_ready: true,
@@ -40,7 +44,34 @@ impl CloudAccount {
                 };
             }
         };
-        Self::attach(broker, browser, cx)
+        let mut account = Self::attach(broker, browser, cx);
+        account.capabilities = environment.initial_capabilities();
+        cx.spawn(async move |this, cx| {
+            // A disconnected launch must recover without forcing sign-out.
+            for delay in [0, 5, 30, 120] {
+                if delay > 0 {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(delay))
+                        .await;
+                }
+                let env = environment.clone();
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { env.discover_capabilities() })
+                    .await;
+                if let Ok(flags) = result {
+                    let _ = this.update(cx, |account, cx| {
+                        if flags != account.capabilities {
+                            account.capabilities = flags;
+                            cx.notify();
+                        }
+                    });
+                    break;
+                }
+            }
+        })
+        .detach();
+        account
     }
     fn attach(
         broker: Arc<Broker>,
@@ -120,6 +151,7 @@ impl CloudAccount {
         Self {
             snapshot,
             unavailable: None,
+            capabilities: DeploymentCapabilities::LEGACY,
             broker: Some(broker),
             closing: false,
             close_ready: false,
@@ -213,6 +245,12 @@ pub fn account(cx: &App) -> Option<Entity<CloudAccount>> {
 /// Whether the app has an account owner: Cloud is on and configured.
 pub fn available(cx: &App) -> bool {
     cx.has_global::<CloudAccountService>()
+}
+/// Public deployment limits only. User preferences and server ACLs still apply.
+pub fn capabilities(cx: &App) -> DeploymentCapabilities {
+    account(cx)
+        .map(|account| account.read(cx).capabilities)
+        .unwrap_or(DeploymentCapabilities::LEGACY)
 }
 /// The account's public snapshot, once the Broker has reported one.
 pub fn snapshot(cx: &App) -> Option<Snapshot> {
@@ -399,6 +437,7 @@ pub fn prepare_close(cx: &mut App) -> Result<bool, Error> {
 pub fn install_offline(cx: &mut App) {
     let model = cx.new(|_| CloudAccount {
         snapshot: None,
+        capabilities: DeploymentCapabilities::LEGACY,
         unavailable: None,
         broker: None,
         closing: false,

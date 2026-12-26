@@ -1,5 +1,6 @@
 'use client';
 
+import { DeploymentFeature } from '@/contexts/Deployment';
 import { overviewEnabled } from '../store/overview';
 import { HomeNavTile } from './HomeNavTile';
 export { HomeNavTile } from './HomeNavTile';
@@ -453,16 +454,18 @@ export function AddComputerTile({ kind }: { kind: 'grid' | 'rail' }) {
   const { t } = useAdeI18n();
   const { setNewMachineOpen } = useAdeRuntime();
   return (
-    <button
-      type="button"
-      className="ade-computer-tile ade-computer-tile-add"
-      data-kind={kind}
-      title={t('newCloudMachine')}
-      aria-label={t('newCloudMachine')}
-      onClick={() => setNewMachineOpen(true)}
-    >
-      <Plus size={15} strokeWidth={1.8} />
-    </button>
+    <DeploymentFeature name="cloudComputers">
+      <button
+        type="button"
+        className="ade-computer-tile ade-computer-tile-add"
+        data-kind={kind}
+        title={t('newCloudMachine')}
+        aria-label={t('newCloudMachine')}
+        onClick={() => setNewMachineOpen(true)}
+      >
+        <Plus size={15} strokeWidth={1.8} />
+      </button>
+    </DeploymentFeature>
   );
 }
 

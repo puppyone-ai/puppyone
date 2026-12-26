@@ -1,5 +1,6 @@
 'use client';
 
+import { useDeployment } from '@/contexts/Deployment';
 import React from 'react';
 import {
   Check,
@@ -92,6 +93,7 @@ export function ContextDrawerHeader({
 }) {
   const { t } = useAdeI18n();
   const { library, libraryState, poolState, pool, dark, activeMachine, getIdentity, getMachineSummary } = useAdeRuntime();
+  const { cloudScreen } = useDeployment();
   if (!activeMachine) return null;
 
   const { id } = activeMachine;
@@ -100,7 +102,7 @@ export function ContextDrawerHeader({
   const screen = cloudScreenAccess(activeMachine.canRun, poolState.sandbox[id]);
   const { surface } = libraryState.drawer;
   const screenActive = surface === 'screen';
-  const showScreen = screenActive || screen.available;
+  const showScreen = cloudScreen && (screenActive || screen.available);
   const collapse = () => library.setDrawerOpen(false);
   return <DrawerHeader
     filesActive={surface === 'files' || surface === 'preview' || surface === 'browser'}

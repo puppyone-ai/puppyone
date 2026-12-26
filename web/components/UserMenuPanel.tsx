@@ -1,5 +1,6 @@
 'use client';
 
+import { useDeployment } from '@/contexts/Deployment';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
 import { useAuth } from '@/contexts/SupabaseAuthProvider';
@@ -173,6 +174,7 @@ export default function UserMenuPanel({
   chatIntegration,
 }: UserMenuPanelProps) {
   const mobilePanelRef = useRef<HTMLDivElement>(null);
+  const { billing } = useDeployment();
   const router = useRouter();
   const { session, signOut, isAuthReady } = useAuth();
   const { currentOrg } = useOrganization();
@@ -993,7 +995,7 @@ export default function UserMenuPanel({
                   </div>
                   {[
                     { label: 'Spaces', path: '/team' },
-                    { label: 'Billing', path: '/billing' },
+                    ...(billing ? [{ label: 'Billing', path: '/billing' }] : []),
                     { label: 'Templates', path: '/templates' },
                   ].map(item => (
                     <button
@@ -1036,7 +1038,7 @@ export default function UserMenuPanel({
                     Plan label uses the same overline/value pattern as
                     the project dashboard cards (small caps-ish label,
                     larger value). */}
-                <div
+                {billing && <div
                   style={{
                     border: `1px solid ${T.cardBorder}`,
                     borderRadius: 10,
@@ -1114,7 +1116,7 @@ export default function UserMenuPanel({
                       </button>
                     </div>
                   </div>
-                </div>
+                </div>}
               </div>
             )}
 

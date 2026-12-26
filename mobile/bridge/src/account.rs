@@ -47,6 +47,26 @@ pub(crate) fn view(shared: &Shared) -> AccountInfo {
     AccountInfo { state, email: s.account.map(|a| a.email), error: s.error.map(|e| auth::error_message(e, Some(s.status), Os::Other).to_owned()) }
 }
 
+/// Read public deployment features off the UI thread, before inventory requests.
+pub(crate) fn refresh_computers(shared: &Arc<Shared>) {
+    let Some(binding) = shared.broker.signed_in_binding() else {
+        return;
+    };
+    let env = shared.broker.subscribe().borrow().environment.clone();
+    let s = shared.clone();
+    crate::runtime::get().spawn_blocking(move || {
+        let discovered = env.discover_capabilities();
+        if s.broker.signed_in_binding().as_ref() != Some(&binding) {
+            return;
+        }
+        if let Ok(flags) = discovered {
+            *s.deployment.lock().unwrap() = flags;
+        }
+        crate::places::refresh(&s);
+        crate::personal::refresh(&s);
+    });
+}
+
 /// Follows the Broker: every snapshot is an account change; signing in loads
 /// the account's places; each sign-in page the Broker asks for goes to the app.
 pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<BrowserEvent>) {
@@ -70,8 +90,7 @@ pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<Brows
             }
             s.events.changed(Change::Account);
             if binding.is_some() && binding != previous {
-                crate::places::refresh(&s);
-                crate::personal::refresh(&s);
+                refresh_computers(&s);
             }
             previous = binding;
             if updates.changed().await.is_err() {

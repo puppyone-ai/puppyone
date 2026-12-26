@@ -291,6 +291,9 @@ impl AgentSidebar {
         t: &Theme,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        if !crate::features::flags::cloud_compute_offered(cx) {
+            return div().id(id).hidden();
+        }
         let group = SharedString::from(id);
         self.tile_frame(group.clone(), id.into(), size, false, t)
             .group(group.clone())

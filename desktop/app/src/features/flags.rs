@@ -18,6 +18,7 @@
 //! - `host_devices_enabled`: Other computers is available and the user
 //!   turned it on: the owner's other computers on the Homepage and opening
 //!   this computer's folders to them.
+use crate::features::cloud::account::capabilities;
 use crate::features::settings::PreferencesStore;
 use gpui::{App, Entity};
 
@@ -27,19 +28,32 @@ pub fn account_available(cx: &App) -> bool {
 /// `usePaymentsExperience`: the single decision point for asking anyone for
 /// money — the build offers an account and the user has not opted out.
 pub fn payments_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
-    account_available(cx) && preferences.read(cx).state.experimental.payments
+    account_available(cx)
+        && capabilities(cx).billing
+        && preferences.read(cx).state.experimental.payments
+}
+pub fn cloud_compute_offered(cx: &App) -> bool {
+    capabilities(cx).cloud_computers
+}
+pub fn personal_screen_offered(cx: &App) -> bool {
+    let caps = capabilities(cx);
+    caps.personal_computers && caps.screen_relay
 }
 pub fn cloud_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     let experimental = &preferences.read(cx).state.experimental;
-    account_available(cx) && (experimental.cloud_workspace || experimental.computer_mode)
+    account_available(cx)
+        && capabilities(cx).cloud_computers
+        && (experimental.cloud_workspace || experimental.computer_mode)
 }
 pub fn cloud_screen_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     let experimental = &preferences.read(cx).state.experimental;
     cloud_enabled(preferences, cx)
+        && capabilities(cx).cloud_screen
         && (experimental.cloud_computer_screen || experimental.computer_mode)
 }
 pub fn isolated_agent_sandboxes_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     cloud_enabled(preferences, cx)
+        && capabilities(cx).isolated_agents
         && preferences
             .read(cx)
             .state
@@ -56,7 +70,7 @@ pub fn computer_mode_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -
 /// `useHostDevicesAvailable`: the release gate is independent of a saved
 /// experiment choice.
 pub fn host_devices_available(cx: &App) -> bool {
-    account_available(cx) && rollout(cx)
+    account_available(cx) && capabilities(cx).personal_computers && rollout(cx)
 }
 /// Enable personal discovery and ask this desktop's Host to offer home on
 /// first use. Existing path choices and withdrawals stay authoritative.

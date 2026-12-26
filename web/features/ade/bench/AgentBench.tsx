@@ -1,5 +1,6 @@
 'use client';
 
+import { DeploymentFeature } from '@/contexts/Deployment';
 import { overviewEnabled } from '../store/overview';
 import React, { useCallback, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
@@ -203,14 +204,16 @@ export function ProjectPanes() {
           <div className="ade-empty-bench">
             <h1 className="ade-launcher-heading">{t('whatDoYouWant')}</h1>
             {!machinesLoading && machineRows.length === 0 && (
-              <button
-                type="button"
-                className="ade-btn ade-btn-primary"
-                onClick={() => setNewMachineOpen(true)}
-              >
-                <Plus size={14} strokeWidth={2} />
-                <span>{t('newCloudMachine')}</span>
-              </button>
+              <DeploymentFeature name="cloudComputers">
+                <button
+                  type="button"
+                  className="ade-btn ade-btn-primary"
+                  onClick={() => setNewMachineOpen(true)}
+                >
+                  <Plus size={14} strokeWidth={2} />
+                  <span>{t('newCloudMachine')}</span>
+                </button>
+              </DeploymentFeature>
             )}
           </div>
           <div className="ade-launcher-spacer" />

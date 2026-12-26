@@ -43,6 +43,9 @@ impl crate::MobileEvents for NoopEvents {
 
 fn shared_with(broker: Arc<po_workspace::cloud::auth::Broker>) -> Shared {
     Shared {
+        deployment: std::sync::Mutex::new(
+            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+        ),
         broker,
         events: Arc::new(NoopEvents),
         places: Mutex::new(crate::places::State::default()),

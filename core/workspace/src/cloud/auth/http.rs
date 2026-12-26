@@ -168,6 +168,14 @@ pub fn get_json(url: &url::Url, authorization: &str, timeout: Duration) -> Optio
     })
 }
 impl Http {
+    pub(super) fn public_deployment(&self, url: url::Url, fence: &Fence) -> Result<Value> {
+        let request = self
+            .client(&url)
+            .get(url)
+            .header("Cache-Control", "no-store");
+        self.send_with_timeout(request, 16 * 1024, fence, Duration::from_secs(4))
+    }
+
     pub fn new() -> Result<Self> {
         Ok(Self {
             routes: Routes::new()?,

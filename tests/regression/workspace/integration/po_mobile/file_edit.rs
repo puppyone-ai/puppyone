@@ -27,6 +27,9 @@ fn fixture() -> (tempfile::TempDir, Arc<Shared>, Arc<Workspace>) {
         can_delete: false,
     });
     let shared = Arc::new(Shared {
+        deployment: std::sync::Mutex::new(
+            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+        ),
         broker: account_fixture().0,
         events: Arc::new(Events),
         places: Mutex::new(places),

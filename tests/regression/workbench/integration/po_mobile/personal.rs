@@ -29,6 +29,9 @@ fn phone(host: Arc<Fake>) -> Mobile {
         auth::responding_account_fixture(Arc::new(|_| Err(auth::Error::Http(404))));
     auth::sign_in_again(&broker, ACCOUNT);
     let shared = Arc::new(Shared {
+        deployment: std::sync::Mutex::new(
+            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+        ),
         broker,
         events: Arc::new(Listener),
         places: Mutex::default(),

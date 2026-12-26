@@ -162,6 +162,16 @@ impl Session {
             eprintln!("Signed in as {:?}.", account.email);
             return Ok(None);
         }
+        // Personal CLI mode only. Chat delegation uses the Host's existing grant.
+        let environment = state.environment;
+        let caps = tokio::task::spawn_blocking(move || {
+            environment.discover_capabilities().unwrap_or_else(|_| environment.initial_capabilities())
+        })
+        .await
+        .map_err(|_| "Could not read deployment capabilities.".to_string())?;
+        if !caps.personal_computers {
+            return Err("Personal computers are unavailable on this deployment.".into());
+        }
         self.id = Some(self.generation.current().map_err(|e| e.to_string())?);
         self.broker
             .pin_computer_access(&account.binding)

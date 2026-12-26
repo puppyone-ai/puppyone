@@ -351,7 +351,7 @@ impl ContextDrawer {
     /// The display in front of the user is not a remote resource. This gate
     /// drives both the header (including custom templates) and navigation.
     pub(super) fn screen_tab_available(&self, cx: &App) -> bool {
-        self.remote_device(cx).is_some()
+        (self.remote_device(cx).is_some() && crate::features::flags::personal_screen_offered(cx))
             || (self.host.read(cx).project.is_some()
                 && crate::features::flags::cloud_screen_enabled(&self.preferences, cx))
     }

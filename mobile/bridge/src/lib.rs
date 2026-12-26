@@ -106,6 +106,7 @@ impl std::fmt::Display for MobileError {
 impl std::error::Error for MobileError {}
 
 pub(crate) struct Shared {
+    deployment: Mutex<auth::deployment::DeploymentCapabilities>,
     pub broker: Arc<Broker>,
     pub events: Arc<dyn MobileEvents>,
     pub places: Mutex<places::State>,
@@ -114,6 +115,12 @@ pub(crate) struct Shared {
     /// The cloud computers' Agents (built-in PuppyOne Agent and pinned CLIs),
     /// run by each computer's PuppyOne Host.
     pub agents: Arc<agents::AgentsCore>,
+}
+
+impl Shared {
+    fn capabilities(&self) -> auth::deployment::DeploymentCapabilities {
+        *self.deployment.lock().unwrap()
+    }
 }
 
 /// One per app process.
@@ -154,11 +161,13 @@ impl Mobile {
             }
         }
         let environment = auth::Environment::from_packaged(cloud_config.as_bytes()).map_err(|_| MobileError::Configuration)?;
+        let deployment = Mutex::new(environment.initial_capabilities());
         let (broker, browser) = Broker::native(environment).map_err(|e| match e {
             auth::Error::Unsupported => MobileError::SecureStorage,
             other => MobileError::Failed { reason: format!("{other:?}") },
         })?;
         let shared = Arc::new(Shared {
+            deployment,
             broker,
             events,
             places: Mutex::new(places::State::default()),
@@ -193,8 +202,7 @@ impl Mobile {
 
     /// Reloads the account's Spaces and computers.
     pub fn refresh(&self) {
-        places::refresh(&self.shared);
-        personal::refresh(&self.shared);
+        account::refresh_computers(&self.shared);
     }
     pub fn load_state(&self) -> LoadState {
         self.shared.places.lock().unwrap().load.clone()
@@ -315,6 +323,10 @@ impl Mobile {
     /// Opens the computer's live screen (opening its files first, as
     /// desktop does). `rgba`: hand pictures over as RGBA instead of BGRA.
     pub fn open_personal_screen(&self, computer_id: String, events: Arc<dyn ScreenEvents>, output: Arc<dyn VideoOutput>) -> Result<Arc<LiveScreen>, MobileError> {
+        let flags = self.shared.capabilities();
+        if !flags.personal_computers || !flags.screen_relay {
+            return Err(MobileError::Failed { reason: "Personal screen relay is disabled.".into() });
+        }
         screen::open_personal(&self.shared, computer_id, events, output)
     }
 
@@ -324,6 +336,9 @@ impl Mobile {
         rgba: bool,
         events: Arc<dyn ScreenEvents>,
     ) -> Result<Arc<LiveScreen>, MobileError> {
+        if !self.shared.capabilities().cloud_screen {
+            return Err(MobileError::Failed { reason: "Cloud screens are disabled.".into() });
+        }
         screen::open(&self.shared, computer_id, rgba, events)
     }
 }

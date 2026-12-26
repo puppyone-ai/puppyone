@@ -144,6 +144,9 @@ fn mobile_from_broker(
     po_provider_catalog::install();
     let events = RecordingMobileEvents::new();
     let shared = Arc::new(Shared {
+        deployment: std::sync::Mutex::new(
+            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+        ),
         broker,
         events: events.clone(),
         places: Mutex::new(places::State::default()),

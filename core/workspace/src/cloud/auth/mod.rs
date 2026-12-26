@@ -1,5 +1,6 @@
 //! Native account authority. No GPUI, browser SDK, or workspace save queue.
 mod callback;
+pub mod deployment;
 mod http;
 pub mod model;
 pub mod reservation;

@@ -1,5 +1,6 @@
 'use client';
 
+import { useDeployment } from '@/contexts/Deployment';
 import React, { memo } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -86,6 +87,7 @@ export const AppSidebar = memo(function AppSidebar({
   userIdentityLoading = false,
   onOpenGuide,
 }: AppSidebarProps) {
+  const { billing } = useDeployment();
   const router = useRouter();
   const t = useTranslations('nav');
 
@@ -342,7 +344,7 @@ export const AppSidebar = memo(function AppSidebar({
       currentOrgId={currentOrg?.id ?? null}
       onSwitchOrg={onSwitchOrg}
       activeView={activeView}
-      navItems={globalNavItems}
+      navItems={globalNavItems.filter(item => billing || item.id !== 'billing')}
       onNavigate={(viewId) => {
         if (viewId === 'home') {
           router.push('/home');

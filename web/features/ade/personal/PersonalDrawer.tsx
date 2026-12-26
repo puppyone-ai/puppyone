@@ -1,3 +1,4 @@
+import { useDeployment } from '@/contexts/Deployment';
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, RotateCw } from 'lucide-react';
 import type { NodeInfo } from '@/lib/contentTreeApi';
@@ -47,6 +48,7 @@ function PersonalDrawerHeader({ workspace, refresh, toggleSearch, searching }: {
 }) {
   const { t } = useAdeI18n();
   const { library, libraryState } = useAdeRuntime();
+  const { screenRelay } = useDeployment();
   const { drawer, host, reveal } = workspace;
   const close = () => reveal(null);
   const files = drawer === 'files' && host.status !== 'offline';
@@ -54,7 +56,7 @@ function PersonalDrawerHeader({ workspace, refresh, toggleSearch, searching }: {
     filesActive={drawer === 'files'}
     screenActive={drawer === 'screen'}
     onFiles={() => reveal('files')}
-    onScreen={() => reveal('screen')}
+    onScreen={screenRelay ? () => reveal('screen') : undefined}
     folderPicker={files && host.folders.length > 1 ? <FolderPicker workspace={workspace} /> : null}
     fileMenu={files ? { view: libraryState.drawer.filesView, select: mode => library.setFilesView(mode) } : undefined}
     primary={files && toggleSearch ? <DrawerSearchButton active={searching} onClick={toggleSearch} /> : null}

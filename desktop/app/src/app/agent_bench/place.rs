@@ -1575,7 +1575,9 @@ impl AgentBenchLauncher {
                 s.close_place_menu(slot, cx);
                 cx.emit(LauncherEvent::AddCloudFolder);
             }));
-        cloud_list = cloud_list.child(add_cloud_row);
+        if crate::features::flags::cloud_compute_offered(cx) {
+            cloud_list = cloud_list.child(add_cloud_row);
+        }
         cloud_group = cloud_group.child(cloud_list);
         cloud_group
     }

@@ -166,6 +166,17 @@ pub(crate) fn clear(shared: &Shared) {
 
 pub(crate) fn refresh(shared: &Arc<Shared>) {
     let Some(binding) = binding(shared) else { return };
+    if !shared.capabilities().cloud_computers {
+        let mut state = shared.places.lock().unwrap();
+        state.generation += 1;
+        state.spaces.clear();
+        state.computers.clear();
+        state.sessions.clear();
+        state.load = LoadState::Ready;
+        drop(state);
+        shared.events.changed(Change::Computers);
+        return;
+    }
     let (generation, machines_job) = {
         let mut p = shared.places.lock().unwrap();
         p.generation += 1;
@@ -288,6 +299,9 @@ pub(crate) fn create_computer(
     organization: Option<&str>,
 ) -> Result<String, crate::MobileError> {
     let failed = |reason: &str| crate::MobileError::Failed { reason: reason.into() };
+    if !shared.capabilities().cloud_computers {
+        return Err(failed("Cloud computers are disabled on this deployment."));
+    }
     let Some(binding) = binding(shared) else {
         return Err(failed("Sign in to make a cloud computer."));
     };

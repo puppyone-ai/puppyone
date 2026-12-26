@@ -1,5 +1,6 @@
 'use client';
 
+import { DeploymentFeature } from '@/contexts/Deployment';
 import { PersonalComputer } from '../computer/PersonalComputer';
 
 import React, { useCallback, useRef, useState } from 'react';
@@ -106,20 +107,22 @@ function PlacePickerMenu({
           </button>
         );
       })}
-      <button
-        type="button"
-        role="menuitem"
-        className="ade-place-menu-row ade-place-menu-action"
-        onClick={() => {
-          onClose();
-          setNewMachineOpen(true);
-        }}
-      >
-        <span className="ade-place-menu-plus-slot">
-          <Plus size={14} strokeWidth={1.7} />
-        </span>
-        <span className="ade-place-menu-action-label">{t('newCloudMachine')}</span>
-      </button>
+      <DeploymentFeature name="cloudComputers">
+        <button
+          type="button"
+          role="menuitem"
+          className="ade-place-menu-row ade-place-menu-action"
+          onClick={() => {
+            onClose();
+            setNewMachineOpen(true);
+          }}
+        >
+          <span className="ade-place-menu-plus-slot">
+            <Plus size={14} strokeWidth={1.7} />
+          </span>
+          <span className="ade-place-menu-action-label">{t('newCloudMachine')}</span>
+        </button>
+      </DeploymentFeature>
     </div>
   );
 }

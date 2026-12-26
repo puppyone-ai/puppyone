@@ -1641,6 +1641,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !crate::features::flags::cloud_compute_offered(cx) {
+            return;
+        }
         self.set_popover(None, cx);
         let signed_in = matches!(
             super::super::user_account::state(cx),
