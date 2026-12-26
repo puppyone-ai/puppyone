@@ -235,75 +235,76 @@ export type Operation =
   | [name: 'workspace.change', project: string]
   | [name: 'workspace.events', project: string];
 
-export const sharedEndpoints = [
-  ['GET', '/api/v1/mcp-endpoints', 'mcp.list'],
-  ['POST', '/api/v1/mcp-endpoints', 'mcp.create'],
-  ['GET', '/api/v1/mcp-endpoints/{endpoint}', 'mcp.read'],
-  ['GET', '/api/v1/mcp-endpoints/by-path/{*path}', 'mcp.byPath'],
-  ['PUT', '/api/v1/mcp-endpoints/{endpoint}', 'mcp.update'],
-  ['DELETE', '/api/v1/mcp-endpoints/{endpoint}', 'mcp.remove'],
-  ['POST', '/api/v1/mcp-endpoints/{endpoint}/regenerate-key', 'mcp.regenerate'],
-  ['GET', '/api/v1/sandbox-endpoints', 'sandbox.list'],
-  ['POST', '/api/v1/sandbox-endpoints', 'sandbox.create'],
-  ['GET', '/api/v1/sandbox-endpoints/{endpoint}', 'sandbox.read'],
-  ['GET', '/api/v1/sandbox-endpoints/by-path/{*path}', 'sandbox.byPath'],
-  ['PUT', '/api/v1/sandbox-endpoints/{endpoint}', 'sandbox.update'],
-  ['DELETE', '/api/v1/sandbox-endpoints/{endpoint}', 'sandbox.remove'],
-  ['POST', '/api/v1/sandbox-endpoints/{endpoint}/regenerate-key', 'sandbox.regenerate'],
-  ['GET', '/api/v1/access/surfaces', 'surfaces.list'],
-  ['POST', '/api/v1/access/surfaces', 'surfaces.create'],
-  ['GET', '/api/v1/access/surfaces/types', 'surfaces.types'],
-  ['GET', '/api/v1/access/surfaces/{surface}', 'surfaces.read'],
-  ['PATCH', '/api/v1/access/surfaces/{surface}', 'surfaces.update'],
-  ['DELETE', '/api/v1/access/surfaces/{surface}', 'surfaces.remove'],
-  ['PATCH', '/api/v1/access/surfaces/{surface}/rename', 'surfaces.rename'],
-  ['POST', '/api/v1/access/surfaces/{surface}/regenerate-key', 'surfaces.regenerate'],
-  ['POST', '/api/v1/projects/{project}/access/surfaces/{surface}/activate-agent', 'surfaces.activate'],
-  ['POST', '/api/v1/projects/{project}/access/surfaces/{surface}/pause', 'surfaces.pause'],
-  ['POST', '/api/v1/projects/{project}/access/surfaces/{surface}/resume', 'surfaces.resume'],
-  ['GET', '/api/v1/projects/{project}/access/surfaces', 'surfaces.forProject'],
-  ['POST', '/api/v1/projects/{project}/access/surfaces', 'surfaces.add'],
-  ['POST', '/api/v1/projects/{project}/access/surfaces/enable-target', 'surfaces.enable'],
-  ['PATCH', '/api/v1/projects/{project}/access/surfaces/{surface}', 'surfaces.edit'],
-  ['DELETE', '/api/v1/projects/{project}/access/surfaces/{surface}', 'surfaces.delete'],
-  ['GET', '/api/v1/activity/items', 'activity.items'],
-  ['GET', '/api/v1/projects/{project}/access-point', 'resources.identity'],
-  ['GET', '/api/v1/projects/{project}/dashboard/resources', 'resources.dashboard'],
-  ['GET', '/api/v1/projects/{project}/scopes', 'resources.scopes'],
-  ['POST', '/api/v1/projects/{project}/scopes', 'resources.createScope'],
-  ['PATCH', '/api/v1/projects/{project}/scopes/{scope}', 'resources.editScope'],
-  ['DELETE', '/api/v1/projects/{project}/scopes/{scope}', 'resources.deleteScope'],
-  ['POST', '/api/v1/imports/database/sources', 'database.create'],
-  ['GET', '/api/v1/imports/database/sources', 'database.list'],
-  ['GET', '/api/v1/imports/database/sources/{source}', 'database.read'],
-  ['DELETE', '/api/v1/imports/database/sources/{source}', 'database.remove'],
-  ['GET', '/api/v1/imports/database/sources/{source}/tables', 'database.tables'],
-  ['GET', '/api/v1/imports/database/sources/{source}/tables/{table}/preview', 'database.preview'],
-  ['POST', '/api/v1/imports/database/sources/{source}/save', 'database.save'],
-  ['GET', '/api/v1/synchronize/providers', 'sync.providers'],
-  ['GET', '/api/v1/synchronize/providers/{provider}/resources', 'sync.resources'],
-  ['POST', '/api/v1/synchronize/bindings', 'sync.create'],
-  ['GET', '/api/v1/synchronize/bindings', 'sync.list'],
-  ['PATCH', '/api/v1/synchronize/bindings/{binding}', 'sync.edit'],
-  ['DELETE', '/api/v1/synchronize/bindings/{binding}', 'sync.remove'],
-  ['PATCH', '/api/v1/synchronize/bindings/{binding}/trigger', 'sync.trigger'],
-  ['POST', '/api/v1/synchronize/bindings/{binding}/pause', 'sync.pause'],
-  ['POST', '/api/v1/synchronize/bindings/{binding}/resume', 'sync.resume'],
-  ['POST', '/api/v1/synchronize/bindings/{binding}/refresh', 'sync.refresh'],
-  ['GET', '/api/v1/synchronize/bindings/{binding}/runs', 'sync.runs'],
-  ['GET', '/api/v1/synchronize/runs/{run}', 'sync.run'],
-  ['GET', '/api/v1/synchronize/failed-runs', 'sync.failed'],
-  ['GET', '/api/v1/synchronize/status', 'sync.status'],
-  ['POST', '/api/v1/synchronize/bootstrap', 'sync.bootstrap'],
-  ['POST', '/api/v1/synchronize/pull', 'sync.pull'],
-  ['POST', '/api/v1/synchronize/push/{*path}', 'sync.push'],
-  ['GET', '/api/v1/projects/{project}/synchronize/github/binding', 'github.status'],
-  ['POST', '/api/v1/projects/{project}/synchronize/github/binding', 'github.connect'],
-  ['PATCH', '/api/v1/projects/{project}/synchronize/github/binding', 'github.configure'],
-  ['DELETE', '/api/v1/projects/{project}/synchronize/github/binding', 'github.disconnect'],
-  ['GET', '/api/v1/projects/{project}/synchronize/github/repos', 'github.repos'],
-  ['GET', '/api/v1/projects/{project}/synchronize/github/branches', 'github.branches'],
-  ['POST', '/api/v1/projects/{project}/synchronize/github/pull', 'github.pull'],
-  ['POST', '/api/v1/projects/{project}/synchronize/github/push', 'github.push'],
-  ['GET', '/api/v1/projects/{project}/synchronize/github/logs', 'github.logs'],
-] as const;
+type SharedName =
+  | 'mcp.list'
+  | 'mcp.create'
+  | 'mcp.read'
+  | 'mcp.byPath'
+  | 'mcp.update'
+  | 'mcp.remove'
+  | 'mcp.regenerate'
+  | 'sandbox.list'
+  | 'sandbox.create'
+  | 'sandbox.read'
+  | 'sandbox.byPath'
+  | 'sandbox.update'
+  | 'sandbox.remove'
+  | 'sandbox.regenerate'
+  | 'surfaces.list'
+  | 'surfaces.create'
+  | 'surfaces.types'
+  | 'surfaces.read'
+  | 'surfaces.update'
+  | 'surfaces.remove'
+  | 'surfaces.rename'
+  | 'surfaces.regenerate'
+  | 'surfaces.activate'
+  | 'surfaces.pause'
+  | 'surfaces.resume'
+  | 'surfaces.forProject'
+  | 'surfaces.add'
+  | 'surfaces.enable'
+  | 'surfaces.edit'
+  | 'surfaces.delete'
+  | 'activity.items'
+  | 'resources.identity'
+  | 'resources.dashboard'
+  | 'resources.scopes'
+  | 'resources.createScope'
+  | 'resources.editScope'
+  | 'resources.deleteScope'
+  | 'database.create'
+  | 'database.list'
+  | 'database.read'
+  | 'database.remove'
+  | 'database.tables'
+  | 'database.preview'
+  | 'database.save'
+  | 'sync.providers'
+  | 'sync.resources'
+  | 'sync.create'
+  | 'sync.list'
+  | 'sync.edit'
+  | 'sync.remove'
+  | 'sync.trigger'
+  | 'sync.pause'
+  | 'sync.resume'
+  | 'sync.refresh'
+  | 'sync.runs'
+  | 'sync.run'
+  | 'sync.failed'
+  | 'sync.status'
+  | 'sync.bootstrap'
+  | 'sync.pull'
+  | 'sync.push'
+  | 'github.status'
+  | 'github.connect'
+  | 'github.configure'
+  | 'github.disconnect'
+  | 'github.repos'
+  | 'github.branches'
+  | 'github.pull'
+  | 'github.push'
+  | 'github.logs';
+
+export type SharedOperation = Extract<Operation, [SharedName, ...string[]]>;

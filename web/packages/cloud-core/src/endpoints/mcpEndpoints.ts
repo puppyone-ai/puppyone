@@ -65,29 +65,29 @@ export type UpdateMcpEndpointParams = Partial<{
 export function createMcpEndpointsApi(t: CloudTransport) {
   return {
     listMcpEndpoints(projectId: string): Promise<McpEndpoint[]> {
-      return t.get<McpEndpoint[]>(`/api/v1/mcp-endpoints?project_id=${projectId}`);
+      return t.request<McpEndpoint[]>(['mcp.list'], { query: `project_id=${encodeURIComponent(projectId)}` });
     },
     getMcpEndpoint(id: string): Promise<McpEndpoint> {
-      return t.get<McpEndpoint>(`/api/v1/mcp-endpoints/${id}`);
+      return t.request<McpEndpoint>(['mcp.read', id]);
     },
     async getMcpEndpointByPath(path: string): Promise<McpEndpoint | null> {
       try {
-        return await t.get<McpEndpoint>(`/api/v1/mcp-endpoints/by-path/${path}`);
+        return await t.request<McpEndpoint>(['mcp.byPath', path]);
       } catch {
         return null;
       }
     },
     createMcpEndpoint(params: CreateMcpEndpointParams): Promise<McpEndpoint> {
-      return t.post<McpEndpoint>("/api/v1/mcp-endpoints", params);
+      return t.request<McpEndpoint>(['mcp.create'], { body: params });
     },
     updateMcpEndpoint(id: string, params: UpdateMcpEndpointParams): Promise<McpEndpoint> {
-      return t.put<McpEndpoint>(`/api/v1/mcp-endpoints/${id}`, params);
+      return t.request<McpEndpoint>(['mcp.update', id], { body: params });
     },
     async deleteMcpEndpoint(id: string): Promise<void> {
-      await t.del(`/api/v1/mcp-endpoints/${id}`);
+      await t.request(['mcp.remove', id]);
     },
     regenerateMcpEndpointKey(id: string): Promise<McpEndpoint> {
-      return t.post<McpEndpoint>(`/api/v1/mcp-endpoints/${id}/regenerate-key`, {});
+      return t.request<McpEndpoint>(['mcp.regenerate', id], { body: {} });
     },
   };
 }

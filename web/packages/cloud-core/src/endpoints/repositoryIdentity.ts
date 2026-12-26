@@ -13,7 +13,7 @@ export interface RepoIdentity {
 export function createRepositoryIdentityApi(t: CloudTransport) {
   return {
     getRepoIdentity(projectId: string): Promise<RepoIdentity> {
-      return t.get<RepoIdentity>(`/api/v1/projects/${encodeURIComponent(projectId)}/access-point`);
+      return t.request<RepoIdentity>(['resources.identity', projectId]);
     },
   };
 }

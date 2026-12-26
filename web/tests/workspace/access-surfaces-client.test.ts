@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { transport } from './cloudTransport';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { createAccessSurfacesApi, type AccessSurface, type CloudTransport } from '../../packages/cloud-core/src';
+import { createAccessSurfacesApi, type AccessSurface } from '../../packages/cloud-core/src';
 
 const target = { kind: 'project_root' as const, project_id: 'p/1' };
 function surface(overrides: Partial<AccessSurface> = {}): AccessSurface {
@@ -9,13 +10,12 @@ function surface(overrides: Partial<AccessSurface> = {}): AccessSurface {
     config: {}, policy: {}, oauth_connection_id: null, trigger: { type: 'manual' }, status: 'active',
     last_activity_at: null, error_message: null, created_by: null, created_at: null, updated_at: null, ...overrides };
 }
-function transport() { return { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }; }
 
 describe('canonical Access surface client', () => {
   it('uses encoded canonical URLs and preserves nested user metadata through the lifecycle', async () => {
     const t = transport();
     const row = surface();
-    const api = createAccessSurfacesApi(t as CloudTransport);
+    const api = createAccessSurfacesApi(t);
     const body = { target, kind: row.kind, direction: 'bidirectional' as const,
       config: { metadata: { connection_id: 'user-owned', provider: 'a user label' } } };
     t.post.mockResolvedValue(row); t.patch.mockResolvedValue(row); t.get.mockResolvedValue([row]);
@@ -35,7 +35,7 @@ describe('canonical Access surface client', () => {
   });
 
   it('uses the same identity for global metadata, configuration and one-time credential issuance', async () => {
-    const t = transport(); const api = createAccessSurfacesApi(t as CloudTransport); const row = surface();
+    const t = transport(); const api = createAccessSurfacesApi(t); const row = surface();
     t.post.mockResolvedValueOnce(row).mockResolvedValueOnce({ access_surface_id: row.id, credential: 'once', target });
     t.get.mockResolvedValueOnce(row).mockResolvedValueOnce([row]); t.patch.mockResolvedValue(row);
     await api.configureAccessSurface({ project_id: row.project_id, kind: 'mcp', path: 'folder' });
@@ -51,7 +51,7 @@ describe('canonical Access surface client', () => {
   });
 
   it('enables only the requested target and activates an existing Agent surface', async () => {
-    const t = transport(); const api = createAccessSurfacesApi(t as CloudTransport);
+    const t = transport(); const api = createAccessSurfacesApi(t);
     const agent = surface({ kind: 'agent' });
     t.post.mockResolvedValueOnce([agent]).mockResolvedValueOnce(agent);
     expect(await api.enableTargetAccess('p/1', target)).toEqual([agent]);
@@ -70,12 +70,12 @@ describe('canonical Access surface client', () => {
     surface({ target: { ...target, scope_id: 'ambiguous' } } as never),
   ])('rejects malformed, legacy or foreign inventory identities without downgrading', async row => {
     const t = transport(); t.get.mockResolvedValue([row]);
-    await expect(createAccessSurfacesApi(t as CloudTransport).listAccessSurfaces('p/1')).rejects.toThrow();
+    await expect(createAccessSurfacesApi(t).listAccessSurfaces('p/1')).rejects.toThrow();
     expect(t.get).toHaveBeenCalledTimes(1);
   });
 
   it('rejects duplicate identities, wrong target echoes and wrong credential owners', async () => {
-    const t = transport(); const api = createAccessSurfacesApi(t as CloudTransport);
+    const t = transport(); const api = createAccessSurfacesApi(t);
     t.get.mockResolvedValue([surface(), surface()]);
     await expect(api.listAccessSurfaces('p/1')).rejects.toThrow('duplicate');
     const foreignTarget = surface({ target: { kind: 'scope', project_id: 'p/1', scope_id: 'other' } });
@@ -87,7 +87,7 @@ describe('canonical Access surface client', () => {
   });
 
   it('never silently broadens invalid selectors or retries a legacy URL', async () => {
-    const t = transport(); const api = createAccessSurfacesApi(t as CloudTransport);
+    const t = transport(); const api = createAccessSurfacesApi(t);
     await expect(api.listAccessSurfaces('p/1', { provider: 'mcp' } as never)).rejects.toThrow('Unknown');
     await expect(api.listAccessibleSurfaces({ project_id: ' ' })).rejects.toThrow('empty');
     await expect(api.listAccessSurfaces('')).rejects.toThrow('explicit');

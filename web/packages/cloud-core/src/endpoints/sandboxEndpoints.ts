@@ -61,29 +61,29 @@ export type UpdateSandboxEndpointParams = Partial<{
 export function createSandboxEndpointsApi(t: CloudTransport) {
   return {
     listSandboxEndpoints(projectId: string): Promise<SandboxEndpoint[]> {
-      return t.get<SandboxEndpoint[]>(`/api/v1/sandbox-endpoints?project_id=${projectId}`);
+      return t.request<SandboxEndpoint[]>(['sandbox.list'], { query: `project_id=${encodeURIComponent(projectId)}` });
     },
     getSandboxEndpoint(id: string): Promise<SandboxEndpoint> {
-      return t.get<SandboxEndpoint>(`/api/v1/sandbox-endpoints/${id}`);
+      return t.request<SandboxEndpoint>(['sandbox.read', id]);
     },
     async getSandboxEndpointByPath(path: string): Promise<SandboxEndpoint | null> {
       try {
-        return await t.get<SandboxEndpoint>(`/api/v1/sandbox-endpoints/by-path/${path}`);
+        return await t.request<SandboxEndpoint>(['sandbox.byPath', path]);
       } catch {
         return null;
       }
     },
     createSandboxEndpoint(params: CreateSandboxEndpointParams): Promise<SandboxEndpoint> {
-      return t.post<SandboxEndpoint>("/api/v1/sandbox-endpoints", params);
+      return t.request<SandboxEndpoint>(['sandbox.create'], { body: params });
     },
     updateSandboxEndpoint(id: string, params: UpdateSandboxEndpointParams): Promise<SandboxEndpoint> {
-      return t.put<SandboxEndpoint>(`/api/v1/sandbox-endpoints/${id}`, params);
+      return t.request<SandboxEndpoint>(['sandbox.update', id], { body: params });
     },
     async deleteSandboxEndpoint(id: string): Promise<void> {
-      await t.del(`/api/v1/sandbox-endpoints/${id}`);
+      await t.request(['sandbox.remove', id]);
     },
     regenerateSandboxEndpointKey(id: string): Promise<SandboxEndpoint> {
-      return t.post<SandboxEndpoint>(`/api/v1/sandbox-endpoints/${id}/regenerate-key`, {});
+      return t.request<SandboxEndpoint>(['sandbox.regenerate', id], { body: {} });
     },
   };
 }

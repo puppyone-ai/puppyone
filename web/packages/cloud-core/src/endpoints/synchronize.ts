@@ -169,10 +169,9 @@ export interface SynchronizePushResult { pushed: number; results: SynchronizeExe
 
 /** The single generic Synchronize resource client; no legacy or Access fallback. */
 export function createSynchronizeApi(t: CloudTransport) {
-  const base = '/api/v1/synchronize';
-  const bindingPath = (id: string) => {
+  const bindingId = (id: string) => {
     if (!id?.trim()) throw new Error('A Synchronize binding ID is required');
-    return `${base}/bindings/${encodeURIComponent(id)}`;
+    return id;
   };
   const explicitId = (id: string) => typeof id === 'string' && Boolean(id.trim());
   const project = (id: string) => {
@@ -190,15 +189,15 @@ export function createSynchronizeApi(t: CloudTransport) {
   };
   const boundedLimit = (limit: number, max: number) => Number.isFinite(limit) ? Math.min(max, Math.max(1, Math.trunc(limit))) : 20;
   return {
-    listSynchronizeProviders: () => t.get<SynchronizeProviderSpec[]>(`${base}/providers`),
+    listSynchronizeProviders: () => t.request<SynchronizeProviderSpec[]>(['sync.providers']),
     listSynchronizeProviderResources(provider: string, params: { q?: string; cursor?: string | null; resource_type?: string | null } = {}) {
       const query = new URLSearchParams();
       for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
-      return t.get<SynchronizeProviderResources>(`${base}/providers/${encodeURIComponent(provider)}/resources${query.size ? `?${query}` : ''}`);
+      return t.request<SynchronizeProviderResources>(['sync.resources', provider], { query: query.toString() });
     },
     async createSynchronizeBinding(body: SynchronizeBindingCreate) {
       project(body.project_id);
-      const result = await t.post<SynchronizeBindingCreated>(`${base}/bindings`, body);
+      const result = await t.request<SynchronizeBindingCreated>(['sync.create'], { body });
       if (!result.binding?.id || result.binding.project_id !== body.project_id
         || (result.execution_result && result.execution_result.synchronize_binding_id !== result.binding.id)) {
         throw new Error('Synchronize creation returned inconsistent resource identities');
@@ -207,7 +206,7 @@ export function createSynchronizeApi(t: CloudTransport) {
       return result;
     },
     async listSynchronizeBindings(projectId: string): Promise<SynchronizeBinding[]> {
-      const rows = await t.get<SynchronizeBinding[]>(`${base}/bindings?project_id=${project(projectId)}`);
+      const rows = await t.request<SynchronizeBinding[]>(['sync.list'], { query: `project_id=${project(projectId)}` });
       if (!Array.isArray(rows) || rows.some((row) => !row?.id || row.project_id !== projectId)) {
         throw new Error('Synchronize list returned an invalid binding or another project');
       }
@@ -220,19 +219,19 @@ export function createSynchronizeApi(t: CloudTransport) {
       return rows;
     },
     async updateSynchronizeBinding(id: string, body: SynchronizeBindingUpdate) {
-      return validateBinding(await t.patch<SynchronizeBinding>(bindingPath(id), body), id);
+      return validateBinding(await t.request<SynchronizeBinding>(['sync.edit', bindingId(id)], { body }), id);
     },
-    deleteSynchronizeBinding: (id: string) => t.del<unknown>(bindingPath(id)),
-    updateSynchronizeTrigger: (id: string, body: SynchronizeTriggerUpdate) => t.patch<unknown>(`${bindingPath(id)}/trigger`, body),
-    pauseSynchronizeBinding: (id: string) => t.post<unknown>(`${bindingPath(id)}/pause`, {}),
-    resumeSynchronizeBinding: (id: string) => t.post<unknown>(`${bindingPath(id)}/resume`, {}),
+    deleteSynchronizeBinding: (id: string) => t.request<unknown>(['sync.remove', bindingId(id)]),
+    updateSynchronizeTrigger: (id: string, body: SynchronizeTriggerUpdate) => t.request<unknown>(['sync.trigger', bindingId(id)], { body }),
+    pauseSynchronizeBinding: (id: string) => t.request<unknown>(['sync.pause', bindingId(id)], { body: {} }),
+    resumeSynchronizeBinding: (id: string) => t.request<unknown>(['sync.resume', bindingId(id)], { body: {} }),
     async refreshSynchronizeBinding(id: string) {
-      const result = await t.post<SynchronizePullResult>(`${bindingPath(id)}/refresh`, {});
+      const result = await t.request<SynchronizePullResult>(['sync.refresh', bindingId(id)], { body: {} });
       if (!Array.isArray(result?.results) || result.results.length !== 1 || result.results.some(row => !row || row.synchronize_binding_id !== id)) throw new Error('Synchronize refresh returned another binding');
       return result;
     },
     async listSynchronizeRuns(id: string, limit = 20, offset = 0) {
-      const rows = await t.get<SynchronizeRun[]>(`${bindingPath(id)}/runs?limit=${boundedLimit(limit, 100)}&offset=${Math.max(0, Math.trunc(offset) || 0)}`);
+      const rows = await t.request<SynchronizeRun[]>(['sync.runs', bindingId(id)], { query: `limit=${boundedLimit(limit, 100)}&offset=${Math.max(0, Math.trunc(offset) || 0)}` });
       if (!Array.isArray(rows) || rows.some((row) => !row || row.synchronize_binding_id !== id)) throw new Error('Synchronize history returned another binding');
       const seen = new Set<string>();
       return rows.map(row => {
@@ -244,13 +243,13 @@ export function createSynchronizeApi(t: CloudTransport) {
     },
     async getSynchronizeRun(id: string) {
       if (!explicitId(id)) throw new Error('An explicit Synchronize run ID is required');
-      const run = validateRun(await t.get<SynchronizeRun>(`${base}/runs/${encodeURIComponent(id)}`));
+      const run = validateRun(await t.request<SynchronizeRun>(['sync.run', id]));
       if (run.id !== id) throw new Error('Synchronize detail returned another run');
       return run;
     },
-    listFailedSynchronizeRuns: (projectId: string, limit = 50) => t.get<SynchronizeFailedRun[]>(`${base}/failed-runs?project_id=${project(projectId)}&limit=${boundedLimit(limit, 200)}`),
-    getSynchronizeStatus: (projectId: string) => t.get<SynchronizeStatus>(`${base}/status?project_id=${project(projectId)}`),
-    bootstrapSynchronizeBindings: (body: SynchronizeBindingCreate) => t.post<{ bindings_created: number }>(`${base}/bootstrap`, body),
+    listFailedSynchronizeRuns: (projectId: string, limit = 50) => t.request<SynchronizeFailedRun[]>(['sync.failed'], { query: `project_id=${project(projectId)}&limit=${boundedLimit(limit, 200)}` }),
+    getSynchronizeStatus: (projectId: string) => t.request<SynchronizeStatus>(['sync.status'], { query: `project_id=${project(projectId)}` }),
+    bootstrapSynchronizeBindings: (body: SynchronizeBindingCreate) => t.request<{ bindings_created: number }>(['sync.bootstrap'], { body }),
     pullSynchronizeBindings(params: { synchronize_binding_id?: string; project_id?: string; provider?: string }) {
       const query = new URLSearchParams();
       for (const [key, value] of Object.entries(params)) {
@@ -261,8 +260,8 @@ export function createSynchronizeApi(t: CloudTransport) {
         if (typeof value !== 'string' || !value.trim()) throw new Error('Synchronize pull selectors must not be empty');
         query.set(key, value);
       }
-      return t.post<SynchronizePullResult>(`${base}/pull?${query}`, {});
+      return t.request<SynchronizePullResult>(['sync.pull'], { body: {}, query: query.toString() });
     },
-    pushSynchronizePath: (projectId: string, path: string) => t.post<SynchronizePushResult>(`${base}/push/${path.split('/').map(encodeURIComponent).join('/')}?project_id=${project(projectId)}`, {}),
+    pushSynchronizePath: (projectId: string, path: string) => t.request<SynchronizePushResult>(['sync.push', path], { body: {}, query: `project_id=${project(projectId)}` }),
   };
 }

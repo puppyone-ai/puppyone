@@ -36,7 +36,6 @@ function oauthId(value: number): string {
   if (!Number.isSafeInteger(value) || value < 1) throw new Error('An explicit OAuth account ID is required');
   return String(value);
 }
-function base(projectId: string) { return `/api/v1/projects/${encodeURIComponent(explicit(projectId))}/synchronize/github`; }
 function binding(value: SynchronizeGithubBinding, projectId: string): SynchronizeGithubBinding {
   if (!value || !value.id || value.project_id !== projectId || typeof value.auto_pull !== 'boolean' || 'webhook_secret' in value) {
     throw new Error('GitHub Synchronize returned an invalid binding identity or metadata');
@@ -55,32 +54,32 @@ function execution<T extends SynchronizeGithubResult>(value: T, direction?: Sync
 export function createSynchronizeGithubApi(t: CloudTransport) {
   return {
     async getSynchronizeGithubBinding(projectId: string) {
-      const value = await t.get<SynchronizeGithubBinding | null>(`${base(projectId)}/binding`);
+      const value = await t.request<SynchronizeGithubBinding | null>(['github.status', explicit(projectId)]);
       return value === null ? null : binding(value, projectId);
     },
     async createSynchronizeGithubBinding(projectId: string, body: SynchronizeGithubBindingCreate) {
       oauthId(body.oauth_connection_id);
-      return binding(await t.post<SynchronizeGithubBinding>(`${base(projectId)}/binding`, body), projectId);
+      return binding(await t.request<SynchronizeGithubBinding>(['github.connect', explicit(projectId)], { body }), projectId);
     },
     async updateSynchronizeGithubBinding(projectId: string, body: SynchronizeGithubBindingUpdate) {
-      return binding(await t.patch<SynchronizeGithubBinding>(`${base(projectId)}/binding`, body), projectId);
+      return binding(await t.request<SynchronizeGithubBinding>(['github.configure', explicit(projectId)], { body }), projectId);
     },
-    async deleteSynchronizeGithubBinding(projectId: string): Promise<void> { await t.del(`${base(projectId)}/binding`); },
+    async deleteSynchronizeGithubBinding(projectId: string): Promise<void> { await t.request(['github.disconnect', explicit(projectId)]); },
     listSynchronizeGithubRepos(projectId: string, oauthConnectionId: number) {
       const query = new URLSearchParams({ oauth_connection_id: oauthId(oauthConnectionId) });
-      return t.get<SynchronizeGithubRepos>(`${base(projectId)}/repos?${query}`);
+      return t.request<SynchronizeGithubRepos>(['github.repos', explicit(projectId)], { query: query.toString() });
     },
     async listSynchronizeGithubBranches(projectId: string, oauthConnectionId: number, owner: string, name: string) {
       const query = new URLSearchParams({ oauth_connection_id: oauthId(oauthConnectionId), repo_owner: explicit(owner), repo_name: explicit(name) });
-      const result = await t.get<SynchronizeGithubBranches>(`${base(projectId)}/branches?${query}`);
+      const result = await t.request<SynchronizeGithubBranches>(['github.branches', explicit(projectId)], { query: query.toString() });
       if (result.repo_owner !== owner || result.repo_name !== name) throw new Error('GitHub branch discovery returned another repository');
       return result;
     },
     async pullSynchronizeGithubBinding(projectId: string, body: SynchronizeGithubPull = {}) {
-      return execution(await t.post<SynchronizeGithubResult>(`${base(projectId)}/pull`, body), 'inbound');
+      return execution(await t.request<SynchronizeGithubResult>(['github.pull', explicit(projectId)], { body }), 'inbound');
     },
     async pushSynchronizeGithubBinding(projectId: string, body: SynchronizeGithubPush = {}) {
-      return execution(await t.post<SynchronizeGithubResult>(`${base(projectId)}/push`, body), 'outbound');
+      return execution(await t.request<SynchronizeGithubResult>(['github.push', explicit(projectId)], { body }), 'outbound');
     },
     async listSynchronizeGithubLogs(projectId: string, options: { limit?: number; offset?: number } = {}) {
       const query = new URLSearchParams();
@@ -89,7 +88,7 @@ export function createSynchronizeGithubApi(t: CloudTransport) {
         if (!Number.isSafeInteger(value) || value! < (key === 'limit' ? 1 : 0) || (key === 'limit' && value! > 500)) throw new Error('Invalid GitHub log selector');
         query.set(key, String(value));
       }
-      const value = await t.get<SynchronizeGithubLogs>(`${base(projectId)}/logs${query.size ? `?${query}` : ''}`);
+      const value = await t.request<SynchronizeGithubLogs>(['github.logs', explicit(projectId)], { query: query.toString() });
       explicit(value.synchronize_github_binding_id);
       if (!Array.isArray(value.entries)) throw new Error('GitHub log inventory is not an array');
       const seen = new Set<string>();

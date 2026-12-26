@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { transport } from './cloudTransport';
 import { createResourceDashboardApi, validateResourceDashboard, dashboardResourceKey, type ResourceDashboard } from '../../packages/cloud-core/src/endpoints/resourceDashboard';
 import { createActivityApi } from '../../packages/cloud-core/src/endpoints/activity';
 import { createProjectSession } from '@/features/workspace/session';
 
-function transport() { return { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), del: vi.fn() }; }
 const summary = { resource_id: 'same', project_id: 'project/1', name: 'Same', path: '', status: 'active', direction: null, trigger: null, last_activity_at: null, created_at: null, error_message: null, usage_buckets: [] };
 const data: ResourceDashboard = {
   project: { id: 'project/1', name: 'Project', description: null }, nodes: { total: 0, files: 0, folders: 0 }, tools: [], uploads: [],
