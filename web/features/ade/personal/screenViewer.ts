@@ -132,40 +132,45 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
     return pc;
   }
 
+  function choose(message: Extract<Signal, { type: 'displays' }>) {
+    if (peer || selected || typeof message.ticket !== 'string' || !message.ticket) throw new Error('closed');
+    const option = selectDisplay(message.displays, display);
+    selected = option?.id;
+    inventory?.(message.displays, selected);
+    if (!selected) throw new Error('no_desktop');
+    limit = Number.isInteger(message.max_displays)
+      ? Math.max(1, Math.min(4, message.displays.length, message.max_displays!)) : 1;
+    if (parent && (limit < 2 || !display)) throw new Error('disabled');
+    allowed = !parent && message.control === true;
+    send({ type: 'select', ticket: message.ticket, display: selected, control: allowed,
+      ...(parent ? { parent } : {}) });
+    return message.displays;
+  }
+
+  async function negotiate(message: Extract<Signal, { type: 'session' }>) {
+    if (peer || !selected || (message.display !== undefined && message.display !== selected) ||
+        (parent && message.control !== false)) throw new Error('disabled');
+    if (!parent && limit > 1 && typeof message.subscription === 'string' && message.subscription) {
+      opened?.({ id: message.subscription, limit, display: selected });
+    }
+    stage('relay');
+    const pc = start(message.ice_servers, message.control);
+    const description = await pc.createOffer();
+    if (signal.aborted) return;
+    offer = description.sdp;
+    await pc.setLocalDescription(description);
+    // Let the browser start TURN resolution before starting the sender's
+    // ICE checks. Publish on the first relay, with headroom under the
+    // native sender's 15-second offer deadline even on slow networks.
+    if (offer && !signal.aborted) offerDeadline = setTimeout(publish, 8500);
+  }
+
   return async (message: Signal) => {
     if (signal.aborted) return;
     if (message.type === 'error') throw new Error(message.code);
-    if (message.type === 'displays') {
-      if (peer || selected || typeof message.ticket !== 'string' || !message.ticket) throw new Error('closed');
-      const option = selectDisplay(message.displays, display);
-      selected = option?.id;
-      inventory?.(message.displays, selected);
-      if (!selected) throw new Error('no_desktop');
-      limit = Number.isInteger(message.max_displays)
-        ? Math.max(1, Math.min(4, message.displays.length, message.max_displays!)) : 1;
-      if (parent && (limit < 2 || !display)) throw new Error('disabled');
-      allowed = !parent && message.control === true;
-      send({ type: 'select', ticket: message.ticket, display: selected, control: allowed,
-        ...(parent ? { parent } : {}) });
-      return message.displays;
-    }
-    if (message.type === 'session') {
-      if (peer || !selected || (message.display !== undefined && message.display !== selected) ||
-          (parent && message.control !== false)) throw new Error('disabled');
-      if (!parent && limit > 1 && typeof message.subscription === 'string' && message.subscription) {
-        opened?.({ id: message.subscription, limit, display: selected });
-      }
-      stage('relay');
-      const pc = start(message.ice_servers, message.control);
-      const description = await pc.createOffer();
-      if (signal.aborted) return;
-      offer = description.sdp;
-      await pc.setLocalDescription(description);
-      // Let the browser start TURN resolution before starting the sender's
-      // ICE checks. Publish on the first relay, with headroom under the
-      // native sender's 15-second offer deadline even on slow networks.
-      if (offer && !signal.aborted) offerDeadline = setTimeout(publish, 8500);
-    } else if (message.type === 'answer' && peer) {
+    if (message.type === 'displays') return choose(message);
+    if (message.type === 'session') return negotiate(message);
+    if (message.type === 'answer' && peer) {
       await peer.setRemoteDescription({ type: 'answer', sdp: message.sdp });
       for (const candidate of pending.splice(0)) await peer.addIceCandidate(candidate);
     } else if (message.type === 'ice' && peer && message.candidate) {
