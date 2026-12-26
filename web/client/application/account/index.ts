@@ -9,6 +9,10 @@ export type Account = ReturnType<typeof createBrowserLogin>;
 /** Resolve the portable client before creating an SDK instance. Expose only
  * product actions and a profile. The delegated login never owns Web requests. */
 export async function openAccount(location: URL, storage: Storage): Promise<Account> {
-  await loadClient();
+  try {
+    await loadClient();
+  } catch (cause) {
+    throw new Error('PuppyOne could not load. Reload the page to try again.', { cause });
+  }
   return createBrowserLogin(location, storage);
 }
