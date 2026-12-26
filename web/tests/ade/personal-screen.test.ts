@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { viewer, screenFailure } from '@/features/ade/personal/screenViewer';
 
-function connect() {
+function connect(display = '', parent?: string) {
+  const opened = vi.fn();
   const controller = new AbortController();
   const send = vi.fn();
   const close = vi.fn();
@@ -24,12 +25,13 @@ function connect() {
     }
   });
   const socket = { send, readyState: WebSocket.OPEN } as unknown as WebSocket;
-  const receive = viewer(socket, {} as HTMLVideoElement, controller.signal, '', {
+  const receive = viewer(socket, {} as HTMLVideoElement, controller.signal, display, {
+    opened, parent,
     stage: vi.fn(), blocked: vi.fn(), fail, input,
   });
   const sent = () => send.mock.calls.map(([value]) => JSON.parse(value));
   const start = () => receive({ type: 'session', ice_servers: [{ urls: 'turns:example.invalid' }] });
-  return { receive, sent, start, pc, controller, input, dc, fail };
+  return { receive, sent, start, pc, controller, input, dc, fail, opened };
 }
 
 describe('personal screen admission and relay startup', () => {
@@ -100,13 +102,15 @@ describe('personal screen admission and relay startup', () => {
   it('gives slow DNS a head start within the native offer deadline and cancels on drawer close', async () => {
     vi.useFakeTimers();
     const first = connect();
+    await first.receive({ type: 'displays', ticket: 'token', displays: [{ id: 'one' }] });
     await first.start();
     first.controller.abort();
     const second = connect();
+    await second.receive({ type: 'displays', ticket: 'token', displays: [{ id: 'one' }] });
     await second.start();
     vi.advanceTimersByTime(10000);
-    expect(first.sent()).toHaveLength(0);
-    expect(second.sent()).toEqual([{ type: 'offer', sdp: 'offer' }]);
+    expect(first.sent()).toHaveLength(1);
+    expect(second.sent().slice(1)).toEqual([{ type: 'offer', sdp: 'offer' }]);
     second.controller.abort();
   });
 
@@ -115,5 +119,67 @@ describe('personal screen admission and relay startup', () => {
     expect(screenFailure('busy')).toBe('device.screenBusy');
     const { receive } = connect();
     await expect(receive({ type: 'displays', ticket: 'token', displays: [] })).rejects.toThrow('no_desktop');
+  });
+});
+
+describe('subscriptions on an authenticated screen session', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const hello = { type: 'displays' as const, ticket: 'fresh', control: true,
+    displays: [{ id: 'a' }, { id: 'b' }], max_displays: 4 };
+  const session = { type: 'session' as const, ice_servers: [{ urls: 'turn:example.invalid' }] };
+
+  it('rejects a STUN-only grant before constructing a connection', async () => {
+    const c = connect();
+    await c.receive(hello);
+    await expect(c.receive({ ...session, ice_servers: [{ urls: 'stun:example.invalid' }] }))
+      .rejects.toThrow('relay');
+    expect(c.pc.addTransceiver).not.toHaveBeenCalled();
+    c.controller.abort();
+  });
+
+  it('never switches to the first screen if a selected monitor disappears', async () => {
+    const c = connect('missing');
+    await expect(c.receive(hello)).rejects.toThrow('no_desktop');
+    expect(c.sent()).toEqual([]);
+    await expect(c.receive({ ...hello, displays: [{ id: 'a' }, { id: 'a' }] })).rejects.toThrow();
+    await expect(c.receive({ ...hello, displays: [{ id: ' ' }] })).rejects.toThrow();
+    c.controller.abort();
+  });
+
+  it('requires the selected display and only exposes an acknowledged subscription', async () => {
+    const c = connect('b');
+    await c.receive(hello);
+    expect(c.opened).not.toHaveBeenCalled();
+    await expect(c.receive({ ...session, display: 'a' })).rejects.toThrow();
+    await c.receive({ ...session, display: 'b', subscription: 'primary' });
+    expect(c.opened).toHaveBeenCalledWith({ id: 'primary', limit: 2, display: 'b' });
+    c.controller.abort();
+  });
+
+  it('a preview explicitly selects view-only and cannot negotiate a control upgrade', async () => {
+    const c = connect('b', 'primary');
+    await c.receive(hello);
+    expect(c.sent()).toEqual([{ type: 'select', ticket: 'fresh', display: 'b', parent: 'primary', control: false }]);
+    await expect(c.receive({ ...session, control: true })).rejects.toThrow('disabled');
+    await c.receive({ ...session, control: false, subscription: 'nested' });
+    c.pc.connectionState = 'connected';
+    c.dc.onopen();
+    expect(c.input).toHaveBeenCalledWith(null);
+    expect(c.input).not.toHaveBeenCalledWith(c.dc);
+    expect(c.opened).not.toHaveBeenCalled();
+    c.controller.abort();
+  });
+
+  it('does not attach previews on a legacy host or accept replayed offers', async () => {
+    const c = connect('a', 'primary');
+    await expect(c.receive({ ...hello, max_displays: undefined })).rejects.toThrow('disabled');
+    expect(c.sent()).toEqual([]);
+    c.controller.abort();
+    const main = connect();
+    await main.receive(hello);
+    await expect(main.receive(hello)).rejects.toThrow('closed');
+    main.controller.abort();
+    await main.receive(session);
+    expect(main.pc.addTransceiver).not.toHaveBeenCalled();
   });
 });

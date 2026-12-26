@@ -12,6 +12,7 @@
  * RFB with a fresh ticket, as the desktop does.
  */
 import { API_BASE_URL } from '@/config/api';
+import { screenPeerConfig } from './screenRelay';
 import type { RfbCommand } from './keys';
 import type { RfbDiagnosticsStats, ScreenSessionTicket } from './rfbClient';
 
@@ -73,14 +74,6 @@ export function encodeInputCommand(cmd: RfbCommand | { kind: 'control'; enabled:
   }
 }
 
-function iceServers(list: IceServerSpec[] | undefined): RTCIceServer[] {
-  return (list ?? []).flatMap(server => {
-    const urls = (Array.isArray(server.urls) ? server.urls : [server.urls])
-      .filter(url => /^turns?:/i.test(url));
-    return urls.length ? [{ urls, username: server.username, credential: server.credential }] : [];
-  });
-}
-
 function defaultVideo(): HTMLVideoElement {
   const video = document.createElement('video');
   video.muted = true;
@@ -114,12 +107,9 @@ export class WebRtcScreenClient implements ScreenTransportClient {
     deps: WebRtcDeps = {},
   ) {
     this.video = (deps.video ?? defaultVideo)();
-    const servers = iceServers(ticket.ice_servers);
-    if (!servers.length) throw new Error('No TURN relay available');
-    this.pc = (deps.peer ?? (config => new RTCPeerConnection(config)))({
-      iceServers: servers,
-      iceTransportPolicy: 'relay',
-    });
+    this.pc = (deps.peer ?? (config => new RTCPeerConnection(config)))(
+      screenPeerConfig(ticket.ice_servers),
+    );
     this.pc.addTransceiver('video', { direction: 'recvonly' });
     this.dc = this.pc.createDataChannel('input');
     this.ws = (deps.socket ?? ((url, protocols) => new WebSocket(url, protocols)))(buildScreenSignalUrl(projectId), [
