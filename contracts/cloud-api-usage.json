@@ -242,7 +242,7 @@
       "path": "/api/v1/hosts",
       "sources": [
         "client/src/cloud_access/devices/mod.rs:12",
-        "desktop/app/src/features/computers/server_connection.rs:1095",
+        "desktop/app/src/features/computers/server_connection.rs:1026",
         "shared/rust/transport/src/auth/service.rs:918"
       ]
     },
@@ -391,7 +391,7 @@
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "desktop/app/src/features/computers/server_connection.rs:1115"
+        "desktop/app/src/features/computers/server_connection.rs:1046"
       ]
     },
     {

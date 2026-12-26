@@ -113,12 +113,10 @@ pub fn stop_for_update(data_dir: &Path) {
     let dir = po_server_runtime::process::state_dir(data_dir);
     po_client::server_access::connections::runtime().block_on(async move {
         let connect = || {
-            po_client::server_access::control::connect(
+            po_client::server_access::local::LocalServer::connect(
                 &dir,
-                "desktop",
                 std::sync::Arc::new(|_, _| Box::pin(async { Ok(serde_json::Value::Null) })),
                 std::sync::Arc::new(|_, _| {}),
-                || {},
             )
         };
         let Ok(Ok(peer)) =
@@ -128,7 +126,7 @@ pub fn stop_for_update(data_dir: &Path) {
         };
         let _ = tokio::time::timeout(
             std::time::Duration::from_secs(1),
-            peer.call("shutdown", serde_json::json!({})),
+            peer.send(po_client::server_access::local::LocalCommand::Shutdown),
         )
         .await;
         for _ in 0..20 {

@@ -12,6 +12,14 @@ use std::sync::{Arc, Mutex};
 pub type Account = Arc<Mutex<Option<(Arc<Broker>, Binding)>>>;
 pub type Payments = Arc<dyn Fn() -> bool + Send + Sync>;
 
+pub fn registration(binding: &Binding, name: &str) -> crate::server_access::local::Registration {
+    crate::server_access::local::Registration {
+        account_id: binding.user.clone(),
+        generation: format!("{}:{}", binding.instance, binding.epoch),
+        name: name.to_owned(),
+    }
+}
+
 pub fn callbacks(account: Account, payments: Payments) -> Handler {
     Arc::new(move |method, params| {
         let account = account.lock().unwrap().clone();

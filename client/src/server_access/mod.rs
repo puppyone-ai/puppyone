@@ -18,6 +18,8 @@ pub mod git;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod lines;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod local;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod screen;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ssh;

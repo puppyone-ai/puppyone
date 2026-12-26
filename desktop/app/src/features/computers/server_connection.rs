@@ -4,19 +4,19 @@
 //! person for the few Cloud calls that need one, reconciles the owner's
 //! personal paths, and shows its status. Changing what a folder
 //! allows is done here, on this computer, never from another.
-use po_client::application::computers::registration::{Account, Payments, callbacks};
+use gpui::*;
+use po_client::application::computers::registration::{Account, Payments, callbacks, registration};
 use po_client::cloud_access::account::{
     Cancellation,
     model::{ApiRequest, Binding},
 };
+pub use po_client::server_access::local::{LocalServerStatus, SharedFolder};
 use po_client::server_access::{
-    control::{self, Peer},
     access::Execution,
     connections::runtime,
+    local::{self, FolderUpdate, LocalCommand, LocalServer},
 };
 use po_server_runtime::process::{SERVER_ARGUMENT, state_dir};
-use gpui::*;
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
@@ -24,89 +24,11 @@ use std::{
     time::Duration,
 };
 
-/// A folder this computer shares, as its host reports it.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SharedFolder {
-    pub folder_id: String,
-    pub name: String,
-    pub writable: bool,
-    pub root_path: PathBuf,
-    /// Verified by this Server's registry. Older ServerConnections fail closed.
-    #[serde(default)]
-    pub personal_home: bool,
-    #[serde(default)]
-    pub execution: Execution,
-}
-/// `ComputerSharingStatus`.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalServerStatus {
-    pub screen_mode: Option<String>,
-    pub device_exec: Option<bool>,
-    #[serde(default)]
-    pub screen_viewing: bool,
-    #[serde(default)]
-    pub state: String,
-    pub device_id: Option<String>,
-    #[serde(default)]
-    pub paused: bool,
-    /// Presence is independent of active path sharing.
-    pub registered: Option<po_client::server_access::identity::Owner>,
-    pub active: Option<po_client::server_access::identity::Owner>,
-    pub previous_registration: Option<po_client::server_access::identity::Owner>,
-    pub machine_id: Option<uuid::Uuid>,
-    pub reconnect_account: Option<String>,
-    pub sandbox: Option<String>,
-    #[serde(default)]
-    pub personal_owner: bool,
-    #[serde(default)]
-    pub home_pending: bool,
-    pub deployment: Option<String>,
-    #[serde(default)]
-    pub supported: Option<po_client::server_access::access::FolderAccess>,
-    #[serde(default)]
-    pub folders: Vec<SharedFolder>,
-    /// Terminals and Agents other computers run here now.
-    #[serde(default)]
-    pub running: Vec<Value>,
-}
-
-impl LocalServerStatus {
-    /// A local Server advertises its own authority. No field from GET /hosts
-    /// can make a different account, an old Server or a cloud VM personal.
-    pub fn owner_paths(&self) -> bool {
-        self.personal_owner
-            && self.supported.is_some_and(|access| {
-                access.allows(po_client::server_access::protocol::Capability::Agent)
-            })
-    }
-
-    fn owner_matches(&self, api: &str, user: &str) -> bool {
-        self.owner_paths()
-            && !self.paused
-            && self.deployment.as_deref() == Some(api.trim_end_matches('/'))
-            && self.active.as_ref().is_some_and(|owner| {
-                !user.is_empty() && owner.account_id == user && !owner.device_id.is_empty()
-            })
-    }
-
-    /// Older ServerConnections only reported the sandbox. Unknown sandbox names must
-    /// never enable guest programs.
-    pub fn access(&self) -> po_client::server_access::access::FolderAccess {
-        self.supported.unwrap_or_else(|| {
-            let sandbox = matches!(self.sandbox.as_deref(), Some("seatbelt" | "bubblewrap"));
-            po_client::server_access::access::FolderAccess::personal(true, sandbox)
-        })
-    }
-}
-
-
 /// The Server engine's session statuses as its control channel tells them,
 /// for the status reporter.
 #[derive(Default)]
 pub struct LocalServerStatuses {
-    peer: Mutex<Option<Peer>>,
+    peer: Mutex<Option<LocalServer>>,
     subscribers: Mutex<
         Vec<
             tokio::sync::mpsc::UnboundedSender<
@@ -143,7 +65,7 @@ impl super::status_reporter::StatusSource for LocalServerStatuses {
     > {
         let peer = self.peer.lock().unwrap().clone();
         Box::pin(async move {
-            let statuses = peer?.call("sessionStatuses", json!({})).await.ok()?;
+            let statuses = peer?.send(LocalCommand::SessionStatuses).await.ok()?;
             serde_json::from_value(statuses).ok()
         })
     }
@@ -153,7 +75,7 @@ pub struct LocalServerConnection {
     /// Display metadata shared by the registration request and local settings.
     pub(crate) name: String,
     screen_request: u64,
-    peer: Option<Peer>,
+    peer: Option<LocalServer>,
     connecting: bool,
     announcing: bool,
     automatic_access_enabled: bool,
@@ -252,7 +174,7 @@ impl LocalServerConnection {
         // Switching directly is serialized inside ensurePresence. A delayed
         // stop for the old user must not disconnect the next one.
         if (user.is_none() || !self.automatic_access_enabled) && self.peer.is_some() {
-            self.call("stopSharing", json!({}), cx, |s, _, cx| s.refresh(cx));
+            self.call(LocalCommand::StopSharing, cx, |s, _, cx| s.refresh(cx));
         }
     }
     /// Check again at the action boundary (a native dialog can outlive its
@@ -285,7 +207,7 @@ impl LocalServerConnection {
         let changed = std::mem::replace(&mut self.automatic_access_enabled, enabled) != enabled;
         if changed && !enabled {
             self.presence_retry = None;
-            self.call("stopSharing", json!({}), cx, |s, _, cx| s.refresh(cx));
+            self.call(LocalCommand::StopSharing, cx, |s, _, cx| s.refresh(cx));
         }
         if changed && enabled {
             self.presence_retry = None;
@@ -323,12 +245,9 @@ impl LocalServerConnection {
         }
         let scope = self.lent.clone();
         self.announcing = true;
-        let generation = format!("{}:{}", binding.instance, binding.epoch);
-        let params = json!({"accountId": binding.user, "generation": generation, "name": self.name, "personalHome": true});
         if self.status.as_ref().and_then(|s| s.deployment.as_deref()) != Some(api.as_str()) {
             self.call(
-                "configure",
-                json!({"apiBase":api}),
+                LocalCommand::Configure(api.clone()),
                 cx,
                 move |s, reply, cx| {
                     s.announcing = false;
@@ -355,32 +274,36 @@ impl LocalServerConnection {
             return;
         }
         let since = self.status_events;
-        self.call("ensurePresence", params, cx, move |s, reply, cx| {
-            s.announcing = false;
-            if scope != s.lent {
-                return;
-            }
-            if !s.automatic_access_enabled {
-                // A preceding stop can race the IPC response. A late success
-                // must not restore the opt-out user's registration.
-                s.call("stopSharing", json!({}), cx, |s, _, cx| s.refresh(cx));
-                return;
-            }
-            if let Some(status) = reply
-                .ok()
-                .and_then(|r| serde_json::from_value::<LocalServerStatus>(r).ok())
-            {
-                if status.home_pending {
+        self.call(
+            LocalCommand::EnsurePresence(registration(&binding, &self.name)),
+            cx,
+            move |s, reply, cx| {
+                s.announcing = false;
+                if scope != s.lent {
+                    return;
+                }
+                if !s.automatic_access_enabled {
+                    // A preceding stop can race the IPC response. A late success
+                    // must not restore the opt-out user's registration.
+                    s.call(LocalCommand::StopSharing, cx, |s, _, cx| s.refresh(cx));
+                    return;
+                }
+                if let Some(status) = reply
+                    .ok()
+                    .and_then(|r| serde_json::from_value::<LocalServerStatus>(r).ok())
+                {
+                    if status.home_pending {
+                        s.presence_retry = Some(std::time::Instant::now());
+                    }
+                    if since == s.status_events {
+                        s.status = Some(status);
+                    }
+                    s.sync_owner_paths(cx);
+                } else {
                     s.presence_retry = Some(std::time::Instant::now());
                 }
-                if since == s.status_events {
-                    s.status = Some(status);
-                }
-                s.sync_owner_paths(cx);
-            } else {
-                s.presence_retry = Some(std::time::Instant::now());
-            }
-        });
+            },
+        );
     }
     pub fn needs_reconnect(&self) -> bool {
         self.account
@@ -416,9 +339,7 @@ impl LocalServerConnection {
             cx.notify();
         });
         self.call(
-            "reconnect",
-            json!({"name": self.name, "accountId": binding.user,
-            "generation": format!("{}:{}", binding.instance, binding.epoch)}),
+            LocalCommand::Reconnect(registration(&binding, &self.name)),
             cx,
             move |s, result, cx| {
                 s.announcing = false;
@@ -447,7 +368,7 @@ impl LocalServerConnection {
     fn models_changed(&self) {
         if let Some(peer) = self.peer.clone().filter(|p| !p.is_closed()) {
             runtime().spawn(async move {
-                let _ = peer.call("modelConnectionsChanged", json!({})).await;
+                let _ = peer.send(LocalCommand::ModelsChanged).await;
             });
         }
     }
@@ -470,7 +391,7 @@ impl LocalServerConnection {
             return;
         }
         // Temporary UI executables can only attach to the installed Server.
-        let manage_host = !crate::features::ui_templates::developer_mode();
+        let manage_server = !crate::features::ui_templates::developer_mode();
         self.sync_account(cx);
         self.connecting = true;
         let state = self.dir.clone();
@@ -484,7 +405,7 @@ impl LocalServerConnection {
         // The host's events arrive on its runtime; the App reads them here.
         let (sender, received) = async_channel::unbounded::<(String, Value)>();
         let statuses = self.statuses.clone();
-        let events: control::Events = Arc::new(move |event, data| {
+        let events: local::Events = Arc::new(move |event, data| {
             // Statuses go to the reporter, off the window's thread.
             if event == crate::agent::contract::session_status::STATUS_EVENT {
                 statuses.heard(data);
@@ -504,12 +425,10 @@ impl LocalServerConnection {
             runtime().block_on(async move {
                 let path = state;
                 let connect = || {
-                    control::connect(
+                    LocalServer::connect(
                         &path,
-                        "desktop",
                         callbacks(account.clone(), payments.clone()),
                         events.clone(),
-                        || {},
                     )
                 };
                 // IPC attachment must not reconfigure the deployment, shut
@@ -517,7 +436,7 @@ impl LocalServerConnection {
                 let found = connect().await;
                 let peer = match found {
                     Ok(peer) => peer,
-                    Err(_) if manage_host && !cfg!(test) => {
+                    Err(_) if manage_server && !cfg!(test) => {
                         let program = std::env::current_exe().map_err(|e| e.to_string())?;
                         let mut command = crate::platform::process::command(program);
                         command
@@ -542,27 +461,13 @@ impl LocalServerConnection {
                 // Apply the same handshake to a found Server and to the
                 // winner of a concurrent launch. Older peers without a
                 // protocol must match the UI build exactly.
-                let status = peer.call("status", json!({})).await?;
+                let status = peer.send(LocalCommand::Status).await?;
                 if !cfg!(test) {
-                    let compatible = match status.get("hostProtocol") {
-                        Some(v) => v.as_u64() == Some(control::SERVER_PROTOCOL),
-                        None => {
-                            status["appVersion"].as_str()
-                                == Some(super::server_process::app_version().as_str())
-                        }
-                    };
-                    if !compatible {
-                        return Err("Update PuppyOne to connect to this Server.".to_owned());
-                    }
-                    if !status["machineId"].is_null() {
-                        let id = serde_json::from_value::<uuid::Uuid>(status["machineId"].clone())
-                            .map_err(|_| "Invalid local Server identity.")?;
-                        if !path.parent().is_some_and(|root| {
+                    local::verify_status(&status, &super::server_process::app_version(), |id| {
+                        path.parent().is_some_and(|root| {
                             crate::platform::paths::verify_server_machine(root, id)
-                        }) {
-                            return Err("Local Server profile changed.".to_owned());
-                        }
-                    }
+                        })
+                    })?;
                 }
                 // A signed-in client can initialize an unconfigured Server.
                 // Switching an existing deployment belongs to ensurePresence.
@@ -571,7 +476,9 @@ impl LocalServerConnection {
                     && status["deployment"].is_null()
                 {
                     match peer
-                        .call("configure", json!({"apiBase": binding.environment.api()}))
+                        .send(LocalCommand::Configure(
+                            binding.environment.api().to_owned(),
+                        ))
                         .await
                     {
                         Ok(answer) if answer.is_object() => answer,
@@ -580,7 +487,7 @@ impl LocalServerConnection {
                 } else {
                     status
                 };
-                let _ = peer.call("modelConnectionsChanged", json!({})).await;
+                let _ = peer.send(LocalCommand::ModelsChanged).await;
                 Ok::<_, String>((peer, status))
             })
         });
@@ -594,7 +501,7 @@ impl LocalServerConnection {
                         let peer = peer.clone();
                         runtime().spawn(async move {
                             while changes.changed().await.is_ok() && !peer.is_closed() {
-                                let _ = peer.call("modelConnectionsChanged", json!({})).await;
+                                let _ = peer.send(LocalCommand::ModelsChanged).await;
                             }
                         });
                     }
@@ -673,11 +580,10 @@ impl LocalServerConnection {
         }
         cx.notify();
     }
-    /// One call to the host; `done` sees its answer here.
-    pub fn call(
+    /// Deliver a typed local command and report the result on this entity.
+    fn call(
         &mut self,
-        method: &'static str,
-        params: Value,
+        command: LocalCommand,
         cx: &mut Context<Self>,
         done: impl FnOnce(&mut Self, Result<Value, String>, &mut Context<Self>) + 'static,
     ) {
@@ -687,7 +593,7 @@ impl LocalServerConnection {
         };
         let task = cx
             .background_executor()
-            .spawn(async move { runtime().block_on(peer.call(method, params)) });
+            .spawn(async move { runtime().block_on(peer.send(command)) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
@@ -710,7 +616,7 @@ impl LocalServerConnection {
         done: impl FnOnce(&mut Context<Self>) + 'static,
     ) {
         let since = self.status_events;
-        self.call("status", json!({}), cx, move |s, result, cx| {
+        self.call(LocalCommand::Status, cx, move |s, result, cx| {
             if let Ok(status) =
                 result.and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))
             {
@@ -810,28 +716,42 @@ impl LocalServerConnection {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let computer = self.name.clone();
-        let platform = po_transport::control::platform();
         let login = self.lent.clone();
         self.call(
-            "identityRegister",
-            json!({"name": computer, "platform": platform}),
+            LocalCommand::RegisterIdentity(computer),
             cx,
             move |s, owner, cx| {
                 if s.lent != login || !s.may_share(cx) {
-                    return done(s, Err(crate::localization::t("hosts.folder.denied").into()), cx);
+                    return done(
+                        s,
+                        Err(crate::localization::t("hosts.folder.denied").into()),
+                        cx,
+                    );
                 }
                 let owner = match owner {
                     Ok(owner) => owner,
                     Err(error) => return done(s, Err(error), cx),
                 };
-                let device = owner["deviceId"].as_str().unwrap_or_default().to_owned();
+                let Ok(owner) =
+                    serde_json::from_value::<po_client::server_access::identity::Owner>(owner)
+                else {
+                    return done(s, Err("Invalid local Server identity.".into()), cx);
+                };
                 s.call(
-                    "registryRegister",
-                    json!({"deviceId": device, "rootPath": root, "name": name, "writable": writable}),
+                    LocalCommand::RegisterFolder {
+                        device_id: owner.device_id.clone(),
+                        root: root.clone(),
+                        name,
+                        writable,
+                    },
                     cx,
                     move |s, registered, cx| {
                         if s.lent != login || !s.may_share(cx) {
-                            return done(s, Err(crate::localization::t("hosts.folder.denied").into()), cx);
+                            return done(
+                                s,
+                                Err(crate::localization::t("hosts.folder.denied").into()),
+                                cx,
+                            );
                         }
                         let folder = match registered {
                             Ok(r) => r["folderId"].as_str().unwrap_or_default().to_owned(),
@@ -839,7 +759,7 @@ impl LocalServerConnection {
                         };
                         s.marks.push((root, Some(folder.clone())));
                         // A transport failure retries inside the host.
-                        s.call("connect", owner, cx, |s, _, cx| s.refresh(cx));
+                        s.call(LocalCommand::Connect(owner), cx, |s, _, cx| s.refresh(cx));
                         done(s, Ok(folder), cx);
                     },
                 );
@@ -907,8 +827,10 @@ impl LocalServerConnection {
             return done(self, retired, cx);
         };
         self.call(
-            "registryRemove",
-            json!({"deviceId": device, "folderId": folder}),
+            LocalCommand::RemoveFolder {
+                device_id: device.clone(),
+                folder_id: folder,
+            },
             cx,
             move |s, result, cx| {
                 let retired = retired + usize::from(result.is_ok());
@@ -940,8 +862,10 @@ impl LocalServerConnection {
             .and_then(|s| s.folders.iter().find(|f| f.folder_id == folder))
             .map(|f| f.root_path.clone());
         self.call(
-            "registryRemove",
-            json!({"deviceId": device, "folderId": folder}),
+            LocalCommand::RemoveFolder {
+                device_id: device,
+                folder_id: folder,
+            },
             cx,
             move |s, result, cx| {
                 if result.is_ok()
@@ -1045,7 +969,10 @@ impl LocalServerConnection {
             );
         }
         let account = self.account.lock().unwrap().clone();
-        let personal = self.status.as_ref().is_some_and(LocalServerStatus::owner_paths)
+        let personal = self
+            .status
+            .as_ref()
+            .is_some_and(LocalServerStatus::owner_paths)
             && writable
             && execution.agent
             && (!folder.writable || !folder.execution.agent);
@@ -1063,9 +990,13 @@ impl LocalServerConnection {
             );
         }
         let authority = account.as_ref().map(|(_, b)| super::account_key(b));
-        let local = json!({"accountId": owner.account_id, "deviceId": owner.device_id,
-            "folderId": folder.folder_id, "name": folder.name, "writable": writable,
-            "terminal": execution.terminal, "git": execution.git, "agent": execution.agent});
+        let local = FolderUpdate {
+            owner: owner.clone(),
+            folder_id: folder.folder_id.clone(),
+            name: folder.name.clone(),
+            writable,
+            execution,
+        };
         let route = format!(
             "/hosts/devices/{}/folders/{}",
             owner.device_id, folder.folder_id
@@ -1118,7 +1049,13 @@ impl LocalServerConnection {
                 .map(|_| ())
                 .map_err(failed)
         };
-        type Then = Box<dyn FnOnce(&mut LocalServerConnection, Result<(), String>, &mut Context<LocalServerConnection>)>;
+        type Then = Box<
+            dyn FnOnce(
+                &mut LocalServerConnection,
+                Result<(), String>,
+                &mut Context<LocalServerConnection>,
+            ),
+        >;
         let apply = move |s: &mut Self, cx: &mut Context<Self>, then: Then| {
             if personal {
                 let current = s
@@ -1141,8 +1078,7 @@ impl LocalServerConnection {
                     );
                 }
                 return s.call(
-                    "registryEnableOwnerPath",
-                    local,
+                    LocalCommand::EnableOwnerPath(local),
                     cx,
                     move |s, result, cx| {
                         then(s, result.map(|_| ()), cx);
@@ -1150,25 +1086,19 @@ impl LocalServerConnection {
                 );
             }
             let execution_local = local.clone();
-            s.call(
-                "registrySetAccess",
-                local.clone(),
-                cx,
-                move |s, result, cx| {
-                    if let Err(error) = result {
-                        return then(s, Err(error), cx);
-                    }
-                    s.call(
-                        "registrySetExecution",
-                        execution_local,
-                        cx,
-                        move |s, result, cx| {
-                            s.refresh(cx);
-                            then(s, result.map(|_| ()), cx);
-                        },
-                    );
-                },
-            );
+            s.call(LocalCommand::SetAccess(local), cx, move |s, result, cx| {
+                if let Err(error) = result {
+                    return then(s, Err(error), cx);
+                }
+                s.call(
+                    LocalCommand::SetExecution(execution_local),
+                    cx,
+                    move |s, result, cx| {
+                        s.refresh(cx);
+                        then(s, result.map(|_| ()), cx);
+                    },
+                );
+            });
         };
         let task = cx.background_executor().spawn(async move { cloud() });
         if widening {
@@ -1223,10 +1153,7 @@ impl LocalServerConnection {
         }
         let program = std::env::current_exe().ok()?;
         let home = crate::platform::paths::home_dir();
-        Some(po_server_runtime::process::Autostart::new(
-            &home, &program,
-        ))
-        .filter(|a| a.supported())
+        Some(po_server_runtime::process::Autostart::new(&home, &program)).filter(|a| a.supported())
     }
     pub fn set_screen_access(&mut self, mode: &'static str, cx: &mut Context<Self>) {
         self.screen_request = self.screen_request.wrapping_add(1);
@@ -1265,39 +1192,29 @@ impl LocalServerConnection {
             error(Some("hosts.screen.permission"), cx);
             return;
         }
-        self.call(
-            "setScreenAccess",
-            json!({"mode":mode}),
-            cx,
-            move |s, res, cx| {
-                error(res.is_err().then_some("hosts.screen.permission"), cx);
-                s.refresh(cx);
-            },
-        );
+        self.call(LocalCommand::ScreenAccess(mode), cx, move |s, res, cx| {
+            error(res.is_err().then_some("hosts.screen.permission"), cx);
+            s.refresh(cx);
+        });
     }
     pub fn set_device_exec(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if enabled && !self.may_share(cx) {
             return;
         }
-        self.call(
-            "setDeviceExec",
-            json!({"enabled": enabled}),
-            cx,
-            |s, res, cx| {
-                super::global(cx).update(cx, |catalog, cx| {
-                    catalog.action_error = res.is_err().then_some("hosts.exec.error");
-                    cx.notify();
-                });
-                s.refresh(cx);
-            },
-        );
+        self.call(LocalCommand::DeviceExec(enabled), cx, |s, res, cx| {
+            super::global(cx).update(cx, |catalog, cx| {
+                catalog.action_error = res.is_err().then_some("hosts.exec.error");
+                cx.notify();
+            });
+            s.refresh(cx);
+        });
     }
 
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         if !paused && !self.may_share(cx) {
             return;
         }
-        self.call("setPaused", json!({"paused": paused}), cx, |s, _, cx| {
+        self.call(LocalCommand::Pause(paused), cx, |s, _, cx| {
             s.refresh_then(cx, |cx| {
                 // Read the link after this update releases its GPUI borrow.
                 cx.defer(|cx| super::refresh_computers(true, cx));
