@@ -6,7 +6,7 @@ use std::path::PathBuf;
 #[test]
 fn the_web_fallback_is_neutral() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../web-ui/styles/fallback-theme.generated.css");
+        .join("../../../web-ui/styles/fallback-theme.generated.css");
     let registry = crate::Registry::builtin();
     let neutral = |appearance| registry.resolve(crate::NEUTRAL, appearance).0.style;
     let text = fallback_css(

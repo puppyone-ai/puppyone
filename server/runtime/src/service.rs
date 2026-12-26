@@ -159,6 +159,7 @@ pub struct ServerService {
     supported: FolderAccess,
     authority: super::access::AgentAuthority,
     modules: super::process::ServerModules,
+    isolated_profile: bool,
     personal_home: Option<PathBuf>,
     channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
@@ -268,6 +269,7 @@ impl ServerService {
                 crate::platform::paths::local_machine_id(root).ok()
             })
             .flatten();
+        let isolated_profile = crate::platform::paths::isolated_host();
         Arc::new(Self {
             machine_id,
             dir,
@@ -286,9 +288,10 @@ impl ServerService {
             supported,
             authority,
             modules,
+            isolated_profile,
             personal_home: (authority == super::access::AgentAuthority::PersonalOwner
                 && supported.allows(super::protocol::Capability::Agent)
-                && !crate::platform::paths::isolated_host()
+                && !isolated_profile
                 && !cfg!(test))
             .then(crate::platform::paths::home_dir),
             channel1: Mutex::new(None),
@@ -650,7 +653,7 @@ impl ServerService {
     fn personal_device_available(&self) -> bool {
         self.sharing_available()
             && self.authority == super::access::AgentAuthority::PersonalOwner
-            && !crate::platform::paths::isolated_host()
+            && !self.isolated_profile
     }
     fn status_value(&self, folders: bool) -> Value {
         let sharing = self.sharing();

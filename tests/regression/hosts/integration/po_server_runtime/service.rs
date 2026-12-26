@@ -470,9 +470,21 @@ fn execute_only_consent_does_not_enable_folder_screen_or_agent_access() {
     verify_consent(true);
 }
 
+fn simulate_personal_profile(server: &mut Arc<ServerService>) {
+    // A disposable Server with memory keys, no home, and no real capture or gateway
+    // can simulate personal grants without changing the process-wide test profile.
+    let fixture = Arc::get_mut(server).unwrap();
+    assert!(fixture.personal_home.is_none());
+    fixture.isolated_profile = true;
+    assert!(!fixture.personal_device_available());
+    assert!(!fixture.screen_available());
+    assert!(!fixture.device_exec_available());
+    fixture.isolated_profile = false;
+}
+
 fn verify_consent(minimal: bool) {
     let temp = tempfile::tempdir().unwrap();
-    let host = ServerService::with_access(
+    let mut host = ServerService::with_access(
         temp.path().join("host"),
         vec![],
         "0.4.0",
@@ -493,6 +505,7 @@ fn verify_consent(minimal: bool) {
             ..Default::default()
         },
     );
+    simulate_personal_profile(&mut host);
     host.configure(API).unwrap();
     let change = |on: bool| host.call("setDeviceExec", &json!({"enabled": on}));
     assert!(change(true).is_err());
@@ -564,7 +577,7 @@ fn test_screen() -> Box<dyn super::super::screen::ScreenServer> {
 #[test]
 fn screen_only_requires_its_own_grant_and_never_starts_ssh() {
     let temp = tempfile::tempdir().unwrap();
-    let host = ServerService::with_access(
+    let mut host = ServerService::with_access(
         temp.path().join("host"),
         vec![],
         "0.4.0",
@@ -578,6 +591,7 @@ fn screen_only_requires_its_own_grant_and_never_starts_ssh() {
             ..Default::default()
         },
     );
+    simulate_personal_profile(&mut host);
     host.configure(API).unwrap();
     let set = |mode: &str| host.call("setScreenAccess", &json!({"mode":mode}));
     assert!(set("view").is_err());

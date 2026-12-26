@@ -1,4 +1,6 @@
 use super::*;
+#[path = "../../../../architecture/native/source_roots.rs"]
+mod source_roots;
 
 /// Every message the native code names literally exists somewhere: in a
 /// product catalog, the asset projection, or the native catalog. A key
@@ -12,18 +14,7 @@ fn every_literal_message_key_resolves() {
         data()["catalogs"]["en"][key].is_string() || native()["catalogs"]["en"][key].is_string()
     };
     let mut missing = Vec::new();
-    // Every crate's src/ (core/*/src and desktop/*/src).
-    let sources_root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."));
-    let mut dirs: Vec<_> = ["core", "desktop"]
-        .iter()
-        .flat_map(|layer| {
-            std::fs::read_dir(sources_root.join(layer))
-                .unwrap()
-                .flatten()
-        })
-        .map(|krate| krate.path().join("src"))
-        .filter(|src| src.is_dir())
-        .collect();
+    let mut dirs = source_roots::native_source_roots();
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
