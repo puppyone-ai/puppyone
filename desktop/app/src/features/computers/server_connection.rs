@@ -1016,7 +1016,13 @@ impl LocalServerConnection {
             });
         }
     }
-    /// Tests: a host of their own.
+    /// Only a known profile layout may supply a stable device ID before IPC.
+    pub(super) fn profile_root(&self) -> Option<PathBuf> {
+        let root = self.dir.parent()?;
+        (server_process::state_dir(root) == self.dir).then(|| root.to_owned())
+    }
+
+    /// Tests: a Server of their own.
     #[cfg(test)]
     pub fn use_dir(&mut self, dir: PathBuf) {
         self.dir = dir;

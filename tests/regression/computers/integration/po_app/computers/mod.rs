@@ -262,6 +262,10 @@ fn signed_in_controller_sees_windows_and_offline_computers_with_inbound_access_o
     cx.executor().allow_parking();
     let reads = Arc::new(AtomicUsize::new(0));
     let observed = reads.clone();
+    let root = tempfile::tempdir().unwrap();
+    let profile = crate::platform::paths::local_machine_id(root.path()).unwrap();
+    let state = server_process::state_dir(root.path());
+    assert!(!state.exists());
     let responder: po_client::cloud_access::account::Responder = Arc::new(move |request| {
         assert_eq!(
             request.path, "/hosts",
@@ -270,6 +274,7 @@ fn signed_in_controller_sees_windows_and_offline_computers_with_inbound_access_o
         assert_eq!(request.method.as_str(), "GET");
         observed.fetch_add(1, Ordering::SeqCst);
         Ok(serde_json::json!({"devices":[
+            {"id":uuid::Uuid::new_v4(),"device_id":profile,"platform":"darwin","name":"This Mac","state":"active","online":true},
             {"id":OFFICE,"platform":"win32","name":"Windows","state":"active","online":true,"folders":[]},
             {"id":THIS,"platform":"linux","name":"Offline","state":"active","online":false,"folders":[]}
         ]}))
@@ -278,6 +283,7 @@ fn signed_in_controller_sees_windows_and_offline_computers_with_inbound_access_o
     let prefs = cx.update(|cx| {
         flags::open_personal_computers_rollout(cx);
         account::install_fixture(broker, browser, cx);
+        local_server(cx).update(cx, |link, _| link.use_dir(state.clone()));
         cx.new(|_| {
             let mut prefs = PreferencesStore::memory();
             prefs.state.automatic_computer_access = false;
@@ -300,6 +306,15 @@ fn signed_in_controller_sees_windows_and_offline_computers_with_inbound_access_o
                 .collect::<Vec<_>>(),
             ["Windows", "Offline"]
         );
+        assert_eq!(directory.registry().local().device_id, Some(profile));
+        assert!(
+            directory.this_device().is_none(),
+            "the local profile is not a grant"
+        );
+        assert!(
+            !state.exists(),
+            "a passive read cannot initialize the Server"
+        );
         assert!(directory.reachable(directory.other_device(OFFICE).unwrap(), cx));
         assert!(!directory.reachable(directory.other_device(THIS).unwrap(), cx));
         assert!(Arc::ptr_eq(&directory.servers().unwrap(), &account_pool));
@@ -309,5 +324,38 @@ fn signed_in_controller_sees_windows_and_offline_computers_with_inbound_access_o
         discover(&prefs, false, cx);
         assert!(current(cx).is_none());
         assert!(read(cx).unwrap().devices().is_empty());
+    });
+}
+
+#[gpui::test]
+fn stable_windows_and_offline_rows_remain_while_this_mac_registers(cx: &mut TestAppContext) {
+    let catalog = cx.update(global);
+    let here = uuid::Uuid::new_v4();
+    let windows = uuid::Uuid::new_v4();
+    let offline = uuid::Uuid::new_v4();
+    let legacy = uuid::Uuid::new_v4();
+    let lab = uuid::Uuid::new_v4();
+    catalog.update(cx, |c, cx| {
+        c.set_local(LocalMachine { device_id: Some(here), resolving: true, ..Default::default() }, cx);
+        c.replace_for_test(po_client::application::computers::parse_catalog(&serde_json::json!({"devices":[
+            {"id":THIS, "device_id":here, "name":"Steve", "platform":"darwin", "state":"active", "online":true},
+            {"id":OFFICE, "device_id":windows, "name":"Steve", "platform":"win32", "state":"active", "online":true},
+            {"id":uuid::Uuid::new_v4(), "device_id":offline, "name":"Offline", "state":"active", "online":false},
+            {"id":legacy, "name":"No stable identity yet", "state":"active","online":true},
+            {"id":lab, "device_id":"vm:lab", "name":"Cloud", "state":"active", "online":true}
+        ]})).unwrap());
+        assert!(c.loaded());
+        assert_eq!(c.others().map(|d|d.id.clone()).collect::<Vec<_>>(), [windows.to_string(),offline.to_string()]);
+        assert_eq!(c.other_device(OFFICE).unwrap().id, windows.to_string());
+        assert!(!c.registry().excludes_status(OFFICE));
+        for hidden in [THIS,&here.to_string(),&legacy.to_string(),&lab.to_string()] {
+            assert!(c.other_device(hidden).is_none());
+            assert!(c.registry().excludes_status(hidden));
+        }
+        assert!(c.registry().excludes_status(&uuid::Uuid::new_v4().to_string()));
+        assert!(c.remote_folder_for(OFFICE,None).is_none());
+        c.set_local(LocalMachine { device_id: Some(here), current: Some(THIS.into()), ..Default::default() }, cx);
+        assert!(c.other_device(&legacy.to_string()).is_some());
+        assert!(c.other_device(THIS).is_none());
     });
 }

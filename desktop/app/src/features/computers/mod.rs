@@ -86,6 +86,7 @@ use po_client::{
 use gpui::*;
 use std::{
     collections::HashSet,
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -233,10 +234,13 @@ pub fn refresh_computers(retry: bool, cx: &mut App) {
         cx.remove_global::<AccountConnections>();
     }
     let binding = binding.filter(|_| enabled);
-    let local = read_link(cx)
+    let link = read_link(cx);
+    let local = link
         .map(|link| link.local_machine(binding.as_ref()))
         .unwrap_or_default();
+    let profile = link.and_then(LocalServerConnection::profile_root);
     catalog.update(cx, |c, cx| {
+        c.profile = profile;
         c.ensure(enabled, enabled, retry, cx);
         let mut local = local;
         if c.reauth {
@@ -263,6 +267,7 @@ pub struct DesktopComputerDirectory {
     /// The access side for that session.
     servers: Option<Arc<ServerConnections>>,
     directory: ComputerDirectory,
+    profile: Option<PathBuf>,
     visibility: visibility::Visibility,
     reporting_pause: bool,
     read_at: Option<Instant>,
@@ -287,6 +292,7 @@ pub fn global(cx: &mut App) -> Entity<DesktopComputerDirectory> {
         authority: None,
         servers: None,
         directory: ComputerDirectory::default(),
+        profile: None,
         visibility: Default::default(),
         reporting_pause: false,
         read_at: None,
@@ -377,11 +383,22 @@ impl DesktopComputerDirectory {
         let Some(ticket) = self.directory.begin() else {
             return;
         };
-        let task = cx
-            .background_executor()
-            .spawn(async move { runtime().block_on(read_inventory(&servers)) });
+        // Passive discovery must not start IPC or create an identity. An
+        // existing profile can still be recognized with inbound access off.
+        let profile = self
+            .profile
+            .clone()
+            .filter(|_| self.registry().local().device_id.is_none());
+        let task = cx.background_executor().spawn(async move {
+            let profile_id =
+                profile.and_then(|root| crate::platform::paths::existing_server_machine(&root));
+            let result = runtime()
+                .block_on(read_inventory(&servers))
+                .map_err(DirectoryFailure::from);
+            (profile_id, result)
+        });
         cx.spawn(async move |this, cx| {
-            let result = task.await.map_err(DirectoryFailure::from);
+            let (profile_id, result) = task.await;
             let _ = this.update(cx, |s, cx| {
                 if s.authority.as_ref() != Some(&authority)
                     || !crate::features::cloud::account::binding_is_current(cx, &binding)
@@ -400,6 +417,13 @@ impl DesktopComputerDirectory {
                 if s.directory.failure.is_some_and(DirectoryFailure::retired) {
                     s.end_access(cx);
                     return;
+                }
+                if let Some(id) = profile_id
+                    && s.registry().local().device_id.is_none()
+                {
+                    let mut local = s.registry().local().clone();
+                    local.device_id = Some(id);
+                    s.set_local(local, cx);
                 }
                 if s.directory.failure.is_none() {
                     for peer in s.directory.registry().peers() {
@@ -527,7 +551,7 @@ impl DesktopComputerDirectory {
         self.registry().devices()
     }
     pub fn loaded(&self) -> bool {
-        self.directory.loaded && !self.registry().local().resolving
+        self.directory.loaded && self.registry().can_list_peers()
     }
     pub fn reading(&self) -> bool {
         self.directory.reading()

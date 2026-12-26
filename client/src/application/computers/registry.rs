@@ -209,20 +209,32 @@ impl MachineRegistry {
     /// Status streams may announce a new device before the next catalog.
     /// An event can refresh the directory, but it cannot create a route.
     pub fn excludes_status(&self, id: &str) -> bool {
-        self.local.resolving
-            || self.local.contains(id)
-            || self.managed.contains(&id.to_ascii_lowercase())
-            || self
-                .devices
-                .iter()
-                .any(|d| d.matches_address(id) && !self.is_peer(d))
+        if self.local.contains(id) || self.managed.contains(&id.to_ascii_lowercase()) {
+            return true;
+        }
+        let mut known = false;
+        for device in self.devices.iter().filter(|d| d.matches_address(id)) {
+            if !self.is_peer(device) {
+                return true;
+            }
+            known = true;
+        }
+        self.local.resolving && !known
     }
 
+    /// A pending registration only makes legacy addresses ambiguous. Two
+    /// distinct stable profile IDs already rule out a connection to ourselves.
     pub fn is_peer(&self, d: &Device) -> bool {
-        !self.local.resolving
+        let identified = self.local.device_id.is_some_and(|id| !id.is_nil())
+            && !d.id.eq_ignore_ascii_case(d.registration());
+        (!self.local.resolving || identified)
             && !self.local.contains(&d.id)
             && !self.local.contains(d.registration())
             && self.personal(d)
+    }
+
+    pub fn can_list_peers(&self) -> bool {
+        !self.local.resolving || self.peers().next().is_some()
     }
 
     /// For clients with no local IPC endpoint. Never create a synthetic local machine.

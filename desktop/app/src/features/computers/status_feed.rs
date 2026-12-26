@@ -126,10 +126,11 @@ impl ServerStatusFeed {
     /// account while `enabled` is true. Stops and clears state on sign-out or
     /// when `personal_computers_available` is turned off.
     pub fn ensure(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let local = super::read(cx)
+        let catalog = super::read(cx);
+        let local = catalog
             .map(|c| c.registry().local().clone())
             .unwrap_or_default();
-        let enabled = enabled && !local.resolving && !super::read(cx).is_some_and(|c| c.reauth);
+        let enabled = enabled && catalog.is_none_or(|c| !c.reauth && c.registry().can_list_peers());
         if local != self.local {
             for id in local.current.iter().chain(&local.previous) {
                 if self.store.remove_device(id) {

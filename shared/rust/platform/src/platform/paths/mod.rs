@@ -221,10 +221,17 @@ pub fn local_machine_id(host_root: &Path) -> std::io::Result<uuid::Uuid> {
     machine_record(&server_identity_root(host_root), None)
 }
 
-/// Check the authenticated IPC peer against the selected profile. This
-/// read-only path never creates or repairs an identity on the client's behalf.
+/// Read only the public profile identity. Discovery can exclude this computer
+/// even when the Server is not running. Never create, migrate or repair it.
+pub fn existing_server_machine(root: &Path) -> Option<uuid::Uuid> {
+    read_machine(&server_identity_root(root))
+        .ok()
+        .map(|machine| machine.id)
+}
+
+/// Check the authenticated IPC peer against the selected profile.
 pub fn verify_server_machine(root: &Path, id: uuid::Uuid) -> bool {
-    read_machine(&server_identity_root(root)).is_ok_and(|machine| machine.id == id)
+    existing_server_machine(root) == Some(id)
 }
 
 /// A completed, owner-confirmed recovery takes effect on next launch so the

@@ -175,7 +175,10 @@ fn isolation_and_ipc_identity_do_not_create_a_second_personal_profile() {
     let personal = dir.path().join("personal");
     let isolated = isolated_server_root(personal.clone(), &personal);
     assert_ne!(isolated, personal);
+    assert_eq!(existing_server_machine(&personal), None);
+    assert!(!personal.exists());
     let id = local_machine_id(&personal).unwrap();
+    assert_eq!(existing_server_machine(&personal), Some(id));
     assert!(verify_server_machine(&personal, id));
     assert!(!verify_server_machine(&isolated, id));
     assert!(!isolated.exists());
