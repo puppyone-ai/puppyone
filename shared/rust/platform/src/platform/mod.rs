@@ -53,8 +53,8 @@ pub mod process;
 pub mod project_activity;
 pub mod proxy;
 pub mod repository_import;
-#[cfg(unix)]
 pub mod sandbox;
+#[cfg(unix)]
 pub mod single_instance;
 pub mod computer_context;
 pub mod stdio_guard;
