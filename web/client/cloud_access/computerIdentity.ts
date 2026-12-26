@@ -1,7 +1,17 @@
 import { getApiAccessToken } from '@/lib/apiClient';
 
 type Identity = { publicKey: string; privateKey: CryptoKey; clientId?: string };
-export type Caller = Identity & { owner: string; clientId: string };
+export type Caller = Readonly<{ owner: string; clientId: string }>;
+
+// Passing a device label through React must never pass a signing key.
+const credentials = new WeakMap<Caller, CryptoKey>();
+function callerFor(owner: string, key: Identity, clientId: string): Caller {
+  if (!uuid.test(clientId)) throw new Error('access');
+  const caller = Object.freeze({ owner, clientId });
+  credentials.set(caller, key.privateKey);
+  return caller;
+}
+
 type Scope = 'tunnel' | 'screen' | 'ssh-certificate';
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const timestamp = () => Math.floor(Date.now() / 1000);
@@ -44,7 +54,7 @@ function identity(owner: string, save?: Identity): Promise<Identity | undefined>
 
 export async function knownCaller(owner: string): Promise<Caller | null> {
   const stored = await identity(owner);
-  return stored?.clientId ? { ...stored, owner, clientId: stored.clientId } : null;
+  return stored?.clientId ? callerFor(owner, stored, stored.clientId) : null;
 }
 
 async function token() {
@@ -76,7 +86,7 @@ export async function enroll(owner: string, signal: AbortSignal): Promise<Caller
       key = { publicKey: base64(await crypto.subtle.exportKey('raw', pair.publicKey)), privateKey: pair.privateKey };
       await identity(owner, key);
     }
-    if (key.clientId) return { ...key, owner, clientId: key.clientId };
+    if (key.clientId) return callerFor(owner, key, key.clientId);
     const name = 'PuppyOne Web';
     const os = platform();
     const now = timestamp();
@@ -86,7 +96,7 @@ export async function enroll(owner: string, signal: AbortSignal): Promise<Caller
     }, signal);
     if (!uuid.test(clientId)) throw new Error('access');
     await identity(owner, { ...key, clientId });
-    return { ...key, owner, clientId };
+    return callerFor(owner, key, clientId);
   };
   return navigator.locks ? navigator.locks.request('puppyone-web-access', { signal }, create) : create();
 }
@@ -94,7 +104,9 @@ export async function enroll(owner: string, signal: AbortSignal): Promise<Caller
 async function proof(caller: Caller, scope: Scope, target: string) {
   const now = timestamp();
   const address = 'client:' + caller.clientId;
-  const signature = await sign(caller.privateKey, ['puppyone-host-caller-v1', caller.owner, address, scope, target, now]);
+  const credential = credentials.get(caller);
+  if (!credential || !uuid.test(target)) throw new Error('access');
+  const signature = await sign(credential, ['puppyone-host-caller-v1', caller.owner, address, scope, target, now]);
   return { address, now, signature };
 }
 

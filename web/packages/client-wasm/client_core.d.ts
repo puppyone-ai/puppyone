@@ -45,6 +45,12 @@ export function history_order(sequences: Float64Array): Uint32Array;
 export function history_state(raw: string): string | undefined;
 
 /**
+ * Only typed user actions cross the boundary. File paths, the owning chat,
+ * and the SSH subsystem all come from the common application contract.
+ */
+export function personal_action(intent: string): string;
+
+/**
  * A validated inventory can be shown for reselection after a hot unplug,
  * even if the specifically pinned display has disappeared.
  */
@@ -85,6 +91,7 @@ export interface InitOutput {
     readonly displayselection_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly history_order: (a: number, b: number, c: number) => void;
     readonly history_state: (a: number, b: number, c: number) => void;
+    readonly personal_action: (a: number, b: number, c: number) => void;
     readonly screen_inventory: (a: number, b: number, c: number) => void;
     readonly stream_plan: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly tool_cuts: (a: number, b: number, c: number, d: number, e: number) => void;

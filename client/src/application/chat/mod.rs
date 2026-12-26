@@ -1,5 +1,6 @@
 //! Shared chat projection and replay. Native session adapters supply the live transport.
 pub use po_contracts::agent::contract::chat_replay as replay;
+pub mod personal;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod domain;
 #[cfg(not(target_arch = "wasm32"))]

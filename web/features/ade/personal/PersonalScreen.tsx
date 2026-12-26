@@ -6,7 +6,7 @@ import {
   openScreen, type Display, type ScreenControl, type ScreenInput, type ScreenTarget as Target, type Subscription,
 } from '@/client/application/screen/personal';
 import { screenFailure, stages } from './screenStatus';
-import { HostSkeleton } from './HostSkeleton';
+import { PersonalSkeleton } from './PersonalSkeleton';
 
 type Status = { label: AdeMessageKey; action?: 'play' | 'retry' } | null;
 
@@ -184,7 +184,7 @@ function useScreenDisplay({ caller, registration, allowControl }: Target, displa
         aria-label={t('dr.screen')} style={{ opacity: status ? 0 : 1 }} />
       {!status && mode === 'ready' && <span className="po-server-control-hint">{t('device.screenControlHint')}</span>}
       {status && <div role="status" className="personal-center">
-        {!status.action && <HostSkeleton kind="screen" />}
+        {!status.action && <PersonalSkeleton kind="screen" />}
         {status.action !== 'play' && t(status.label)}
         {status.action && <button className="ade-inline-link" onClick={() => {
           if (status.action === 'play') void video.current?.play().catch(() => retry(n => n + 1));

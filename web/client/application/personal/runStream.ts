@@ -1,13 +1,13 @@
 import { chatCore, Frame } from '@/features/agent/runtime/core/chatCore';
-import type { HostConnection } from './connection';
+import type { PersonalSession } from '@/client/application/personal/session';
 import { type Run, type RunEvent, running } from './directory';
 
 export function liveRun(run?: Run): run is Run {
   return !!run && (running(run) || run.state === 'waiting_approval');
 }
 
-export async function readRuns(client: HostConnection, id: string) {
-  const { runs } = await client.chat<{ runs: Run[] }>({ op: 'get_runs', session_id: id }, id);
+export async function readRuns(client: PersonalSession, id: string) {
+  const { runs } = await client.history(id);
   if (!Array.isArray(runs) || runs.some(run => run.sessionId !== id)) throw new Error('invalid_history');
   return runs;
 }
@@ -69,9 +69,9 @@ export function applyEvents(initial: Run, events: RunEvent[]): Run | undefined {
   return run;
 }
 
-async function receipt(client: HostConnection, run: Run) {
+async function receipt(client: PersonalSession, run: Run) {
   if (run.requestId) {
-    const reply = await client.chat<{ run?: Run }>({ op: 'receipt', request_id: run.requestId }, run.sessionId)
+    const reply = await client.receipt(run.requestId, run.sessionId)
       .catch((error: Error) => {
         if (error.message !== 'unsupported') throw error;
         return undefined;
@@ -88,7 +88,7 @@ const DENIED = ['permission_denied', 'unauthorized', 'invalid_input', 'capabilit
 
 // One owner per visible active run. No retries for submit/control. All
 // recovery reads are anchored to the original run, session and request.
-export function followRun(client: HostConnection, initial: Run, publish: (run: Run) => void, fail: () => void) {
+export function followRun(client: PersonalSession, initial: Run, publish: (run: Run) => void, fail: () => void) {
   void chatCore.warm();
   let current = initial;
   let stopped = false;
@@ -145,8 +145,7 @@ export function followRun(client: HostConnection, initial: Run, publish: (run: R
     try {
       if (receiptOnly) await reconcile();
       else {
-        const request = { op: 'poll_events', run_id: current.id, after_seq: current.sequence ?? 0 };
-        const { events } = await client.chat<{ events: RunEvent[] }>(request, current.sessionId);
+        const { events } = await client.poll(current);
         if (stopped) return;
         const next = Array.isArray(events) && applyEvents(current, events);
         if (next) accept(next);

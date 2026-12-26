@@ -1,4 +1,4 @@
-//! Remote Host Channel 1 (`puppyone-agent-session`) over `russh`.
+//! Remote Server Channel 1 (`puppyone-agent-session`) over `russh`.
 //!
 //! Multiplexes structured Agent session control, multimodal turn submission,
 //! idempotent receipts, and cursor-resumable event streams over the exact same
@@ -12,7 +12,7 @@ pub mod client;
 #[path = "../../../../../tests/regression/hosts/unit/po_transport/agent_session/contract.rs"]
 mod contract;
 pub mod local_socket;
-pub mod protocol;
+pub use po_contracts::server::agent_session as protocol;
 pub mod server;
 pub use bridge::{BridgeAllow, forward_ssh_channel, is_home_directory, serve_window_bridge};
 pub use client::{AgentSessionClient, EventSubscription, RemoteAgentSessionClient};

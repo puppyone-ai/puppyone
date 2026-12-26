@@ -1,4 +1,4 @@
-import type { HostConnection } from './connection';
+import type { PersonalSession, Turn } from '@/client/application/personal/session';
 import type { Run } from './runTypes';
 
 export type { Run, RunEvent } from './runTypes';
@@ -6,7 +6,7 @@ export type { Run, RunEvent } from './runTypes';
 export interface Chat { id: string; title?: string; projectId?: string; providerId?: string; updatedAt?: string; archived?: boolean; historyOnly?: boolean }
 interface Project { id: string; name: string; kind?: 'chats' | 'workspace' | 'custom' }
 export interface Directory { sessions: Chat[]; projects: Project[] }
-interface Page { next: number; directory: Directory & { revision: string } }
+export interface Page { next: number; directory: Directory & { revision: string } }
 export interface ProviderModel {
   id: string; displayName?: string; isDefault?: boolean;
   reasoningEfforts?: string[]; defaultReasoningEffort?: string;
@@ -15,7 +15,7 @@ export interface Provider {
   id: string; iconKey?: string; displayName: string; models?: string[];
   modelInfos?: ProviderModel[]; modes?: string[];
 }
-export async function readDirectory(client: HostConnection): Promise<Directory> {
+export async function readDirectory(client: PersonalSession): Promise<Directory> {
   let revision = '';
   let projects: Project[] = [];
   const sessions: Chat[] = [];
@@ -23,10 +23,10 @@ export async function readDirectory(client: HostConnection): Promise<Directory> 
     const offset = sessions.length;
     let page: Page;
     try {
-      page = await client.chat<Page>({ op: 'project_directory', edits: [], revision, offset });
+      page = await client.page(revision, offset);
     } catch (error) {
       if (offset || !(error instanceof Error) || error.message !== 'unsupported') throw error;
-      const legacy = await client.chat<{ sessions: Chat[] }>({ op: 'list_sessions', limit: 500 });
+      const legacy = await client.legacyChats();
       if (!Array.isArray(legacy.sessions)) throw new Error('invalid_response');
       return { projects: [], sessions: legacy.sessions.filter(visible) };
     }
@@ -60,16 +60,11 @@ export function running(run?: Run) {
   return !!run && ['running', 'queued', 'publishing'].includes(run.state);
 }
 
-export async function submit(client: HostConnection, turn: {
-  sessionId?: string; requestId: string; providerId?: string; modelId?: string; effort?: string; modeId?: string;
-  parts: ({ type: 'text'; text: string } | {
-    type: 'attachment'; kind: 'image'; name: string; mimeType: string; dataBase64: string;
-  })[];
-}) {
+export async function submit(client: PersonalSession, turn: Turn) {
   // Only look up the receipt after an ambiguous failure. Never re-send the turn.
-  const reply = await client.chat<{ run: Run }>({ op: 'submit', turn }, turn.sessionId).catch(async error => {
+  const reply = await client.submit(turn).catch(async error => {
     if (!['timeout', 'outcome_unknown'].includes(error.message)) throw error;
-    return client.chat<{ run: Run | null }>({ op: 'receipt', request_id: turn.requestId }, turn.sessionId);
+    return client.receipt(turn.requestId, turn.sessionId);
   });
   const run = reply.run;
   if (!run?.sessionId || run.requestId !== turn.requestId || (turn.sessionId && run.sessionId !== turn.sessionId)) {

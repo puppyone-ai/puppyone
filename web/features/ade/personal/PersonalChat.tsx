@@ -8,14 +8,14 @@ import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { createEmptyTranscript } from '../store/machinePoolHelpers';
 import type { StagedImageAttachment } from '../types';
-import { useHostRuns } from './useHostRuns';
-import { HostSkeleton } from './HostSkeleton';
-import type { HostConnection } from './connection';
-import { type Chat, type Run, running, submit } from './directory';
-import { useHostPicker } from './HostPicker';
-import type { HostWorkspace } from './navigation';
+import { usePersonalRuns } from './usePersonalRuns';
+import { PersonalSkeleton } from './PersonalSkeleton';
+import type { PersonalSession } from '@/client/application/personal/session';
+import { type Chat, type Run, running, submit } from '@/client/application/personal/directory';
+import { usePersonalPicker } from './PersonalPicker';
+import type { PersonalWorkspaceState } from './navigation';
 
-type Conversation = { client?: HostConnection; selected: Chat; workspace: HostWorkspace };
+type Conversation = { client?: PersonalSession; selected: Chat; workspace: PersonalWorkspaceState };
 const ignore = () => {};
 
 function toTool(tool: NonNullable<Run['tools']>[number]): AgentTool {
@@ -36,7 +36,7 @@ function toTool(tool: NonNullable<Run['tools']>[number]): AgentTool {
 // cloud machine pool or gets routed through the project API.
 const projected = new WeakMap<Run, AgentRun>();
 const toolLists = new WeakMap<NonNullable<Run['tools']>, AgentTool[]>();
-export function hostRun(run: Run): AgentRun {
+export function personalRun(run: Run): AgentRun {
   const previous = projected.get(run);
   if (previous) return previous;
   const tools = run.tools && (toolLists.get(run.tools) ?? run.tools.map(toTool));
@@ -54,7 +54,7 @@ export function hostRun(run: Run): AgentRun {
   return value;
 }
 
-const HostComposer = memo(function HostComposer({ selected, client, workspace, busy, disabled, onRun, stop, stopping }: Conversation & {
+const PersonalComposer = memo(function PersonalComposer({ selected, client, workspace, busy, disabled, onRun, stop, stopping }: Conversation & {
   busy: boolean; disabled: boolean; onRun: (run: Run) => void; stop: () => void; stopping: boolean;
 }) {
   const { t } = useAdeI18n();
@@ -69,7 +69,7 @@ const HostComposer = memo(function HostComposer({ selected, client, workspace, b
     else drafts.delete(selected.id);
   };
   const [attachments, attach] = useState<StagedImageAttachment[]>([]);
-  const { picker, providerId, options, resetMode, ready } = useHostPicker(workspace, selected.providerId);
+  const { picker, providerId, options, resetMode, ready } = usePersonalPicker(workspace, selected.providerId);
   const post = async () => {
     if (!client || !ready || sending || disabled || uncertain || busy) return;
     send(true);
@@ -118,40 +118,39 @@ const PAGE_SIZE = 24;
 function ConversationPane({ selected, client, workspace }: Conversation) {
   const { t } = useAdeI18n();
   const { userId } = useAdeRuntime();
-  const { runs, submitted, pending, failed, refresh } = useHostRuns(client, selected.id);
+  const { runs, submitted, pending, failed, refresh } = usePersonalRuns(client, selected.id);
   const [limit, extend] = useState(PAGE_SIZE);
-  const visibleRuns = useMemo(() => runs.slice(-limit).map(hostRun), [runs, limit]);
+  const visibleRuns = useMemo(() => runs.slice(-limit).map(personalRun), [runs, limit]);
   const [resolving, resolve] = useState<string | null>(null);
   const [error, fail] = useState(false);
   const transcript = useMemo(() => ({
     ...createEmptyTranscript(), sessionId: selected.id || null, loading: pending, runs: visibleRuns, hasEarlier: runs.length > limit,
     error: failed || error ? t('device.readError') : null, resolving,
   }), [selected.id, pending, visibleRuns, runs.length, limit, failed, error, t, resolving]);
-  const control = useCallback(async (runId: string, action: object, key: string) => {
+  const control = useCallback(async (runId: string, key: string, allow?: boolean) => {
     if (!client || resolving) return;
     resolve(key);
     try {
-      await client.chat({ op: 'control', run_id: runId, action }, selected.id);
+      if (allow === undefined) await client.stop(selected.id, runId);
+      else await client.decide(selected.id, runId, key, allow);
       refresh();
     } catch { fail(true); } finally { resolve(null); }
   }, [client, resolving, selected.id, refresh]);
   const tail = runs.at(-1);
   const runId = tail?.id;
-  const stop = useCallback(() => { if (runId) void control(runId, { action: 'stop' }, 'stop'); }, [runId, control]);
+  const stop = useCallback(() => { if (runId) void control(runId, 'stop'); }, [runId, control]);
   const { reveal } = workspace;
   const openFiles = useCallback(() => reveal('files'), [reveal]);
-  const composer = <HostComposer selected={selected} client={client} workspace={workspace}
+  const composer = <PersonalComposer selected={selected} client={client} workspace={workspace}
     busy={running(tail)} disabled={!!workspace.reconnecting || failed || pending || tail?.state === 'waiting_approval'}
     onRun={submitted} stop={stop} stopping={resolving === 'stop'} />;
   if (!selected.id) return <ChatLauncher>{composer}</ChatLauncher>;
   return <ChatConversation projectId="" transcript={transcript} currentUserId={userId} isTeamSpace={false}
       ownerUserId={userId} ownerName={null} visibility="private" canRun
       onLoadEarlier={() => extend(value => value + PAGE_SIZE)} onDismissError={() => { fail(false); refresh(); }}
-      onApprove={(id, call, allow) => void control(id, {
-        action: 'resolve_approval', call_id: call, decision_id: crypto.randomUUID(), allow,
-      }, call)}
+      onApprove={(id, call, allow) => void control(id, call, allow)}
       onOpenFile={openFiles} onOpenHtmlArtifact={ignore}
-      loadingPlaceholder={<HostSkeleton kind="chat" />} footerComposer={composer} />;
+      loadingPlaceholder={<PersonalSkeleton kind="chat" />} footerComposer={composer} />;
 }
 
 export function PersonalChat({ selected, client, workspace, trailing }: Conversation & { trailing: ReactNode }) {

@@ -3,10 +3,10 @@ import { AdeSidebarSkeleton } from '../loading/AdeLoadingMark';
 import { ProviderMark } from '../agentMarks';
 import { useAdeI18n } from '../i18n';
 import { SessionGroup, SessionRow, TwoLineBody } from '../sidebar/SessionList';
-import type { HostWorkspace } from './navigation';
-import type { Chat, Directory } from './directory';
-import { warmChat } from './useHostRuns';
-import { OfflineSidebar } from './HostNotice';
+import type { PersonalWorkspaceState } from './navigation';
+import type { Chat, Directory } from '@/client/application/personal/directory';
+import { warmChat } from './usePersonalRuns';
+import { OfflineSidebar } from './PersonalNotice';
 
 function directoryGroups(directory?: Directory) {
   const projects = directory?.projects.length ? directory.projects : [{ id: '', name: '' }];
@@ -35,7 +35,7 @@ function SessionLabel({ row, provider, twoLine, compact }: {
 
 export function PersonalSessions({ workspace, query, onNewChat, twoLine, compact }: {
   twoLine?: boolean; compact?: boolean;
-  workspace: HostWorkspace; query: string; onNewChat?: () => void;
+  workspace: PersonalWorkspaceState; query: string; onNewChat?: () => void;
 }) {
   const { t } = useAdeI18n();
   const { selected, select, directory, host, providers } = workspace;

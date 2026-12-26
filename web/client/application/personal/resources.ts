@@ -1,10 +1,10 @@
-import type { HostConnection } from './connection';
+import type { PersonalSession } from '@/client/application/personal/session';
 import type { Directory, Run } from './directory';
-import type { Caller } from '@/client/cloud_access/computerIdentity';
+import type { Caller } from '@/client/application/personal/session';
 
 // A single reader per key. Snapshots are memory-only and never reused after
 // losing the authenticated transport. A forced read supersedes an older one.
-export class HostReads<T> {
+export class SessionReads<T> {
   private snapshots = new Map<string, T>();
   private pending = new Map<string, Promise<T>>();
 
@@ -33,18 +33,18 @@ export class HostReads<T> {
   }
 }
 
-const history = new WeakMap<HostConnection, { directory: HostReads<Directory>; chats: HostReads<Run[]> }>();
+const history = new WeakMap<PersonalSession, { directory: SessionReads<Directory>; chats: SessionReads<Run[]> }>();
 
-export function historyFor(client: HostConnection) {
+export function historyFor(client: PersonalSession) {
   let value = history.get(client);
   if (!value) {
-    value = { directory: new HostReads<Directory>(1), chats: new HostReads<Run[]>(6) };
+    value = { directory: new SessionReads<Directory>(1), chats: new SessionReads<Run[]>(6) };
     history.set(client, value);
   }
   return value;
 }
 
-type Link = { caller: Caller; client: HostConnection; controller: AbortController };
+type Link = { caller: Caller; client: PersonalSession; controller: AbortController };
 type Idle = Link & { timer: ReturnType<typeof setTimeout> };
 
 // Only previously opened folders may stay warm. No screen, polling or new

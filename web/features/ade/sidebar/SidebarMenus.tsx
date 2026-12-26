@@ -426,7 +426,7 @@ function SidebarCardContextMenu({
   );
 }
 
-function HostComputerMenu({ menu, onClose }: {
+function PersonalComputerMenu({ menu, onClose }: {
   menu: Extract<ContextMenuState, { kind: 'host' }>;
   onClose: () => void;
 }) {
@@ -477,7 +477,7 @@ export function SidebarContextMenu({
 
   if (!menu) return null;
 
-  if (menu.kind === 'host') return <HostComputerMenu menu={menu} onClose={onClose} />;
+  if (menu.kind === 'host') return <PersonalComputerMenu menu={menu} onClose={onClose} />;
   if (menu.kind === 'machine') {
     const machine = machines.find(m => m.id === menu.projectId);
     if (!machine) return null;

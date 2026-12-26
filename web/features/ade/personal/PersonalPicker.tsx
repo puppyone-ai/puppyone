@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { ChevronDown, RotateCw, ShieldCheck } from 'lucide-react';
-import { HostSkeleton } from './HostSkeleton';
+import { PersonalSkeleton } from './PersonalSkeleton';
 import { ProviderMark } from '../agentMarks';
 import { type AdeMessageKey, useAdeI18n } from '../i18n';
-import type { Provider, ProviderModel } from './directory';
-import type { HostWorkspace } from './navigation';
+import type { Provider, ProviderModel } from '@/client/application/personal/directory';
+import type { PersonalWorkspaceState } from './navigation';
 
 function modelList(provider?: Provider): ProviderModel[] {
   if (provider?.modelInfos?.length) return provider.modelInfos;
@@ -77,9 +77,9 @@ function ModelPicker({ choices, provider }: { choices: Choices; provider: Provid
   </div>;
 }
 
-function PendingPicker({ workspace, id }: { workspace: HostWorkspace; id?: string }) {
+function PendingPicker({ workspace, id }: { workspace: PersonalWorkspaceState; id?: string }) {
   const { t } = useAdeI18n();
-  if (workspace.loadingProviders) return <HostSkeleton kind="controls" />;
+  if (workspace.loadingProviders) return <PersonalSkeleton kind="controls" />;
   const label = (id ? id + ' · ' : '') + t(workspace.providerError ?? 'device.modelsFailed');
   return <div className="ade-composer-model" title={label}>
     {id && <ProviderMark id={id} placement="picker" />}
@@ -89,7 +89,7 @@ function PendingPicker({ workspace, id }: { workspace: HostWorkspace; id?: strin
   </div>;
 }
 
-export function useHostPicker(workspace: HostWorkspace, fixed?: string) {
+export function usePersonalPicker(workspace: PersonalWorkspaceState, fixed?: string) {
   const { t } = useAdeI18n();
   const { providers } = workspace;
   const [agent, chooseAgent] = useState('');

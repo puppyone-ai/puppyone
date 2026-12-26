@@ -6,6 +6,16 @@ use po_client::application::chat::replay;
 mod computers;
 mod screen;
 
+/// Only typed user actions cross the boundary. File paths, the owning chat,
+/// and the SSH subsystem all come from the common application contract.
+#[wasm_bindgen]
+pub fn personal_action(intent: &str) -> Result<String, JsError> {
+    let action: po_client::application::chat::personal::PersonalAction =
+        serde_json::from_str(intent).map_err(|_| JsError::new("invalid_intent"))?;
+    let plan = action.prepare().map_err(JsError::new)?;
+    Ok(serde_json::to_string(&plan)?)
+}
+
 #[wasm_bindgen]
 pub fn history_order(sequences: &[f64]) -> Vec<u32> {
     let mut indices: Vec<_> = (0..sequences.len() as u32).collect();

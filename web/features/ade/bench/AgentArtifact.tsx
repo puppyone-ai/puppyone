@@ -2,7 +2,7 @@ import type { RunArtifact } from '@/features/agent/runtime/types';
 import { AdeFileChipCard } from './AdeArtifactCard';
 
 /** Never infer executable markup from a title, path or blob. Inline HTML uses the existing sandboxed preview. */
-export function HostArtifact({ artifact, dark, onOpenFile, onOpenUrl, onOpenHtmlArtifact }: {
+export function AgentArtifact({ artifact, dark, onOpenFile, onOpenUrl, onOpenHtmlArtifact }: {
   artifact: RunArtifact; dark: boolean; onOpenFile: (path: string) => void;
   onOpenUrl?: (url: string) => void; onOpenHtmlArtifact: (html: string, title: string) => void;
 }) {

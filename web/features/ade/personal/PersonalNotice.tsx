@@ -1,7 +1,7 @@
 import { PersonalComputerMark } from '../computer/PersonalComputer';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
 import { lastOnlineTime, type PersonalComputerRow } from '@/client/application/computers';
-import type { Chat } from './directory';
+import type { Chat } from '@/client/application/personal/directory';
 import { SessionRow } from '../sidebar/SessionList';
 import { ProviderMark } from '../agentMarks';
 
@@ -35,7 +35,7 @@ type Notice = { host: PersonalComputerRow } & (
   | { reason: AdeMessageKey; retry: () => void }
 );
 
-export function HostNotice(props: Notice) {
+export function PersonalNotice(props: Notice) {
   const { t } = useAdeI18n();
   const { host } = props;
   return <div className="personal-center po-server-notice" role="status">

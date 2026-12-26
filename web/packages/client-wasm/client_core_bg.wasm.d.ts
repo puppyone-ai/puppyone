@@ -19,6 +19,7 @@ export const displayselection_limit: (a: number) => number;
 export const displayselection_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
 export const history_order: (a: number, b: number, c: number) => void;
 export const history_state: (a: number, b: number, c: number) => void;
+export const personal_action: (a: number, b: number, c: number) => void;
 export const screen_inventory: (a: number, b: number, c: number) => void;
 export const stream_plan: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
 export const tool_cuts: (a: number, b: number, c: number, d: number, e: number) => void;

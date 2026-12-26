@@ -1,8 +1,8 @@
 //! JSON-line wire protocol for Channel 1 (`puppyone-agent-session`) shared
-//! identically across Local Unix sockets and Remote SSH tunnels.
+//! identically across local IPC, native SSH and browser SSH.
 //!
 //! Every payload type comes directly from [`crate::agent::contract::session_port`]
-//! and [`crate::agent::contract::dto`] so Local, Remote Host, and Cloud share
+//! and [`crate::agent::contract::dto`] so Local, Remote Server, and Cloud share
 //! one identical Channel 1 vocabulary.
 use crate::agent::contract::chat_directory::{
     ChatKey, DirectoryChanges, ProjectDirectory, ProjectEdit,
@@ -16,12 +16,12 @@ use crate::agent::contract::session_port::{
 use serde::{Deserialize, Serialize};
 
 /// SSH subsystem name for Channel 1 on PuppyOne Server (peer of `puppyone-files`).
-pub const AGENT_SESSION_SUBSYSTEM: &str = super::super::protocol::AGENT_SESSION_SUBSYSTEM;
+pub const AGENT_SESSION_SUBSYSTEM: &str = super::protocol::AGENT_SESSION_SUBSYSTEM;
 
-/// Current Channel 1 wire protocol version advertised by this Host.
+/// Current Channel 1 wire protocol version advertised by this Server.
 pub const AGENT_SESSION_PROTOCOL_VERSION: u32 = CHANNEL1_PROTOCOL_VERSION;
 
-/// Original Channel 1 v1 operation names (supported by all v1 and v2 ServerConnections).
+/// Original Channel 1 v1 operation names (supported by all v1 and v2 clients).
 pub const AGENT_SESSION_V1_OPS: &[&str] = &[
     "capabilities",
     "list_sessions",
@@ -69,7 +69,7 @@ pub const AGENT_SESSION_V2_OPS: &[&str] = &[
     "unsubscribe_events",
 ];
 
-/// Maximum single JSON-line frame size (32 MiB — accommodates up to 4 × 10 MiB
+/// Maximum single JSON-line frame size (32 MiB — accommodates up to multiple
 /// base64 image attachments plus prompt/tool metadata).
 pub const MAX_AGENT_SESSION_LINE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -80,7 +80,7 @@ fn default_true() -> bool {
     true
 }
 
-/// Client -> Host Channel 1 RPC payload.
+/// Client → Server Channel 1 RPC payload.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum AgentSessionRequest {
@@ -107,11 +107,11 @@ pub enum AgentSessionRequest {
     },
     // --- v1 operations ---
     /// The machine's manifest. With `runtime_id`, only that runtime is
-    /// inspected (and `refresh` rereads it past the Host's caches); its
-    /// readiness comes back in `runtime_readiness`. A Host that predates
+    /// inspected (and `refresh` rereads it past the Server's caches); its
+    /// readiness comes back in `runtime_readiness`. A Server that predates
     /// these fields ignores them and answers with every runtime.
     Capabilities {
-        /// Opt into Host catalog metadata and change notifications. Omitted
+        /// Opt into Server catalog metadata and change notifications. Omitted
         /// by older readers that cannot decode the new push frame.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         catalog: Option<crate::agent::contract::session_port::AgentCatalogMode>,
@@ -234,7 +234,7 @@ pub enum AgentSessionRequest {
 
 impl AgentSessionRequest {
     /// A new chat cannot borrow the working directory of an unrelated saved chat.
-    pub(crate) fn workspace_target<'a>(
+    pub fn workspace_target<'a>(
         &'a self,
         hint: Option<&'a str>,
     ) -> Option<Result<&'a str, SessionPortError>> {
@@ -316,7 +316,7 @@ impl AgentSessionRequest {
     }
 }
 
-/// Host -> Client Channel 1 RPC result payload.
+/// Server -> Client Channel 1 RPC result payload.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AgentSessionResponse {
@@ -342,7 +342,7 @@ pub enum AgentSessionResponse {
     },
     Runs {
         /// Authoritative session identity, even when no turns are present.
-        /// Older ServerConnections only sent `runs`.
+        /// Older clients only sent `runs`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<SessionSummary>,
         runs: Vec<DurableRun>,
@@ -431,7 +431,7 @@ pub enum WirePush {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WireRequest {
     pub id: u64,
-    /// The saved conversation whose actual root the Host must resolve inside its grant.
+    /// The saved conversation whose actual root the Server must resolve inside its grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_session: Option<String>,
     pub request: AgentSessionRequest,
@@ -441,7 +441,7 @@ pub struct WireRequest {
 /// answer future unknown operations with structured `Unsupported` errors
 /// without dropping the stream.
 #[derive(Clone, Debug, Deserialize)]
-pub(crate) struct RawWireRequest {
+pub struct RawWireRequest {
     pub id: u64,
     #[serde(default)]
     pub workspace_session: Option<String>,
@@ -449,7 +449,7 @@ pub(crate) struct RawWireRequest {
 }
 
 impl AgentSessionRequest {
-    pub(crate) fn decode(value: serde_json::Value) -> Result<Self, SessionPortError> {
+    pub fn decode(value: serde_json::Value) -> Result<Self, SessionPortError> {
         // Serde normally ignores unknown fields. A retired directory cursor must
         // not turn into a successful (potentially truncated) history response.
         if value.get("op").and_then(|op| op.as_str()) == Some("list_sessions")
@@ -469,7 +469,7 @@ impl AgentSessionRequest {
     }
 }
 
-/// Numbered wire envelope returned by the host (either an RPC reply with
+/// Numbered wire envelope returned by the Server (either an RPC reply with
 /// `id > 0` and `push: None`, or a server-initiated push frame with `id == 0`
 /// and `push: Some(...)`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

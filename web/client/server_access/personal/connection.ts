@@ -1,6 +1,7 @@
+import { agentMessage } from '@/client/bindings/personal';
 import type { Port, Session } from '@/packages/ssh-wasm/ssh_core';
 import { certificate, hostSocket, type Caller } from '@/client/cloud_access/computerIdentity';
-import type { Run, RunEvent } from './runTypes';
+import type { Run, RunEvent } from '@/client/application/personal/runTypes';
 
 type Reply = { resolve: (result: unknown) => void; reject: (error: Error) => void };
 type Push = { subscription_id: string } & (
@@ -83,10 +84,10 @@ export class RpcChannel {
         }
         const reply = this.pending.get(frame.id);
         if (!reply) {
-          // A timed-out subscribe can still be accepted on the Host.
+          // A timed-out subscribe can still be accepted on the Server.
           const late = frame.result as { kind?: string; subscription_id?: string } | undefined;
           if (!this.files && late?.kind === 'subscribed' && late.subscription_id && !this.listeners.has(late.subscription_id)) {
-            void this.request({ op: 'unsubscribe_events', subscription_id: late.subscription_id }).catch(() => {});
+            void this.request(agentMessage({ kind: 'unwatch', subscription: late.subscription_id }).request).catch(() => {});
           }
           continue;
         }
@@ -106,12 +107,14 @@ export class RpcChannel {
     let cancelled = false;
     const unsubscribe = () => {
       if (!id || !this.listeners.delete(id)) return;
-      void this.request({ op: 'unsubscribe_events', subscription_id: id }, run.sessionId).catch(() => {});
+      void this.request(agentMessage({ kind: 'unwatch', subscription: id, session: run.sessionId }).request, run.sessionId).catch(() => {});
     };
-    const request = { op: 'subscribe_events', run_id: run.id, after_seq: run.sequence ?? 0 };
+    const { request, workspace } = agentMessage({
+      kind: 'watch', run: run.id, session: run.sessionId, after: run.sequence ?? 0,
+    });
     // The ack and the first delta may share a single SSH read. Bind the
     // handler synchronously while decoding the ack, before the next line.
-    void this.request<{ kind: string; subscription_id: string }>(request, run.sessionId, result => {
+    void this.request<{ kind: string; subscription_id: string }>(request, workspace, result => {
       if (result.kind !== 'subscribed' || !result.subscription_id) {
         if (!cancelled) listener.closed('unsupported');
         return;
@@ -134,7 +137,7 @@ export class RpcChannel {
         if (this.pending.has(id)) return track(port, port.write(data));
       }).catch(reject);
     });
-    // Match the native Host client for slow runtime discovery. Leave interactive
+    // Match the native Server Access for slow runtime discovery. Leave interactive
     // requests on the shorter deadline, including the submit receipt path.
     const discovery = !this.files && 'op' in request && request.op === 'capabilities';
     const timer = setTimeout(() => this.pending.get(id)?.reject(new Error('timeout')), discovery ? 60000 : 25000);
@@ -145,13 +148,13 @@ export class RpcChannel {
   }
 }
 
-export interface HostConnection {
+export interface ServerChannel {
   chat: <T>(request: object, workspace?: string) => Promise<T>;
   subscribe?: (run: Run, listener: Listener) => () => void;
   files: <T>(request: object) => Promise<T>;
 }
 
-// A Host times out idle SSH sessions after 35s. Use the same cadence as
+// A Server times out idle SSH sessions after 35s. Use the same cadence as
 // desktop, with at most one ping outstanding. No chat or file RPC is replayed.
 export function keepAlive(session: Pick<Session, 'ping'>, controller: AbortController) {
   const { signal } = controller;
@@ -172,7 +175,7 @@ export function keepAlive(session: Pick<Session, 'ping'>, controller: AbortContr
   }, { once: true });
 }
 
-export function channels(session: Session, controller: AbortController): HostConnection {
+export function channels(session: Session, controller: AbortController): ServerChannel {
   const { signal } = controller;
   let chat: RpcChannel | undefined;
   let catalog: RpcChannel | undefined;
@@ -253,7 +256,7 @@ async function start(caller: Caller, registration: string, folder: string, contr
   return channels(session, controller);
 }
 
-export async function connectHost(caller: Caller, registration: string, folder: string, controller: AbortController) {
+export async function connectServer(caller: Caller, registration: string, folder: string, controller: AbortController) {
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
     return await start(caller, registration, folder, controller);

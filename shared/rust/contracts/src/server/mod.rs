@@ -1,5 +1,6 @@
 //! Portable contracts for requests to a PuppyOne Server, including Web clients.
 pub mod access;
+pub mod agent_session;
 pub mod protocol;
 
 use protocol::status;

@@ -85,7 +85,7 @@ const host = vi.hoisted(() => ({
   enroll: vi.fn(), connect: vi.fn(), chat: vi.fn(), files: vi.fn(),
 }));
 vi.mock('@/client/cloud_access/computerIdentity', () => ({ knownCaller: async () => null, enroll: host.enroll }));
-vi.mock('@/features/ade/personal/connection', () => ({ connectHost: host.connect }));
+vi.mock('@/client/server_access/personal/connection', () => ({ connectServer: host.connect }));
 
 function mockPersonalComputers() {
   host.connect.mockClear();

@@ -1,36 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import type { HostConnection } from './connection';
-import type { Chat, Provider } from './directory';
-import { HostReads } from './hostResources';
+import type { PersonalSession } from '@/client/application/personal/session';
+import type { Chat } from '@/client/application/personal/directory';
+import { SessionReads } from '@/client/application/personal/resources';
 import type { AdeMessageKey } from '../i18n';
 
-type Catalog = {
-  providers: Provider[];
-  agentList?: { id: string; availability: string }[];
-  runtimeReadiness?: { status: string; code: string };
-};
+import type { Catalog } from '@/client/application/personal/session';
 
-const catalogs = new WeakMap<HostConnection, HostReads<Catalog>>();
+const catalogs = new WeakMap<PersonalSession, SessionReads<Catalog>>();
 const full = '';
 
-function catalogFor(client: HostConnection) {
+function catalogFor(client: PersonalSession) {
   let reads = catalogs.get(client);
   if (!reads) {
-    reads = new HostReads<Catalog>(16);
+    reads = new SessionReads<Catalog>(16);
     catalogs.set(client, reads);
   }
   return reads;
-}
-
-async function inspect(client: HostConnection, runtime: string, refresh = false) {
-  const request = {
-    op: 'capabilities',
-    ...(runtime ? { runtime_id: runtime } : { catalog: 'detailed' }),
-    ...(refresh && { refresh: true }),
-  };
-  const { capabilities } = await client.chat<{ capabilities: Catalog }>(request);
-  if (!Array.isArray(capabilities?.providers)) throw new Error('invalid_catalog');
-  return capabilities;
 }
 
 function reason(catalog: Catalog | undefined, id: string): AdeMessageKey {
@@ -41,8 +26,8 @@ function reason(catalog: Catalog | undefined, id: string): AdeMessageKey {
   return 'device.agentUnavailable';
 }
 
-export function useHostProviders(client?: HostConnection, chat?: Chat) {
-  const [snapshot, update] = useState<{ client: HostConnection; id: string; pending: boolean; error?: AdeMessageKey }>();
+export function usePersonalProviders(client?: PersonalSession, chat?: Chat) {
+  const [snapshot, update] = useState<{ client: PersonalSession; id: string; pending: boolean; error?: AdeMessageKey }>();
   const [version, retry] = useState(0);
   const lastRefresh = useRef(0);
   const id = chat?.providerId || full;
@@ -61,7 +46,7 @@ export function useHostProviders(client?: HostConnection, chat?: Chat) {
     // sessions and host refreshes share one full discovery per connection.
     const load = (key: string, force: boolean) => {
       if (!force && reads.peek(key)) return Promise.resolve(reads.peek(key)!);
-      return reads.read(key, () => inspect(client, key, force), force);
+      return reads.read(key, () => client.inspect(key, force), force);
     };
     update({ client, id, pending: true });
     const resolve = async () => {

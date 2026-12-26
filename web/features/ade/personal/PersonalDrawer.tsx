@@ -2,24 +2,24 @@ import { useDeployment } from '@/contexts/Deployment';
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, RotateCw } from 'lucide-react';
 import type { NodeInfo } from '@/lib/contentTreeApi';
-import { HostSkeleton } from './HostSkeleton';
+import { PersonalSkeleton } from './PersonalSkeleton';
 import { PersonalComputerMark } from '../computer/PersonalComputer';
 import { DrawerFrame, DrawerHeader, DrawerSearchButton, DrawerToggle } from '../drawer/DrawerHeader';
 import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { AdeMenu, useAdeMenuDismiss } from '../menu/AdeMenu';
-import type { HostWorkspace } from './navigation';
+import type { PersonalWorkspaceState } from './navigation';
 import { PersonalFiles } from './PersonalFiles';
 import { PersonalScreen } from './PersonalScreen';
 
-export function PersonalDrawerToggle({ host, onClick }: Pick<HostWorkspace, 'host'> & { onClick: () => void }) {
+export function PersonalDrawerToggle({ host, onClick }: Pick<PersonalWorkspaceState, 'host'> & { onClick: () => void }) {
   const { t } = useAdeI18n();
   return <DrawerToggle label={t('device.drawer')} hint={host.name + ' · ' + t('device.drawer')} onClick={onClick}>
     <PersonalComputerMark host={host} />
   </DrawerToggle>;
 }
 
-function FolderPicker({ workspace }: { workspace: HostWorkspace }) {
+function FolderPicker({ workspace }: { workspace: PersonalWorkspaceState }) {
   const { t } = useAdeI18n();
   const { host, folder, chooseFolder } = workspace;
   const [open, toggle] = useState(false);
@@ -44,7 +44,7 @@ function FolderPicker({ workspace }: { workspace: HostWorkspace }) {
 }
 
 function PersonalDrawerHeader({ workspace, refresh, toggleSearch, searching }: {
-  workspace: HostWorkspace; refresh: () => void; toggleSearch?: () => void; searching: boolean;
+  workspace: PersonalWorkspaceState; refresh: () => void; toggleSearch?: () => void; searching: boolean;
 }) {
   const { t } = useAdeI18n();
   const { library, libraryState } = useAdeRuntime();
@@ -70,7 +70,7 @@ function PersonalDrawerHeader({ workspace, refresh, toggleSearch, searching }: {
   />;
 }
 
-function DrawerPlaceholder({ workspace }: { workspace: HostWorkspace }) {
+function DrawerPlaceholder({ workspace }: { workspace: PersonalWorkspaceState }) {
   const { t } = useAdeI18n();
   const { host, drawer, folder, error, caller, client } = workspace;
   if (!drawer) return null;
@@ -85,10 +85,10 @@ function DrawerPlaceholder({ workspace }: { workspace: HostWorkspace }) {
   if (error || (!folder && drawer === 'files')) {
     return <div className="ade-drawer-empty" role="status">{t(error ?? 'device.empty')}</div>;
   }
-  return <HostSkeleton kind={drawer === 'screen' ? 'screen' : 'preview'} />;
+  return <PersonalSkeleton kind={drawer === 'screen' ? 'screen' : 'preview'} />;
 }
 
-export function PersonalDrawer({ workspace }: { workspace: HostWorkspace }) {
+export function PersonalDrawer({ workspace }: { workspace: PersonalWorkspaceState }) {
   const { t } = useAdeI18n();
   const { caller, client, host, drawer, folder } = workspace;
   const offline = host.status === 'offline';

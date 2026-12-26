@@ -6,7 +6,7 @@ import { hostSocket } from '@/client/cloud_access/computerIdentity';
 vi.mock('@/client/cloud_access/computerIdentity', () => ({ hostSocket: vi.fn() }));
 vi.mock('@/features/ade/i18n', () => ({ useAdeI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('@/features/ade/drawer/DrawerHeader', () => ({ ScreenSizeButton: () => null }));
-vi.mock('@/features/ade/personal/HostSkeleton', () => ({ HostSkeleton: () => null }));
+vi.mock('@/features/ade/personal/PersonalSkeleton', () => ({ PersonalSkeleton: () => null }));
 
 const caller = { owner: 'user', clientId: 'browser', publicKey: '', privateKey: {} as CryptoKey };
 const inventory = { type: 'displays', displays: [{ id: 'A' }, { id: 'B' }], max_displays: 2,

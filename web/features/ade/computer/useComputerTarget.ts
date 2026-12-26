@@ -1,4 +1,4 @@
-import { usePersonal, type HostWorkspace } from '../personal/navigation';
+import { usePersonal, type PersonalWorkspaceState } from '../personal/navigation';
 import type { ComputerMenuTarget } from '../sidebar/sidebarHelpers';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { overviewEnabled } from '../store/overview';
@@ -17,7 +17,7 @@ interface ComputerActions {
 }
 
 export type ComputerTarget = ComputerActions & (
-  | { kind: 'personal'; workspace: HostWorkspace }
+  | { kind: 'personal'; workspace: PersonalWorkspaceState }
   | { kind: 'cloud'; machine: CloudMachineCatalogItem }
 );
 

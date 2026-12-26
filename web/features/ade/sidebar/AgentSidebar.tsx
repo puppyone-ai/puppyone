@@ -20,7 +20,7 @@ import {
   SidebarMachineHeading,
 } from './SidebarMachineGroup';
 import {
-  HostSection,
+  PersonalSection,
   SidebarComputerGridLayout,
   SidebarComputerRailLayout,
   SidebarSectionsLayout,
@@ -401,7 +401,7 @@ function SidebarScrollBody({
         {tree &&
           machineRows.map((row, mIdx) => {
             if (row.kind === 'creation') return <CreatingMachineRow key={row.key} creating={row.creation} />;
-            if (row.kind === 'personal') return <HostSection key={row.key} host={row.host} options={sharedLayoutProps} />;
+            if (row.kind === 'personal') return <PersonalSection key={row.key} host={row.host} options={sharedLayoutProps} />;
             return (
               <SidebarMachineGroup
                 key={row.key}

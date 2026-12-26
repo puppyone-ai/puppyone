@@ -1,10 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RpcChannel, type HostConnection } from '@/features/ade/personal/connection';
-import type { Run, RunEvent } from '@/features/ade/personal/directory';
-import { historyFor } from '@/features/ade/personal/hostResources';
-import { applyEvents, followRun } from '@/features/ade/personal/runStream';
-import { useHostRuns, warmChat } from '@/features/ade/personal/useHostRuns';
+import { RpcChannel, type ServerChannel } from '@/client/server_access/personal/connection';
+import { PersonalSession } from '@/client/application/personal/session';
+import type { Run, RunEvent } from '@/client/application/personal/directory';
+import { historyFor } from '@/client/application/personal/resources';
+import { applyEvents, followRun } from '@/client/application/personal/runStream';
+import { usePersonalRuns, warmChat } from '@/features/ade/personal/usePersonalRuns';
 import type { Session } from '@/packages/ssh-wasm/ssh_core';
 
 const run: Run = {
@@ -37,7 +38,8 @@ function host() {
   const detach = vi.fn();
   const subscribe = vi.fn((_run: Run, listener: typeof listeners[number]) => { listeners.push(listener); return detach; });
   const chat = vi.fn();
-  const client: HostConnection = { chat, subscribe, files: vi.fn() };
+  const port: ServerChannel = { chat, subscribe, files: vi.fn() };
+  const client = new PersonalSession(port);
   const publish = vi.fn(), fail = vi.fn();
   return { client, listeners, subscribe, detach, chat, publish, fail, start: () => followRun(client, run, publish, fail) };
 }
@@ -53,7 +55,7 @@ describe('Channel 1 event delivery', () => {
     warmChat(h.client, 'other');
     expect(h.chat).toHaveBeenCalledTimes(1);
     expect(h.subscribe).not.toHaveBeenCalled();
-    const view = renderHook(() => useHostRuns(h.client, 's'));
+    const view = renderHook(() => usePersonalRuns(h.client, 's'));
     await act(async () => { done({ runs: [run] }); });
     expect(view.result.current.runs.at(-1)).toEqual(run);
     expect(h.chat).toHaveBeenCalledTimes(1);
@@ -64,7 +66,7 @@ describe('Channel 1 event delivery', () => {
   it('follows the submit receipt immediately without re-reading the entire chat', async () => {
     const h = host();
     h.chat.mockResolvedValue({ runs: [] });
-    const view = renderHook(() => useHostRuns(h.client, 's'));
+    const view = renderHook(() => usePersonalRuns(h.client, 's'));
     await waitFor(() => expect(view.result.current.pending).toBe(false));
     act(() => view.result.current.submitted(run));
     expect(h.chat).toHaveBeenCalledTimes(1);
@@ -187,7 +189,7 @@ describe('Channel 1 event delivery', () => {
     const paint = vi.fn();
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { paint.mockImplementation(cb); return 1; });
     vi.stubGlobal('cancelAnimationFrame', vi.fn());
-    const view = renderHook(() => useHostRuns(h.client, 's'));
+    const view = renderHook(() => usePersonalRuns(h.client, 's'));
     await waitFor(() => expect(h.subscribe).toHaveBeenCalledTimes(1));
     act(() => { h.listeners[0].events([delta(3, '好')]); h.listeners[0].events([delta(4, '🌊')]); });
     expect(view.result.current.runs[1]).toBe(run);
@@ -197,7 +199,7 @@ describe('Channel 1 event delivery', () => {
     act(() => h.listeners[0].events([delta(5, '！')]));
     view.unmount();
     expect(historyFor(h.client).chats.peek('s')?.at(-1)?.assistantText).toBe('你好🌊！');
-    const next = renderHook(() => useHostRuns(h.client, 's'));
+    const next = renderHook(() => usePersonalRuns(h.client, 's'));
     expect(h.subscribe.mock.calls[1][0].sequence).toBe(5);
     expect(h.chat).toHaveBeenCalledTimes(1);
     next.unmount();

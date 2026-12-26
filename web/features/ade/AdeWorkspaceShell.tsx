@@ -32,7 +32,7 @@ import { useAdeGlobalShortcuts } from './useAdeGlobalShortcuts';
 import type { AdeNotice } from './types';
 import './ade.css';
 import { PersonalDrawer } from './personal/PersonalDrawer';
-import { HostPane, PersonalRouter } from './personal/PersonalWorkspace';
+import { PersonalPane, PersonalRouter } from './personal/PersonalWorkspace';
 import { useAdeI18n } from './i18n';
 
 function AdeNoticeStack({
@@ -122,7 +122,7 @@ function useComputerPanes(runtime: ReturnType<typeof useAdeRuntime>, target: Com
   });
   // Choose the data adapters together. A missing Host session never falls through to a cloud project.
   const { content, drawerContent } = useMemo(() => active
-    ? { content: <HostPane workspace={active} />, drawerContent: <PersonalDrawer workspace={active} /> }
+    ? { content: <PersonalPane workspace={active} />, drawerContent: <PersonalDrawer workspace={active} /> }
     : { content: <ProjectPanes />, drawerContent: <ContextDrawer /> }, [active]);
   const bench = <AgentBench>{content}</AgentBench>;
   return {

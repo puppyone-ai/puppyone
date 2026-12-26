@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { HostConnection } from './connection';
-import type { Run } from './directory';
-import { historyFor } from './hostResources';
-import { followRun, liveRun, readRuns } from './runStream';
+import type { PersonalSession } from '@/client/application/personal/session';
+import type { Run } from '@/client/application/personal/directory';
+import { historyFor } from '@/client/application/personal/resources';
+import { followRun, liveRun, readRuns } from '@/client/application/personal/runStream';
 
 type Preview = { id: string; read: Promise<Run[]>; snapshot?: Run[]; expires: number };
-const previews = new WeakMap<HostConnection, Preview>();
+const previews = new WeakMap<PersonalSession, Preview>();
 
 // One speculative read per authenticated connection. Hovering over the
 // list must never evict actual conversations from the history cache.
-export function warmChat(client: HostConnection, id: string) {
+export function warmChat(client: PersonalSession, id: string) {
   const previous = previews.get(client);
   if (!id || historyFor(client).chats.peek(id) || (previous && (!previous.snapshot ||
       (previous.id === id && previous.expires > performance.now())))) return;
@@ -21,14 +21,14 @@ export function warmChat(client: HostConnection, id: string) {
   }, () => { if (previews.get(client) === entry) previews.delete(client); });
 }
 
-function preview(client: HostConnection | undefined, id: string) {
+function preview(client: PersonalSession | undefined, id: string) {
   const entry = client && previews.get(client);
   return entry?.id === id && entry.expires > performance.now() ? entry : undefined;
 }
 
 // ConversationPane is keyed by session. Reconnects preserve the visible
 // history, but the new transport must obtain its own authorized snapshot.
-export function useHostRuns(client: HostConnection | undefined, id: string) {
+export function usePersonalRuns(client: PersonalSession | undefined, id: string) {
   const cache = client && historyFor(client).chats;
   const cached = cache?.peek(id) ?? preview(client, id)?.snapshot;
   const [runs, show] = useState<Run[]>(cached ?? []);

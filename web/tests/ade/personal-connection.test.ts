@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { channels, keepAlive, RpcChannel, type HostConnection } from '@/features/ade/personal/connection';
-import { readDirectory, submit } from '@/features/ade/personal/directory';
-import { HostReads, IdleLinks } from '@/features/ade/personal/hostResources';
+import { channels, keepAlive, RpcChannel, type ServerChannel } from '@/client/server_access/personal/connection';
+import { PersonalSession } from '@/client/application/personal/session';
+import { readDirectory, submit } from '@/client/application/personal/directory';
+import { SessionReads, IdleLinks } from '@/client/application/personal/resources';
 import type { Caller } from '@/client/cloud_access/computerIdentity';
 import type { Session } from '@/packages/ssh-wasm/ssh_core';
 
@@ -23,7 +24,7 @@ function loopback() {
 
 describe('personal Host Channel 1', () => {
   it('coalesces concurrent history reads and never lets a stale result replace a refresh', async () => {
-    const cache = new HostReads<string>(2);
+    const cache = new SessionReads<string>(2);
     let finish!: (value: string) => void;
     const first = cache.read('a', () => new Promise(resolve => { finish = resolve; }));
     expect(cache.read('a', async () => 'duplicate')).toBe(first);
@@ -41,7 +42,7 @@ describe('personal Host Channel 1', () => {
     vi.useFakeTimers();
     try {
       const pool = new IdleLinks();
-      const link = { controller: new AbortController(), client: {} as HostConnection, caller: {} as Caller };
+      const link = { controller: new AbortController(), client: {} as PersonalSession, caller: {} as Caller };
       pool.retain(new Set(['one']));
       pool.release('one', link);
       expect(pool.take('other')).toBeUndefined();
@@ -152,7 +153,7 @@ describe('personal Host Channel 1', () => {
       .mockResolvedValueOnce({ next: 0, directory: {
         projects: [], revision: 'rev', sessions: [{ id: 's', projectId: 'p' }],
       } });
-    const result = await readDirectory({ chat } as unknown as HostConnection);
+    const result = await readDirectory(new PersonalSession({ chat, files: vi.fn() } as ServerChannel));
     expect(chat.mock.calls[1][0]).toMatchObject({ offset: 1, revision: 'rev' });
     expect(result.sessions).toEqual([{ id: 's', projectId: 'p' }]);
   });
@@ -162,7 +163,7 @@ describe('personal Host Channel 1', () => {
       .mockResolvedValueOnce({ next: 1, directory: { projects: [], revision: 'one', sessions: [{ id: 's' }] } })
       .mockResolvedValueOnce({ next: 0, directory: { projects: [], revision: 'two', sessions: [{ id: 't' }] } })
       .mockRejectedValueOnce(new Error('permission_denied'));
-    const client = { chat } as unknown as HostConnection;
+    const client = new PersonalSession({ chat, files: vi.fn() } as ServerChannel);
     await expect(readDirectory(client)).rejects.toThrow('invalid_page');
     await expect(readDirectory(client)).rejects.toThrow('permission_denied');
     expect(chat).toHaveBeenCalledTimes(3);
@@ -172,9 +173,33 @@ describe('personal Host Channel 1', () => {
     const chat = vi.fn().mockRejectedValueOnce(new Error('timeout'))
       .mockResolvedValueOnce({ run: { sessionId: 'wrong', requestId: 'key' } });
     const turn = { sessionId: 's', requestId: 'key', parts: [] };
-    await expect(submit({ chat } as unknown as HostConnection, turn)).rejects.toThrow('outcome_unknown');
+    await expect(submit(new PersonalSession({ chat, files: vi.fn() } as ServerChannel), turn)).rejects.toThrow('outcome_unknown');
     expect(chat.mock.calls).toEqual([
       [{ op: 'submit', turn }, 's'], [{ op: 'receipt', request_id: 'key' }, 's'],
     ]);
+  });
+});
+
+describe('personal application actions through the production WebAssembly module', () => {
+  it('uses the common folder rules before entering an SSH channel', async () => {
+    const files = vi.fn().mockResolvedValue({ content_base64: btoa('Text') });
+    const client = new PersonalSession({ files, chat: vi.fn() });
+    await expect(client.readPreview('../other/project', 128)).rejects.toThrow('invalid_path');
+    await expect(client.listFiles('.git')).rejects.toThrow('invalid_path');
+    expect(files).not.toHaveBeenCalled();
+    await expect(client.readPreview('notes/hello', 128)).resolves.toBe('Text');
+    expect(files).toHaveBeenCalledWith({ action: 'read', path: 'notes/hello' });
+  });
+
+  it('requires a saved conversation for run control and never replays a failed decision', async () => {
+    const chat = vi.fn().mockRejectedValue(new Error('timeout'));
+    const client = new PersonalSession({ chat, files: vi.fn() });
+    await expect(client.stop('', 'run')).rejects.toThrow('invalid_target');
+    await expect(client.decide('session', 'run', 'call', false)).rejects.toThrow('timeout');
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(chat).toHaveBeenCalledWith({
+      op: 'control', run_id: 'run',
+      action: { action: 'resolve_approval', call_id: 'call', decision_id: expect.any(String), allow: false },
+    }, 'session');
   });
 });

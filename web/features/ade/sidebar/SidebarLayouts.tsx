@@ -297,7 +297,7 @@ function useSectionToggles() {
 // ------------------------------------------------------------ Sections & Two-line
 
 /** Rust `build_machine_sections_layout` (Sections and Two-line). */
-export function HostSection({ host, options, twoLine, compact }: {
+export function PersonalSection({ host, options, twoLine, compact }: {
   host: PersonalComputerRow; options: SidebarSessionProps; twoLine?: boolean; compact?: boolean;
 }) {
   const { target, normalizedQuery, openMenu, onOpenMenu, closeSearch } = options;
@@ -345,7 +345,7 @@ export function SidebarSectionsLayout(props: SidebarSessionProps & { twoLine: bo
   return (
     <div className="ade-sections-layout">
       {shown.map((row, index) => {
-        if (row.kind === 'personal') return <HostSection key={row.key} host={row.host} options={props}
+        if (row.kind === 'personal') return <PersonalSection key={row.key} host={row.host} options={props}
           twoLine={props.twoLine} compact={options.compactTwoLine} />;
         if (row.kind === 'creation') return <CreatingMachineRow key={row.key} creating={row.creation} />;
         const { machine } = row;

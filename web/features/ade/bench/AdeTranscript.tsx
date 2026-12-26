@@ -32,7 +32,7 @@ import { transcriptSteps } from './toolSteps';
 import { useToolProgress } from './useToolProgress';
 import { replyParts } from '@/features/agent/runtime/replyParts';
 import { QuestionDock } from '@/features/agent/components/QuestionDock';
-import { HostArtifact } from './HostArtifact';
+import { AgentArtifact } from './AgentArtifact';
 import { wakeProgress } from '../computer/power';
 import { AdeFileChipCard } from './AdeArtifactCard';
 import {
@@ -131,7 +131,7 @@ function AssistantRunBlock({
       )}
       {!!run.artifacts?.length && (
         <div className="ade-artifact-strip">
-          {run.artifacts.map(artifact => <HostArtifact key={`${artifact.id}:${artifact.contentRevision ?? ''}`}
+          {run.artifacts.map(artifact => <AgentArtifact key={`${artifact.id}:${artifact.contentRevision ?? ''}`}
             artifact={artifact} dark={dark} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} onOpenHtmlArtifact={onOpenHtmlArtifact} />)}
         </div>
       )}
