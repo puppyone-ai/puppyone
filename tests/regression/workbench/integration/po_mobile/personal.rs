@@ -331,7 +331,7 @@ fn phone_edits_the_granted_host_file_and_rechecks_write_independently_of_agent()
     let mut devices = parse_catalog(&host.catalog().unwrap()).unwrap();
     devices[0].folders[0].capabilities.retain(|c| *c != Capability::Write);
     {
-        let mut places = mobile.shared.places.lock().unwrap();
+        let mut places = mobile.shared.places();
         let run = places.peers.begin().unwrap();
         places.peers.finish(run, Ok(devices)).unwrap();
     }
@@ -388,4 +388,49 @@ fn open_phone_file_observes_desktop_replacement_then_writes_the_new_revision() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), "desktop + phone");
     watch.stop();
     assert!(!next());
+}
+
+#[test]
+fn a_snapshot_between_login_and_the_async_reset_never_reuses_the_previous_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let mobile = phone(fake(dir.path().to_owned()));
+    let rt = runtime::get();
+    assert_eq!(rt.block_on(mobile.personal_computers()).unwrap().len(), 1);
+    assert_eq!(mobile.machine_snapshot().personal.len(), 1);
+    // No listener in this fixture. Exercise precisely the gap before AccountReset.
+    auth::sign_in_again(&mobile.shared.broker, ACCOUNT);
+    let current = mobile.machine_snapshot();
+    assert!(current.personal.is_empty());
+    assert!(!current.personal_loaded);
+    assert_eq!(rt.block_on(mobile.personal_computers()).unwrap().len(), 1);
+}
+
+#[test]
+fn a_new_folder_revision_cannot_reuse_a_previous_mobile_handle() {
+    use po_client::server_access::protocol::Capability;
+    use po_client::application::computers::parse_catalog;
+    use po_client::cloud_access::gateway::AccessGateway;
+    let dir = tempfile::tempdir().unwrap();
+    let cloud = fake(dir.path().to_owned());
+    let mobile = phone(cloud.clone());
+    let rows = runtime::get()
+        .block_on(mobile.personal_computers())
+        .unwrap();
+    let previous = &rows[0].folders[0].handle;
+    let mut devices = parse_catalog(&cloud.catalog().unwrap()).unwrap();
+    devices[0].folders[0].revision += 1;
+    {
+        let mut places = mobile.shared.places();
+        let run = places.peers.begin().unwrap();
+        places.peers.finish(run, Ok(devices)).unwrap();
+    }
+    assert!(previous.current(Capability::Read).is_err());
+    let next = mobile.machine_snapshot();
+    assert!(
+        next.personal[0].folders[0]
+            .handle
+            .current(Capability::Read)
+            .is_ok()
+    );
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
 }

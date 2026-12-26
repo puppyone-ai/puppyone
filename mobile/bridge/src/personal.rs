@@ -59,6 +59,7 @@ pub struct SharedFolder {
     device: String,
     registration: String,
     folder: String,
+    revision: i64,
     pub(crate) is_home: bool,
     name: String,
     host: String,
@@ -84,7 +85,13 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
         .servers;
     // UniFFI's executor need not have a Tokio runtime.
     let pool = servers.clone();
-    let revision = shared.places.lock().unwrap().peers.begin();
+    let revision = {
+        let mut state = shared.places();
+        if !state.belongs_to(&account) {
+            return Err(unavailable());
+        }
+        state.peers.begin()
+    };
     if let Some(mut revision) = revision {
         loop {
             let pool = pool.clone();
@@ -96,7 +103,7 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
                 .map_err(|_| DirectoryFailure::Unavailable)
                 .and_then(|r| r.map_err(DirectoryFailure::from));
             let next = {
-                let mut state = shared.places.lock().unwrap();
+                let mut state = shared.places();
                 if shared.broker.signed_in_binding().as_ref() != Some(&account) {
                     return Err(unavailable());
                 }
@@ -111,8 +118,8 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
             revision = next;
         }
     }
-    let state = shared.places.lock().unwrap();
-    if state.peers.failure.is_some() {
+    let state = shared.places();
+    if !state.belongs_to(&account) || state.peers.failure.is_some() {
         return Err(unavailable());
     }
     Ok(project(&shared, &account, &servers, &state))
@@ -163,10 +170,10 @@ pub struct MachineSnapshot {
 pub(crate) fn snapshot(shared: &Arc<Shared>) -> MachineSnapshot {
     let binding = shared.broker.signed_in_binding();
     let access = shared.agents.current_access();
-    let state = shared.places.lock().unwrap();
+    let state = shared.places();
     let enabled = shared.capabilities().personal_computers;
     let personal = match (binding, access) {
-        (Some(account), Some(access)) if enabled => {
+        (Some(account), Some(access)) if enabled && state.belongs_to(&account) => {
             project(shared, &account, &access.servers, &state)
         }
         _ => vec![],
@@ -213,6 +220,7 @@ fn computer(
                 device: device.id.clone(),
                 registration: device.registration().to_owned(),
                 folder: f.id.clone(),
+                revision: f.revision,
                 is_home: f.is_home,
                 name: f.name.clone(),
                 host: device.name.clone(),
@@ -245,14 +253,12 @@ impl SharedFolder {
             .filter(|s| s.broker.signed_in_binding().as_ref() == Some(&self.account))
             .ok_or_else(unavailable)?;
         shared
-            .places
-            .lock()
-            .unwrap()
+            .places()
             .peers
             .peer(&self.device)
             .filter(|v| v.device.registration() == self.registration)
             .and_then(|v| v.path(&self.folder, need))
-            .filter(|f| f.is_home == self.is_home)
+            .filter(|f| f.revision == self.revision && f.is_home == self.is_home)
             .ok_or_else(unavailable)?;
         Ok(shared)
     }

@@ -207,10 +207,10 @@ impl Mobile {
         account::refresh_computers(&self.shared);
     }
     pub fn load_state(&self) -> LoadState {
-        self.shared.places.lock().unwrap().load.clone()
+        self.shared.places().load.clone()
     }
     pub fn spaces(&self) -> Vec<SpaceInfo> {
-        self.shared.places.lock().unwrap().spaces.clone()
+        self.shared.places().spaces.clone()
     }
     pub fn machine_snapshot(&self) -> MachineSnapshot {
         personal::snapshot(&self.shared)
@@ -220,7 +220,7 @@ impl Mobile {
         personal::catalog(self.shared.clone()).await
     }
     pub fn computers(&self) -> Vec<ComputerInfo> {
-        self.shared.places.lock().unwrap().computers.clone()
+        self.shared.places().computers.clone()
     }
     /// Older clients create in the default organization only.
     pub async fn create_computer(

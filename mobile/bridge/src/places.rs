@@ -115,6 +115,7 @@ struct SessionDirectory {
 }
 
 pub(crate) struct State {
+    login: Option<Binding>,
     pub peers: po_client::application::computers::directory::ComputerDirectory,
     sessions: std::collections::HashMap<String, SessionDirectory>,
     pub load: LoadState,
@@ -128,6 +129,7 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            login: None,
             peers: Default::default(),
             sessions: Default::default(),
             load: LoadState::default(),
@@ -154,25 +156,45 @@ fn binding(shared: &Shared) -> Option<Binding> {
     shared.broker.signed_in_binding()
 }
 
+impl State {
+    pub(crate) fn belongs_to(&self, login: &Binding) -> bool {
+        self.login.as_ref() == Some(login)
+    }
+
+    fn reset(&mut self, login: Option<Binding>) {
+        self.memberships.ensure_for_binding(true, false, false, true, None);
+        self.generation += 1;
+        self.load = LoadState::Idle;
+        self.sessions.clear();
+        self.peers.reset();
+        self.spaces.clear();
+        self.computers.clear();
+        self.login = login;
+    }
+}
+
+impl Shared {
+    /// The account event arrives asynchronously. A synchronous snapshot or
+    /// file/screen request in that gap must never use the previous account.
+    pub(crate) fn places(&self) -> std::sync::MutexGuard<'_, State> {
+        let mut state = self.places.lock().unwrap();
+        let login = binding(self);
+        if state.login != login {
+            state.reset(login);
+        }
+        state
+    }
+}
+
 pub(crate) fn clear(shared: &Shared) {
-    let mut p = shared.places.lock().unwrap();
-    p.memberships
-        .ensure_for_binding(true, false, false, true, None);
-    let generation = p.generation + 1;
-    p.load = LoadState::Idle;
-    p.sessions.clear();
-    p.peers.reset();
-    p.spaces.clear();
-    p.computers.clear();
-    p.generation = generation;
-    drop(p);
+    shared.places.lock().unwrap().reset(binding(shared));
     shared.events.changed(Change::Computers);
 }
 
 pub(crate) fn refresh(shared: &Arc<Shared>) {
     let Some(binding) = binding(shared) else { return };
     if !shared.capabilities().cloud_computers {
-        let mut state = shared.places.lock().unwrap();
+        let mut state = shared.places();
         state.generation += 1;
         state.spaces.clear();
         state.computers.clear();
@@ -183,7 +205,8 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
         return;
     }
     let (generation, machines_job) = {
-        let mut p = shared.places.lock().unwrap();
+        let mut p = shared.places();
+        if !p.belongs_to(&binding) { return; }
         p.generation += 1;
         p.load = LoadState::Loading;
         let step = p.memberships.ensure_for_binding(
@@ -206,7 +229,7 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
         let machines_done = machines_job.map(|job| job.run());
         let projects_res =
             catalog::read_projects(&s.broker, &binding).map_err(|e| format!("{e:?}"));
-        let mut p = s.places.lock().unwrap();
+        let mut p = s.places();
         if p.generation != generation || self::binding(&s).as_ref() != Some(&binding) {
             return;
         }
@@ -317,7 +340,8 @@ pub(crate) fn create_computer(
         return Err(failed("Sign in to make a cloud computer."));
     };
     let space = {
-        let p = shared.places.lock().unwrap();
+        let p = shared.places();
+        if !p.belongs_to(&binding) { return Err(failed("Account changed.")); }
         space_for_new(&p.spaces, organization).map(|s| (s.id.clone(), s.name.clone()))
     };
     let Some((space_id, space_name)) = space else {
@@ -340,7 +364,7 @@ pub(crate) fn create_computer(
         .create_project_with_appearance(name, &space_id, operation, Some(&identity.to_cloud_appearance()))
         .map_err(|e| failed(create_error(&e)))?;
 
-    let mut p = shared.places.lock().unwrap();
+    let mut p = shared.places();
     if self::binding(shared).as_ref() != Some(&binding) {
         return Err(failed("Account changed."));
     }
@@ -404,7 +428,7 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
     let Some(account) = binding(shared) else { return };
     let Some(access) = shared.agents.current_access() else { return };
     {
-        let mut p = shared.places.lock().unwrap();
+        let mut p = shared.places();
         if binding(shared).as_ref() != Some(&account) { return; }
         let slot = p.sessions.entry(computer_id.clone()).or_default();
         if slot.loading {
@@ -431,7 +455,7 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
                 None => Ok(Vec::new()),
             }
         });
-        let mut p = s.places.lock().unwrap();
+        let mut p = s.places();
         if binding(&s).as_ref() != Some(&account) { return; }
         let Some(slot) = p.sessions.get_mut(&computer_id) else { return };
         // Never replace a good directory with an incomplete page or a network error.
@@ -454,7 +478,7 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
 }
 
 pub(crate) fn sessions_loading(shared: &Shared, computer_id: &str) -> bool {
-    shared.places.lock().unwrap().sessions.get(computer_id).is_some_and(|slot| slot.loading)
+    shared.places().sessions.get(computer_id).is_some_and(|slot| slot.loading)
 }
 
 fn read_directory(
@@ -488,7 +512,7 @@ fn read_directory(
 }
 
 pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
-    shared.places.lock().unwrap().sessions.get(computer_id)
+    shared.places().sessions.get(computer_id)
         .map(|slot| slot.rows.clone()).unwrap_or_default()
 }
 

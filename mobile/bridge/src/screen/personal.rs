@@ -42,7 +42,10 @@ impl Personal {
             .broker
             .signed_in_binding()
             .ok_or(MobileError::Configuration)?;
-        let client = shared.places.lock().unwrap().peers.peer(&device)
+        let client = shared
+            .places()
+            .peers
+            .peer(&device)
             .and_then(|p| ScreenClient::for_device(p.device))
             .ok_or_else(|| MobileError::Failed { reason: "Computer unavailable.".into() })?;
         let peer = Self {
@@ -66,9 +69,7 @@ impl Personal {
     pub(super) fn current(&self, shared: &Shared) -> bool {
         shared.broker.signed_in_binding().as_ref() == Some(&self.account)
             && shared
-                .places
-                .lock()
-                .unwrap()
+                .places()
                 .peers
                 .peer(&self.device)
                 .is_some_and(|p| ScreenClient::for_device(p.device).as_ref() == Some(&self.client))
