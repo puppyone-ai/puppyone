@@ -27,8 +27,7 @@ const MAX_LINE: usize = 1024 * 1024;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_CLIENTS: usize = 4;
-/// Bump on incompatible control or local engine changes, independent of app releases.
-pub const HOST_PROTOCOL: u64 = 1;
+pub use po_transport::control::HOST_PROTOCOL;
 
 /// `hostControlPaths`: a long state directory gets a short socket in a
 /// private directory of this user's home instead (104 bytes on macOS).

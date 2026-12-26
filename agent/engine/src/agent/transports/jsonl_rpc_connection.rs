@@ -99,13 +99,13 @@ pub struct ProcessIo {
 pub type Spawner = Rc<dyn Fn(&ConnectionOptions) -> AgentResult<ProcessIo>>;
 
 /// Builds a [`Spawner`] that launches every native Agent process inside
-/// `po_workspace::workspace::hosts::exec::FolderSandbox` (macOS Seatbelt /
+/// `po_platform::platform::sandbox::FolderSandbox` (macOS Seatbelt /
 /// Linux bubblewrap) confined to `folder_root`.
 ///
 /// Fails closed immediately if no operating-system sandbox mechanism is
 /// available ("there is no unsandboxed tier").
 pub fn sandboxed_agent_spawner(launcher: &str, folder_root: PathBuf) -> AgentResult<Spawner> {
-    use po_workspace::workspace::hosts::exec::FolderSandbox;
+    use po_platform::platform::sandbox::FolderSandbox;
 
     let home = crate::platform::paths::home_dir();
     let app_data = vec![

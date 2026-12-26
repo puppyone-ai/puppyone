@@ -122,8 +122,8 @@ fn identity_for_binding(binding: &Binding) -> DeviceIdentity {
 pub(super) fn client_identity(broker: &Broker, binding: &Binding) -> DeviceIdentity {
     DeviceIdentity::new(
         broker
-            .computer_profile
-            .clone()
+            .computer_profile()
+            .map(Path::to_path_buf)
             .unwrap_or_else(crate::platform::paths::data_dir)
             .join("client-access")
             .join("identity.json"),
@@ -174,7 +174,7 @@ pub fn caller_headers_for_account(
     };
     let name = crate::platform::environment::hostname();
     let name = if name.trim().is_empty() { "PuppyOne" } else { &name };
-    let cli_name = broker.computer_profile.as_ref().map(|_| format!("{name} (Computer CLI)"));
+    let cli_name = broker.computer_profile().map(|_| format!("{name} (Computer CLI)"));
     let name = cli_name.as_deref().unwrap_or(name);
     let mut refused = None;
     let owner = identity.register_client(&binding.user, name, platform, |body| {

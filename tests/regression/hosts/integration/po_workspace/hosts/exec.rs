@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 use core::prelude::v1::test;
 
 /// The profile allows writing only the folder, temporaries, caches and

@@ -79,7 +79,7 @@ fn legacy_hooks() {
         },
     );
     // A host Agent session whose request names no provider runs Pi.
-    crate::workspace::hosts::protocol::install_default_agent_launcher(pi::spec::CANONICAL_ID);
+    po_transport::protocol::install_default_agent_launcher(pi::spec::CANONICAL_ID);
 }
 
 #[cfg(test)]

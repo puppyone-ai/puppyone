@@ -48,7 +48,7 @@ fn managed_cloud_wire_contract() {
     assert_eq!(cases.len(), 16);
     if let Ok(encoded) = std::env::var("PUPPYONE_TEST_AI_REFUSAL") {
         let value = serde_json::from_str(&encoded).unwrap();
-        let error = crate::cloud::auth::completion_refusal(422, &value, None);
+        let error = po_transport::auth::completion_refusal(422, &value, None);
         assert!(managed_refusal(error).contains("request is not valid"));
         println!("PUPPYONE_WIRE={}", json!(cases));
     }
@@ -86,8 +86,8 @@ fn an_oversized_managed_request_is_refused_before_it_is_sent() {
         fn current(
             &self,
         ) -> Option<(
-            std::sync::Arc<crate::cloud::auth::Broker>,
-            crate::cloud::auth::model::Binding,
+            std::sync::Arc<po_transport::auth::Broker>,
+            po_transport::auth::model::Binding,
         )> {
             self.0.store(true, std::sync::atomic::Ordering::SeqCst);
             None
@@ -118,7 +118,7 @@ fn an_oversized_managed_request_is_refused_before_it_is_sent() {
 /// its reference; prose and unknown codes never surface.
 #[test]
 fn a_reviewed_refusal_reads_as_words_with_its_reference() {
-    use crate::cloud::auth::{
+    use po_transport::auth::{
         Error,
         model::{Diagnostic, RequestId},
     };

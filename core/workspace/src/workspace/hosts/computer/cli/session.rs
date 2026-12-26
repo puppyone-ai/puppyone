@@ -1,93 +1,20 @@
 //! A local adapter owns a private, replaceable index of the current turn's
 //! leases. No login credentials, tokens or tool arguments live in the index.
-use super::{ComputerShell, Target, fs, invoke};
+use super::{ComputerShell, Target, invoke};
 use crate::agent::contract::session_port::ComputerReferences;
 use crate::platform::{
-    environment,
     process::{COMPUTER_CONTEXT_ENV, MANAGED_AGENT_ENV},
 };
 use crate::workspace::hosts::remote::Device;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
     io::{self, Read, Write},
     path::Path,
 };
 
-const INDEX: &str = "selection.json";
-const PREFIX: &str = "po-chat-";
+pub use crate::platform::computer_context::ChatSession;
+use crate::platform::computer_context::{INDEX, PREFIX};
 const UNAVAILABLE: &str = "No active Computer CLI context. No command was sent.";
-
-pub struct ChatSession(tempfile::TempDir);
-
-impl ChatSession {
-    pub(super) fn new() -> io::Result<Self> {
-        let session = Self(
-            tempfile::Builder::new()
-                .prefix(PREFIX)
-                .rand_bytes(20)
-                .tempdir()?,
-        );
-        fs::set_private_dir_permissions(session.0.path())?;
-        Ok(session)
-    }
-
-    pub(super) fn directory(&self) -> &Path {
-        self.0.path()
-    }
-
-    pub fn open(readiness: &mut Value) -> io::Result<Self> {
-        let session = Self::new()?;
-        let dir = session
-            .directory()
-            .to_str()
-            .ok_or(io::ErrorKind::InvalidData)?;
-        let mut env = readiness
-            .get("environment")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let path = env
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
-            .and_then(|(_, v)| v.as_str())
-            .map(std::ffi::OsString::from)
-            .unwrap_or_else(environment::search_path);
-        let path = environment::computer_cli_path(&path)
-            .and_then(|p| p.into_string().ok())
-            .ok_or(io::ErrorKind::NotFound)?;
-        env.retain(|k, _| {
-            !k.eq_ignore_ascii_case("PATH") && !k.eq_ignore_ascii_case(COMPUTER_CONTEXT_ENV)
-        });
-        env.insert("PATH".into(), Value::String(path));
-        env.insert(COMPUTER_CONTEXT_ENV.into(), Value::String(dir.into()));
-        readiness["environment"] = Value::Object(env);
-        Ok(session)
-    }
-
-    pub fn clear(&self) -> io::Result<()> {
-        match std::fs::remove_file(self.0.path().join(INDEX)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other,
-        }
-    }
-
-    pub fn bind(&self, selection: &ComputerReferences) -> io::Result<()> {
-        self.clear()?;
-        if !selection.valid()
-            || selection
-                .entries()
-                .iter()
-                .any(|r| Path::new(&r.endpoint).parent() != self.0.path().parent())
-        {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let mut file = tempfile::NamedTempFile::new_in(self.0.path())?;
-        serde_json::to_writer(&mut file, selection)?;
-        file.persist_noclobber(self.0.path().join(INDEX))?;
-        Ok(())
-    }
-}
 
 pub struct Managed(Option<ComputerReferences>);
 

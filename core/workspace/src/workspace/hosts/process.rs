@@ -24,10 +24,7 @@ pub fn is_server_argument(arg: &str) -> bool {
 /// The login entry's label (a per-user LaunchAgent).
 pub const LAUNCH_AGENT_LABEL: &str = "ai.puppyone.gpui.host";
 
-/// `hostServiceStateDir`: the host's own state, beside the App's.
-pub fn state_dir(app_data: &Path) -> PathBuf {
-    app_data.join("host-service")
-}
+pub use po_transport::profile::state_dir;
 
 /// Exclusive ownership of a local Host role. During concurrent subprocess
 /// launches a fork can briefly retain a duplicate of the descriptor. Release
@@ -163,7 +160,7 @@ impl ServerModules {
         let Some(files) = self.files else {
             return Default::default();
         };
-        let mut access = super::access::FolderAccess::for_host(
+        let mut access = super::access::FolderAccess::for_server(
             (files.available)(),
             sandbox,
             authority,

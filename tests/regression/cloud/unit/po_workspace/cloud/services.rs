@@ -388,3 +388,16 @@ fn creation_rejects_a_different_owner_or_computer() {
         );
     }
 }
+
+#[test]
+fn a_seat_purchase_requires_the_explicit_conflict_status() {
+    use crate::cloud::auth::Error;
+    for status in [403, 409, 503] {
+        let error = crate::workspace::cloud::services::Error::from_auth(Error::Response(
+            status,
+            Some("seat_purchase_required"),
+            Default::default(),
+        ));
+        assert_eq!(error.seat_purchase_required(), status == 409);
+    }
+}

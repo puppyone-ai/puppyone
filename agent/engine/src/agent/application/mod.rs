@@ -1,6 +1,7 @@
 //! `electron/main/agent/application`: the provider-neutral Agent service
 //! and the coordinators it is composed from.
 pub mod agent_event_journal;
+pub mod artifact_discovery;
 pub mod agent_input_policy;
 pub mod agent_reference_policy;
 pub mod agent_requests;

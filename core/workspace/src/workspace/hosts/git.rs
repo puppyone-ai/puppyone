@@ -15,28 +15,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// One named operation (`{op, paths?, path?, scope?, commit?, message?}`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct GitRequest {
-    pub op: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub paths: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub commit: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-}
-/// The reads; everything else changes the repository and is never replayed.
-pub const READS: [&str; 4] = ["status", "graph", "commit_detail", "file_diff"];
-impl GitRequest {
-    pub fn reads(&self) -> bool {
-        READS.contains(&self.op.as_str())
-    }
-}
+pub use super::protocol::{GitRequest, READS};
 const MAX_PATHS: usize = 1000;
 
 /// Runs `git` for a folder under this computer's policy.

@@ -1,9 +1,9 @@
-pub use po_workspace::workspace::model_connections::{
+pub use po_transport::model_connections::{
     CatalogStatus, ComputeAccount, ComputeAccountRef, ConnectionCatalog, ManagedComputeSnapshot,
     ModelConnectionSnapshot, NoComputeAccount, catalog_revision, config_generation, configuration,
     connection_catalog, drivers, managed, product_connection_id, schema, snapshot, wallet,
 };
-pub mod host_access;
+pub mod server_access;
 /// The Cloud's PuppyOne compute for a Host, in memory, for tests.
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake_managed_cloud;

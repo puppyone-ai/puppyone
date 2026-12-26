@@ -29,7 +29,7 @@ canonical = [
 
 # Longest-prefix-first mapping from repository-relative Rust paths to canonical domains.
 [domains.path_prefixes]
-"core/workspace/src/workspace/model_connections/" = "model-connections"
+"shared/rust/transport/src/model_connections/" = "model-connections"
 "agent/providers/src/agent/model_connections" = "model-connections"
 "agent/providers/src/agent/" = "agent"
 "agent/providers/src/" = "agent"
@@ -42,6 +42,7 @@ canonical = [
 "desktop/app/src/features/session_ports/" = "chat"
 "client/src/features/chat_session/" = "chat"
 "client/src/features/session_ports/" = "chat"
+"shared/rust/transport/src/auth/" = "cloud"
 "core/workspace/src/cloud/" = "cloud"
 "core/workspace/src/workspace/cloud/" = "cloud"
 "client/src/features/cloud/" = "cloud"
@@ -55,6 +56,7 @@ canonical = [
 "shared/rust/contracts/src/text.rs" = "editor"
 "desktop/file-bench/src/bench.rs" = "editor"
 "desktop/file-bench/" = "editor"
+"shared/rust/transport/" = "hosts"
 "core/workspace/src/workspace/hosts/" = "hosts"
 "desktop/app/src/features/computers/" = "hosts"
 "desktop/app/src/features/model_connections/" = "model-connections"

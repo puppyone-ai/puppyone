@@ -8,7 +8,7 @@ mod e2e_live_tests;
 pub mod files_browser;
 pub mod hosts;
 pub mod machine;
-pub mod model_connections;
+pub use po_transport::model_connections;
 pub use po_contracts::workspace::contracts;
 mod file_window;
 mod local;

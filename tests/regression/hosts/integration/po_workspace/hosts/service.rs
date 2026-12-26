@@ -380,7 +380,7 @@ fn signed_personal_home_serves_owner_files_and_agent_without_restoring_a_removed
         Some(Arc::new(|_| Arc::new(Unreachable))),
         Arc::new(|| Box::new(MemoryKeys::default())),
         None,
-        FolderAccess::for_host(true, false, AgentAuthority::PersonalOwner, true),
+        FolderAccess::for_server(true, false, AgentAuthority::PersonalOwner, true),
         AgentAuthority::PersonalOwner,
         super::super::process::ServerModules {
             execute: Some(Arc::new(super::super::testing::Plain)),

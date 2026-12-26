@@ -730,6 +730,14 @@ pub fn is_known_installation_id(id: &str) -> bool {
     local_installation_ids().iter().any(|known| known == id)
 }
 
+/// Whether `name` is an Agent launcher this host accepts (never the shell).
+pub fn is_agent_launcher(name: &str) -> bool {
+    name != "shell"
+        && terminal_provider_ids()
+            .iter()
+            .any(|id| id == name)
+}
+
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/agent/unit/po_contracts/contract/provider_catalog.rs"]
 mod unit_tests;

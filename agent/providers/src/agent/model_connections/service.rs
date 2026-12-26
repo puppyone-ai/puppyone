@@ -15,7 +15,7 @@
 //!   disabling Payments immediately interrupts in-flight inference.
 use super::configuration::{self, ModelConnection};
 use super::drivers::{self, Candidate, CatalogModel};
-use super::host_access::{ServerAccess, ServerManagedGateway, ServerSession};
+use super::server_access::{ServerAccess, ServerManagedGateway, ServerSession};
 use super::managed::{
     BrokerManagedGateway, ManagedCore, ManagedGateway, ManagedSession, Purchase, REFRESH_INTERVAL,
     run_checkout, run_purchase, run_receipt, run_refresh,
@@ -23,7 +23,7 @@ use super::managed::{
 use super::schema::{connection_error, model_route, parse_model_route};
 use super::snapshot::{CatalogStatus, ConnectionCatalog, ModelConnectionSnapshot, TopUp};
 use crate::agent::domain::agent_error::AgentResult;
-use crate::cloud::auth::{Broker, Cancellation, model::Binding};
+use po_transport::auth::{Broker, Cancellation, model::Binding};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -507,8 +507,8 @@ impl ModelConnectionService {
         reservation_id: &str,
         model_id: &str,
     ) {
-        let key = crate::cloud::auth::reservation::key(binding);
-        crate::cloud::auth::reservation::note(binding, reservation_id, model_id);
+        let key = po_transport::auth::reservation::key(binding);
+        po_transport::auth::reservation::note(binding, reservation_id, model_id);
         let mut state = self.state.lock().unwrap();
         if state
             .managed
@@ -1096,7 +1096,7 @@ pub fn resolve_from_service(
     )
 }
 
-impl po_workspace::workspace::model_connections::ModelConnectionsPort for ModelConnectionService {
+impl po_transport::model_connections::ModelConnectionsPort for ModelConnectionService {
     fn as_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync> {
         self
     }
@@ -1131,14 +1131,14 @@ impl po_workspace::workspace::model_connections::ModelConnectionsPort for ModelC
     fn refresh_connection(
         self: Arc<Self>,
         id: String,
-    ) -> po_workspace::workspace::model_connections::BoxedResultFuture<Vec<CatalogModel>> {
+    ) -> po_transport::model_connections::BoxedResultFuture<Vec<CatalogModel>> {
         Box::pin(async move { ModelConnectionService::refresh_connection(&self, &id).await })
     }
     fn verify_model(
         self: Arc<Self>,
         id: String,
         model_id: String,
-    ) -> po_workspace::workspace::model_connections::BoxedResultFuture<()> {
+    ) -> po_transport::model_connections::BoxedResultFuture<()> {
         Box::pin(async move { ModelConnectionService::verify_model(&self, &id, &model_id).await })
     }
     fn resume_top_up(self: Arc<Self>, session_key: &str) -> Option<String> {

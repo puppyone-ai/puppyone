@@ -54,7 +54,9 @@ pub mod project_activity;
 pub mod proxy;
 pub mod repository_import;
 #[cfg(unix)]
+pub mod sandbox;
 pub mod single_instance;
+pub mod computer_context;
 pub mod stdio_guard;
 pub mod svg;
 pub mod tasks;

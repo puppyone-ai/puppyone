@@ -32,7 +32,7 @@ pub fn personal_host(
     sandbox: Option<super::exec::Mechanism>,
 ) -> Arc<super::service::ServerService> {
     let authority = super::access::AgentAuthority::PersonalOwner;
-    let access = super::access::FolderAccess::for_host(true, sandbox.is_some(), authority, true);
+    let access = super::access::FolderAccess::for_server(true, sandbox.is_some(), authority, true);
     let mut host = super::service::ServerService::with_access(
         dir,
         app_data,

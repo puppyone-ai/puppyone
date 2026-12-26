@@ -17,7 +17,7 @@ po-agent = { path = "../engine" }
 po-contracts = { path = "../../shared/rust/contracts" }
 po-platform = { path = "../../shared/rust/platform" }
 po-provider-catalog = { path = "../provider-catalog" }
-po-workspace = { path = "../../core/workspace" }
+po-transport = { path = "../../shared/rust/transport" }
 base64 = "0.22"
 blake3 = "1.8"
 cap-std = "3.4"
@@ -48,7 +48,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
 [features]
-dev-capture = ["po-agent/dev-capture", "po-platform/dev-capture", "po-workspace/dev-capture"]
-test-support = ["dep:ctor", "po-agent/test-support", "po-contracts/test-support", "po-workspace/test-support"]
-native-probes = ["dev-capture", "po-agent/native-probes", "po-platform/native-probes", "po-workspace/native-probes"]
-live-tests = ["test-support", "po-agent/live-tests", "po-workspace/live-tests"]
+dev-capture = ["po-agent/dev-capture", "po-platform/dev-capture", "po-transport/dev-capture"]
+test-support = ["dep:ctor", "po-agent/test-support", "po-contracts/test-support", "po-transport/test-support"]
+native-probes = ["dev-capture", "po-agent/native-probes", "po-platform/native-probes"]
+live-tests = ["test-support", "po-agent/live-tests"]

@@ -14,16 +14,7 @@ use std::{
     sync::Mutex,
 };
 
-/// What may run in a folder for the owner's other computers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Execution {
-    #[serde(default)]
-    pub terminal: bool,
-    #[serde(default)]
-    pub git: bool,
-    #[serde(default)]
-    pub agent: bool,
-}
+pub use super::access::Execution;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {

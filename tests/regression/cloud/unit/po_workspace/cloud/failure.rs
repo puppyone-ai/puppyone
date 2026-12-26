@@ -161,7 +161,7 @@ fn workspace_failures_say_what_to_do_next() {
         assert_eq!(x.reason, Some(reason), "{reason}");
     }
     // The provider's own refusals carry their codes.
-    let cause = from_auth(&AuthError::Service(409, ServiceCode::GenerationChanged));
+    let cause = from_auth(&AuthError::Service(409, crate::cloud::auth::ServiceCode::GenerationChanged));
     assert_eq!(cause.reason, Some("workbench_generation_changed"));
     let diagnostic = crate::cloud::auth::model::Diagnostic::read(
         &serde_json::json!({"data": {"code": "workbench_disk_lost", "retryable": false}}),

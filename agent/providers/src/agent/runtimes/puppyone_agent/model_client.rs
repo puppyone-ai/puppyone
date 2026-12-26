@@ -49,7 +49,7 @@ pub async fn complete_with_cancel(
     account: &dyn crate::agent::model_connections::ComputeAccount,
     context: &[Value],
     tool_schema: Value,
-    lease_cancel: Option<crate::cloud::auth::Cancellation>,
+    lease_cancel: Option<po_transport::auth::Cancellation>,
     delta: impl FnMut(&str, &str),
 ) -> Result<Completion, String> {
     let body = completion_body(&connection.model, context, tool_schema);
@@ -92,7 +92,7 @@ async fn stream_body(
     account: &dyn crate::agent::model_connections::ComputeAccount,
     body: Value,
     timeout: std::time::Duration,
-    lease_cancel: Option<crate::cloud::auth::Cancellation>,
+    lease_cancel: Option<po_transport::auth::Cancellation>,
     mut delta: impl FnMut(&str, &str),
 ) -> Result<Completion, String> {
     if lease_cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
@@ -210,7 +210,7 @@ const MANAGED_REQUEST_LIMIT: usize = 512 * 1024;
 async fn complete_managed(
     account: &dyn crate::agent::model_connections::ComputeAccount,
     body: Value,
-    lease_cancel: Option<crate::cloud::auth::Cancellation>,
+    lease_cancel: Option<po_transport::auth::Cancellation>,
     mut delta: impl FnMut(&str, &str),
 ) -> Result<Completion, String> {
     let request_id = uuid::Uuid::new_v4().to_string();
@@ -236,7 +236,7 @@ async fn complete_managed(
         crate::localization::t("settings.account.signedOutDetailCompute").to_owned()
     })?;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<ManagedStreamItem, String>>();
-    let cancel = crate::cloud::auth::Cancellation::default();
+    let cancel = po_transport::auth::Cancellation::default();
     let guard = cancel.clone();
     let lease_for_worker = lease_cancel.clone();
     let binding_for_reservation = binding.clone();
@@ -249,26 +249,26 @@ async fn complete_managed(
         }
         let result = broker.completion(&binding, &body, &request_id, &cancel, &mut |event| {
             if lease_for_worker.as_ref().is_some_and(|c| c.is_cancelled()) {
-                return Err(crate::cloud::auth::Error::Cancelled);
+                return Err(po_transport::auth::Error::Cancelled);
             }
             match event {
                 // Its receipt is read after the wallet refreshes.
-                crate::cloud::auth::StreamEvent::Reservation(id) => {
-                    crate::cloud::auth::reservation::note(&binding, id, &model);
+                po_transport::auth::StreamEvent::Reservation(id) => {
+                    po_transport::auth::reservation::note(&binding, id, &model);
                     let _ = sink_tx.send(Ok(ManagedStreamItem::Reservation(
                         id.to_owned(),
                         model.clone(),
                     )));
                 }
-                crate::cloud::auth::StreamEvent::Data(bytes) => {
+                po_transport::auth::StreamEvent::Data(bytes) => {
                     if sink_tx
                         .send(Ok(ManagedStreamItem::Data(bytes.to_vec())))
                         .is_err()
                     {
-                        return Err(crate::cloud::auth::Error::Cancelled);
+                        return Err(po_transport::auth::Error::Cancelled);
                     }
                 }
-                crate::cloud::auth::StreamEvent::Connected => {}
+                po_transport::auth::StreamEvent::Connected => {}
             }
             Ok(())
         });
@@ -284,7 +284,7 @@ async fn complete_managed(
     // Dropping the turn cancels the request and notifies the wallet to refresh
     // balance & settled usage receipt.
     struct Stop<'a> {
-        cancel: crate::cloud::auth::Cancellation,
+        cancel: po_transport::auth::Cancellation,
         account: &'a dyn crate::agent::model_connections::ComputeAccount,
     }
     impl Drop for Stop<'_> {
@@ -335,11 +335,11 @@ const REFUSAL_BYTES: usize = 64 * 1024;
 /// never charged); nothing else is replayed.
 async fn complete_host(
     account: &dyn crate::agent::model_connections::ComputeAccount,
-    access: std::sync::Arc<crate::agent::model_connections::host_access::ServerAccess>,
-    binding: crate::cloud::auth::model::Binding,
+    access: std::sync::Arc<crate::agent::model_connections::server_access::ServerAccess>,
+    binding: po_transport::auth::model::Binding,
     body: Value,
     request_id: String,
-    lease_cancel: Option<crate::cloud::auth::Cancellation>,
+    lease_cancel: Option<po_transport::auth::Cancellation>,
     mut delta: impl FnMut(&str, &str),
 ) -> Result<Completion, String> {
     use std::time::Duration;
@@ -414,7 +414,7 @@ async fn complete_host(
         })
         .await;
         let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        return Err(managed_refusal(crate::cloud::auth::completion_refusal(
+        return Err(managed_refusal(po_transport::auth::completion_refusal(
             status,
             &value,
             reference.as_deref(),
@@ -450,8 +450,8 @@ enum ManagedStreamItem {
 
 /// What a refused managed request says: the service's reviewed code as
 /// words, and its reference, never the service's own prose.
-fn managed_refusal(error: crate::cloud::auth::Error) -> String {
-    use crate::cloud::auth::Error;
+fn managed_refusal(error: po_transport::auth::Error) -> String {
+    use po_transport::auth::Error;
     let (code, reference) = match error {
         Error::Cancelled => return "Turn stopped".to_owned(),
         Error::Response(_, Some(code), diagnostic) if code.starts_with("ai_") => {

@@ -19,8 +19,7 @@ const fn build_flag_on(value: Option<&str>) -> bool {
     }
 }
 
-pub mod access;
-pub mod agent_session;
+pub use po_transport::{access, agent_session, identity, protocol};
 pub mod clients;
 pub mod computer;
 pub mod connector;
@@ -32,10 +31,8 @@ pub(crate) mod e2e_live_tests;
 pub mod exec;
 pub mod files;
 pub mod git;
-pub mod identity;
 pub mod lines;
 pub mod process;
-pub mod protocol;
 pub mod registry;
 pub mod remote;
 pub mod screen;

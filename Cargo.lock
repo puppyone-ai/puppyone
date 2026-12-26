@@ -7150,7 +7150,6 @@ dependencies = [
  "libc",
  "po-contracts",
  "po-platform",
- "po-workspace",
  "regex",
  "serde",
  "serde_json",
@@ -7429,7 +7428,7 @@ dependencies = [
  "po-contracts",
  "po-platform",
  "po-provider-catalog",
- "po-workspace",
+ "po-transport",
  "regex",
  "serde",
  "serde_json",
@@ -7540,6 +7539,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "po-transport"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "base64",
+ "blake3",
+ "chrono",
+ "futures-util",
+ "getrandom 0.3.4",
+ "httparse",
+ "po-contracts",
+ "po-platform",
+ "regex",
+ "russh",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "url",
+ "uuid",
+ "zed-reqwest",
+ "zeroize",
+]
+
+[[package]]
 name = "po-ui"
 version = "0.1.0"
 dependencies = [
@@ -7597,6 +7624,7 @@ dependencies = [
  "notify",
  "po-contracts",
  "po-platform",
+ "po-transport",
  "portable-pty",
  "rcgen",
  "regex",

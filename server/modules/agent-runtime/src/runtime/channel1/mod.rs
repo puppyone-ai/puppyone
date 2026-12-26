@@ -1,7 +1,7 @@
 //! Server-owned Channel 1 service. Both transports call the same handler.
 use crate::workspace::hosts::agent_session::protocol;
 
-use crate::workspace::hosts::agent_session::artifact_discovery;
+use crate::agent::application::artifact_discovery;
 pub mod server;
 
 pub use server::{

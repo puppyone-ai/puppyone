@@ -26,7 +26,7 @@ use crate::agent::contract::session_port::{
     ArtifactSource, extract_explicit_markdown_artifact_paths, normalize_artifact_rel_path,
 };
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use po_workspace::workspace::hosts::agent_session::{PendingArtifactSnapshot, can_scan};
+use crate::agent::application::artifact_discovery::{PendingArtifactSnapshot, can_scan};
 use crate::agent::domain::agent_events::redact_secret_text;
 use crate::agent::domain::agent_session_control::is_agent_execution_settled;
 use crate::agent::domain::agent_session_model::{
@@ -276,7 +276,7 @@ impl AgentSessionRuntime {
         // Bind the child process to this Chat only. An absent sibling must
         // not prevent ordinary chat startup or enable personal CLI access.
         let cli = if sandbox_folder_root.is_none() && crate::platform::process::supports_chat_cli() {
-            po_workspace::workspace::hosts::computer::cli::ChatSession::open(&mut readiness).ok()
+            po_platform::platform::computer_context::ChatSession::open(&mut readiness).ok()
         } else {
             None
         };

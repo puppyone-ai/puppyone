@@ -722,7 +722,7 @@ fn channel1_local_socket_covers_all_8_session_operations() {
 /// that keeps running, as a real Agent's does.)
 #[test]
 fn a_turn_walks_its_workspace_once_each_way_and_the_receipt_does_not_wait() {
-    use crate::workspace::hosts::agent_session::artifact_discovery::scan_observer;
+    use crate::agent::application::artifact_discovery::scan_observer;
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     let workspace = dir.path().join("workspace");

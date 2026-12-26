@@ -88,7 +88,7 @@ pub struct SessionState {
     /// provider-agnostic Turn FS-Diff artifact discovery on turn completion
     /// (walked off-thread with a bounded wait at turn completion).
     pub active_turn_artifact_snapshot:
-        Option<po_workspace::workspace::hosts::agent_session::PendingArtifactSnapshot>,
+        Option<crate::agent::application::artifact_discovery::PendingArtifactSnapshot>,
     /// `true` when this session was initiated remotely and its native CLI
     /// process runs inside `exec::FolderSandbox`. Remote guests may submit new
     /// turns ONLY to sandboxed sessions; unsandboxed local sessions allow
@@ -132,7 +132,7 @@ pub struct AgentSession {
     state: RefCell<SessionState>,
     // Private to this adapter generation. Never serialized into a Chat or the provider request.
     pub(crate) computer_cli:
-        RefCell<Option<po_workspace::workspace::hosts::computer::cli::ChatSession>>,
+        RefCell<Option<po_platform::platform::computer_context::ChatSession>>,
 }
 
 pub type SessionRef = Rc<AgentSession>;

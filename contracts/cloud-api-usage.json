@@ -22,41 +22,41 @@
       "method": "GET",
       "path": "/api/v1/ai/balance",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:1027",
-        "core/workspace/src/workspace/model_connections/configuration.rs:365",
-        "core/workspace/src/workspace/model_connections/managed.rs:467",
-        "desktop/app/src/features/model_connections/managed/mod.rs:385"
+        "desktop/app/src/features/model_connections/managed/mod.rs:385",
+        "shared/rust/transport/src/auth/service.rs:1032",
+        "shared/rust/transport/src/model_connections/configuration.rs:365",
+        "shared/rust/transport/src/model_connections/managed.rs:467"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/ai/catalog",
       "sources": [
-        "core/workspace/src/workspace/model_connections/configuration.rs:355",
-        "core/workspace/src/workspace/model_connections/managed.rs:456",
-        "desktop/app/src/features/model_connections/managed/mod.rs:376"
+        "desktop/app/src/features/model_connections/managed/mod.rs:376",
+        "shared/rust/transport/src/model_connections/configuration.rs:355",
+        "shared/rust/transport/src/model_connections/managed.rs:456"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/ai/chat/completions",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:660"
+        "shared/rust/transport/src/auth/http.rs:660"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/ai/checkouts",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:549",
-        "desktop/app/src/features/model_connections/managed/mod.rs:565"
+        "desktop/app/src/features/model_connections/managed/mod.rs:565",
+        "shared/rust/transport/src/model_connections/managed.rs:549"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/ai/host/balance",
       "sources": [
-        "core/workspace/src/workspace/model_connections/host_access.rs:244"
+        "shared/rust/transport/src/model_connections/server_access.rs:244"
       ]
     },
     {
@@ -77,30 +77,30 @@
       "method": "GET",
       "path": "/api/v1/ai/purchases/{param}",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:587"
+        "shared/rust/transport/src/model_connections/managed.rs:587"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/ai/trial",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:483",
-        "desktop/app/src/features/model_connections/managed/mod.rs:402"
+        "desktop/app/src/features/model_connections/managed/mod.rs:402",
+        "shared/rust/transport/src/model_connections/managed.rs:483"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/ai/usage/{param}",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:524",
-        "desktop/app/src/features/model_connections/managed/mod.rs:496"
+        "desktop/app/src/features/model_connections/managed/mod.rs:496",
+        "shared/rust/transport/src/model_connections/managed.rs:524"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/auth/config",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:311"
+        "shared/rust/transport/src/auth/http.rs:311"
       ]
     },
     {
@@ -114,7 +114,7 @@
       "method": "POST",
       "path": "/api/v1/auth/initialize",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:512"
+        "shared/rust/transport/src/auth/http.rs:512"
       ]
     },
     {
@@ -242,9 +242,9 @@
       "method": "GET",
       "path": "/api/v1/hosts",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:884",
-        "core/workspace/src/workspace/hosts/remote.rs:525",
-        "desktop/app/src/features/computers/server_connection.rs:1201"
+        "core/workspace/src/workspace/hosts/remote.rs:513",
+        "desktop/app/src/features/computers/server_connection.rs:1201",
+        "shared/rust/transport/src/auth/service.rs:889"
       ]
     },
     {
@@ -279,7 +279,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/access/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:445"
+        "core/workspace/src/workspace/hosts/remote.rs:433"
       ]
     },
     {
@@ -420,7 +420,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:503"
+        "core/workspace/src/workspace/hosts/remote.rs:491"
       ]
     },
     {
@@ -858,26 +858,26 @@
     {
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:978",
+        "core/workspace/src/workspace/hosts/remote.rs:966",
         "core/workspace/src/workspace/hosts/testing.rs:246"
       ]
     },
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:980"
+        "core/workspace/src/workspace/hosts/remote.rs:968"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/signal",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:993"
+        "shared/rust/transport/src/auth/service.rs:998"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/stream",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:946"
+        "shared/rust/transport/src/auth/service.rs:951"
       ]
     }
   ]

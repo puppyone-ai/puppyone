@@ -15,6 +15,7 @@
 //! The access side: a fresh Ed25519 key per connection, the certificate the
 //! Cloud issued for it, and only the host key the Cloud registered for the
 //! device — never trust on first use.
+use super::exec::RunGrant;
 use super::{
     agent_session::{Channel1Handler, RemoteAgentSessionClient},
     files::{FileService, Folders},
@@ -25,7 +26,7 @@ use russh::{
     Channel, ChannelId,
     keys::{
         Certificate, PrivateKey, PublicKey,
-        ssh_key::{self, certificate::CertType, private::Ed25519Keypair},
+        ssh_key::{self, certificate::CertType},
     },
     server::{self, Auth, Msg, Session},
 };
@@ -63,16 +64,7 @@ fn safe_env(name: &str) -> bool {
             .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_uppercase()))
 }
 
-/// A fresh Ed25519 key.
-pub fn new_key() -> PrivateKey {
-    let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed).expect("system randomness");
-    PrivateKey::from(Ed25519Keypair::from_seed(&seed))
-}
-/// The key's public half as an OpenSSH line (`ssh-ed25519 AAAA…`).
-pub fn public_line(key: &PrivateKey) -> String {
-    key.public_key().to_openssh().unwrap_or_default()
-}
+pub use po_transport::ssh::{new_key, public_line};
 
 /// `verifyUserCertificate`: a certificate the host accepts for `device`
 /// and `account` at `now` (Unix seconds).

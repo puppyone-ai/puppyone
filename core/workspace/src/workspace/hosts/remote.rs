@@ -19,25 +19,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 
-/// The runtime the access side's connections live on. Callers outside it
-/// (the editor's workers) wait on it with `block_on`.
-pub fn runtime() -> &'static tokio::runtime::Runtime {
-    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("puppyone-hosts")
-            .enable_all()
-            .build()
-            .expect("hosts runtime")
-    })
-}
+pub use po_transport::relay::runtime;
 
 fn uuid(value: &str) -> bool {
     uuid::Uuid::parse_str(value).is_ok_and(|id| id.hyphenated().to_string() == value.to_lowercase())
@@ -1200,3 +1188,7 @@ impl ServerConnections {
 #[cfg(test)]
 #[path = "../../../../../tests/regression/hosts/integration/po_workspace/hosts/remote.rs"]
 mod integration_tests;
+
+#[cfg(test)]
+#[path = "../../../../../tests/regression/hosts/unit/po_workspace/hosts/selection.rs"]
+mod unit_tests;

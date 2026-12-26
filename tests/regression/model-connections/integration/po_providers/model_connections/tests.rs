@@ -12,7 +12,7 @@ use super::{
     wallet::{ErrorCode, Reason, UsageStatus},
 };
 use crate::agent::contract::protocol::{AgentRequest, AgentResponse, RuntimeQuery};
-use crate::cloud::auth::model::{Binding, Environment};
+use po_transport::auth::model::{Binding, Environment};
 use crate::{AgentHostOptions, start_production_server};
 use reqwest::Method;
 use serde_json::{Value, json};

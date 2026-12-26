@@ -11,7 +11,7 @@
 //!   scope `model-token`), and bills the owner it was provisioned for.
 use super::config::ServerConfig;
 use super::records::{OWNER_HEADER, records_target};
-use crate::agent::model_connections::host_access::{
+use crate::agent::model_connections::server_access::{
     ServerAccess, ServerAccessSource, ServerSession, Issuing, ModelToken, host_binding,
 };
 use crate::workspace::hosts::identity::DeviceIdentity;

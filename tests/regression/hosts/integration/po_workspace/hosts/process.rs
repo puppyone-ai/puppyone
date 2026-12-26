@@ -113,7 +113,7 @@ fn a_host_that_does_not_share_still_answers_and_refuses_sharing() {
 
 /// A second Host for the same App leaves the one already serving alone.
 #[test]
-fn a_second_host_leaves_the_serving_one_alone() {
+fn a_second_server_leaves_the_serving_one_alone() {
     let temp = tempfile::tempdir().unwrap();
     let dir = state_dir(temp.path());
     let host = ServerService::new(dir.clone(), vec![], "0.4.0", None, memory_keys(), None);
@@ -127,8 +127,15 @@ fn a_second_host_leaves_the_serving_one_alone() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let token = std::fs::read_to_string(control::paths(&dir).1).unwrap();
+    // Exercise the existing-peer probe with a valid personal profile.
+    // A headless profile with no Files module is rejected before it can probe.
     let second = ServerProcessOptions {
-        gated: false,
+        modules: ServerModules {
+            execute: Some(Arc::new(super::super::testing::Plain)),
+            ..Default::default()
+        },
+        agent_authority: super::super::access::AgentAuthority::PersonalOwner,
+        gated: true,
         keys: memory_keys(),
         ..ServerProcessOptions::default()
     };
@@ -173,4 +180,21 @@ fn a_profile_switch_cannot_launch_two_engines_for_one_identity() {
     assert!(claim_server(&legacy).unwrap().is_none());
     drop(first);
     assert!(claim_profile(&current, root.path()).unwrap().is_some());
+}
+
+#[test]
+fn a_headless_profile_without_files_fails_before_opening_control() {
+    let temp = tempfile::tempdir().unwrap();
+    let options = ServerProcessOptions {
+        modules: ServerModules {
+            execute: Some(Arc::new(super::super::testing::Plain)),
+            ..Default::default()
+        },
+        gated: false,
+        keys: memory_keys(),
+        ..Default::default()
+    };
+    assert_eq!(run_server(temp.path(), "0.4.0", options), 2);
+    let (socket, token) = control::paths(&state_dir(temp.path()));
+    assert!(!socket.exists() && !token.exists());
 }

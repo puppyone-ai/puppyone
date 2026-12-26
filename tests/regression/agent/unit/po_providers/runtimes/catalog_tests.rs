@@ -194,7 +194,8 @@ fn actual_typescript_platform_matrix_preserves_guided_and_automatic_capabilities
 #[test]
 fn derived_lists_match_the_lists_they_replace() {
     use crate::agent::contract::provider_catalog as catalog;
-    use crate::workspace::hosts::{exec::agent_state_paths, protocol};
+    use po_platform::platform::sandbox::agent_state_paths;
+    use po_transport::protocol;
     ensure_builtin_providers_registered();
     // The host protocol contract's launchers, and their order.
     let contract: serde_json::Value = serde_json::from_str(protocol::CONTRACT).unwrap();
