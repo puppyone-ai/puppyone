@@ -6,7 +6,7 @@
  * Ingest task endpoints.
  */
 
-import { getAccessToken } from '../client/browser/http';
+import { transfer } from '@/client/bindings/transfers';
 
 // ============= Types =============
 
@@ -132,18 +132,7 @@ export function getStatusDisplayText(status: ETLStatus | 'uploading'): string {
  * Get ETL Service Health (via unified ingest endpoint)
  */
 export async function getETLHealth(): Promise<ETLHealthResponse> {
-  const accessToken = await getAccessToken();
-  
-  const response = await fetch('/api/ingest?path=health', {
-    method: 'GET',
-    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
-  });
-
-  if (!response.ok) {
-    throw new Error('Failed to check ETL health');
-  }
-
-  return await response.json();
+  return transfer<ETLHealthResponse>(['etl.health']);
 }
 
 /**
@@ -154,13 +143,7 @@ export async function getETLHealth(): Promise<ETLHealthResponse> {
  */
 export async function uploadAndSubmit(
   params: UploadAndSubmitParams,
-  accessToken?: string
 ): Promise<UploadAndSubmitResponse> {
-  const token = accessToken || (await getAccessToken());
-  if (!token) {
-    throw new Error('Not authenticated');
-  }
-
   const formData = new FormData();
   formData.append('project_id', params.projectId.toString());
 
@@ -185,22 +168,7 @@ export async function uploadAndSubmit(
     formData.append('files', file);
   }
 
-  // Route through the first-class Upload proxy to avoid CORS /
-  // system-proxy issues.
-  const response = await fetch('/api/upload?path=submit/file', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-    body: formData,
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Upload and submit failed: ${errorText}`);
-  }
-
-  return await response.json();
+  return transfer<UploadAndSubmitResponse>(['uploads.submit'], { body: formData });
 }
 
 /**
@@ -208,30 +176,10 @@ export async function uploadAndSubmit(
  */
 export async function batchGetETLTaskStatus(
   taskIds: string[],
-  accessToken?: string
 ): Promise<BatchETLTaskStatusResponse> {
-  const token = accessToken || (await getAccessToken());
-  if (!token) {
-    throw new Error('Not authenticated');
-  }
-
   const tasks = taskIds.map((task_id) => ({ task_id, source_type: 'file' }));
 
-  const response = await fetch('/api/ingest?path=tasks/batch', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ tasks }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Batch query failed: ${errorText}`);
-  }
-
-  return await response.json();
+  return transfer<BatchETLTaskStatusResponse>(['etl.batch'], { body: { tasks } });
 }
 
 /**
@@ -239,26 +187,8 @@ export async function batchGetETLTaskStatus(
  */
 export async function getETLTaskStatus(
   taskId: string,
-  accessToken?: string
 ): Promise<ETLTaskStatus> {
-  const token = accessToken || (await getAccessToken());
-  if (!token) {
-    throw new Error('Not authenticated');
-  }
-
-  const response = await fetch(`/api/ingest?path=tasks/${taskId}&source_type=file`, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Get task failed: ${errorText}`);
-  }
-
-  return await response.json();
+  return transfer<ETLTaskStatus>(['etl.read', taskId], {}, 'source_type=file');
 }
 
 /**
@@ -273,28 +203,13 @@ export async function getETLTaskStatus(
 export async function cancelETLTask(
   taskId: string,
   sourceType: 'file' | string = 'file',
-  accessToken?: string,
 ): Promise<boolean> {
-  const token = accessToken || (await getAccessToken());
-  if (!token) {
-    throw new Error('Not authenticated');
+  const query = new URLSearchParams({ source_type: sourceType });
+  try {
+    await transfer<void>(['etl.remove', taskId], {}, query.toString());
+    return true;
+  } catch (error) {
+    if ((error as { status?: number })?.status === 404) return false;
+    throw error;
   }
-
-  const response = await fetch(
-    `/api/ingest?path=tasks/${taskId}&source_type=${sourceType}`,
-    {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    },
-  );
-
-  if (response.status === 404) {
-    // Task already terminal / unknown — treat as "nothing to cancel"
-    return false;
-  }
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Cancel task failed: ${errorText}`);
-  }
-  return true;
 }

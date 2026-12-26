@@ -188,7 +188,7 @@ export function TableManageDialog({
       }
 
       if (startOption === 'documents' && selectedFiles && selectedFiles.length > 0) {
-        if (!projectId || !session?.access_token) {
+        if (!projectId || !session) {
           throw new Error('Missing project ID or auth');
         }
 
@@ -226,7 +226,6 @@ export function TableManageDialog({
                 files,
                 parentPath: parentPath || null,
               },
-              session!.access_token,
               {
                 // Spawn placeholder rows the instant the dialog
                 // closes — without this the widget stays empty for

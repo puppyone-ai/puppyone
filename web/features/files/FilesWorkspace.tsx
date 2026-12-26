@@ -225,7 +225,7 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
   });
 
   const nodeActions = useNodeActions(projectId, currentFolderId);
-  const fileImport = useFileImport(projectId, session?.access_token, {
+  const fileImport = useFileImport(projectId, Boolean(session), {
     showToast: nodeActions.showToast,
     orgId: currentOrg?.id,
   });

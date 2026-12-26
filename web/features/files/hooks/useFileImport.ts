@@ -102,7 +102,7 @@ function formatSkipSummary(result: BatchPolicyResult): string | null {
 
 export function useFileImport(
   projectId: string,
-  accessToken: string | undefined,
+  signedIn: boolean,
   options: UseFileImportOptions = {},
 ) {
   const { showToast } = options;
@@ -124,7 +124,7 @@ export function useFileImport(
     target: FileImportTarget,
   ) => {
     if (importFiles.length === 0) return;
-    if (!accessToken) {
+    if (!signedIn) {
       console.error('File import skipped: not authenticated');
       showToast?.('Sign in again before importing files', 'error');
       return;
@@ -146,7 +146,6 @@ export function useFileImport(
       );
       const results = await uploadFiles(
         { projectId, files: importFiles, parentPath: targetPath },
-        accessToken,
         {
           onUploadStart: (files) => {
             files.forEach((f) => {
@@ -220,7 +219,7 @@ export function useFileImport(
       console.error('File import failed:', err);
       showToast?.(`Import failed: ${errMsg}`, 'error');
     }
-  }, [projectId, accessToken, showToast, addPendingTasks, replaceTaskId, updateTaskProgress, updateTaskStatusById]);
+  }, [projectId, signedIn, showToast, addPendingTasks, replaceTaskId, updateTaskProgress, updateTaskStatusById]);
 
   const openFileImportDialogForTarget = useCallback((target: FileImportTarget) => {
     const path = normalizePath(target.path);

@@ -35,7 +35,8 @@
  *   sync daemon instead.
  */
 
-import { getAccessToken } from '../client/browser/http';
+import { currentLogin } from '@/client/application/login';
+import { transfer, uploadPart } from '@/client/bindings/transfers';
 
 // ----- Tunables --------------------------------------------------
 
@@ -97,11 +98,6 @@ export interface UploadInitFileResponse {
 
 export interface UploadInitResponse {
   files: UploadInitFileResponse[];
-}
-
-interface UploadPartResponse {
-  part_number: number;
-  etag: string;
 }
 
 export interface UploadCompleteResponse {
@@ -246,6 +242,8 @@ function sleepWithOnlineGate(
           resolve();
         };
         window.addEventListener('online', onOnline);
+        // Some WebViews never send an online event. Cap each offline wait.
+        timer = setTimeout(onOnline, RETRY_BACKOFF_CAP_MS);
       } else {
         cleanup();
         resolve();
@@ -267,7 +265,7 @@ export async function initMultipartUpload(
     }>;
     chunkSize?: number;
   },
-  accessToken: string,
+  signal?: AbortSignal,
 ): Promise<UploadInitResponse> {
   const body = {
     project_id: params.projectId,
@@ -282,21 +280,7 @@ export async function initMultipartUpload(
     ),
   };
 
-  const response = await fetch('/api/upload?path=init', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-    },
-    body: JSON.stringify(body),
-  });
-
-  if (!response.ok) {
-    throw new Error(
-      `upload/init failed (${response.status}): ${await response.text()}`,
-    );
-  }
-  return (await response.json()) as UploadInitResponse;
+  return transfer<UploadInitResponse>(['uploads.begin'], { body, signal });
 }
 
 // ----- Step 2: PUT parts to backend proxy ------------------------
@@ -324,13 +308,17 @@ interface UploadedPart {
 export async function uploadParts(
   file: File,
   init: UploadInitFileResponse,
-  accessToken: string,
   options: {
     signal?: AbortSignal;
     onProgress?: (loaded: number, total: number, percent: number) => void;
   } = {},
 ): Promise<UploadedPart[]> {
-  const { signal, onProgress } = options;
+  const { onProgress } = options;
+  const siblings = new AbortController();
+  const signals = [siblings.signal, currentLogin()];
+  if (options.signal) signals.push(options.signal);
+  const signal = AbortSignal.any(signals);
+  signal.throwIfAborted();
   const { task_id, chunk_size, total_parts } = init;
   const total = file.size;
 
@@ -351,9 +339,9 @@ export async function uploadParts(
   // later at the finalize step with a confusing 422. Crash early
   // with an actionable message instead.
   if (
-    typeof total_parts !== 'number' ||
-    !Number.isFinite(total_parts) ||
-    total_parts < 1
+    !Number.isSafeInteger(total_parts) || total_parts < 1 ||
+    !Number.isSafeInteger(chunk_size) || chunk_size < 1 ||
+    total_parts !== Math.ceil(total / chunk_size)
   ) {
     throw new Error(
       `upload/init returned invalid total_parts=${String(total_parts)} ` +
@@ -374,103 +362,18 @@ export async function uploadParts(
     onProgress(loaded, total, percent);
   };
 
-  const uploadOnePartOnce = (partNumber: number): Promise<UploadedPart> => {
+  const uploadOnePartOnce = async (partNumber: number): Promise<UploadedPart> => {
     const start = (partNumber - 1) * chunk_size;
     const end = Math.min(start + chunk_size, total);
     const blob = file.slice(start, end);
-    const partSize = blob.size;
-
-    return new Promise<UploadedPart>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      const url =
-        `/api/upload?path=part&task_id=${encodeURIComponent(task_id)}` +
-        `&part_number=${partNumber}`;
-      xhr.open('PUT', url, true);
-      xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
-      // octet-stream is the safe default for binary slice bodies;
-      // the backend ignores Content-Type on /upload/part anyway —
-      // the body bytes go straight to S3 ``upload_part``.
-      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) {
-          partProgress.set(partNumber, e.loaded);
-          reportProgress();
-        }
-      };
-
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          let parsed: UploadPartResponse | undefined;
-          try {
-            parsed = JSON.parse(xhr.responseText) as UploadPartResponse;
-          } catch {
-            // Backend always returns JSON on 2xx — a parse failure
-            // here usually means a misconfigured proxy injected an
-            // HTML error page. Fall back to the raw response so the
-            // surfaced error is at least debuggable.
-            reject(
-              new Error(
-                `Part ${partNumber}: backend returned non-JSON 2xx — ` +
-                  `${xhr.responseText.slice(0, 200)}`,
-              ),
-            );
-            return;
-          }
-          if (!parsed?.etag) {
-            reject(
-              new Error(
-                `Part ${partNumber}: backend response missing etag`,
-              ),
-            );
-            return;
-          }
-          partProgress.set(partNumber, partSize);
-          reportProgress();
-          resolve({ part_number: partNumber, etag: parsed.etag });
-        } else {
-          // 4xx is mostly auth / state errors that won't get better
-          // on retry; 5xx is mostly transient. We mark 4xx as
-          // non-retryable so the user sees the actionable failure
-          // immediately instead of waiting for the retry budget to
-          // drain.
-          const body = (xhr.responseText || '').slice(0, 400);
-          const err = new Error(
-            `Part ${partNumber} PUT failed: ${xhr.status} ${xhr.statusText}` +
-              (body ? ` — ${body}` : ''),
-          );
-          if (xhr.status >= 400 && xhr.status < 500 && xhr.status !== 408) {
-            (err as Error & { nonRetryable?: boolean }).nonRetryable = true;
-          }
-          reject(err);
-        }
-      };
-      xhr.onerror = () => {
-        // ``onerror`` fires for failures the browser refuses to
-        // surface details for (TLS handshake, DNS, transient network
-        // drop, network offline). All of these are retryable — we
-        // expect the retry loop to clear them once the network
-        // comes back. Same-origin so CORS isn't a possibility.
-        reject(
-          new Error(
-            `Part ${partNumber} PUT failed at network layer ` +
-              `(status=${xhr.status}). Likely a transient network ` +
-              `drop — retrying...`,
-          ),
-        );
-      };
-      xhr.onabort = () => reject(new DOMException('Aborted', 'AbortError'));
-
-      if (signal) {
-        if (signal.aborted) {
-          reject(new DOMException('Aborted', 'AbortError'));
-          return;
-        }
-        signal.addEventListener('abort', () => xhr.abort(), { once: true });
-      }
-
-      xhr.send(blob);
+    const etag = await uploadPart(task_id, partNumber, blob, signal, loaded => {
+      partProgress.set(partNumber, loaded);
+      reportProgress();
     });
+    signal.throwIfAborted();
+    partProgress.set(partNumber, blob.size);
+    reportProgress();
+    return { part_number: partNumber, etag };
   };
 
   const uploadOnePart = async (partNumber: number): Promise<UploadedPart> => {
@@ -537,6 +440,7 @@ export async function uploadParts(
   let cursor = 1;
   const worker = async () => {
     while (cursor <= total_parts) {
+      signal.throwIfAborted();
       const partNumber = cursor++;
       const result = await uploadOnePart(partNumber);
       uploaded.push(result);
@@ -546,7 +450,13 @@ export async function uploadParts(
     { length: Math.min(CONCURRENT_PARTS, total_parts) },
     () => worker(),
   );
-  await Promise.all(workers);
+  try {
+    await Promise.all(workers);
+  } catch (error) {
+    siblings.abort();
+    await Promise.allSettled(workers);
+    throw error;
+  }
 
   // Sort by part_number so the final ``CompleteMultipartUpload``
   // call ships parts in the order S3 expects.
@@ -563,28 +473,10 @@ export async function completeMultipartUpload(
     uploadId: string;
     parts: UploadedPart[];
   },
-  accessToken: string,
+  signal?: AbortSignal,
 ): Promise<UploadCompleteResponse> {
-  const response = await fetch('/api/upload?path=complete', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-    },
-    body: JSON.stringify({
-      task_id: params.taskId,
-      s3_key: params.s3Key,
-      upload_id: params.uploadId,
-      parts: params.parts,
-    }),
-  });
-
-  if (!response.ok) {
-    throw new Error(
-      `upload/complete failed (${response.status}): ${await response.text()}`,
-    );
-  }
-  return (await response.json()) as UploadCompleteResponse;
+  const body = { task_id: params.taskId, s3_key: params.s3Key, upload_id: params.uploadId, parts: params.parts };
+  return transfer<UploadCompleteResponse>(['uploads.complete'], { body, signal });
 }
 
 /**
@@ -608,54 +500,28 @@ export async function completeMultipartUploadBatch(
     uploadId: string;
     parts: UploadedPart[];
   }>,
-  accessToken: string,
+  signal?: AbortSignal,
 ): Promise<UploadCompleteBatchResponse> {
-  const response = await fetch('/api/upload?path=complete-batch', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-    },
-    body: JSON.stringify({
-      items: items.map((it) => ({
-        task_id: it.taskId,
-        s3_key: it.s3Key,
-        upload_id: it.uploadId,
-        parts: it.parts,
-      })),
-    }),
-  });
-
-  if (!response.ok) {
-    throw new Error(
-      `upload/complete-batch failed (${response.status}): ${await response.text()}`,
-    );
-  }
-  return (await response.json()) as UploadCompleteBatchResponse;
+  const body = {
+    items: items.map(it => ({
+      task_id: it.taskId, s3_key: it.s3Key, upload_id: it.uploadId, parts: it.parts,
+    })),
+  };
+  return transfer<UploadCompleteBatchResponse>(['uploads.completeBatch'], { body, signal });
 }
 
 // ----- Step 4: abort ---------------------------------------------
 
 export async function abortMultipartUpload(
   params: { taskId: string; s3Key: string; uploadId: string },
-  accessToken: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   // Best-effort: we don't surface failures to the caller because
   // there's nothing useful they can do with that info. The backend
   // logs the failure and the task transitions to CANCELLED anyway.
   try {
-    await fetch('/api/upload?path=abort', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        task_id: params.taskId,
-        s3_key: params.s3Key,
-        upload_id: params.uploadId,
-      }),
-    });
+    const body = { task_id: params.taskId, s3_key: params.s3Key, upload_id: params.uploadId };
+    await transfer<void>(['uploads.cancel'], { body, signal });
   } catch (e) {
     console.warn('[uploadApi] abort failed:', e);
   }
@@ -736,6 +602,59 @@ export interface UploadFilesCallbacks {
   signal?: AbortSignal;
 }
 
+type PendingFile = { task: UploadInitFileResponse; parts: UploadedPart[] };
+
+function verifyUpload(tasks: UploadInitFileResponse[], files: File[]) {
+  if (!Array.isArray(tasks) || tasks.length !== files.length ||
+      new Set(tasks.map(task => task.task_id)).size !== tasks.length ||
+      tasks.some((task, i) => !task.task_id || task.filename !== files[i].name || (task.total_parts === 0 && files[i].size))) {
+    throw new Error('Upload initialization returned inconsistent file identities');
+  }
+}
+
+function cancelUpload(task: UploadInitFileResponse, login: AbortSignal) {
+  if (!task.upload_id) return;
+  return abortMultipartUpload({ taskId: task.task_id, s3Key: task.s3_key, uploadId: task.upload_id }, login);
+}
+
+async function transferFile(file: File, task: UploadInitFileResponse, signal: AbortSignal, callbacks: UploadFilesCallbacks) {
+  if (task.total_parts === 0) return [];
+  return uploadParts(file, task, {
+    signal,
+    onProgress: (loaded, total, percent) => callbacks.onProgress?.(task.task_id, loaded, total, percent),
+  });
+}
+
+async function finalize(
+  queue: PendingFile[], results: Map<string, UploadFileResult>, login: AbortSignal, callbacks: UploadFilesCallbacks,
+) {
+  login.throwIfAborted();
+  if (!queue.length) return;
+  const records = new Map<string, UploadCompleteItemResult>();
+  let failure: string | undefined;
+  try {
+    const batch = await completeMultipartUploadBatch(queue.map(({ task, parts }) => ({
+      taskId: task.task_id, s3Key: task.s3_key, uploadId: task.upload_id, parts,
+    })), login);
+    for (const record of batch.items) records.set(record.task_id, record);
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error);
+  }
+  for (const { task } of queue) {
+    login.throwIfAborted();
+    const { task_id: taskId, filename } = task;
+    const result = records.get(taskId);
+    if (result?.status === 'completed') {
+      callbacks.onTaskCompleted?.(taskId);
+      results.set(taskId, { taskId, filename, status: 'completed' });
+    } else {
+      const error = failure || result?.error || `Finalize failed (status=${result?.status ?? 'unknown'})`;
+      callbacks.onTaskFailed?.(taskId, error);
+      results.set(taskId, { taskId, filename, status: 'failed', error });
+    }
+  }
+}
+
 /**
  * Drive a full browser → backend → S3 → Version Engine upload pipeline for a
  * batch of files.
@@ -753,12 +672,14 @@ export async function uploadFiles(
     parentPath: string | null;
     chunkSize?: number;
   },
-  accessToken: string,
   callbacks: UploadFilesCallbacks = {},
 ): Promise<UploadFileResult[]> {
   // Pre-init: tell the caller the upload has *started* so they can
   // render placeholder rows synchronously. Without this the user
   // sees nothing for the multi-second init round-trip.
+  const login = currentLogin();
+  const signal = callbacks.signal ? AbortSignal.any([login, callbacks.signal]) : login;
+  signal.throwIfAborted();
   callbacks.onUploadStart?.(
     params.files.map((f, i) => ({
       fileIndex: i,
@@ -767,34 +688,9 @@ export async function uploadFiles(
     })),
   );
 
-  // Refresh the access token before talking to the backend.
-  //
-  // The caller hands us ``accessToken`` from a React state snapshot
-  // (``session?.access_token``), which goes stale the moment Supabase
-  // rotates it — by default that's every 1h. A tab the user left
-  // open over lunch will hand us a long-expired JWT, the backend
-  // returns 401, and the upload fails before any PUT goes out.
-  //
-  // ``getAccessToken`` is implemented on top of
-  // ``supabase.auth.getSession()`` which auto-refreshes when the
-  // current token is past its half-life, so this is effectively a
-  // no-op for fresh sessions and a silent recovery for stale ones.
-  // We still fall back to the passed token if Supabase is somehow
-  // unreachable — better to send something and fail with a clean
-  // 401 than swallow the upload entirely.
-  let effectiveToken = accessToken;
-  try {
-    const fresh = await getAccessToken();
-    if (fresh) effectiveToken = fresh;
-  } catch {
-    // keep effectiveToken as-is
-  }
-
-  // Step 1 — init for the whole batch. One round-trip allocates all
-  // task_ids upfront. Per-file ``parentPath`` is derived from each
-  // file's ``webkitRelativePath`` so dropping a folder preserves
-  // its internal hierarchy in Version Engine (instead of flattening every
-  // file to the same destination directory).
+  // Each request obtains fresh credentials from the adapter. Bind the
+  // operation to the login that started it, including cleanup and retries.
+  login.throwIfAborted();
   const init = await initMultipartUpload(
     {
       projectId: params.projectId,
@@ -809,8 +705,11 @@ export async function uploadFiles(
       })),
       chunkSize: params.chunkSize,
     },
-    effectiveToken,
+    signal,
   );
+  login.throwIfAborted();
+
+  verifyUpload(init.files, params.files);
 
   // Hand real task_ids back to the caller so they can swap their
   // placeholder rows over before any PUT progress starts firing
@@ -824,187 +723,39 @@ export async function uploadFiles(
     });
   }
 
-  const results: UploadFileResult[] = [];
-
-  // Phase A — PUT every file's parts. We process files sequentially
-  // (per-file we still use ``CONCURRENT_PARTS`` parallel PUTs)
-  // because parallelizing across files just multiplies connection
-  // pressure on the user's uplink with no real speedup.
-  // Successful files are gathered for one batch finalize at the end.
-  const finalizeQueue: Array<{
-    initFile: UploadInitFileResponse;
-    parts: UploadedPart[];
-  }> = [];
-  let userAborted = false;
-
-  for (let i = 0; i < init.files.length; i++) {
-    const initFile = init.files[i];
-    const file = params.files[i];
-
+  const results = new Map<string, UploadFileResult>();
+  const queue: PendingFile[] = [];
+  for (const [index, task] of init.files.entries()) {
+    login.throwIfAborted();
     try {
-      if (initFile.total_parts === 0) {
-        callbacks.onAllPartsUploaded?.(initFile.task_id);
-        finalizeQueue.push({ initFile, parts: [] });
-        continue;
-      }
-
-      const uploadedParts = await uploadParts(file, initFile, effectiveToken, {
-        signal: callbacks.signal,
-        onProgress: (loaded, total, percent) => {
-          callbacks.onProgress?.(initFile.task_id, loaded, total, percent);
-        },
+      signal.throwIfAborted();
+      const parts = await transferFile(params.files[index], task, signal, callbacks);
+      login.throwIfAborted();
+      callbacks.onAllPartsUploaded?.(task.task_id);
+      queue.push({ task, parts });
+    } catch (error) {
+      login.throwIfAborted();
+      await cancelUpload(task, login);
+      login.throwIfAborted();
+      const cancelled = signal.aborted || (error instanceof DOMException && error.name === 'AbortError');
+      const message = error instanceof Error ? error.message : String(error);
+      if (!cancelled) callbacks.onTaskFailed?.(task.task_id, message);
+      results.set(task.task_id, {
+        taskId: task.task_id, filename: task.filename, status: cancelled ? 'aborted' : 'failed', error: message,
       });
-
-      // The user's bytes are all in S3 now — flip to a "Finalizing"
-      // state so the row doesn't sit visibly stuck at "Uploading
-      // 100%" while we wait for the rest of the batch + the
-      // server-side commit.
-      callbacks.onAllPartsUploaded?.(initFile.task_id);
-
-      finalizeQueue.push({ initFile, parts: uploadedParts });
-    } catch (err: unknown) {
-      const isAbort =
-        err instanceof DOMException && err.name === 'AbortError';
-      const error = err instanceof Error ? err.message : String(err);
-
-      // Best-effort cleanup so we don't leave a half-finished
-      // multipart upload on the bucket. AWS keeps these forever
-      // unless the bucket has a lifecycle rule.
-      await abortMultipartUpload(
-        {
-          taskId: initFile.task_id,
-          s3Key: initFile.s3_key,
-          uploadId: initFile.upload_id,
-        },
-        effectiveToken,
-      );
-
-      const status: UploadFileResult['status'] = isAbort
-        ? 'aborted'
-        : 'failed';
-      if (status === 'failed') {
-        callbacks.onTaskFailed?.(initFile.task_id, error);
-      }
-      results.push({
-        taskId: initFile.task_id,
-        filename: initFile.filename,
-        status,
-        error,
-      });
-
-      // If the user aborted, stop the loop — they almost certainly
-      // want everything cancelled, not just this one file. But we
-      // still finalize anything that already finished its PUTs;
-      // they paid the bandwidth, no reason to discard the work.
-      if (isAbort) {
-        userAborted = true;
-        break;
-      }
+      if (cancelled) break;
     }
   }
 
-  // Phase B — ONE batch finalize for every file whose PUTs landed.
-  // The backend collapses N files into one version commit (one entry in
-  // the audit log saying "Upload N files" rather than N near-
-  // identical entries). Wall-clock cost is roughly fixed at "one
-  // commit" rather than "N commits".
-  if (finalizeQueue.length > 0) {
-    try {
-      const batchResp = await completeMultipartUploadBatch(
-        finalizeQueue.map(({ initFile, parts }) => ({
-          taskId: initFile.task_id,
-          s3Key: initFile.s3_key,
-          uploadId: initFile.upload_id,
-          parts,
-        })),
-        effectiveToken,
-      );
-
-      // Walk per-item results — partial success is normal: one bad
-      // file (mount path collision, ETag mismatch) doesn't poison
-      // the rest of the batch.
-      const resultByTaskId = new Map(
-        batchResp.items.map((r) => [r.task_id, r] as const),
-      );
-      for (const { initFile } of finalizeQueue) {
-        const r = resultByTaskId.get(initFile.task_id);
-        if (r && r.status === 'completed') {
-          callbacks.onTaskCompleted?.(initFile.task_id);
-          results.push({
-            taskId: initFile.task_id,
-            filename: initFile.filename,
-            status: 'completed',
-          });
-        } else {
-          const error =
-            r?.error || `Finalize failed (status=${r?.status ?? 'unknown'})`;
-          callbacks.onTaskFailed?.(initFile.task_id, error);
-          results.push({
-            taskId: initFile.task_id,
-            filename: initFile.filename,
-            status: 'failed',
-            error,
-          });
-        }
-      }
-    } catch (err: unknown) {
-      // Whole batch finalize failed (e.g. backend down, 5xx, network
-      // drop). Mark every queued file as failed so the UI doesn't
-      // sit at "Finalizing…" forever — the user can retry the
-      // upload. The bytes are still in S3 staging; a future "resume"
-      // path could hand them back to the backend without re-PUTing.
-      const error = err instanceof Error ? err.message : String(err);
-      for (const { initFile } of finalizeQueue) {
-        callbacks.onTaskFailed?.(initFile.task_id, error);
-        results.push({
-          taskId: initFile.task_id,
-          filename: initFile.filename,
-          status: 'failed',
-          error,
-        });
-      }
-    }
+  // Keep already completed PUTs when a user cancels the remaining files.
+  // Logout invalidates the whole batch and must never submit under a new identity.
+  await finalize(queue, results, login, callbacks);
+  for (const task of init.files) {
+    if (results.has(task.task_id)) continue;
+    login.throwIfAborted();
+    await cancelUpload(task, login);
+    results.set(task.task_id, { taskId: task.task_id, filename: task.filename, status: 'aborted' });
   }
-
-  // Mark any files we never even started PUTing (because the user
-  // aborted mid-batch) as aborted so the caller knows they're done.
-  if (userAborted) {
-    for (let i = 0; i < init.files.length; i++) {
-      const initFile = init.files[i];
-      if (results.some((r) => r.taskId === initFile.task_id)) continue;
-      results.push({
-        taskId: initFile.task_id,
-        filename: initFile.filename,
-        status: 'aborted',
-      });
-      // Best-effort cleanup of the unstarted multipart on S3.
-      if (initFile.upload_id) {
-        await abortMultipartUpload(
-          {
-            taskId: initFile.task_id,
-            s3Key: initFile.s3_key,
-            uploadId: initFile.upload_id,
-          },
-          effectiveToken,
-        );
-      }
-    }
-  }
-
-  return results;
-}
-
-/**
- * Convenience wrapper that pulls the access token from the auth
- * provider. Use when you don't already have a token in scope.
- */
-export async function uploadFilesWithAuth(
-  params: Parameters<typeof uploadFiles>[0],
-  callbacks: UploadFilesCallbacks = {},
-): Promise<UploadFileResult[]> {
-  const token = await getAccessToken();
-  if (!token) {
-    throw new Error('Not authenticated');
-  }
-  return uploadFiles(params, token, callbacks);
+  login.throwIfAborted();
+  return init.files.map(task => results.get(task.task_id)!);
 }

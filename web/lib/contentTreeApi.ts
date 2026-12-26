@@ -449,14 +449,14 @@ export async function writeBinaryFile(
   bytes: Uint8Array,
   mimeType = 'application/octet-stream',
 ): Promise<TreeWriteResponse> {
-  const { uploadFilesWithAuth } = await import('./uploadApi');
+  const { uploadFiles } = await import('./uploadApi');
   const normalized = normalizeTreePath(path);
   const parentPath = getParentPath(normalized);
   const fileName = normalized.split('/').pop() || 'file.bin';
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const file = new File([copy.buffer], fileName, { type: mimeType });
-  const results = await uploadFilesWithAuth({
+  const results = await uploadFiles({
     projectId,
     files: [file],
     parentPath,

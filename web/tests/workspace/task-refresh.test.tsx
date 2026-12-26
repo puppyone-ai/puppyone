@@ -161,7 +161,7 @@ describe('task refresh behavior', () => {
       { ...task, taskId: 'saas', taskType: 'notion', status: 'processing' },
       { ...task, taskId: 'done', status: 'completed' }, { ...task, taskId: 'real-1', status: 'pending' },
     ]));
-    expect(batchGetETLTaskStatus).toHaveBeenCalledExactlyOnceWith(['real-1'], 'token-account-a');
+    expect(batchGetETLTaskStatus).toHaveBeenCalledExactlyOnceWith(['real-1']);
     await act(async () => { await vi.advanceTimersByTimeAsync(2999); });
     expect(batchGetETLTaskStatus).toHaveBeenCalledTimes(1);
     vi.mocked(batchGetETLTaskStatus).mockResolvedValue({ tasks: [status({ status: 'processing', progress: 75 })], total: 1 });
@@ -246,10 +246,10 @@ describe('task refresh behavior', () => {
 
   it('refreshes a completed upload after its initiating component unmounts', async () => {
     let importer!: ReturnType<typeof useFileImport>;
-    function Upload() { importer = useFileImport('p', 'token', { orgId: 'org-a' }); return null; }
+    function Upload() { importer = useFileImport('p', true, { orgId: 'org-a' }); return null; }
     const response = deferred<Awaited<ReturnType<typeof uploadFiles>>>();
-    let callbacks!: NonNullable<Parameters<typeof uploadFiles>[2]>;
-    vi.mocked(uploadFiles).mockImplementation((_params, _token, handlers) => {
+    let callbacks!: NonNullable<Parameters<typeof uploadFiles>[1]>;
+    vi.mocked(uploadFiles).mockImplementation((_params, handlers) => {
       callbacks = handlers!;
       callbacks.onUploadStart?.([{ fileIndex: 0, filename: 'report.pdf', size: 1 }]);
       return response.promise;

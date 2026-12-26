@@ -1,5 +1,5 @@
 import { execute, readyPlan, type Operation, type Plan } from './operations';
-import { apiBlob, signedApiResource, apiRequest, apiRawRequest, apiStreamRequest, type ApiRequestOptions } from '@/client/browser/http';
+import { apiBlob, publicJson, signedApiResource, apiRequest, apiRawRequest, apiStreamRequest, type ApiRequestOptions } from '@/client/browser/http';
 
 type Options = Pick<ApiRequestOptions, 'signal' | 'body' | 'headers' | 'timeoutMs' | 'cache' | 'keepalive'>;
 
@@ -46,4 +46,11 @@ export function signedResource(project: string, mode: 'inline' | 'download', url
   const action = mode === 'inline' ? 'published.signInline' : 'published.signDownload';
   const issuer = readyPlan([action, project], 'api');
   return signedApiResource(issuer.endpoint.replace(/\/sign$/, ''), url);
+}
+
+export function publicData<T>(operation: ['oauth.finish', string] | ['deployment.read'], body?: unknown) {
+  return execute(operation, '', (plan, login) => {
+    if (plan.transport !== 'public' && plan.transport !== 'local') throw new Error('invalid_transport');
+    return publicJson<T>(plan, login, body);
+  });
 }

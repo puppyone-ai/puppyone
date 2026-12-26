@@ -173,3 +173,90 @@ it('uses the admitted project for byte reads and native media tickets', async ()
     expect(() => signedResource('p', 'inline', invalid)).toThrow('invalid_signed_resource');
   }
 });
+
+it('keeps the upload proxy path fixed and escapes task identifiers', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ status: 'done' }));
+  vi.stubGlobal('fetch', fetch);
+  const { getETLTaskStatus } = await import('@/lib/etlApi');
+  await getETLTaskStatus('one&two');
+  expect(fetch.mock.calls[0][0]).toBe('/api/ingest?path=tasks/one%26two&source_type=file');
+  const { transfer } = await import('@/client/bindings/transfers');
+  await expect(transfer(['etl.health'], {}, 'p%61th=other')).rejects.toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('does not send an account token when accepting a connector callback', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: { success: true } }));
+  vi.stubGlobal('fetch', fetch);
+  const { oauth } = await import('@/lib/oauthApi');
+  expect(await oauth.notion.callback('code')).toEqual({ success: true });
+  const [url, options] = fetch.mock.calls[0];
+  expect(url).toBe('/api/backend/api/v1/oauth/notion/callback');
+  expect(options.headers.Authorization).toBeUndefined();
+  expect(options.credentials).toBe('omit');
+});
+
+class PartRequest {
+  static sent: PartRequest[] = [];
+  open = vi.fn();
+  setRequestHeader = vi.fn();
+  upload = { onprogress: vi.fn() };
+  onload = vi.fn();
+  onabort = vi.fn();
+  status = 200;
+  responseText = '{"etag":"ok"}';
+  abort = vi.fn(() => this.onabort());
+  send() { PartRequest.sent.push(this); }
+}
+const file = new File(['abcd'], 'a.txt');
+const partInit = { task_id: 'file&one', filename: file.name, total_parts: 2, chunk_size: 2, s3_key: 'key', upload_id: 'u' };
+
+it('tracks actual progress and assembles out-of-order part completions under one owner', async () => {
+  PartRequest.sent = [];
+  vi.stubGlobal('XMLHttpRequest', PartRequest);
+  const { uploadParts } = await import('@/lib/uploadApi');
+  const progress = vi.fn();
+  const result = uploadParts(file, partInit, { onProgress: progress });
+  await vi.advanceTimersByTimeAsync(0);
+  const [first, second] = PartRequest.sent;
+  expect(first.open).toHaveBeenCalledWith('PUT', '/api/upload?path=part&task_id=file%26one&part_number=1', true);
+  expect(first.setRequestHeader).toHaveBeenCalledWith('Authorization', 'Bearer test-token');
+  first.upload.onprogress({ lengthComputable: true, loaded: 1 });
+  expect(progress).toHaveBeenLastCalledWith(1, 4, 25);
+  second.onload();
+  first.onload();
+  expect(await result).toEqual([{ part_number: 1, etag: 'ok' }, { part_number: 2, etag: 'ok' }]);
+  expect(progress).toHaveBeenLastCalledWith(4, 4, 100);
+});
+
+it('aborts multipart workers at logout without sending task ids through the next account', async () => {
+  PartRequest.sent = [];
+  vi.stubGlobal('XMLHttpRequest', PartRequest);
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ files: [partInit] }));
+  vi.stubGlobal('fetch', fetch);
+  const { uploadFiles } = await import('@/lib/uploadApi');
+  const result = uploadFiles({ projectId: 'p', files: [file], parentPath: null });
+  const assertion = expect(result).rejects.toMatchObject({ name: 'AbortError' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(PartRequest.sent).toHaveLength(2);
+  auth.onAuthStateChange.mock.calls.at(-1)![0]('SIGNED_OUT', null);
+  await assertion;
+  for (const part of PartRequest.sent) expect(part.abort).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('finalizes exactly once and returns mixed upload outcomes in original file order', async () => {
+  const tasks = ['a', 'b'].map(name => ({
+    ...partInit, filename: name, task_id: name, total_parts: 0, upload_id: '',
+  }));
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ files: tasks }))
+    .mockResolvedValueOnce(Response.json({ items: [
+      { task_id: 'b', status: 'failed', error: 'rejected' }, { task_id: 'a', status: 'completed' },
+    ] }));
+  vi.stubGlobal('fetch', fetch);
+  const { uploadFiles } = await import('@/lib/uploadApi');
+  const files = tasks.map(({ filename }) => new File([], filename));
+  const results = await uploadFiles({ projectId: 'p', files, parentPath: null });
+  expect(results.map(({ filename, status }) => [filename, status])).toEqual([['a', 'completed'], ['b', 'failed']]);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/upload?path=init', '/api/upload?path=complete-batch']);
+});

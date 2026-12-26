@@ -10,7 +10,7 @@
  * Backend: /api/v1/upload/*, /api/v1/imports, and legacy /api/v1/ingest/*
  */
 
-import { getAccessToken } from '@/client/browser/http';
+import { transfer } from '@/client/bindings/transfers';
 import { json as sendJson } from '@/client/bindings/api';
 
 
@@ -233,11 +233,6 @@ export async function getIngestHealth(): Promise<IngestHealthResponse> {
 export async function submitFileIngest(
   params: FileIngestParams
 ): Promise<IngestSubmitResponse> {
-  const accessToken = await getAccessToken();
-  if (!accessToken) {
-    throw new Error('Not authenticated');
-  }
-
   const formData = new FormData();
   formData.append('project_id', params.projectId);
 
@@ -259,22 +254,7 @@ export async function submitFileIngest(
     formData.append('files', file);
   }
 
-  // Route through the first-class Upload proxy to avoid CORS /
-  // system-proxy issues.
-  const response = await fetch('/api/upload?path=submit/file', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
-    body: formData,
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`File upload failed: ${errorText}`);
-  }
-
-  return await response.json();
+  return transfer<IngestSubmitResponse>(['uploads.submit'], { body: formData });
 }
 
 function _detectSaaSIngestType(url: string): IngestType {
@@ -412,7 +392,7 @@ export type ETLHealthResponse = IngestHealthResponse;
 
 export const getETLHealth = getIngestHealth;
 export const uploadAndSubmit = async (
-  params: FileIngestParams & { accessToken?: string }
+  params: FileIngestParams
 ): Promise<IngestSubmitResponse> => {
   return submitFileIngest(params);
 };

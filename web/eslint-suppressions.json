@@ -793,11 +793,6 @@
       "count": 2
     }
   },
-  "web/lib/uploadApi.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/packages/cloud-core/src/endpoints/activity.ts": {
     "complexity": {
       "count": 1

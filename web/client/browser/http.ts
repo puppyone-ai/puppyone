@@ -226,6 +226,7 @@ async function fetchWithSession(
 }
 
 async function decode<T>(response: Response, signal: AbortSignal, mode: 'json' | 'raw'): Promise<T> {
+  if (mode === 'raw' && response.status === 204) return undefined as T;
   const body = await withAbort(response.json(), signal);
   if (mode === 'raw') return body as T;
   const data: ApiResponse<T> = body;
@@ -282,4 +283,25 @@ async function rejectApiResponse(response: Response, signal: AbortSignal): Promi
   error.detail = fastApiDetail ?? body;
   error.isDuplicate = isDuplicate;
   throw error;
+}
+
+/** Deployment metadata and authorization returns never use a bearer token. */
+export async function publicJson<T>(
+  plan: { method: string; transport: string; endpoint: string },
+  login: AbortSignal,
+  value?: unknown,
+): Promise<T> {
+  const url = plan.transport === 'local' ? plan.endpoint : buildApiUrl(plan.endpoint);
+  const scope = createRequestScope(undefined, 30_000, login);
+  try {
+    scope.signal.throwIfAborted();
+    const response = await withAbort(fetch(url, {
+      method: plan.method, signal: scope.signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
+      ...(value === undefined ? {} : { body: JSON.stringify(value), headers: { 'Content-Type': 'application/json' } }),
+    }), scope.signal);
+    if (!response.ok) await rejectApiResponse(response, scope.signal);
+    return await withAbort(response.json(), scope.signal) as T;
+  } finally {
+    scope.dispose();
+  }
 }

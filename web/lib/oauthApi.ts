@@ -1,5 +1,4 @@
-import { API_BASE_URL } from '@/config/api';
-import { getApiAccessToken } from '../client/browser/http';
+import { publicData, raw } from '@/client/bindings/api';
 
 // ---------------------------------------------------------------------------
 // Generic types
@@ -49,49 +48,9 @@ const OAUTH_PROVIDERS = {
 export type SaasType = keyof typeof OAUTH_PROVIDERS;
 
 // ---------------------------------------------------------------------------
-// Low-level fetch helpers
-// ---------------------------------------------------------------------------
-
-function oauthBackendUrl(path: string): string {
-  const normalizedPath = path.replace(/^\/+/, '');
-  if (typeof window !== 'undefined') {
-    return `/api/backend/api/v1/oauth/${normalizedPath}`;
-  }
-  return `${API_BASE_URL.replace(/\/+$/, '')}/api/v1/oauth/${normalizedPath}`;
-}
-
-async function oauthFetch<T>(
-  path: string,
-  method: 'GET' | 'POST' | 'DELETE',
-  body?: Record<string, unknown>,
-  options?: { auth?: boolean },
-): Promise<T> {
-  const token = options?.auth === false ? null : await getApiAccessToken();
-  const response = await fetch(oauthBackendUrl(path), {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    credentials: 'include',
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
-  if (!response.ok) {
-    throw new Error(`OAuth request failed: ${method} ${path} -> ${response.status}`);
-  }
-  const data = await response.json();
-  return data.data ?? data;
-}
-
-async function oauthFetchSafe<T>(
-  path: string,
-  fallback: T,
-): Promise<T> {
-  try {
-    return await oauthFetch<T>(path, 'GET');
-  } catch {
-    return fallback;
-  }
+// Both bare and enveloped provider responses are in use.
+function data<T>(result: T | { data: T }) {
+  return result && typeof result === 'object' && 'data' in result ? result.data : result as T;
 }
 
 // ---------------------------------------------------------------------------
@@ -107,20 +66,29 @@ export interface OAuthProviderApi {
 
 function createOAuthApi(slug: string): OAuthProviderApi {
   return {
-    getAuthUrl: async () => {
-      const data = await oauthFetch<{ authorization_url?: string }>(
-        `${slug}/authorize`, 'GET',
-      );
-      const url = (data as any).authorization_url ?? (data as any)?.data?.authorization_url;
-      if (!url) throw new Error('authorization_url not found in response');
-      return url as string;
+    async getAuthUrl() {
+      type Ticket = { authorization_url?: string };
+      const result = await raw<Ticket | { data: Ticket }>(['oauth.authorize', slug]);
+      const url = data(result).authorization_url;
+      if (!url || !['https:', 'http:'].includes(new URL(url).protocol)) {
+        throw new Error('Invalid provider authorization URL');
+      }
+      return url;
     },
-    callback: (code, extra) =>
-      oauthFetch(`${slug}/callback`, 'POST', { code, ...extra }, { auth: false }),
-    getStatus: () =>
-      oauthFetchSafe<OAuthStatusResponse>(`${slug}/status`, { connected: false }),
-    disconnect: () =>
-      oauthFetch(`${slug}/disconnect`, 'DELETE'),
+    async callback(code, extra) {
+      return data(await publicData<OAuthCallbackResponse>(['oauth.finish', slug], { ...extra, code }));
+    },
+    async getStatus() {
+      try {
+        return data(await raw<OAuthStatusResponse>(['oauth.status', slug]));
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') throw error;
+        return { connected: false };
+      }
+    },
+    async disconnect() {
+      return data(await raw<OAuthDisconnectResponse | void>(['oauth.disconnect', slug]));
+    },
   };
 }
 
@@ -163,11 +131,12 @@ export async function openOAuthPopup(saasType: SaasType): Promise<boolean> {
     const checkClosed = setInterval(() => {
       if (popup.closed) {
         clearInterval(checkClosed);
+        clearTimeout(deadline);
         resolve(true);
       }
     }, 500);
 
-    setTimeout(() => {
+    const deadline = setTimeout(() => {
       clearInterval(checkClosed);
       if (!popup.closed) popup.close();
       resolve(false);
