@@ -23,7 +23,7 @@ pub struct Target {
 
 impl Target {
     pub fn folder_revision(&self) -> (String, i64) {
-        if self.purpose == CertificateScope::Device {
+        if self.purpose == CertificateScope::ExecuteOnComputer {
             (format!("device:{}", self.folder), 1)
         } else {
             (self.folder.clone(), self.revision)
@@ -32,7 +32,7 @@ impl Target {
 
     pub fn device(device: &Device) -> Option<Self> {
         let id = device.exec_grant.as_deref()?;
-        if !device.availability(Operation::DeviceExec).ready() {
+        if !device.availability(Operation::ExecuteOnComputer).ready() {
             return None;
         }
         Some(Self {
@@ -46,12 +46,12 @@ impl Target {
             } else {
                 ComputerShell::Posix
             },
-            purpose: CertificateScope::Device,
+            purpose: CertificateScope::ExecuteOnComputer,
         })
     }
 
     pub fn resolve(device: &Device, folder: &str) -> Option<Self> {
-        Self::for_action(device, folder, CertificateScope::Exec)
+        Self::for_action(device, folder, CertificateScope::ExecuteInFolder)
     }
 
     pub fn readable(device: &Device, folder: &str) -> Option<Self> {
@@ -60,9 +60,11 @@ impl Target {
 
     fn for_action(device: &Device, folder: &str, purpose: CertificateScope) -> Option<Self> {
         let operation = match purpose {
-            CertificateScope::Device => return Self::device(device).filter(|t| t.folder == folder),
+            CertificateScope::ExecuteOnComputer => {
+                return Self::device(device).filter(|t| t.folder == folder);
+            }
             CertificateScope::Read => Operation::Read(folder),
-            CertificateScope::Exec => Operation::ProjectExec(folder),
+            CertificateScope::ExecuteInFolder => Operation::ExecuteInFolder(folder),
         };
         if !device.availability(operation).ready() {
             return None;
@@ -137,7 +139,7 @@ impl ServerConnections {
     }
 
     #[cfg(test)]
-    async fn computer_exec(
+    async fn execute_command(
         &self,
         target: &Target,
         argv: &[String],
@@ -163,7 +165,7 @@ impl ExecuteClient<'_> {
         }
         if !matches!(
             target.purpose,
-            CertificateScope::Exec | CertificateScope::Device
+            CertificateScope::ExecuteInFolder | CertificateScope::ExecuteOnComputer
         ) {
             return Err(ServerError::new("not_allowed"));
         }

@@ -2,6 +2,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiRawRequest } from '@/client/browser/http';
 import { lastOnlineTime, personalComputers } from '@/client/application/computers';
+import type { Caller, PersonalSession } from '@/client/application/personal/session';
+import { folderGrantKey, personalLinkKey, IdleLinks } from '@/client/application/personal/resources';
 import { usePersonalComputers } from '@/features/ade/store/usePersonalComputers';
 
 vi.mock('@/client/browser/http', () => ({ apiRawRequest: vi.fn() }));
@@ -57,6 +59,23 @@ describe('Web personal computer inventory', () => {
       deviceId: device, registrationId: registration, platform: 'win32', folders: [],
     });
     expect(personalComputers({ devices: [mac, { ...mac, device_id: folder }] })).toEqual([]);
+  });
+
+  it('retires the previous SSH link when only the folder revision changes', () => {
+    const row = (revision: number) => personalComputers({ devices: [{ ...mac, folders: [{ ...read, revision }] }] })[0];
+    const first = row(4);
+    const second = row(5);
+    expect(first.folders[0].revision).toBe('4');
+    const key = personalLinkKey('user', device, registration, folderGrantKey(first.folders[0]));
+    expect(key).not.toBe(personalLinkKey('user', device, registration, folderGrantKey(second.folders[0])));
+    const pool = new IdleLinks();
+    const controller = new AbortController();
+    pool.reconcile('user', [first]);
+    pool.release(key, { controller, client: {} as PersonalSession, caller: {} as Caller });
+    expect(controller.signal.aborted).toBe(false);
+    pool.reconcile('user', [second]);
+    expect(controller.signal.aborted).toBe(true);
+    expect(pool.take(key)).toBeUndefined();
   });
 
   it('only narrows grants during a rollout, including with an unfiltered inventory', () => {

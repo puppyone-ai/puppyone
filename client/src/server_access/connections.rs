@@ -318,7 +318,7 @@ impl ServerConnections {
         need: Capability,
     ) -> Result<(Access, Option<FolderScope>), ServerError> {
         let devices = self.catalog().await?;
-        let computer = target.is_some_and(|t| t.purpose == CertificateScope::Device);
+        let computer = target.is_some_and(|t| t.purpose == CertificateScope::ExecuteOnComputer);
         let mut owners = devices.iter().filter(|d| {
             if computer {
                 d.exec_grant.as_deref() == Some(folder)
@@ -352,10 +352,10 @@ impl ServerConnections {
         let scoped = target.map(|t| (folder.to_owned(), t.purpose));
         let issued = self
             .blocking(move |cloud| match scoped {
-                Some((grant, CertificateScope::Device)) => {
+                Some((grant, CertificateScope::ExecuteOnComputer)) => {
                     cloud.device_certificate(&id, &grant, &line)
                 }
-                Some((folder, CertificateScope::Exec)) => {
+                Some((folder, CertificateScope::ExecuteInFolder)) => {
                     cloud.exec_certificate(&id, &folder, &line)
                 }
                 Some((folder, CertificateScope::Read)) => {

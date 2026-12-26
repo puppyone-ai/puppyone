@@ -27,7 +27,11 @@ impl AccessGateway for CloudGateway {
         grant: &str,
         key: &str,
     ) -> Result<Value, ServerError> {
-        self.issue(device, key, Some((grant, CertificateScope::Device)))
+        self.issue(
+            device,
+            key,
+            Some((grant, CertificateScope::ExecuteOnComputer)),
+        )
     }
 
     fn exec_certificate(
@@ -36,7 +40,11 @@ impl AccessGateway for CloudGateway {
         folder: &str,
         public_key: &str,
     ) -> Result<Value, ServerError> {
-        self.issue(device, public_key, Some((folder, CertificateScope::Exec)))
+        self.issue(
+            device,
+            public_key,
+            Some((folder, CertificateScope::ExecuteInFolder)),
+        )
     }
 
     fn read_certificate(

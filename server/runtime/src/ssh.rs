@@ -38,16 +38,16 @@ use tokio::io::{AsyncRead, AsyncWrite};
 mod agent_service;
 mod authorization;
 use authorization::Authority;
+mod computer_execution;
 mod computer_service;
-mod device_exec;
 
 /// The scope comes exclusively from the CA-signed key ID. Unknown or consumed
 /// scopes have no authority, even if the folder grants the owner every service.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Desktop,
-    Exec { expires: u64 },
-    DeviceExec { expires: u64 },
+    ExecuteInFolder { expires: u64 },
+    ExecuteOnComputer { expires: u64 },
     Read { expires: u64 },
 }
 
@@ -110,12 +110,12 @@ fn certificate_scope(
         return Ok(Scope::Desktop);
     }
     if folder.is_some_and(|id| certificate.key_id() == format!("device-exec-v1:{account}:{id}")) {
-        return Ok(Scope::DeviceExec {
+        return Ok(Scope::ExecuteOnComputer {
             expires: certificate.valid_before(),
         });
     }
     if folder.is_some_and(|id| certificate.key_id() == format!("exec-v1:{account}:{id}")) {
-        return Ok(Scope::Exec {
+        return Ok(Scope::ExecuteInFolder {
             expires: certificate.valid_before(),
         });
     }
@@ -540,15 +540,21 @@ impl server::Handler for Connection {
             other => other,
         };
         Ok(match verdict {
-            Ok(scope) if matches!(scope, Scope::DeviceExec { .. }) != self.host.device_endpoint => {
+            Ok(scope)
+                if matches!(scope, Scope::ExecuteOnComputer { .. })
+                    != self.host.device_endpoint =>
+            {
                 Auth::reject()
             }
-            Ok(Scope::DeviceExec { .. } | Scope::Exec { .. } | Scope::Read { .. })
-                if !self
-                    .host
-                    .restricted_keys
-                    .as_ref()
-                    .is_some_and(|keys| keys.claim(certificate, Self::now())) =>
+            Ok(
+                Scope::ExecuteOnComputer { .. }
+                | Scope::ExecuteInFolder { .. }
+                | Scope::Read { .. },
+            ) if !self
+                .host
+                .restricted_keys
+                .as_ref()
+                .is_some_and(|keys| keys.claim(certificate, Self::now())) =>
             {
                 Auth::reject()
             }

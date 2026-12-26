@@ -1,3 +1,4 @@
+import type { PersonalComputerRow } from '../computers';
 import type { PersonalSession } from '@/client/application/personal/session';
 import type { Directory, Run } from './directory';
 import type { Caller } from '@/client/application/personal/session';
@@ -44,6 +45,17 @@ export function historyFor(client: PersonalSession) {
   return value;
 }
 
+// Use the exact revision from the Client directory. A new grant with the
+// same permissions and path ID must still acquire a new authenticated link.
+export function folderGrantKey(folder?: PersonalComputerRow['folders'][number]) {
+  return folder && JSON.stringify([
+    folder.id, folder.revision ?? '0', folder.agent, folder.writable, folder.terminal, folder.home,
+  ]);
+}
+
+export const personalLinkKey = (owner: string, device: string, registration: string, grant?: string) =>
+  JSON.stringify([owner, device, registration, grant]);
+
 type Link = { caller: Caller; client: PersonalSession; controller: AbortController };
 type Idle = Link & { timer: ReturnType<typeof setTimeout> };
 
@@ -68,6 +80,12 @@ export class IdleLinks {
     if (this.idle.size >= 2) this.take(this.idle.keys().next().value!)?.controller.abort();
     const timer = setTimeout(() => this.take(key)?.controller.abort(), 60000);
     this.idle.set(key, { ...link, timer });
+  }
+
+  reconcile(owner: string | null | undefined, computers: readonly PersonalComputerRow[]) {
+    const allowed = owner ? computers.flatMap(computer => computer.status !== 'online' || computer.catalogStale ? []
+      : computer.folders.map(folder => personalLinkKey(owner, computer.deviceId, computer.registrationId, folderGrantKey(folder)))) : [];
+    this.retain(new Set(allowed));
   }
 
   retain(allowed: Set<string>) {

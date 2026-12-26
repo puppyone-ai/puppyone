@@ -777,7 +777,7 @@ fn commands(
             if on {
                 let _ = surface.update(cx, |s, cx| s.open_access_dialog(Action::Commands, cx));
             } else {
-                computers::local_server(cx).update(cx, |l, cx| l.set_device_exec(false, cx));
+                computers::local_server(cx).update(cx, |l, cx| l.set_computer_execution(false, cx));
             }
         });
     let description = if enabled {

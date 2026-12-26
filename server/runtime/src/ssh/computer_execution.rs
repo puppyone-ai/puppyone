@@ -3,7 +3,7 @@
 use super::super::files::Grant;
 use super::*;
 
-struct DeviceExec {
+struct ComputerExecution {
     current: tokio::sync::watch::Receiver<Option<String>>,
 }
 
@@ -29,7 +29,7 @@ impl ServerSsh {
         if self.restricted_keys.is_none() || self.device_grant.borrow().as_deref() != Some(grant) {
             return None;
         }
-        let policy = Arc::new(DeviceExec {
+        let policy = Arc::new(ComputerExecution {
             current: self.device_grant.subscribe(),
         });
         let mut server = self.clone();
@@ -43,10 +43,10 @@ impl ServerSsh {
     }
 }
 
-impl Folders for DeviceExec {
+impl Folders for ComputerExecution {
     fn resolve(&self, id: &str) -> Option<Grant> {
         // This adapter supplies a working directory to the existing process
-        // supervisor only. SSH rejects every scope except single-use Exec.
+        // supervisor only. SSH rejects every scope except single-use SSH exec.
         (self.current.borrow().as_deref() == Some(id)).then(|| Grant {
             root: crate::platform::paths::home_dir(),
             active: true,

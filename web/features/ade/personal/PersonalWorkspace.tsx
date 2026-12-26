@@ -12,7 +12,7 @@ import { type Chat, type Directory, readDirectory } from '@/client/application/p
 import { ChatPane } from '../bench/ChatPane';
 import { PersonalChat } from './PersonalChat';
 import { PersonalDrawerToggle } from './PersonalDrawer';
-import { historyFor, IdleLinks } from '@/client/application/personal/resources';
+import { folderGrantKey, historyFor, IdleLinks, personalLinkKey } from '@/client/application/personal/resources';
 import { warmChat } from './usePersonalRuns';
 import { usePersonalProviders } from './usePersonalProviders';
 import { StartupSidebar, useCloudIcons } from './StartupSidebar';
@@ -22,14 +22,6 @@ import './personal.css';
 
 type Props = { children: ReactNode };
 
-// A connection belongs to one registration and the exact grant set at open.
-function grantKey(folder?: PersonalComputerRow['folders'][number]) {
-  return folder && JSON.stringify([folder.id, folder.agent, folder.writable, folder.terminal, folder.home]);
-}
-
-const scopeKey = (owner: string, device: string, registration: string, folder?: string) =>
-  [owner, device, registration, folder].join('/');
-
 // Never manufacture a cloud project for a physical device. Cloud deep links,
 // explicit Home navigation and a visible cloud chat take precedence over restore.
 export function PersonalRouter({ children }: Props) {
@@ -38,9 +30,7 @@ export function PersonalRouter({ children }: Props) {
   const personalComputers = useMemo(() => machineRows.flatMap(row => row.kind === 'personal' ? [row.computer] : []), [machineRows]);
   const [idle] = useState(() => new IdleLinks());
   useEffect(() => {
-    const allowed = userId ? personalComputers.flatMap(computer => computer.status !== 'online' ? []
-      : computer.folders.map(folder => scopeKey(userId, computer.deviceId, computer.registrationId, grantKey(folder)))) : [];
-    idle.retain(new Set(allowed));
+    idle.reconcile(userId, personalComputers);
   }, [userId, personalComputers, idle]);
   useEffect(() => () => idle.retain(new Set()), [idle]);
   const { open, clear, target, waiting, preferred, choose } = useComputerEntry(personalComputers);
@@ -79,14 +69,14 @@ function useConnection(idle: IdleLinks, owner: string, computer: PersonalCompute
   const [attempt, retry] = useState(0);
   const { status, registrationId } = computer;
   const folderId = folder?.id;
-  const grant = grantKey(folder);
+  const grant = folderGrantKey(folder);
   // A failed directory poll has no authority over a live, separately authenticated
   // SSH session. Do not dial (or redial) using a stale registration.
   const canKeep = status === 'online' || (computer.catalogStale && !!link.client && !link.reconnecting);
   useEffect(() => {
     if (!canKeep) return;
     let active = true;
-    const key = scopeKey(owner, computer.deviceId, registrationId, grant);
+    const key = personalLinkKey(owner, computer.deviceId, registrationId, grant);
     const previous = idle.take(key);
     const controller = previous?.controller ?? new AbortController();
     let established: Pick<NonNullable<typeof previous>, 'caller' | 'client' | 'controller'> | undefined = previous;
@@ -183,7 +173,7 @@ function ActiveComputer({ idle, owner, computer, children }: Props & { idle: Idl
   const confirmed = computer.catalogStale ? 'online' : computer.status;
   const scope = folder?.agent && (confirmed === 'online' || confirmed === 'offline') ? 'agent' : confirmed;
   return (
-    <FolderScope idle={idle} key={[grantKey(folder), scope].join('/')} owner={owner} computer={computer}
+    <FolderScope idle={idle} key={[folderGrantKey(folder), scope].join('/')} owner={owner} computer={computer}
       folder={folder} chooseFolder={chooseFolder} drawer={drawer} reveal={reveal}>{children}</FolderScope>
   );
 }

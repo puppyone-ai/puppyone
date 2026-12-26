@@ -162,7 +162,8 @@ impl State {
     }
 
     fn reset(&mut self, login: Option<Binding>) {
-        self.memberships.ensure_for_binding(true, false, false, true, None);
+        self.memberships
+            .ensure_for_binding(true, false, false, true, None);
         self.generation += 1;
         self.load = LoadState::Idle;
         self.sessions.clear();
@@ -206,7 +207,9 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
     }
     let (generation, machines_job) = {
         let mut p = shared.places();
-        if !p.belongs_to(&binding) { return; }
+        if !p.belongs_to(&binding) {
+            return;
+        }
         p.generation += 1;
         p.load = LoadState::Loading;
         let step = p.memberships.ensure_for_binding(
@@ -341,7 +344,9 @@ pub(crate) fn create_computer(
     };
     let space = {
         let p = shared.places();
-        if !p.belongs_to(&binding) { return Err(failed("Account changed.")); }
+        if !p.belongs_to(&binding) {
+            return Err(failed("Account changed."));
+        }
         space_for_new(&p.spaces, organization).map(|s| (s.id.clone(), s.name.clone()))
     };
     let Some((space_id, space_name)) = space else {

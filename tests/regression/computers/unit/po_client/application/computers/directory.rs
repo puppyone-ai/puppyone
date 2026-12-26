@@ -153,7 +153,9 @@ fn a_new_registration_or_more_restrictive_grant_retires_open_paths() {
     replacement["id"] = json!(OTHER);
     let mut download_only = computer();
     download_only["folders"][0]["capabilities"] = json!(["folder.read"]);
-    for row in [replacement, download_only] {
+    let mut renewed = computer();
+    renewed["folders"][0]["revision"] = json!(2);
+    for row in [replacement, download_only, renewed] {
         assert_eq!(dir.retired_paths(&snapshot(row)), vec![PATH]);
     }
     assert_eq!(dir.retired_paths(&[]), vec![PATH]);
@@ -170,4 +172,14 @@ fn repeated_pages_across_a_disconnect_keep_only_an_offline_row() {
         assert_eq!(dir.summaries()[0].status, PeerPresence::Offline);
         assert!(dir.registration(DEVICE).is_none());
     }
+}
+
+#[test]
+fn exported_folder_revisions_survive_the_javascript_integer_boundary() {
+    let mut dir = ComputerDirectory::default();
+    let mut row = computer();
+    row["folders"][0]["revision"] = json!(i64::MAX);
+    read(&mut dir, &[row]);
+    let rows = serde_json::to_value(dir.summaries()).unwrap();
+    assert_eq!(rows[0]["folders"][0]["revision"], i64::MAX.to_string());
 }

@@ -47,7 +47,7 @@ async fn command_runs_once_in_selected_folder_preserving_arguments_and_streams()
     ]
     .map(str::to_owned);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let mut cmd = servers.computer_exec(&target, &args).await.unwrap();
+    let mut cmd = servers.execute_command(&target, &args).await.unwrap();
     let code = loop {
         match cmd.next_output().await.unwrap() {
             Output::Stdout(buf) => out.extend(buf),
@@ -61,7 +61,7 @@ async fn command_runs_once_in_selected_folder_preserving_arguments_and_streams()
     );
     let mut stale = target.clone();
     stale.registration = uuid::Uuid::new_v4().to_string();
-    assert!(servers.computer_exec(&stale, &args).await.is_err());
+    assert!(servers.execute_command(&stale, &args).await.is_err());
     assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
     let mut changed = device.clone();
     changed.folders[0]
@@ -84,7 +84,7 @@ async fn disconnect_after_stdout_is_unknown_and_never_replayed() {
     let device = servers.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
     let args = ["sh", "-c", "echo started; sleep 8"].map(str::to_owned);
-    let mut command = servers.computer_exec(&target, &args).await.unwrap();
+    let mut command = servers.execute_command(&target, &args).await.unwrap();
     assert!(matches!(command.next_output().await, Ok(Output::Stdout(_))));
     cloud.disconnect();
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(3), command.next_output())
@@ -125,7 +125,7 @@ async fn withdrawing_shell_stops_exec_but_keeps_file_access() {
     let device = servers.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
     let args = ["sh", "-c", "echo ready; sleep 8"].map(str::to_owned);
-    let mut cmd = servers.computer_exec(&target, &args).await.unwrap();
+    let mut cmd = servers.execute_command(&target, &args).await.unwrap();
     assert!(matches!(cmd.next_output().await, Ok(Output::Stdout(_))));
     shared.1.store(false, Ordering::SeqCst);
     cloud.enforce();
@@ -133,7 +133,7 @@ async fn withdrawing_shell_stops_exec_but_keeps_file_access() {
         .await
         .unwrap();
     assert!(matches!(output,Err(e) if e.outcome_unknown));
-    assert!(servers.computer_exec(&target, &args).await.is_err());
+    assert!(servers.execute_command(&target, &args).await.is_err());
     files
         .request(&Request::List {
             path: String::new(),
@@ -154,7 +154,7 @@ async fn one_read_does_not_confer_other_actions_even_on_a_writable_host() {
     let target = Target::readable(&device, FOLDER).unwrap();
     assert!(
         servers
-            .computer_exec(&target, &["echo".into()])
+            .execute_command(&target, &["echo".into()])
             .await
             .is_err()
     );

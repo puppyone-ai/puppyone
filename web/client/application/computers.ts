@@ -13,7 +13,7 @@ export interface PersonalComputerRow {
   catalogStale?: boolean;
   screenControlDisabled?: boolean;
   screenDisabled?: boolean;
-  folders: { id: string; name: string; writable: boolean; terminal: boolean; home?: boolean; agent?: boolean }[];
+  folders: { id: string; revision?: string; name: string; writable: boolean; terminal: boolean; home?: boolean; agent?: boolean }[];
 }
 
 // Desktop's presence formatter rounds each unit before checking the next boundary.

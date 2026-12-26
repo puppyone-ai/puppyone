@@ -8,16 +8,16 @@ use serde_json::{json, Value};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CertificateScope {
     Read,
-    Exec,
-    Device,
+    ExecuteInFolder,
+    ExecuteOnComputer,
 }
 
 impl CertificateScope {
     pub(crate) fn prefix(self) -> &'static str {
         match self {
             Self::Read => "read-v1",
-            Self::Exec => "exec-v1",
-            Self::Device => "device-exec-v1",
+            Self::ExecuteInFolder => "exec-v1",
+            Self::ExecuteOnComputer => "device-exec-v1",
         }
     }
 }
@@ -37,8 +37,8 @@ impl CloudGateway {
             Some((id, purpose)) => {
                 let field = match purpose {
                     CertificateScope::Read => "read_folder_id",
-                    CertificateScope::Exec => "exec_folder_id",
-                    CertificateScope::Device => "exec_grant",
+                    CertificateScope::ExecuteInFolder => "exec_folder_id",
+                    CertificateScope::ExecuteOnComputer => "exec_grant",
                 };
                 body[field] = json!(id);
                 format!("{}:{device}:{id}:{public_key}", purpose.prefix())

@@ -1,4 +1,4 @@
-//! Interactive and folder-scoped shells. Device Exec never enters this module.
+//! Interactive and folder-scoped shells. Computer-wide commands belong to the Execute Server.
 mod platform;
 use po_platform::platform::sandbox::{Execution, FolderSandbox, Prepared, Run};
 use std::{path::Path, sync::Arc};

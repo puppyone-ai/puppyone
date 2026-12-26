@@ -335,8 +335,8 @@ mod effective_capabilities {
             Agent(PATH),
             Terminal(PATH),
             Git(PATH),
-            ProjectExec(PATH),
-            DeviceExec,
+            ExecuteInFolder(PATH),
+            ExecuteOnComputer,
             View,
             Control,
         ] {
@@ -369,13 +369,13 @@ mod effective_capabilities {
         let mut peer = catalog(&[]);
         assert_eq!(peer.availability(Agent("absent")), Unavailable);
         peer.folders[0].is_home = true;
-        assert_eq!(peer.availability(ProjectExec(PATH)), NotGranted);
+        assert_eq!(peer.availability(ExecuteInFolder(PATH)), NotGranted);
         peer.folders.push(peer.folders[0].clone());
         assert_eq!(peer.availability(Read(PATH)), Unavailable);
         assert!(peer.resolve_folder(Some(PATH), Capability::Read).is_none());
         assert!(peer.resolve_folder(None, Capability::Read).is_none());
         peer.inbound_paused = Some(true);
-        assert_eq!(peer.availability(DeviceExec), Paused);
+        assert_eq!(peer.availability(ExecuteOnComputer), Paused);
         assert!(peer.screen_registration().is_none());
         peer.inbound_paused = None;
         peer.online = false;

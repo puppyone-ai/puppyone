@@ -5,7 +5,7 @@ pub enum Module {
     Files,
     Git,
     Terminal,
-    Exec,
+    Execute,
     Screen,
 }
 
@@ -17,7 +17,7 @@ impl Module {
             Self::Files => "files",
             Self::Git => "git",
             Self::Terminal => "terminal",
-            Self::Exec => "exec",
+            Self::Execute => "exec",
             Self::Screen => "screen",
         }
     }
@@ -30,8 +30,8 @@ pub enum Operation<'a> {
     Write(&'a str),
     Git(&'a str),
     Terminal(&'a str),
-    ProjectExec(&'a str),
-    DeviceExec,
+    ExecuteInFolder(&'a str),
+    ExecuteOnComputer,
     View,
     Control,
 }
@@ -43,7 +43,7 @@ impl Operation<'_> {
             Self::Read(_) | Self::Write(_) => Module::Files,
             Self::Git(_) => Module::Git,
             Self::Terminal(_) => Module::Terminal,
-            Self::ProjectExec(_) | Self::DeviceExec => Module::Exec,
+            Self::ExecuteInFolder(_) | Self::ExecuteOnComputer => Module::Execute,
             Self::View | Self::Control => Module::Screen,
         }
     }

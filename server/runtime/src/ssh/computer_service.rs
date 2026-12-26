@@ -1,4 +1,4 @@
-//! H4 entry to Exec, file and Git operations of the Computer Service.
+//! Dispatch Execute, Files and Git operations to their Server modules.
 use super::*;
 
 impl Connection {

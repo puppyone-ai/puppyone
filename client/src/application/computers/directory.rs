@@ -166,7 +166,9 @@ impl ComputerDirectory {
                 if current
                     .and_then(|d| d.resolve_folder(Some(&path.id), Capability::Read))
                     .is_none_or(|now| {
-                        now.capabilities != path.capabilities || now.is_home != path.is_home
+                        now.revision != path.revision
+                            || now.capabilities != path.capabilities
+                            || now.is_home != path.is_home
                     })
                 {
                     retired.push(path.id.clone());

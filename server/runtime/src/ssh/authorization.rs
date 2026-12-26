@@ -32,11 +32,13 @@ impl Authority {
                 action: Capability::Read,
                 expires,
             },
-            Scope::Exec { expires } | Scope::DeviceExec { expires } => Principal::Computer {
-                on_behalf_of: account,
-                action: Capability::Shell,
-                expires,
-            },
+            Scope::ExecuteInFolder { expires } | Scope::ExecuteOnComputer { expires } => {
+                Principal::Computer {
+                    on_behalf_of: account,
+                    action: Capability::Shell,
+                    expires,
+                }
+            }
         };
         Self {
             principal,

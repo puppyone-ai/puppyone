@@ -23,6 +23,9 @@ pub struct ComputerSummary<'a> {
 #[derive(Serialize, Debug)]
 pub struct FolderSummary<'a> {
     pub id: &'a str,
+    /// The grant revision is an opaque identity in JS, not a floating-point number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     pub name: &'a str,
     pub writable: bool,
     pub agent: bool,
@@ -54,6 +57,7 @@ impl<'a> From<PeerView<'a>> for ComputerSummary<'a> {
                     let access = folder.access();
                     FolderSummary {
                         id: &folder.id,
+                        revision: (folder.revision != 0).then(|| folder.revision.to_string()),
                         name: &folder.name,
                         writable: access.write,
                         agent: access.execution.agent,

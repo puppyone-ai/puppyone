@@ -120,7 +120,7 @@ impl SettingsWorkspaceSurface {
         self.dismiss_access_dialog(cx);
         if allow {
             computers::local_server(cx).update(cx, |link, cx| match action {
-                Action::Commands => link.set_device_exec(true, cx),
+                Action::Commands => link.set_computer_execution(true, cx),
                 Action::Control => link.set_screen_access("control", cx),
                 Action::Examples => {}
             });

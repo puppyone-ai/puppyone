@@ -1096,17 +1096,21 @@ impl LocalServerConnection {
             s.refresh(cx);
         });
     }
-    pub fn set_device_exec(&mut self, enabled: bool, cx: &mut Context<Self>) {
+    pub fn set_computer_execution(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if enabled && !self.may_share(cx) {
             return;
         }
-        self.call(LocalCommand::DeviceExec(enabled), cx, |s, res, cx| {
-            super::global(cx).update(cx, |catalog, cx| {
-                catalog.action_error = res.is_err().then_some("hosts.exec.error");
-                cx.notify();
-            });
-            s.refresh(cx);
-        });
+        self.call(
+            LocalCommand::SetComputerExecution(enabled),
+            cx,
+            |s, res, cx| {
+                super::global(cx).update(cx, |catalog, cx| {
+                    catalog.action_error = res.is_err().then_some("hosts.exec.error");
+                    cx.notify();
+                });
+                s.refresh(cx);
+            },
+        );
     }
 
     pub fn set_paused(&mut self, paused: bool, cx: &mut Context<Self>) {

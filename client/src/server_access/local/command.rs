@@ -51,7 +51,7 @@ pub enum LocalCommand {
     SetAccess(FolderUpdate),
     SetExecution(FolderUpdate),
     ScreenAccess(&'static str),
-    DeviceExec(bool),
+    SetComputerExecution(bool),
     Pause(bool),
 }
 
@@ -95,7 +95,7 @@ impl LocalCommand {
             Self::SetAccess(update) => ("registrySetAccess", json!(update)),
             Self::SetExecution(update) => ("registrySetExecution", json!(update)),
             Self::ScreenAccess(mode) => ("setScreenAccess", json!({"mode":mode})),
-            Self::DeviceExec(enabled) => ("setDeviceExec", json!({"enabled":enabled})),
+            Self::SetComputerExecution(enabled) => ("setDeviceExec", json!({"enabled":enabled})),
             Self::Pause(paused) => ("setPaused", json!({"paused":paused})),
         }
     }

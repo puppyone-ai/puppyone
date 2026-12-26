@@ -27,7 +27,7 @@ impl Device {
         }
         let (id, need) = match op {
             View | Control => return ProbeRequired,
-            DeviceExec => {
+            ExecuteOnComputer => {
                 return if self.exec_grant.as_deref().is_some_and(|id| {
                     uuid::Uuid::parse_str(id).is_ok_and(|u| !u.is_nil() && u.to_string() == id)
                 }) {
@@ -40,12 +40,12 @@ impl Device {
             Write(id) => (id, Capability::Write),
             Agent(id) => (id, Capability::Agent),
             Git(id) => (id, Capability::Git),
-            Terminal(id) | ProjectExec(id) => (id, Capability::Shell),
+            Terminal(id) | ExecuteInFolder(id) => (id, Capability::Shell),
         };
         let Some(folder) = self.exact_folder(id) else {
             return Unavailable;
         };
-        if matches!(op, ProjectExec(_)) && folder.is_home {
+        if matches!(op, ExecuteInFolder(_)) && folder.is_home {
             return NotGranted;
         }
         if folder.access().allows(need) {
