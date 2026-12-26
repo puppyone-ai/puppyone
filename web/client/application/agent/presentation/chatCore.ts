@@ -5,7 +5,12 @@ import type { ChatCore } from './contract';
 export type { ChatCore } from './contract';
 export { Frame } from './fallback';
 
-import { loadPresentation } from '@/client/application/presentation';
+import { loadClient } from '@/client/bindings/runtime';
+
+async function loadPresentation(): Promise<ChatCore> {
+  const { history_order, history_state, stream_plan, tool_cuts } = await loadClient();
+  return { history_order, history_state, stream_plan, tool_cuts };
+}
 
 /** No user state in this module. A load races the first API request without
  * holding up its response. One failed import/trap disables Wasm for this page.

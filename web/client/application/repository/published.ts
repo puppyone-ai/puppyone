@@ -274,7 +274,7 @@ export function hasContent(node: { content_hash?: string | null }): boolean {
 export async function listDir(
   projectId: string,
   path: string = '',
-  options?: RequestInit & { timeoutMs?: number },
+  options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<NodeListResponse> {
   const params = new URLSearchParams();
   if (path) params.set('path', path);

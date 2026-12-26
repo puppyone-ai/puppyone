@@ -4,6 +4,7 @@
  * Ported from Desktop `cloudWorkspaceSession.ts`; the web authenticates through
  * the shared Application instead of Main.
  */
+import { currentLogin } from '../login';
 import { getErrorCode } from '@/client/application/agent/errors';
 import { billingMessage, openingBlock } from './openingFailure';
 import { raw as cloudRequest } from '@/client/cloud_access/api';
@@ -19,7 +20,7 @@ import {
 export type CloudWorkspaceOpeningPhase = 'checking' | 'connecting' | 'files';
 
 type Opening = { result: Promise<WorkspaceStatusReply & { workspace: CloudWorkbench }> };
-const openings = new Map<string, Opening>();
+const byLogin = new WeakMap<AbortSignal, Map<string, Opening>>();
 
 /** Server-side long poll per status request, and the client budget around it. */
 const STATUS_WAIT_SECONDS = 20;
@@ -65,7 +66,14 @@ function isReady(row: CloudWorkbench, projectId: string): boolean {
   return false;
 }
 
-export function createCloudWorkspaceSession({ userId, projectId, assertCurrent, onRequestFailed }: CloudWorkspaceSessionInput) {
+export function createCloudWorkspaceSession({ userId, projectId, assertCurrent: check, onRequestFailed }: CloudWorkspaceSessionInput) {
+  const login = currentLogin();
+  const openings = byLogin.get(login) ?? new Map<string, Opening>();
+  byLogin.set(login, openings);
+  const assertCurrent = () => {
+    login.throwIfAborted();
+    check();
+  };
   const identity = JSON.stringify([userId, projectId]);
   let workspace: CloudWorkbench | null = null;
   let preparing: Promise<CloudWorkbench> | null = null;
@@ -159,6 +167,7 @@ export function createCloudWorkspaceSession({ userId, projectId, assertCurrent, 
   }
 
   async function prepare(force = false): Promise<CloudWorkbench> {
+    assertCurrent();
     setPhase('checking');
     let pending = openings.get(identity);
     if (!pending) {

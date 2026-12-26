@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { retireLogin } from '@/client/application/login';
+import { projectFiles } from '@/client/application/files/project';
 import { waitForCompute } from '@/features/ade/byo/byoTurn';
 import { createCloudWorkspaceSession } from '@/client/application/files/session';
 
@@ -61,4 +63,23 @@ it('never replaces a protected machine without an admission refusal', async () =
   api.mockResolvedValueOnce({ workspace: { ...ready, state: 'retained' } });
   await expect(client.ensure()).rejects.toMatchObject({ code: 'workbench_requires_recovery', status: 409, retryable: false });
   expect(api).toHaveBeenCalledTimes(1);
+});
+
+it('never joins an earlier login’s pending opening, even for the same account and project', async () => {
+  const old = session();
+  const previous = projectFiles('u', projectId, () => true);
+  let complete!: (value: unknown) => void;
+  api.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  const stale = old.ensure();
+  await vi.waitFor(() => expect(api).toHaveBeenCalledOnce());
+  retireLogin();
+  const current = session();
+  api.mockResolvedValueOnce({ workspace: ready });
+  await expect(current.ensure()).resolves.toEqual(ready);
+  complete({ workspace: { ...ready, generation: 'old' } });
+  await expect(stale).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(previous.resume()).rejects.toMatchObject({ name: 'AbortError' });
+  expect(() => previous.files.peekDirectory('')).toThrow();
+  expect(previous).not.toHaveProperty('request');
+  expect(api).toHaveBeenCalledOnce();
 });

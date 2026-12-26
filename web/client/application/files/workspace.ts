@@ -206,6 +206,9 @@ export function createCloudWorkspaceFiles(workspace: CloudWorkspaceSession, asse
       const result = await read(path);
       return { ...result, content: new TextDecoder('utf-8', { fatal: true }).decode(result.bytes) };
     },
-    peekDirectory: (path: string) => directories.get(path),
+    peekDirectory: (path: string) => {
+      assertCurrent();
+      return directories.get(path);
+    },
   };
 }

@@ -24,7 +24,7 @@ import {
   type MarkdownWorkspaceEnvironment,
 } from '@puppyone/shared-ui';
 import type { CloudProjectFiles } from '@/features/cloud-files/cloudDataPort';
-import type { CloudWorkspaceOpeningPhase } from '@/client/application/files/session';
+import type { CloudWorkspaceOpeningPhase } from '@/client/application/files/project';
 
 /** Links leave for a new browser tab; a drawer file has no neighbours to open in place. */
 const CLOUD_FILE_NAVIGATION = createDocumentNavigationPort({

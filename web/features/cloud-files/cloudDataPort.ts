@@ -31,8 +31,7 @@ import {
   type CloudEntry,
   type CloudWorkbench,
 } from '@/client/application/files/protocol';
-import { createCloudWorkspaceFiles, type CloudWorkspaceFiles } from '@/client/application/files/workspace';
-import { createCloudWorkspaceSession, type CloudWorkspaceOpeningPhase } from '@/client/application/files/session';
+import { projectFiles, type CloudWorkspaceFiles, type CloudWorkspaceOpeningPhase } from '@/client/application/files/project';
 
 export type CloudProjectFilesInput = Readonly<{
   userId: string;
@@ -87,18 +86,8 @@ export function createCloudProjectFiles({
     projectId,
   };
   const folderId = storageIdentity;
-  const assertCurrent = () => {
-    if (!isCurrent()) throw new Error('Cloud workspace session changed. Reopen the Cloud workspace.');
-  };
-  let invalidateFiles = () => {};
-  const session = createCloudWorkspaceSession({
-    userId,
-    projectId,
-    assertCurrent,
-    onRequestFailed: () => invalidateFiles(),
-  });
-  const files = createCloudWorkspaceFiles(session, assertCurrent);
-  invalidateFiles = files.invalidate;
+  const session = projectFiles(userId, projectId, isCurrent);
+  const { files, assertCurrent } = session;
 
   const snapshots = new Map<string, Map<string, string>>();
   const snapshotUrls = new Set<string>();
@@ -288,7 +277,7 @@ export function createCloudProjectFiles({
     openingPhase: session.openingPhase,
     workspaceState: session.workspaceState,
     liveFiles: files,
-    pinnedGeneration: () => session.current()?.generation ?? null,
+    pinnedGeneration: session.pinnedGeneration,
     invalidate: paths => {
       if (paths?.length) files.invalidatePaths(paths.map(normalizeProviderPath));
       else files.invalidate();
