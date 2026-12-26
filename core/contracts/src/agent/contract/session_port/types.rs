@@ -437,8 +437,9 @@ impl SubmitTurn {
         let mut has_content = !self.prompt_text().trim().is_empty();
         for part in &self.parts {
             if let InputPart::Computer(reference) = part {
-                if caps.machine_kind != super::MachineKind::Local
-                    || self.visibility == Some(super::SessionVisibility::Project)
+                if !caps.machine_kind.accepts_client_lease(
+                    self.visibility == Some(super::SessionVisibility::Project),
+                )
                     || computers.len() >= MAX_CHAT_COMPUTERS
                     || (!computers.is_empty() && !caps.supports_chat_computers())
                     || computers.iter().any(|r| r.conflicts_with(reference))

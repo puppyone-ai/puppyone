@@ -132,7 +132,7 @@ impl UnifiedSessionController {
     pub fn edit_chat_computers(&self, expected: &[ChatComputer], next: Vec<ChatComputer>) -> bool {
         let state = self.snapshot();
         let multi = state.capabilities.supports_chat_computers();
-        if state.shared
+        if !state.capabilities.machine_kind.accepts_client_lease(state.shared)
             || state.submitting
             || !ChatComputer::valid_set(&next)
             || (!multi && (!next.is_empty() || expected.len() != 1))

@@ -1,7 +1,9 @@
 use super::Action;
 use po_platform::platform::{desktop, fs};
 use po_workspace::{
-    cloud::auth::{Broker, BrowserEvent, Environment, Snapshot, Status},
+    cloud::auth::{
+        Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities,
+    },
     workspace::hosts::remote::{BrokerCloud, Hosts},
 };
 use std::{
@@ -61,6 +63,7 @@ impl Generation {
 
 pub(super) struct Session {
     broker: Arc<Broker>,
+    capabilities: fn(&Environment) -> DeploymentCapabilities,
     browser: async_channel::Receiver<BrowserEvent>,
     // Do not let concurrent processes race a rotating refresh credential.
     lock: Option<File>,
@@ -77,6 +80,10 @@ impl Session {
         let (broker, browser) = Broker::native_computer(environment).map_err(|e| e.to_string())?;
         Ok(Self {
             broker,
+            capabilities: |env| {
+                env.discover_capabilities()
+                    .unwrap_or_else(|_| env.initial_capabilities())
+            },
             browser,
             lock: Some(lock),
             generation: Generation(path.join("login.id")),
@@ -164,11 +171,10 @@ impl Session {
         }
         // Personal CLI mode only. Chat delegation uses the Host's existing grant.
         let environment = state.environment;
-        let caps = tokio::task::spawn_blocking(move || {
-            environment.discover_capabilities().unwrap_or_else(|_| environment.initial_capabilities())
-        })
-        .await
-        .map_err(|_| "Could not read deployment capabilities.".to_string())?;
+        let discover = self.capabilities;
+        let caps = tokio::task::spawn_blocking(move || discover(&environment))
+            .await
+            .map_err(|_| "Could not read deployment capabilities.".to_string())?;
         if !caps.personal_computers {
             return Err("Personal computers are unavailable on this deployment.".into());
         }

@@ -5,6 +5,7 @@ async fn client(path: &Path) -> Session {
     let (broker, browser) = account_fixture();
     Session {
         broker,
+        capabilities: Environment::initial_capabilities,
         browser,
         lock: Some(acquire(path).await.unwrap()),
         generation: Generation(path.join("login.id")),
@@ -40,4 +41,20 @@ async fn login_lock_is_released_before_command_and_logout_revokes_all_generation
     first.close().await.unwrap();
     second.close().await.unwrap();
     logout.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn deployment_must_allow_personal_computers_before_cli_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = client(dir.path()).await;
+    session.capabilities = |_| DeploymentCapabilities::LOCAL;
+    let result = session
+        .authorize(Action::Execute {
+            computer: "Studio",
+            script: "pwd",
+        })
+        .await;
+    assert!(matches!(result, Err(reason) if reason.contains("unavailable on this deployment")));
+    assert!(session.id.is_none());
+    session.close().await.unwrap();
 }

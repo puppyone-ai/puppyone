@@ -46,6 +46,14 @@ pub enum MachineKind {
     Cloud,
 }
 
+impl MachineKind {
+    /// The submitting client owns this turn's local IPC lease. Remote runtimes
+    /// must acquire independent access on their own machine; never forward it.
+    pub const fn accepts_client_lease(self, shared: bool) -> bool {
+        matches!(self, Self::Local) && !shared
+    }
+}
+
 /// Rich per-model metadata advertised by a Host's [`ProviderCapability`],
 /// including supported reasoning effort levels and the model's default effort.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

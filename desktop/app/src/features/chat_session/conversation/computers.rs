@@ -2,7 +2,6 @@
 //! show a picker. A selection pins a device and a ceiling on the projects this chat may use.
 use super::{UnifiedChatConversation, UnifiedSessionState};
 use crate::agent::contract::dto::PromptMention;
-use crate::agent::contract::session_port::MachineKind;
 use crate::features::chat_session::AgentTheme;
 use crate::features::{flags, hosts};
 use crate::localization::t;
@@ -225,7 +224,7 @@ pub(crate) enum Pick {
 }
 
 fn local(state: &UnifiedSessionState) -> bool {
-    state.capabilities.machine_kind == MachineKind::Local && !state.shared
+    state.capabilities.machine_kind.accepts_client_lease(state.shared)
 }
 
 impl DraftComputer {

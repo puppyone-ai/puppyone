@@ -2,10 +2,10 @@
 //! never lends this caller a channel or accepts its restricted connections.
 use super::{
     lines::HostError,
-    protocol::Capability,
     remote::{Device, Hosts},
 };
 use crate::agent::contract::session_port::ComputerShell;
+use crate::workspace::machine::Operation;
 use russh::ChannelMsg;
 pub mod cli;
 
@@ -49,13 +49,7 @@ impl Target {
 
     pub fn device(device: &Device) -> Option<Self> {
         let id = device.exec_grant.as_deref()?;
-        if device.managed_by.is_some()
-            || device.id.starts_with("vm:")
-            || !device.online
-            || device.state != "active"
-            || device.inbound_paused == Some(true)
-            || uuid::Uuid::parse_str(id).ok()?.to_string() != id
-        {
+        if !device.availability(Operation::DeviceExec).ready() {
             return None;
         }
         Some(Self {
@@ -82,18 +76,15 @@ impl Target {
     }
 
     fn for_action(device: &Device, folder: &str, purpose: Purpose) -> Option<Self> {
-        if device.managed_by.is_some() || device.id.starts_with("vm:") {
-            return None;
-        }
-        let action = match purpose {
+        let operation = match purpose {
             Purpose::Device => return Self::device(device).filter(|t| t.folder == folder),
-            Purpose::Read => Capability::Read,
-            Purpose::Exec => Capability::Shell,
+            Purpose::Read => Operation::Read(folder),
+            Purpose::Exec => Operation::ProjectExec(folder),
         };
-        let path = device.resolve_folder(Some(folder), action)?;
-        if path.is_home && purpose == Purpose::Exec {
+        if !device.availability(operation).ready() {
             return None;
         }
+        let path = device.exact_folder(folder)?;
         Some(Self {
             device: device.id.clone(),
             platform: device.platform.clone(),
@@ -147,21 +138,51 @@ pub enum Output {
     Exit(u32),
 }
 
+/// A single dispatch, scoped to the chosen account's connection pool and exact grant.
+/// The caller owns human approval. A chat must still be attached after dialing.
+pub struct ExecClient<'a> {
+    hosts: &'a Hosts,
+    target: &'a Target,
+}
+
 impl Hosts {
+    pub fn exec_client<'a>(&'a self, target: &'a Target) -> ExecClient<'a> {
+        ExecClient {
+            hosts: self,
+            target,
+        }
+    }
+
     #[cfg(test)]
     async fn computer_exec(&self, target: &Target, argv: &[String]) -> Result<Command, HostError> {
-        self.computer_ssh(target, &command(argv)?).await
+        self.exec_client(target).execute(&command(argv)?).await
+    }
+}
+
+impl ExecClient<'_> {
+    pub async fn execute(self, cmd: &str) -> Result<Command, HostError> {
+        self.dispatch(cmd, None).await
     }
 
     /// SSH Exec carries a single literal command. Only the target chooses its shell.
-    pub async fn computer_ssh(&self, target: &Target, cmd: &str) -> Result<Command, HostError> {
+    async fn dispatch(
+        self,
+        cmd: &str,
+        check: Option<cli::CheckAttachment>,
+    ) -> Result<Command, HostError> {
+        let Self { hosts, target } = self;
         if !cli::valid_command(cmd) {
             return Err(HostError::new("invalid_request"));
         }
         if !matches!(target.purpose, Purpose::Exec | Purpose::Device) {
             return Err(HostError::new("not_allowed"));
         }
-        let (access, _) = self.connect(&target.folder, Some(target)).await?;
+        let (access, _) = hosts.connect(&target.folder, Some(target)).await?;
+        if let Some(check) = check
+            && !check().await
+        {
+            return Err(HostError::new("not_allowed"));
+        }
         let channel = access.exec(cmd).await?;
         channel.eof().await.map_err(|_| HostError::lost(true))?;
         Ok(Command {

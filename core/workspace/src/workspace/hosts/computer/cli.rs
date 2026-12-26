@@ -245,7 +245,7 @@ async fn respond(
             };
             // Recheck after any delayed project/Provider approval and
             // immediately before the SSH dispatch. Never reuse a stale grant.
-            if let Some(check) = check {
+            if let Some(check) = &check {
                 let allowed = tokio::select! {
                     _ = stream.read_u8() => return Ok(()),
                     allowed = check() => allowed,
@@ -262,7 +262,7 @@ async fn respond(
             }
             let result = tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
-                result = hosts.computer_ssh(&target, script) => result,
+                result = hosts.exec_client(&target).dispatch(script, check) => result,
             };
             match result {
                 Ok(mut command) => loop {

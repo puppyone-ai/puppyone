@@ -165,7 +165,8 @@ pub(super) async fn execute(
         return Err("Command not approved or confirmation unavailable.".into());
     }
     let mut command = hosts
-        .computer_ssh(&selected.target, script)
+        .exec_client(&selected.target)
+        .execute(script)
         .await
         .map_err(failure)?;
     loop {

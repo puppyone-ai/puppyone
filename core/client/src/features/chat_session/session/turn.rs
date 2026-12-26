@@ -176,9 +176,7 @@ impl UnifiedSessionController {
                 "agent.computer.unavailable",
             )))
         } else if (!computers.is_empty())
-            && (snap.capabilities.machine_kind
-                != crate::agent::contract::session_port::MachineKind::Local
-                || snap.shared
+            && (!snap.capabilities.machine_kind.accepts_client_lease(snap.shared)
                 || snap.running()
                 || snap.submitting)
         {

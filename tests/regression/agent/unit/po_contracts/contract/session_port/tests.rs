@@ -2147,3 +2147,18 @@ fn computer_is_local_only_and_never_part_of_the_display_prompt() {
     assert_eq!(turn.provider_computers().unwrap().entries().len(), 2);
     assert_eq!(request["prompt"], "Compare @CNM");
 }
+
+#[test]
+fn a_turn_never_forwards_the_submitting_clients_lease_to_another_runtime() {
+    for machine in [
+        MachineKind::Local,
+        MachineKind::RemoteHost,
+        MachineKind::Cloud,
+    ] {
+        assert!(!machine.accepts_client_lease(true));
+        assert_eq!(
+            machine.accepts_client_lease(false),
+            machine == MachineKind::Local
+        );
+    }
+}

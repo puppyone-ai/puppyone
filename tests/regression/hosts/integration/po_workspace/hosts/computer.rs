@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace::hosts::protocol::Capability;
 use crate::workspace::hosts::testing::{FOLDER, fake};
 use std::sync::Arc;
 
@@ -200,7 +201,7 @@ async fn device_exec_is_opt_in_single_use_and_never_inherits_folder_authority() 
         device.registration()
     )));
     if crate::platform::process::unprivileged_user() {
-        let mut command = hosts.computer_ssh(&target, "echo relay").await.unwrap();
+        let mut command = hosts.exec_client(&target).execute("echo relay").await.unwrap();
         let mut stdout = Vec::new();
         loop {
             match command.next_output().await.unwrap() {
@@ -218,5 +219,19 @@ async fn device_exec_is_opt_in_single_use_and_never_inherits_folder_authority() 
     cloud.device_exec(None);
     assert!(open.exec("echo denied").await.is_err());
     cloud.device_exec(Some(uuid::Uuid::new_v4().to_string()));
-    assert!(hosts.computer_ssh(&target, "echo stale").await.is_err());
+    assert!(hosts.exec_client(&target).execute("echo stale").await.is_err());
+}
+
+#[tokio::test]
+async fn detached_chat_cannot_dispatch_after_dialing() {
+    let root = tempfile::tempdir().unwrap();
+    let hosts = Hosts::new(fake(root.path().to_owned()));
+    let device = hosts.catalog().await.unwrap().remove(0);
+    let target = Target::resolve(&device, FOLDER).unwrap();
+    let check: cli::CheckAttachment = Arc::new(|| Box::pin(async { false }));
+    let refused = hosts
+        .exec_client(&target)
+        .dispatch("echo hello", Some(check))
+        .await;
+    assert!(matches!(refused, Err(error) if error.code == "not_allowed"));
 }
