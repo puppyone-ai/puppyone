@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use crate::server_access::protocol::Capability;
 use po_server_runtime::testing::{FOLDER, fake};
 use std::sync::Arc;

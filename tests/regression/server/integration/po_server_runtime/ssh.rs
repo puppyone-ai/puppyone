@@ -1,4 +1,6 @@
-use po_client::server_access::{ssh::Access, terminal::Output};
+use po_client::server_access::ssh::Access;
+#[cfg(unix)]
+use po_client::server_access::terminal::Output;
 use super::super::files::Grant;
 use super::super::protocol::Request;
 use super::*;
