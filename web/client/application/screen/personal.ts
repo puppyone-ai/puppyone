@@ -14,6 +14,10 @@ type Options = Omit<Callbacks, 'input' | 'allowControl'> & {
   input: (activate: ScreenInput | null | undefined) => void;
 };
 
+export function displayRetryDelay(pinned: string, attempt: number): number {
+  return loadedClient()?.display_retry_delay_ms(!!pinned, attempt) ?? 0;
+}
+
 export function openScreen(
   target: ScreenTarget, element: HTMLVideoElement, cancelled: AbortSignal, display: string, options: Options,
 ) {

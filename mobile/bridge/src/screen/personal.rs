@@ -143,13 +143,22 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
         requested.clone(),
     );
     let stop = cancel.clone();
-    let session = blocking(move || target.connect(true, &stop)).await;
+    let session = blocking(move || target.connect_with_inventory(true, &stop)).await;
     if !inner.current(run) {
         return;
     }
     let session = match session {
         Ok(s) => s,
-        Err(error) => return inner.set(run, connection_failure(error)),
+        Err(rejection) => {
+            {
+                let mut choices = peer.displays.lock().unwrap();
+                if !inner.current(run) || !peer.current(&inner.shared) {
+                    return;
+                }
+                *choices = rejection.alternatives.into_iter().map(|d| d.id).collect();
+            }
+            return inner.set(run, connection_failure(rejection.reason));
+        }
     };
     let (
         ConnectedScreen::WebRtc {

@@ -150,18 +150,76 @@ impl From<ScreenConnectError> for ScreenFailure {
         }
     }
 }
+/// A disconnected monitor can leave alternative IDs for deliberate selection.
+/// A failed admission never conveys a control grant or a reusable ticket.
+#[derive(Debug)]
+pub struct ScreenRejection {
+    pub reason: ScreenFailure,
+    pub alternatives: Vec<DisplayInfo>,
+}
+
 pub trait ScreenPort {
     fn connect(
         &self,
         prefer_webrtc: bool,
         cancel: &Cancellation,
-    ) -> Result<ScreenSession, ScreenFailure>;
-}
-impl ScreenPort for ScreenTarget {
-    fn connect(
+    ) -> Result<ScreenSession, ScreenFailure> {
+        self.connect_with_inventory(prefer_webrtc, cancel)
+            .map_err(|error| error.reason)
+    }
+
+    fn connect_with_inventory(
         &self,
         prefer_webrtc: bool,
         cancel: &Cancellation,
+    ) -> Result<ScreenSession, ScreenRejection>;
+}
+
+impl ScreenPort for ScreenTarget {
+    fn connect_with_inventory(
+        &self,
+        prefer_webrtc: bool,
+        cancel: &Cancellation,
+    ) -> Result<ScreenSession, ScreenRejection> {
+        let pinned = matches!(
+            self,
+            Self::Personal {
+                display: Some(_),
+                ..
+            }
+        );
+        let mut attempt = 0;
+        loop {
+            let mut alternatives = Vec::new();
+            let reason = match self.connect_once(prefer_webrtc, cancel, &mut alternatives) {
+                Ok(session) => return Ok(session),
+                Err(error) => error,
+            };
+            let Some(delay) = crate::application::screen::display_retry_delay_ms(pinned, attempt)
+                .filter(|_| reason == ScreenFailure::Busy && !cancel.is_cancelled())
+            else {
+                return Err(ScreenRejection {
+                    reason,
+                    alternatives,
+                });
+            };
+            attempt += 1;
+            runtime().block_on(async {
+                tokio::select! {
+                    _ = cancel.cancelled() => {},
+                    _ = tokio::time::sleep(Duration::from_millis(u64::from(delay))) => {},
+                }
+            });
+        }
+    }
+}
+
+impl ScreenTarget {
+    fn connect_once(
+        &self,
+        prefer_webrtc: bool,
+        cancel: &Cancellation,
+        alternatives: &mut Vec<DisplayInfo>,
     ) -> Result<ScreenSession, ScreenFailure> {
         use ScreenFailure::*;
         cancel.check().map_err(|_| Failed)?;
@@ -200,9 +258,19 @@ impl ScreenPort for ScreenTarget {
                         Signaling(error)
                     })?;
                 return runtime().block_on(async {
+                    let handshake = admit(
+                        socket,
+                        display.as_deref(),
+                        *allow_control,
+                        preview_of.as_deref(),
+                        cancel.clone(),
+                        alternatives,
+                    );
                     tokio::select! {
-                        _=cancel.cancelled()=>Err(Failed),
-                        r=tokio::time::timeout(Duration::from_secs(15),admit(socket,display.as_deref(),*allow_control,preview_of.as_deref(),cancel.clone()))=>r.unwrap_or(Err(Offline))
+                        _ = cancel.cancelled() => Err(Failed),
+                        result = tokio::time::timeout(Duration::from_secs(15), handshake) => {
+                            result.unwrap_or(Err(Offline))
+                        }
                     }
                 });
             }
@@ -240,6 +308,7 @@ async fn admit(
     allow_control: bool,
     parent: Option<&str>,
     cancel: Cancellation,
+    alternatives: &mut Vec<DisplayInfo>,
 ) -> Result<ScreenSession, ScreenFailure> {
     use ScreenFailure::*;
     let hello = read(&mut socket).await?;
@@ -247,14 +316,21 @@ async fn admit(
         return Err(Failed);
     }
     let mut caps: ScreenCapabilities = serde_json::from_value(hello.clone()).map_err(|_| Failed)?;
-    let decision = caps
-        .choose(
-            display,
-            hello["max_displays"].as_u64(),
-            allow_control,
-            parent.is_some(),
-        )
-        .map_err(ScreenFailure::from)?;
+    let decision = match caps.choose(
+        display,
+        hello["max_displays"].as_u64(),
+        allow_control,
+        parent.is_some(),
+    ) {
+        Ok(decision) => decision,
+        Err(SelectionError::NoDesktop)
+            if display.is_some() && parent.is_none() && caps.validate().is_ok() =>
+        {
+            *alternatives = caps.displays;
+            return Err(NoDesktop);
+        }
+        Err(error) => return Err(error.into()),
+    };
     let selected = decision.display.clone();
     caps.control = decision.control;
     let mut selection =

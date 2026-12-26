@@ -3,7 +3,7 @@ import { ScreenSizeButton } from '../drawer/DrawerHeader';
 import { MousePointer2 } from 'lucide-react';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
 import {
-  openScreen, type Display, type ScreenControl, type ScreenInput, type ScreenTarget as Target, type Subscription,
+  displayRetryDelay, openScreen, type Display, type ScreenControl, type ScreenInput, type ScreenTarget as Target, type Subscription,
 } from '@/client/application/screen/personal';
 import { screenFailure, stages } from './screenStatus';
 import { PersonalSkeleton } from './PersonalSkeleton';
@@ -110,10 +110,12 @@ function useScreenDisplay({ caller, registration, allowControl }: Target, displa
     const fail = (code: string) => {
       if (signal.aborted) return;
       // A display switch can reach the Server before the prior capture has closed.
-      if (code === 'busy' && pinned.current && !visible && busyRetries.current < 2) {
+      const delay = code === 'busy' && !visible ? displayRetryDelay(pinned.current, busyRetries.current) : 0;
+      if (delay) {
+        busyRetries.current += 1;
         controller.abort();
         setStatus({ label: 'device.connecting' });
-        reconnect = setTimeout(() => retry(n => n + 1), 450 * ++busyRetries.current);
+        reconnect = setTimeout(() => retry(n => n + 1), delay);
         return;
       }
       stop(screenFailure(code));

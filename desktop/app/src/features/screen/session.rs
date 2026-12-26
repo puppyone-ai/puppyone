@@ -12,7 +12,8 @@ use po_client::{
         computers::sandbox::{CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxSettings},
     },
     server_access::screen::{
-        ScreenFailure as ScreenConnectError, ScreenClient, ScreenPort, ScreenTarget,
+        ScreenFailure as ScreenConnectError, ScreenClient, ScreenPort, ScreenRejection,
+        ScreenTarget,
     },
 };
 use gpui::{
@@ -152,7 +153,7 @@ impl MachineScreen {
                 let try_webrtc = prefer_webrtc;
                 let opened = cx
                     .background_executor()
-                    .spawn(async move { connect_target.connect(try_webrtc, &connect_cancel) })
+                    .spawn(async move { connect_target.connect_with_inventory(try_webrtc, &connect_cancel) })
                     .await;
                 let connected_screen = match opened {
                     Ok(session) => {
@@ -180,7 +181,7 @@ impl MachineScreen {
                         }
                         session.transport
                     }
-                    Err(ScreenConnectError::PlanRequired) if !personal => {
+                    Err(ScreenRejection { reason: ScreenConnectError::PlanRequired, .. }) if !personal => {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
                                 let was_shown = s.is_shown(cx);
@@ -197,7 +198,7 @@ impl MachineScreen {
                         });
                         return;
                     }
-                    Err(ScreenConnectError::Asleep) => {
+                    Err(ScreenRejection { reason: ScreenConnectError::Asleep, .. }) => {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
                                 s.teardown_active_handles(cx);
@@ -208,17 +209,16 @@ impl MachineScreen {
                         });
                         return;
                     }
-                    Err(ScreenConnectError::Busy) if personal && drops < 2 => {
-                        drops += 1;
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(450))
-                            .await;
-                        continue;
-                    }
-                    Err(error) => {
+                    Err(ScreenRejection { reason: error, alternatives }) => {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
                                 s.teardown_active_handles(cx);
+                                if !alternatives.is_empty() && s.authorized(cx) {
+                                    s.capabilities = Some(po_client::server_access::screen::ScreenCapabilities {
+                                        displays: alternatives,
+                                        control: false,
+                                    });
+                                }
                                 s.failure = Some(error);
                                 s.phase = StreamPhase::Failed;
                                 s.check_requested_billing(cx);

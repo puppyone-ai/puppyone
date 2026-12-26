@@ -40,6 +40,11 @@ export enum FrameAction {
     Snapshot = 3,
 }
 
+/**
+ * A zero delay means the user must explicitly try again.
+ */
+export function display_retry_delay_ms(pinned: boolean, attempt: number): number;
+
 export function history_order(sequences: Float64Array): Uint32Array;
 
 export function history_state(raw: string): string | undefined;
@@ -89,6 +94,7 @@ export interface InitOutput {
     readonly computerlist_retired: (a: number) => number;
     readonly computerlist_retryable: (a: number) => number;
     readonly computerlist_rows: (a: number, b: number) => void;
+    readonly display_retry_delay_ms: (a: number, b: number) => number;
     readonly displayselection_confirm_session: (a: number, b: number, c: number, d: number) => void;
     readonly displayselection_control: (a: number) => number;
     readonly displayselection_display: (a: number, b: number) => void;

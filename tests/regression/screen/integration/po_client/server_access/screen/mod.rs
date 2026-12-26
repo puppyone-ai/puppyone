@@ -30,7 +30,15 @@ async fn machine_screen_requires_paid_seat_before_display_selection() {
                 .unwrap();
         });
         let socket = socket(addr).await;
-        let result = admit(socket, None, true, None, Cancellation::default()).await;
+        let result = admit(
+            socket,
+            None,
+            true,
+            None,
+            Cancellation::default(),
+            &mut Vec::new(),
+        )
+        .await;
         assert_eq!(result.err(), Some(expected));
         server.await.unwrap();
     }
@@ -76,9 +84,16 @@ async fn machine_screen_socket_admits_one_display_and_cancels_signaling() {
     });
     let socket = socket(addr).await;
     let cancel = Cancellation::default();
-    let session = admit(socket, Some("B"), true, None, cancel.clone())
-        .await
-        .unwrap();
+    let session = admit(
+        socket,
+        Some("B"),
+        true,
+        None,
+        cancel.clone(),
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap();
     assert_eq!(session.selected_display.as_deref(), Some("B"));
     assert_eq!(session.display_limit(), 1);
     let ConnectedScreen::WebRtc { signal, .. } = session.transport else {
@@ -128,11 +143,58 @@ async fn machine_screen_selection_requires_matching_receipt_and_can_only_lose_co
             true,
             preview.then_some("primary"),
             Cancellation::default(),
+            &mut Vec::new(),
         )
         .await
         .unwrap();
         assert!(!session.capabilities.as_ref().unwrap().control);
         assert_eq!(session.display_limit(), if preview { 1 } else { 2 });
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_unplugged_monitor_offers_only_valid_replacements_without_selecting_one() {
+    for (offers, parent, count) in [
+        (json!([{"id":"A"}]), None, 1),
+        (json!([{"id":"A"},{"id":"A"}]), None, 0),
+        (json!([{"id":"A"}]), Some("secondary"), 0),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            ws.send(Message::Text(
+                json!({
+                    "type":"displays","ticket":"once","control":true,"max_displays":4,
+                    "displays":offers
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .unwrap();
+            let next = tokio::time::timeout(Duration::from_secs(3), ws.next())
+                .await
+                .unwrap();
+            assert!(!matches!(next, Some(Ok(Message::Text(_)))));
+        });
+        let mut alternatives = Vec::new();
+        let result = admit(
+            socket(addr).await,
+            Some("removed"),
+            true,
+            parent,
+            Cancellation::default(),
+            &mut alternatives,
+        )
+        .await;
+        assert_eq!(result.err(), Some(ScreenFailure::NoDesktop));
+        assert_eq!(alternatives.len(), count);
+        if count == 1 {
+            assert_eq!(alternatives[0].id, "A");
+        }
         server.await.unwrap();
     }
 }

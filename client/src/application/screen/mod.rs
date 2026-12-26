@@ -20,6 +20,16 @@ pub struct ScreenCapabilities {
 pub const MAX_DISPLAYS: usize = 64;
 pub const MAX_STREAMS: usize = 4;
 
+/// A new display request may reach the Server before the old capture has
+/// relinquished its seat. Only a pinned display gets two short retries.
+pub fn display_retry_delay_ms(pinned: bool, attempt: u32) -> Option<u32> {
+    match (pinned, attempt) {
+        (true, 0) => Some(450),
+        (true, 1) => Some(900),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionError {
     NoDesktop,

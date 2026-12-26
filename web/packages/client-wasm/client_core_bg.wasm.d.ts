@@ -12,6 +12,7 @@ export const computerlist_reset: (a: number) => void;
 export const computerlist_retired: (a: number) => number;
 export const computerlist_retryable: (a: number) => number;
 export const computerlist_rows: (a: number, b: number) => void;
+export const display_retry_delay_ms: (a: number, b: number) => number;
 export const displayselection_confirm_session: (a: number, b: number, c: number, d: number) => void;
 export const displayselection_control: (a: number) => number;
 export const displayselection_display: (a: number, b: number) => void;

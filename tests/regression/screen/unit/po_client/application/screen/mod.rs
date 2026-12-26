@@ -110,3 +110,12 @@ fn one_receipt_plans_only_distinct_read_only_secondary_displays() {
         .unwrap();
     assert!(!grant.control && grant.group.is_none());
 }
+
+#[test]
+fn an_unpinned_request_never_retries_or_takes_over_an_occupied_seat() {
+    assert_eq!(display_retry_delay_ms(false, 0), None);
+    assert_eq!(display_retry_delay_ms(true, 0), Some(450));
+    assert_eq!(display_retry_delay_ms(true, 1), Some(900));
+    assert_eq!(display_retry_delay_ms(true, 2), None);
+    assert_eq!(display_retry_delay_ms(true, u32::MAX), None);
+}

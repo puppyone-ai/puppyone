@@ -245,6 +245,17 @@ export const FrameAction = Object.freeze({
 });
 
 /**
+ * A zero delay means the user must explicitly try again.
+ * @param {boolean} pinned
+ * @param {number} attempt
+ * @returns {number}
+ */
+export function display_retry_delay_ms(pinned, attempt) {
+    const ret = wasm.display_retry_delay_ms(pinned, attempt);
+    return ret >>> 0;
+}
+
+/**
  * @param {Float64Array} sequences
  * @returns {Uint32Array}
  */

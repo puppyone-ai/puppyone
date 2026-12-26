@@ -64,3 +64,9 @@ pub fn screen_inventory(hello: &str) -> Result<String, JsError> {
     capabilities.validate().map_err(signal_error)?;
     Ok(serde_json::to_string(&capabilities.displays)?)
 }
+
+/// A zero delay means the user must explicitly try again.
+#[wasm_bindgen]
+pub fn display_retry_delay_ms(pinned: bool, attempt: u32) -> u32 {
+    po_client::application::screen::display_retry_delay_ms(pinned, attempt).unwrap_or(0)
+}
