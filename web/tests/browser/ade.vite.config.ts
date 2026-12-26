@@ -1,3 +1,4 @@
+import { desktopAliases } from './aliases.ts';
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
 
@@ -10,6 +11,7 @@ export default defineConfig({
     { find: /^\.\.\/store\/adeRuntime$/, replacement: ports },
     { find: '@/client/browser/http', replacement: ports },
     { find: '@', replacement: root },
+    ...desktopAliases,
   ] },
   oxc: { jsx: { runtime: 'automatic' } },
   server: { host: '127.0.0.1', port: 4182, strictPort: true },

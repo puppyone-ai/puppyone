@@ -16,6 +16,7 @@
     "test:client-boundaries": "node --test scripts/test-client-boundaries.mjs",
     "prebuild": "npm run wasm:check && npm run check:client",
     "build": "next build",
+    "prebuild:local-login": "npm run prebuild",
     "build:local-login": "node scripts/build-local-login.mjs",
     "test:server-memory": "node scripts/check-server-memory.mjs",
     "start": "next start",
