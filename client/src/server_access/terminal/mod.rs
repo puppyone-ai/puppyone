@@ -1,5 +1,5 @@
 //! Interactive PTY on an authorized Server channel.
-use super::{ssh::Access, lines::ServerError};
+use super::{ssh::Access, ServerError};
 use russh::Channel;
 use super::{
     connections::ServerConnections,
@@ -23,7 +23,7 @@ impl ServerConnections {
         launcher: &str,
         cols: u16,
         rows: u16,
-    ) -> Result<RemoteSession, ServerError> {
+    ) -> Result<TerminalClient, ServerError> {
         self.access_for(folder, launcher_capability(launcher))
             .await?
             .session(launcher, cols, rows)
@@ -33,15 +33,15 @@ impl ServerConnections {
 
 /// A terminal or an Agent running on the other computer, as its view
 /// reads and drives it.
-pub struct RemoteSession(Channel<russh::client::Msg>);
-/// What a [`RemoteSession`] says next.
+pub struct TerminalClient(Channel<russh::client::Msg>);
+/// What a [`TerminalClient`] says next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Output {
     Data(Vec<u8>),
     Exit(u32),
     Closed,
 }
-impl RemoteSession {
+impl TerminalClient {
     pub async fn next(&mut self) -> Output {
         loop {
             match self.0.wait().await {
@@ -74,10 +74,10 @@ impl Access {
         launcher: &str,
         cols: u16,
         rows: u16,
-    ) -> Result<RemoteSession, ServerError> {
+    ) -> Result<TerminalClient, ServerError> {
         self.terminal(launcher, cols.into(), rows.into())
             .await
-            .map(RemoteSession)
+            .map(TerminalClient)
     }
 }
 

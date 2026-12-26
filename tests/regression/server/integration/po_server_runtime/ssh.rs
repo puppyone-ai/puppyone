@@ -218,21 +218,24 @@ async fn a_folder_is_reached_only_with_the_clouds_certificate_for_this_device() 
 #[cfg(unix)]
 struct Plain;
 #[cfg(unix)]
-impl super::super::exec::Execution for Plain {
+impl super::super::process_channel::Execution for Plain {
     fn prepare(
         &self,
         _: &std::path::Path,
-        run: &super::super::exec::Run,
-    ) -> Result<super::super::exec::Prepared, &'static str> {
+        run: &super::super::process_channel::Run,
+    ) -> Result<super::super::process_channel::Prepared, &'static str> {
         let args = match run {
-            super::super::exec::Run::Command(command)
-            | super::super::exec::Run::Scoped(command) => vec!["-c".into(), command.clone()],
-            super::super::exec::Run::Shell => Vec::new(),
-            super::super::exec::Run::Agent(_) | super::super::exec::Run::SignIn(_) => {
+            super::super::process_channel::Run::Command(command)
+            | super::super::process_channel::Run::Scoped(command) => {
+                vec!["-c".into(), command.clone()]
+            }
+            super::super::process_channel::Run::Shell => Vec::new(),
+            super::super::process_channel::Run::Agent(_)
+            | super::super::process_channel::Run::SignIn(_) => {
                 return Err("launcher_unavailable");
             }
         };
-        Ok(super::super::exec::Prepared {
+        Ok(super::super::process_channel::Prepared {
             program: "/bin/sh".into(),
             args,
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
@@ -274,7 +277,7 @@ async fn the_openssh_client_reaches_only_the_sandboxed_folder() {
             .output()
             .is_ok_and(|o| o.status.success())
     });
-    let mechanism = super::super::exec::Mechanism::detect();
+    let mechanism = super::super::process_channel::Mechanism::detect();
     assert!(
         !cfg!(target_os = "macos") || (tools && mechanism.is_some()),
         "macOS must provide OpenSSH and the folder sandbox"
@@ -310,7 +313,7 @@ async fn the_openssh_client_reaches_only_the_sandboxed_folder() {
     let ca =
         PublicKey::from_openssh(&std::fs::read_to_string(work.join("ca.pub")).unwrap()).unwrap();
     let host_key = new_key();
-    let sandbox = super::super::exec::FolderSandbox {
+    let sandbox = super::super::process_channel::FolderSandbox {
         mechanism: Some(mechanism),
         home: work.clone(),
         app_data: vec![app_data.clone()],
@@ -538,16 +541,16 @@ async fn commands_and_terminals_run_in_the_folder() {
 /// What the host was asked to run, without running it.
 #[cfg(unix)]
 #[derive(Default)]
-struct Recording(Mutex<Vec<super::super::exec::Run>>);
+struct Recording(Mutex<Vec<super::super::process_channel::Run>>);
 #[cfg(unix)]
-impl super::super::exec::Execution for Recording {
+impl super::super::process_channel::Execution for Recording {
     fn prepare(
         &self,
         _: &std::path::Path,
-        run: &super::super::exec::Run,
-    ) -> Result<super::super::exec::Prepared, &'static str> {
+        run: &super::super::process_channel::Run,
+    ) -> Result<super::super::process_channel::Prepared, &'static str> {
         self.0.lock().unwrap().push(run.clone());
-        Ok(super::super::exec::Prepared {
+        Ok(super::super::process_channel::Prepared {
             program: "/bin/sh".into(),
             args: vec!["-c".into(), "echo signing in".into()],
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
@@ -596,7 +599,7 @@ async fn another_computer_signs_an_agent_in_over_a_terminal() {
         .unwrap();
     assert_eq!(
         recording.0.lock().unwrap().as_slice(),
-        [super::super::exec::Run::SignIn("codex".into())]
+        [super::super::process_channel::Run::SignIn("codex".into())]
     );
     assert_eq!(watching.running()[0].kind, "agent");
     assert_eq!(watching.running()[0].launcher, "codex");
@@ -658,7 +661,7 @@ async fn computer_credential_cannot_reconnect_or_outlive_the_folder_grant() {
 #[cfg(all(target_os = "macos", feature = "native-probes"))]
 #[tokio::test]
 async fn computer_exec_reaches_a_separate_sandboxed_host_over_loopback() {
-    use super::super::exec::FolderSandbox;
+    use super::super::process_channel::FolderSandbox;
     use std::net::Ipv4Addr;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};

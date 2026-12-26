@@ -11,7 +11,7 @@ use po_client::{
             Channel1Handler,
             protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
         },
-        lines::ServerError,
+        ServerError,
         protocol::Capability,
         connections::ServerConnections,
     },

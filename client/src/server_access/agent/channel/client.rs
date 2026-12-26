@@ -20,7 +20,7 @@ use crate::server_access::agent_session::server::RootResolver;
 use crate::server_access::agent_session::{
     AgentSessionClient, Channel1Handler, connect_local_socket_with_welcome, server,
 };
-use crate::server_access::lines::{Allow, ServerError};
+use crate::server_access::{CapabilityCheck, ServerError};
 use crate::server_access::connections::{ServerConnections, runtime};
 use base64::Engine as _;
 use futures_util::future::BoxFuture;
@@ -221,7 +221,7 @@ pub struct DuplexServiceTransport {
     service: Arc<dyn Channel1Handler>,
     folder_id: String,
     resolve_root: RootResolver,
-    allow: Allow,
+    allow: CapabilityCheck,
     machine_kind: MachineKind,
     workspace_root: Option<String>,
 }
@@ -231,7 +231,7 @@ impl DuplexServiceTransport {
         service: Arc<dyn Channel1Handler>,
         folder_id: String,
         resolve_root: RootResolver,
-        allow: Allow,
+        allow: CapabilityCheck,
         machine_kind: MachineKind,
         workspace_root: Option<String>,
     ) -> Self {

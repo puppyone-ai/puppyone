@@ -205,7 +205,7 @@ async fn device_exec_is_opt_in_single_use_and_never_inherits_folder_authority() 
     )));
     if crate::platform::process::unprivileged_user() {
         let mut command = servers
-            .exec_client(&target)
+            .execute_client(&target)
             .execute("echo relay")
             .await
             .unwrap();
@@ -228,7 +228,7 @@ async fn device_exec_is_opt_in_single_use_and_never_inherits_folder_authority() 
     cloud.device_exec(Some(uuid::Uuid::new_v4().to_string()));
     assert!(
         servers
-            .exec_client(&target)
+            .execute_client(&target)
             .execute("echo stale")
             .await
             .is_err()
@@ -243,7 +243,7 @@ async fn detached_chat_cannot_dispatch_after_dialing() {
     let target = Target::resolve(&device, FOLDER).unwrap();
     let check: cli::CheckAttachment = Arc::new(|| Box::pin(async { false }));
     let refused = servers
-        .exec_client(&target)
+        .execute_client(&target)
         .dispatch("echo hello", Some(check))
         .await;
     assert!(matches!(refused, Err(error) if error.code == "not_allowed"));

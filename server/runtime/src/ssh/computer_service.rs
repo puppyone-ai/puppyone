@@ -13,7 +13,7 @@ impl Connection {
         }
         self.start(
             id,
-            super::super::exec::Run::Command(command.to_owned()),
+            super::super::process_channel::Run::Command(command.to_owned()),
             session,
         )
     }
@@ -39,7 +39,7 @@ impl Connection {
         if once {
             self.authority = None;
         }
-        tokio::spawn(lines::serve_files(
+        tokio::spawn(crate::files::channel::serve_files(
             channel.into_stream(),
             files,
             host.git.clone(),

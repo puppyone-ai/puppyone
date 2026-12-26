@@ -117,7 +117,7 @@ fn screen_helper_dispatch_is_only_in_screen_builds() {
 #[cfg(all(feature = "terminal", feature = "git"))]
 #[test]
 fn native_tools_never_replace_a_missing_folder_sandbox() {
-    use po_server_runtime::exec::{FolderSandbox, Run};
+    use po_server_runtime::process_channel::{FolderSandbox, Run};
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let sandbox = std::sync::Arc::new(FolderSandbox {

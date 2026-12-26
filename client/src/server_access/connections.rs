@@ -6,7 +6,8 @@
 //! read. Reads may retry a lost connection; a mutation is sent once and an
 //! uncertain result is reported, never replayed.
 use super::{
-    lines::{FilesClient, ServerError},
+    ServerError,
+    files::FilesClient,
     protocol::{Capability, Request},
     ssh::{Access, new_key, public_line},
 };

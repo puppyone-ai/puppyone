@@ -591,7 +591,7 @@ struct HostHere {
 fn host_here<'a>(
     cx: &'a mut TestAppContext,
     remember: &[&str],
-    sandbox: Option<po_server_runtime::exec::Mechanism>,
+    sandbox: Option<po_server_runtime::process_channel::Mechanism>,
 ) -> (Entity<Shell>, &'a mut VisualTestContext, HostHere) {
     host_with_authority(cx, remember, sandbox, false)
 }
@@ -599,7 +599,7 @@ fn host_here<'a>(
 fn host_with_authority<'a>(
     cx: &'a mut TestAppContext,
     remember: &[&str],
-    sandbox: Option<po_server_runtime::exec::Mechanism>,
+    sandbox: Option<po_server_runtime::process_channel::Mechanism>,
     personal: bool,
 ) -> (Entity<Shell>, &'a mut VisualTestContext, HostHere) {
     use po_server_runtime::{control, service::ServerService};
@@ -828,14 +828,14 @@ fn check_owner_path(cx: &mut TestAppContext, legacy: bool) {
 #[gpui::test]
 fn a_folder_here_opens_to_my_other_computers_after_i_allow_it(cx: &mut TestAppContext) {
     // Only the advertised grant is exercised. This fixture never runs a command.
-    let sandbox = po_server_runtime::exec::Mechanism::Seatbelt("unused-sandbox".into());
+    let sandbox = po_server_runtime::process_channel::Mechanism::Seatbelt("unused-sandbox".into());
     check_sharing(cx, Some(sandbox));
 }
 
 #[gpui::test]
 fn writable_sharing_continues_to_this_project_without_granting_agent(cx: &mut TestAppContext) {
     use po_server_runtime::registry::Execution;
-    let sandbox = po_server_runtime::exec::Mechanism::Seatbelt("unused-sandbox".into());
+    let sandbox = po_server_runtime::process_channel::Mechanism::Seatbelt("unused-sandbox".into());
     let (view, cx, here) = host_here(cx, &["notes"], Some(sandbox));
     let root = crate::platform::paths::canonical_user_path(here.temp.path()).unwrap().join("notes");
     view.update_in(cx, |s, w, cx| {
@@ -873,7 +873,7 @@ fn a_file_only_host_refuses_terminal_access_without_closing_the_dialog(cx: &mut 
 
 fn check_sharing(
     cx: &mut TestAppContext,
-    sandbox: Option<po_server_runtime::exec::Mechanism>,
+    sandbox: Option<po_server_runtime::process_channel::Mechanism>,
 ) {
     use po_server_runtime::registry::Execution;
     let supports_terminal = sandbox.is_some();

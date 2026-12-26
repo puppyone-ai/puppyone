@@ -1,13 +1,10 @@
 //! The `puppyone-files` channel (`transport.files_subsystem`): one JSON
 //! object per line in both directions — numbered requests and replies, and
-//! watches whose events carry the watch's number. The host serves it
+//! watches whose events carry the watch's number. The Server serves it
 //! (`serve`); the access side multiplexes requests over it (`FilesClient`).
-use super::{
+use crate::{
     files::{FilesServer, Watch},
-    protocol::{
-        Capability,
-        MAX_REQUESTS_IN_FLIGHT, MAX_WATCHES_PER_CHANNEL, Request,
-    },
+    protocol::{Capability, MAX_REQUESTS_IN_FLIGHT, MAX_WATCHES_PER_CHANNEL, Request},
 };
 use serde_json::{Value, json};
 use std::{
@@ -41,16 +38,16 @@ const FILE_ERRORS: [&str; 15] = [
     "file_operation_failed",
 ];
 
-pub use po_transport::lines::Allow;
+use crate::CapabilityCheck;
 use po_transport::lines::{next_line, writer};
 
 /// Serves the files protocol on `stream` for `folder` until it closes.
 pub async fn serve<S>(
     stream: S,
     files: Arc<dyn FilesServer>,
-    git: Option<Arc<dyn super::git::GitServer>>,
+    git: Option<Arc<dyn crate::git::GitServer>>,
     folder: String,
-    allow: Allow,
+    allow: CapabilityCheck,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -58,12 +55,12 @@ pub async fn serve<S>(
 }
 
 /// A delegated channel serves exactly one list or read, never a watch, Git or a mutation.
-pub(super) async fn serve_files<S>(
+pub(crate) async fn serve_files<S>(
     stream: S,
     files: Arc<dyn FilesServer>,
-    git: Option<Arc<dyn super::git::GitServer>>,
+    git: Option<Arc<dyn crate::git::GitServer>>,
     folder: String,
-    allow: Allow,
+    allow: CapabilityCheck,
     read_once: bool,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -94,9 +91,12 @@ pub(super) async fn serve_files<S>(
                     continue;
                 }
                 let events = send.clone();
-                match files.watch(&folder, Box::new(move |paths, reset| {
-                    let _ = events.send(json!({"watch": id, "paths": paths, "reset": reset}));
-                })) {
+                match files.watch(
+                    &folder,
+                    Box::new(move |paths, reset| {
+                        let _ = events.send(json!({"watch": id, "paths": paths, "reset": reset}));
+                    }),
+                ) {
                     Ok(watch) => {
                         watches.insert(id, watch);
                         let _ = send.send(json!({"id": id, "result": {"watching": true}}));
@@ -178,5 +178,5 @@ pub(super) async fn serve_files<S>(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/server/integration/po_server_runtime/lines.rs"]
+#[path = "../../../../tests/regression/server/integration/po_server_runtime/files/channel.rs"]
 mod integration_tests;

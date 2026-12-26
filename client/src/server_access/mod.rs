@@ -1,5 +1,5 @@
 //! Connect a client to an authorized computer over IPC or a Cloud relay.
-pub use po_contracts::server::{access, protocol};
+pub use po_contracts::server::{ServerError, access, protocol};
 pub mod session;
 
 pub(crate) const OPERATIONS: &str = include_str!("operations.json");
@@ -21,7 +21,7 @@ pub mod files;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod git;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod lines;
+pub use po_transport::lines::Allow as CapabilityCheck;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod local;
 #[cfg(not(target_arch = "wasm32"))]

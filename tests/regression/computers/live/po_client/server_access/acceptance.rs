@@ -15,13 +15,15 @@
 //! the end.
 #![cfg(test)]
 use po_server_runtime::{
-    connector::State, exec::Mechanism, registry::Execution,
+    connector::State,
+    process_channel::Mechanism,
+    registry::Execution,
     service::{Person, PersonSession, ServerService},
 };
 use super::{
     protocol::{GitRequest, Request},
     identity::{DeviceIdentity, KeyStore, MemoryKeys, Owner},
-    lines::ServerError,
+    ServerError,
     connections::{FolderEvent, ServerConnections, runtime},
 };
 use crate::{

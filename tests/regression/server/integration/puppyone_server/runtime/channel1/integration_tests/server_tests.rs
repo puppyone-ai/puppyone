@@ -1075,7 +1075,7 @@ async fn channel1_v2_ops_parity_across_local_unix_socket_and_ssh_loopback() {
     let root_for_local = root.clone();
     let resolve_root: po_client::server_access::agent_session::server::RootResolver =
         Arc::new(move |fid| (fid == FOLDER).then(|| root_for_local.clone()));
-    let allow: po_client::server_access::lines::Allow = Arc::new(|cap| cap == Capability::Agent);
+    let allow: po_client::server_access::CapabilityCheck = Arc::new(|cap| cap == Capability::Agent);
     let local_server = local_socket::LocalChannel1Server::bind(
         sock_dir.path().to_path_buf(),
         local_service.clone(),

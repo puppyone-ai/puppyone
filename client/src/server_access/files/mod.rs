@@ -1,9 +1,9 @@
-//! A folder on another of the owner's computers as a workspace
-//! (`deviceDataPort.ts`): files only, through the access side. It has no
-//! local checkout, and no Shell, Git, external app or implicit Cloud
-//! publication of its own; what may run there is the host's to allow.
+//! A remote folder as a file workspace, without a local checkout.
+//! Shell, Git and publication each require their own authorization.
+pub mod channel;
+pub use channel::FilesClient;
 use super::{
-    lines::ServerError,
+    ServerError,
     protocol::{Kind, Request, relative_path},
     connections::{FolderEvent, ServerConnections, runtime},
 };

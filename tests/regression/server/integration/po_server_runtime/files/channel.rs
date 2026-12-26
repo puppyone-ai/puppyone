@@ -1,5 +1,5 @@
-use po_client::server_access::lines::FilesClient;
-use super::super::files::{FileService, Folders, Grant};
+use po_client::server_access::files::FilesClient;
+use crate::files::{FileService, Folders, Grant};
 use super::*;
 
 struct One(std::path::PathBuf);

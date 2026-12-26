@@ -13,7 +13,7 @@ use crate::ui::components::{Button, ButtonVariant, Segment, SegmentedControl, Se
 use crate::ui::form_input::TextInput;
 use po_client::server_access::{
     git::{Change, GitStatus},
-    lines::ServerError,
+    ServerError,
     connections::{ServerConnections, runtime},
     terminal::Output,
 };

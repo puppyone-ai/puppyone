@@ -96,7 +96,7 @@ fn try_code(
         }
         Err(Missed::Refused) => {
             po_platform::diagnosticln!(
-                "PuppyOne Host: the Cloud refused this computer's enrollment code"
+                "PuppyOne Server: the Cloud refused this computer's enrollment code"
             );
             let _ = std::fs::remove_file(&enrollment.code_file);
             false

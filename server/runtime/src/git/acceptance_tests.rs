@@ -1,14 +1,14 @@
 //! Real repositories and the actual JSONL request boundary. All data is private.
 use super::*;
-use po_client::server_access::lines::FilesClient;
+use po_client::server_access::files::FilesClient;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use crate::exec::FolderSandbox;
+use crate::process_channel::FolderSandbox;
 use crate::{
     files::{FileService, Folders, Grant},
-    lines::serve,
+    files::channel::serve,
     protocol::{Capability, Request},
 };
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -1,6 +1,6 @@
-//! Computer CLI's access to a personal Host. The Desktop connection pool
+//! Computer CLI's access to a personal Server. The Desktop connection pool
 //! never lends this caller a channel or accepts its restricted connections.
-use super::{lines::ServerError, connections::ServerConnections};
+use super::{ServerError, connections::ServerConnections};
 use crate::application::computers::Device;
 use crate::agent::contract::session_port::ComputerShell;
 use crate::application::computers::Operation;
@@ -123,26 +123,30 @@ pub enum Output {
 
 /// A single dispatch, scoped to the chosen account's connection pool and exact grant.
 /// The caller owns human approval. A chat must still be attached after dialing.
-pub struct ExecClient<'a> {
+pub struct ExecuteClient<'a> {
     servers: &'a ServerConnections,
     target: &'a Target,
 }
 
 impl ServerConnections {
-    pub fn exec_client<'a>(&'a self, target: &'a Target) -> ExecClient<'a> {
-        ExecClient {
+    pub fn execute_client<'a>(&'a self, target: &'a Target) -> ExecuteClient<'a> {
+        ExecuteClient {
             servers: self,
             target,
         }
     }
 
     #[cfg(test)]
-    async fn computer_exec(&self, target: &Target, argv: &[String]) -> Result<Command, ServerError> {
-        self.exec_client(target).execute(&command(argv)?).await
+    async fn computer_exec(
+        &self,
+        target: &Target,
+        argv: &[String],
+    ) -> Result<Command, ServerError> {
+        self.execute_client(target).execute(&command(argv)?).await
     }
 }
 
-impl ExecClient<'_> {
+impl ExecuteClient<'_> {
     pub async fn execute(self, cmd: &str) -> Result<Command, ServerError> {
         self.dispatch(cmd, None).await
     }

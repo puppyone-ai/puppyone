@@ -12,11 +12,11 @@
 //! kind, no X11, no agent, no SFTP. Every request reads this computer's
 //! consent again.
 //!
-use super::exec::RunGrant;
 use super::{
+    CapabilityCheck,
     agent_session::Channel1Handler,
     files::{FilesServer, Folders},
-    lines,
+    process_channel::{Execution, Run, RunGrant},
     protocol::{AGENT_COMMAND, AGENT_SESSION_SUBSYSTEM, Capability, FILES_SUBSYSTEM},
 };
 use russh::{
@@ -170,7 +170,7 @@ pub struct ServerSsh {
     pub authorities: Arc<dyn Authorities>,
     pub folders: Arc<dyn Folders>,
     pub files: Option<Arc<dyn FilesServer>>,
-    pub execution: Option<Arc<dyn super::exec::Execution>>,
+    pub execution: Option<Arc<dyn Execution>>,
     /// The folders' Git, where this computer can run it.
     pub git: Option<Arc<dyn super::git::GitServer>>,
     /// Local state directory holding the Window process's Channel 1 bridge
@@ -181,7 +181,7 @@ pub struct ServerSsh {
     /// used in tests and Phase 3.
     pub agent_sessions: Option<Arc<dyn Channel1Handler>>,
     device_endpoint: bool,
-    device_execution: Option<Arc<dyn super::exec::Execution>>,
+    device_execution: Option<Arc<dyn Execution>>,
     pub(super) device_grant: tokio::sync::watch::Sender<Option<String>>,
     restricted_keys: Option<Arc<RestrictedKeys>>,
     connections: Arc<Mutex<HashMap<u64, Open>>>,
@@ -208,7 +208,7 @@ impl ServerSsh {
         identity: Arc<ServerIdentity>,
         authorities: Arc<dyn Authorities>,
         folders: Arc<dyn Folders>,
-        execution: Option<Arc<dyn super::exec::Execution>>,
+        execution: Option<Arc<dyn Execution>>,
     ) -> Self {
         Self::with_modules(identity, authorities, folders, execution, Some(po_server_files::module()))
     }
@@ -217,7 +217,7 @@ impl ServerSsh {
         identity: Arc<ServerIdentity>,
         authorities: Arc<dyn Authorities>,
         folders: Arc<dyn Folders>,
-        execution: Option<Arc<dyn super::exec::Execution>>,
+        execution: Option<Arc<dyn Execution>>,
         files: Option<po_server_ports::files::FilesModule>,
     ) -> Self {
         Self {
@@ -241,7 +241,7 @@ impl ServerSsh {
     }
     pub(super) fn enable_computer_cli(
         &mut self,
-        execution: Option<Arc<dyn super::exec::Execution>>,
+        execution: Option<Arc<dyn Execution>>,
     ) {
         self.device_execution = execution;
         self.restricted_keys = Some(Arc::default());
@@ -375,7 +375,7 @@ struct Connection {
     host: ServerSsh,
     folder: String,
     channels: HashMap<ChannelId, Channel<Msg>>,
-    ptys: HashMap<ChannelId, super::exec::Pty>,
+    ptys: HashMap<ChannelId, super::process_channel::Pty>,
     env: HashMap<ChannelId, Vec<(String, String)>>,
     /// The size of each running terminal, which a window change updates.
     sizes: HashMap<ChannelId, tokio::sync::watch::Sender<(u16, u16)>>,
@@ -391,7 +391,7 @@ impl Connection {
             .authorize(&self.host, &self.folder, action)
     }
 
-    fn permission_check(&self) -> lines::Allow {
+    fn permission_check(&self) -> CapabilityCheck {
         let (authority, host, folder) = (
             self.authority.clone(),
             self.host.clone(),
@@ -414,11 +414,10 @@ impl Connection {
     fn start(
         &mut self,
         id: ChannelId,
-        run: super::exec::Run,
+        run: Run,
         session: &mut Session,
     ) -> Result<(), russh::Error> {
         let pty = self.ptys.get(&id).cloned();
-        use super::exec::Run;
         let ordinary = matches!(run, Run::Command(_));
         // Interactive and provider sessions are Desktop-only. The authority
         // below checks the actual action and expiry for ordinary commands.
@@ -450,8 +449,8 @@ impl Connection {
         self.sizes.insert(id, size);
         let (folders, folder) = (self.host.folders.clone(), self.folder.clone());
         let terminal = match &run {
-            super::exec::Run::Shell => Some(("shell", "shell".to_owned())),
-            super::exec::Run::Agent(launcher) | super::exec::Run::SignIn(launcher) => {
+            Run::Shell => Some(("shell", "shell".to_owned())),
+            Run::Agent(launcher) | Run::SignIn(launcher) => {
                 Some(("agent", launcher.clone()))
             }
             Run::Command(_) | Run::Scoped(_) => None,
@@ -482,7 +481,7 @@ impl Connection {
             .unwrap()
             .insert(key, (folder.clone(), run.capability(), stop));
         tokio::spawn(async move {
-            super::exec::bridge(
+            super::process_channel::bridge(
                 execution, folders, folder, run, pty, env, sizes, channel, revoked,
             )
             .await;
@@ -599,7 +598,7 @@ impl server::Handler for Connection {
         }
         self.ptys.insert(
             id,
-            super::exec::Pty {
+            super::process_channel::Pty {
                 term: term.chars().take(64).collect(),
                 cols: cols.clamp(1, 1000) as u16,
                 rows: rows.clamp(1, 1000) as u16,
@@ -629,7 +628,7 @@ impl server::Handler for Connection {
         id: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        self.start(id, super::exec::Run::Shell, session)
+        self.start(id, Run::Shell, session)
     }
     async fn exec_request(
         &mut self,

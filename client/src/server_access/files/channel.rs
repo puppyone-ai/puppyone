@@ -1,6 +1,5 @@
 //! Request and watch multiplexing for an authorized files channel.
-use super::protocol::{CLIENT_READ_TIMEOUT, CLIENT_WRITE_TIMEOUT, Request};
-pub use po_transport::lines::Allow;
+use crate::server_access::protocol::{CLIENT_READ_TIMEOUT, CLIENT_WRITE_TIMEOUT, Request};
 use po_transport::lines::{next_line, writer};
 use serde_json::{Value, json};
 use std::{
@@ -15,7 +14,7 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-pub use po_transport::lines::ServerError;
+use crate::server_access::ServerError;
 /// A watch's event: changed paths, or a reset (rescan); `None` when the
 /// watch or the connection ended.
 pub type WatchEvent = Option<(Vec<String>, bool)>;

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Computer-wide single-command execution for PuppyOne Host"
+description = "Computer-wide single-command execution for PuppyOne Server"
 
 [lib]
 doctest = false

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Optional local Agent engine and Channel 1 for PuppyOne Host"
+description = "Optional local Agent engine and Channel 1 for PuppyOne Server"
 
 [lib]
 doctest = false
@@ -37,7 +37,7 @@ po-contracts = { path = "../../../shared/rust/contracts", features = ["test-supp
 russh = { version = "0.65.1", default-features = false, features = ["ring"] }
 po-platform = { path = "../../../shared/rust/platform", features = ["test-support"] }
 po-providers = { path = "../../../agent/providers", features = ["test-support"] }
-# The Host's end-to-end tests drive it through the real client.
+# The Server's end-to-end tests drive it through the real client.
 po-client = { path = "../../../client", features = ["test-support"] }
 futures-util = "0.3"
 tempfile = "3"

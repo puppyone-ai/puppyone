@@ -1,5 +1,5 @@
 //! H4 entry to the Agent Service. Channel 1 owns the conversation.
-use super::super::{agent_session, exec::Run, protocol};
+use super::super::{agent_session, process_channel::Run, protocol};
 use super::*;
 
 impl Connection {
@@ -103,7 +103,7 @@ impl Connection {
             .unwrap()
             .insert(key, (folder.clone(), Capability::Agent, tx));
         let revoked = stop.clone();
-        let still_allowed: lines::Allow = Arc::new(move |cap| !*revoked.borrow() && allow(cap));
+        let still_allowed: CapabilityCheck = Arc::new(move |cap| !*revoked.borrow() && allow(cap));
         tokio::spawn(async move {
             if still_allowed(Capability::Agent) {
                 agent_session::server::serve_until(

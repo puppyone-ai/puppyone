@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn git_hooks_in_the_actual_sandbox_cannot_write_outside_the_shared_folder() {
-    use crate::exec::Mechanism;
+    use crate::process_channel::Mechanism;
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let home = crate::platform::paths::canonical_user_path(temp.path()).unwrap();

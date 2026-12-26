@@ -1,4 +1,14 @@
-use po_client::{application::computers::Device, server_access::{connections::ServerConnections, execute::{Output, Target, cli::{Listing, parse_execute, write_list}}, lines::ServerError}};
+use po_client::{
+    application::computers::Device,
+    server_access::{
+        connections::ServerConnections,
+        execute::{
+            Output, Target,
+            cli::{Listing, parse_execute, write_list},
+        },
+        ServerError,
+    },
+};
 use std::io::{self, IsTerminal, Write};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -158,7 +168,7 @@ pub(super) async fn execute(
         return Err("Command not approved or confirmation unavailable.".into());
     }
     let mut command = servers
-        .exec_client(&selected.target)
+        .execute_client(&selected.target)
         .execute(script)
         .await
         .map_err(failure)?;

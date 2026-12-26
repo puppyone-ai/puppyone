@@ -9,8 +9,8 @@ use std::{
 use tokio::sync::{mpsc, watch};
 
 pub use po_platform::platform::sandbox::{
-    Execution, FolderSandbox, Mechanism, Prepared, Pty, Run, agent_state_paths,
-    bubblewrap_args, seatbelt_profile,
+    Execution, FolderSandbox, Mechanism, Prepared, Pty, Run, agent_state_paths, bubblewrap_args,
+    seatbelt_profile,
 };
 
 pub(super) trait RunGrant {
@@ -289,9 +289,9 @@ fn spawn_plain(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/server/integration/po_server_runtime/exec.rs"]
+#[path = "../../../tests/regression/server/integration/po_server_runtime/process_channel.rs"]
 mod integration_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "native-probes"))]
-#[path = "../../../tests/regression/server/native/po_server_runtime/exec.rs"]
+#[path = "../../../tests/regression/server/native/po_server_runtime/process_channel.rs"]
 mod e2e_native_tests;

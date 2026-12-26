@@ -262,7 +262,7 @@ async fn respond(
             }
             let result = tokio::select! {
                 _ = stream.read_u8() => return Ok(()),
-                result = servers.exec_client(&target).dispatch(script, check) => result,
+                result = servers.execute_client(&target).dispatch(script, check) => result,
             };
             match result {
                 Ok(mut command) => loop {

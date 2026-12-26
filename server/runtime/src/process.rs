@@ -4,7 +4,7 @@
 //! sharing after the App quits; the person may start it at login.
 use super::{
     control,
-    exec::Mechanism,
+    process_channel::Mechanism,
     identity::KeyStore,
     service::{ServerService, Keys},
 };
@@ -86,14 +86,16 @@ pub fn keys() -> Keys {
 pub type ServerStartedCallback = Box<dyn FnOnce(&Arc<ServerService>) + Send>;
 
 /// Hooks into the shared wire protocol. Only the binary chooses implementations.
-pub type GitFactory = fn(Arc<super::exec::FolderSandbox>) -> Option<Arc<dyn super::git::GitServer>>;
-pub type TerminalFactory = fn(Arc<super::exec::FolderSandbox>) -> Arc<dyn super::exec::Execution>;
+pub type GitFactory =
+    fn(Arc<super::process_channel::FolderSandbox>) -> Option<Arc<dyn super::git::GitServer>>;
+pub type TerminalFactory =
+    fn(Arc<super::process_channel::FolderSandbox>) -> Arc<dyn super::process_channel::Execution>;
 pub use po_server_ports::files::FilesModule;
 
 #[derive(Clone, Default)]
 pub struct ServerModules {
     pub server_version: Option<&'static str>,
-    pub execute: Option<Arc<dyn super::exec::Execution>>,
+    pub execute: Option<Arc<dyn super::process_channel::Execution>>,
     pub files: Option<FilesModule>,
     pub git: Option<GitFactory>,
     pub terminal: Option<TerminalFactory>,

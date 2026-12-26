@@ -12,7 +12,7 @@ description = "PuppyOne Server: per-computer service and module composition"
 name = "puppyone_server"
 doctest = false
 
-# The headless Host (a cloud computer, or any computer without the app).
+# The headless Server (a cloud computer, or any computer without the app).
 # The desktop app runs the same composition from its `--puppyone-server`
 # branch.
 [[bin]]

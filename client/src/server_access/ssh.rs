@@ -1,7 +1,8 @@
 //! Access one authorized server. Check the pinned key on every connection.
 use super::{
     agent_session::RemoteAgentSessionClient,
-    lines::{FilesClient, ServerError},
+    ServerError,
+    files::FilesClient,
     protocol::{AGENT_COMMAND, AGENT_SESSION_SUBSYSTEM, FILES_SUBSYSTEM},
 };
 pub use po_transport::ssh::{new_key, public_line};

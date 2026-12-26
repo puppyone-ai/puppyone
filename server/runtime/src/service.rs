@@ -12,7 +12,7 @@ mod screen_access;
 use super::{
     access::FolderAccess,
     connector::{Connector, Gateway, HttpGateway, Status as Connection},
-    exec::{FolderSandbox, Mechanism},
+    process_channel::{FolderSandbox, Mechanism},
     identity::{DeviceIdentity, KeyStore, Owner},
     registry::{Execution, Registry, Shared},
     relay::runtime,

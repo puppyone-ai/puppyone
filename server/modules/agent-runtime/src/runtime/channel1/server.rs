@@ -21,7 +21,7 @@ use crate::agent::contract::session_port::{
     RunEvent, RunEventKind, SessionControlAction, SessionPortError, SessionSummary,
     StageReferenceInput, SubmitTurn, extract_explicit_markdown_artifact_paths,
 };
-use po_server_runtime::lines::Allow;
+use po_server_runtime::CapabilityCheck;
 use po_server_runtime::protocol::{Capability, is_agent_launcher, relative_path};
 use base64::Engine as _;
 use std::collections::{HashMap, HashSet};
@@ -1576,7 +1576,7 @@ impl AgentSessionService {
         folder_id: &str,
         run_id: &str,
         after_seq: u64,
-        allow: &Allow,
+        allow: &CapabilityCheck,
         cancelled: &AtomicBool,
         timeout: Duration,
     ) -> Result<Vec<RunEvent>, SessionPortError> {
@@ -3190,7 +3190,7 @@ impl po_server_runtime::agent_session::Channel1Handler for AgentSessionService {
         folder: &str,
         run: &str,
         after: u64,
-        allow: &Allow,
+        allow: &CapabilityCheck,
         cancelled: &AtomicBool,
         timeout: Duration,
     ) -> Result<Vec<RunEvent>, SessionPortError> {

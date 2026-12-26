@@ -29,7 +29,7 @@ pub fn personal_server(
     version: &str,
     gateways: Option<super::service::Gateways>,
     keys: super::service::Keys,
-    sandbox: Option<super::exec::Mechanism>,
+    sandbox: Option<super::process_channel::Mechanism>,
 ) -> Arc<super::service::ServerService> {
     let authority = super::access::AgentAuthority::PersonalOwner;
     let access = super::access::FolderAccess::for_server(true, sandbox.is_some(), authority, true);
@@ -72,21 +72,22 @@ impl Folders for Shared {
 }
 /// Runs in the folder as this user, without a sandbox: the bridge alone.
 pub struct Plain;
-impl super::exec::Execution for Plain {
+impl super::process_channel::Execution for Plain {
     fn prepare(
         &self,
         _: &std::path::Path,
-        run: &super::exec::Run,
-    ) -> Result<super::exec::Prepared, &'static str> {
+        run: &super::process_channel::Run,
+    ) -> Result<super::process_channel::Prepared, &'static str> {
         if crate::platform::conventions::Conventions::current().host_shell_kind
             == crate::platform::conventions::HostShellKind::CmdExe
         {
             let args = match run {
-                super::exec::Run::Command(command) | super::exec::Run::Scoped(command) => {
+                super::process_channel::Run::Command(command)
+                | super::process_channel::Run::Scoped(command) => {
                     vec!["/C".into(), command.clone()]
                 }
-                super::exec::Run::Shell => Vec::new(),
-                super::exec::Run::Agent(_) | super::exec::Run::SignIn(_) => {
+                super::process_channel::Run::Shell => Vec::new(),
+                super::process_channel::Run::Agent(_) | super::process_channel::Run::SignIn(_) => {
                     return Err("launcher_unavailable");
                 }
             };
@@ -97,18 +98,19 @@ impl super::exec::Execution for Plain {
                 .into_iter()
                 .filter_map(|key| std::env::var(key).ok().map(|v| (key.to_owned(), v)))
                 .collect();
-            return Ok(super::exec::Prepared { program, args, env });
+            return Ok(super::process_channel::Prepared { program, args, env });
         }
         let args = match run {
-            super::exec::Run::Command(command) | super::exec::Run::Scoped(command) => {
+            super::process_channel::Run::Command(command)
+            | super::process_channel::Run::Scoped(command) => {
                 vec!["-c".into(), command.clone()]
             }
-            super::exec::Run::Shell => Vec::new(),
-            super::exec::Run::Agent(_) | super::exec::Run::SignIn(_) => {
+            super::process_channel::Run::Shell => Vec::new(),
+            super::process_channel::Run::Agent(_) | super::process_channel::Run::SignIn(_) => {
                 return Err("launcher_unavailable");
             }
         };
-        Ok(super::exec::Prepared {
+        Ok(super::process_channel::Prepared {
             program: "/bin/sh".into(),
             args,
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
@@ -463,7 +465,7 @@ pub fn folder_server(
     app_data: Vec<std::path::PathBuf>,
     version: &str,
     keys: super::service::Keys,
-    sandbox: Option<super::exec::Mechanism>,
+    sandbox: Option<super::process_channel::Mechanism>,
     authority: super::access::AgentAuthority,
     modules: super::process::ServerModules,
 ) -> Arc<super::service::ServerService> {

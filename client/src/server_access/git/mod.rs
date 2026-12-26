@@ -2,7 +2,7 @@
 //! and may reconnect for a status read. Mutations are always sent at most once.
 use super::{
     connections::ServerConnections,
-    lines::ServerError,
+    ServerError,
     protocol::{GitRequest, Request, relative_path},
 };
 use serde::Deserialize;
