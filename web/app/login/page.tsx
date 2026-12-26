@@ -1,10 +1,10 @@
 'use client';
 
 import React, { Suspense, useState, useCallback, useEffect, useRef } from 'react';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AUTH_ERROR_MESSAGES } from '@/features/auth/auth-errors';
-import { isDelegatedIntent, loginReturnPath } from '@/features/auth/login-intent';
+import { AUTH_ERROR_MESSAGES } from '@/client/application/account/auth-errors';
+import { isDelegatedIntent, loginReturnPath } from '@/client/application/account/login-intent';
 import { PulseGrid, Dots } from '@/components/loading';
 import {
   AuthDivider,
@@ -23,7 +23,7 @@ import {
   TextLink,
   formatCooldown,
 } from '@/features/auth/components/login-parts';
-import type { SignInProvider } from '@/features/auth/login-intent';
+import type { SignInProvider } from '@/client/application/account/login-intent';
 
 const URL_ERROR_MESSAGES: Record<string, string> = {
   signup_link_deprecated:

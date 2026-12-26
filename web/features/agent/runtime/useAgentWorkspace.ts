@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { chatCore } from './core/chatCore';
 import { WebAgentClient } from './client';
 import { WebAgentController, EMPTY_STATE } from './controller';

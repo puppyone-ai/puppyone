@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import useSWR from 'swr';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import {
   getProjectActivity,
   isActivityItemActive,
@@ -38,7 +38,7 @@ export function useProjectActivity(
     },
   );
 
-  useEffect(() => { if (ready) void mutate(); }, [ready, session?.access_token, mutate]);
+  useEffect(() => { if (ready) void mutate(); }, [ready, session?.revision, mutate]);
 
   const items: ActivityItem[] = data?.items ?? [];
   return {

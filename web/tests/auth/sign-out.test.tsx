@@ -17,13 +17,15 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/home',
 }));
 
-import { SupabaseAuthProvider, useAuth } from '@/contexts/SupabaseAuthProvider';
+import { accessToken } from '@/client/browser/credentials';
+import { AccountProvider, useAuth } from '@/contexts/AccountProvider';
 
 function SignOutProbe() {
-  const { session, userId, isAuthReady, signOut, endRecoverySession, getAccessToken } = useAuth();
+  const { session, userId, isAuthReady, signOut, endRecoverySession } = useAuth();
   return (
     <div>
       <span data-testid="ready">{String(isAuthReady)}</span>
+      <span data-testid="profile">{JSON.stringify(session)}</span>
       <span data-testid="user">{userId ?? 'none'}</span>
       <span data-testid="email">{session?.user?.email ?? 'none'}</span>
       <button type="button" onClick={() => void endRecoverySession()}>
@@ -35,7 +37,7 @@ function SignOutProbe() {
       <button
         type="button"
         onClick={async () => {
-          const token = await getAccessToken();
+          const token = await accessToken();
           document.body.dataset.lastToken = token ?? 'none';
         }}
       >
@@ -107,9 +109,9 @@ describe('Web sign-out', () => {
     locationState.pathname = '/reset-password';
     locationState.href = locationState.origin + locationState.pathname;
     render(
-      <SupabaseAuthProvider>
+      <AccountProvider>
         <SignOutProbe />
-      </SupabaseAuthProvider>
+      </AccountProvider>
     );
     await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('user-42'));
     await act(async () => {
@@ -122,14 +124,15 @@ describe('Web sign-out', () => {
 
   it('revokes only the local session, clears React auth state, and redirects to /login', async () => {
     render(
-      <SupabaseAuthProvider>
+      <AccountProvider>
         <SignOutProbe />
-      </SupabaseAuthProvider>
+      </AccountProvider>
     );
 
     await waitFor(() => expect(screen.getByTestId('ready').textContent).toBe('true'));
     expect(screen.getByTestId('user').textContent).toBe('user-42');
     expect(screen.getByTestId('email').textContent).toBe('alice@example.test');
+    expect(screen.getByTestId('profile').textContent).not.toMatch(/access.token|refresh.token/);
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
@@ -179,9 +182,9 @@ describe('Web sign-out', () => {
 
     mocks.createBrowserClient.mockReturnValue(realClient);
     render(
-      <SupabaseAuthProvider>
+      <AccountProvider>
         <SignOutProbe />
-      </SupabaseAuthProvider>
+      </AccountProvider>
     );
 
     await waitFor(() => expect(screen.getByTestId('ready').textContent).toBe('true'));
@@ -202,9 +205,9 @@ describe('Web sign-out', () => {
     mocks.signOut.mockRejectedValueOnce(new Error('network unavailable'));
 
     render(
-      <SupabaseAuthProvider>
+      <AccountProvider>
         <SignOutProbe />
-      </SupabaseAuthProvider>
+      </AccountProvider>
     );
 
     await waitFor(() => expect(screen.getByTestId('ready').textContent).toBe('true'));
@@ -217,4 +220,34 @@ describe('Web sign-out', () => {
     expect(locationState.href).toBe('/login');
     expect(errorLog).toHaveBeenCalled();
   });
+});
+
+it('a delayed initial session read cannot overwrite a newer account notification', async () => {
+  let complete!: (value: unknown) => void;
+  mocks.getSession.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  render(<AccountProvider><SignOutProbe /></AccountProvider>);
+  await waitFor(() => expect(mocks.getSession).toHaveBeenCalledOnce());
+  await act(async () => {
+    const other = { ...mocks.session, access_token: 'other', user: { id: 'user-2', email: 'second@example.test' } };
+    mocks.listeners.forEach(listener => listener('SIGNED_IN', other));
+    complete({ data: { session: mocks.session }, error: null });
+  });
+  await waitFor(() => expect(screen.getByTestId('ready').textContent).toBe('true'));
+  expect(screen.getByTestId('user').textContent).toBe('user-2');
+  expect(screen.getByTestId('profile').textContent).not.toContain('other');
+});
+
+it('local sign-out invalidates credentials before the SDK call finishes and ignores an obsolete refresh', async () => {
+  let finish!: () => void;
+  mocks.signOut.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ error: null }); }));
+  render(<AccountProvider><SignOutProbe /></AccountProvider>);
+  await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('user-42'));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign out' })); });
+  expect(screen.getByTestId('user').textContent).toBe('none');
+  await act(async () => {
+    mocks.listeners.forEach(listener => listener('TOKEN_REFRESHED', mocks.session));
+    expect(await accessToken()).toBeNull();
+    finish();
+  });
+  expect(screen.getByTestId('user').textContent).toBe('none');
 });

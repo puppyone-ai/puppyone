@@ -7,7 +7,7 @@ const fixture = vi.hoisted(() => ({
   ready: true, accept: vi.fn(), signOut: vi.fn(), router: { replace: vi.fn() },
 }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ token: fixture.token }), useRouter: () => fixture.router }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => ({ session: fixture.session, isAuthReady: fixture.ready, signOut: fixture.signOut }) }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ session: fixture.session, isAuthReady: fixture.ready, signOut: fixture.signOut }) }));
 vi.mock('@/lib/organizationsApi', () => ({ acceptInvitation: fixture.accept }));
 vi.mock('@/components/loading', () => ({ PulseGrid: () => null, Dots: () => null }));
 import InviteAcceptPage from '@/app/invite/[token]/page';

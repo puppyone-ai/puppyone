@@ -31,7 +31,7 @@ import {
 import type { AdeScreenRuntime, ScreenRuntimeSnapshot } from '@/client/application/screen/screenRuntime';
 import { useScopedAdeStores } from './useScopedAdeStores';
 import { useAdeNavigation } from './useAdeNavigation';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { useCloudAppearanceSync } from './appearanceSync';
 import { refreshProjects, upsertProjectCache, useProjects } from '@/lib/hooks/useData';
@@ -212,17 +212,17 @@ function useOrganizationProjects(org: OrganizationInfo | null, accountId: string
 }
 
 function usePresenceHeartbeat(args: {
-  authToken: string | null;
+  signedIn: boolean;
   activeProjectId: string | null;
   activeComputeStatus: string;
   previewPath: string | null;
   pool: AdeMachinePool;
 }) {
-  const { authToken, activeProjectId, activeComputeStatus, previewPath, pool } = args;
+  const { signedIn, activeProjectId, activeComputeStatus, previewPath, pool } = args;
   const previewPathRef = useRef<string | null>(previewPath);
   previewPathRef.current = previewPath;
   useEffect(() => {
-    if (!authToken || !activeProjectId || activeComputeStatus !== 'live') return;
+    if (!signedIn || !activeProjectId || activeComputeStatus !== 'live') return;
     void pool.heartbeatPresence(activeProjectId, previewPathRef.current, false);
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
@@ -232,20 +232,20 @@ function usePresenceHeartbeat(args: {
       window.clearInterval(interval);
       void pool.heartbeatPresence(activeProjectId, null, true);
     };
-  }, [activeComputeStatus, activeProjectId, authToken, pool, previewPath]);
+  }, [activeComputeStatus, activeProjectId, signedIn, pool, previewPath]);
 }
 
 function useRecoveryLifecycle(args: {
-  authToken: string | null;
+  signedIn: boolean;
   activeProjectId: string | null;
   pool: AdeMachinePool;
   pushNotice: (msg: string, tone?: AdeNotice['tone']) => void;
 }) {
-  const { authToken, activeProjectId, pool, pushNotice } = args;
+  const { signedIn, activeProjectId, pool, pushNotice } = args;
   const hiddenAtRef = useRef<number>(0);
 
   useEffect(() => {
-    if (!authToken || !activeProjectId) return;
+    if (!signedIn || !activeProjectId) return;
     const onOffline = () => pushNotice(adeT('shell.offline'), 'warning');
     const onOnline = () => {
       pushNotice(adeT('shell.backOnline'), 'info');
@@ -275,7 +275,7 @@ function useRecoveryLifecycle(args: {
       window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [activeProjectId, authToken, pool, pushNotice]);
+  }, [activeProjectId, signedIn, pool, pushNotice]);
 }
 
 // Bootstrap even cold catalogs. Keep only four list jobs outstanding so a
@@ -373,9 +373,9 @@ function useAdeNotices() {
 }
 
 function useActiveComputer({
-  authToken, libraryState, homeState, pool, poolState, machines, visibleIds, orgId, pushNotice,
+  signedIn, libraryState, homeState, pool, poolState, machines, visibleIds, orgId, pushNotice,
 }: {
-  authToken: string | null;
+  signedIn: boolean;
   libraryState: AdeLibraryState;
   homeState: HomePresentationState;
   pool: AdeMachinePool;
@@ -393,14 +393,14 @@ function useActiveComputer({
   }, [homeState.chat?.projectId, homeState.routeError, homeState.view, libraryState.active.projectId, visibleIds]);
 
   useEffect(() => {
-    if (!authToken || !activeProjectId) return;
+    if (!signedIn || !activeProjectId) return;
     void pool.syncMachineSessions(activeProjectId);
     // Only peek workbench passively when in single-computer mode (or when active chat exists);
     // Home pure grid never pokes workbench automatically (S01 / P01).
     if (homeState.view === 'computer') {
       void pool.peekWorkbench(activeProjectId);
     }
-  }, [activeProjectId, authToken, homeState.view, pool]);
+  }, [activeProjectId, signedIn, homeState.view, pool]);
 
   const activeMachine = useMemo(
     () => (activeProjectId ? machines.find(m => m.id === activeProjectId) ?? null : null),
@@ -411,7 +411,7 @@ function useActiveComputer({
     [homeState.focusedProjectId, machines],
   );
   // Reuse the account + organization keyed directory used by member settings.
-  const includeMembers = Boolean(authToken && (activeMachine?.isTeamSpace || focusedScreenMachine?.isTeamSpace));
+  const includeMembers = Boolean(signedIn && (activeMachine?.isTeamSpace || focusedScreenMachine?.isTeamSpace));
   const { members } = useOrganization({ includeMembers });
   const orgMembersCache = useMemo<Record<string, OrgMember[]>>(
     () => includeMembers && orgId && members ? { [orgId]: members } : {},
@@ -426,13 +426,13 @@ function useActiveComputer({
     ? poolState.compute[activeProjectId]?.status ?? 'cold'
     : 'cold';
   usePresenceHeartbeat({
-    authToken,
+    signedIn,
     activeProjectId,
     activeComputeStatus,
     previewPath: visiblePreviewPath,
     pool,
   });
-  useRecoveryLifecycle({ authToken, activeProjectId, pool, pushNotice });
+  useRecoveryLifecycle({ signedIn, activeProjectId, pool, pushNotice });
   return { activeMachine, orgMembersCache };
 }
 
@@ -580,10 +580,10 @@ export function AdeRuntimeProvider({
     screen.reconcileTarget();
   }, [poolState.agentCompute, poolState.sandbox, screen]);
 
-  const authToken = session?.access_token ?? null;
+  const signedIn = Boolean(session && userId);
 
   const { activeMachine, orgMembersCache } = useActiveComputer({
-    authToken, libraryState, homeState, pool, poolState, machines, visibleIds, orgId, pushNotice,
+    signedIn, libraryState, homeState, pool, poolState, machines, visibleIds, orgId, pushNotice,
   });
 
   useEffect(() => {

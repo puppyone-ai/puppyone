@@ -1,6 +1,6 @@
 import { hostUpgrade } from '@/lib/hostUpgrade';
 import { NextResponse, type NextRequest } from 'next/server';
-import { createAuthServerClient } from '@/features/auth/supabase/server-client';
+import { createAuthServerClient } from '@/app/auth/_shared/serverClient';
 import { safeNext } from '@/lib/safeNext';
 import { isWorkspaceResourcePath } from '@puppyone/cloud-core';
 

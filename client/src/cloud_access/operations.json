@@ -199,6 +199,7 @@
   "github.pull": ["POST", "/api/v1/projects/{project}/synchronize/github/pull", "shared"],
   "github.push": ["POST", "/api/v1/projects/{project}/synchronize/github/push", "shared"],
   "github.logs": ["GET", "/api/v1/projects/{project}/synchronize/github/logs", "shared"],
+  "account.open": ["SDK", "open", "sdk"],
   "account.beginOAuth": ["SDK", "beginOAuth", "sdk"],
   "account.readSession": ["SDK", "readSession", "sdk"],
   "account.refresh": ["SDK", "refresh", "sdk"],

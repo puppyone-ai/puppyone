@@ -22,7 +22,7 @@
  */
 
 import { useCommitUpdates } from '@/contexts/VersionWebSocketContext';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { GithubBoundPanel } from '@/features/files/components/github-integration/GithubBoundPanel';
 import { GithubConnectForm } from '@/features/files/components/github-integration/GithubConnectForm';
 import { SyncLogTable } from '@/features/files/components/github-integration/SyncLogTable';
@@ -68,7 +68,7 @@ export function GithubIntegrationPanel({ projectId }: Readonly<Props>) {
 
   useEffect(() => {
     if (ready) { void mutateOauth(); void mutateBinding(); }
-  }, [ready, session?.access_token, mutateOauth, mutateBinding]);
+  }, [ready, session?.revision, mutateOauth, mutateBinding]);
 
   const [syncLogRefreshKey, setSyncLogRefreshKey] = useState(0);
   const onCommitUpdate = useCallback(() => {

@@ -2,7 +2,7 @@ const request = { id: 'request-1', registration_id: 'registration-1', registrati
   applicant_user_id: 'd71ea02d-42b8-4cba-aa60-c14a7fba41c6', state: 'pending', target_kind: 'workspace',
   channels: ['ssh'], capabilities: ['workspace.read', 'workspace.write', 'workspace.shell'], created_at: new Date().toISOString() };
 const grants: object[] = [];
-export const useAuth = () => ({ userId: 'fixture-owner', session: { access_token: 'fixture-only' } });
+export const useAuth = () => ({ userId: 'fixture-owner', session: { revision: 1 } });
 export const workspaceStatus = async () => ({ workspace: { id: 'fixture-workspace', state: 'running' } });
 export async function apiRawRequest(path: string, options: RequestInit = {}) {
   if (options.method === 'POST' && path.endsWith('/decision')) {

@@ -7,7 +7,7 @@ const front = here('../');
 /* Swap real modules for fakes however they are imported (aliases miss relative imports). */
 const FAKES = {
   [front + 'lib/apiClient.ts']: here('./mocks/api.ts'),
-  [front + 'contexts/SupabaseAuthProvider.tsx']: here('./mocks/auth.tsx'),
+  [front + 'contexts/AccountProvider.tsx']: here('./mocks/auth.tsx'),
   [front + 'contexts/OrganizationContext.tsx']: here('./mocks/org.tsx'),
   [front + 'components/UserMenuPanel.tsx']: here('./mocks/empty.tsx'),
 };
@@ -28,7 +28,7 @@ export default defineConfig({
   plugins: [fakes],
   resolve: {
     alias: [
-      { find: '@/contexts/SupabaseAuthProvider', replacement: here('./mocks/auth.tsx') },
+      { find: '@/contexts/AccountProvider', replacement: here('./mocks/auth.tsx') },
       { find: '@/contexts/OrganizationContext', replacement: here('./mocks/org.tsx') },
       { find: '@/client/browser/http', replacement: here('./mocks/api.ts') },
       { find: '@/components/UserMenuPanel', replacement: here('./mocks/empty.tsx') },

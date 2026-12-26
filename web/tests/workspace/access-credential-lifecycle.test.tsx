@@ -4,8 +4,8 @@ import { CliCredentialIssuePanel } from '@/features/files/components/access-poin
 import { regenerateAccessSurfaceKey } from '@/lib/repoApi';
 import type { AccessCredentialIssued } from '@puppyone/cloud-core';
 
-const auth = vi.hoisted(() => ({ userId: 'user-1', session: { access_token: 'session-1' }, isAuthReady: true }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => auth }));
+const auth = vi.hoisted(() => ({ userId: 'user-1', session: { revision: 1 }, isAuthReady: true }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => auth }));
 vi.mock('@/lib/repoApi', () => ({ regenerateAccessSurfaceKey: vi.fn() }));
 const target = { kind: 'project_root' as const, project_id: 'p1' };
 const credential = `cli_${'A'.repeat(40)}`;
@@ -16,7 +16,7 @@ function deferred() {
   return { promise, resolve };
 }
 beforeEach(() => {
-  auth.userId = 'user-1'; auth.session = { access_token: 'session-1' }; auth.isAuthReady = true;
+  auth.userId = 'user-1'; auth.session = { revision: 1 }; auth.isAuthReady = true;
   vi.mocked(regenerateAccessSurfaceKey).mockReset();
 });
 
@@ -36,7 +36,7 @@ it.each(['target', 'user', 'session'] as const)('discards late issuance after %s
   const view = render(<CliCredentialIssuePanel connectorId="surface-1" target={target} />);
   fireEvent.click(screen.getByRole('button', { name: 'Generate new CLI key' }));
   if (change === 'user') auth.userId = 'user-2';
-  if (change === 'session') auth.session = { access_token: 'session-2' };
+  if (change === 'session') auth.session = { revision: 2 };
   view.rerender(<CliCredentialIssuePanel connectorId="surface-1" target={change === 'target' ? { ...target, project_id: 'p2' } : target} />);
   await act(async () => pending.resolve(issued));
   expect(document.body.textContent).not.toContain(credential);

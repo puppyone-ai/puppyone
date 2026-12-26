@@ -16,7 +16,7 @@ import { useWorkspaceRouter } from '@/features/workspace/navigation';
 
 import type { BreadcrumbSegment } from '@/components/ProjectsHeader';
 import { useOrganization } from '@/contexts/OrganizationContext';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { useTaskActions } from '@/contexts/TaskProvider';
 import { useDataLayout } from '@/features/files/DataLayoutContext';
 import {

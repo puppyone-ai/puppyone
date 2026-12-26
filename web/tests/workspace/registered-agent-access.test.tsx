@@ -6,8 +6,8 @@ import { AccessInvitation } from '@/features/access/lifecycle/AccessInvitation';
 import { apiRawRequest } from '@/client/browser/http';
 import { invitationLink, readInvitation } from '@/features/access/lifecycle/api';
 
-const auth = vi.hoisted(() => ({ userId: 'owner', session: { access_token: 'session', user: { id: 'owner', is_anonymous: false } }, isAuthReady: true }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => auth }));
+const auth = vi.hoisted(() => ({ userId: 'owner', session: { revision: 1, user: { id: 'owner', is_anonymous: false } }, isAuthReady: true }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => auth }));
 vi.mock('@/client/browser/http', () => ({ apiRawRequest: vi.fn() }));
 vi.mock('@/lib/workspaceFiles', () => ({ workspaceStatus: async () => ({ workspace: { id: 'workspace-1', state: 'running' } }) }));
 const token = `pai_${'a'.repeat(43)}`;
@@ -16,7 +16,7 @@ const initial = { id: 'request-1', state: 'pending', registration_name: 'Agent B
 const wrap = (child: React.ReactNode) => <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, dedupingInterval: 0 }}>{child}</SWRConfig>;
 beforeEach(() => {
   vi.mocked(apiRawRequest).mockReset();
-  auth.userId = 'owner'; auth.session = { access_token: 'session', user: { id: 'owner', is_anonymous: false } };
+  auth.userId = 'owner'; auth.session = { revision: 1, user: { id: 'owner', is_anonymous: false } };
   sessionStorage.clear(); window.history.replaceState(null, '', '/');
 });
 
@@ -48,7 +48,7 @@ it('never exposes a late invitation after account changes', async () => {
   const view = render(wrap(<AccessManagement projectId="project-1" />));
   fireEvent.click(screen.getByRole('button', { name: 'Create invitation' }));
   await waitFor(() => expect(finish).toBeDefined());
-  auth.userId = 'other'; auth.session = { access_token: 'other-session', user: { id: 'other', is_anonymous: false } };
+  auth.userId = 'other'; auth.session = { revision: 2, user: { id: 'other', is_anonymous: false } };
   view.rerender(wrap(<AccessManagement projectId="project-1" />));
   await act(async () => finish({}));
   expect(screen.queryByRole('textbox', { name: 'Invitation link' })).toBeNull();

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createAuthServerClient } from '@/features/auth/supabase/server-client';
+import { createAuthServerClient } from '@/app/auth/_shared/serverClient';
 import { cookies } from 'next/headers';
 import {
   getServerApiBaseUrl,
@@ -8,10 +8,10 @@ import {
 import {
   loginReturnPath,
   safeNext,
-} from '@/features/auth/login-intent';
-import { desktopCallbackTarget } from '@/features/auth/supabase/desktop-callback';
-import { websiteCallbackTarget } from '@/features/auth/supabase/website-callback';
-import { completeWebLogin } from '@/features/auth/login-coordinator';
+} from '@/client/application/account/login-intent';
+import { desktopCallbackTarget } from '@/client/application/account/desktop-callback';
+import { websiteCallbackTarget } from '@/client/application/account/website-callback';
+import { completeWebLogin } from '../_shared/initialize';
 
 export async function GET(request: Request) {
   const url = new URL(request.url);

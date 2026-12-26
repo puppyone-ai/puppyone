@@ -1,12 +1,30 @@
-import { createDelegatedContext } from './delegated-context';
-import { createBrowserClient } from '@supabase/ssr';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createDelegatedContext } from './delegatedContext';
+import type { Session } from '@supabase/supabase-js';
+import { attachWebAccount, initialAccount, watchAccount } from '../credentials';
+import { accountActions } from './actions';
+import { readyPlan } from '../../bindings/operations';
+import { admitAccount } from '../../bindings/account';
+import { apiDestination } from '../http';
 import { getOAuthCallbackUrl } from '@/lib/auth-urls';
-import { authEvent } from '../auth-errors';
-import { createLoginCoordinator } from '../login-coordinator';
-import { isDelegatedIntent, oauthCallbackUrl, readLoginIntent, type SignInProvider } from '../login-intent';
+import { authEvent } from '@/client/application/account/auth-errors';
+import { createLoginCoordinator } from './completion';
+import { isDelegatedIntent, oauthCallbackUrl, readLoginIntent, type SignInProvider } from '@/client/application/account/login-intent';
 
-export function createBrowserLogin(location: URL, storage: Storage, fetcher: typeof fetch = fetch) {
+let viewRevision = 0;
+
+// Keep SDK sessions, OAuth refresh credentials and JWTs inside the browser adapter.
+function profile(session: Session | null) {
+  if (!session) return null;
+  const { id, email, is_anonymous, user_metadata: metadata } = session.user;
+  const fields = ['name', 'full_name', 'avatar_url', 'avatarUrl', 'picture'];
+  const user_metadata = Object.fromEntries(fields.filter(field => typeof metadata?.[field] === 'string')
+    .map(field => [field, metadata[field] as string]));
+  return { user: { id, email, is_anonymous, user_metadata }, revision: ++viewRevision };
+}
+
+export type AccountSession = NonNullable<ReturnType<typeof profile>>;
+
+export function createBrowserLogin(location: URL, storage: Storage) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) throw new Error('Supabase is not configured');
@@ -14,19 +32,31 @@ export function createBrowserLogin(location: URL, storage: Storage, fetcher: typ
   const temporary = isDelegatedIntent(intent)
     ? createDelegatedContext({ client: intent.kind, url, key, state: intent.state, storage })
     : null;
-  const client = temporary?.client ?? (createBrowserClient(url, key) as unknown as SupabaseClient);
+  const client = temporary?.client ?? attachWebAccount(url, key);
   const coordinator = createLoginCoordinator({
     client,
     intent,
     clear: temporary?.clear,
-    fetcher,
   });
   let enabled: SignInProvider[] = ['email'];
   let initialization: Promise<SignInProvider[]> | null = null;
   let providerDiscovery: Promise<SignInProvider[]> | null = null;
   return {
-    client,
     intent,
+    ...accountActions(client, !temporary),
+    watch(listener: (session: AccountSession | null) => void) {
+      if (!temporary) return watchAccount(value => listener(profile(value)));
+      admitAccount('account.subscribe');
+      const subscription = client.auth.onAuthStateChange((_event, next) => listener(profile(next)));
+      return () => subscription.data.subscription.unsubscribe();
+    },
+    async session() {
+      if (!temporary) return profile(await initialAccount());
+      admitAccount('account.readSession');
+      const { data, error } = await client.auth.getSession();
+      if (error) throw error;
+      return profile(data.session);
+    },
     finish: coordinator.finish,
     initialize(): Promise<SignInProvider[]> {
       initialization ??= initialize();
@@ -39,6 +69,7 @@ export function createBrowserLogin(location: URL, storage: Storage, fetcher: typ
     async signInWithProvider(provider: 'google' | 'github') {
       if (!enabled.includes(provider))
         throw new Error('This sign-in method is unavailable in this environment.');
+      admitAccount('account.beginOAuth');
       authEvent('login_started', intent.kind, provider);
       if (isDelegatedIntent(intent)) {
         // The delegated client owns the verifier; authorize with its challenge.
@@ -68,8 +99,9 @@ export function createBrowserLogin(location: URL, storage: Storage, fetcher: typ
     if (location.pathname !== '/login' || process.env.NEXT_PUBLIC_AUTH_EMAIL_ONLY === 'true')
       return enabled;
     try {
-      const response = await fetcher('/api/backend/api/v1/auth/methods', {
-        cache: 'no-store',
+      const plan = readyPlan(['account.methods'], 'public');
+      const response = await fetch(apiDestination(plan.endpoint), {
+        method: plan.method, cache: 'no-store', credentials: 'omit', redirect: 'error',
         signal: AbortSignal.timeout(10_000),
       });
       if (response.ok) {

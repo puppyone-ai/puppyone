@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 
 /** Reject late UI effects after account/session/Project/resource or lifetime changes.
  * This does not cancel an already authorized server mutation or undo its result.
  */
 export function useEntrypointRequestContext(projectId: string, resourceId?: string) {
   const { userId, session, isAuthReady } = useAuth();
-  const context = useMemo(() => ({ projectId, resourceId, userId, token: session?.access_token, isAuthReady }), [projectId, resourceId, userId, session?.access_token, isAuthReady]);
+  const context = useMemo(() => ({ projectId, resourceId, userId, revision: session?.revision, isAuthReady }), [projectId, resourceId, userId, session?.revision, isAuthReady]);
   const current = useRef(context);
   const mounted = useRef(false);
   current.current = context;

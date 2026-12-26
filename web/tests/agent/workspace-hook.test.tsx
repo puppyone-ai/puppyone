@@ -4,7 +4,7 @@ import { useAgentWorkspace } from '@/features/agent/runtime/useAgentWorkspace';
 import { WebAgentClient } from '@/features/agent/runtime/client';
 import { makeRun } from './fixtures';
 const identity = vi.hoisted(() => ({ userId: 'actor-1', isAuthReady: true }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => identity }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => identity }));
 beforeEach(() => {
   sessionStorage.clear(); identity.userId = 'actor-1'; identity.isAuthReady = true;
   vi.spyOn(WebAgentClient.prototype, 'sessions').mockResolvedValue([]);

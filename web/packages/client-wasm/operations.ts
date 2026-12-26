@@ -200,6 +200,7 @@ export type Operation =
   | [name: 'github.pull', project: string]
   | [name: 'github.push', project: string]
   | [name: 'github.logs', project: string]
+  | [name: 'account.open']
   | [name: 'account.beginOAuth']
   | [name: 'account.readSession']
   | [name: 'account.refresh']

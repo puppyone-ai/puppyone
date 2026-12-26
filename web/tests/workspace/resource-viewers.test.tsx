@@ -10,7 +10,7 @@ import type { WorkspaceResource } from '@/features/resource-preview/resourceApi'
 vi.mock('@monaco-editor/react', () => ({ default: (props: any) => <textarea aria-label="Code source"
   data-language={props.language ?? props.defaultLanguage} readOnly={props.options.readOnly} value={props.value}
   onChange={event => props.onChange?.(event.target.value)} /> }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => ({ userId: null }) }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: null }) }));
 const files = vi.hoisted(() => ({ raw: vi.fn(), inline: vi.fn() }));
 vi.mock('@/lib/contentTreeApi', () => ({ fetchRawBlob: files.raw, getInlinePreviewUrl: files.inline }));
 vi.mock('next/navigation', () => ({ useParams: () => ({}) }));

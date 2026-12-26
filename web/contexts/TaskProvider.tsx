@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { createTaskActions } from '@/lib/tasks/actions';
 import { EMPTY_PROGRESS, EMPTY_TASKS, readStoredTasks, taskStorageKey, type PendingTask } from '@/lib/tasks/model';
 

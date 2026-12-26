@@ -49,7 +49,7 @@ export class ApiNetworkError extends Error {
   }
 }
 
-function buildApiUrl(endpoint: string): string {
+export function apiDestination(endpoint: string): string {
   if (!endpoint.startsWith('/api/v1/') || endpoint.includes('#') || endpoint.includes('\\')) {
     throw new Error('invalid_destination');
   }
@@ -68,7 +68,7 @@ export function signedApiResource(endpoint: string, address: string) {
       || resource.pathname !== endpoint || !resource.searchParams.get('token')) {
     throw new Error('invalid_signed_resource');
   }
-  return buildApiUrl(endpoint + resource.search);
+  return apiDestination(endpoint + resource.search);
 }
 
 function getNetworkErrorMessage(args: {
@@ -180,7 +180,7 @@ async function fetchWithSession(
   const token = await withAbort(accessToken(), options.signal);
   options.signal.throwIfAborted();
   const { timeoutMs = DEFAULT_API_TIMEOUT_MS, replaySession = false, ...fetchOptions } = options;
-  const url = buildApiUrl(endpoint);
+  const url = apiDestination(endpoint);
 
   const headers = authenticatedHeaders(token, fetchOptions.headers);
   let response: Response;
@@ -290,7 +290,7 @@ export async function publicJson<T>(
   login: AbortSignal,
   value?: unknown,
 ): Promise<T> {
-  const url = plan.transport === 'local' ? plan.endpoint : buildApiUrl(plan.endpoint);
+  const url = plan.transport === 'local' ? plan.endpoint : apiDestination(plan.endpoint);
   const scope = createRequestScope(undefined, 30_000, login);
   try {
     scope.signal.throwIfAborted();
@@ -317,7 +317,7 @@ export async function submitDeviceProof<T>(endpoint: string, owner: string, logi
     scope.signal.throwIfAborted();
     if (!token) throw new Error('auth');
     checkOwner(owner);
-    const result = await withAbort(fetch(buildApiUrl(endpoint), {
+    const result = await withAbort(fetch(apiDestination(endpoint), {
       method: 'POST', cache: 'no-store', redirect: 'error', signal: scope.signal,
       headers: authenticatedHeaders(token, request.proof),
       body: JSON.stringify(request.body),

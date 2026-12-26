@@ -5,7 +5,7 @@ import { useSelectedLayoutSegments } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { ProjectNavigationRegion } from '@/components/sidebar/ProjectNavigationRegion';
 import { useProject, useProjects } from '@/lib/hooks/useData';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import {
   OrganizationProvider,
   useOrganization,

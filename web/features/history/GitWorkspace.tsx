@@ -5,7 +5,7 @@ import { ProjectHeaderContribution } from '@/components/project/ProjectWorkspace
 import { ResizableSidebarColumn } from '@/components/sidebar/ResizableSidebarColumn';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { CommitDetail } from '@/features/history/components/CommitDetail';
 import { HistoryMoreRow, VerticalCommitNode } from '@/features/history/components/CommitTimeline';
 import { HistoryDetailViewport } from '@/features/history/components/HistoryDetailViewport';

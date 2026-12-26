@@ -1,6 +1,7 @@
+import { admitAccount } from '../../bindings/account';
 import type { Session } from '@supabase/supabase-js';
-import type { DelegatedLoginIntent } from './login-intent';
-import { delegatedCallbackUrl } from './delegated-client';
+import type { DelegatedLoginIntent } from '@/client/application/account/login-intent';
+import { delegatedCallbackUrl } from '@/client/application/account/delegated-client';
 
 /**
  * Hand an isolated email session to its delegated client (Desktop loopback or
@@ -13,6 +14,7 @@ export function completeDelegatedSession(
   session: Session,
   clear: () => void
 ): Promise<never> {
+  admitAccount('account.exchange');
   const target = delegatedCallbackUrl(intent.kind, intent.callbackUrl);
   target.pathname = '/auth/session';
   if (!session.refresh_token) throw new Error('Sign-in returned no refresh credential.');

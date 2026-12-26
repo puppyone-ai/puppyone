@@ -12,7 +12,7 @@ vi.mock('next/navigation', () => ({
   useParams: () => ({ projectId: 'p1' }),
   useSearchParams: () => new URLSearchParams(fixture.query),
 }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({
+vi.mock('@/contexts/AccountProvider', () => ({
   useAuth: () => ({ session: fixture.session, isAuthReady: fixture.ready }),
 }));
 vi.mock('@/lib/projectsApi', () => ({ getProject: fixture.getProject }));

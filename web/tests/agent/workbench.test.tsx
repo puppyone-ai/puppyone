@@ -12,7 +12,7 @@ const context = vi.hoisted(() => ({ currentAgentId: 'agent-1', selectAgent: vi.f
   { id: 'agent-2', name: 'Research Agent', type: 'chat', status: 'active' },
 ] }));
 vi.mock('@/contexts/AgentContext', () => ({ useAgent: () => context }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => ({ userId: 'user-1', isAuthReady: true }) }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: 'user-1', isAuthReady: true }) }));
 vi.mock('@/lib/hooks/useOnboarding', () => ({ useOnboarding: () => ({ completeStep: vi.fn() }) }));
 vi.mock('@/lib/hooks/useData', () => ({ refreshAllContentNodes: vi.fn(), refreshProjectHistory: vi.fn() }));
 

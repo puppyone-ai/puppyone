@@ -7,7 +7,7 @@ import type { WorkspaceResource } from '@/features/resource-preview/resourceApi'
 
 const mocks = vi.hoisted(() => ({ read: vi.fn(), project: vi.fn(), replace: vi.fn(), auth: { isAuthReady: true, session: { user: { id: 'user' } } as any, authError: null } }));
 vi.mock('@/features/resource-preview/resourceApi', () => ({ readWorkspaceResource: mocks.read }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => mocks.auth }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => mocks.auth }));
 vi.mock('@/features/workspace/navigation', async () => ({ WorkspaceLink: (await import('next/link')).default, useWorkspaceRouter: () => ({ replace: mocks.replace }) }));
 vi.mock('@/lib/projectsApi', () => ({ getProject: mocks.project }));
 const id = '019a1111-2222-7333-8444-555555555555';

@@ -1,55 +1,90 @@
 import { createBrowserClient } from '@supabase/ssr';
+import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { safeNext } from '@/lib/safeNext';
 import { currentLogin, observeLogin, retireLogin } from '../application/login';
+import { admitAccount } from '../bindings/account';
 
-function _initSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) {
-    throw new Error(
-      'NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY must be set'
-    );
-  }
-  return createBrowserClient(url, key);
-}
-
-let _supabase: ReturnType<typeof _initSupabase> | null = null;
-
-function getSupabase() {
-  if (!_supabase) {
-    _supabase = _initSupabase();
-  }
-  return _supabase;
-}
-
-type Credential = { access_token?: string; expires_at?: number; user?: { id: string } };
+let client: SupabaseClient | undefined;
+let session: Session | null = null;
 let token: string | null = null;
 let validUntil = 0;
 let revision = 0;
-let subscribed = false;
+let signedOut = false;
 let reading: Promise<string | null> | undefined;
 let refreshing: Promise<string | null> | undefined;
+let unsubscribe: (() => void) | undefined;
+const observers = new Set<(value: Session | null) => void>();
 
-function cache(session: Credential | null | undefined) {
-  token = session?.access_token || null;
-  validUntil = token && session?.expires_at ? session.expires_at * 1000 : 0;
+function cache(value: Session | null) {
+  session = value;
+  token = value?.access_token || null;
+  validUntil = token && value?.expires_at ? value.expires_at * 1000 : 0;
   revision++;
   const previous = currentLogin();
-  if (session?.user) observeLogin(session.user.id);
+  if (value?.user) observeLogin(value.user.id);
   else if (!token) observeLogin(null);
   if (previous.aborted) reading = refreshing = undefined;
 }
 
-function subscribe() {
-  if (subscribed) return;
-  getSupabase().auth.onAuthStateChange((event, session) => {
-    if (event === 'SIGNED_OUT') {
-      reading = refreshing = undefined;
-      retireLogin();
-    }
-    cache(session);
+export function invalidateCredentials() {
+  if (signedOut) return;
+  signedOut = true;
+  reading = refreshing = undefined;
+  retireLogin();
+  cache(null);
+  for (const update of observers) update(null);
+}
+
+function subscribe(source: SupabaseClient) {
+  admitAccount('account.subscribe');
+  const result = source.auth.onAuthStateChange((event, value) => {
+    if (client !== source) return;
+    if (event === 'SIGNED_OUT') return invalidateCredentials();
+    if (event === 'SIGNED_IN') signedOut = false;
+    // An obsolete refresh or initial session must not resurrect a logout.
+    if (signedOut) return;
+    cache(value);
+    for (const update of observers) update(value);
   });
-  subscribed = true;
+  return () => result?.data.subscription.unsubscribe();
+}
+
+// The normal browser account and authenticated network requests share one
+// SDK instance. Delegated Desktop/website attempts never attach here.
+export function attachWebAccount(url: string, key: string) {
+  admitAccount('account.open');
+  const source = createBrowserClient(url, key) as unknown as SupabaseClient;
+  if (source !== client) {
+    unsubscribe?.();
+    if (client) {
+      invalidateCredentials();
+      signedOut = false;
+    }
+    client = source;
+    unsubscribe = subscribe(source);
+  }
+  return source;
+}
+
+function getSupabase() {
+  if (client) return client;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) throw new Error('Supabase is not configured');
+  return attachWebAccount(url, key);
+}
+
+export function watchAccount(listener: (value: Session | null) => void) {
+  observers.add(listener);
+  return () => { observers.delete(listener); };
+}
+
+export async function initialAccount() {
+  const started = revision;
+  admitAccount('account.readSession');
+  const result = await getSupabase().auth.getSession();
+  if (started === revision && !signedOut) cache(result.error ? null : result.data.session);
+  return session;
 }
 
 // A stale getSession must not overwrite a refreshed token or restore a
@@ -58,6 +93,7 @@ async function read(refresh: boolean) {
   const login = currentLogin();
   const started = revision;
   const auth = getSupabase().auth;
+  admitAccount(refresh ? 'account.refresh' : 'account.readSession');
   const result = refresh ? await auth.refreshSession() : await auth.getSession();
   login.throwIfAborted();
   if (started !== revision) return token;
@@ -68,7 +104,8 @@ async function read(refresh: boolean) {
 }
 
 export async function accessToken() {
-  subscribe();
+  if (signedOut) return null;
+  getSupabase();
   if (refreshing) return refreshing;
   if (token && Date.now() < validUntil - 60_000) return token;
   if (reading) return reading;
@@ -79,6 +116,7 @@ export async function accessToken() {
 }
 
 export async function refreshToken(rejected: string | null) {
+  if (signedOut) return null;
   if (token && token !== rejected) return token;
   if (refreshing) return refreshing;
   revision++;
@@ -101,6 +139,8 @@ export function expireLogin() {
   if (safeNext(returnTo)) target.searchParams.set('redirect', returnTo);
   const go = () => { window.location.href = target.pathname + target.search; };
   try {
+    admitAccount('account.signOut');
+    invalidateCredentials();
     const login = currentLogin();
     const finish = () => { if (login === currentLogin() || !token) go(); };
     void Promise.resolve(getSupabase().auth.signOut({ scope: 'local' })).then(finish, finish);

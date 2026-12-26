@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import useSWR from 'swr';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { workspaceStatus } from '@/lib/workspaceFiles';
 import { access, loadAccess, newInvitation, invitationLink, type Invitation, type AccessRecord } from './api';
 import styles from './lifecycle.module.css';
@@ -13,7 +13,7 @@ const describe = (record: AccessRecord) => record.target_kind === 'workspace'
 
 export function AccessManagement({ projectId }: { projectId: string }) {
   const { userId, session } = useAuth();
-  return userId && session ? <Management key={`${projectId}:${userId}:${session.access_token}`} projectId={projectId} userId={userId} /> : null;
+  return userId && session ? <Management key={`${projectId}:${userId}:${session.revision}`} projectId={projectId} userId={userId} /> : null;
 }
 
 function Management({ projectId, userId }: { projectId: string; userId: string }) {

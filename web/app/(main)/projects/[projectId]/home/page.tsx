@@ -5,7 +5,7 @@ import { use, useMemo, useEffect, useState } from 'react';
 import { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
 import { useOnboarding } from '@/lib/hooks/useOnboarding';
 import { getResourceDashboard } from '@/lib/resourceDashboardApi';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { dashboardEntrypoint } from './lib/types';
 import useSWR from 'swr';
 import { treeList, getProjectHistory, sortNodes } from '@/lib/contentTreeApi';
@@ -132,7 +132,7 @@ export default function HomePage({
 
   useEffect(() => {
     if (userId && isAuthReady) void mutateDashboard();
-  }, [userId, isAuthReady, session?.access_token, mutateDashboard]);
+  }, [userId, isAuthReady, session?.revision, mutateDashboard]);
 
   const { data: treeEntries, mutate: mutateTree } = useSWR(
     projectId ? ['home-tree', projectId] : null,

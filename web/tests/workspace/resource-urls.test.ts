@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isWorkspaceResourcePath, workspaceResourcePath, workspaceResourceUrl, workspaceEntryPath } from '@puppyone/cloud-core';
-import { safeNext, readLoginIntent, oauthCallbackUrl } from '@/features/auth/login-intent';
+import { safeNext, readLoginIntent, oauthCallbackUrl } from '@/client/application/account/login-intent';
 
 const id = '019a1111-2222-7333-8444-555555555555';
 

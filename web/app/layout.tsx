@@ -8,7 +8,7 @@ import { GeistSans } from 'geist/font/sans';
 import { GeistMono } from 'geist/font/mono';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getMessages } from 'next-intl/server';
-import { SupabaseAuthProvider } from '@/contexts/SupabaseAuthProvider';
+import { AccountProvider } from '@/contexts/AccountProvider';
 import { TaskProvider } from '@/contexts/TaskProvider';
 import { BackgroundTaskNotifier } from '../components/BackgroundTaskNotifier';
 import { SWRGlobalProvider } from './SWRProvider';
@@ -42,13 +42,13 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
           <ThemeProvider>
             <SWRGlobalProvider>
               <DeploymentProvider initial={deployment}>
-                <SupabaseAuthProvider>
+                <AccountProvider>
                   <TaskProvider>
                     <ScrollbarActivity />
                     {children}
                     <BackgroundTaskNotifier />
                   </TaskProvider>
-                </SupabaseAuthProvider>
+                </AccountProvider>
               </DeploymentProvider>
             </SWRGlobalProvider>
           </ThemeProvider>

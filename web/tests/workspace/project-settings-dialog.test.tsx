@@ -16,7 +16,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => fixture.router, useSelectedLayoutSegment: () => fixture.segment, usePathname: () => `/projects/p/${fixture.segment}`, useSearchParams: () => new URLSearchParams() }));
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => ({ session: { user: { id: 'u' } }, isAuthReady: true }) }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ session: { user: { id: 'u' } }, isAuthReady: true }) }));
 vi.mock('@/contexts/OrganizationContext', () => ({ useOrganization: () => ({ currentOrg: { id: 'org', name: 'Team' }, members: [{ user_id: 'teammate', display_name: 'Teammate', role: 'member' }], isMembersLoading: false }) }));
 vi.mock('@/lib/hooks/useData', () => ({
   useProject: () => ({ project: fixture.project, isLoading: fixture.loading }),

@@ -8,7 +8,7 @@ import {
   type OrganizationInfo,
   type OrgMember,
 } from '@/lib/organizationsApi';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 
 interface OrganizationContextValue {
   orgs: OrganizationInfo[];

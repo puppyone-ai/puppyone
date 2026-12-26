@@ -19,7 +19,7 @@ import { uploadFiles } from '@/lib/uploadApi';
 import { isTaskCompletionKey } from '@/lib/tasks/invalidation';
 
 const identity = vi.hoisted(() => ({ userId: 'account-a' as string | null, projectId: 'p' }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => ({ userId: identity.userId, session: identity.userId ? { access_token: `token-${identity.userId}` } : null }) }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: identity.userId, session: identity.userId ? { revision: 1 } : null }) }));
 vi.mock('next/navigation', () => ({ useParams: () => ({ projectId: identity.projectId }) }));
 vi.mock('@/lib/etlApi', async original => ({ ...await original<object>(), batchGetETLTaskStatus: vi.fn(), cancelETLTask: vi.fn() }));
 vi.mock('@/lib/contentTreeApi', async original => ({ ...await original<object>(), listDir: vi.fn() }));

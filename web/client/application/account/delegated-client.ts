@@ -1,6 +1,6 @@
 import type { DelegatedClient } from './delegated-client-type';
-import { desktopCallbackUrl } from './supabase/desktop-callback';
-import { websiteCallbackUrl } from './supabase/website-callback';
+import { desktopCallbackUrl } from './desktop-callback';
+import { websiteCallbackUrl } from './website-callback';
 
 export type { DelegatedClient };
 

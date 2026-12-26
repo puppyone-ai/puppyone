@@ -10,8 +10,8 @@ import type { ProjectInfo } from '@/lib/projectsApi';
 // Exercise the real runtime, SWR cache, modal, sidebar, tray and selection effects.
 const api = vi.hoisted(() => ({ create: vi.fn(), list: vi.fn(), raw: vi.fn(), update: vi.fn() }));
 vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'dark' }) }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({
-  useAuth: () => ({ session: { access_token: 'test', user: { id: userId } }, userId, isAuthReady: true }),
+vi.mock('@/contexts/AccountProvider', () => ({
+  useAuth: () => ({ session: { revision: 1, user: { id: userId } }, userId, isAuthReady: true }),
 }));
 vi.mock('@/contexts/OrganizationContext', () => ({
   useOrganization: () => ({ orgs, currentOrg: orgs[0], isLoading: false }),

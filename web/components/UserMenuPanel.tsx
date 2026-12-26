@@ -3,7 +3,7 @@
 import { useDeployment } from '@/contexts/Deployment';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import {
   getGithubStatus,
   disconnectGithub,

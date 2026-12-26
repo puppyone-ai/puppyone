@@ -55,10 +55,10 @@ class FakeScreenTransport {
 }
 
 vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'dark', setTheme: vi.fn() }) }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({
+vi.mock('@/contexts/AccountProvider', () => ({
   useAuth: () => ({
     session: {
-      access_token: 'tok-1',
+      revision: 1,
       user: { id: mocks.userId, email: `${mocks.userId}@puppyone.ai`, user_metadata: { name: mocks.userId } },
     },
     userId: mocks.userId,

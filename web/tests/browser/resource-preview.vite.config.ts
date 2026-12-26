@@ -13,7 +13,7 @@ export default defineConfig({
     { find: 'next/link', replacement: ports },
     { find: 'next/navigation', replacement: ports },
     { find: '@/lib/hooks/useData', replacement: ports },
-    { find: '@/contexts/SupabaseAuthProvider', replacement: ports },
+    { find: '@/contexts/AccountProvider', replacement: ports },
     { find: '@/features/workspace/navigation', replacement: ports },
     { find: '@/lib/projectsApi', replacement: ports },
     { find: '@', replacement: root },

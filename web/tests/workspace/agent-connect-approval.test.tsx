@@ -8,7 +8,7 @@ const auth = vi.hoisted(() => ({
   userId: 'owner' as string | null, isAuthReady: true,
   session: { user: { id: 'owner', is_anonymous: false } } as { user: { id: string; is_anonymous: boolean } } | null,
 }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => auth }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => auth }));
 vi.mock('@/client/browser/http', () => ({ apiRawRequest: vi.fn() }));
 
 const pending = { id: 'c1', name: 'Claude Code', state: 'pending', project_name: 'Launch plan', grant_seconds: 2592000 };

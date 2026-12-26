@@ -7,7 +7,7 @@ import { useProjectImportJobs } from '@/lib/hooks/useImportJobs';
 import { getProjectImportJobs, type ImportJob, type ImportJobListResponse } from '@/lib/importApi';
 
 const identity = vi.hoisted(() => ({ userId: 'account-a' as string | null }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => ({ userId: identity.userId }) }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: identity.userId }) }));
 vi.mock('@/lib/importApi', async original => ({ ...await original<object>(), getProjectImportJobs: vi.fn() }));
 
 const empty = { jobs: [], total: 0 };

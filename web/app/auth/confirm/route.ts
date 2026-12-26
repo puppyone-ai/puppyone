@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createAuthServerClient } from '@/features/auth/supabase/server-client';
+import { createAuthServerClient } from '@/app/auth/_shared/serverClient';
 import { cookies } from 'next/headers';
 import type { EmailOtpType } from '@supabase/supabase-js';
 import {

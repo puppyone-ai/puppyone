@@ -5,7 +5,7 @@ import Link from 'next/link';
 import useSWR from 'swr';
 import { Files, Link2, Download, LockKeyhole } from 'lucide-react';
 import { workspaceResourcePath, workspaceByteResourcePath, workspaceEntryPath } from '@puppyone/cloud-core';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { useWorkspaceRouter } from '@/features/workspace/navigation';
 import { ProjectHeaderFrame } from '@/components/project/ProjectHeaderFrame';
 import { ProjectHeaderBreadcrumbs } from '@/components/project/ProjectHeaderBreadcrumbs';

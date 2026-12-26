@@ -37,7 +37,7 @@ vi.mock('next/navigation', () => ({
   useParams: () => ({ token: 'share-token-1' }),
   usePathname: () => '/share/share-token-1',
 }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({
+vi.mock('@/contexts/AccountProvider', () => ({
   useAuth: () => ({ ...mocks.auth, signOut: mocks.signOut }),
 }));
 vi.mock('@/lib/projectsApi', () => ({ joinProjectViaShareToken: mocks.join }));

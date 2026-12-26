@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import useSWR, {mutate} from 'swr';
 import { getErrorCode } from '@/features/agent/runtime/errors';
 import { billingMessage } from '@/features/cloud-files/openingFailure';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { observeWorkspace, resumeWorkspace } from '@/client/application/workspace';
 import { createWorkspaceFiles, publishedFiles, workspaceStatus } from '@/lib/workspaceFiles';
 import { WorkspaceFilesContext as Context } from '@/lib/hooks/useWorkspaceFiles';

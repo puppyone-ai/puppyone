@@ -1,6 +1,7 @@
+import { admitAccount } from '../../bindings/account';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { DESKTOP_ATTEMPT_TTL_MS } from '../login-intent';
-import { expiredSignInMessage, type DelegatedClient } from '../delegated-client';
+import { DESKTOP_ATTEMPT_TTL_MS } from '@/client/application/account/login-intent';
+import { expiredSignInMessage, type DelegatedClient } from '@/client/application/account/delegated-client';
 
 type Attempt = { createdAt: number; proof: string };
 
@@ -26,6 +27,7 @@ export function createDelegatedContext({
   now?: number;
   returning?: boolean;
 }) {
+  admitAccount('account.delegated');
   const namespace = `puppyone:${delegated}-auth:${state}`;
   const attemptKey = `${namespace}:attempt`;
   const authKey = `${namespace}:session`;

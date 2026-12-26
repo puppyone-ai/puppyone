@@ -531,11 +531,6 @@
       "count": 6
     }
   },
-  "web/features/auth/auth-errors.ts": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "web/features/files/FileWorkspaceQueriesProvider.tsx": {
     "complexity": {
       "count": 1

@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { acceptInvitation, type AcceptInvitationResult } from '@/lib/organizationsApi';
 import { PulseGrid, Dots } from '@/components/loading';
 
