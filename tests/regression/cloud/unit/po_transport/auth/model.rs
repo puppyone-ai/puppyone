@@ -333,3 +333,28 @@ mod session_retry_tests {
         assert!(!check(Method::POST, "/projects/p/agent-links", Some(key)));
     }
 }
+
+#[test]
+fn account_metadata_in_a_transitional_snapshot_does_not_identify_an_active_login() {
+    let (broker, _) = crate::auth::account_fixture();
+    let mut snapshot = broker.subscribe().borrow().clone();
+    let expected = broker.signed_in_binding().unwrap();
+    for status in [Status::Authenticated, Status::Refreshing, Status::Offline] {
+        snapshot.status = status;
+        assert_eq!(snapshot.signed_in_binding(), Some(&expected));
+    }
+    for status in [
+        Status::SignedOut,
+        Status::Restoring,
+        Status::SigningIn,
+        Status::SigningOut,
+        Status::StorageBlocked,
+    ] {
+        snapshot.status = status;
+        assert!(snapshot.account.is_some());
+        assert_eq!(snapshot.signed_in_binding(), None);
+    }
+    snapshot.status = Status::Authenticated;
+    snapshot.epoch += 1;
+    assert_eq!(snapshot.signed_in_binding(), None);
+}

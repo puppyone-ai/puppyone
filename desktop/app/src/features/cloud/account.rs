@@ -278,8 +278,10 @@ pub fn broker_and_binding(
     po_client::cloud_access::account::model::Binding,
 )> {
     let account = cx.try_global::<CloudAccountService>()?.0.read(cx);
-    let binding = account.snapshot.as_ref()?.account.as_ref()?.binding.clone();
-    Some((account.broker.clone()?, binding))
+    let displayed = account.snapshot.as_ref()?.signed_in_binding()?;
+    let broker = account.broker.as_ref()?;
+    let current = broker.signed_in_binding()?;
+    (displayed == &current).then(|| (broker.clone(), current))
 }
 /// Picker tests start with a fully authenticated account. The fixture signs
 /// in synchronously. Starting a second restore here could wake the GPUI test
@@ -407,9 +409,8 @@ pub fn binding_is_current(
     cx: &App,
     expected: &po_client::cloud_access::account::model::Binding,
 ) -> bool {
-    broker_and_binding(cx).is_some_and(|(broker, binding)| {
-        binding == *expected && broker.current(binding.epoch) && !signing_in(cx)
-    })
+    broker_and_binding(cx)
+        .is_some_and(|(broker, binding)| binding == *expected && broker.current(binding.epoch))
 }
 
 /// The account's sign-in status, once the Broker has reported one.

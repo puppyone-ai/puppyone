@@ -1084,3 +1084,23 @@ fn pinned_computer_command_does_not_rotate_or_clear_the_login_after_a_late_401()
     assert_eq!(remote.refreshes.load(Ordering::SeqCst), 0);
     assert!(store.load().unwrap().unwrap().refresh.valid());
 }
+
+#[test]
+fn sign_out_disables_new_client_work_while_remote_revocation_is_in_flight() {
+    let (broker, remote, _) = setup();
+    login(&broker, "alice").unwrap();
+    let original = broker.signed_in_binding().unwrap();
+    let gate = Arc::new(Gate::default());
+    let held = gate.clone();
+    *remote.logout_hook.lock().unwrap() = Some(Arc::new(move || held.block()));
+    broker.sign_out();
+    gate.entered();
+    let during = snapshot(&broker);
+    let offered = broker.signed_in_binding();
+    gate.release();
+    wait(|| snapshot(&broker).status == Status::SignedOut);
+    assert_eq!(during.status, Status::SigningOut);
+    assert!(broker.check_binding(&original).is_err());
+    assert!(offered.is_none(), "signing out must not lend a fresh login");
+    assert!(broker.signed_in_binding().is_none());
+}

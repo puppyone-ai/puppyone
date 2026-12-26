@@ -478,6 +478,22 @@ pub struct Snapshot {
     pub error: Option<Error>,
     pub can_reopen: bool,
 }
+
+impl Snapshot {
+    /// A snapshot can retain account information for display while authorizing
+    /// a login or revoking it. Only an established identity can lend work.
+    pub fn signed_in_binding(&self) -> Option<&Binding> {
+        if !matches!(
+            self.status,
+            Status::Authenticated | Status::Refreshing | Status::Offline
+        ) {
+            return None;
+        }
+        let binding = &self.account.as_ref()?.binding;
+        (binding.epoch == self.epoch && binding.environment == self.environment).then_some(binding)
+    }
+}
+
 pub(super) struct Control {
     pub epoch: AtomicU64,
     closed: AtomicBool,

@@ -76,12 +76,13 @@ pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<Brows
     rt.spawn(async move {
         let mut previous = None;
         loop {
-            let status = updates.borrow_and_update().status;
-            let signed_in = matches!(status, Status::Authenticated | Status::Refreshing | Status::Offline);
+            let (status, binding) = {
+                let account = updates.borrow_and_update();
+                (account.status, account.signed_in_binding().cloned())
+            };
             if status != Status::SigningIn {
                 s.events.changed(Change::CloseBrowser);
             }
-            let binding = signed_in.then(|| s.broker.signed_in_binding()).flatten();
             if previous.is_some() && previous != binding {
                 crate::places::clear(&s);
                 crate::files::account_changed(&s);

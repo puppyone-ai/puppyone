@@ -1103,9 +1103,9 @@ impl Broker {
     pub fn signed_in_binding(&self) -> Option<Binding> {
         self.updates
             .borrow()
-            .account
-            .as_ref()
-            .map(|a| a.binding.clone())
+            .signed_in_binding()
+            .filter(|binding| self.current(binding.epoch))
+            .cloned()
     }
     pub fn set_environment(&self, environment: Environment) {
         let Ok(fence) = self.begin(Status::SignedOut) else {

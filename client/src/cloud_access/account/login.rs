@@ -14,7 +14,7 @@ impl LoginScope {
     /// For work created now, before it is queued on a worker.
     pub fn capture(broker: &Broker) -> Option<Self> {
         let updates = broker.subscribe();
-        let binding = updates.borrow().account.as_ref()?.binding.clone();
+        let binding = broker.signed_in_binding()?;
         Some(Self { binding, updates })
     }
 
@@ -31,11 +31,7 @@ impl LoginScope {
     }
 
     pub fn is_current(&self) -> bool {
-        self.updates
-            .borrow()
-            .account
-            .as_ref()
-            .is_some_and(|a| a.binding == self.binding)
+        self.updates.borrow().signed_in_binding() == Some(&self.binding)
     }
 
     /// Checks the initial value as well, so a fast logout/login between
@@ -43,12 +39,7 @@ impl LoginScope {
     pub async fn ended(&self) {
         let mut updates = self.updates.clone();
         let _ = updates
-            .wait_for(|state| {
-                state
-                    .account
-                    .as_ref()
-                    .is_none_or(|a| a.binding != self.binding)
-            })
+            .wait_for(|state| state.signed_in_binding() != Some(&self.binding))
             .await;
     }
 }
