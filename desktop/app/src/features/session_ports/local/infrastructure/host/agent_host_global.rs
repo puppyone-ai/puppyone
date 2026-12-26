@@ -2,7 +2,7 @@
 //! captures only (a capture must leave no Host behind): started when a
 //! window first needs it, and drained before the app quits. The App itself
 //! reaches the PuppyOne Host's engine (`hosts::connect_host_window`).
-use puppyone_host::host::channel1::HostAgentSessionService;
+use puppyone_server::host::channel1::HostAgentSessionService;
 use gpui::{App, Global};
 use po_providers::{AgentHostHandle, AgentHostOptions, start_production_host};
 use std::sync::Arc;
@@ -38,7 +38,7 @@ fn ensure_global(cx: &mut App) -> Result<Arc<HostAgentSessionService>, String> {
         records: Default::default(),
     })
     .map_err(|error| error.to_string())?;
-    let executor = puppyone_host::host::agent_executor::build_local_host_agent_executor_with_models(
+    let executor = puppyone_server::host::agent_executor::build_local_host_agent_executor_with_models(
         handle.clone(),
         model_connections,
     );
@@ -76,7 +76,7 @@ pub fn in_process_channel1_service(cx: &mut App) -> Result<Arc<HostAgentSessionS
 /// host.
 #[cfg(test)]
 pub fn install_for_test(handle: AgentHostHandle, cx: &mut App) {
-    let executor = puppyone_host::host::agent_executor::build_local_host_agent_executor_with_models(
+    let executor = puppyone_server::host::agent_executor::build_local_host_agent_executor_with_models(
         handle.clone(),
         None,
     );

@@ -20,7 +20,7 @@ def main():
         return subprocess.run(cmd, cwd=root, check=True, text=True,
                               stdout=subprocess.PIPE if capture else None).stdout
 
-    standalone = ["-p", "puppyone-host", "--no-default-features", "--features"]
+    standalone = ["-p", "puppyone-server", "--no-default-features", "--features"]
     modules = {"execute", "files", "git", "terminal", "screen", "agent-runtime"}
     profiles = {
         "execute": {"execute"},
@@ -38,8 +38,8 @@ def main():
         tree = cargo("tree", *standalone, profile, "--edges", "normal", "--prefix", "none",
                      capture=True)
         packages = {line.split()[0] for line in tree.splitlines() if line.strip()}
-        expected = {"po-host-" + name for name in enabled | {"core"}}
-        actual = {name for name in packages if name.startswith("po-host-")}
+        expected = {"po-server-" + name for name in enabled | {"runtime"}}
+        actual = {name for name in packages if name.startswith("po-server-")}
         forbidden = {"po-client", "po-app"}
         if "agent-runtime" not in enabled:
             forbidden |= {"po-agent", "po-providers"}
@@ -56,9 +56,9 @@ def main():
         cargo("test", *standalone, profile)
     for profile in ("files", "agent-runtime,git,terminal"):
         cargo("test", *standalone, profile, "--test", "integration_modules")
-    cargo("test", "-p", "puppyone-host", "-p", "po-host-core", "-p", "po-host-execute",
-          "-p", "po-host-files", "-p", "po-host-git", "-p", "po-host-screen",
-          "-p", "po-host-terminal", "-p", "po-host-agent-runtime")
+    cargo("test", "-p", "puppyone-server", "-p", "po-server-runtime", "-p", "po-server-execute",
+          "-p", "po-server-files", "-p", "po-server-git", "-p", "po-server-screen",
+          "-p", "po-server-terminal", "-p", "po-server-agent-runtime")
     cargo("test", "-p", "po-workspace", "--lib", "--", "hosts::")
 
 

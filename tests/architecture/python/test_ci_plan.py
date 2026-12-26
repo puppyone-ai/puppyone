@@ -45,7 +45,7 @@ class RoutingTests(unittest.TestCase):
             self.assertIn('a'*40 + '...' + 'b'*40, run.call_args.args[0])
 
     def test_new_unknown_and_shared_changes_expand(self):
-        for paths in [['core/contracts/src/lib.rs'], ['Cargo.lock'], ['tests/config/testing-contract.toml'],
+        for paths in [['shared/rust/contracts/src/lib.rs'], ['Cargo.lock'], ['tests/config/testing-contract.toml'],
                       ['future-platform/ui'], ['tools/ci_plan.py']]:
             result = select(*paths)
             self.assertTrue(all(result[k] for k in ('ios', 'android', 'bridge', 'mac', 'windows', 'linux')))
@@ -72,13 +72,13 @@ class RoutingTests(unittest.TestCase):
         self.assertFalse(linux['mac'] or linux['windows'])
 
     def test_installer_regressions_exercise_the_matching_package(self):
-        for path in ('core/platform/src/platform/updates/installer/windows.rs',
+        for path in ('shared/rust/platform/src/platform/updates/installer/windows.rs',
                      'tests/regression/release/native/po_platform/updates/installer/windows.rs',
                      'tests/regression/release/integration/po_platform/updates/installer/windows.rs'):
             self.assertEqual(ci_plan.classify(path), {'windows', 'windows-package'})
-        self.assertEqual(ci_plan.classify('core/platform/src/platform/updates/installer/linux.rs'),
+        self.assertEqual(ci_plan.classify('shared/rust/platform/src/platform/updates/installer/linux.rs'),
                          {'linux', 'linux-package'})
-        shared = select('core/platform/src/platform/updates/installer/mod.rs')
+        shared = select('shared/rust/platform/src/platform/updates/installer/mod.rs')
         self.assertTrue(shared['linux_packages'] and shared['packages'] and shared['mac'])
 
     def test_targeted_push_and_full_candidate_have_different_receipts(self):
@@ -112,7 +112,7 @@ class RoutingTests(unittest.TestCase):
                 select('core/x', reuse='full', branch=branch, event=event)
 
     def test_candidate_covers_the_whole_release_and_promotion_runs_no_second_matrix(self):
-        files = ['core/client/src/lib.rs', 'tools/release/identity.py', 'mobile/ios/App.swift']
+        files = ['client/src/lib.rs', 'tools/release/identity.py', 'mobile/ios/App.swift']
         candidate = select(*files, event='push', full=True, release_base='b' * 40)
         self.assertTrue(all(candidate[k] for k in ('linux', 'linux_packages', 'windows', 'packages',
                                                   'mac', 'mobile', 'host', 'receipt', 'full')))
@@ -164,15 +164,15 @@ class RoutingTests(unittest.TestCase):
                 ci_plan.validate_jobs(release, {**selected, name: {'result': wrong}})
 
     def test_host_is_required_on_affected_pr_and_has_one_owner_on_push(self):
-        for path in ('host/app/src/lib.rs', 'core/workspace/src/lib.rs',
-                     'tests/regression/agent/integration/puppyone_host/bridge.rs',
-                     'core/platform/src/platform/updates/installer/windows.rs',
+        for path in ('server/app/src/lib.rs', 'core/workspace/src/lib.rs',
+                     'tests/regression/agent/integration/puppyone_server/bridge.rs',
+                     'shared/rust/platform/src/platform/updates/installer/windows.rs',
                      'tests/regression/release/integration/po_platform/updates/installer/linux.rs',
                      'vendor/gpui/src/lib.rs', '.github/workflows/host-tests.yml', 'Cargo.lock'):
             self.assertTrue(select(path)['host'], path)
             self.assertFalse(select(path, event='push')['host'], path)
         self.assertFalse(select('desktop/app/src/lib.rs')['host'])
-        host = select('tests/regression/agent/integration/puppyone_host/bridge.rs')
+        host = select('tests/regression/agent/integration/puppyone_server/bridge.rs')
         expected = {'fast-gate': 'success', 'host': 'success', 'mobile': 'skipped',
                     'macos': 'skipped', 'cross-platform': 'skipped', 'receipt': 'skipped',
                     'diagnostics': 'skipped'}

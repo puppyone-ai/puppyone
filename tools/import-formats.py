@@ -6,7 +6,7 @@ native runtime.
 table (extensions, MIME types, category, default viewer, editability) and
 `shared/presetViewerManifest.json` the
 process-neutral contract of every viewer that ships with the product. The
-native registries (`core/contracts/src/formats` and
+native registries (`shared/rust/contracts/src/formats` and
 `desktop/file-bench/src/file_bench/registry`) read these copies.
 DuckDB files (`.duckdb`, `.ddb`) are projected as raw binary files
 (`binary-placeholder`) so the native bundle stays free of the 55 MiB DuckDB C++

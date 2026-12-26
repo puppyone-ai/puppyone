@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { fadeAppends } from './streamFade';
 
-// Match ParagraphUnfold in core/client/.../chat_session/domain/stream_presentation.rs.
+// Match ParagraphUnfold in client/.../chat_session/domain/stream_presentation.rs.
 // Only the outer clip animates. Markdown, selection and intrinsic line wrapping
 // stay intact. The existing scroll observer follows the changing visible height.
 function unfold(box: HTMLElement, content: HTMLElement) {

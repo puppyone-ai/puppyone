@@ -9,9 +9,9 @@ publish = false
 doctest = false
 
 [dependencies]
-po-contracts = { path = "../../core/contracts" }
-po-platform = { path = "../../core/platform" }
-po-theme = { path = "../../core/theme" }
+po-contracts = { path = "../../shared/rust/contracts" }
+po-platform = { path = "../../shared/rust/platform" }
+po-theme = { path = "../../shared/rust/theme" }
 po-workspace = { path = "../../core/workspace" }
 po-ui = { path = "../ui" }
 async-channel = "2"
@@ -70,7 +70,7 @@ gpui-pre-apple = { version = "=0.3.9", features = ["font-kit"] }
 
 [dev-dependencies]
 # Its tests open fixture workspaces and PDFs.
-po-platform = { path = "../../core/platform", features = ["test-support"] }
+po-platform = { path = "../../shared/rust/platform", features = ["test-support"] }
 po-workspace = { path = "../../core/workspace", features = ["test-support"] }
 # Tests read which script cascade the editor's text asked for.
 po-ui = { path = "../ui", features = ["test-support"] }

@@ -18,7 +18,7 @@ mod test_support;
 mod startup;
 use startup::*;
 fn main() {
-    if !po_host_screen::dispatch() {
+    if !po_server_screen::dispatch() {
         startup::run();
     }
 }

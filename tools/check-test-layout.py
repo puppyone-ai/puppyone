@@ -30,10 +30,10 @@ BASELINE_PATH = ROOT / "tests/config/legacy-layout-baseline.json"
 CARGO = shutil.which("cargo") or str(Path.home() / (".cargo/bin/cargo.exe" if os.name == "nt" else ".cargo/bin/cargo"))
 
 # Crate root entry points that are never referenced by a parent `mod` item:
-# each crate's src/main.rs or src/lib.rs (crates live in core/, desktop/, host/,
+# each crate's src/main.rs or src/lib.rs (crates live under client/, shared/rust/, agent/, desktop/, server/,
 # and mobile/; a bare src/ is the old one-tree layout).
-CRATE_SOURCE = re.compile(r"^(?:(?:core|desktop|host(?:/modules)?|mobile)/[^/]+/)?src/")
-ROOT_ENTRY = re.compile(r"^(?:(?:core|desktop|host(?:/modules)?|mobile)/[^/]+/)?src/(?:main|lib)\.rs$")
+CRATE_SOURCE = re.compile(r"^(?:(?:(?:core|desktop|shared/rust|agent|server(?:/modules)?|mobile)/[^/]+|server/modules/screen/stream|client)/)?src/")
+ROOT_ENTRY = re.compile(r"^(?:(?:(?:core|desktop|shared/rust|agent|server(?:/modules)?|mobile)/[^/]+|server/modules/screen/stream|client)/)?src/(?:main|lib)\.rs$")
 
 
 def load_contract(path: Path = CONTRACT_PATH) -> dict:
@@ -125,8 +125,9 @@ def inherited_context(
 def cargo_targets(root: Path = ROOT, *, kind="test") -> dict[str, set[str]]:
     """Collect actual manifest entries. A binary root still needs a test module."""
     targets = {}
-    for directory in ("core", "desktop", "host", "host/modules", "mobile"):
-        for manifest in (root / directory).glob("*/Cargo.toml"):
+    for pattern in ("client/Cargo.toml", "core/*/Cargo.toml", "agent/*/Cargo.toml", "shared/rust/*/Cargo.toml",
+                    "desktop/*/Cargo.toml", "server/*/Cargo.toml", "server/modules/*/Cargo.toml", "mobile/*/Cargo.toml"):
+        for manifest in root.glob(pattern):
             for target in tomllib.loads(manifest.read_text(encoding="utf-8")).get(kind, []):
                 if "path" in target:
                     path = (manifest.parent / target["path"]).resolve().relative_to(root).as_posix()
@@ -156,7 +157,7 @@ def detect_layer(
     matched: list[str] = []
     # 1. Check Cargo integration test target files: <core|desktop|crates>/*/tests/<prefix>*.rs or tests/<prefix>*.rs
     parts = rel_path.split("/")
-    in_crate = len(parts) >= 4 and parts[0] in ("core", "desktop", "host", "mobile", "crates") and parts[2] == "tests"
+    in_crate = len(parts) >= 4 and parts[0] in ("core", "client", "agent", "shared", "desktop", "server", "mobile", "crates") and parts[2] == "tests"
     if in_crate or (parts[0] == "tests" and not ancestor_mods):
         stem = Path(parts[-1]).stem
         target_name = parts[3] if (in_crate and len(parts) > 4) else stem
@@ -298,7 +299,7 @@ def validate_layout(
             req_feat = lcfg.get("required_feature", "")
             active_feats = set(t.get("features", [])) | inherited_feats
             is_cargo_test_target = (
-                (len(parts) >= 4 and parts[0] in ("core", "desktop", "host", "mobile", "crates") and parts[2] == "tests")
+                (len(parts) >= 4 and parts[0] in ("core", "client", "agent", "shared", "desktop", "server", "mobile", "crates") and parts[2] == "tests")
                 or (len(parts) >= 2 and parts[0] == "tests")
             )
             if central:

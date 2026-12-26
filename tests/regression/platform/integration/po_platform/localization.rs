@@ -13,7 +13,7 @@ fn every_literal_message_key_resolves() {
     };
     let mut missing = Vec::new();
     // Every crate's src/ (core/*/src and desktop/*/src).
-    let sources_root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let sources_root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."));
     let mut dirs: Vec<_> = ["core", "desktop"]
         .iter()
         .flat_map(|layer| {

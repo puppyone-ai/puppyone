@@ -14,7 +14,7 @@ fn rg30_viewer_and_platform_modules_hold_no_duplicate_source_budget_constants() 
     }
     let crate_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let viewers_dir = crate_root.join("src/file_bench/viewers");
-    let mut files = vec![crate_root.join("../../core/platform/src/platform/database.rs")];
+    let mut files = vec![crate_root.join("../../shared/rust/platform/src/platform/database.rs")];
     fn collect_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).expect("read viewers dir") {
             let path = entry.expect("dir entry").path();

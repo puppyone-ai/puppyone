@@ -178,7 +178,7 @@ fn clone_failures_keep_provider_authentication_advice_and_bound_other_diagnostic
 fn repository_url_validation_matches_152_frozen_ts_outcomes() {
     let oracle: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/repository-url-oracle.json"
+        "/../../../fixtures/repository-url-oracle.json"
     )))
     .unwrap();
     let cases = oracle["cases"].as_array().unwrap();

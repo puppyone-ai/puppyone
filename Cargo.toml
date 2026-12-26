@@ -1,16 +1,13 @@
 [workspace]
-# PuppyOne's Rust. core/ has no UI and is what desktop and mobile share:
-# po-contracts ← po-platform ← po-workspace ← po-agent (the Agent engine:
-# sessions, turns, protocols, transports; it names no product) ←
-# po-providers (the Agent products: one folder per product, installed into
-# the engine's registries) ← po-client (the application layer: chats,
-# where they run, the Cloud stores, settings). desktop/ is the GPUI app: po-ui, po-file-bench
-# and po-app (the binary). tools/check-core-dependencies.py keeps GPUI and
-# desktop/ out of core/ and mobile/.
-# mobile/bridge (po-mobile) is the phone apps' orchestration over core;
-# mobile/bindgen writes its Swift / Kotlin bindings.
-members = ["core/*", "desktop/*", "host/app", "host/core", "host/modules/*", "mobile/bridge", "mobile/bindgen"]
-exclude = ["host/modules/screen/stream"]
+# Desktop links the UI and the same headless Server composition. Mobile and
+# browsers reuse po-client without linking an execution engine. CI checks
+# the dependency boundary in tools/check-core-dependencies.py.
+members = [
+    "client", "agent/*", "shared/rust/*", "core/workspace",
+    "desktop/*", "server/app", "server/runtime", "server/modules/*",
+    "mobile/bridge", "mobile/bindgen",
+]
+exclude = ["server/modules/screen/stream"]
 # Plain `cargo run` / `cargo build` mean the app; CI and tools/verify.py
 # pass `--workspace` to test, lint and check every crate.
 default-members = ["desktop/app"]

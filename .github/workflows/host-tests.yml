@@ -54,7 +54,7 @@ jobs:
       # Cloud desktop media has its own service. Keep this artifact runnable
       # on a headless Debian image without personal screen capture libraries.
       - name: Build the cloud Host
-        run: cargo build --locked --release -p puppyone-host --no-default-features --features agent-runtime,git,terminal
+        run: cargo build --locked --release -p puppyone-server --no-default-features --features agent-runtime,git,terminal
       - name: Package
         run: |
           asset="puppyone-host-linux-${{ matrix.arch }}.tar.gz"

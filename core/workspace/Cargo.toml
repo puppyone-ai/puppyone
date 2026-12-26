@@ -16,8 +16,8 @@ test = false
 bench = false
 
 [dependencies]
-po-contracts = { path = "../contracts" }
-po-platform = { path = "../platform" }
+po-contracts = { path = "../../shared/rust/contracts" }
+po-platform = { path = "../../shared/rust/platform" }
 async-channel = "2"
 base64 = "0.22"
 blake3 = "1.8"
@@ -62,7 +62,7 @@ libc = "0.2"
 # In-process HTTPS / WSS through a loopback CONNECT proxy, with a test-only root.
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-po-platform = { path = "../platform", features = ["test-support"] }
+po-platform = { path = "../../shared/rust/platform", features = ["test-support"] }
 # Paused clocks for the host protocol's timeouts.
 tokio = { version = "1", features = ["test-util"] }
 

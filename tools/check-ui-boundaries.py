@@ -462,7 +462,7 @@ for path in (root / 'src').rglob('*.rs'):
         if colour_literal.search(line) and not line.lstrip().startswith('//'):
             errors.append(f'{path.relative_to(root)}:{number}: colour literal outside theme.rs')
 # Rust is the single authoring surface. JSON is only generated package data.
-for folder in ['assets/themes','core/theme/src/themes/builtin','desktop/ui-templates/examples']:
+for folder in ['assets/themes','shared/rust/theme/src/themes/builtin','desktop/ui-templates/examples']:
     for path in sorted((real_root / folder).rglob('*')):
         if path.is_file() and path.suffix in {'.css', '.json'}:
             errors.append(f'{path.relative_to(real_root).as_posix()}: native style sources must use Rust')

@@ -10,11 +10,11 @@ use crate::agent::contract::session_port::{
 use crate::cloud::auth::model::ApiRequest;
 use crate::workspace::cloud::agent_compute_api::Client;
 use crate::workspace::cloud::services::{self, Error};
-use puppyone_host::host::channel1::{
+use puppyone_server::host::channel1::{
     HostAgentExecutor, HostExecutionContext, HostExecutionOutput,
 };
 use crate::workspace::hosts::remote::Hosts;
-use puppyone_host::host::channel1::fake_with_agent_executor;
+use puppyone_server::host::channel1::fake_with_agent_executor;
 use crate::workspace::hosts::testing::DEVICE;
 use gpui::{App, Entity};
 use po_client::features::session_ports::cloud_computer::{

@@ -3,6 +3,10 @@
   "client": "puppyone-desktop-and-mobile-rust",
   "scan_roots": [
     "core",
+    "client",
+    "shared/rust",
+    "agent",
+    "server",
     "desktop",
     "mobile/bridge"
   ],
@@ -18,7 +22,7 @@
       "method": "GET",
       "path": "/api/v1/ai/balance",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:1024",
+        "core/workspace/src/cloud/auth/service.rs:1027",
         "core/workspace/src/workspace/model_connections/configuration.rs:365",
         "core/workspace/src/workspace/model_connections/managed.rs:467",
         "desktop/app/src/features/model_connections/managed/mod.rs:385"
@@ -37,7 +41,7 @@
       "method": "POST",
       "path": "/api/v1/ai/chat/completions",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:646"
+        "core/workspace/src/cloud/auth/http.rs:660"
       ]
     },
     {
@@ -59,7 +63,7 @@
       "method": "POST",
       "path": "/api/v1/ai/host/chat/completions",
       "sources": [
-        "core/providers/src/agent/runtimes/puppyone_agent/model_client.rs:367"
+        "agent/providers/src/agent/runtimes/puppyone_agent/model_client.rs:367"
       ]
     },
     {
@@ -96,7 +100,7 @@
       "method": "GET",
       "path": "/api/v1/auth/config",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:303"
+        "core/workspace/src/cloud/auth/http.rs:311"
       ]
     },
     {
@@ -110,7 +114,7 @@
       "method": "POST",
       "path": "/api/v1/auth/initialize",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:498"
+        "core/workspace/src/cloud/auth/http.rs:512"
       ]
     },
     {
@@ -238,8 +242,8 @@
       "method": "GET",
       "path": "/api/v1/hosts",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:881",
-        "core/workspace/src/workspace/hosts/remote.rs:494",
+        "core/workspace/src/cloud/auth/service.rs:884",
+        "core/workspace/src/workspace/hosts/remote.rs:525",
         "desktop/app/src/features/hosts/link.rs:1201"
       ]
     },
@@ -268,14 +272,14 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:65"
+        "core/workspace/src/workspace/hosts/service.rs:68"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/access/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:414"
+        "core/workspace/src/workspace/hosts/remote.rs:445"
       ]
     },
     {
@@ -296,92 +300,92 @@
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/provider-sessions/{param}/{param}",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:323"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:323"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:307"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:307"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:358"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:358"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:242"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:242"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:173"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:173"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:163"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:163"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/archive",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:338"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:338"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/delete",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:348"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:348"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/events",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:261"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:261"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/events",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:216"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:216"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/device-challenge",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:803"
+        "core/workspace/src/workspace/hosts/connector.rs:815"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1114",
-        "core/workspace/src/workspace/hosts/service.rs:1223"
+        "core/workspace/src/workspace/hosts/service.rs:1038",
+        "core/workspace/src/workspace/hosts/service.rs:1147"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1305"
+        "core/workspace/src/workspace/hosts/service.rs:1229"
       ]
     },
     {
@@ -389,6 +393,13 @@
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
         "desktop/app/src/features/hosts/link.rs:1221"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/devices/{param}/model-token",
+      "sources": [
+        "server/modules/agent-runtime/src/host/model_access.rs:134"
       ]
     },
     {
@@ -409,7 +420,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:472"
+        "core/workspace/src/workspace/hosts/remote.rs:503"
       ]
     },
     {
@@ -430,7 +441,7 @@
       "method": "GET",
       "path": "/api/v1/hosts/ssh-authority",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:833"
+        "core/workspace/src/workspace/hosts/connector.rs:845"
       ]
     },
     {
@@ -841,32 +852,32 @@
     {
       "path": "/api/v1/hosts/devices/{param}/screen",
       "sources": [
-        "core/workspace/src/workspace/screen.rs:100"
+        "core/workspace/src/workspace/screen.rs:177"
       ]
     },
     {
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:904",
+        "core/workspace/src/workspace/hosts/remote.rs:978",
         "core/workspace/src/workspace/hosts/testing.rs:246"
       ]
     },
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:906"
+        "core/workspace/src/workspace/hosts/remote.rs:980"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/signal",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:990"
+        "core/workspace/src/cloud/auth/service.rs:993"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/stream",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:943"
+        "core/workspace/src/cloud/auth/service.rs:946"
       ]
     }
   ]

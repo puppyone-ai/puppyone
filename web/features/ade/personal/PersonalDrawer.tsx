@@ -74,7 +74,7 @@ function DrawerPlaceholder({ workspace }: { workspace: HostWorkspace }) {
   const { t } = useAdeI18n();
   const { host, drawer, folder, error, caller, client } = workspace;
   if (!drawer) return null;
-  if (host.status === 'offline') return <div className="po-host-unavailable">
+  if (host.status === 'offline') return <div className="po-server-unavailable">
     <span>{host.name}</span>
     <span>{t(drawer === 'files' ? 'dr.files' : 'dr.screen')}</span>
   </div>;

@@ -40,7 +40,7 @@ fn push_contract(index: &Value) -> Result<(), String> {
     }
     let expected = std::collections::BTreeMap::from([
         (
-            "core/platform/src/platform/git.rs".into(),
+            "shared/rust/platform/src/platform/git.rs".into(),
             vec![
                 json!(["push"]),
                 json!(["push", {"borrow":{"path":"remote"}}, {"borrow":{"macro":"format","tokens":"\"{head}:refs/heads/{target}\""}}]),
@@ -74,7 +74,7 @@ fn push_contract(index: &Value) -> Result<(), String> {
 #[test]
 fn every_production_push_site_preserves_the_reviewed_non_overwrite_contract() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
+        .join("../../..")
         .canonicalize()
         .unwrap();
     // Exact gates execute libtest directly and may have no Rust tools on PATH.
@@ -118,7 +118,7 @@ fn every_production_push_site_preserves_the_reviewed_non_overwrite_contract() {
             let path = if mutation == 3 {
                 "core/workspace/src/cloud/publication/git.rs"
             } else {
-                "core/platform/src/platform/git.rs"
+                "shared/rust/platform/src/platform/git.rs"
             };
             let file = files.iter_mut().find(|f| f["path"] == path).unwrap();
             if mutation == 3 {

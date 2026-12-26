@@ -4,9 +4,9 @@ on:
     branches: [qubits, main]
     paths: &marks
       - 'assets/agents/**'
-      - 'core/provider-catalog/**'
-      - 'core/contracts/src/agent/contract/provider_catalog.rs'
-      - 'core/contracts/src/acp_agents/**'
+      - 'agent/provider-catalog/**'
+      - 'shared/rust/contracts/src/agent/contract/provider_catalog.rs'
+      - 'shared/rust/contracts/src/acp_agents/**'
       - 'desktop/ui/src/assets.rs'
       - 'desktop/ui/src/ui/agent_brand*.rs'
       - 'mobile/ios/Shared/Marks.xcassets/**'

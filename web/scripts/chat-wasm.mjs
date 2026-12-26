@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const command = process.argv[2];
-const shared = '../core/contracts/src/agent/contract/chat_replay.rs';
+const shared = '../shared/rust/contracts/src/agent/contract/chat_replay.rs';
 const pkg = 'packages/chat-wasm/';
 const binding = process.env.WASM_BINDGEN || 'wasm-bindgen';
 const manifest = resolve(root, pkg, 'manifest.json');

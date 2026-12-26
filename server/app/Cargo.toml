@@ -1,0 +1,69 @@
+[package]
+name = "puppyone-server"
+# Its own version: each Linux build the cloud image pins is a release host-v<version>.
+version = "0.2.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+default-run = "puppyone-server"
+description = "PuppyOne Server: per-computer service and module composition"
+
+[lib]
+name = "puppyone_server"
+doctest = false
+
+# The headless Host (a cloud computer, or any computer without the app).
+# The desktop app runs the same composition from its `--puppyone-server`
+# branch.
+[[bin]]
+name = "puppyone-server"
+path = "src/main.rs"
+
+# Existing VM images, installers and upgrade scripts still use this binary.
+[[bin]]
+name = "puppyone-host"
+path = "bin/legacy.rs"
+test = false
+bench = false
+
+[features]
+default = ["full"]
+full = ["human-agent", "agent-runtime"]
+human-agent = ["files", "git", "terminal", "screen"]
+files = ["execute", "dep:po-server-files"]
+git = ["files", "dep:po-server-git"]
+terminal = ["files", "dep:po-server-terminal"]
+screen = ["dep:po-server-screen"]
+execute = ["dep:po-server-execute"]
+agent-runtime = ["files", "dep:po-server-agent-runtime"]
+test-support = ["full", "po-server-agent-runtime/test-support"]
+
+[dependencies]
+po-server-files = { path = "../modules/files", optional = true }
+po-server-git = { path = "../modules/git", optional = true }
+po-server-terminal = { path = "../modules/terminal", optional = true }
+po-server-screen = { path = "../modules/screen", optional = true }
+po-server-runtime = { path = "../runtime" }
+po-server-execute = { path = "../modules/execute", optional = true }
+po-server-agent-runtime = { path = "../modules/agent-runtime", optional = true }
+po-platform = { path = "../../shared/rust/platform" }
+po-workspace = { path = "../../core/workspace" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "macros"] }
+
+[dev-dependencies]
+po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+tempfile = "3"
+
+[[test]]
+required-features = ["agent-runtime"]
+name = "integration_host_signals"
+path = "../../tests/regression/agent/integration/puppyone_server/integration_host_signals.rs"
+
+[[test]]
+name = "integration_host_execute"
+path = "../../tests/regression/agent/integration/puppyone_server/integration_host_execute.rs"
+
+[[test]]
+name = "integration_modules"
+path = "../../tests/regression/agent/integration/puppyone_server/integration_modules.rs"

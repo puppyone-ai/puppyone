@@ -46,7 +46,7 @@ class Delivery(unittest.TestCase):
 
     def test_conditional_platform_cannot_disappear_at_promotion(self):
         proof = ci_sections.matrix_evidence(ci_plan.plan('push', 'qubits', ['README.md'], full=True))
-        for files in (['core/contracts/foo.rs'], ['tools/release/targets/linux.py'], None):
+        for files in (['shared/rust/contracts/foo.rs'], ['tools/release/targets/linux.py'], None):
             with patch('ci_plan.changed_files', return_value=files), self.assertRaises(ValueError):
                 ci_sections.verify_scope(proof, 'a'*40, 'b'*40)
 

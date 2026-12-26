@@ -10,6 +10,9 @@ on:
   pull_request:
     branches: [qubits, main]
     paths:
+      - 'client/**'
+      - 'agent/**'
+      - 'shared/rust/**'
       - 'core/**'
       - 'desktop/**'
       - 'web/**'
@@ -21,6 +24,9 @@ on:
   push:
     branches: [qubits, main]
     paths:
+      - 'client/**'
+      - 'agent/**'
+      - 'shared/rust/**'
       - 'core/**'
       - 'desktop/**'
       - 'web/**'

@@ -7200,17 +7200,17 @@ dependencies = [
  "po-client",
  "po-contracts",
  "po-file-bench",
- "po-host-screen",
  "po-platform",
  "po-provider-catalog",
  "po-providers",
+ "po-server-screen",
  "po-theme",
  "po-ui",
  "po-ui-templates",
  "po-workspace",
  "portable-pty",
  "pulldown-cmark",
- "puppyone-host",
+ "puppyone-server",
  "puppyone-stream",
  "puppyone-ui",
  "raw-window-handle",
@@ -7321,94 +7321,6 @@ dependencies = [
  "windows 0.62.2",
  "wry",
  "zed-reqwest",
-]
-
-[[package]]
-name = "po-host-agent-runtime"
-version = "0.1.0"
-dependencies = [
- "base64",
- "blake3",
- "chrono",
- "futures-util",
- "po-client",
- "po-contracts",
- "po-host-core",
- "po-host-execute",
- "po-host-files",
- "po-host-git",
- "po-host-screen",
- "po-host-terminal",
- "po-platform",
- "po-providers",
- "po-workspace",
- "russh",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "url",
- "uuid",
- "zed-reqwest",
-]
-
-[[package]]
-name = "po-host-core"
-version = "0.1.0"
-dependencies = [
- "po-platform",
- "po-workspace",
- "serde_json",
- "tempfile",
- "url",
- "uuid",
- "zed-reqwest",
-]
-
-[[package]]
-name = "po-host-execute"
-version = "0.1.0"
-dependencies = [
- "po-platform",
- "po-workspace",
-]
-
-[[package]]
-name = "po-host-files"
-version = "0.1.0"
-dependencies = [
- "po-platform",
- "po-workspace",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "po-host-git"
-version = "0.1.0"
-dependencies = [
- "po-workspace",
-]
-
-[[package]]
-name = "po-host-screen"
-version = "0.1.0"
-dependencies = [
- "po-platform",
- "po-workspace",
- "puppyone-stream",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "po-host-terminal"
-version = "0.1.0"
-dependencies = [
- "po-workspace",
 ]
 
 [[package]]
@@ -7530,6 +7442,94 @@ dependencies = [
  "url",
  "uuid",
  "zed-reqwest",
+]
+
+[[package]]
+name = "po-server-agent-runtime"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "blake3",
+ "chrono",
+ "futures-util",
+ "po-client",
+ "po-contracts",
+ "po-platform",
+ "po-providers",
+ "po-server-execute",
+ "po-server-files",
+ "po-server-git",
+ "po-server-runtime",
+ "po-server-screen",
+ "po-server-terminal",
+ "po-workspace",
+ "russh",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "url",
+ "uuid",
+ "zed-reqwest",
+]
+
+[[package]]
+name = "po-server-execute"
+version = "0.1.0"
+dependencies = [
+ "po-platform",
+ "po-workspace",
+]
+
+[[package]]
+name = "po-server-files"
+version = "0.1.0"
+dependencies = [
+ "po-platform",
+ "po-workspace",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "po-server-git"
+version = "0.1.0"
+dependencies = [
+ "po-workspace",
+]
+
+[[package]]
+name = "po-server-runtime"
+version = "0.1.0"
+dependencies = [
+ "po-platform",
+ "po-workspace",
+ "serde_json",
+ "tempfile",
+ "url",
+ "uuid",
+ "zed-reqwest",
+]
+
+[[package]]
+name = "po-server-screen"
+version = "0.1.0"
+dependencies = [
+ "po-platform",
+ "po-workspace",
+ "puppyone-stream",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "po-server-terminal"
+version = "0.1.0"
+dependencies = [
+ "po-workspace",
 ]
 
 [[package]]
@@ -8024,17 +8024,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d8f70e07b9c3962945a74e59ca1c511bba65b6419468acc217c457d93f3c740"
 
 [[package]]
-name = "puppyone-host"
+name = "puppyone-server"
 version = "0.2.0"
 dependencies = [
- "po-host-agent-runtime",
- "po-host-core",
- "po-host-execute",
- "po-host-files",
- "po-host-git",
- "po-host-screen",
- "po-host-terminal",
  "po-platform",
+ "po-server-agent-runtime",
+ "po-server-execute",
+ "po-server-files",
+ "po-server-git",
+ "po-server-runtime",
+ "po-server-screen",
+ "po-server-terminal",
  "po-workspace",
  "serde_json",
  "tempfile",

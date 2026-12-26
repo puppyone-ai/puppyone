@@ -20,7 +20,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/contracts/src/formats/markdown.rs",
+                    "path": "shared/rust/contracts/src/formats/markdown.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -68,7 +68,7 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "core/platform/src/platform/pdf.rs",
+                    "path": "shared/rust/platform/src/platform/pdf.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -123,7 +123,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/contracts/src/formats/markdown.rs",
+                    "path": "shared/rust/contracts/src/formats/markdown.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -156,7 +156,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/platform/src/platform/pdf.rs",
+                    "path": "shared/rust/platform/src/platform/pdf.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -220,7 +220,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/platform/src/platform/git/status_tests.rs",
+                    "path": "shared/rust/platform/src/platform/git/status_tests.rs",
                     "verificationOnly": True,
                     "modules": [],
                     "fileSignals": ["fs_io"],
@@ -236,11 +236,11 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "core/platform/src/platform/git.rs",
+                    "path": "shared/rust/platform/src/platform/git.rs",
                     "verificationOnly": False,
                     "modules": [
                         {
-                            "path": "core/platform/src/platform/git/status_tests.rs",
+                            "path": "shared/rust/platform/src/platform/git/status_tests.rs",
                             "excluded": True,
                             "modName": "status_tests",
                             "modNames": ["integration_tests", "status_tests"],
@@ -277,7 +277,7 @@ class CheckTestLayoutTests(unittest.TestCase):
     def test_central_case_requires_a_complete_mount_chain_and_correct_feature(self):
         path = 'tests/regression/editor/native/po_platform/test.rs'
         module = dict(path=path, modNames=['e2e_native_tests'], features=[])
-        root = dict(path='core/platform/src/lib.rs', modules=[module])
+        root = dict(path='shared/rust/platform/src/lib.rs', modules=[module])
         suite = dict(path=path, verificationOnly=True, tests=[dict(name='case')])
         files = [root, suite]
         def check():
@@ -285,9 +285,9 @@ class CheckTestLayoutTests(unittest.TestCase):
         self.assertIn('feature:' + path + '::case', check()['all_violation_keys'])
         module['features'].append('native-probes')
         self.assertTrue(check()['passed'])
-        root['path'] = 'core/platform/src/disconnected.rs'
+        root['path'] = 'shared/rust/platform/src/disconnected.rs'
         self.assertIn('orphan:' + path, check()['all_violation_keys'])
-        root['path'] = 'core/platform/src/lib.rs'
+        root['path'] = 'shared/rust/platform/src/lib.rs'
         module['path'] = suite['path'] = path.replace('/native/', '/unit/')
         self.assertFalse(check()['passed'])
 

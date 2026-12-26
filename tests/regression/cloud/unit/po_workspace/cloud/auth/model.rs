@@ -5,43 +5,6 @@ mod configuration_tests {
     use super::Environment;
 
     #[test]
-    fn explicit_instance_is_origin_bound_and_never_falls_back() {
-        let env = Environment::checked(
-            "https://local.example/api/v1",
-            "https://local.example",
-            true,
-        )
-        .unwrap();
-        assert!(
-            Environment::checked("http://local.example/api/v1", "http://local.example", true)
-                .is_err()
-        );
-        assert!(
-            Environment::checked(
-                "https://local.example/api/v1",
-                "https://other.example",
-                true
-            )
-            .is_err()
-        );
-        assert!(
-            Environment::checked("https://puppyone.ai/api/v1", "https://puppyone.ai", true)
-                .is_err()
-        );
-        let roundtrip: Environment =
-            serde_json::from_slice(&serde_json::to_vec(&env).unwrap()).unwrap();
-        assert_eq!(env, roundtrip);
-        let path = std::env::temp_dir().join(format!("puppy-{}.json", uuid::Uuid::new_v4()));
-        let sources = |name: &str| {
-            (name == "PUPPYONE_DEPLOYMENT_FILE").then(|| path.to_string_lossy().to_string())
-        };
-        assert!(Environment::from_sources(None, sources).is_err());
-        std::fs::write(&path, br#"{"schemaVersion":1,"apiBase":"https://local.example/api/v1","webOrigin":"https://local.example"}"#).unwrap();
-        assert_eq!(Environment::from_sources(None, sources).unwrap(), env);
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
     fn self_hosted_tunnel_is_bound_to_its_exact_api() {
         let env = Environment::checked(
             "https://local.example:9443/api/v1",

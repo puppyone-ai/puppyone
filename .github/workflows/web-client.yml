@@ -8,7 +8,7 @@ on:
     paths: &web_paths
       - 'web/**'
       - 'vendor/russh/**'
-      - 'core/contracts/src/agent/contract/chat_replay.rs'
+      - 'shared/rust/contracts/src/agent/contract/chat_replay.rs'
       - 'contracts/host-agent-session-v2.json'
       - '.github/workflows/web-client.yml'
   push:

@@ -12,7 +12,7 @@ use crate::features::chat_session::{
 use po_client::features::chat_session::NativeScanContinuation;
 use crate::features::session_ports::{AgentClient, HostHistorySource, typed};
 use crate::wake::Wake;
-use puppyone_host::host::channel1::{
+use puppyone_server::host::channel1::{
     HostAgentExecutor, HostAgentSessionService, HostExecutionContext, HostExecutionOutput,
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px};

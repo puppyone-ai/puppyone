@@ -160,7 +160,7 @@ export function PersonalChat({ selected, client, workspace, trailing }: Conversa
   return <ChatPane blank={!selected.id} header={{
     title: selected.id ? selected.title || t('device.new') : undefined,
     provider: provider?.iconKey || selected.providerId || 'unknown',
-    secondary: <button className="ade-pane-action-btn po-host-refresh" aria-label={t('device.refresh')}
+    secondary: <button className="ade-pane-action-btn po-server-refresh" aria-label={t('device.refresh')}
       onClick={workspace.refresh}><RotateCw size={13} /></button>,
     trailing,
   }}>

@@ -25,12 +25,12 @@ use crate::features::session_ports::{MemoryBackend, MemorySessionPort, MemoryTur
 use crate::ui::form_input::PastedFiles;
 use crate::wake::Wake;
 use crate::features::session_ports::RemoteAgentSessionPort;
-use puppyone_host::host::channel1::{
+use puppyone_server::host::channel1::{
     HostAgentExecutor, HostExecutionContext, HostExecutionOutput,
 };
 use crate::workspace::hosts::device::{Opened, open as open_device_folder};
 use crate::workspace::hosts::remote::{Hosts, runtime};
-use puppyone_host::host::channel1::fake_with_agent_executor;
+use puppyone_server::host::channel1::fake_with_agent_executor;
 use crate::workspace::hosts::testing::{
     ACCOUNT, DEVICE, FOLDER,
 };
@@ -457,7 +457,7 @@ fn unified_conversation_and_workbench_item_drive_all_three_machines_and_channel2
 fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_local_and_russh() {
     use crate::agent::contract::session_port::RunEventKind;
     use crate::features::session_ports::{MemoryExecutionMode, MemoryRunSink};
-    use puppyone_host::host::channel1::{HostExecutionMode, HostRunSink};
+    use puppyone_server::host::channel1::{HostExecutionMode, HostRunSink};
     use std::sync::{
         Condvar,
         atomic::{AtomicBool, Ordering},

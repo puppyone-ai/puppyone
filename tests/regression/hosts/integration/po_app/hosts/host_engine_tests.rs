@@ -48,17 +48,17 @@ fn different_builds_share_a_compatible_host() {
     assert_eq!(none.err().as_deref(), Some(UNAVAILABLE));
     assert_eq!(started, 1);
 
-    let config = puppyone_host::HostConfig {
+    let config = puppyone_server::HostConfig {
         data_dir: data_dir.clone(),
         version: "0.6.0".into(),
         deployment: None,
-        keys: puppyone_host::KeyStorage::Files,
-        records: puppyone_host::Records::Local,
+        keys: puppyone_server::KeyStorage::Files,
+        records: puppyone_server::Records::Local,
         gated: true,
         enrollment: None,
         cli_manifest: None,
     };
-    let running = std::thread::spawn(move || puppyone_host::run(&config));
+    let running = std::thread::spawn(move || puppyone_server::run(&config));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let endpoint = loop {
         if let Ok(endpoint) = connect_at(&data_dir, "0.6.0", || {}) {

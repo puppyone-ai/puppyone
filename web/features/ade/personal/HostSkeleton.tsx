@@ -9,7 +9,7 @@ const widths = {
 
 export function HostSkeleton({ kind }: { kind: keyof typeof widths }) {
   const { t } = useAdeI18n();
-  return <div className="po-host-skeleton" data-kind={kind}
+  return <div className="po-server-skeleton" data-kind={kind}
     role="status" aria-busy="true" aria-label={t('device.loading')}>
     {widths[kind].map((width, index) => <span key={index} style={{ width: width + '%' }} />)}
   </div>;

@@ -35,9 +35,9 @@ yarn-error.log*
 # Per-user PuppyOne workspace state; the app writes it on demand.
 /.puppyone/
 
-# Rust: core/, desktop/ and their shared folders.
+# Local Rust build output.
 /target/
-/host/modules/screen/stream/target/
+/server/modules/screen/stream/target/
 /artifacts/
 **/__pycache__/
 /vendor/*

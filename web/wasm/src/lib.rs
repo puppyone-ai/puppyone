@@ -1,7 +1,7 @@
 //! Stateless browser bindings. No accounts, storage, network or UI handles.
 use wasm_bindgen::prelude::*;
 
-#[path = "../../../core/contracts/src/agent/contract/chat_replay.rs"]
+#[path = "../../../shared/rust/contracts/src/agent/contract/chat_replay.rs"]
 mod replay;
 
 #[wasm_bindgen]

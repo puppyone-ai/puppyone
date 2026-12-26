@@ -12,13 +12,13 @@ name = "po_mobile"
 doctest = false
 
 [dependencies]
-po-contracts = { path = "../../core/contracts" }
-po-platform = { path = "../../core/platform" }
+po-contracts = { path = "../../shared/rust/contracts" }
+po-platform = { path = "../../shared/rust/platform" }
 po-workspace = { path = "../../core/workspace", features = ["screen-webrtc"] }
-po-client = { path = "../../core/client" }
+po-client = { path = "../../client" }
 # Offline product metadata (names, icons, cloud CLI defaults) without linking
 # the Agent engine (`po-agent`) or adapters (`po-providers`).
-po-provider-catalog = { path = "../../core/provider-catalog" }
+po-provider-catalog = { path = "../../agent/provider-catalog" }
 async-channel = "2"
 pulldown-cmark = "0.13"
 ed25519-dalek = "3"

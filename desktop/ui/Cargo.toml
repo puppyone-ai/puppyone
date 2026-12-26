@@ -9,10 +9,10 @@ publish = false
 doctest = false
 
 [dependencies]
-po-provider-catalog = { path = "../../core/provider-catalog" }
-po-theme = { path = "../../core/theme" }
-po-contracts = { path = "../../core/contracts" }
-po-platform = { path = "../../core/platform" }
+po-provider-catalog = { path = "../../agent/provider-catalog" }
+po-theme = { path = "../../shared/rust/theme" }
+po-contracts = { path = "../../shared/rust/contracts" }
+po-platform = { path = "../../shared/rust/platform" }
 po-workspace = { path = "../../core/workspace" }
 anyhow = "1"
 gpui-kit = { version = "=0.8.0" }

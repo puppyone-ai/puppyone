@@ -1,6 +1,6 @@
 # PuppyOne Web 聊天核心
 
-[工作台架构](../ARCHITECTURE.md)说明了共享规则、浏览器和 Host 的分工。绑定工程通过 `#[path]` 直接编译 `core/contracts/src/agent/contract/chat_replay.rs`。独立的 Cargo 工作区和锁文件让原生端无需引入 wasm-bindgen。
+[工作台架构](../ARCHITECTURE.md)说明了共享规则、浏览器和 Host 的分工。绑定工程通过 `#[path]` 直接编译 `shared/rust/contracts/src/agent/contract/chat_replay.rs`。独立的 Cargo 工作区和锁文件让原生端无需引入 wasm-bindgen。
 
 ## 运行和验证
 

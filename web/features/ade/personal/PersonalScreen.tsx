@@ -190,10 +190,10 @@ function useScreenDisplay({ caller, registration }: Target, display: string, par
   }, [caller, registration, parent, attempt]);
 
   const stage = (
-    <div className="po-host-video-stage" data-mode={status ? 'pending' : mode}>
+    <div className="po-server-video-stage" data-mode={status ? 'pending' : mode}>
       <video ref={video} muted playsInline autoPlay tabIndex={-1}
         aria-label={t('dr.screen')} style={{ opacity: status ? 0 : 1 }} />
-      {!status && mode === 'ready' && <span className="po-host-control-hint">{t('device.screenControlHint')}</span>}
+      {!status && mode === 'ready' && <span className="po-server-control-hint">{t('device.screenControlHint')}</span>}
       {status && <div role="status" className="personal-center">
         {!status.action && <HostSkeleton kind="screen" />}
         {status.action !== 'play' && t(status.label)}
@@ -212,7 +212,7 @@ function Preview({ target, display, parent, index }: {
 }) {
   const { t } = useAdeI18n();
   const { stage } = useScreenDisplay(target, display, parent);
-  return <div className="po-host-preview">
+  return <div className="po-server-preview">
     {stage}
     <small>{t('device.display')} {index + 1} · {t('device.viewOnly')}</small>
   </div>;
@@ -256,7 +256,7 @@ function ScreenLayout({ target, display, choose, showAll, setShowAll, full, togg
         <ScreenSizeButton personal expanded={full} ready={!status} onToggle={() => void toggle()}
           label={t(full ? 'device.screenExit' : 'device.screenFull')} />}
     </div>
-    <div className="po-host-displays" data-count={1 + previews.length}>
+    <div className="po-server-displays" data-count={1 + previews.length}>
       {stage}
       {group && previews.map(item => <Preview key={group.id + ':' + item.id}
         target={target} display={item.id} parent={group.id} index={displays.indexOf(item)} />)}

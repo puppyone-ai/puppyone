@@ -146,7 +146,7 @@ export function PersonalFiles({ client, rootName, revision, file, select, query,
           onOpenNode={node => node.type === 'folder' ? navigate(node.path) : select(node)}
           onNodeContextMenu={ignore} onDropIntoFolder={ignore} onCreateFile={ignore}
           onCreateFolder={ignore} onUploadClick={ignore} />
-        {listing?.incomplete && <div className="po-host-partial" role="status">{t('device.partial')}</div>}
+        {listing?.incomplete && <div className="po-server-partial" role="status">{t('device.partial')}</div>}
       </div>
     </div>
     {file && <Preview file={file} client={client} rootName={rootName} revision={revision}

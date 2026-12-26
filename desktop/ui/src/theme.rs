@@ -1074,7 +1074,7 @@ impl Pack {
         )
     }
 }
-/// The built-in themes (`core/theme/src/themes/builtin/*.rs`, resolved by
+/// The built-in themes (`shared/rust/theme/src/themes/builtin/*.rs`, resolved by
 /// `po_theme`), in menu order.
 fn packs() -> &'static [std::sync::Arc<Pack>] {
     static PACKS: std::sync::OnceLock<Vec<std::sync::Arc<Pack>>> = std::sync::OnceLock::new();

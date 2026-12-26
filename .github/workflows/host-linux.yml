@@ -10,9 +10,9 @@ on:
   push:
     branches: [qubits]
     paths:
-      - 'host/**'
+      - 'server/**'
       - 'tools/test-host.py'
-      - 'tests/regression/**/puppyone_host/**'
+      - 'tests/regression/**/puppyone_server/**'
       - 'tests/regression/**/po_agent/**'
       - 'tests/regression/**/po_contracts/**'
       - 'tests/regression/**/po_platform/**'
@@ -20,6 +20,9 @@ on:
       - 'tests/regression/**/po_workspace/**'
       - 'tests/smoke/hosts/**'
       - 'tests/config/**'
+      - 'client/**'
+      - 'agent/**'
+      - 'shared/rust/**'
       - 'core/**'
       - 'vendor/**'
       - 'Cargo.toml'
@@ -64,7 +67,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="$(cargo metadata --no-deps --format-version 1 \
-            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "puppyone-host"))')"
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "puppyone-server"))')"
           gh release create "host-v${version}" --draft --target "${GITHUB_SHA}" \
             --title "PuppyOne Host ${version} (Linux)" \
             --notes "Headless PuppyOne Host for cloud computers. Pin each build in the cloud image by its sha256." \

@@ -29,7 +29,7 @@ from typing import Iterable
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = REPO_ROOT / "contracts" / "cloud-api-usage.json"
-DEFAULT_SCAN_ROOTS = ("core", "desktop", "mobile/bridge")
+DEFAULT_SCAN_ROOTS = ("core", "client", "shared/rust", "agent", "server", "desktop", "mobile/bridge")
 HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 API_PREFIX = "/api/v1"
 

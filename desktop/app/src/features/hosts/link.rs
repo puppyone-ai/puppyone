@@ -10,7 +10,7 @@ use crate::cloud::auth::{
 };
 use crate::workspace::hosts::{
     control::{self, Handler, Peer},
-    process::{HOST_ARGUMENT, state_dir},
+    process::{SERVER_ARGUMENT, state_dir},
     registry::Execution,
     remote::runtime,
 };
@@ -632,7 +632,7 @@ impl HostLink {
                         let program = std::env::current_exe().map_err(|e| e.to_string())?;
                         let mut command = crate::platform::process::command(program);
                         command
-                            .arg(HOST_ARGUMENT)
+                            .arg(SERVER_ARGUMENT)
                             .stdin(std::process::Stdio::null())
                             .stdout(std::process::Stdio::null())
                             .stderr(std::process::Stdio::null());
@@ -1349,7 +1349,7 @@ impl HostLink {
         // them on the UI thread. A later Stop always wins against a late grant.
         let probe = cx
             .background_executor()
-            .spawn(async move { po_host_screen::permission(mode == "control", true) });
+            .spawn(async move { po_server_screen::permission(mode == "control", true) });
         cx.spawn(async move |this, cx| {
             let granted = probe.await;
             let _ = this.update(cx, |s, cx| {

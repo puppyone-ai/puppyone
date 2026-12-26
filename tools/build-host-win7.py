@@ -22,7 +22,7 @@ def main():
     target_dir = ROOT / "target" / "win7"
     cmd = ["cargo", "+nightly", "rustc", "-Z", "build-std", "--locked",
            "--target", TARGET, "--target-dir", str(target_dir),
-           "-p", "puppyone-host", "--bin", "puppyone-host",
+           "-p", "puppyone-server", "--bin", "puppyone-host",
            "--no-default-features", "--features", "execute",
            "--config", f'target.{TARGET}.rustflags=["-C","target-feature=+crt-static"]']
     if args.config:
