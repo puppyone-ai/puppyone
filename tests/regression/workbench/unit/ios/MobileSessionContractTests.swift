@@ -202,6 +202,18 @@ struct MobileSessionContractTests {
         #expect(VideoDecoder.units(Data([0, 0, 1])).isEmpty)
     }
 
+    @Test func videoToolboxRejectsQueuedLandscapeFramesAfterSwitchingToPortrait() throws {
+        // The same self-generated grey IDR frames as the Android MediaCodec test.
+        let landscape = try #require(Data(base64Encoded: "AAAAAWdCwArcMEbAWyAAAAMAIAAAAwBR4kTwAAAAAWjOD8gAAAABZYiEBL///w9FAAEaXycnJycnJycnJycnXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXgA=="))
+        let portrait = try #require(Data(base64Encoded: "AAAAAWdCwArcIGbAWyAAAAMAIAAAAwBR4kTwAAAAAWjOD8gAAAABZYiEBL///w9FAAEaXycnJycnJyddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddeA"))
+        let decoder = VideoDecoder()
+        let first = try #require(decoder.image(landscape, generation: 1))
+        #expect(first.width == 192 && first.height == 128)
+        let second = try #require(decoder.image(portrait, generation: 2))
+        #expect(second.width == 128 && second.height == 192)
+        #expect(decoder.image(landscape, generation: 1) == nil)
+    }
+
     @Test func anExplicitGrantNeverFallsBackToAnotherFolder() {
         var computer = Computer(id: "device:1", name: "Own", shape: "macbook", color: "#000000", kind: "local",
                                 status: .online, folders: ["A", "B"])
