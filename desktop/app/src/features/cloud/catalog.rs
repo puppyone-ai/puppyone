@@ -12,7 +12,7 @@
 use po_client::cloud_access::{
     account::model::ApiRequest,
     catalog::{ACTIVITY_CONCURRENCY, CloudEntry},
-    services::ProjectAppearance,
+    projects::ProjectAppearance,
 };
 use crate::ui::components::ComputerShape;
 use gpui::*;

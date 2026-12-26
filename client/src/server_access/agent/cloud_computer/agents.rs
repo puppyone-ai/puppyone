@@ -32,7 +32,7 @@ use crate::application::chat::domain::session_controls::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
 };
 use crate::server_access::agent::channel::{CatalogUpdates, AgentCatalogStream, AgentClient};
-use crate::cloud_access::agent_compute_api::{CatalogAgent, Client, PersonalAgentWorkbench};
+use crate::cloud_access::computers::{CatalogAgent, Client, PersonalAgentWorkbench};
 use crate::cloud_access::services::Error as ServiceError;
 use crate::server_access::protocol::sign_in_launcher;
 use crate::server_access::connections::ServerConnections;

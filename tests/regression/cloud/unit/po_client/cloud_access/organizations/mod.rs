@@ -192,7 +192,7 @@ fn settings_manage_the_named_space_else_the_open_projects_else_the_own() {
     let owner = |project: &str| owner_in(&items, project);
     let id = |machine: Option<&OrganizationMembership>| machine.map(|s| s.id.clone());
     let resolve = |project: Option<&str>, requested| {
-        id(settings_machine(
+        id(settings_organization(
             true,
             &machines,
             project.and_then(owner),
@@ -204,19 +204,34 @@ fn settings_manage_the_named_space_else_the_open_projects_else_the_own() {
     assert_eq!(resolve(Some("pa"), Some("b")).as_deref(), Some("b"));
     // A requested machine the account cannot reach is not chosen.
     assert_eq!(resolve(Some("pb"), Some("gone")).as_deref(), None);
-    assert_eq!(settings_machine(false, &machines, None, Some("b")), None);
+    assert_eq!(
+        settings_organization(false, &machines, None, Some("b")),
+        None
+    );
     // The open project's machine only once the account lists it.
     assert_eq!(
-        id(settings_machine(true, &machines[..1], owner("pb"), None)).as_deref(),
+        id(settings_organization(
+            true,
+            &machines[..1],
+            owner("pb"),
+            None
+        ))
+        .as_deref(),
         None
     );
     assert_eq!(
-        id(project_machine(&machines, Some("pb"), &items)).as_deref(),
+        id(project_organization(&machines, Some("pb"), &items)).as_deref(),
         Some("b")
     );
-    assert_eq!(project_machine(&machines[..1], Some("pb"), &items), None);
-    assert_eq!(project_machine(&machines, Some("pb"), &items[2..]), None);
-    assert_eq!(project_machine(&machines, None, &items), None);
+    assert_eq!(
+        project_organization(&machines[..1], Some("pb"), &items),
+        None
+    );
+    assert_eq!(
+        project_organization(&machines, Some("pb"), &items[2..]),
+        None
+    );
+    assert_eq!(project_organization(&machines, None, &items), None);
 }
 
 /// `spacePresentation.test.ts`.

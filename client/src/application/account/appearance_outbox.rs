@@ -2,7 +2,10 @@
 //! sans-IO outbox state machine (in-flight tracking, backoff schedule, permanent
 //! refusal classification, superseded-save detection).
 use crate::application::computers::identity::ComputerIdentity;
-use crate::cloud_access::services::{self, Error, Project, ProjectAppearance, ProjectUpdate};
+use crate::cloud_access::{
+    services::{self, Error},
+    projects::{Project, ProjectAppearance, ProjectUpdate},
+};
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,

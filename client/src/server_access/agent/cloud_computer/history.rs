@@ -9,7 +9,7 @@ use crate::agent::contract::session_port::{
     DurableActivity, DurableRun, DurableRunState, DurableToolCall, SessionPortError,
     SessionPortErrorCode, SessionSummary, SessionVisibility, ToolOrigin,
 };
-use crate::cloud_access::agent_compute_api::{
+use crate::cloud_access::computers::{
     ServerChatEventRecord, ServerChatEventsPage, ServerChatSessionRecord,
 };
 use crate::cloud_access::services::Error as ServiceError;

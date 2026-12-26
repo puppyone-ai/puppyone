@@ -8,7 +8,7 @@ mod signaling;
 mod turn_tls;
 
 use super::{H264Decoder, H264Sink, ScreenCommand, TransportError};
-use crate::cloud_access::{account::ScreenSocket, sandbox::IceServerSpec};
+use crate::cloud_access::{account::ScreenSocket, computers::sandbox::IceServerSpec};
 use h264_depacketizer::H264Depacketizer;
 use signaling::{ClientSignal, ServerSignal, parse_server_signal, send_signal};
 use std::{

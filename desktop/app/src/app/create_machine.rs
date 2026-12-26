@@ -9,7 +9,7 @@ use crate::localization::t as tr;
 use crate::ui::components::{Button, ButtonVariant, Dialog};
 use crate::ui::form_input::TextInput;
 use gpui_kit::base::Disableable as _;
-use po_client::cloud_access::services::SPACE_NAME_MAX;
+use po_client::cloud_access::organizations::SPACE_NAME_MAX;
 
 /// The dialog's name field and what it is doing.
 pub(super) struct CreateSpace {

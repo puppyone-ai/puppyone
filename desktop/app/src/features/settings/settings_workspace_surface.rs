@@ -44,7 +44,7 @@ pub enum SettingsEvent {
     /// `CloudComputerSettings`: updated sandbox choices for an open Cloud project.
     CloudSandboxChanged {
         project: String,
-        sandbox: po_client::cloud_access::sandbox::CloudSandbox,
+        sandbox: po_client::cloud_access::computers::sandbox::CloudSandbox,
     },
     /// `CloudComputerSettings`: updated the composer banner for a Cloud Computer.
     CloudComputerBannerChanged {
@@ -141,7 +141,8 @@ impl SettingsWorkspaceSurface {
         if page == Page::Plan {
             self.load_plan(false, cx);
         }
-        if matches!(page, Page::Space | Page::SpaceSettings) && self.settings_machine(cx).is_some()
+        if matches!(page, Page::Space | Page::SpaceSettings)
+            && self.settings_organization(cx).is_some()
         {
             self.load_space(cx);
         }
@@ -236,10 +237,10 @@ impl SettingsWorkspaceSurface {
         self.follow_space(cx);
     }
     /// Keeps `OrganizationMembership`, `Plan` and `Account` aligned with the active account,
-    /// flags, and resolved `settings_machine`, clearing stale org data when
+    /// flags, and resolved `settings_organization`, clearing stale org data when
     /// signed out or when Cloud / Payments turns off.
     pub(super) fn follow_space(&mut self, cx: &mut Context<Self>) {
-        let expected_space = self.settings_machine(cx).and_then(|space| {
+        let expected_space = self.settings_organization(cx).and_then(|space| {
             let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
             Some((
                 crate::features::cloud::billing_namespace(&binding),
@@ -274,10 +275,10 @@ impl SettingsWorkspaceSurface {
     }
     /// `resolveSettingsSpace`: the one space Settings manages, while the
     /// account is signed in and its spaces are known.
-    pub fn settings_machine(
+    pub fn settings_organization(
         &self,
         cx: &App,
-    ) -> Option<po_client::cloud_access::machines::OrganizationMembership> {
+    ) -> Option<po_client::cloud_access::organizations::OrganizationMembership> {
         // The OrganizationMembership group follows Cloud (`requiresCloud`).
         if !crate::features::flags::cloud_enabled(&self.preferences, cx) {
             return None;
@@ -573,7 +574,7 @@ impl SettingsWorkspaceSurface {
             cloud_enabled: crate::features::flags::cloud_enabled(&self.preferences, cx),
             payments_enabled: crate::features::flags::payments_enabled(&self.preferences, cx),
             account_available: crate::features::flags::account_available(cx),
-            scope: self.settings_machine(cx).map(|space| Scope {
+            scope: self.settings_organization(cx).map(|space| Scope {
                 owner: space.role.as_deref() == Some("owner") || space.can_manage_space,
             }),
             cloud_computer_available: crate::features::flags::cloud_computer_settings_enabled(

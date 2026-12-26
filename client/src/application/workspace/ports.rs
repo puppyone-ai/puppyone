@@ -25,7 +25,7 @@ pub trait DataPort: Send + Sync {
         None
     }
     /// The Cloud Computer sandbox and screen-stream target; local folders have none.
-    fn sandbox_target(&self) -> Option<crate::cloud_access::sandbox::SandboxTarget> {
+    fn sandbox_target(&self) -> Option<crate::cloud_access::computers::sandbox::SandboxTarget> {
         None
     }
     /// Local admission is checked by the facade. Remote authority additionally

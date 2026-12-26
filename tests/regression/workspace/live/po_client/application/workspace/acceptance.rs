@@ -17,7 +17,7 @@ use crate::cloud_access::account::{
     model::{ApiRequest, Binding},
 };
 use crate::cloud_access::{
-    Target, agents, billing, machines,
+    Target, agents, billing, organizations,
     opening::{self, Phase},
     services::{BrokerTransport, Client},
 };
@@ -44,7 +44,7 @@ fn the_cloud_flows_work_against_the_real_deployment() {
         binding: binding.clone(),
         cancel: Cancellation::default(),
     }));
-    let found = machines::discover(&client).unwrap();
+    let found = organizations::discover(&client).unwrap();
     let personal = found
         .iter()
         .find(|s| s.is_default)
@@ -222,7 +222,7 @@ fn the_v044_space_flows_work_against_the_real_deployment() {
     step("1 signed in through the broker");
 
     // SC: exactly one default space, listed first.
-    let found = machines::discover(&client).unwrap();
+    let found = organizations::discover(&client).unwrap();
     assert!(found[0].is_default, "the default space comes first");
     assert_eq!(found.iter().filter(|s| s.is_default).count(), 1);
     let default = &found[0];
@@ -271,7 +271,7 @@ fn the_v044_space_flows_work_against_the_real_deployment() {
     let made = client.create_space(&name).unwrap();
     step(&format!("5 created space {} ({name})", made.id));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let after = machines::discover(&client).unwrap();
+        let after = organizations::discover(&client).unwrap();
         let space = after
             .iter()
             .find(|s| s.id == made.id)
@@ -346,7 +346,7 @@ fn the_v044_space_flows_work_against_the_real_deployment() {
     }));
     // This case never sends invitations.
     remove_space(&broker, &binding, &made.id);
-    let gone = machines::discover(&client)
+    let gone = organizations::discover(&client)
         .unwrap()
         .iter()
         .all(|s| s.id != made.id);
@@ -381,7 +381,7 @@ fn the_space_invitation_flow_sends_and_revokes_a_test_invitation() {
             .invite(
                 &made.id,
                 &alias,
-                crate::cloud_access::services::MemberRole::Member,
+                crate::cloud_access::organizations::MemberRole::Member,
             )
             .unwrap();
         let value = raw(

@@ -8,7 +8,8 @@ use crate::{
 };
 use po_client::cloud_access::{
     account::model::Binding,
-    services::{Client, Error, Member},
+    services::{Client, Error},
+    organizations::Member,
 };
 use gpui_kit::base::{POPUP_PRIORITY, Positioner};
 

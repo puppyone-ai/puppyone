@@ -163,7 +163,7 @@ impl po_client::server_access::screen::stream::H264Sink for FrameSlot {
 
 pub(super) mod webrtc {
     use super::{FrameSlot, ScreenCommand, TransportError};
-    use po_client::cloud_access::{account::ScreenSocket, sandbox::IceServerSpec};
+    use po_client::cloud_access::{account::ScreenSocket, computers::sandbox::IceServerSpec};
 
     pub(in crate::features::cloud::screen) async fn run_session<F>(
         signal: ScreenSocket,

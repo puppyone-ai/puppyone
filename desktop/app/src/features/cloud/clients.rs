@@ -41,12 +41,10 @@ pub fn agents_client(cx: &App) -> Option<po_client::cloud_access::agents::Client
 }
 
 /// The signed-in account's Cloud Agent Compute requests (`/workbench/personal-agent/*`).
-pub fn personal_agent_client(
-    cx: &App,
-) -> Option<po_client::cloud_access::agent_compute_api::Client> {
+pub fn personal_agent_client(cx: &App) -> Option<po_client::cloud_access::computers::Client> {
     let (broker, binding) = account::broker_and_binding(cx)?;
-    Some(po_client::cloud_access::agent_compute_api::Client::new(
-        Arc::new(services::BrokerTransport {
+    Some(po_client::cloud_access::computers::Client::new(Arc::new(
+        services::BrokerTransport {
             broker,
             binding,
             cancel: Default::default(),

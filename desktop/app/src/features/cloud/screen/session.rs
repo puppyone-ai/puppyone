@@ -9,7 +9,7 @@ use super::{
 use po_client::{
     cloud_access::{
         account::Cancellation,
-        sandbox::{CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxSettings},
+        computers::sandbox::{CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxSettings},
     },
     server_access::screen::{
         ScreenFailure as ScreenConnectError, ScreenClient, ScreenPort, ScreenTarget,
@@ -187,7 +187,7 @@ impl CloudScreen {
                                 s.teardown_active_handles(cx);
                                 s.sandbox.desktop_entitled = Some(false);
                                 s.last_error = Some(
-                                    po_client::cloud_access::sandbox::SandboxError::PlanRequired,
+                                    po_client::cloud_access::computers::sandbox::SandboxError::PlanRequired,
                                 );
                                 s.phase = StreamPhase::Idle;
                                 s.check_requested_billing(cx);

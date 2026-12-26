@@ -31,9 +31,9 @@ use crate::features::settings::{Page, PreferencesStore};
 use crate::features::source_control::SourceControl;
 use gpui::{prelude::*, *};
 use po_client::cloud_access::livery::{LiverySpec, resolve_machine_livery};
-use po_client::cloud_access::machines::OrganizationMembership;
+use po_client::cloud_access::organizations::OrganizationMembership;
 use po_client::cloud_access::opening::Failure;
-use po_client::cloud_access::sandbox::{CloudSandbox, SandboxTarget};
+use po_client::cloud_access::computers::sandbox::{CloudSandbox, SandboxTarget};
 use std::path::{Path, PathBuf};
 
 pub(super) mod sign_in;
@@ -415,7 +415,7 @@ impl WindowCloud {
         }?;
         let org_id = crate::features::cloud::owner_of(project, cx);
         let spaces = crate::features::cloud::global_machines_read(cx)
-            .map(|s| s.machines())
+            .map(|s| s.organizations())
             .unwrap_or(&[]);
         if let Some(org) = org_id.as_deref()
             && let Some(found) = spaces.iter().find(|s| s.id == org)
@@ -443,7 +443,7 @@ impl WindowCloud {
         let space = self.active_cloud_space(cx)?;
         let spec = resolve_machine_livery(&space.id, space.livery_family, space.livery_seed);
         let real_space = crate::features::cloud::global_machines_read(cx)
-            .is_some_and(|s| s.machines().iter().any(|sp| sp.id == space.id));
+            .is_some_and(|s| s.organizations().iter().any(|sp| sp.id == space.id));
         let label = if real_space {
             crate::features::cloud::machine_name(&space)
         } else {

@@ -2545,7 +2545,7 @@ impl AgentBenchLauncher {
             .or_else(|| crate::features::cloud::owner_of(project_id, cx));
         if let Some(org) = org_id.as_deref()
             && let Some(machines) = crate::features::cloud::global_machines_read(cx)
-            && let Some(machine) = machines.machines().iter().find(|m| m.id == org)
+            && let Some(machine) = machines.organizations().iter().find(|m| m.id == org)
         {
             return !machine.is_default;
         }
@@ -2553,7 +2553,7 @@ impl AgentBenchLauncher {
     }
 
     /// Re-syncs every warm Cloud Machine's `team_machine` flag once `CloudCatalog`
-    /// or `CloudMachines` hydrates.
+    /// or `CloudOrganizations` hydrates.
     fn sync_cloud_hub_kinds(&mut self, cx: &App) {
         for project_id in self.pool.warm_projects() {
             let org_id = self
@@ -2571,7 +2571,7 @@ impl AgentBenchLauncher {
                 .or_else(|| crate::features::cloud::owner_of(&project_id, cx));
             if let Some(org) = org_id.as_deref()
                 && let Some(machines) = crate::features::cloud::global_machines_read(cx)
-                && let Some(machine) = machines.machines().iter().find(|m| m.id == org)
+                && let Some(machine) = machines.organizations().iter().find(|m| m.id == org)
             {
                 self.pool.set_team_machine(&project_id, !machine.is_default);
             }

@@ -8,7 +8,7 @@ use crate::agent::contract::session_port::{
     SessionSummary,
 };
 use po_client::cloud_access::account::model::ApiRequest;
-use po_client::cloud_access::agent_compute_api::Client;
+use po_client::cloud_access::computers::Client;
 use po_client::cloud_access::services::{self, Error};
 use puppyone_server::runtime::channel1::{
     ServerAgentExecutor, ServerExecutionContext, ServerExecutionOutput,

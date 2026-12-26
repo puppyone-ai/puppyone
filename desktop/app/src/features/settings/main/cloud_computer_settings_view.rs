@@ -5,7 +5,7 @@ use super::super::settings_workspace_surface::{SettingsEvent, SettingsWorkspaceS
 use super::Page;
 use po_client::cloud_access::{
     account::Cancellation,
-    sandbox::{
+    computers::sandbox::{
         CloudSandbox, SandboxError, SandboxSettings, fetch_project_sandbox, update_project_sandbox,
     },
 };

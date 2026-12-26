@@ -7,7 +7,7 @@ use core::prelude::v1::test;
 #[test]
 fn the_place_names_a_space_or_this_computer_and_states_a_link() {
     crate::localization::set_current("en");
-    let space = po_client::cloud_access::machines::OrganizationMembership {
+    let space = po_client::cloud_access::organizations::OrganizationMembership {
         id: "s".into(),
         name: "Design".into(),
         role: Some("owner".into()),
@@ -52,7 +52,7 @@ fn the_place_names_a_space_or_this_computer_and_states_a_link() {
 /// organization and the account's role.
 #[test]
 fn the_place_button_says_the_place_its_path_or_role_and_its_link() {
-    use po_client::cloud_access::machines::OrganizationMembership;
+    use po_client::cloud_access::organizations::OrganizationMembership;
     crate::localization::set_current("en");
     let device = if cfg!(target_os = "macos") {
         "This Mac"

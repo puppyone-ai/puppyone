@@ -102,7 +102,7 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
         username: Some("viewer".into()),
         credential: Some("temporary".into()),
     };
-    let viewer_ice = po_client::cloud_access::sandbox::IceServerSpec {
+    let viewer_ice = po_client::cloud_access::computers::sandbox::IceServerSpec {
         urls: ice.urls.clone(),
         username: ice.username.clone(),
         credential: ice.credential.clone(),

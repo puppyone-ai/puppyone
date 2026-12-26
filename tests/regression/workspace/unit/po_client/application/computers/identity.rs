@@ -1,5 +1,5 @@
 use super::*;
-use crate::cloud_access::services::ProjectAppearance;
+use crate::cloud_access::projects::ProjectAppearance;
 use core::prelude::v1::test;
 
 fn entry(id: &str, can_rename: bool, color: Option<u32>) -> CloudEntry {

@@ -32,7 +32,7 @@ fn disk_cache_hydrates_on_ensure_persists_livery_and_clears_on_sign_out() {
     let client = services::Client::new(Arc::new(NoopTransport));
 
     // Cold start hydrates from disk before the network job returns.
-    let mut store = CloudMachinesCore::new(Some(dir.path().to_path_buf()));
+    let mut store = OrganizationStore::new(Some(dir.path().to_path_buf()));
     let step = store.ensure(
         true,
         false,
@@ -42,9 +42,9 @@ fn disk_cache_hydrates_on_ensure_persists_livery_and_clears_on_sign_out() {
     );
     assert!(step.notify && step.job.is_none());
     assert_eq!(store.status(), Status::Ready);
-    assert_eq!(store.machines().len(), 1);
+    assert_eq!(store.organizations().len(), 1);
     assert_eq!(
-        store.machines()[0].livery(),
+        store.organizations()[0].livery(),
         LiverySpec {
             family: LiveryFamily::Stars,
             seed: 2048,
@@ -52,7 +52,7 @@ fn disk_cache_hydrates_on_ensure_persists_livery_and_clears_on_sign_out() {
     );
 
     // Optimistic livery update persists immediately to disk.
-    assert!(store.set_machine_livery("org-1", LiveryFamily::Tartan, 14_321));
+    assert!(store.set_organization_livery("org-1", LiveryFamily::Tartan, 14_321));
     let persisted = cache::read(dir.path(), scope).expect("cached");
     assert_eq!(persisted[0].livery_family, Some(LiveryFamily::Tartan));
     assert_eq!(persisted[0].livery_seed, Some(4321));
@@ -148,12 +148,12 @@ fn space_cache_roundtrips_livery_for_personal_and_team_spaces() {
 #[test]
 fn active_organization_is_a_membership_not_a_creation_destination() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut store = CloudMachinesCore::new(Some(tmp.path().to_owned()));
+    let mut store = OrganizationStore::new(Some(tmp.path().to_owned()));
     let memberships = json!([
         {"id":"a","name":"Personal","is_default":true,"can_create_projects":true},
         {"id":"b","name":"Read only","is_default":false,"can_create_projects":false}
     ]);
-    let load = |store: &mut CloudMachinesCore, auth: &str, scope: &str, orgs: Value| {
+    let load = |store: &mut OrganizationStore, auth: &str, scope: &str, orgs: Value| {
         let step = store.ensure(
             true,
             true,
@@ -170,7 +170,7 @@ fn active_organization_is_a_membership_not_a_creation_destination() {
     assert!(!store.active_organization().unwrap().can_create_projects);
     store.ensure(true, true, false, true, None);
     assert!(store.active_organization().is_none());
-    let mut store = CloudMachinesCore::new(Some(tmp.path().to_owned()));
+    let mut store = OrganizationStore::new(Some(tmp.path().to_owned()));
     load(&mut store, "two", "another-account", memberships.clone());
     assert_eq!(store.active_organization().unwrap().id, "a");
     load(&mut store, "three", "account", memberships.clone());
@@ -183,7 +183,7 @@ fn active_organization_is_a_membership_not_a_creation_destination() {
     assert_eq!(store.active_organization().unwrap().id, "a");
     // Discovery normally provisions a missing default. Also cover an empty
     // authoritative response without the transport's default-space fallback.
-    assert!(store.finish(MachinesDone {
+    assert!(store.finish(OrganizationsDone {
         epoch: store.epoch,
         authority: "three".into(),
         scope: "account".into(),

@@ -1,4 +1,6 @@
 use super::*;
+use crate::cloud_access::{projects::*, organizations::*, computers::sandbox::SandboxSettings};
+use serde_json::json;
 use core::prelude::v1::test;
 
 impl Client {
@@ -6,7 +8,7 @@ impl Client {
     /// must retain the owner's chat history. Revoke before losing the binding.
     pub(crate) fn remove_test_project(&self, id: &str) -> Result<()> {
         let endpoint = format!("/projects/{}/agent-compute", segment(id)?);
-        let status = unwrap(self.get(endpoint)?);
+        let status = unwrap(self.send(Method::GET, endpoint, None, None)?);
         let machine = status
             .get("personal_agent")
             .ok_or(Error::Invalid("agent status"))?;

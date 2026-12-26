@@ -6,7 +6,7 @@
 //! sign-in triggers, and the Account menu are decoupled from any single view.
 use po_client::cloud_access::{
     account::Status,
-    machines::{mark_initial, mark_tone},
+    organizations::{mark_initial, mark_tone},
 };
 use crate::{
     features::{cloud::account as auth, flags},
@@ -110,7 +110,7 @@ pub(in crate::app) fn organization_items(
     on_create: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Vec<MenuItem> {
     use crate::features::cloud;
-    use po_client::cloud_access::machines::PlanKey;
+    use po_client::cloud_access::organizations::PlanKey;
     let Some(store) = cloud::current_memberships(cx) else {
         return Vec::new();
     };
@@ -122,7 +122,7 @@ pub(in crate::app) fn organization_items(
     if include_current {
         items.push(MenuItem::new(tr("native.organization.list")).fact(true));
     }
-    for org in store.machines() {
+    for org in store.organizations() {
         let org_id = org.id.clone();
         let key = authority.to_owned();
         let selected = active.is_some_and(|m| m.id == org_id);

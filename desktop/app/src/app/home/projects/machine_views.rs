@@ -29,7 +29,7 @@ fn is_local_group(id: &super::super::groups::GroupId) -> bool {
 fn group_tone(group: &super::super::groups::Group) -> Option<usize> {
     match &group.mark {
         Some(super::super::groups::Mark::Space(space)) => {
-            Some(po_client::cloud_access::machines::mark_tone(&space.id) as usize)
+            Some(po_client::cloud_access::organizations::mark_tone(&space.id) as usize)
         }
         _ => None,
     }

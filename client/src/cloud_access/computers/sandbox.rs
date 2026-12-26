@@ -1,7 +1,7 @@
 //! Cloud Computer sandbox features, settings, and screen session admission
 //! (`cloudSandboxFeatures.ts`, `cloudScreenState.ts`, `CloudComputerScreen.tsx`,
 //! `CloudComputerSettings.tsx`).
-use super::model;
+use crate::cloud_access::model;
 use crate::{
     cloud_access::account as auth,
     cloud_access::account::{
@@ -366,17 +366,17 @@ fn map_connect_error(error: auth::Error) -> ScreenConnectError {
 
 /// Live Cloud workspace handle for sandbox state and screen-stream sessions.
 ///
-/// Like [`super::agent::AgentTarget`], this handle binds to the account and
+/// Like [`crate::cloud_access::agent::AgentTarget`], this handle binds to the account and
 /// project rather than the SSE file-watcher lease so project sandbox updates
 /// and `409` sleep detection continue working even after an idle workbench
 /// stops its file event stream.
 #[derive(Clone)]
 pub struct SandboxTarget {
-    pub(super) broker: Arc<Broker>,
-    pub(super) binding: Binding,
-    pub(super) project: String,
-    pub(super) storage: String,
-    pub(super) sandbox: Arc<Mutex<CloudSandbox>>,
+    pub(in crate::cloud_access) broker: Arc<Broker>,
+    pub(in crate::cloud_access) binding: Binding,
+    pub(in crate::cloud_access) project: String,
+    pub(in crate::cloud_access) storage: String,
+    pub(in crate::cloud_access) sandbox: Arc<Mutex<CloudSandbox>>,
 }
 
 impl SandboxTarget {
@@ -604,5 +604,5 @@ fn parse_ice_servers(value: &Value) -> Vec<IceServerSpec> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/cloud/unit/po_client/cloud_access/sandbox.rs"]
+#[path = "../../../../tests/regression/cloud/unit/po_client/cloud_access/computers/sandbox.rs"]
 mod unit_tests;

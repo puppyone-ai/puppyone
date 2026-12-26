@@ -3,7 +3,7 @@
 //! & read back -> delete project (with guaranteed cleanup on panic).
 use crate::cloud_access::{
     account::{Broker, Cancellation, model::Binding},
-    Target, catalog, machines,
+    Target, catalog, organizations,
     opening::{self, Phase},
     services::{BrokerTransport, Client},
 };
@@ -158,7 +158,7 @@ pub(super) fn run_cloud_main_flow(
     }));
 
     // 2. Discover default personal Space & create a disposable Project idempotently.
-    let spaces = machines::discover(&client).expect("discover cloud spaces");
+    let spaces = organizations::discover(&client).expect("discover cloud spaces");
     let personal = spaces
         .iter()
         .find(|space| space.is_default)

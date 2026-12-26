@@ -9,7 +9,7 @@ use crate::{
         components::{Button, ButtonVariant, Icon},
     },
 };
-use po_client::cloud_access::sandbox::SandboxError;
+use po_client::cloud_access::computers::sandbox::SandboxError;
 use gpui::{prelude::*, *};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 

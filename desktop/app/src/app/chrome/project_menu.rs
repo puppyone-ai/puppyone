@@ -700,7 +700,7 @@ impl WindowChrome {
 #[derive(Clone, Debug, PartialEq)]
 enum GroupKind {
     Local,
-    Organization(po_client::cloud_access::machines::OrganizationMembership),
+    Organization(po_client::cloud_access::organizations::OrganizationMembership),
     Cloud,
 }
 struct Group {
@@ -718,7 +718,7 @@ enum MenuPlace {
 /// orders them, then Cloud projects whose space is not known yet.
 fn groups_by_place(
     items: &[Item],
-    spaces: &[po_client::cloud_access::machines::OrganizationMembership],
+    spaces: &[po_client::cloud_access::organizations::OrganizationMembership],
 ) -> Vec<Group> {
     let (local, cloud): (Vec<Item>, Vec<Item>) =
         items.iter().cloned().partition(|i| i.local_path.is_some());

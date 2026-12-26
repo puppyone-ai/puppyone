@@ -2,7 +2,7 @@
 //! H.264 clients and the frames and input they exchange. Shared by desktop
 //! (which decodes H.264 via VideoToolbox and draws frames with GPUI) and the
 //! phone apps (which decode and draw natively); opening the stream itself is
-//! [`crate::cloud_access::sandbox::SandboxTarget`].
+//! [`crate::cloud_access::computers::sandbox::SandboxTarget`].
 pub mod keys;
 pub mod rfb;
 #[cfg(feature = "screen-webrtc")]

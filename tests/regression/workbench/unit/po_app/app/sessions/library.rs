@@ -823,10 +823,8 @@ fn deduplicate_threads_and_ownership_guard_enforce_one_card_per_local_thread() {
 
 #[test]
 fn cloud_identities_are_order_independent_and_converge_on_cloud_appearance() {
-    use po_client::application::computers::identity::{
-        COMPUTER_COLORS, ComputerBanner, ComputerShape,
-    };
-    use po_client::cloud_access::services::{ProjectAppearance, ProjectAppearanceBanner};
+    use po_client::application::computers::identity::{COMPUTER_COLORS, ComputerBanner, ComputerShape};
+    use po_client::cloud_access::projects::{ProjectAppearance, ProjectAppearanceBanner};
 
     let mut lib = Library::default();
     let order_ab = lib.resolve_computer_identities(&["proj-alpha", "proj-beta"]);
@@ -861,7 +859,7 @@ fn cloud_identities_are_order_independent_and_converge_on_cloud_appearance() {
 }
 
 fn cloud_entry(id: &str, manage: bool, color: Option<u32>) -> CloudEntry {
-    use po_client::cloud_access::services::ProjectAppearance;
+    use po_client::cloud_access::projects::ProjectAppearance;
     CloudEntry {
         id: id.into(),
         name: id.into(),

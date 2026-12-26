@@ -15,7 +15,7 @@ use crate::{
     theme::{self, metric},
     ui::components::Icon,
 };
-use po_client::cloud_access::sandbox::{SandboxSettings, ScreenAvailability};
+use po_client::cloud_access::computers::sandbox::{SandboxSettings, ScreenAvailability};
 use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
 use std::time::Instant;

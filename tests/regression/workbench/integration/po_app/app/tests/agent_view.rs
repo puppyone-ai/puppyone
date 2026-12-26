@@ -773,7 +773,7 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
         "personal and read-only organizations",
         &|_, cx| {
             crate::features::cloud::global_machines_read(cx)
-                .is_some_and(|m| m.machines().len() == 2)
+                .is_some_and(|m| m.organizations().len() == 2)
         },
     );
     assert!(cx.debug_bounds("ade-current-organization-me").is_some());
@@ -4520,7 +4520,7 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
                 CatalogState::Ready(ref entries) if entries.len() == 2
             );
             let has_machines = crate::features::cloud::global_machines_read(cx)
-                .is_some_and(|m| m.machines().len() >= 2);
+                .is_some_and(|m| m.organizations().len() >= 2);
             account::has_account(cx) && has_catalog && has_machines
         },
     );
@@ -5391,7 +5391,7 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
                 CatalogState::Ready(ref entries) if entries.len() == 2
             )
             && crate::features::cloud::global_machines_read(cx)
-                .is_some_and(|m| m.machines().len() == 2)
+                .is_some_and(|m| m.organizations().len() == 2)
     });
     draw(cx);
 

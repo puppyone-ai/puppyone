@@ -66,7 +66,7 @@ pub struct CloudEntry {
     /// Explicit authority to read and edit this computer's access list.
     pub can_manage_members: bool,
     /// Cloud-persisted visual identity (`projects.appearance`), when present.
-    pub appearance: Option<super::services::ProjectAppearance>,
+    pub appearance: Option<super::projects::ProjectAppearance>,
 }
 /// `GET /projects/`: every Cloud Project this account may open.
 pub fn projects_request() -> crate::cloud_access::account::model::ApiRequest {

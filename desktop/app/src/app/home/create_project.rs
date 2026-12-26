@@ -19,7 +19,7 @@ use crate::{
         form_input::{InputEvent, TextInput},
     },
 };
-use po_client::cloud_access::sandbox::SandboxSettings;
+use po_client::cloud_access::computers::sandbox::SandboxSettings;
 use std::path::Path;
 
 /// `PROJECT_NAME_MAX_LENGTH`.
@@ -103,7 +103,7 @@ pub(in crate::app) fn audiences(devices: bool, teams: usize) -> Vec<Audience> {
 }
 /// The team spaces a project can start in, `(id, name)`.
 pub(in crate::app) fn creatable_teams(
-    spaces: &[po_client::cloud_access::machines::OrganizationMembership],
+    spaces: &[po_client::cloud_access::organizations::OrganizationMembership],
 ) -> Vec<(String, String)> {
     spaces
         .iter()

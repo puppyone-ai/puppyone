@@ -528,7 +528,7 @@ impl ProjectActions {
                 if let Some(rename) = self.rename.as_mut() {
                     rename.pending = true;
                 }
-                let update = po_client::cloud_access::services::ProjectUpdate {
+                let update = po_client::cloud_access::projects::ProjectUpdate {
                     name: Some(name.clone()),
                     ..Default::default()
                 };

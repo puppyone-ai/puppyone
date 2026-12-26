@@ -11,7 +11,7 @@ use crate::{
         livery::LiverySurface,
     },
 };
-use po_client::cloud_access::{livery::LiverySpec, sandbox::SandboxError};
+use po_client::cloud_access::{livery::LiverySpec, computers::sandbox::SandboxError};
 use gpui::{prelude::*, *};
 use gpui_kit::{
     base::{h_flex, v_flex},

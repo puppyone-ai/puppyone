@@ -1,7 +1,7 @@
 //! Personal screens use the machine relay, not a project workspace.
 use super::*;
 use po_client::cloud_access::account::model::Binding;
-use po_client::cloud_access::sandbox::ConnectedScreen;
+use po_client::cloud_access::computers::sandbox::ConnectedScreen;
 use po_client::server_access::screen::stream::{H264Decoder, H264Sink, StreamStats, webrtc};
 use po_client::server_access::screen::{ScreenClient, ScreenFailure, ScreenPort};
 

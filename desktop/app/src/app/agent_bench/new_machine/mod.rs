@@ -16,9 +16,10 @@ use crate::ui::{
     form_input::{InputEvent, TextInput},
 };
 use po_client::cloud_access::{
-    machines::OrganizationMembership,
+    organizations::{OrganizationMembership, Member, MemberRole},
     opening::BootStage,
-    services::{Error as ServiceError, Member, MemberRole, ProjectUpdate},
+    services::Error as ServiceError,
+    projects::ProjectUpdate,
 };
 use gpui::{prelude::*, *};
 use std::{
@@ -1033,7 +1034,7 @@ impl NewCloudMachine {
                 .update(cx, |s, cx| {
                     if !same_account(cx)
                         || !cloud::current_memberships(cx)
-                            .is_some_and(|m| m.machines().iter().any(|org| org.id == space_id))
+                            .is_some_and(|m| m.organizations().iter().any(|org| org.id == space_id))
                     {
                         return false;
                     }
@@ -1121,7 +1122,7 @@ impl NewCloudMachine {
                 }) else {
                     if matches!(access, Ok(false))
                         && cloud::current_memberships(cx)
-                            .is_some_and(|m| m.machines().iter().any(|org| org.id == space_id))
+                            .is_some_and(|m| m.organizations().iter().any(|org| org.id == space_id))
                     {
                         cx.emit(NewCloudMachineEvent::BackgroundConnect(project_id));
                     }

@@ -2,7 +2,7 @@
 //!
 //! Everything here blocks; hosts call it off their UI thread.
 
-use crate::cloud_access::agent_compute_api::{Client, PersonalAgentWorkbench};
+use crate::cloud_access::computers::{Client, PersonalAgentWorkbench};
 use crate::cloud_access::services::Error as ServiceError;
 use crate::localization::t;
 use std::time::{Duration, Instant};

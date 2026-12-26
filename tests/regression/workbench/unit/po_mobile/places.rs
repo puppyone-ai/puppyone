@@ -134,7 +134,7 @@ fn creation_errors_read_like_desktops() {
 
 #[test]
 fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
-    let machines = vec![machines::OrganizationMembership {
+    let machines = vec![organizations::OrganizationMembership {
         id: "org-1".into(),
         name: "Personal".into(),
         is_default: true,
@@ -225,8 +225,10 @@ fn a_named_owner_requires_current_membership_and_cannot_be_replaced_by_the_defau
     let entry = catalog::CloudEntry {
         id: "pc".into(), org: Some("revoked".into()), ..Default::default()
     };
-    let current = machines::OrganizationMembership {
-        id: "active".into(), is_default: true, ..Default::default()
+    let current = organizations::OrganizationMembership {
+        id: "active".into(),
+        is_default: true,
+        ..Default::default()
     };
     assert!(build_computers(vec![entry], &[current]).is_empty());
 }

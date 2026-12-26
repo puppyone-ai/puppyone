@@ -43,7 +43,7 @@ use crate::{
 };
 use po_client::cloud_access::{
     catalog::CloudEntry,
-    machines::{mark_initial, mark_tone},
+    organizations::{mark_initial, mark_tone},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{

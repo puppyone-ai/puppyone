@@ -16,8 +16,11 @@ use crate::ui::components::{
 use crate::ui::form_input::TextInput;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
-use po_client::cloud_access::machines::{OrganizationMembership, mark_initial, mark_tone};
-use po_client::cloud_access::services::{self, Member, MemberRole, SPACE_NAME_MAX};
+use po_client::cloud_access::organizations::{OrganizationMembership, mark_initial, mark_tone};
+use po_client::cloud_access::{
+    services,
+    organizations::{Member, MemberRole, SPACE_NAME_MAX},
+};
 
 /// The role picker's width in a member's row.
 const ROLE_WIDTH: f32 = 168.;
@@ -123,7 +126,7 @@ impl SettingsWorkspaceSurface {
     /// The members and the reader's access for the Settings space, again
     /// after every change; a new space or session starts the page over.
     pub(in crate::features::settings) fn load_space(&mut self, cx: &mut Context<Self>) {
-        let Some(space) = self.settings_machine(cx) else {
+        let Some(space) = self.settings_organization(cx) else {
             self.space_page.reset(cx);
             return;
         };
@@ -273,7 +276,7 @@ impl SettingsWorkspaceSurface {
     /// Submits a space rename when the reader owns a non-personal space and
     /// typed a distinct non-empty name.
     pub(in crate::features::settings) fn submit_space_rename(&mut self, cx: &mut Context<Self>) {
-        let Some(space) = self.settings_machine(cx) else {
+        let Some(space) = self.settings_organization(cx) else {
             return;
         };
         let page = &self.space_page;
@@ -378,7 +381,7 @@ impl SettingsWorkspaceSurface {
                 )
                 .into_any_element());
         };
-        match self.settings_machine(cx) {
+        match self.settings_organization(cx) {
             Some(space) => Ok((space, binding.user.clone())),
             None => Err(section
                 .child(SettingsNote::new(tr("native.organization.choose")))

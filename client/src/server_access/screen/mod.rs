@@ -1,11 +1,9 @@
 //! Machine-level screens. A file root is neither required nor accepted here.
 pub mod stream;
-use crate::cloud_access::account::{
-    Broker, Cancellation, ScreenSocket, ServerTunnel, model::Binding,
-};
+use crate::cloud_access::account::{Broker, Cancellation, ScreenSocket, ServerTunnel, model::Binding};
 use crate::cloud_access::{
     devices::status::{caller_headers_for_account, note_caller_refusal},
-    sandbox::{ConnectedScreen, IceServerSpec, SandboxTarget, ScreenConnectError},
+    computers::sandbox::{ConnectedScreen, IceServerSpec, SandboxTarget, ScreenConnectError},
 };
 use futures_util::{SinkExt, StreamExt};
 use po_transport::relay::runtime;

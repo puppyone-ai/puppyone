@@ -7,7 +7,7 @@ use crate::{
     ui::components::{Button, ButtonVariant},
 };
 use gpui_kit::component::{Disableable as _, Sizable as _};
-use po_client::cloud_access::sandbox::SandboxError;
+use po_client::cloud_access::computers::sandbox::SandboxError;
 
 impl Scene<'_> {
     pub(super) fn overview_focus(

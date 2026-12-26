@@ -19,7 +19,7 @@ use super::{
     project_actions::ProjectActions,
     session::SessionView,
 };
-use crate::features::cloud::{CloudCatalog, CloudMachines, MachinesStatus};
+use crate::features::cloud::{CloudCatalog, CloudOrganizations, MachinesStatus};
 use crate::features::settings::{PreferencesStore, RecentProject};
 use crate::geometry::Rect;
 use crate::localization::t as tr;
@@ -131,7 +131,7 @@ pub(in crate::app) struct Homepage {
     session: SessionView,
     preferences: Entity<PreferencesStore>,
     catalog: Entity<CloudCatalog>,
-    pub(in crate::app) spaces: Entity<CloudMachines>,
+    pub(in crate::app) spaces: Entity<CloudOrganizations>,
     pub(in crate::app) hosts: Entity<crate::features::computers::DesktopComputerDirectory>,
     actions: Entity<ProjectActions>,
     dialogs: WeakEntity<DialogLayer>,
@@ -473,7 +473,7 @@ impl Homepage {
         !self.project_items(cx).is_empty()
             || self.list_held()
             || (crate::features::flags::cloud_enabled(&self.preferences, cx)
-                && !self.spaces.read(cx).machines().is_empty())
+                && !self.spaces.read(cx).organizations().is_empty())
     }
 
     fn recent<'a>(&self, cx: &'a App) -> &'a [RecentProject] {

@@ -18,7 +18,7 @@ use crate::{
         },
     },
 };
-use po_client::cloud_access::machines::{OrganizationMembership, PlanKey};
+use po_client::cloud_access::organizations::{OrganizationMembership, PlanKey};
 use gpui::{prelude::*, *};
 use gpui_kit::{
     base::{Selectable as _, v_flex},
@@ -102,7 +102,7 @@ impl SettingsWorkspaceSurface {
                 "settings-navigation-scrollbar",
                 &self.sidebar_scroll,
             ));
-        let space = self.settings_machine(cx).filter(|_| foot.switcher);
+        let space = self.settings_organization(cx).filter(|_| foot.switcher);
         let foot_rows: Vec<AnyElement> = match space {
             Some(space) => vec![self.scope_switcher(&space, foot.items, menu_width, cx)],
             None => foot
@@ -197,7 +197,7 @@ impl SettingsWorkspaceSurface {
         let memberships = crate::features::cloud::current_memberships(cx);
         let authority = memberships.and_then(|m| m.authority()).map(str::to_owned);
         let spaces = memberships
-            .map(|m| m.machines().to_vec())
+            .map(|m| m.organizations().to_vec())
             .unwrap_or_default();
         let entity = cx.entity();
         let current_id = current.id.clone();

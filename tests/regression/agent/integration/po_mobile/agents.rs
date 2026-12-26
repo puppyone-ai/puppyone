@@ -98,7 +98,7 @@ fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile:
     let root_dir = tempfile::tempdir().unwrap();
     let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
     let access = Access {
-        client: agent_compute_api::Client::new(Arc::new(Cloud)),
+        client: computers::Client::new(Arc::new(Cloud)),
         hosts: ServerConnections::new(fake_with_agent(root, Arc::new(CloudHost))),
     };
     let core = AgentsCore::new(Pace::FAST);
@@ -438,7 +438,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_transcript_without_waking() 
     let root_dir = tempfile::tempdir().unwrap();
     let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
     let access = Access {
-        client: agent_compute_api::Client::new(cloud.clone()),
+        client: computers::Client::new(cloud.clone()),
         hosts: ServerConnections::new(fake_with_agent(root, Arc::new(CloudHost))),
     };
     let core = AgentsCore::new(Pace::FAST);

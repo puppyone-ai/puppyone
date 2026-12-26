@@ -712,7 +712,8 @@ fn plan_window(
     let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "the account's spaces", &|_, cx| {
-        crate::features::cloud::global_machines_read(cx).is_some_and(|s| !s.machines().is_empty())
+        crate::features::cloud::global_machines_read(cx)
+            .is_some_and(|s| !s.organizations().is_empty())
     });
     let settings = view.read_with(cx, |s, cx| s.dialogs.read(cx).settings.clone());
     (view, cx, settings)
@@ -764,7 +765,8 @@ fn new_account_can_see_team_as_an_offer_without_holding_it(cx: &mut TestAppConte
     let settings = view.read_with(cx, |s, cx| s.dialogs.read(cx).settings.clone());
     assert!(settings.read_with(cx, |s, cx| s.page_available(Page::Plan, cx)));
     settle_cloud(&view, cx, "personal space", &|_, cx| {
-        crate::features::cloud::global_machines_read(cx).is_some_and(|s| s.machines().len() == 1)
+        crate::features::cloud::global_machines_read(cx)
+            .is_some_and(|s| s.organizations().len() == 1)
     });
     // With a space selected, Plan is in its menu, not the main directory.
     cx.simulate_keystrokes("secondary-,");
@@ -869,7 +871,10 @@ fn settings_manage_one_space_its_members_and_its_plan(cx: &mut TestAppContext) {
     let responder = plan_responder("org-1", Default::default(), Default::default());
     let (_view, cx, settings) = plan_window(cx, responder);
     settings.read_with(cx, |s, cx| {
-        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-1".to_owned()));
+        assert_eq!(
+            s.settings_organization(cx).map(|s| s.id),
+            Some("org-1".to_owned())
+        );
         assert!(s.page_available(Page::Account, cx));
         assert!(s.page_available(Page::Plan, cx));
         assert!(s.page_available(Page::SpaceSettings, cx));
@@ -965,7 +970,7 @@ fn a_space_made_from_the_place_menu_opens_its_members_ready_to_invite(cx: &mut T
     cx.update(|w, cx| {
         let settings = settings.read(cx);
         assert_eq!(
-            settings.settings_machine(cx).map(|s| s.id),
+            settings.settings_organization(cx).map(|s| s.id),
             Some("org-2".to_owned())
         );
         assert!(settings.invite_focused(w, cx));
@@ -1065,14 +1070,20 @@ fn visiting_account_keeps_the_selected_organization(cx: &mut TestAppContext) {
     let (_view, cx, settings) = plan_window(cx, two_spaces_responder(Default::default()));
     settings.update(cx, |s, cx| s.select_page(Page::Account, cx));
     settings.read_with(cx, |s, cx| {
-        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-1".to_owned()));
+        assert_eq!(
+            s.settings_organization(cx).map(|s| s.id),
+            Some("org-1".to_owned())
+        );
         assert!(s.page_shown(Page::Account));
         assert!(s.page_available(Page::Plan, cx));
         assert!(s.page_available(Page::SpaceSettings, cx));
     });
     settings.update(cx, |s, cx| s.switch_scope_for_test("org-2", cx));
     settings.read_with(cx, |s, cx| {
-        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-2".to_owned()));
+        assert_eq!(
+            s.settings_organization(cx).map(|s| s.id),
+            Some("org-2".to_owned())
+        );
         assert!(s.page_shown(Page::Account));
         assert!(s.page_available(Page::Account, cx));
         assert!(s.page_available(Page::SpaceSettings, cx));
@@ -1081,13 +1092,19 @@ fn visiting_account_keeps_the_selected_organization(cx: &mut TestAppContext) {
     settings.update(cx, |s, cx| s.select_page(Page::Plan, cx));
     settings.update(cx, |s, cx| s.switch_scope_for_test("org-1", cx));
     settings.read_with(cx, |s, cx| {
-        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-1".to_owned()));
+        assert_eq!(
+            s.settings_organization(cx).map(|s| s.id),
+            Some("org-1".to_owned())
+        );
         assert!(s.page_shown(Page::Plan));
     });
     settings.update(cx, |s, cx| s.switch_scope_for_test("org-2", cx));
     settings.update(cx, |s, cx| s.select_page(Page::Account, cx));
     settings.read_with(cx, |s, cx| {
-        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-2".to_owned()));
+        assert_eq!(
+            s.settings_organization(cx).map(|s| s.id),
+            Some("org-2".to_owned())
+        );
         assert!(s.page_shown(Page::Account));
     });
 }

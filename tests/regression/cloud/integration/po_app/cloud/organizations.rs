@@ -1,6 +1,6 @@
-use super::{CloudMachines, CloudMachinesCore, OrganizationMembership};
+use super::{CloudOrganizations, OrganizationStore, OrganizationMembership};
 use gpui::{AppContext as _, TestAppContext};
-use po_client::application::account::machines_store::cache;
+use po_client::application::account::organizations_store::cache;
 use po_client::cloud_access::livery::{LiveryFamily, LiverySpec};
 
 fn fixture_machines() -> Vec<OrganizationMembership> {
@@ -37,9 +37,9 @@ fn set_space_livery_updates_optimistically_and_persists_to_cache(cx: &mut TestAp
     let authority = "https://api.puppyone.ai|user-1|1";
     let initial = fixture_machines();
 
-    let entity = cx.new(|_| CloudMachines {
+    let entity = cx.new(|_| CloudOrganizations {
         created: None,
-        core: CloudMachinesCore::with_seeded(
+        core: OrganizationStore::with_seeded(
             Some(authority.into()),
             Some((authority.into(), initial.clone(), false)),
             Some((scope.into(), initial)),
@@ -50,12 +50,12 @@ fn set_space_livery_updates_optimistically_and_persists_to_cache(cx: &mut TestAp
 
     entity.update(cx, |s, cx| {
         // Seed wraps modulo 10_000 and persists for Personal Machine immediately.
-        s.set_machine_livery("org-personal", LiveryFamily::Tartan, 14_321, cx);
+        s.set_organization_livery("org-personal", LiveryFamily::Tartan, 14_321, cx);
     });
 
     entity.read_with(cx, |s, _| {
         let personal = s
-            .machines()
+            .organizations()
             .iter()
             .find(|sp| sp.id == "org-personal")
             .unwrap();

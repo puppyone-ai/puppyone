@@ -22,7 +22,7 @@ use po_client::cloud_access::catalog::CloudEntry;
 use po_client::cloud_access::livery::{
     LiverySpec, LiveryStarMember, livery_is_dark, resolve_machine_livery,
 };
-use po_client::cloud_access::machines::OrganizationMembership;
+use po_client::cloud_access::organizations::OrganizationMembership;
 use gpui_kit::base::{POPUP_PRIORITY, Positioner, h_flex, v_flex};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -543,7 +543,7 @@ impl AgentBenchLauncher {
             .or_else(|| crate::features::cloud::owner_of(project_id, cx));
         let space = org_id.as_deref().and_then(|org| {
             crate::features::cloud::global_machines_read(cx)?
-                .machines()
+                .organizations()
                 .iter()
                 .find(|s| s.id == org)
                 .cloned()

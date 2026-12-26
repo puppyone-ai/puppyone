@@ -2,7 +2,7 @@ use super::*;
 use po_client::server_access::agent::cloud_computer::Access;
 use po_client::cloud_access::account::model::ApiRequest;
 use po_client::cloud_access::account::{responding_account_fixture, sign_in_fixture};
-use po_client::cloud_access::{agent_compute_api, services};
+use po_client::cloud_access::{computers, services};
 use po_client::server_access::connections::ServerConnections;
 use po_server_runtime::testing::{DEVICE, fake};
 use serde_json::{Value, json};
@@ -523,7 +523,7 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
     // Reading history for a paused computer must not open a Host tunnel.
     let host = fake("/workspace".into());
     let access = Access {
-        client: agent_compute_api::Client::new(Arc::new(StaticCloud::default())),
+        client: computers::Client::new(Arc::new(StaticCloud::default())),
         hosts: ServerConnections::new(host.clone()),
     };
     mobile

@@ -13,7 +13,7 @@ use crate::{
         SettingsSubsection, Switch,
     },
 };
-use po_client::cloud_access::machines::{mark_initial, mark_tone};
+use po_client::cloud_access::organizations::{mark_initial, mark_tone};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
 

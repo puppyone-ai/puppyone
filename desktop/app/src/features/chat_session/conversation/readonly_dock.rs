@@ -7,7 +7,7 @@ use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme::{self, metric};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::PersonMark;
-use po_client::cloud_access::machines::{mark_initial, mark_tone};
+use po_client::cloud_access::organizations::{mark_initial, mark_tone};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use std::rc::Rc;

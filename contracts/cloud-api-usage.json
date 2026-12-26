@@ -106,7 +106,7 @@
       "method": "POST",
       "path": "/api/v1/auth/default-space",
       "sources": [
-        "client/src/cloud_access/services.rs:671"
+        "client/src/cloud_access/organizations/mod.rs:197"
       ]
     },
     {
@@ -120,113 +120,113 @@
       "method": "POST",
       "path": "/api/v1/auth/personal-space",
       "sources": [
-        "client/src/cloud_access/services.rs:675"
+        "client/src/cloud_access/organizations/mod.rs:201"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/catalog",
       "sources": [
-        "client/src/cloud_access/billing.rs:590"
+        "client/src/cloud_access/billing/mod.rs:590"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/billing/organizations/{param}/add-ons/{param}",
       "sources": [
-        "client/src/cloud_access/billing.rs:641"
+        "client/src/cloud_access/billing/mod.rs:641"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/checkout",
       "sources": [
-        "client/src/cloud_access/billing.rs:735"
+        "client/src/cloud_access/billing/mod.rs:735"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/operations",
       "sources": [
-        "client/src/cloud_access/billing.rs:670"
+        "client/src/cloud_access/billing/mod.rs:670"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/operations/{param}",
       "sources": [
-        "client/src/cloud_access/billing.rs:678"
+        "client/src/cloud_access/billing/mod.rs:678"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/plan/change",
       "sources": [
-        "client/src/cloud_access/billing.rs:765"
+        "client/src/cloud_access/billing/mod.rs:765"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/plan/quote",
       "sources": [
-        "client/src/cloud_access/billing.rs:686"
+        "client/src/cloud_access/billing/mod.rs:686"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/portal",
       "sources": [
-        "client/src/cloud_access/billing.rs:801"
+        "client/src/cloud_access/billing/mod.rs:801"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/seats/change",
       "sources": [
-        "client/src/cloud_access/billing.rs:765"
+        "client/src/cloud_access/billing/mod.rs:765"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/seats/quote",
       "sources": [
-        "client/src/cloud_access/billing.rs:710"
+        "client/src/cloud_access/billing/mod.rs:710"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/subscription/cancel",
       "sources": [
-        "client/src/cloud_access/billing.rs:775",
-        "client/src/cloud_access/billing.rs:788"
+        "client/src/cloud_access/billing/mod.rs:775",
+        "client/src/cloud_access/billing/mod.rs:788"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/summary",
       "sources": [
-        "client/src/cloud_access/billing.rs:616"
+        "client/src/cloud_access/billing/mod.rs:616"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/usage",
       "sources": [
-        "client/src/cloud_access/billing.rs:625"
+        "client/src/cloud_access/billing/mod.rs:625"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/content/{param}/commit-detail",
       "sources": [
-        "client/src/cloud_access/history.rs:142"
+        "client/src/cloud_access/history/mod.rs:142"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/content/{param}/commits",
       "sources": [
-        "client/src/cloud_access/history.rs:131",
+        "client/src/cloud_access/history/mod.rs:131",
         "desktop/app/src/features/cloud/catalog.rs:570"
       ]
     },
@@ -234,7 +234,7 @@
       "method": "GET",
       "path": "/api/v1/content/{param}/ls",
       "sources": [
-        "client/src/cloud_access/services.rs:649"
+        "client/src/cloud_access/projects/mod.rs:312"
       ]
     },
     {
@@ -285,14 +285,14 @@
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions",
       "sources": [
-        "client/src/cloud_access/agent_compute_api.rs:322"
+        "client/src/cloud_access/computers/mod.rs:323"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions/{param}/events",
       "sources": [
-        "client/src/cloud_access/agent_compute_api.rs:347"
+        "client/src/cloud_access/computers/mod.rs:348"
       ]
     },
     {
@@ -461,66 +461,66 @@
       "method": "GET",
       "path": "/api/v1/organizations/",
       "sources": [
-        "client/src/cloud_access/billing.rs:662",
-        "client/src/cloud_access/projects/publication/api.rs:323",
-        "client/src/cloud_access/services.rs:663"
+        "client/src/cloud_access/billing/mod.rs:662",
+        "client/src/cloud_access/organizations/mod.rs:187",
+        "client/src/cloud_access/projects/publication/api.rs:323"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/",
       "sources": [
-        "client/src/cloud_access/services.rs:554"
+        "client/src/cloud_access/organizations/mod.rs:88"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/organizations/{param}",
       "sources": [
-        "client/src/cloud_access/services.rs:570",
-        "client/src/cloud_access/services.rs:582"
+        "client/src/cloud_access/organizations/mod.rs:104",
+        "client/src/cloud_access/organizations/mod.rs:116"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/organizations/{param}/access",
       "sources": [
-        "client/src/cloud_access/billing.rs:604"
+        "client/src/cloud_access/billing/mod.rs:604"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/{param}/invite",
       "sources": [
-        "client/src/cloud_access/services.rs:607"
+        "client/src/cloud_access/organizations/mod.rs:146"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/organizations/{param}/members",
       "sources": [
-        "client/src/cloud_access/services.rs:596"
+        "client/src/cloud_access/organizations/mod.rs:130"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/organizations/{param}/members/{param}",
       "sources": [
-        "client/src/cloud_access/services.rs:632"
+        "client/src/cloud_access/organizations/mod.rs:171"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/organizations/{param}/members/{param}/role",
       "sources": [
-        "client/src/cloud_access/services.rs:622"
+        "client/src/cloud_access/organizations/mod.rs:161"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/{param}/ownership/transfer",
       "sources": [
-        "client/src/cloud_access/services.rs:637"
+        "client/src/cloud_access/organizations/mod.rs:176"
       ]
     },
     {
@@ -534,30 +534,30 @@
       "method": "POST",
       "path": "/api/v1/projects/",
       "sources": [
-        "client/src/cloud_access/projects/publication/api.rs:208",
-        "client/src/cloud_access/services.rs:458",
-        "client/src/cloud_access/services.rs:467"
+        "client/src/cloud_access/projects/mod.rs:214",
+        "client/src/cloud_access/projects/mod.rs:223",
+        "client/src/cloud_access/projects/publication/api.rs:208"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "client/src/cloud_access/services.rs:545"
+        "client/src/cloud_access/projects/mod.rs:306"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "client/src/cloud_access/services.rs:423"
+        "client/src/cloud_access/projects/mod.rs:172"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "client/src/cloud_access/services.rs:506"
+        "client/src/cloud_access/projects/mod.rs:262"
       ]
     },
     {
@@ -578,7 +578,7 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/agent-compute/catalog",
       "sources": [
-        "client/src/cloud_access/agent_compute_api.rs:282"
+        "client/src/cloud_access/computers/mod.rs:283"
       ]
     },
     {
@@ -669,9 +669,9 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/chat-apps/sessions",
       "sources": [
-        "client/src/cloud_access/agent_compute_api.rs:213",
         "client/src/cloud_access/chat_apps.rs:443",
-        "client/src/cloud_access/chat_apps.rs:447"
+        "client/src/cloud_access/chat_apps.rs:447",
+        "client/src/cloud_access/computers/mod.rs:214"
       ]
     },
     {
@@ -706,28 +706,28 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/members",
       "sources": [
-        "client/src/cloud_access/services.rs:514"
+        "client/src/cloud_access/projects/mod.rs:270"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/members",
       "sources": [
-        "client/src/cloud_access/services.rs:533"
+        "client/src/cloud_access/projects/mod.rs:294"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/projects/{param}/members/{param}",
       "sources": [
-        "client/src/cloud_access/services.rs:525"
+        "client/src/cloud_access/projects/mod.rs:286"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/repository-context",
       "sources": [
-        "client/src/cloud_access/mod.rs:149"
+        "client/src/cloud_access/mod.rs:148"
       ]
     },
     {
@@ -735,11 +735,11 @@
       "path": "/api/v1/projects/{param}/workbench",
       "sources": [
         "client/src/cloud_access/agents.rs:234",
-        "client/src/cloud_access/mod.rs:98",
+        "client/src/cloud_access/computers/sandbox.rs:283",
+        "client/src/cloud_access/mod.rs:97",
         "client/src/cloud_access/opening.rs:508",
         "client/src/cloud_access/opening.rs:531",
-        "client/src/cloud_access/opening.rs:598",
-        "client/src/cloud_access/sandbox.rs:283"
+        "client/src/cloud_access/opening.rs:598"
       ]
     },
     {
@@ -760,60 +760,60 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/file",
       "sources": [
-        "client/src/cloud_access/client.rs:267"
+        "client/src/cloud_access/client.rs:269"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/projects/{param}/workbench/file",
       "sources": [
-        "client/src/cloud_access/client.rs:286",
-        "client/src/cloud_access/client.rs:312"
+        "client/src/cloud_access/client.rs:288",
+        "client/src/cloud_access/client.rs:314"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/files",
       "sources": [
-        "client/src/cloud_access/client.rs:204",
-        "client/src/cloud_access/client.rs:241"
+        "client/src/cloud_access/client.rs:206",
+        "client/src/cloud_access/client.rs:243"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/files",
       "sources": [
-        "client/src/cloud_access/client.rs:380"
+        "client/src/cloud_access/client.rs:382"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/personal-agent",
       "sources": [
-        "client/src/cloud_access/agent_compute_api.rs:244"
+        "client/src/cloud_access/computers/mod.rs:245"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/personal-agent/open",
       "sources": [
-        "client/src/cloud_access/agent_compute_api.rs:261"
+        "client/src/cloud_access/computers/mod.rs:262"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/projects/{param}/workbench/sandbox",
       "sources": [
-        "client/src/cloud_access/sandbox.rs:345",
-        "client/src/cloud_access/services.rs:498"
+        "client/src/cloud_access/computers/sandbox.rs:345",
+        "client/src/cloud_access/projects/mod.rs:254"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/screen/session",
       "sources": [
-        "client/src/cloud_access/sandbox.rs:452",
-        "client/src/cloud_access/sandbox.rs:500"
+        "client/src/cloud_access/computers/sandbox.rs:452",
+        "client/src/cloud_access/computers/sandbox.rs:500"
       ]
     }
   ],
@@ -822,21 +822,21 @@
       "method": "PUT",
       "path": "/api/v1/hosts/mobile-push",
       "sources": [
-        "client/src/cloud_access/agent_compute_api.rs:200"
+        "client/src/cloud_access/computers/mod.rs:201"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/presence",
       "sources": [
-        "client/src/cloud_access/presence.rs:102"
+        "client/src/cloud_access/presence.rs:103"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/presence",
       "sources": [
-        "client/src/cloud_access/presence.rs:129"
+        "client/src/cloud_access/presence.rs:130"
       ]
     }
   ],
@@ -851,7 +851,7 @@
     {
       "path": "/api/v1/hosts/devices/{param}/screen",
       "sources": [
-        "client/src/server_access/screen/mod.rs:178"
+        "client/src/server_access/screen/mod.rs:176"
       ]
     },
     {

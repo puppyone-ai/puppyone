@@ -3,7 +3,7 @@ use super::Pace;
 use super::wake::{format_wake_error, open_and_wait_until_running_detailed};
 use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCode};
 use crate::localization::t;
-use crate::cloud_access::agent_compute_api::Client;
+use crate::cloud_access::computers::Client;
 use crate::server_access::protocol::Capability;
 use crate::{
     application::computers::Device,

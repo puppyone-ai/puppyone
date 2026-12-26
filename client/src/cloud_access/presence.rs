@@ -3,6 +3,7 @@
 //!
 //! Strictly tracks Space human members viewing or running Agents on a hosted
 //! project — separate from external Agent grants (`crate::cloud_access::agents`).
+use super::organizations;
 use super::livery::{LiveryStarMember, member_avatar_color, member_avatar_initial};
 use super::services::{self, Error, Result, Transport};
 use crate::cloud_access::account::model::ApiRequest;
@@ -175,7 +176,7 @@ pub fn self_member(
 pub fn fallback_snapshot(
     project_id: &str,
     org_id: Option<&str>,
-    org_members: Vec<services::Member>,
+    org_members: Vec<organizations::Member>,
     current_user_id: &str,
     current_email: Option<&str>,
 ) -> WorkbenchPresenceSnapshot {
@@ -194,7 +195,7 @@ pub fn fallback_snapshot(
 pub fn fallback_snapshot_with_name(
     project_id: &str,
     org_id: Option<&str>,
-    org_members: Vec<services::Member>,
+    org_members: Vec<organizations::Member>,
     current_user_id: &str,
     current_display_name: Option<&str>,
     current_email: Option<&str>,

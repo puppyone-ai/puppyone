@@ -30,7 +30,7 @@ use po_contracts::agent::contract::session_port::SessionSummary;
 use po_contracts::wake::Wake;
 use po_platform::localization::{Arg, tf};
 use po_client::cloud_access::account::Cancellation;
-use po_client::cloud_access::{agent_compute_api, services};
+use po_client::cloud_access::{computers, services};
 use po_client::{cloud_access::gateway::CloudGateway, server_access::connections::ServerConnections};
 
 use crate::Shared;
@@ -562,7 +562,7 @@ impl AgentsCore {
 /// status and the way to their ServerConnections.
 pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
     let binding = shared.broker.signed_in_binding()?;
-    let client = agent_compute_api::Client::new(Arc::new(services::BrokerTransport {
+    let client = computers::Client::new(Arc::new(services::BrokerTransport {
         broker: shared.broker.clone(),
         binding: binding.clone(),
         cancel: Cancellation::default(),

@@ -6,34 +6,33 @@ pub mod gateway;
 pub mod projects;
 pub use po_transport::model_connections;
 pub mod agent;
-pub mod agent_compute_api;
 pub mod agents;
 pub mod billing;
 pub mod cache;
 pub mod catalog;
 pub mod chat_apps;
 mod client;
+pub mod computers;
 mod events;
 pub mod failure;
 pub mod graph;
 pub mod history;
+#[cfg(test)]
+#[path = "../../../tests/regression/cloud/integration/po_client/cloud_access/tests.rs"]
+mod integration_tests;
 pub mod livery;
 pub mod locator;
-pub mod machines;
 mod model;
 mod mutations;
 pub mod open_link;
 pub mod opening;
-pub use agent_compute_api as personal_agent;
-#[cfg(test)]
-#[path = "../../../tests/regression/cloud/integration/po_client/cloud_access/tests.rs"]
-mod integration_tests;
+pub mod organizations;
 pub mod presence;
 pub mod pricing;
 pub mod publish;
 pub mod recovery;
 pub mod repository;
-pub mod sandbox;
+use computers::sandbox;
 pub mod services;
 mod wake_gate;
 use crate::application::workspace::{Workspace, contracts::*, ports::*};

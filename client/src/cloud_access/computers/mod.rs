@@ -5,6 +5,7 @@
 //! this client only to read status and wake the computer; once running, all
 //! Agent operations speak the Host protocol over the device gateway.
 
+pub mod sandbox;
 use super::services::{self, Error, Result, Transport};
 use crate::cloud_access::account::model::ApiRequest;
 use reqwest::Method;
@@ -379,5 +380,5 @@ impl Client {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/cloud/unit/po_client/cloud_access/agent_compute_api.rs"]
+#[path = "../../../../tests/regression/cloud/unit/po_client/cloud_access/computers/mod.rs"]
 mod unit_tests;

@@ -418,7 +418,7 @@ impl ComputerIdentity {
     /// from `project_id` so legacy Cloud Machines without a cloud-persisted
     /// `appearance` render identically on every device and regardless of list order.
     pub fn cloud_deterministic(project_id: &str) -> Self {
-        let seed = crate::cloud_access::services::deterministic_appearance_seed(project_id);
+        let seed = crate::cloud_access::projects::deterministic_appearance_seed(project_id);
         let shape_hash = u32::from_le_bytes([seed[0], seed[1], seed[2], seed[3]]) as usize;
         let color_hash = u32::from_le_bytes([seed[4], seed[5], seed[6], seed[7]]) as usize;
         let shape = ComputerShape::CLOUD_PICKER_ORDER[shape_hash % ComputerShape::CLOUD_PICKER_ORDER.len()];
@@ -434,10 +434,10 @@ impl ComputerIdentity {
     }
 
     /// Converts this local [`ComputerIdentity`] into the cloud-persisted
-    /// [`ProjectAppearance`](crate::cloud_access::services::ProjectAppearance)
+    /// [`ProjectAppearance`](crate::cloud_access::projects::ProjectAppearance)
     /// wire contract.
-    pub fn to_cloud_appearance(&self) -> crate::cloud_access::services::ProjectAppearance {
-        use crate::cloud_access::services::{
+    pub fn to_cloud_appearance(&self) -> crate::cloud_access::projects::ProjectAppearance {
+        use crate::cloud_access::projects::{
             ProjectAppearance, ProjectAppearanceBanner, format_hex_color,
         };
         let explicit_banner = self.banner.or_else(|| {
@@ -480,7 +480,7 @@ impl ComputerIdentity {
     /// omitted or unrecognized fields.
     pub fn from_cloud_appearance(
         project_id: &str,
-        appearance: &crate::cloud_access::services::ProjectAppearance,
+        appearance: &crate::cloud_access::projects::ProjectAppearance,
         existing_local: Option<&Self>,
     ) -> Self {
         let mut resolved = existing_local
@@ -492,7 +492,7 @@ impl ComputerIdentity {
         if let Some(color) = appearance
             .color
             .as_deref()
-            .and_then(crate::cloud_access::services::parse_hex_color)
+            .and_then(crate::cloud_access::projects::parse_hex_color)
         {
             resolved.color = color;
         }
@@ -506,7 +506,7 @@ impl ComputerIdentity {
                     if let Some(color) = banner
                         .color
                         .as_deref()
-                        .and_then(crate::cloud_access::services::parse_hex_color)
+                        .and_then(crate::cloud_access::projects::parse_hex_color)
                     {
                         resolved.banner = Some(ComputerBanner::Color { color });
                         resolved.banner_color = None;

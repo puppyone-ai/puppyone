@@ -450,5 +450,5 @@ pub fn labels(history: &History) -> HashMap<String, Vec<Label>> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/cloud/unit/po_client/cloud_access/history.rs"]
+#[path = "../../../../tests/regression/cloud/unit/po_client/cloud_access/history/mod.rs"]
 mod unit_tests;

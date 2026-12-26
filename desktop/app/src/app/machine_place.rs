@@ -133,7 +133,7 @@ pub(super) struct PlaceMenu {
     pub address: Option<Address>,
     /// The space that holds a Cloud project, once the account's catalog
     /// names it; the Header then names the space.
-    pub space: Option<po_client::cloud_access::machines::OrganizationMembership>,
+    pub space: Option<po_client::cloud_access::organizations::OrganizationMembership>,
     /// The open local folder's Cloud link: what it means, and whether this
     /// app can end it.
     pub link: Option<(Notice, bool)>,
@@ -142,7 +142,7 @@ pub(super) struct PlaceMenu {
 pub(super) fn resolve(
     place: Place,
     address: Option<Address>,
-    space: Option<po_client::cloud_access::machines::OrganizationMembership>,
+    space: Option<po_client::cloud_access::organizations::OrganizationMembership>,
     cloud_enabled: bool,
     notice: Option<Notice>,
     disconnectable: bool,
@@ -355,11 +355,11 @@ impl WindowCloud {
         let hosted = self.hosted();
         let spaces = crate::features::cloud::global_machines_read(cx)
             .filter(|_| cloud)
-            .map(|s| s.machines().to_vec())
+            .map(|s| s.organizations().to_vec())
             .unwrap_or_default();
         let (place, address, space) = match &hosted {
             Some(project) => {
-                let space = po_client::cloud_access::machines::project_machine(
+                let space = po_client::cloud_access::organizations::project_organization(
                     &spaces,
                     Some(project.as_str()),
                     items,

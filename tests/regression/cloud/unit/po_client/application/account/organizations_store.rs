@@ -17,7 +17,7 @@ pub(super) fn client_returning(result: Result<Value, services::Error>) -> servic
 
 #[test]
 fn ensure_discover_finish_and_error_preserve_prior_machines() {
-    let mut store = CloudMachinesCore::new(None);
+    let mut store = OrganizationStore::new(None);
     assert_eq!(store.status(), Status::SignedOut);
 
     let ok_client = client_returning(Ok(json!([
@@ -36,8 +36,8 @@ fn ensure_discover_finish_and_error_preserve_prior_machines() {
     let done = step.job.expect("discovery job").run();
     assert!(store.finish(done));
     assert_eq!(store.status(), Status::Ready);
-    assert_eq!(store.machines().len(), 2);
-    assert_eq!(store.machines()[0].id, "org-personal");
+    assert_eq!(store.organizations().len(), 2);
+    assert_eq!(store.organizations()[0].id, "org-personal");
 
     // Second ensure without retry is a no-op once answered.
     let idle = store.ensure(
@@ -61,11 +61,11 @@ fn ensure_discover_finish_and_error_preserve_prior_machines() {
     let done = retry.job.expect("retry job").run();
     assert!(store.finish(done));
     assert_eq!(store.status(), Status::Error);
-    assert_eq!(store.machines().len(), 2);
+    assert_eq!(store.organizations().len(), 2);
 
     // Sign-out clears authority and machines.
     let out = store.ensure(true, true, false, true, None);
     assert!(out.notify && out.job.is_none());
     assert_eq!(store.status(), Status::SignedOut);
-    assert!(store.machines().is_empty());
+    assert!(store.organizations().is_empty());
 }

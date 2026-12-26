@@ -12,7 +12,7 @@ use po_client::application::account::wake_policy::{
     ComputePlaneSnapshot, ComputeSurface, WakeReason, decide_wake,
 };
 use po_client::cloud_access::account::Cancellation;
-use po_client::cloud_access::sandbox::{
+use po_client::cloud_access::computers::sandbox::{
     CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxError, SandboxTarget, ScreenAvailability,
 };
 use po_client::server_access::screen::stream::{FrameSink, ScreenCommand, ScreenFrame, keys, rfb};

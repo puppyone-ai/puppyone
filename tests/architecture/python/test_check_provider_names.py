@@ -84,7 +84,7 @@ class CheckProviderNamesTests(unittest.TestCase):
 
     def test_a_listed_non_product_word_is_not_reported(self) -> None:
         self.assertEqual(
-            self.scan({"src/cloud_access/history.rs": 'pub const PAGE: &str = "cursor";\n'}),
+            self.scan({"src/cloud_access/history/mod.rs": 'pub const PAGE: &str = "cursor";\n'}),
             [],
         )
 

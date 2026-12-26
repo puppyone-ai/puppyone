@@ -12,7 +12,7 @@ use crate::agent::contract::session_port::{
 use crate::agent::contract::session_port::{DurableRunState, SessionPortErrorCode};
 use crate::server_access::agent::remote::LazyRemoteAgentSessionPort;
 use crate::localization::tf;
-use crate::cloud_access::agent_compute_api::Client as CloudClient;
+use crate::cloud_access::computers::Client as CloudClient;
 use crate::server_access::connections::ServerConnections;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

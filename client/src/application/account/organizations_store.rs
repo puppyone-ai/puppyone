@@ -1,20 +1,20 @@
-//! Cloud Machines (`Personal Machine` and `Team Machine`) state machine and
+//! Personal and team organization membership state machine and
 //! disk cache (`cloud-spaces.v1.json`), without any UI runtime dependency.
 //!
-//! Callers drive [`CloudMachinesCore`] by passing an authority snapshot into
-//! [`CloudMachinesCore::ensure_for_binding`] (or [`CloudMachinesCore::ensure`]),
-//! running any returned [`MachinesJob`] off the UI thread, and feeding the
-//! [`MachinesDone`] back into [`CloudMachinesCore::finish`].
+//! Callers drive [`OrganizationStore`] by passing an authority snapshot into
+//! [`OrganizationStore::ensure_for_binding`] (or [`OrganizationStore::ensure`]),
+//! running any returned [`OrganizationsJob`] off the UI thread, and feeding the
+//! [`OrganizationsDone`] back into [`OrganizationStore::finish`].
 use crate::cloud_access::account::{Broker, Cancellation, model::Binding};
 use crate::cloud_access::{
     livery::{self, LiveryFamily},
-    machines::{self, OrganizationMembership},
+    organizations::{self, OrganizationMembership},
     services,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// `status` of [`CloudMachinesCore`].
+/// `status` of [`OrganizationStore`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     SignedOut,
@@ -23,19 +23,19 @@ pub enum Status {
     Error,
 }
 
-/// Blocking work requested by [`CloudMachinesCore`].
-pub struct MachinesJob {
+/// Blocking work requested by [`OrganizationStore`].
+pub struct OrganizationsJob {
     epoch: u64,
     authority: String,
     scope: String,
     client: services::Client,
 }
 
-impl MachinesJob {
-    /// Executes the Cloud Machines discovery request off the UI thread.
-    pub fn run(self) -> MachinesDone {
-        let result = machines::discover(&self.client);
-        MachinesDone {
+impl OrganizationsJob {
+    /// Executes the organization discovery request off the UI thread.
+    pub fn run(self) -> OrganizationsDone {
+        let result = organizations::discover(&self.client);
+        OrganizationsDone {
             epoch: self.epoch,
             authority: self.authority,
             scope: self.scope,
@@ -44,21 +44,21 @@ impl MachinesJob {
     }
 }
 
-/// Result of a completed [`MachinesJob`], passed back to [`CloudMachinesCore::finish`].
-pub struct MachinesDone {
+/// Result of a completed [`OrganizationsJob`], passed back to [`OrganizationStore::finish`].
+pub struct OrganizationsDone {
     epoch: u64,
     authority: String,
     scope: String,
     result: services::Result<Vec<OrganizationMembership>>,
 }
 
-/// Effect returned by [`CloudMachinesCore::ensure`].
+/// Effect returned by [`OrganizationStore::ensure`].
 #[derive(Default)]
-pub struct MachinesStep {
+pub struct OrganizationsStep {
     /// Whether callers should redraw / broadcast a change.
     pub notify: bool,
     /// Optional blocking discovery job to run off the UI thread.
-    pub job: Option<MachinesJob>,
+    pub job: Option<OrganizationsJob>,
 }
 
 /// Account-scoped disk cache (`cloud-spaces.v1.json`) retained for downgrade
@@ -111,8 +111,8 @@ pub mod cache {
 
     /// Writes cached Cloud Machine records (retaining `cloud-spaces.v1.json`
     /// wire layout for downgrade compatibility).
-    pub fn write(dir: &Path, scope: &str, machines: &[OrganizationMembership]) {
-        let spaces: Vec<Value> = machines
+    pub fn write(dir: &Path, scope: &str, memberships: &[OrganizationMembership]) {
+        let spaces: Vec<Value> = memberships
             .iter()
             .map(|s| {
                 json!({
@@ -142,7 +142,7 @@ pub mod cache {
 }
 
 /// Sans-IO state machine for the signed-in account's Cloud Machines (Spaces).
-pub struct CloudMachinesCore {
+pub struct OrganizationStore {
     /// `[api, user, generation]` of the session read for.
     authority: Option<String>,
     /// What that authority answered, and whether the last read failed.
@@ -159,7 +159,7 @@ pub struct CloudMachinesCore {
     pub cache_dir: Option<PathBuf>,
 }
 
-impl CloudMachinesCore {
+impl OrganizationStore {
     pub fn new(cache_dir: Option<PathBuf>) -> Self {
         Self {
             authority: None,
@@ -215,7 +215,7 @@ impl CloudMachinesCore {
         retry: bool,
         signed_out: bool,
         account: Option<(Arc<Broker>, Binding)>,
-    ) -> MachinesStep {
+    ) -> OrganizationsStep {
         let access = account.map(|(broker, binding)| {
             let authority = Self::authority_key(&binding);
             let scope = Self::scope(&binding);
@@ -238,9 +238,9 @@ impl CloudMachinesCore {
         retry: bool,
         signed_out: bool,
         access: Option<(String, String, services::Client)>,
-    ) -> MachinesStep {
+    ) -> OrganizationsStep {
         if !enabled {
-            return MachinesStep::default();
+            return OrganizationsStep::default();
         }
         let Some((authority, scope, client)) = access else {
             if signed_out && let Some(dir) = &self.cache_dir {
@@ -252,12 +252,12 @@ impl CloudMachinesCore {
                 self.own = None;
                 self.reading = None;
                 self.epoch += 1;
-                return MachinesStep {
+                return OrganizationsStep {
                     notify: true,
                     job: None,
                 };
             }
-            return MachinesStep::default();
+            return OrganizationsStep::default();
         };
         if self.selection.as_ref().map(|(key, _)| key) != Some(&scope) {
             let preferred = self.preferences().remove(&scope);
@@ -275,16 +275,16 @@ impl CloudMachinesCore {
         let answered = self.own.as_ref().is_some_and(|o| o.0 == authority);
         let asking = self.reading.as_ref() == Some(&authority);
         if !visible || (same && !retry && (answered || asking)) {
-            return MachinesStep {
+            return OrganizationsStep {
                 notify: !same,
                 job: None,
             };
         }
         self.reading = Some(authority.clone());
         self.epoch += 1;
-        MachinesStep {
+        OrganizationsStep {
             notify: true,
-            job: Some(MachinesJob {
+            job: Some(OrganizationsJob {
                 epoch: self.epoch,
                 authority,
                 scope,
@@ -293,9 +293,9 @@ impl CloudMachinesCore {
         }
     }
 
-    /// Applies the outcome of a [`MachinesJob`]. Returns `true` when state
+    /// Applies the outcome of a [`OrganizationsJob`]. Returns `true` when state
     /// changed and callers should notify listeners.
-    pub fn finish(&mut self, done: MachinesDone) -> bool {
+    pub fn finish(&mut self, done: OrganizationsDone) -> bool {
         if self.epoch != done.epoch || self.authority.as_ref() != Some(&done.authority) {
             return false;
         }
@@ -309,7 +309,7 @@ impl CloudMachinesCore {
                 self.own = Some((done.authority, spaces, false));
                 // Forget a revoked preference only on a successful directory read.
                 if let Some((_, Some(id))) = &self.selection
-                    && !self.machines().iter().any(|org| &org.id == id)
+                    && !self.organizations().iter().any(|org| &org.id == id)
                 {
                     self.save_selection(None);
                 }
@@ -339,7 +339,7 @@ impl CloudMachinesCore {
     /// Do not choose a different organization just because the user has
     /// permission to create computers there. Even a read-only org can be active.
     pub fn active_organization(&self) -> Option<&OrganizationMembership> {
-        let memberships = self.machines();
+        let memberships = self.organizations();
         let preferred = self.selection.as_ref().and_then(|(_, id)| id.as_deref());
         if let Some(id) = preferred
             && let Some(org) = memberships.iter().find(|m| m.id == id)
@@ -358,7 +358,7 @@ impl CloudMachinesCore {
     pub fn select_organization(&mut self, authority: &str, id: &str) -> bool {
         if self.authority() != Some(authority)
             || id.is_empty()
-            || self.machines().iter().filter(|m| m.id == id).count() != 1
+            || self.organizations().iter().filter(|m| m.id == id).count() != 1
         {
             return false;
         }
@@ -397,7 +397,7 @@ impl CloudMachinesCore {
 
     /// The Cloud Machines (`Personal Machine` first, then Team Machines): this
     /// session's answer, else the account's cached list, else empty.
-    pub fn machines(&self) -> &[OrganizationMembership] {
+    pub fn organizations(&self) -> &[OrganizationMembership] {
         let own = self
             .own
             .as_ref()
@@ -433,7 +433,12 @@ impl CloudMachinesCore {
 
     /// Optimistically update one Cloud Machine's livery locally and in disk
     /// cache. Returns `true` if any entry changed.
-    pub fn set_machine_livery(&mut self, org_id: &str, family: LiveryFamily, seed: u32) -> bool {
+    pub fn set_organization_livery(
+        &mut self,
+        org_id: &str,
+        family: LiveryFamily,
+        seed: u32,
+    ) -> bool {
         let safe_seed = seed % livery::LIVERY_SEED_MODULO;
         let mut changed = false;
         if let Some((_, list, _)) = &mut self.own {
@@ -464,9 +469,9 @@ impl CloudMachinesCore {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/cloud/unit/po_client/application/account/machines_store.rs"]
+#[path = "../../../../tests/regression/cloud/unit/po_client/application/account/organizations_store.rs"]
 mod unit_tests;
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/cloud/integration/po_client/application/account/machines_store.rs"]
+#[path = "../../../../tests/regression/cloud/integration/po_client/application/account/organizations_store.rs"]
 mod integration_tests;

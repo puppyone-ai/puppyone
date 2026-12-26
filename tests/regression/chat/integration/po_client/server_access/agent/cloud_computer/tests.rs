@@ -8,7 +8,7 @@ use crate::agent::contract::session_port::{
     SessionPortErrorCode, SubmitTurn,
 };
 use crate::cloud_access::account::model::ApiRequest;
-use crate::cloud_access::agent_compute_api::Client;
+use crate::cloud_access::computers::Client;
 use crate::cloud_access::services::{self, Error};
 use po_server_runtime::testing::agent_peer::{Agent as TestAgent, fake_with_agent};
 use crate::server_access::connections::ServerConnections;
@@ -1071,7 +1071,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
 
 #[test]
 fn message_completion_without_text_survives_cloud_replay_and_late_status() {
-    use crate::cloud_access::agent_compute_api::{
+    use crate::cloud_access::computers::{
         ServerChatEventRecord, ServerChatEventsPage, ServerChatSessionRecord,
     };
     let mut history = history::CloudHistoryFold::default();
@@ -1114,7 +1114,7 @@ fn message_completion_without_text_survives_cloud_replay_and_late_status() {
 /// keeps none.
 #[test]
 fn a_cloud_computers_failed_turn_keeps_its_reason() {
-    use crate::cloud_access::agent_compute_api::{
+    use crate::cloud_access::computers::{
         ServerChatEventRecord, ServerChatEventsPage, ServerChatSessionRecord,
     };
     let event = |sequence: u64, kind: &str, turn: &str, payload: Value| ServerChatEventRecord {
@@ -1234,7 +1234,7 @@ fn reached_catalog_is_scoped_by_machine_and_path_and_keeps_an_unavailable_choice
 
 #[test]
 fn cloud_history_keeps_named_metadata_and_reasoning_out_of_tool_counts() {
-    use crate::cloud_access::agent_compute_api::{
+    use crate::cloud_access::computers::{
         ServerChatEventRecord, ServerChatEventsPage, ServerChatSessionRecord,
     };
     let event = |sequence, kind: &str, payload: Value| ServerChatEventRecord {

@@ -6,7 +6,7 @@
 //! so a project folder on Home shows a sheet printed for each kind inside it.
 use super::projects::collate;
 use crate::{features::cloud::CachedFilePreview, model::Node};
-use po_client::cloud_access::services::TreeEntry;
+use po_client::cloud_access::projects::TreeEntry;
 use std::path::Path;
 
 pub const MAX_PROJECT_PREVIEWS: usize = 3;

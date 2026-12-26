@@ -5,7 +5,7 @@ use po_client::cloud_access::account::{
     Error as AuthError, Responder, ScreenResponder, ScreenSocket, responding_screen_account_fixture,
 };
 use crate::features::settings::Page;
-use po_client::cloud_access::sandbox::ScreenAvailability;
+use po_client::cloud_access::computers::sandbox::ScreenAvailability;
 use core::prelude::v1::test;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -288,7 +288,7 @@ fn open_cloud_project_window(
 }
 
 fn sync_sandbox(view: &Entity<Shell>, cx: &mut VisualTestContext, sandbox: &Value) {
-    let parsed = po_client::cloud_access::sandbox::read_sandbox(sandbox);
+    let parsed = po_client::cloud_access::computers::sandbox::read_sandbox(sandbox);
     view.update(cx, |s, cx| {
         s.cloud
             .update(cx, |c, cx| c.sync_sandbox("project-a", parsed, cx));
@@ -1512,7 +1512,7 @@ fn ade_drawer_one_click_install_screen_handles_paid_gate_and_live_upgrade(cx: &m
     settle_screen(&view, cx, "unpaid 402 error surfaced", &|s, cx| {
         s.right_shows(Surface::Screen, cx)
             && s.cloud.read(cx).screen.read(cx).last_install_error()
-                == Some(po_client::cloud_access::sandbox::SandboxError::PlanRequired)
+                == Some(po_client::cloud_access::computers::sandbox::SandboxError::PlanRequired)
     });
     assert!(saw_apply_now.load(Ordering::Acquire));
     draw(cx);

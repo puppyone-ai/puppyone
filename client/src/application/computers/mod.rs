@@ -12,7 +12,7 @@ pub use capabilities::{Availability, Module, Operation};
 mod registry;
 pub use registry::{LocalMachine, MachineRegistry, MachineRoute, PeerPresence, PeerView};
 
-use crate::cloud_access::{catalog::CloudEntry, machines::OrganizationMembership};
+use crate::cloud_access::{catalog::CloudEntry, organizations::OrganizationMembership};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::path::{Path, PathBuf};

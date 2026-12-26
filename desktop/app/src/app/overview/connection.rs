@@ -7,7 +7,9 @@ use crate::features::{
     flags,
     settings::PreferencesStore,
 };
-use po_client::cloud_access::{Target, account::Cancellation, opening, sandbox::SandboxTarget};
+use po_client::cloud_access::{
+    Target, account::Cancellation, opening, computers::sandbox::SandboxTarget,
+};
 
 pub(super) struct Lookup {
     cancel: Cancellation,

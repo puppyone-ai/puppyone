@@ -212,7 +212,7 @@ impl Workspace {
         self.provider.agent_target()
     }
     /// The Cloud Computer sandbox and screen target (`CloudComputerScreen`): Cloud only.
-    pub fn sandbox_target(&self) -> Option<cloud::sandbox::SandboxTarget> {
+    pub fn sandbox_target(&self) -> Option<cloud::computers::sandbox::SandboxTarget> {
         self.provider.sandbox_target()
     }
     pub fn local_root(&self) -> Option<&Path> {

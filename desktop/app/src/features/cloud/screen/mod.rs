@@ -18,7 +18,9 @@ mod video;
 
 use po_client::cloud_access::{
     account::{Cancellation, model::Binding},
-    sandbox::{CloudSandbox, SandboxError, SandboxSettings, SandboxTarget, ScreenAvailability},
+    computers::sandbox::{
+        CloudSandbox, SandboxError, SandboxSettings, SandboxTarget, ScreenAvailability,
+    },
 };
 use crate::{
     features::{

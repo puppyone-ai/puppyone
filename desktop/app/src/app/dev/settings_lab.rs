@@ -125,7 +125,7 @@ impl Shell {
             for _ in 0..200 {
                 let ready = cx.update(|cx| {
                     crate::features::cloud::global_machines_read(cx)
-                        .is_some_and(|s| s.machines().len() == 3)
+                        .is_some_and(|s| s.organizations().len() == 3)
                 });
                 if ready {
                     break;

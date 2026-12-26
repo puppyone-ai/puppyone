@@ -465,7 +465,7 @@ fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
         assert!(s.has_dialog("Task(Settings)", cx));
         let settings = s.dialogs.read(cx).settings.read(cx);
         assert_eq!(
-            settings.settings_machine(cx).map(|s| s.id),
+            settings.settings_organization(cx).map(|s| s.id),
             Some("team-1".to_owned())
         );
         assert!(settings.page_shown(crate::features::settings::Page::Space));
@@ -478,7 +478,7 @@ fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
         assert!(s.has_dialog("Task(Settings)", cx));
         let settings = s.dialogs.read(cx).settings.read(cx);
         assert_eq!(
-            settings.settings_machine(cx).map(|s| s.id),
+            settings.settings_organization(cx).map(|s| s.id),
             Some("team-1".to_owned())
         );
     });

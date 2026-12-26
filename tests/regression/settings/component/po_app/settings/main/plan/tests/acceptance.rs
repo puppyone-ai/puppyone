@@ -137,7 +137,7 @@ impl Fixture {
             spaces.update(&mut app, |s, cx| s.ensure(true, true, false, cx));
             loop {
                 app.run_until_parked();
-                if spaces.read_with(&app, |s, _| s.machines().len()) == 1 {
+                if spaces.read_with(&app, |s, _| s.organizations().len()) == 1 {
                     break;
                 }
                 assert!(Instant::now() < deadline, "fixture space did not settle");
