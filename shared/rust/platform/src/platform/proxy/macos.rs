@@ -51,6 +51,7 @@ unsafe extern "C" {
     static kCFProxyTypeHTTPS: CFStringRef;
     static kCFProxyTypeAutoConfigurationURL: CFStringRef;
     static kCFProxyTypeAutoConfigurationJavaScript: CFStringRef;
+    #[cfg(target_os = "macos")]
     static kCFNetworkProxiesProxyAutoConfigEnable: CFStringRef;
     #[cfg(target_os = "macos")]
     static kCFNetworkProxiesProxyAutoDiscoveryEnable: CFStringRef;
