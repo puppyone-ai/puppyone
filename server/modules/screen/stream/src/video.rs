@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use webrtc::{
     rtp::{
+        packet::Packet,
         packetizer::{new_packetizer, Packetizer},
         sequence::new_random_sequencer,
     },
@@ -58,6 +59,11 @@ impl VideoSender {
         })
     }
 
+    fn packetize(&mut self, frame: Vec<u8>, captured: Instant) -> Result<Vec<Packet>> {
+        self.packetizer.skip_samples(self.clock.advance(captured));
+        Ok(self.packetizer.packetize(&Bytes::from(frame), 0)?)
+    }
+
     pub(crate) async fn send(&mut self, frame: Vec<u8>, captured: Instant) -> Result<bool> {
         // One track per peer, no unbounded frame queue. Paused bindings must
         // not consume packet sequence numbers or claim delivery to the source.
@@ -65,8 +71,7 @@ impl VideoSender {
             if self.track.all_binding_paused().await {
                 return Ok(false);
             }
-            self.packetizer.skip_samples(self.clock.advance(captured));
-            let packets = self.packetizer.packetize(&Bytes::from(frame), 0)?;
+            let packets = self.packetize(frame, captured)?;
             if packets.is_empty() {
                 return Ok(false);
             }

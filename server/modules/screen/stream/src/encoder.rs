@@ -135,35 +135,23 @@ impl H264Encoder {
         self.bitrate_kbps
     }
 
-    /// Reconfigures encoder target bitrate in place (zero reopen, zero frame drop).
+    /// Apply a target only when the backend accepts it. OpenH264 currently
+    /// requires an encoder rebuild. VideoToolbox and x264 reconfigure in place.
     pub fn set_bitrate(&mut self, bitrate_kbps: u32) -> bool {
         let target = bitrate_kbps.clamp(400, 8000);
         if target == self.bitrate_kbps {
             return false;
         }
-        #[cfg(target_os = "linux")]
-        {
-            if self.native.set_bitrate(target) {
-                self.bitrate_kbps = target;
-                return true;
-            }
-            return false;
-        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let changed = self.native.set_bitrate(target);
         #[cfg(target_os = "windows")]
-        {
-            if self.native.set_bitrate(self.fps, target) {
-                self.bitrate_kbps = target;
-                return true;
-            }
-            return false;
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-        {
-            #[cfg(target_os = "macos")]
-            self.native.set_bitrate(target);
+        let changed = self.native.set_bitrate(self.fps, target);
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        let changed = false;
+        if changed {
             self.bitrate_kbps = target;
-            true
         }
+        changed
     }
 
     /// Re-opens the encoder cleanly when XRandR / SetDesktopSize changes dimensions.

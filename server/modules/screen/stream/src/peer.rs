@@ -568,9 +568,16 @@ fn capture_and_encode_loop(
 
             if idr || changed || do_refine || do_keepalive {
                 let annex_b = encoder.encode_frame(&frame, idr, do_refine)?;
-                let sent = !annex_b.is_empty() && rt.block_on(video.send(annex_b, now))?;
-                previous.recycle(frame.pixels, sent, &mut scratch);
-                if !sent {
+                // Return the surface to the capture pool before waiting on
+                // the network. A paused or skipped write forces an IDR retry.
+                previous.recycle(frame.pixels, !annex_b.is_empty(), &mut scratch);
+                if annex_b.is_empty() {
+                    // A rate controller may intentionally skip a frame. A
+                    // missed keyframe must still be retried on the next tick.
+                    if idr {
+                        force_idr.store(true, Ordering::Release);
+                    }
+                } else if !rt.block_on(video.send(annex_b, now))? {
                     force_idr.store(true, Ordering::Release);
                 } else {
                     last_sent = now;
