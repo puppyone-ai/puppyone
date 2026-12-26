@@ -1,10 +1,10 @@
 //! An Agent engine in the App's own process, for tests and development
 //! captures only (a capture must leave no Host behind): started when a
 //! window first needs it, and drained before the app quits. The App itself
-//! reaches the PuppyOne Host's engine (`hosts::connect_host_window`).
-use puppyone_server::host::channel1::HostAgentSessionService;
+//! reaches the PuppyOne Server's engine (`hosts::connect_server_window`).
+use puppyone_server::runtime::channel1::AgentSessionService;
 use gpui::{App, Global};
-use po_providers::{AgentHostHandle, AgentHostOptions, start_production_host};
+use po_providers::{AgentHostHandle, AgentHostOptions, start_production_server};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,20 +13,20 @@ const QUIT_DRAIN: Duration = Duration::from_secs(10);
 
 struct AgentHostGlobal {
     _handle: AgentHostHandle,
-    channel1: Arc<HostAgentSessionService>,
+    channel1: Arc<AgentSessionService>,
 }
 
 impl Global for AgentHostGlobal {}
 
-fn ensure_global(cx: &mut App) -> Result<Arc<HostAgentSessionService>, String> {
+fn ensure_global(cx: &mut App) -> Result<Arc<AgentSessionService>, String> {
     if let Some(global) = cx.try_global::<AgentHostGlobal>() {
         return Ok(global.channel1.clone());
     }
-    crate::features::hosts::install_host_bootstrap();
-    let model_connections = crate::features::hosts::downcast_model_service(
+    crate::features::computers::install_server_bootstrap();
+    let model_connections = crate::features::computers::downcast_model_service(
         crate::features::model_connections::service(cx),
     );
-    let handle = start_production_host(AgentHostOptions {
+    let handle = start_production_server(AgentHostOptions {
         user_data_path: crate::platform::data_dir(),
         compute_account: None,
         model_connections: model_connections.clone(),
@@ -38,11 +38,11 @@ fn ensure_global(cx: &mut App) -> Result<Arc<HostAgentSessionService>, String> {
         records: Default::default(),
     })
     .map_err(|error| error.to_string())?;
-    let executor = puppyone_server::host::agent_executor::build_local_host_agent_executor_with_models(
+    let executor = puppyone_server::runtime::agent_executor::build_local_host_agent_executor_with_models(
         handle.clone(),
         model_connections,
     );
-    let channel1 = Arc::new(HostAgentSessionService::new_local(executor));
+    let channel1 = Arc::new(AgentSessionService::new_local(executor));
     let drain = handle.clone();
     cx.on_app_quit(move |_| {
         // GPUI waits only briefly for quit handlers; the drain blocks the
@@ -67,8 +67,8 @@ fn ensure_global(cx: &mut App) -> Result<Arc<HostAgentSessionService>, String> {
 }
 
 /// In-process local Channel 1 service for tests and development captures,
-/// sharing the same [`AgentHostHandle`] and wire service as `puppyone-host`.
-pub fn in_process_channel1_service(cx: &mut App) -> Result<Arc<HostAgentSessionService>, String> {
+/// sharing the same [`AgentHostHandle`] and wire service as `puppyone-server`.
+pub fn in_process_channel1_service(cx: &mut App) -> Result<Arc<AgentSessionService>, String> {
     ensure_global(cx)
 }
 
@@ -76,11 +76,11 @@ pub fn in_process_channel1_service(cx: &mut App) -> Result<Arc<HostAgentSessionS
 /// host.
 #[cfg(test)]
 pub fn install_for_test(handle: AgentHostHandle, cx: &mut App) {
-    let executor = puppyone_server::host::agent_executor::build_local_host_agent_executor_with_models(
+    let executor = puppyone_server::runtime::agent_executor::build_local_host_agent_executor_with_models(
         handle.clone(),
         None,
     );
-    let channel1 = Arc::new(HostAgentSessionService::new_local(executor));
+    let channel1 = Arc::new(AgentSessionService::new_local(executor));
     cx.set_global(AgentHostGlobal {
         _handle: handle,
         channel1,

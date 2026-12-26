@@ -1,6 +1,6 @@
 //! The user's own CLIs (Claude Code, Codex, GitHub Copilot) on each cloud
 //! computer, driven by core's [`ComputerAgents`], as on desktop: every new
-//! cloud computer runs a PuppyOne Host that keeps the CLIs installed and runs
+//! cloud computer runs a PuppyOne Server that keeps the CLIs installed and runs
 //! them; the phone reaches that Host to learn which are signed in there and
 //! what models they offer, and its chats with them run there.
 //!
@@ -31,7 +31,7 @@ use po_contracts::wake::Wake;
 use po_platform::localization::{Arg, tf};
 use po_workspace::cloud::auth::Cancellation;
 use po_workspace::workspace::cloud::{agent_compute_api, services};
-use po_workspace::workspace::hosts::remote::{BrokerCloud, Hosts};
+use po_workspace::workspace::hosts::remote::{BrokerCloud, ServerConnections};
 
 use crate::Shared;
 
@@ -200,8 +200,8 @@ pub(crate) struct AgentsCore {
     agents: Mutex<ComputerAgents>,
     access: Mutex<Option<AccessProvider>>,
     listener: Mutex<Option<Arc<ListenerHandle>>>,
-    /// The signed-in account's way to its computers' Hosts, and whose it is.
-    hosts: Mutex<Option<(String, Arc<Hosts>)>>,
+    /// The signed-in account's way to its computers' ServerConnections, and whose it is.
+    hosts: Mutex<Option<(String, Arc<ServerConnections>)>>,
     watches: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
 }
 
@@ -529,12 +529,12 @@ impl AgentsCore {
         }
     }
 
-    /// The account's way to its computers' Hosts (one pool per sign-in).
+    /// The account's way to its computers' ServerConnections (one pool per sign-in).
     fn hosts_for(
         &self,
         shared: &Shared,
         binding: &po_workspace::cloud::auth::model::Binding,
-    ) -> Arc<Hosts> {
+    ) -> Arc<ServerConnections> {
         let authority = format!(
             "{}|{}|{}",
             binding.environment.api(),
@@ -548,7 +548,7 @@ impl AgentsCore {
             }
             hosts.close_all();
         }
-        let hosts = Hosts::new(Arc::new(BrokerCloud {
+        let hosts = ServerConnections::new(Arc::new(BrokerCloud {
             broker: shared.broker.clone(),
             binding: binding.clone(),
             cancel: Cancellation::default(),
@@ -559,7 +559,7 @@ impl AgentsCore {
 }
 
 /// The signed-in account's [`Access`] to its cloud computers: their Cloud
-/// status and the way to their Hosts.
+/// status and the way to their ServerConnections.
 pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
     let binding = shared.broker.signed_in_binding()?;
     let client = agent_compute_api::Client::new(Arc::new(services::BrokerTransport {

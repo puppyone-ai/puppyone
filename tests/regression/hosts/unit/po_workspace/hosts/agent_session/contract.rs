@@ -23,8 +23,8 @@ use crate::agent::contract::dto::{
 };
 use crate::agent::contract::session_port::{
     ArtifactKind, ArtifactSource, AttachmentKind, BackgroundProcessInfo, BackgroundProcessOutput,
-    BackgroundProcessState, DurableRun, DurableRunState, DurableToolCall, HostManagedComputeInfo,
-    HostModelConnectionInfo, InlineAttachment, InputPart, MachineCapabilities,
+    BackgroundProcessState, DurableRun, DurableRunState, DurableToolCall, ServerManagedComputeInfo,
+    ServerModelConnectionInfo, InlineAttachment, InputPart, MachineCapabilities,
     ModelConnectionsRead, ProviderAccountStatus, ProviderBillingMode, ProviderCapability,
     QuestionAnswerEntry, RunArtifact, RunEvent, RunEventKind, SessionControlAction,
     SessionPortError, SessionPortErrorCode, SessionSummary, SessionVisibility, StageReferenceInput,
@@ -783,7 +783,7 @@ fn responses() -> Vec<(&'static str, WireResponse)> {
             ok(AgentSessionResponse::ModelConnections {
                 snapshot: ModelConnectionsRead {
                     revision: 3,
-                    connections: vec![HostModelConnectionInfo {
+                    connections: vec![ServerModelConnectionInfo {
                         id: "conn-1".into(),
                         name: "OpenAI".into(),
                         driver: "openai".into(),
@@ -792,15 +792,15 @@ fn responses() -> Vec<(&'static str, WireResponse)> {
                         default_model_id: Some("gpt-5.1".into()),
                         models: vec!["gpt-5.1".into()],
                         catalog_status: "ready".into(),
-                        ..HostModelConnectionInfo::default()
+                        ..ServerModelConnectionInfo::default()
                     }],
-                    managed: HostManagedComputeInfo {
+                    managed: ServerManagedComputeInfo {
                         payments_enabled: true,
                         signed_in: true,
                         available: true,
                         reason: "ready".into(),
                         balance_micro_usd: Some(5_000_000),
-                        ..HostManagedComputeInfo::default()
+                        ..ServerManagedComputeInfo::default()
                     },
                 },
             }),
@@ -1230,7 +1230,7 @@ mod unit_tests {
     }
 
     /// The Python client only speaks v1 operations, so it works against v1
-    /// and v2 Hosts alike; the contract says which those are.
+    /// and v2 ServerConnections alike; the contract says which those are.
     #[test]
     fn the_v1_operations_need_no_newer_host() {
         for (name, request) in requests() {
@@ -1243,7 +1243,7 @@ mod unit_tests {
         }
     }
 
-    /// `capabilities` as Hosts before the per-runtime fields typed it.
+    /// `capabilities` as ServerConnections before the per-runtime fields typed it.
     #[derive(Debug, serde::Deserialize, PartialEq)]
     #[serde(tag = "op", rename_all = "snake_case")]
     enum HostBeforeRuntimeFields {

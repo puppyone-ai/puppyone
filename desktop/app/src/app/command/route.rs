@@ -750,7 +750,7 @@ impl Shell {
                         if command == Command::Undo {
                             d.dismiss_local_overwrite_notice();
                         }
-                        d.outgoing.push(crate::documents::HostMessage::History {
+                        d.outgoing.push(crate::documents::ServerMessage::History {
                             id,
                             redo: command == Command::Redo,
                         })

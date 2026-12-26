@@ -1,4 +1,4 @@
-//! Shared helper entry points for the desktop and standalone Host binaries.
+//! Shared helper entry points for the desktop and standalone Server binaries.
 mod platform;
 mod service;
 mod session;

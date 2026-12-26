@@ -63,7 +63,7 @@ fn a_host_shares_only_inside_the_rollout() {
 #[test]
 fn a_host_that_does_not_share_still_answers_and_refuses_sharing() {
     let temp = tempfile::tempdir().unwrap();
-    let host = HostService::new(
+    let host = ServerService::new(
         state_dir(temp.path()),
         vec![],
         "0.6.0",
@@ -116,7 +116,7 @@ fn a_host_that_does_not_share_still_answers_and_refuses_sharing() {
 fn a_second_host_leaves_the_serving_one_alone() {
     let temp = tempfile::tempdir().unwrap();
     let dir = state_dir(temp.path());
-    let host = HostService::new(dir.clone(), vec![], "0.4.0", None, memory_keys(), None);
+    let host = ServerService::new(dir.clone(), vec![], "0.4.0", None, memory_keys(), None);
     let runtime = super::super::remote::runtime();
     let (stop, _stopped) = tokio::sync::mpsc::unbounded_channel();
     runtime.spawn(control::serve(dir.clone(), host, stop));
@@ -127,12 +127,12 @@ fn a_second_host_leaves_the_serving_one_alone() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let token = std::fs::read_to_string(control::paths(&dir).1).unwrap();
-    let second = HostProcessOptions {
+    let second = ServerProcessOptions {
         gated: false,
         keys: memory_keys(),
-        ..HostProcessOptions::default()
+        ..ServerProcessOptions::default()
     };
-    assert_eq!(run_host(temp.path(), "0.4.0", second), 0);
+    assert_eq!(run_server(temp.path(), "0.4.0", second), 0);
     // The serving host kept its token: nothing replaced it.
     assert_eq!(
         std::fs::read_to_string(control::paths(&dir).1).unwrap(),
@@ -143,8 +143,8 @@ fn a_second_host_leaves_the_serving_one_alone() {
 #[test]
 fn concurrent_host_launch_elects_one_owner_until_shutdown() {
     let root = tempfile::tempdir().unwrap();
-    let first = claim_host(root.path()).unwrap().unwrap();
-    assert!(claim_host(root.path()).unwrap().is_none());
+    let first = claim_server(root.path()).unwrap().unwrap();
+    assert!(claim_server(root.path()).unwrap().is_none());
     let dir = state_dir(root.path());
     let reporter = claim_reporter(&dir).unwrap().unwrap();
     assert!(claim_reporter(&dir).unwrap().is_none());
@@ -157,9 +157,9 @@ fn concurrent_host_launch_elects_one_owner_until_shutdown() {
     drop(reporter);
     assert!(claim_reporter(&dir).unwrap().is_some());
     let other = tempfile::tempdir().unwrap();
-    assert!(claim_host(other.path()).unwrap().is_some());
+    assert!(claim_server(other.path()).unwrap().is_some());
     drop(first);
-    assert!(claim_host(root.path()).unwrap().is_some());
+    assert!(claim_server(root.path()).unwrap().is_some());
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn a_profile_switch_cannot_launch_two_engines_for_one_identity() {
     let first = claim_profile(&legacy, root.path()).unwrap().unwrap();
     assert!(claim_profile(&current, root.path()).unwrap().is_none());
     // An older launcher still contends on the actual data root.
-    assert!(claim_host(&legacy).unwrap().is_none());
+    assert!(claim_server(&legacy).unwrap().is_none());
     drop(first);
     assert!(claim_profile(&current, root.path()).unwrap().is_some());
 }

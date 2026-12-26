@@ -87,7 +87,7 @@ impl AgentClient {
         let sid = session_id.clone();
         let (header, runs) = self.with_client(|c| async move { c.session_runs(sid).await })?;
         self.shared.sessions.install_listing(session_id, &runs);
-        // Older Hosts: use an exact entry from the same authorized folder,
+        // Older ServerConnections: use an exact entry from the same authorized folder,
         // never the first available Agent or a possibly mislabelled last run.
         let summary = match header {
             Some(header) => Some(header),

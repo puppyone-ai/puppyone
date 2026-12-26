@@ -15,13 +15,13 @@ use crate::agent::contract::session_port::{
 };
 use serde::{Deserialize, Serialize};
 
-/// SSH subsystem name for Channel 1 on PuppyOne Host (peer of `puppyone-files`).
+/// SSH subsystem name for Channel 1 on PuppyOne Server (peer of `puppyone-files`).
 pub const AGENT_SESSION_SUBSYSTEM: &str = super::super::protocol::AGENT_SESSION_SUBSYSTEM;
 
 /// Current Channel 1 wire protocol version advertised by this Host.
 pub const AGENT_SESSION_PROTOCOL_VERSION: u32 = CHANNEL1_PROTOCOL_VERSION;
 
-/// Original Channel 1 v1 operation names (supported by all v1 and v2 Hosts).
+/// Original Channel 1 v1 operation names (supported by all v1 and v2 ServerConnections).
 pub const AGENT_SESSION_V1_OPS: &[&str] = &[
     "capabilities",
     "list_sessions",
@@ -342,7 +342,7 @@ pub enum AgentSessionResponse {
     },
     Runs {
         /// Authoritative session identity, even when no turns are present.
-        /// Older Hosts only sent `runs`.
+        /// Older ServerConnections only sent `runs`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<SessionSummary>,
         runs: Vec<DurableRun>,

@@ -31,11 +31,11 @@ use crate::agent::contract::session_port::{
 use crate::features::chat_session::domain::session_controls::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
 };
-use crate::features::session_ports::host::{CatalogUpdates, HostCatalog, AgentClient};
+use crate::features::session_ports::host::{CatalogUpdates, AgentCatalogStream, AgentClient};
 use crate::workspace::cloud::agent_compute_api::{CatalogAgent, Client, PersonalAgentWorkbench};
 use crate::workspace::cloud::services::Error as ServiceError;
 use crate::workspace::hosts::protocol::sign_in_launcher;
-use crate::workspace::hosts::remote::Hosts;
+use crate::workspace::hosts::remote::ServerConnections;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -47,11 +47,11 @@ fn canonical(agent: &str) -> String {
 }
 
 /// What a job needs to reach the person's cloud computers: their Cloud
-/// status and the way to their computers' Hosts.
+/// status and the way to their computers' ServerConnections.
 #[derive(Clone)]
 pub struct Access {
     pub client: Client,
-    pub hosts: Arc<Hosts>,
+    pub hosts: Arc<ServerConnections>,
 }
 
 /// What a call asks of its host once the state has changed.
@@ -123,7 +123,7 @@ const LISTED_CHATS: usize = 50;
 /// A reached computer: its Host, what it runs and its chats.
 struct Reached {
     host: CloudComputerHost,
-    catalog: HostCatalog,
+    catalog: AgentCatalogStream,
     chats: Option<Vec<SessionSummary>>,
 }
 
@@ -231,7 +231,7 @@ pub struct Computer {
     /// ..., `host`).
     pub phase: Arc<Mutex<Option<String>>>,
     pub reach_started_at: Option<Instant>,
-    /// The computer's enrolled PuppyOne Host device id, once learned from
+    /// The computer's enrolled PuppyOne Server device id, once learned from
     /// status or reach (used to read persisted history without waking).
     pub host_device_id: Option<String>,
     /// What its Host runs, once reached.

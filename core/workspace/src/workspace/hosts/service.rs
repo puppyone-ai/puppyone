@@ -1,4 +1,4 @@
-//! PuppyOne Host (`host-service/service.mjs`): what serves this computer's
+//! PuppyOne Server (`host-service/service.mjs`): what serves this computer's
 //! shared folders to the owner's other computers. It owns the device key,
 //! the folder registry (folder ID → local root, kept only here), the file
 //! service, remote execution and the outbound device connection, and keeps
@@ -15,7 +15,7 @@ use super::{
     identity::{DeviceIdentity, KeyStore, Owner},
     registry::{Execution, Registry, Shared},
     remote::runtime,
-    ssh::{Authorities, HostIdentity, HostSsh},
+    ssh::{Authorities, ServerIdentity, ServerSsh},
 };
 use russh::keys::PublicKey;
 use serde::{Deserialize, Serialize};
@@ -166,7 +166,7 @@ struct Services {
     owner: Arc<Mutex<Option<Owner>>>,
     connector: Connector,
     authorities: Arc<CachedAuthorities>,
-    ssh: Mutex<Option<HostSsh>>,
+    ssh: Mutex<Option<ServerSsh>>,
 }
 
 pub type Notify = Arc<dyn Fn(&str, Value) + Send + Sync>;
@@ -179,7 +179,7 @@ pub const SHARING_UNAVAILABLE: &str = "Other computers is unavailable in this bu
 pub type Gateways = Arc<dyn Fn(&str) -> Arc<dyn Gateway> + Send + Sync>;
 pub type Keys = Arc<dyn Fn() -> Box<dyn KeyStore> + Send + Sync>;
 
-pub struct HostService {
+pub struct ServerService {
     dir: PathBuf,
     keys: Keys,
     gateways: Gateways,
@@ -190,7 +190,7 @@ pub struct HostService {
     git: Option<Arc<super::git::GitService>>,
     supported: FolderAccess,
     authority: super::access::AgentAuthority,
-    modules: super::process::HostModules,
+    modules: super::process::ServerModules,
     personal_home: Option<PathBuf>,
     channel1: Mutex<Option<Arc<dyn super::agent_session::Channel1Handler>>>,
     app_version: String,
@@ -212,7 +212,7 @@ fn search_path() -> String {
         .into_owned()
 }
 
-impl HostService {
+impl ServerService {
     /// The host for `dir` (its state), with `app_data` hidden from the folder
     /// tier. `gateways` and `keys` are the real ones outside tests.
     pub fn new(
@@ -242,7 +242,7 @@ impl HostService {
     pub fn for_enrollment(
         dir: PathBuf,
         app_version: &str,
-        options: &super::process::HostProcessOptions,
+        options: &super::process::ServerProcessOptions,
     ) -> Arc<Self> {
         Self::with_access(
             dir,
@@ -269,7 +269,7 @@ impl HostService {
         sandbox: Option<Mechanism>,
         supported: FolderAccess,
         authority: super::access::AgentAuthority,
-        modules: super::process::HostModules,
+        modules: super::process::ServerModules,
     ) -> Arc<Self> {
         let sandbox = sandbox.map(|mechanism| {
             Arc::new(FolderSandbox::with_mechanism(
@@ -590,8 +590,8 @@ impl HostService {
             authorities.fetch().await;
         });
         *services.owner.lock().unwrap() = Some(owner.clone());
-        let mut ssh = HostSsh::new(
-            Arc::new(HostIdentity {
+        let mut ssh = ServerSsh::new(
+            Arc::new(ServerIdentity {
                 account: owner.account_id.clone(),
                 device: owner.device_id.clone(),
                 key,
@@ -727,7 +727,7 @@ impl HostService {
             "tunnels": tunnels, "lastAccessAt": last_access,
             "running": services
                 .as_ref()
-                .and_then(|s| s.ssh.lock().unwrap().as_ref().map(HostSsh::running))
+                .and_then(|s| s.ssh.lock().unwrap().as_ref().map(ServerSsh::running))
                 .unwrap_or_default(),
             "paused": sharing.paused, "active": sharing.active, "deployment": sharing.deployment,
             "homePending": services.as_ref().is_some_and(|s| s.home_pending.load(std::sync::atomic::Ordering::Acquire)),

@@ -3,8 +3,8 @@ use po_workspace::workspace::hosts::{
         Output, Target,
         cli::{Listing, parse_execute, write_list},
     },
-    lines::HostError,
-    remote::{Device, Hosts},
+    lines::ServerError,
+    remote::{Device, ServerConnections},
 };
 use std::io::{self, IsTerminal, Write};
 
@@ -129,7 +129,7 @@ fn choose_project(labels: &[String], err: &mut impl Write) -> Option<usize> {
 
 const UNKNOWN: &str = "Command outcome unknown. Do not retry automatically.";
 
-fn failure(error: HostError) -> String {
+fn failure(error: ServerError) -> String {
     if error.outcome_unknown {
         UNKNOWN.to_owned()
     } else {
@@ -138,7 +138,7 @@ fn failure(error: HostError) -> String {
 }
 
 pub(super) async fn execute(
-    hosts: &Hosts,
+    hosts: &ServerConnections,
     action: Action<'_>,
     out: &mut impl Write,
     err: &mut impl Write,

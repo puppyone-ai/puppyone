@@ -317,7 +317,7 @@ fn computer_picker_in_reply_keeps_the_editor_in_place_and_offers_local_files(
 #[gpui::test]
 fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mut TestAppContext) {
     use crate::features::chat_session::computers::LauncherSubmission;
-    use crate::features::{cloud::account, flags, hosts};
+    use crate::features::{cloud::account, flags, computers};
     let mut caps = super::combined::models();
     caps.supported_ops.push("chat_computers".into());
     let (chat, cx) = setup_on(cx, caps, None);
@@ -329,8 +329,8 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
             "folders":[{"name":"Project","id":"11111111-1111-4111-8111-111111111111","revision":2,
             "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
         ]});
-        let pool = hosts::account_hosts(cx).unwrap();
-        hosts::global(cx).update(cx,|h,cx| {
+        let pool = computers::account_connections(cx).unwrap();
+        computers::global(cx).update(cx,|h,cx| {
             h.install_fixture(&data,"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",cx);
             h.install(pool,h.devices().to_vec(),cx);
         });
@@ -427,7 +427,7 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
 
 #[gpui::test]
 fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut TestAppContext) {
-    use crate::features::{cloud::account, flags, hosts};
+    use crate::features::{cloud::account, flags, computers};
     use crate::workspace::hosts::computer::cli::CommandAccess;
     let (chat, cx) = history(cx);
     cx.update(|_, cx| {
@@ -445,8 +445,8 @@ fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut Tes
                 {"name":"Two","id":"33333333-3333-4333-8333-333333333333","revision":2,
                 "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
         ]});
-        let pool = hosts::account_hosts(cx).unwrap();
-        hosts::global(cx).update(cx, |h, cx| {
+        let pool = computers::account_connections(cx).unwrap();
+        computers::global(cx).update(cx, |h, cx| {
             h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
             h.install(pool, h.devices().to_vec(), cx);
         });
@@ -515,7 +515,7 @@ fn computer_picker_in_reply_never_submits_an_empty_result(cx: &mut TestAppContex
 
 #[gpui::test]
 fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAppContext) {
-    use crate::features::{cloud::account, flags, hosts};
+    use crate::features::{cloud::account, flags, computers};
     let mut caps = super::combined::models();
     use crate::agent::contract::session_port::permission;
     caps.providers[0].modes = vec![permission::DEFAULT.into(), permission::UNTRUSTED.into()];
@@ -530,8 +530,8 @@ fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAp
             {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Ding","platform":"darwin",
             "state":"active","online":true,"exec_grant":"22222222-2222-4222-8222-222222222222"}
         ]});
-        let pool = hosts::account_hosts(cx).unwrap();
-        hosts::global(cx).update(cx, |h, cx| {
+        let pool = computers::account_connections(cx).unwrap();
+        computers::global(cx).update(cx, |h, cx| {
             h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
             h.install(pool, h.devices().to_vec(), cx);
         });

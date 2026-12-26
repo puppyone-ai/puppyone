@@ -3,11 +3,11 @@ use po_client::features::session_ports::cloud_computer::Access;
 use po_contracts::agent::contract::session_port::{
     ProviderCapability, ProviderModelInfo, SessionPortError, SubmitTurn,
 };
-use po_workspace::workspace::hosts::remote::Hosts;
+use po_workspace::workspace::hosts::remote::ServerConnections;
 use po_workspace::workspace::hosts::testing::{ACCOUNT, FOLDER, Fake, agent_peer, fake};
 
-fn choice(provider: &str) -> HostAgentChoice {
-    HostAgentChoice {
+fn choice(provider: &str) -> ServerAgentChoice {
+    ServerAgentChoice {
         provider: provider.into(),
         model: None,
         effort: None,
@@ -40,7 +40,7 @@ fn phone(host: Arc<Fake>) -> Mobile {
     });
     let access = Access {
         client: agents::capture_access(&shared).unwrap().client,
-        hosts: Hosts::new(host),
+        hosts: ServerConnections::new(host),
     };
     shared
         .agents
@@ -184,7 +184,7 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     let default = catalog.draft_default().unwrap();
     assert_eq!(default.provider, "antigravity");
     assert_eq!(default.model.as_deref(), Some("model-b"));
-    let selected = HostAgentChoice {
+    let selected = ServerAgentChoice {
         provider: agents[1].id.clone(),
         model: Some("model-b".into()),
         effort: Some("high".into()),
@@ -193,15 +193,15 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     assert!(catalog.selection(Some(selected.clone()), false).is_some());
     for invalid in [
         choice("gone"),
-        HostAgentChoice {
+        ServerAgentChoice {
             model: Some("gone".into()),
             ..selected.clone()
         },
-        HostAgentChoice {
+        ServerAgentChoice {
             effort: Some("gone".into()),
             ..selected.clone()
         },
-        HostAgentChoice {
+        ServerAgentChoice {
             mode: Some("gone".into()),
             ..selected.clone()
         },

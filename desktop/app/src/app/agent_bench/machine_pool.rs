@@ -6,7 +6,7 @@
 //!    from `(broker, binding, project_id)` with `workbench: None` via
 //!    [`MachinePool::register_control_plane`]. Every Cloud Computer chat
 //!    (built-in PuppyOne Agent and pinned CLIs) runs through the computer's
-//!    PuppyOne Host (`CloudComputerSessionPort`).
+//!    PuppyOne Server (`CloudComputerSessionPort`).
 //! 2. **Compute / Sandbox Plane (`ConnectionState`)**: explicit per-machine
 //!    sandbox FSM (`Cold/Sleeping -> Connecting(gen)/Waking -> Live | Failed`)
 //!    driven only by explicit compute intents (`NewChat`, debounced `Typing`,
@@ -23,7 +23,7 @@ use crate::features::cloud::agent_compute::built_in_agent;
 use crate::features::session_ports::{AgentClient, LazyRemoteAgentSessionPort};
 use crate::wake::Wake;
 use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment};
-use crate::workspace::hosts::remote::Hosts;
+use crate::workspace::hosts::remote::ServerConnections;
 use gpui::{App, AppContext, Entity, Window};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -394,7 +394,7 @@ impl MachinePool {
     /// PuppyOne lists over Channel 1, through the session port alone.
     pub(crate) fn remote_host_history(
         &self,
-        hosts: Arc<Hosts>,
+        hosts: Arc<ServerConnections>,
         folder_id: &str,
         device_name: &str,
         window: &mut Window,

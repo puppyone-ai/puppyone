@@ -1,7 +1,7 @@
 //! The Agents every cloud computer keeps (the built-in PuppyOne Agent plus
 //! the catalog's third-party CLIs), and how the apps name them.
 //!
-//! Every new cloud computer runs a PuppyOne Host: the built-in Agent runs
+//! Every new cloud computer runs a PuppyOne Server: the built-in Agent runs
 //! directly on that Host with managed billing (no CLI sign-in needed), while
 //! the catalog's cloud CLIs (Codex, Claude Code, GitHub Copilot) are installed
 //! by the Host at pinned versions and each signs in on the computer with its

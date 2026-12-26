@@ -1,6 +1,6 @@
 use super::super::{
     identity::MemoryKeys,
-    ssh::{Access, Authorities, HostIdentity, new_key, public_line},
+    ssh::{Access, Authorities, ServerIdentity, new_key, public_line},
 };
 use super::*;
 use russh::keys::{PublicKey, ssh_key::certificate::CertType};
@@ -110,8 +110,8 @@ fn the_device_connection_serves_ssh_tunnels_for_shared_folders() {
     });
     let ca = new_key();
     let key = identity.key(&owner).unwrap();
-    let mut ssh = HostSsh::new(
-        Arc::new(HostIdentity {
+    let mut ssh = ServerSsh::new(
+        Arc::new(ServerIdentity {
             account: ACCOUNT.into(),
             device: DEVICE.into(),
             key: key.clone(),
@@ -310,7 +310,7 @@ type CloudSide = tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>;
 struct Rig {
     connector: Connector,
     owner: Owner,
-    ssh: HostSsh,
+    ssh: ServerSsh,
     folder: String,
     gateway: Arc<Scripted>,
     ends: std::sync::mpsc::Receiver<tokio::io::DuplexStream>,
@@ -358,8 +358,8 @@ fn rig_retrying(silent: Duration, retry: Duration) -> Rig {
         ends: Mutex::new(sender),
     });
     let key = identity.key(&owner).unwrap();
-    let ssh = HostSsh::new(
-        Arc::new(HostIdentity {
+    let ssh = ServerSsh::new(
+        Arc::new(ServerIdentity {
             account: ACCOUNT.into(),
             device: DEVICE.into(),
             key,

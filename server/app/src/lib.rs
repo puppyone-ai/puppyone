@@ -1,11 +1,11 @@
-//! Host entry points shared by Desktop and the standalone binary.
+//! Server entry points shared by Desktop and the standalone binary.
 //! Only the composition root selects modules. Protocol and app versions
-//! remain independent of the Host release.
+//! remain independent of the Server release.
 #[cfg(not(any(feature = "execute", feature = "screen")))]
 compile_error!("Host requires at least one module (execute or screen)");
 
-pub use po_server_runtime::config::{HostConfig, KeyStorage, Records};
-use po_workspace::workspace::hosts::process::HostModules;
+pub use po_server_runtime::config::{ServerConfig, KeyStorage, Records};
+use po_workspace::workspace::hosts::process::ServerModules;
 #[cfg(feature = "execute")]
 use std::sync::Arc;
 #[cfg(not(feature = "agent-runtime"))]
@@ -14,9 +14,9 @@ pub mod pairing;
 pub const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Preserve existing library paths for Desktop and integration tests.
-pub mod host {
+pub mod runtime {
     #[cfg(feature = "agent-runtime")]
-    pub use po_server_agent_runtime::host::{
+    pub use po_server_agent_runtime::runtime::{
         agent_executor, channel1, model_access, publish, records, session_statuses, steward,
     };
     pub use po_server_runtime::{config, enrollment, file_keys};
@@ -28,28 +28,28 @@ pub mod host {
 }
 
 #[cfg(feature = "agent-runtime")]
-pub use po_server_agent_runtime::host::serve::Seams;
+pub use po_server_agent_runtime::runtime::serve::Seams;
 #[cfg(not(feature = "agent-runtime"))]
 #[derive(Default)]
 struct Seams {}
 
-pub fn run(config: &HostConfig) -> i32 {
+pub fn run(config: &ServerConfig) -> i32 {
     start(config, Seams::default(), false)
 }
 
 /// Run until the control socket or an OS stop signal requests shutdown.
-pub fn run_process(config: &HostConfig) -> i32 {
+pub fn run_process(config: &ServerConfig) -> i32 {
     start(config, Seams::default(), true)
 }
 
 #[cfg(feature = "agent-runtime")]
-pub fn run_with(config: &HostConfig, seams: Seams) -> i32 {
+pub fn run_with(config: &ServerConfig, seams: Seams) -> i32 {
     start(config, seams, false)
 }
 
-/// The single composition root for both standalone and embedded Hosts.
-pub fn modules() -> HostModules {
-    HostModules {
+/// The single composition root for both standalone and embedded ServerConnections.
+pub fn modules() -> ServerModules {
+    ServerModules {
         host_version: Some(HOST_VERSION),
         #[cfg(feature = "execute")]
         execute: Some(Arc::new(po_server_execute::NativeShell)),
@@ -75,16 +75,16 @@ pub fn modules() -> HostModules {
     }
 }
 
-fn start(config: &HostConfig, seams: Seams, stop_on_signals: bool) -> i32 {
+fn start(config: &ServerConfig, seams: Seams, stop_on_signals: bool) -> i32 {
     po_server_runtime::start(config, modules(), stop_on_signals, |options, machine| {
         #[cfg(feature = "agent-runtime")]
         {
-            po_server_agent_runtime::host::serve::serve(config, options, machine, seams)
+            po_server_agent_runtime::runtime::serve::serve(config, options, machine, seams)
         }
         #[cfg(not(feature = "agent-runtime"))]
         {
             let _ = (machine, seams);
-            po_workspace::workspace::hosts::process::run_host(
+            po_workspace::workspace::hosts::process::run_server(
                 &config.data_dir,
                 &config.version,
                 options,

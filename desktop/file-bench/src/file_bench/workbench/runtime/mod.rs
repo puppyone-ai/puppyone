@@ -3,7 +3,7 @@
 //! A document host is retained until an explicit, successfully drained close.
 use super::catalog::{Input, Workbench, resource_key};
 use crate::{
-    documents::{ClientMessage, Documents, HostMessage, Intent},
+    documents::{ClientMessage, Documents, ServerMessage, Intent},
     model::Node,
     wake::Wake,
     workspace,

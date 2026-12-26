@@ -18,7 +18,7 @@ const WRITE_TOOLS: [&str; 2] = ["edit", "write"];
 const PUBLISH_GIT_TOOL: &str = "publishtogit";
 
 /// Optional host-installed publisher for `publish_to_git` (used on headless
-/// cloud computer Hosts so Git publication signs through the Cloud's
+/// cloud computer ServerConnections so Git publication signs through the Cloud's
 /// `WorkspaceGit.publish` endpoint with `ProjectWriteLease` + ref CAS).
 pub type GitPublisher = Arc<dyn Fn(&Path, &Value) -> Result<(String, Value), String> + Send + Sync>;
 
@@ -35,7 +35,7 @@ pub fn set_git_publisher(publisher: Option<GitPublisher>) -> Option<GitPublisher
 
 /// Installs (or clears) a `publish_to_git` handler scoped to a Host's
 /// `data_dir` (matched against the kernel's `PUPPYONE_AGENT_HOME` profile path),
-/// isolating concurrent Hosts in the same process.
+/// isolating concurrent ServerConnections in the same process.
 pub fn set_git_publisher_for_data_dir(
     data_dir: PathBuf,
     publisher: Option<GitPublisher>,

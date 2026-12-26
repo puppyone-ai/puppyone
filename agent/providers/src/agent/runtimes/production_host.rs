@@ -39,7 +39,7 @@ pub struct AgentHostOptions {
 }
 
 /// Installs the products and starts the engine with them.
-pub fn start_production_host(options: AgentHostOptions) -> AgentResult<AgentHostHandle> {
+pub fn start_production_server(options: AgentHostOptions) -> AgentResult<AgentHostHandle> {
     super::catalog::install();
     let model_connections = options.model_connections.clone();
     let handle = AgentHostHandle::start(Box::new(move |roots| {

@@ -84,7 +84,7 @@ impl CloudScreen {
                 return;
             };
             let Some(peer) =
-                crate::features::hosts::current(cx).and_then(|c| c.other_device(device))
+                crate::features::computers::current(cx).and_then(|c| c.other_device(device))
             else {
                 return;
             };

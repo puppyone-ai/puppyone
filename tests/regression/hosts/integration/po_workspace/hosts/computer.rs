@@ -7,7 +7,7 @@ use std::sync::Arc;
 async fn desktop_and_computer_do_not_share_authority() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     let device = hosts.catalog().await.unwrap().remove(0);
     let selected = Target::resolve(&device, FOLDER).unwrap();
     let desktop = hosts.access(FOLDER).await.unwrap();
@@ -31,7 +31,7 @@ async fn command_runs_once_in_selected_folder_preserving_arguments_and_streams()
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("test"), "hello").unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     let device = hosts.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
     let args = [
@@ -76,7 +76,7 @@ async fn command_runs_once_in_selected_folder_preserving_arguments_and_streams()
 async fn disconnect_after_stdout_is_unknown_and_never_replayed() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().to_owned());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     let device = hosts.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
     let args = ["sh", "-c", "echo started; sleep 8"].map(str::to_owned);
@@ -115,7 +115,7 @@ async fn withdrawing_shell_stops_exec_but_keeps_file_access() {
     }
     let shared = Arc::new(Shared(tempfile::tempdir().unwrap(), AtomicBool::new(true)));
     let cloud = fake_computer(DEVICE, shared.clone(), None);
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     let desktop = hosts.access(FOLDER).await.unwrap();
     let files = desktop.files().await.unwrap();
     let device = hosts.catalog().await.unwrap().remove(0);
@@ -143,7 +143,7 @@ async fn one_read_does_not_confer_other_actions_even_on_a_writable_host() {
     use crate::workspace::hosts::protocol::Request;
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(crate::platform::paths::canonical_user_path(root.path()).unwrap());
-    let hosts = Hosts::new(cloud);
+    let hosts = ServerConnections::new(cloud);
     let mut device = hosts.catalog().await.unwrap().remove(0);
     device.folders[0].is_home = true;
     assert!(Target::resolve(&device, FOLDER).is_none());
@@ -180,7 +180,7 @@ async fn one_read_does_not_confer_other_actions_even_on_a_writable_host() {
 async fn device_exec_is_opt_in_single_use_and_never_inherits_folder_authority() {
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(root.path().into());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     assert!(Target::device(&hosts.catalog().await.unwrap()[0]).is_none());
     let grant = uuid::Uuid::new_v4().to_string();
     cloud.device_exec(Some(grant.clone()));
@@ -225,7 +225,7 @@ async fn device_exec_is_opt_in_single_use_and_never_inherits_folder_authority() 
 #[tokio::test]
 async fn detached_chat_cannot_dispatch_after_dialing() {
     let root = tempfile::tempdir().unwrap();
-    let hosts = Hosts::new(fake(root.path().to_owned()));
+    let hosts = ServerConnections::new(fake(root.path().to_owned()));
     let device = hosts.catalog().await.unwrap().remove(0);
     let target = Target::resolve(&device, FOLDER).unwrap();
     let check: cli::CheckAttachment = Arc::new(|| Box::pin(async { false }));

@@ -1,7 +1,7 @@
 //! The window's handle on [`ComputerAgents`] (po-client): every cloud
 //! computer's Agent CLIs and the steps that get one ready. Core decides; this
 //! GPUI entity supplies the signed-in Cloud access and the way to the
-//! computers' Hosts, runs each [`Job`] on the background executor, hands the
+//! computers' ServerConnections, runs each [`Job`] on the background executor, hands the
 //! result back, asks a window to open a sign-in terminal on the computer
 //! ([`OpenSignIn`]) and redraws while the computer wakes.
 
@@ -179,7 +179,7 @@ impl ComputerAgentStore {
         }
         Some(Access {
             client: personal_agent_client(cx)?,
-            hosts: crate::features::hosts::account_hosts(cx)?,
+            hosts: crate::features::computers::account_connections(cx)?,
         })
     }
 

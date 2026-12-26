@@ -178,7 +178,7 @@ impl Lab {
                 editor.workbench = true;
                 editor.gate(false, dark, window, cx);
                 editor.receive(
-                    &crate::documents::HostMessage::OpenResource {
+                    &crate::documents::ServerMessage::OpenResource {
                         id: format!("reference:{name}"),
                         name: name.to_owned(),
                         path,
@@ -198,7 +198,7 @@ impl Lab {
                 editor.workbench = true;
                 editor.gate(false, dark, window, cx);
                 editor.receive(
-                    &crate::documents::HostMessage::Open {
+                    &crate::documents::ServerMessage::Open {
                         id: format!("reference:{name}"),
                         name: name.to_owned(),
                         text: text.to_owned(),

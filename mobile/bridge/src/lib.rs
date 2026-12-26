@@ -7,7 +7,7 @@
 //! - [`places`]: the account's computers (each Cloud Computer is a Cloud
 //!   Project, grouped by Space) and the Agent sessions on each.
 //! - [`chat`]: one open chat — desktop's session client over the cloud
-//!   computer's PuppyOne Host — and its conversation, projected for a phone.
+//!   computer's PuppyOne Server — and its conversation, projected for a phone.
 //! - [`files`]: a computer's files, live from its Cloud Workspace, and its
 //!   saved versions from the Control Plane.
 //! - [`screen`]: a computer's live screen over core's RFB client, and the
@@ -22,7 +22,7 @@ mod file_markup;
 mod markdown;
 mod clients;
 mod personal;
-mod host_catalog;
+mod server_catalog;
 mod places;
 mod push;
 mod runtime;
@@ -49,7 +49,7 @@ pub use markdown::{
     parse_markdown,
 };
 pub use clients::AccessDevice;
-pub use host_catalog::{HostAgent, HostAgentCatalog, HostAgentChoice, HostAgentFeed, HostAgentState};
+pub use server_catalog::{ServerAgent, ServerAgentCatalog, ServerAgentChoice, ServerAgentFeed, ServerAgentState};
 pub use personal::{
     MachineSnapshot, PersonalChatProject, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue,
     SharedFolder, SharedFolderInfo,
@@ -113,7 +113,7 @@ pub(crate) struct Shared {
     /// Each computer whose files were opened, and its saved versions.
     pub files: Mutex<std::collections::HashMap<String, files::Slot>>,
     /// The cloud computers' Agents (built-in PuppyOne Agent and pinned CLIs),
-    /// run by each computer's PuppyOne Host.
+    /// run by each computer's PuppyOne Server.
     pub agents: Arc<agents::AgentsCore>,
 }
 
@@ -268,7 +268,7 @@ impl Mobile {
     /// Opens a chat on a computer: the saved session `session_id`, or a new
     /// one when `None` (it exists once its first message is sent). When
     /// `cli_id` is `Some` (e.g. `"codex"`, `"claude"`, `"copilot"`), the chat
-    /// is with that CLI on the computer's PuppyOne Host (core's
+    /// is with that CLI on the computer's PuppyOne Server (core's
     /// `CloudComputerSessionPort`).
     pub fn open_chat(
         &self,

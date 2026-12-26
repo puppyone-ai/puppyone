@@ -1,6 +1,6 @@
 //! Intent dispatch, tab/pane focus & close lifecycle, client message routing,
 //! and quit-barrier handling for `workbench::runtime::Runtime`.
-use super::{ClientMessage, Documents, HostMessage, Intent, Runtime, Slot, SlotId, resource_key};
+use super::{ClientMessage, Documents, ServerMessage, Intent, Runtime, Slot, SlotId, resource_key};
 use crate::wake::Wake;
 use std::{ops::DerefMut, path::PathBuf};
 
@@ -300,7 +300,7 @@ impl Runtime {
             files.client(message, wake);
         }
     }
-    pub fn take_outgoing(&mut self) -> Vec<(SlotId, HostMessage)> {
+    pub fn take_outgoing(&mut self) -> Vec<(SlotId, ServerMessage)> {
         let mut messages: Vec<_> = std::mem::take(&mut self.scratch.outgoing)
             .into_iter()
             .map(|m| (0, m))

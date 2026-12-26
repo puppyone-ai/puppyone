@@ -76,7 +76,7 @@ fn a_folder_on_another_computer_reads_saves_and_watches_like_a_workspace() {
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("note.md"), "hello").unwrap();
     let cloud = fake(root.clone());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     let (workspace, listed) = open(
         hosts.clone(),
         Opened {
@@ -202,7 +202,7 @@ fn transfer_over_the_files_channel_round_trips_binary_and_removes_only_the_copie
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let local = tempfile::tempdir().unwrap();
     let cloud = fake(root.clone());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     let opened = || Opened {
         api: "https://api.puppyone.ai/api/v1".into(),
         account: ACCOUNT.into(),
@@ -213,7 +213,7 @@ fn transfer_over_the_files_channel_round_trips_binary_and_removes_only_the_copie
         writable: true,
     };
     let remote = workspace(hosts.clone(), opened()).unwrap();
-    // No advertisement (including old Hosts) means no cross-machine delete.
+    // No advertisement (including old ServerConnections) means no cross-machine delete.
     assert!(!remote.can_move_out());
     remote.list(Path::new("")).unwrap();
     assert!(remote.can_move_out());
@@ -277,7 +277,7 @@ fn transfer_between_two_ssh_hosts_dispatches_each_mutation_once_and_keeps_source
         let temp = tempfile::tempdir().unwrap();
         let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
         let relay = fake_computer(device, Arc::new(Shared(root)), None);
-        let hosts = Hosts::new(relay.clone());
+        let hosts = ServerConnections::new(relay.clone());
         let (ws, _) = open(
             hosts.clone(),
             Opened {

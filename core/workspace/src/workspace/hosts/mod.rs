@@ -1,9 +1,9 @@
-//! Folders on the owner's other computers (PuppyOne Host): the host file
+//! Folders on the owner's other computers (PuppyOne Server): the host file
 //! protocol, the host's own file service and, over SSH that ends on the
 //! host, the access side that opens those folders here.
 
 /// `HOST_DEVICES_AVAILABLE` (`shared/host-contract/rollout.mjs`, v0.4.4
-/// a0eff5ea4): the release gate the window and PuppyOne Host share. Off by
+/// a0eff5ea4): the release gate the window and PuppyOne Server share. Off by
 /// default; enable at build time with exactly `PUPPYONE_HOST_DEVICES_ENABLED=1` so a
 /// saved experiment choice cannot bypass it in default builds.
 pub const AVAILABLE: bool = build_flag_on(option_env!("PUPPYONE_HOST_DEVICES_ENABLED"));

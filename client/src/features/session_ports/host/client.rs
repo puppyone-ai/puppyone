@@ -22,8 +22,8 @@ use crate::workspace::hosts::agent_session::server::RootResolver;
 use crate::workspace::hosts::agent_session::{
     AgentSessionClient, Channel1Handler, connect_local_socket_with_welcome, server,
 };
-use crate::workspace::hosts::lines::{Allow, HostError};
-use crate::workspace::hosts::remote::{Hosts, runtime};
+use crate::workspace::hosts::lines::{Allow, ServerError};
+use crate::workspace::hosts::remote::{ServerConnections, runtime};
 use base64::Engine as _;
 use futures_util::future::BoxFuture;
 use std::collections::HashMap;
@@ -54,7 +54,7 @@ pub trait Channel1Connector: Send + Sync + 'static {
     }
 }
 
-/// Connects to this computer's local PuppyOne Host over its private `0600`
+/// Connects to this computer's local PuppyOne Server over its private `0600`
 /// Channel 1 socket (`channel1.sock` / `channel1.token`).
 pub struct LocalSocketTransport {
     data_dir: PathBuf,
@@ -104,15 +104,15 @@ impl Channel1Connector for LocalSocketTransport {
 }
 
 /// Connects to another computer's (or cloud computer's) Host over its shared
-/// SSH Channel 1 tunnel (`Hosts::agent_session`).
-pub struct SshHostTransport {
-    hosts: Arc<Hosts>,
+/// SSH Channel 1 tunnel (`ServerConnections::agent_session`).
+pub struct SshServerTransport {
+    hosts: Arc<ServerConnections>,
     folder_id: String,
     device_name: String,
 }
 
-impl SshHostTransport {
-    pub fn new(hosts: Arc<Hosts>, folder_id: String, device_name: String) -> Self {
+impl SshServerTransport {
+    pub fn new(hosts: Arc<ServerConnections>, folder_id: String, device_name: String) -> Self {
         Self {
             hosts,
             folder_id,
@@ -131,7 +131,7 @@ impl SshHostTransport {
         )
     }
 
-    fn map_host_error(&self, err: HostError) -> SessionPortError {
+    fn map_host_error(&self, err: ServerError) -> SessionPortError {
         if err.code == "app_not_running" {
             return self.localized_app_not_running();
         }
@@ -152,14 +152,14 @@ impl SshHostTransport {
     }
 }
 
-impl Channel1Connector for SshHostTransport {
+impl Channel1Connector for SshServerTransport {
     fn connect(&self) -> BoxFuture<'static, Result<AgentSessionClient, SessionPortError>> {
         let hosts = self.hosts.clone();
         let folder_id = self.folder_id.clone();
         let device_name = self.device_name.clone();
         Box::pin(async move {
             hosts.agent_session(&folder_id).await.map_err(|err| {
-                let mapper = SshHostTransport {
+                let mapper = SshServerTransport {
                     hosts,
                     folder_id,
                     device_name,
@@ -323,7 +323,7 @@ impl Drop for Shared {
 
 /// A snapshot belongs to the connection that produced it. Keeping the
 /// receiver alive retains that link, without polling or a second tunnel.
-pub struct HostCatalog {
+pub struct AgentCatalogStream {
     pub capabilities: MachineCapabilities,
     pub updates: CatalogUpdates,
 }
@@ -366,7 +366,7 @@ fn normalize_catalog(caps: &mut MachineCapabilities) {
     });
 }
 
-/// Unified Channel 1 Host client for local, remote, cloud, and in-process Hosts.
+/// Unified Channel 1 Host client for local, remote, cloud, and in-process ServerConnections.
 #[derive(Clone)]
 pub struct AgentClient {
     shared: Arc<Shared>,
@@ -427,7 +427,7 @@ impl AgentClient {
         }
     }
 
-    /// Connects to this computer's local PuppyOne Host over `channel1.sock`.
+    /// Connects to this computer's local PuppyOne Server over `channel1.sock`.
     pub fn local_socket(
         data_dir: PathBuf,
         workspace_root: String,
@@ -441,8 +441,8 @@ impl AgentClient {
     }
 
     /// Connects lazily to another computer's Host over SSH Channel 1.
-    pub fn remote_ssh(hosts: Arc<Hosts>, folder_id: String, device_name: String) -> Self {
-        Self::from_connector(Arc::new(SshHostTransport::new(
+    pub fn remote_ssh(hosts: Arc<ServerConnections>, folder_id: String, device_name: String) -> Self {
+        Self::from_connector(Arc::new(SshServerTransport::new(
             hosts,
             folder_id,
             device_name,
@@ -518,7 +518,7 @@ impl AgentClient {
         &self,
         mode: AgentCatalogMode,
         refresh: bool,
-    ) -> Result<HostCatalog, SessionPortError> {
+    ) -> Result<AgentCatalogStream, SessionPortError> {
         self.read_catalog(mode, refresh, false)
     }
 
@@ -527,7 +527,7 @@ impl AgentClient {
         mode: AgentCatalogMode,
         refresh: bool,
         opening: bool,
-    ) -> Result<HostCatalog, SessionPortError> {
+    ) -> Result<AgentCatalogStream, SessionPortError> {
         let (mut caps, changes) = self.with_client(move |client| async move {
             let changes = client.catalog_changes();
             let mut caps = client.query_capabilities(None, refresh, Some(mode)).await?;
@@ -549,7 +549,7 @@ impl AgentClient {
             *self.shared.initialized.lock().unwrap() = true;
             self.notify_listeners();
         }
-        Ok(HostCatalog {
+        Ok(AgentCatalogStream {
             capabilities: caps,
             updates: CatalogUpdates {
                 changes,

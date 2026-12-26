@@ -11,9 +11,9 @@ use crate::features::chat_session::{
     HistoryTarget as AuxiliaryWorkbenchHistoryTarget, computers::LauncherSubmission, UnifiedChatConversation,
     UnifiedChatItem, parse_agent_chat_history_target,
 };
-use crate::features::hosts::LocalHostEndpoint;
+use crate::features::computers::LocalServerEndpoint;
 use crate::features::local_agents::hidden_agent_chat_runtime_ids;
-use crate::features::session_ports::{AgentClient, HostHistorySource};
+use crate::features::session_ports::{AgentClient, ServerHistorySource};
 use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
 #[cfg(any(test, feature = "dev-capture"))]
 use crate::workspace::hosts::agent_session::Channel1Handler;
@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Where this window's Channel 1 Host lives: in the PuppyOne Host process
+/// Where this window's Channel 1 Host lives: in the PuppyOne Server process
 /// behind the local Channel 1 Unix socket (`channel1.sock`), shared by every
 /// window, where turns outlive the window; in this process only for tests and
 /// development captures.
@@ -32,7 +32,7 @@ use std::sync::Arc;
 enum WindowLink {
     #[cfg(any(test, feature = "dev-capture"))]
     InProcess(Arc<dyn Channel1Handler>),
-    Host(LocalHostEndpoint),
+    Host(LocalServerEndpoint),
 }
 
 impl WindowLink {
@@ -64,18 +64,18 @@ impl WindowLink {
 /// service in tests and captures.
 fn engine_link(cx: &mut App) -> Result<WindowLink, String> {
     #[cfg(any(test, feature = "dev-capture"))]
-    if crate::features::hosts::engine_in_process() {
+    if crate::features::computers::engine_in_process() {
         let service = crate::features::session_ports::in_process_channel1_service(cx)?;
         return Ok(WindowLink::InProcess(service));
     }
-    let endpoint = crate::features::hosts::connect_host_window(cx)?;
+    let endpoint = crate::features::computers::connect_server_window(cx)?;
     Ok(WindowLink::Host(endpoint))
 }
 
 /// Project-scoped Channel 1 client and conversation history source.
 struct ProjectAgents {
     client: AgentClient,
-    history: HostHistorySource,
+    history: ServerHistorySource,
 }
 
 /// A saved conversation being opened for a launcher tab
@@ -317,7 +317,7 @@ impl AgentChats {
             let link = self.window_link(cx)?;
             let client = link.client_for_root(root);
             let root_path = root.to_string_lossy().into_owned();
-            let history = HostHistorySource::new(client.clone(), root_path);
+            let history = ServerHistorySource::new(client.clone(), root_path);
             self.projects
                 .insert(root.to_path_buf(), ProjectAgents { client, history });
         }
@@ -362,12 +362,12 @@ impl AgentChats {
         if !self.is_authorized_root(root) {
             return Err("This project is closing.".into());
         }
-        // HostLink has already connected. Avoid a second synchronous socket
+        // LocalServerConnection has already connected. Avoid a second synchronous socket
         // probe on the UI thread just to populate a model menu.
         let client = if let Some(project) = self.projects.get(root) {
             project.client.clone()
-        } else if crate::features::hosts::read_link(cx).is_some_and(|host| host.status.is_some()) {
-            WindowLink::Host(LocalHostEndpoint::expected()).client_for_root(root)
+        } else if crate::features::computers::read_link(cx).is_some_and(|host| host.status.is_some()) {
+            WindowLink::Host(LocalServerEndpoint::expected()).client_for_root(root)
         } else {
             self.project_agents(root, cx)?.client.clone()
         };

@@ -178,7 +178,7 @@ impl Runtime {
     /// Another computer's folder opens here; what shows stays until it is in.
     pub fn open_device(
         &mut self,
-        hosts: std::sync::Arc<crate::workspace::hosts::remote::Hosts>,
+        hosts: std::sync::Arc<crate::workspace::hosts::remote::ServerConnections>,
         opened: crate::workspace::hosts::device::Opened,
         wake: &Wake,
     ) {

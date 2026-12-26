@@ -20,7 +20,7 @@ fn derives_exact_coarse_states_from_actor_control() {
             None,
             1,
         ),
-        Some(HostSessionState::Running)
+        Some(ServerSessionState::Running)
     );
 
     // Approval takes priority over running.
@@ -30,7 +30,7 @@ fn derives_exact_coarse_states_from_actor_control() {
             None,
             2,
         ),
-        Some(HostSessionState::NeedsApproval)
+        Some(ServerSessionState::NeedsApproval)
     );
 
     // Question takes priority over running.
@@ -40,7 +40,7 @@ fn derives_exact_coarse_states_from_actor_control() {
             None,
             3,
         ),
-        Some(HostSessionState::NeedsAnswer)
+        Some(ServerSessionState::NeedsAnswer)
     );
 
     // Completed -> Finished.
@@ -50,7 +50,7 @@ fn derives_exact_coarse_states_from_actor_control() {
             Some("completed"),
             4,
         ),
-        Some(HostSessionState::Finished)
+        Some(ServerSessionState::Finished)
     );
 
     // Failed -> Failed.
@@ -60,6 +60,6 @@ fn derives_exact_coarse_states_from_actor_control() {
             Some("failed"),
             5,
         ),
-        Some(HostSessionState::Failed)
+        Some(ServerSessionState::Failed)
     );
 }

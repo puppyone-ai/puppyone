@@ -7,13 +7,13 @@ use crate::agent::contract::session_port::{
 };
 use crate::workspace::hosts::{
     computer::cli::{CheckAttachment, CommandAccess, Lease},
-    remote::{Hosts, runtime},
+    remote::{ServerConnections, runtime},
 };
 use std::sync::{Arc, atomic::Ordering};
 
 pub struct ComputerSelection {
     pub intent: Option<ComputerIntent>,
-    pub hosts: Arc<Hosts>,
+    pub hosts: Arc<ServerConnections>,
     pub access: CommandAccess,
     pub alias: String,
 }

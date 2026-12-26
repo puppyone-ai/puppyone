@@ -111,7 +111,7 @@ struct SessionDirectory {
 }
 
 pub(crate) struct State {
-    pub peers: po_client::features::machine_directory::MachineDirectory,
+    pub peers: po_client::features::machine_directory::ComputerDirectory,
     sessions: std::collections::HashMap<String, SessionDirectory>,
     pub load: LoadState,
     pub spaces: Vec<SpaceInfo>,

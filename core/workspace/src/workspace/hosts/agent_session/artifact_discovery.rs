@@ -1,5 +1,5 @@
 //! Turn-level Workspace FS-Diff Artifact Discovery shared by Remote Host
-//! (`HostAgentSessionService`) and Local Agent (`po-agent::AgentSessionRuntime`).
+//! (`AgentSessionService`) and Local Agent (`po-agent::AgentSessionRuntime`).
 //!
 //! Captures a fast, bounded snapshot of visual/document/data artifact files
 //! before and after an Agent turn so newly created or modified outputs (`.html`,

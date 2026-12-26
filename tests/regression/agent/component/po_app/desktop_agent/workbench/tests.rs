@@ -1,5 +1,5 @@
 //! History browser component tests over [`ConversationHistorySource`] and
-//! Channel 1 [`HostHistorySource`].
+//! Channel 1 [`ServerHistorySource`].
 use crate::agent::contract::dto::{
     CatalogCoverage, RuntimeCatalogEntry, SessionDiscovery, SessionMetadata,
 };
@@ -10,10 +10,10 @@ use crate::features::chat_session::{
     ConversationHistorySource, ConversationHistoryState, HistoryBrowser, HistoryBrowserEvent,
 };
 use po_client::features::chat_session::NativeScanContinuation;
-use crate::features::session_ports::{AgentClient, HostHistorySource, typed};
+use crate::features::session_ports::{AgentClient, ServerHistorySource, typed};
 use crate::wake::Wake;
-use puppyone_server::host::channel1::{
-    HostAgentExecutor, HostAgentSessionService, HostExecutionContext, HostExecutionOutput,
+use puppyone_server::runtime::channel1::{
+    ServerAgentExecutor, AgentSessionService, ServerExecutionContext, ServerExecutionOutput,
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px};
 use serde_json::{Value, json};
@@ -286,7 +286,7 @@ fn channel1_host_history_source_lists_saved_sessions_opens_and_navigates_back(
     cx: &mut TestAppContext,
 ) {
     struct StaticHistoryExecutor;
-    impl HostAgentExecutor for StaticHistoryExecutor {
+    impl ServerAgentExecutor for StaticHistoryExecutor {
         fn providers(&self) -> Vec<ProviderCapability> {
             vec![ProviderCapability::from_catalog(
                 "codex",
@@ -298,9 +298,9 @@ fn channel1_host_history_source_lists_saved_sessions_opens_and_navigates_back(
         }
         fn execute(
             &self,
-            _ctx: HostExecutionContext,
-        ) -> Result<HostExecutionOutput, SessionPortError> {
-            Ok(HostExecutionOutput {
+            _ctx: ServerExecutionContext,
+        ) -> Result<ServerExecutionOutput, SessionPortError> {
+            Ok(ServerExecutionOutput {
                 assistant_text: String::new(),
                 tools: Vec::new(),
                 state: DurableRunState::Succeeded,
@@ -325,7 +325,7 @@ fn channel1_host_history_source_lists_saved_sessions_opens_and_navigates_back(
     }
 
     cx.executor().allow_parking();
-    let service = Arc::new(HostAgentSessionService::new_local(Arc::new(
+    let service = Arc::new(AgentSessionService::new_local(Arc::new(
         StaticHistoryExecutor,
     )));
     let client = AgentClient::duplex_service(
@@ -335,7 +335,7 @@ fn channel1_host_history_source_lists_saved_sessions_opens_and_navigates_back(
         crate::agent::contract::session_port::MachineKind::Local,
         Some("/workspace".into()),
     );
-    let source = HostHistorySource::new(client, "/workspace".into());
+    let source = ServerHistorySource::new(client, "/workspace".into());
     let (_, events, cx) = setup(cx, Rc::new(source), true);
     for _ in 0..200 {
         cx.run_until_parked();

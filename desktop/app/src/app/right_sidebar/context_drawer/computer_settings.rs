@@ -52,7 +52,7 @@ impl ContextDrawer {
         };
         let remote = self.remote_device(cx);
         let remote_online = remote.as_ref().map(|id| {
-            crate::features::hosts::current(cx)
+            crate::features::computers::current(cx)
                 .is_some_and(|c| c.other_device(id).is_some_and(|host| c.reachable(host, cx)))
         });
         let status_label = if let Some(online) = remote_online {
@@ -312,7 +312,7 @@ impl ContextDrawer {
         }
         if let Some(device) = &remote
             && let Some(host) =
-                crate::features::hosts::current(cx).and_then(|c| c.other_device(device))
+                crate::features::computers::current(cx).and_then(|c| c.other_device(device))
         {
             let mut paths = host.readable_projects().peekable();
             if paths.peek().is_none() {

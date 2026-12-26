@@ -11,9 +11,9 @@ use crate::workspace::hosts::{
         protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
     },
     files::{Folders, Grant},
-    lines::HostError,
+    lines::ServerError,
     protocol::Capability,
-    remote::{Cloud, Hosts, Socket, parse_catalog},
+    remote::{Cloud, ServerConnections, Socket, parse_catalog},
     testing::{ACCOUNT, Fake, fake_computer},
 };
 use core::prelude::v1::test;
@@ -218,22 +218,22 @@ struct Account {
     endpoints: Vec<Arc<Computer>>,
 }
 impl Cloud for Account {
-    fn catalog(&self) -> Result<Value, HostError> {
+    fn catalog(&self) -> Result<Value, ServerError> {
         Ok(self.catalog.clone())
     }
-    fn certificate(&self, device: &str, key: &str) -> Result<Value, HostError> {
+    fn certificate(&self, device: &str, key: &str) -> Result<Value, ServerError> {
         let i = REGISTRATIONS.iter().position(|id| *id == device).unwrap();
         self.computers[i].certificate(device, key)
     }
-    fn revoke(&self, _: &str) -> Result<Value, HostError> {
+    fn revoke(&self, _: &str) -> Result<Value, ServerError> {
         unreachable!()
     }
     fn origin(&self) -> url::Url {
         self.computers[0].origin()
     }
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
+    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, ServerError> {
         if self.tunnel_down.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(HostError::new("tunnel_unavailable"));
+            return Err(ServerError::new("tunnel_unavailable"));
         }
         let folder = url.path_segments().unwrap().nth(4).unwrap();
         let i = if folder == NOTES {
@@ -338,7 +338,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let fleet = account(&root);
-    let hosts = Hosts::new(fleet.clone());
+    let hosts = ServerConnections::new(fleet.clone());
     let (view, cx) = setup(cx);
     cx.update(|_, cx| {
         cx.set_reduce_motion(true);
@@ -368,7 +368,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         crate::features::cloud::account::has_account(cx)
     });
     cx.update(|_, cx| {
-        crate::features::hosts::global(cx).update(cx, |c, cx| {
+        crate::features::computers::global(cx).update(cx, |c, cx| {
             c.install(hosts.clone(), parse_catalog(&fleet.catalog).unwrap(), cx);
             c.install_fixture(&fleet.catalog, REGISTRATIONS[here], cx);
         })
@@ -395,7 +395,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
     ];
     assert!(cx.debug_bounds(TILE[here]).is_none());
     view.read_with(cx, |_, cx| {
-        let catalog = crate::features::hosts::current(cx).unwrap();
+        let catalog = crate::features::computers::current(cx).unwrap();
         assert_eq!(catalog.others().count(), 2);
         let labels: std::collections::HashSet<_> =
             catalog.others().map(|d| catalog.device_label(d)).collect();
@@ -482,7 +482,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
     if discovery {
         let update = |cx: &mut VisualTestContext, data: &Value| {
             cx.update(|_, cx| {
-                crate::features::hosts::global(cx).update(cx, |c, cx| {
+                crate::features::computers::global(cx).update(cx, |c, cx| {
                     c.install_fixture(data, REGISTRATIONS[here], cx);
                     cx.notify();
                 });
@@ -596,7 +596,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         for remote in [1, 2] {
             for hidden in [true, false] {
                 cx.update(|_, cx| {
-                    crate::features::hosts::global(cx).update(cx, |c, cx| {
+                    crate::features::computers::global(cx).update(cx, |c, cx| {
                         c.set_sidebar_hidden(DEVICES[here], true, cx);
                         assert!(!c.sidebar_hidden(DEVICES[here]));
                         c.set_sidebar_hidden(DEVICES[remote], hidden, cx);
@@ -638,7 +638,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         assert!(cx.debug_bounds(TILE[2]).is_none(), "cloud alias");
         view.read_with(cx, |_, cx| {
             assert_eq!(
-                crate::features::hosts::current(cx)
+                crate::features::computers::current(cx)
                     .unwrap()
                     .others()
                     .count(),
@@ -654,7 +654,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
                 assert!(!s.agent.sessions.read(cx).chat_visible(cx));
                 assert!(s.explorer.session.read(cx).workspace().is_none());
                 assert_eq!(
-                    crate::features::hosts::machine_notice(DEVICES[1], cx),
+                    crate::features::computers::machine_notice(DEVICES[1], cx),
                     message
                 );
             });
@@ -788,7 +788,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         for tab in ["inspector-tab-screen", "inspector-tab-files"] {
             click(cx, tab);
             cx.update(|_, cx| {
-                crate::features::hosts::host_status_feed(cx).update(cx, |feed, cx| {
+                crate::features::computers::server_status_feed(cx).update(cx, |feed, cx| {
                     feed.mark_seen(DEVICES[2], "saved-on-windows", cx);
                 });
             });
@@ -983,7 +983,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
             ] {
                 click(cx, tab);
                 cx.update(|_, cx| {
-                    crate::features::hosts::host_status_feed(cx).update(cx, |feed, cx| {
+                    crate::features::computers::server_status_feed(cx).update(cx, |feed, cx| {
                         feed.mark_seen(device, "same-session", cx);
                     });
                 });
@@ -1095,7 +1095,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
                 .unwrap()
                 .remove(0);
             cx.update(|_, cx| {
-                crate::features::hosts::global(cx).update(cx, |c, cx| {
+                crate::features::computers::global(cx).update(cx, |c, cx| {
                     c.install_fixture(&reduced, REGISTRATIONS[here], cx);
                     cx.notify();
                 });
@@ -1165,7 +1165,7 @@ fn retained_snapshots_never_wait_for_an_unresponsive_remote_host() {
     };
     let peer = fake_with_handler(dir.path().into(), Some(Arc::new(handler)));
     let port = Arc::new(LazyRemoteAgentSessionPort::new(
-        Hosts::new(peer),
+        ServerConnections::new(peer),
         FOLDER.into(),
         "Slow PC".into(),
     ));

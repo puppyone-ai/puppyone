@@ -1,21 +1,21 @@
-//! A new cloud computer's Host enrolls itself (ADR-025 decision A).
+//! A new cloud computer's Server enrolls itself (ADR-025 decision A).
 //!
 //! No one signs in on a cloud computer. When the Cloud creates one it writes
-//! a one-time code to the Host's enrollment file; the Host proves it once
+//! a one-time code to the Host's enrollment file; the Server proves it once
 //! (`POST /hosts/devices/enroll`) with its own public key, becomes a device
 //! of the computer's owner sharing its workspace for the owner's Agents, and
-//! connects. Until a code arrives the Host serves this computer as usual and
+//! connects. Until a code arrives the Server serves this computer as usual and
 //! looks again every few seconds; a code the Cloud refuses (spent, expired)
 //! is dropped, and the Cloud hands a fresh one the next time the computer is
 //! ready. No person's credential is ever sent.
 use crate::config::{Enrollment, SHARED_FOLDER_NAME};
 use po_workspace::workspace::hosts::remote::runtime;
-use po_workspace::workspace::hosts::service::{Enrolled, HostService};
+use po_workspace::workspace::hosts::service::{Enrolled, ServerService};
 use serde_json::json;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-/// How often a Host without its device looks for its code.
+/// How often a Server without its device looks for its code.
 #[cfg(not(any(test, feature = "test-support")))]
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
 #[cfg(any(test, feature = "test-support"))]
@@ -31,8 +31,8 @@ enum Missed {
 }
 
 /// Enrolls `host` once its code arrives, on a thread of its own; stops once
-/// it is a device, or when the Host goes away.
-pub fn watch(host: &Arc<HostService>, api: String, enrollment: Enrollment) {
+/// it is a device, or when the Server goes away.
+pub fn watch(host: &Arc<ServerService>, api: String, enrollment: Enrollment) {
     let host = Arc::downgrade(host);
     std::thread::Builder::new()
         .name("puppyone-host-enrollment".into())
@@ -40,8 +40,8 @@ pub fn watch(host: &Arc<HostService>, api: String, enrollment: Enrollment) {
         .ok();
 }
 
-fn run(host: Weak<HostService>, api: &str, enrollment: &Enrollment) {
-    // The HTTP client's timers live on the Host's runtime.
+fn run(host: Weak<ServerService>, api: &str, enrollment: &Enrollment) {
+    // The HTTP client's timers live on the Server's runtime.
     let _runtime = runtime().enter();
     let client = client();
     loop {
@@ -60,8 +60,8 @@ fn run(host: Weak<HostService>, api: &str, enrollment: &Enrollment) {
 /// its device, so it must be one before its Agent engine starts: it enrolls
 /// first, waiting for its code (looking again every few seconds) as long as
 /// it takes. `service` is configured for `api` and is let go once enrolled;
-/// the Host proper then connects as the device.
-pub fn enroll_first(service: &Arc<HostService>, api: &str, enrollment: &Enrollment) {
+/// the Server proper then connects as the device.
+pub fn enroll_first(service: &Arc<ServerService>, api: &str, enrollment: &Enrollment) {
     let _runtime = runtime().enter();
     let client = client();
     while service.enrolled().is_none() && !try_code(service, &client, api, enrollment) {
@@ -78,10 +78,10 @@ fn client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-/// Tries the code on disk once; true once this Host is a device. A code the
+/// Tries the code on disk once; true once this Server is a device. A code the
 /// Cloud refuses leaves the disk; anything else is tried again later.
 fn try_code(
-    service: &HostService,
+    service: &ServerService,
     client: &reqwest::Client,
     api: &str,
     enrollment: &Enrollment,
@@ -109,7 +109,7 @@ fn try_code(
 }
 
 fn enroll(
-    service: &HostService,
+    service: &ServerService,
     client: &reqwest::Client,
     api: &str,
     enrollment: &Enrollment,
@@ -155,8 +155,8 @@ fn enroll(
 
 /// Cloud-backed chat records need a device identity before the engine opens.
 pub fn before_records(
-    config: &super::config::HostConfig,
-    options: &po_workspace::workspace::hosts::process::HostProcessOptions,
+    config: &super::config::ServerConfig,
+    options: &po_workspace::workspace::hosts::process::ServerProcessOptions,
 ) -> Result<(), String> {
     use super::config::Records;
     use po_workspace::workspace::hosts::process::state_dir;
@@ -164,10 +164,10 @@ pub fn before_records(
     // it enrolls before the engine that keeps them starts.
     if config.records == Records::Cloud
         && let (Some(enrollment), Some(api)) = (&config.enrollment, &config.deployment)
-        && HostService::active_device(&state_dir(&config.data_dir)).is_none()
+        && ServerService::active_device(&state_dir(&config.data_dir)).is_none()
     {
         let enrolling =
-            HostService::for_enrollment(state_dir(&config.data_dir), &config.version, options);
+            ServerService::for_enrollment(state_dir(&config.data_dir), &config.version, options);
         enrolling.configure(api)?;
         enroll_first(&enrolling, api, enrollment);
     }

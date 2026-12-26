@@ -623,7 +623,7 @@ fn symmetric_guest_access_for_remote_owned_session_and_guest_close_detaches_with
 
 #[test]
 fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
-    use crate::agent::host::{HostSessionState, SessionStatusObservation};
+    use crate::agent::host::{ServerSessionState, SessionStatusObservation};
 
     run(async {
         let h = create_service_harness(HarnessOptions {
@@ -670,7 +670,7 @@ fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
             .unwrap();
         settle().await;
         assert!(observed.borrow().iter().any(|o| o.session_id == sid
-            && o.state == HostSessionState::Running
+            && o.state == ServerSessionState::Running
             && o.owner_window_id == 404));
 
         // 3. Approval requested -> NeedsApproval, reflected in snapshot.
@@ -688,13 +688,13 @@ fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
         settle().await;
         assert_eq!(
             observed.borrow().last().unwrap().state,
-            HostSessionState::NeedsApproval
+            ServerSessionState::NeedsApproval
         );
         let snap = h.service.snapshot_session_statuses();
         assert_eq!(snap.len(), 1);
         assert_eq!(snap[0].session_id, sid);
         assert_eq!(snap[0].workspace_root, root);
-        assert_eq!(snap[0].state, HostSessionState::NeedsApproval);
+        assert_eq!(snap[0].state, ServerSessionState::NeedsApproval);
 
         // 4. Resolve approval -> Running, then question -> NeedsAnswer.
         h.service
@@ -733,7 +733,7 @@ fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
         settle().await;
         assert_eq!(
             observed.borrow().last().unwrap().state,
-            HostSessionState::NeedsAnswer
+            ServerSessionState::NeedsAnswer
         );
 
         // 5. Resolve question & turn completes -> Finished.
@@ -760,7 +760,7 @@ fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
         settle().await;
         assert_eq!(
             observed.borrow().last().unwrap().state,
-            HostSessionState::Finished
+            ServerSessionState::Finished
         );
 
         // 6. Closing the session emits Closed with strictly larger revision and clears snapshot.
@@ -771,7 +771,7 @@ fn session_status_observer_tracks_lifecycle_and_monotonic_revisions() {
         settle().await;
         assert_eq!(
             observed.borrow().last().unwrap().state,
-            HostSessionState::Closed
+            ServerSessionState::Closed
         );
         assert!(h.service.snapshot_session_statuses().is_empty());
 

@@ -175,7 +175,7 @@ struct ChatView: View {
                 switch s {
                 case .agent:
                     if c.isPersonalHost {
-                        HostReplyPicker(chat: ch, registration: c.registration)
+                        ServerReplyPicker(chat: ch, registration: c.registration)
                     } else {
                         AgentPicker(chatId: id).presentationDetents([.medium, .large])
                     }

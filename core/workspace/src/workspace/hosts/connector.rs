@@ -16,7 +16,7 @@ use super::{
     protocol::PROTOCOL_VERSION,
     registry::Registry,
     remote::{Socket, runtime},
-    ssh::HostSsh,
+    ssh::ServerSsh,
 };
 use crate::cloud::auth::Routes;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -282,7 +282,7 @@ impl Connector {
     }
     /// Serves `owner`'s tunnels through `ssh` until stopped; transport
     /// failures retry with the same identity.
-    pub fn connect(&self, owner: Owner, ssh: HostSsh) {
+    pub fn connect(&self, owner: Owner, ssh: ServerSsh) {
         self.start(owner, Some(ssh));
     }
 
@@ -291,7 +291,7 @@ impl Connector {
         self.start(owner, None);
     }
 
-    fn start(&self, owner: Owner, ssh: Option<HostSsh>) {
+    fn start(&self, owner: Owner, ssh: Option<ServerSsh>) {
         self.stop();
         // Only a device registered for its account connects at all.
         if self.0.identity.key(&owner).is_err() {
@@ -445,7 +445,7 @@ async fn asleep(power: &mut tokio::sync::watch::Receiver<Power>) {
 async fn session(
     shared: &Arc<Shared>,
     owner: &Owner,
-    ssh: Option<&HostSsh>,
+    ssh: Option<&ServerSsh>,
     mut stopped: tokio::sync::watch::Receiver<bool>,
     mut power: tokio::sync::watch::Receiver<Power>,
 ) -> Ended {
@@ -595,7 +595,7 @@ struct Tunnel {
 async fn serve(
     shared: &Arc<Shared>,
     owner: &Owner,
-    ssh: Option<&HostSsh>,
+    ssh: Option<&ServerSsh>,
     exec_supported: bool,
     socket: Box<dyn Socket>,
     stopped: &mut tokio::sync::watch::Receiver<bool>,

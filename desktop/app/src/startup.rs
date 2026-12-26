@@ -99,7 +99,7 @@ pub(crate) fn run() {
     // Host run from this executable and every child they start can hear
     // their children exit and be asked to stop.
     platform::process::reset_signal_mask();
-    features::hosts::install_host_bootstrap();
+    features::computers::install_server_bootstrap();
     // An Agent CLI's Hook runs this executable as its bridge: forward the
     // event and exit before any UI or single-instance work starts.
     if std::env::args().nth(1).as_deref() == Some(platform::agent_activity::hook::FLAG) {
@@ -110,14 +110,14 @@ pub(crate) fn run() {
         po_platform::outputln!("{}", platform::build_identity::current().json());
         return;
     }
-    // PuppyOne Host: no windows, its own state and lock. It owns this
+    // PuppyOne Server: no windows, its own state and lock. It owns this
     // computer's only Agent engine (every window reaches it over the local
     // Host socket, and its turns outlive the App), and answers other
     // computers from the same engine where this build shares folders.
     if std::env::args().any(|a| workspace::hosts::process::is_server_argument(&a)) {
-        let data_dir = platform::paths::host_data_dir();
+        let data_dir = platform::paths::server_data_dir();
         let version = platform::build_identity::current().version.clone();
-        std::process::exit(features::hosts::run_host_engine(&data_dir, &version));
+        std::process::exit(features::computers::run_server(&data_dir, &version));
     }
     let developer = features::ui_templates::developer_mode();
     let isolated = developer
@@ -271,9 +271,9 @@ pub(crate) fn run() {
             );
             // Do not spawn a persistent Host during transient CLI handshakes
             // (`--puppyone-cli-launch`): if a window actually opens a chat,
-            // `connect_host_window` starts the Host on demand.
+            // `connect_server_window` starts the Host on demand.
             if !launched_by_cli && !developer {
-                features::hosts::start_host(cx);
+                features::computers::start_server(cx);
             }
         }
         // Captures paint a development build's analytics state without files.

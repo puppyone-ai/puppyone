@@ -1,4 +1,4 @@
-//! Interactive enrollment for a running standalone Host. This process
+//! Interactive enrollment for a running standalone Server. This process
 //! lends a single signed-in session to the existing local control protocol.
 //! The daemon retains its own device key and never receives account tokens.
 use po_platform::platform::{desktop, paths};
@@ -46,7 +46,7 @@ pub fn command(args: &[String]) -> Option<Result<(), String>> {
         _ => return None,
     };
     let root = match rest {
-        [] => paths::host_data_dir(),
+        [] => paths::server_data_dir(),
         [flag, dir] if flag == "--data-dir" && !dir.is_empty() => PathBuf::from(dir),
         _ => return Some(Err(HELP.into())),
     };
@@ -68,7 +68,7 @@ fn session(binding: &Binding) -> PersonSession {
 }
 
 // This peer serves only a session description and registration of this
-// machine. Never proxy arbitrary Host requests through the account.
+// machine. Never proxy arbitrary Server requests through the account.
 fn handler(login: Login, machine: Arc<OnceLock<Value>>) -> control::Handler {
     Arc::new(move |method, params| {
         let login = login.clone();

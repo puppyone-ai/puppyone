@@ -4,7 +4,7 @@ use po_workspace::{
     cloud::auth::{
         Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities,
     },
-    workspace::hosts::remote::{BrokerCloud, Hosts},
+    workspace::hosts::remote::{BrokerCloud, ServerConnections},
 };
 use std::{
     fs::{File, TryLockError},
@@ -136,7 +136,7 @@ impl Session {
     pub(super) async fn authorize(
         &mut self,
         action: Action<'_>,
-    ) -> Result<Option<Arc<Hosts>>, String> {
+    ) -> Result<Option<Arc<ServerConnections>>, String> {
         if self.lock.is_none() {
             return Err("Computer login is already in use.".into());
         }
@@ -183,7 +183,7 @@ impl Session {
             .pin_computer_access(&account.binding)
             .map_err(|e| e.to_string())?;
         self.lock.take();
-        Ok(Some(Hosts::new(Arc::new(BrokerCloud {
+        Ok(Some(ServerConnections::new(Arc::new(BrokerCloud {
             broker: self.broker.clone(),
             binding: account.binding,
             cancel: Default::default(),

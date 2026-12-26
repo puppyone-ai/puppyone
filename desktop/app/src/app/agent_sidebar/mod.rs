@@ -297,13 +297,13 @@ impl AgentSidebar {
             s.mark_dirty(cx);
         })
         .detach();
-        let host_catalog = crate::features::hosts::global(cx);
-        cx.observe(&host_catalog, |s, _, cx| s.mark_dirty(cx))
+        let server_catalog = crate::features::computers::global(cx);
+        cx.observe(&server_catalog, |s, _, cx| s.mark_dirty(cx))
             .detach();
-        let link = crate::features::hosts::host_link(cx);
+        let link = crate::features::computers::local_server(cx);
         cx.observe(&link, |s, _, cx| s.mark_dirty(cx)).detach();
-        let host_status_feed = crate::features::hosts::host_status_feed(cx);
-        cx.observe(&host_status_feed, |s, _, cx| s.mark_dirty(cx))
+        let server_status_feed = crate::features::computers::server_status_feed(cx);
+        cx.observe(&server_status_feed, |s, _, cx| s.mark_dirty(cx))
             .detach();
         let chat_sessions = crate::features::cloud::global_chat_sessions(cx);
         cx.observe(&chat_sessions, |s, _, cx| s.mark_dirty(cx))
@@ -1000,7 +1000,7 @@ impl AgentSidebar {
         } else {
             account
         };
-        let sharing = crate::features::hosts::read_link(cx)
+        let sharing = crate::features::computers::read_link(cx)
             .and_then(|link| link.sharing())
             .is_some_and(|status| status.screen_viewing);
         let compact = self.card_skin.visuals.components.sidebar.compact_account;
@@ -1069,7 +1069,7 @@ impl AgentSidebar {
                         .icon(Icon::new("monitor").small())
                         .label(tr("hosts.screen.stop"))
                         .on_click(cx.listener(|_, _, _, cx| {
-                            crate::features::hosts::host_link(cx)
+                            crate::features::computers::local_server(cx)
                                 .update(cx, |link, cx| link.set_screen_access("off", cx));
                         })),
                 )
@@ -1460,7 +1460,7 @@ impl AgentSidebar {
                 menu = self.project_menu(menu, device, s, cx)?;
             }
             MenuTarget::RemoteMachine(device_id) => {
-                let muted = crate::features::hosts::read_status_feed(cx)
+                let muted = crate::features::computers::read_status_feed(cx)
                     .is_some_and(|f| f.is_device_muted(device_id));
                 menu = menu.item(self.computer_settings_item(Machine::remote(device_id), cx));
                 let mute_id = device_id.clone();
@@ -1478,7 +1478,7 @@ impl AgentSidebar {
                             let id = mute_id.clone();
                             let _ = weak_mute.update(cx, |s, cx| {
                                 s.menu = None;
-                                let feed = crate::features::hosts::host_status_feed(cx);
+                                let feed = crate::features::computers::server_status_feed(cx);
                                 feed.update(cx, |f, cx| {
                                     f.toggle_device_muted(&id, cx);
                                 });
@@ -1488,7 +1488,7 @@ impl AgentSidebar {
                 );
                 let hide_id = device_id.clone();
                 let sidebar = this.clone();
-                let hidden = crate::features::hosts::current(cx)?.sidebar_hidden(device_id);
+                let hidden = crate::features::computers::current(cx)?.sidebar_hidden(device_id);
                 menu = menu.separator().item(
                     MenuItem::new(tr(if hidden {
                         "hosts.settings.show"
@@ -1500,7 +1500,7 @@ impl AgentSidebar {
                     .on_click(move |_, cx| {
                         let _ = sidebar.update(cx, |s, cx| {
                             s.menu = None;
-                            crate::features::hosts::global(cx)
+                            crate::features::computers::global(cx)
                                 .update(cx, |c, cx| c.set_sidebar_hidden(&hide_id, !hidden, cx));
                             s.mark_dirty(cx);
                         });

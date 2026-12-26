@@ -153,14 +153,14 @@ struct MobileSessionContractTests {
     }
 
     @Test func personalPickerSeparatesExplicitCliAuthenticationFromAvailability() {
-        func row(_ id: String, _ state: HostAgentState) -> HostAgent {
-            HostAgent(id: id, label: id, iconKey: nil, state: state, models: [], modes: [])
+        func row(_ id: String, _ state: ServerAgentState) -> ServerAgent {
+            ServerAgent(id: id, label: id, iconKey: nil, state: state, models: [], modes: [])
         }
-        let rows = HostMenuRows([row("missing", .notInstalled), row("signed-out", .signInRequired),
+        let rows = ServerMenuRows([row("missing", .notInstalled), row("signed-out", .signInRequired),
                                  row("antigravity", .ready), row("unknown", .detected), row("broken", .unavailable)])
         #expect(rows.ready.map(\.id) == ["antigravity"])
         #expect(rows.needsAuth == ["signed-out"])
-        let fresh = HostMenuRows([row("signed-out", .ready)])
+        let fresh = ServerMenuRows([row("signed-out", .ready)])
         #expect(fresh.needsAuth.isEmpty)
         #expect(fresh.ready.map(\.id) == ["signed-out"])
     }

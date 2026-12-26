@@ -358,7 +358,7 @@ impl ProjectLifecycle {
                 && ws.matches_remote(&remote.device, &remote.folder)
                 && let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx)
             {
-                crate::features::hosts::remember(crate::features::hosts::Recent {
+                crate::features::computers::remember(crate::features::computers::Recent {
                     deployment: binding.environment.api().to_owned(),
                     account_id: binding.user.clone(),
                     device_id: remote.device,
@@ -693,7 +693,7 @@ impl ProjectLifecycle {
             return Err(crate::localization::t("cloud.message.project-sign-in-required").into());
         };
         let denied = || crate::localization::t("hosts.folder.denied").to_string();
-        let catalog = crate::features::hosts::current(cx).ok_or_else(denied)?;
+        let catalog = crate::features::computers::current(cx).ok_or_else(denied)?;
         let (remote, name) = catalog
             .remote_folder_for(device_id, Some(folder_id))
             .ok_or_else(denied)?;
@@ -797,13 +797,13 @@ impl ProjectLifecycle {
             return false;
         };
         if !crate::features::flags::host_devices_enabled(&self.preferences, cx)
-            || crate::features::hosts::current(cx).is_none()
+            || crate::features::computers::current(cx).is_none()
         {
             return false;
         }
         self.device_restore = false;
         let Some(last) =
-            crate::features::hosts::last_active(binding.environment.api(), &binding.user)
+            crate::features::computers::last_active(binding.environment.api(), &binding.user)
         else {
             return false;
         };
@@ -817,7 +817,7 @@ impl ProjectLifecycle {
             return;
         }
         if let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) {
-            crate::features::hosts::forget_last_active(binding.environment.api(), &binding.user);
+            crate::features::computers::forget_last_active(binding.environment.api(), &binding.user);
         }
     }
     /// The hosted Project's authority under `current` (the account now, or

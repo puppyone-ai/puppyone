@@ -356,7 +356,7 @@ impl Homepage {
                             .variant(ButtonVariant::GitAction)
                             .label(tr("hosts.sharing.resume"))
                             .on_click(|_, _, cx| {
-                                crate::features::hosts::host_link(cx)
+                                crate::features::computers::local_server(cx)
                                     .update(cx, |l, cx| l.set_paused(false, cx));
                             }),
                     )

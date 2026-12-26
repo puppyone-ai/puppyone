@@ -13,7 +13,7 @@ use super::{
 };
 use crate::agent::contract::protocol::{AgentRequest, AgentResponse, RuntimeQuery};
 use crate::cloud::auth::model::{Binding, Environment};
-use crate::{AgentHostOptions, start_production_host};
+use crate::{AgentHostOptions, start_production_server};
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::{
@@ -312,7 +312,7 @@ fn agent_host_automatically_invalidates_builtin_readiness_when_wallet_becomes_re
         Some(gw),
         Duration::from_secs(5),
     );
-    let host = start_production_host(AgentHostOptions {
+    let host = start_production_server(AgentHostOptions {
         user_data_path: dir.path().to_path_buf(),
         model_connections: Some(service.clone()),
         compute_account: None,

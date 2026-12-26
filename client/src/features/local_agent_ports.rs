@@ -130,7 +130,7 @@ impl InstallationSnapshot {
     }
 }
 
-/// Event streamed by [`InstallationHostPort`].
+/// Event streamed by [`InstallationPort`].
 pub enum InstallationEvent {
     Progress(Arc<InstallationProgress>),
     Completed {
@@ -141,7 +141,7 @@ pub enum InstallationEvent {
 }
 
 /// Abstract handle driving local installation scans off the UI thread.
-pub trait InstallationHostPort: Send + Sync {
+pub trait InstallationPort: Send + Sync {
     fn discover(&self, request_id: u64, refresh: bool) -> bool;
     fn close(&self);
 }
@@ -192,7 +192,7 @@ impl TerminalAgentLaunch {
 
 /// Factory creating the production installation discovery host.
 pub type StartInstallationDiscovery = fn() -> (
-    Box<dyn InstallationHostPort>,
+    Box<dyn InstallationPort>,
     tokio::sync::mpsc::UnboundedReceiver<InstallationEvent>,
 );
 /// One-shot synchronous resolver for activation consent checks.
@@ -216,8 +216,8 @@ pub fn register_terminal_launch_resolver(resolver: ResolveTerminalLaunchNow) {
     let _ = RESOLVE_TERMINAL_LAUNCH.set(resolver);
 }
 
-struct UnavailableDiscoveryHost;
-impl InstallationHostPort for UnavailableDiscoveryHost {
+struct UnavailableDiscovery;
+impl InstallationPort for UnavailableDiscovery {
     fn discover(&self, _request_id: u64, _refresh: bool) -> bool {
         false
     }
@@ -227,7 +227,7 @@ impl InstallationHostPort for UnavailableDiscoveryHost {
 /// Starts local installation discovery via the registered composition-root
 /// factory (returns an unavailable handle if none was registered).
 pub fn start_installation_discovery() -> (
-    Box<dyn InstallationHostPort>,
+    Box<dyn InstallationPort>,
     tokio::sync::mpsc::UnboundedReceiver<InstallationEvent>,
 ) {
     if let Some(factory) = START_DISCOVERY.get() {
@@ -235,7 +235,7 @@ pub fn start_installation_discovery() -> (
     } else {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let _ = tx.send(InstallationEvent::Unavailable);
-        (Box::new(UnavailableDiscoveryHost), rx)
+        (Box::new(UnavailableDiscovery), rx)
     }
 }
 

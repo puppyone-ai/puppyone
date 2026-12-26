@@ -1,5 +1,5 @@
 //! One open chat, run by desktop's own session client
-//! ([`UnifiedSessionController`]) over the cloud computer's PuppyOne Host
+//! ([`UnifiedSessionController`]) over the cloud computer's PuppyOne Server
 //! (core's `CloudComputerSessionPort`, for both the built-in PuppyOne Agent
 //! and the computer's pinned CLIs): history, the running turn as it streams,
 //! send, stop and approvals, without waking the computer until a turn (or a
@@ -116,7 +116,7 @@ pub enum ApprovalDecision {
 pub enum ChatReach {
     /// The computer is waking.
     Waking,
-    /// The computer is up; its PuppyOne Host is awaited.
+    /// The computer is up; its PuppyOne Server is awaited.
     Connecting,
 }
 

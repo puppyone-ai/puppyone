@@ -4,7 +4,7 @@ import Observation
 /// A draft belongs to one computer, even while the tab that renders it is absent.
 @MainActor @Observable
 final class ComputerDraft {
-    let picker = HostAgentPicker()
+    let picker = ServerAgentPicker()
     var folder: String?
     var chat = ""
     var references: [String] = [] {

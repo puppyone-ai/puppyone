@@ -194,7 +194,7 @@ impl FilesBrowser {
             && let crate::app::sessions::Machine::Remote(device) =
                 sessions.read(cx).active_machine()
         {
-            return crate::features::hosts::current(cx)
+            return crate::features::computers::current(cx)
                 .and_then(|catalog| {
                     catalog
                         .other_device(&device)

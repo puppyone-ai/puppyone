@@ -1,9 +1,9 @@
-use po_workspace::workspace::hosts::{identity::Owner, registry::Execution, service::HostService};
+use po_workspace::workspace::hosts::{identity::Owner, registry::Execution, service::ServerService};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
 
-pub(super) fn control(host: &HostService, method: &str, params: &Value) -> Result<Value, String> {
+pub(super) fn control(host: &ServerService, method: &str, params: &Value) -> Result<Value, String> {
     let owner = || -> Result<Owner, String> {
         serde_json::from_value(params.clone()).map_err(|_| "Invalid device.".to_owned())
     };

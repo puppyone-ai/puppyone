@@ -7,7 +7,7 @@
 use super::{editor_area::EditorArea, explorer::Explorer, session::DocumentSession};
 use crate::features::{
     cloud::CloudScreen,
-    hosts::HostTools,
+    computers::ComputerTools,
     settings::GitSidebarLayout,
     source_control::{CloudHistory, SourceControl},
 };
@@ -19,14 +19,14 @@ use std::path::PathBuf;
 pub(super) struct ContextTools {
     pub source_control: Entity<SourceControl>,
     pub cloud_history: Entity<CloudHistory>,
-    pub host_tools: Entity<HostTools>,
+    pub host_tools: Entity<ComputerTools>,
 }
 
 impl ContextTools {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         let source_control = cx.new(|cx| SourceControl::new(window, cx));
         let cloud_history = cx.new(CloudHistory::new);
-        let host_tools = cx.new(|cx| HostTools::new(window, cx));
+        let host_tools = cx.new(|cx| ComputerTools::new(window, cx));
         Self {
             source_control,
             cloud_history,
@@ -80,5 +80,5 @@ pub(super) struct ContextHandles {
     pub cloud_screen: Entity<CloudScreen>,
     pub source_control: Entity<SourceControl>,
     pub cloud_history: Entity<CloudHistory>,
-    pub host_tools: Entity<HostTools>,
+    pub host_tools: Entity<ComputerTools>,
 }

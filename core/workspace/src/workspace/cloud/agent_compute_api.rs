@@ -1,7 +1,7 @@
 //! Cloud computer status and wake API client.
 //!
 //! Each Space member's cloud computer exposes its lifecycle state and the
-//! `host_device_id` its PuppyOne Host enrolled under (ADR-025). The apps use
+//! `host_device_id` its PuppyOne Server enrolled under (ADR-025). The apps use
 //! this client only to read status and wake the computer; once running, all
 //! Agent operations speak the Host protocol over the device gateway.
 
@@ -44,7 +44,7 @@ pub struct PersonalAgentWorkbench {
     pub collaboration_mode: Option<String>,
     #[serde(default)]
     pub internet_access: bool,
-    /// The PuppyOne Host the computer enrolled as its owner's device, once
+    /// The PuppyOne Server the computer enrolled as its owner's device, once
     /// it has (ADR-025 decision A).
     #[serde(default)]
     pub host_device_id: Option<String>,
@@ -120,7 +120,7 @@ struct CatalogEnvelope {
 /// `GET /hosts/devices/{device_id}/chat-history/sessions` (step 17g, read-only,
 /// never wakes a sleeping cloud computer).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-pub struct HostChatSessionRecord {
+pub struct ServerChatSessionRecord {
     pub id: String,
     #[serde(default)]
     pub workspace_root: String,
@@ -143,15 +143,15 @@ pub struct HostChatSessionRecord {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-struct HostChatSessionsEnvelope {
+struct ServerChatSessionsEnvelope {
     #[serde(default)]
-    sessions: Vec<HostChatSessionRecord>,
+    sessions: Vec<ServerChatSessionRecord>,
 }
 
 /// One persisted append-only Host chat event returned by
 /// `GET /hosts/devices/{device_id}/chat-history/sessions/{session_id}/events`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-pub struct HostChatEventRecord {
+pub struct ServerChatEventRecord {
     #[serde(default)]
     pub sequence: u64,
     #[serde(default)]
@@ -171,10 +171,10 @@ pub struct HostChatEventRecord {
 /// Incremental page returned by
 /// `GET /hosts/devices/{device_id}/chat-history/sessions/{session_id}/events?after=N`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-pub struct HostChatEventsPage {
-    pub session: HostChatSessionRecord,
+pub struct ServerChatEventsPage {
+    pub session: ServerChatSessionRecord,
     #[serde(default)]
-    pub events: Vec<HostChatEventRecord>,
+    pub events: Vec<ServerChatEventRecord>,
     #[serde(default)]
     pub last_sequence: u64,
 }
@@ -308,11 +308,11 @@ impl Client {
         &self,
         device_id: &str,
         limit: usize,
-    ) -> Result<Vec<HostChatSessionRecord>> {
+    ) -> Result<Vec<ServerChatSessionRecord>> {
         self.host_chat_page(device_id, limit, 0)
     }
 
-    pub fn host_chat_page(&self, device_id: &str, limit: usize, offset: usize) -> Result<Vec<HostChatSessionRecord>> {
+    pub fn host_chat_page(&self, device_id: &str, limit: usize, offset: usize) -> Result<Vec<ServerChatSessionRecord>> {
         let mut query = vec![("limit".into(), limit.to_string())];
         if offset > 0 { query.push(("offset".into(), offset.to_string())); }
         let path = format!(
@@ -326,7 +326,7 @@ impl Client {
             body: None,
             idempotency_key: None,
         })?;
-        let env: HostChatSessionsEnvelope = services::decode(value, "host chat history sessions")?;
+        let env: ServerChatSessionsEnvelope = services::decode(value, "host chat history sessions")?;
         Ok(env.sessions)
     }
 
@@ -338,7 +338,7 @@ impl Client {
         device_id: &str,
         session_id: &str,
         after: u64,
-    ) -> Result<HostChatEventsPage> {
+    ) -> Result<ServerChatEventsPage> {
         // The current endpoint returns the entire suffix. Also accept bounded
         // pages when advertised, but never expose a partial transcript.
         let mut cursor = after;
@@ -356,7 +356,7 @@ impl Client {
                 idempotency_key: None,
             })?;
             let more = value.get("has_more").and_then(serde_json::Value::as_bool).unwrap_or(false);
-            let mut page: HostChatEventsPage = services::decode(value, "host chat history events")?;
+            let mut page: ServerChatEventsPage = services::decode(value, "host chat history events")?;
             if page.session.id != session_id {
                 return Err(Error::Invalid("host chat session"));
             }

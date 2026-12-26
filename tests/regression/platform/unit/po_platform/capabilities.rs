@@ -21,8 +21,8 @@ fn capability_matrix_distinguishes_platforms() {
     assert!(!linux.office_conversion.is_available());
 
     for caps in [mac, win, linux] {
-        assert!(caps.host_sharing.is_available());
+        assert!(caps.computer_sharing.is_available());
     }
-    assert!(!Capabilities::for_os(Os::Other).host_sharing.is_available());
+    assert!(!Capabilities::for_os(Os::Other).computer_sharing.is_available());
     assert_eq!(Capabilities::probe().os, Os::current());
 }

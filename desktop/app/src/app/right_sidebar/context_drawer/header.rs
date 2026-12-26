@@ -96,7 +96,7 @@ impl ContextDrawer {
 
         let folders = self.remote_device(cx).filter(|device| {
             self.surface == Surface::Files
-                && crate::features::hosts::current(cx)
+                && crate::features::computers::current(cx)
                     .and_then(|catalog| {
                         catalog
                             .other_device(device)

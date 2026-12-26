@@ -1,7 +1,7 @@
 //! Multi-machine Cloud Computer chat registry (`CloudComputerChats`): tracks
 //! connected Cloud Projects, Channel 2 media sources, and opens every Cloud
 //! Computer chat (both the built-in PuppyOne Agent and pinned CLIs) over the
-//! computer's PuppyOne Host (`CloudComputerSessionPort`).
+//! computer's PuppyOne Server (`CloudComputerSessionPort`).
 use super::picker::attach_cloud_picker;
 use crate::agent::contract::local_installation::Installation;
 use crate::agent::contract::runtime::Runtime;
@@ -56,7 +56,7 @@ struct CloudProjectSlot {
 ///
 /// Tracks per-project metadata (isolated IDE workbench root, signed-in user,
 /// team-machine flag, attached workbench id) and Channel 2 media sources while
-/// every conversation runs over the computer's PuppyOne Host
+/// every conversation runs over the computer's PuppyOne Server
 /// (`CloudComputerSessionPort`).
 #[derive(Default)]
 pub struct CloudComputerChats {
@@ -228,7 +228,7 @@ impl CloudComputerChats {
 
     /// Opens a fresh or restored chat on `project_id`'s cloud computer (either
     /// the built-in PuppyOne Agent or one of the computer's pinned CLIs)
-    /// through the computer's PuppyOne Host ([`CloudComputerSessionPort`]).
+    /// through the computer's PuppyOne Server ([`CloudComputerSessionPort`]).
     ///
     /// Opening an empty draft wakes nothing; its first turn (or restoring a
     /// saved session) reaches the computer's Host over SSH Channel 1.
@@ -363,7 +363,7 @@ impl CloudComputerChats {
     }
 
     /// History browser for `project_id`, listing conversations directly from
-    /// the computer's PuppyOne Host over Channel 1 ([`PortHistory`]).
+    /// the computer's PuppyOne Server over Channel 1 ([`PortHistory`]).
     pub fn history_browser_for_project(
         &self,
         project_id: &str,

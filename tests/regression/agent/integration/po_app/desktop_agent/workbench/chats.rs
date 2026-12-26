@@ -19,7 +19,7 @@ impl AgentChats {
     }
 }
 
-fn start_host() -> AgentHostHandle {
+fn start_server() -> AgentHostHandle {
     AgentHostHandle::start(Box::new(|roots| {
         let harness = create_service_harness(HarnessOptions::default());
         Ok(AgentHostServices {
@@ -55,7 +55,7 @@ fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> b
 #[gpui::test]
 fn a_chat_prepared_ahead_takes_the_first_prompt(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    let host = start_host();
+    let host = start_server();
     let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let one = crate::platform::paths::canonical_user_path(one.path()).unwrap();
     let two = crate::platform::paths::canonical_user_path(two.path()).unwrap();
@@ -112,7 +112,7 @@ fn a_chat_prepared_ahead_takes_the_first_prompt(cx: &mut TestAppContext) {
 #[gpui::test]
 fn html_file_mode_context_stages_workspace_file_png_and_prompt(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    let host = start_host();
+    let host = start_server();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     std::fs::write(root.join("index.html"), "<h1>Hello</h1>").unwrap();

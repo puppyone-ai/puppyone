@@ -232,7 +232,7 @@ impl WindowCloud {
             .as_ref()
             .is_some_and(|s| s.reason == Some(Reason::VerifyAccess));
         let started = if verifying {
-            (account::signing_in(cx) || crate::features::hosts::read(cx).is_some_and(|c| c.reauth))
+            (account::signing_in(cx) || crate::features::computers::read(cx).is_some_and(|c| c.reauth))
                 && account::verify_access(cx)
         } else {
             account::sign_in_or_reopen(cx)

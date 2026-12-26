@@ -2,7 +2,7 @@
 //! [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort)
 //! (ADR-025 decision A).
 //!
-//! Every new cloud computer runs a PuppyOne Host: it enrolls itself as a
+//! Every new cloud computer runs a PuppyOne Server: it enrolls itself as a
 //! device of the computer's owner and keeps the Agent CLIs the Cloud pins
 //! installed (Claude Code, Codex, GitHub Copilot). A chat with one of them is
 //! that computer's chat, like one on any other computer of the person's:

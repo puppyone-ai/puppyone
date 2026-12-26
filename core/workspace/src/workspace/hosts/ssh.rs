@@ -18,7 +18,7 @@
 use super::{
     agent_session::{Channel1Handler, RemoteAgentSessionClient},
     files::{FileService, Folders},
-    lines::{self, FilesClient, HostError},
+    lines::{self, FilesClient, ServerError},
     protocol::{AGENT_COMMAND, AGENT_SESSION_SUBSYSTEM, Capability, FILES_SUBSYSTEM},
 };
 use russh::{
@@ -139,7 +139,7 @@ fn certificate_scope(
 }
 
 /// Who this host is: its account, its device id and its device key.
-pub struct HostIdentity {
+pub struct ServerIdentity {
     pub account: String,
     pub device: String,
     pub key: PrivateKey,
@@ -154,7 +154,7 @@ pub trait Authorities: Send + Sync {
 type Open = (String, tokio::sync::watch::Sender<bool>);
 /// One capability-gated channel (e.g. bridged Channel 1), and how to end it.
 type OpenChannel = (String, Capability, tokio::sync::watch::Sender<bool>);
-/// Only personal Hosts install this replay guard. Its lifetime is the Host
+/// Only personal ServerConnections install this replay guard. Its lifetime is the Host
 /// listener's, shared by all its SSH connections. Never evict live keys.
 #[derive(Default)]
 struct RestrictedKeys(Mutex<HashMap<ssh_key::Fingerprint, u64>>);
@@ -176,8 +176,8 @@ impl RestrictedKeys {
 
 /// The host's SSH server.
 #[derive(Clone)]
-pub struct HostSsh {
-    pub identity: Arc<HostIdentity>,
+pub struct ServerSsh {
+    pub identity: Arc<ServerIdentity>,
     pub authorities: Arc<dyn Authorities>,
     pub folders: Arc<dyn Folders>,
     pub files: Arc<FileService>,
@@ -213,9 +213,9 @@ pub struct Running {
     pub tier: &'static str,
     pub started_at: String,
 }
-impl HostSsh {
+impl ServerSsh {
     pub fn new(
-        identity: Arc<HostIdentity>,
+        identity: Arc<ServerIdentity>,
         authorities: Arc<dyn Authorities>,
         folders: Arc<dyn Folders>,
         execution: Option<Arc<dyn super::exec::Execution>>,
@@ -372,7 +372,7 @@ impl HostSsh {
 /// One SSH connection to the host.
 struct Connection {
     authority: Option<Authority>,
-    host: HostSsh,
+    host: ServerSsh,
     folder: String,
     channels: HashMap<ChannelId, Channel<Msg>>,
     ptys: HashMap<ChannelId, super::exec::Pty>,
@@ -712,14 +712,14 @@ impl Access {
         key: PrivateKey,
         certificate: &str,
         host_key: &str,
-    ) -> Result<Self, HostError>
+    ) -> Result<Self, ServerError>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let certificate = Certificate::from_openssh(certificate.trim())
-            .map_err(|_| HostError::new("folder_unavailable"))?;
+            .map_err(|_| ServerError::new("folder_unavailable"))?;
         let host_key = PublicKey::from_openssh(host_key.trim())
-            .map_err(|_| HostError::new("folder_unavailable"))?;
+            .map_err(|_| ServerError::new("folder_unavailable"))?;
         let config = Arc::new(russh::client::Config {
             // Two unanswered keepalives (about 20 s) end a dropped connection.
             keepalive_interval: Some(Duration::from_secs(10)),
@@ -731,14 +731,14 @@ impl Access {
             russh::client::connect_stream(config, stream, Verifier { host_key }),
         )
         .await
-        .map_err(|_| HostError::new("device_timeout"))?
-        .map_err(|_| HostError::new("network_unavailable"))?;
+        .map_err(|_| ServerError::new("device_timeout"))?
+        .map_err(|_| ServerError::new("network_unavailable"))?;
         let auth = handle
             .authenticate_openssh_cert(folder, Arc::new(key), certificate)
             .await
-            .map_err(|_| HostError::new("network_unavailable"))?;
+            .map_err(|_| ServerError::new("network_unavailable"))?;
         if !auth.success() {
-            return Err(HostError::new("folder_unavailable"));
+            return Err(ServerError::new("folder_unavailable"));
         }
         Ok(Self {
             handle,
@@ -750,7 +750,7 @@ impl Access {
         self.handle.is_closed()
     }
     /// The folder's files channel, opened once and reused while open.
-    pub async fn files(&self) -> Result<FilesClient, HostError> {
+    pub async fn files(&self) -> Result<FilesClient, ServerError> {
         let mut files = self.files.lock().await;
         if let Some(open) = files.as_ref().filter(|f| f.is_open()) {
             return Ok(open.clone());
@@ -759,21 +759,21 @@ impl Access {
             .handle
             .channel_open_session()
             .await
-            .map_err(|_| HostError::new("network_unavailable"))?;
+            .map_err(|_| ServerError::new("network_unavailable"))?;
         channel
             .request_subsystem(true, FILES_SUBSYSTEM)
             .await
-            .map_err(|_| HostError::new("folder_unavailable"))?;
+            .map_err(|_| ServerError::new("folder_unavailable"))?;
         confirmed(&mut channel)
             .await
-            .map_err(|_| HostError::new("folder_unavailable"))?;
+            .map_err(|_| ServerError::new("folder_unavailable"))?;
         let client = FilesClient::new(channel.into_stream());
         *files = Some(client.clone());
         Ok(client)
     }
     /// The folder's Channel 1 structured Agent session subsystem, opened once
     /// and reused while open over this same SSH connection.
-    pub async fn agent_session(&self) -> Result<RemoteAgentSessionClient, HostError> {
+    pub async fn agent_session(&self) -> Result<RemoteAgentSessionClient, ServerError> {
         let mut slot = self.agent_session.lock().await;
         if let Some(open) = slot.as_ref().filter(|c| c.is_open()) {
             return Ok(open.clone());
@@ -782,14 +782,14 @@ impl Access {
             .handle
             .channel_open_session()
             .await
-            .map_err(|_| HostError::new("network_unavailable"))?;
+            .map_err(|_| ServerError::new("network_unavailable"))?;
         channel
             .request_subsystem(true, AGENT_SESSION_SUBSYSTEM)
             .await
-            .map_err(|_| HostError::new("folder_unavailable"))?;
+            .map_err(|_| ServerError::new("folder_unavailable"))?;
         confirmed(&mut channel)
             .await
-            .map_err(|_| HostError::new("folder_unavailable"))?;
+            .map_err(|_| ServerError::new("folder_unavailable"))?;
         let client = RemoteAgentSessionClient::new(channel.into_stream());
         *slot = Some(client.clone());
         Ok(client)
@@ -800,16 +800,16 @@ impl Access {
         launcher: &str,
         cols: u32,
         rows: u32,
-    ) -> Result<Channel<russh::client::Msg>, HostError> {
+    ) -> Result<Channel<russh::client::Msg>, ServerError> {
         let mut channel = self
             .handle
             .channel_open_session()
             .await
-            .map_err(|_| HostError::new("network_unavailable"))?;
+            .map_err(|_| ServerError::new("network_unavailable"))?;
         channel
             .request_pty(true, "xterm-256color", cols, rows, 0, 0, &[])
             .await
-            .map_err(|_| HostError::new("not_allowed"))?;
+            .map_err(|_| ServerError::new("not_allowed"))?;
         confirmed(&mut channel).await?;
         let started = if launcher == "shell" {
             channel.request_shell(true).await
@@ -818,26 +818,26 @@ impl Access {
                 .exec(true, format!("{AGENT_COMMAND} {launcher}"))
                 .await
         };
-        started.map_err(|_| HostError::new("not_allowed"))?;
+        started.map_err(|_| ServerError::new("not_allowed"))?;
         confirmed(&mut channel).await?;
         Ok(channel)
     }
     /// One command, binary safe, with its exit status.
-    pub async fn exec(&self, command: &str) -> Result<Channel<russh::client::Msg>, HostError> {
+    pub async fn exec(&self, command: &str) -> Result<Channel<russh::client::Msg>, ServerError> {
         let mut channel = self
             .handle
             .channel_open_session()
             .await
-            .map_err(|_| HostError::new("network_unavailable"))?;
+            .map_err(|_| ServerError::new("network_unavailable"))?;
         channel
             .exec(true, command)
             .await
-            .map_err(|_| HostError::lost(true))?;
+            .map_err(|_| ServerError::lost(true))?;
         loop {
             match channel.wait().await {
                 Some(russh::ChannelMsg::Success) => break,
-                Some(russh::ChannelMsg::Failure) => return Err(HostError::new("not_allowed")),
-                Some(russh::ChannelMsg::Close) | None => return Err(HostError::lost(true)),
+                Some(russh::ChannelMsg::Failure) => return Err(ServerError::new("not_allowed")),
+                Some(russh::ChannelMsg::Close) | None => return Err(ServerError::lost(true)),
                 _ => {}
             }
         }
@@ -894,7 +894,7 @@ impl Access {
         launcher: &str,
         cols: u16,
         rows: u16,
-    ) -> Result<RemoteSession, HostError> {
+    ) -> Result<RemoteSession, ServerError> {
         self.terminal(launcher, cols.into(), rows.into())
             .await
             .map(RemoteSession)
@@ -902,12 +902,12 @@ impl Access {
 }
 
 /// Waits for the host's answer to the request just sent on `channel`.
-async fn confirmed(channel: &mut Channel<russh::client::Msg>) -> Result<(), HostError> {
+async fn confirmed(channel: &mut Channel<russh::client::Msg>) -> Result<(), ServerError> {
     loop {
         match channel.wait().await {
             Some(russh::ChannelMsg::Success) => return Ok(()),
             Some(russh::ChannelMsg::Failure) | Some(russh::ChannelMsg::Close) | None => {
-                return Err(HostError::new("not_allowed"));
+                return Err(ServerError::new("not_allowed"));
             }
             Some(_) => {}
         }

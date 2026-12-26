@@ -28,7 +28,7 @@ pub use fixtures::{
 };
 /// A refused managed inference read as the product reads one (its
 /// reviewed `ai_*` code and request id survive, never the service's prose):
-/// for a PuppyOne Host, which streams with its own model token.
+/// for a PuppyOne Server, which streams with its own model token.
 pub fn completion_refusal(
     status: u16,
     value: &serde_json::Value,
@@ -37,7 +37,7 @@ pub fn completion_refusal(
     transport::completion_error(status, value, request_id)
 }
 pub use transport::{
-    BILLING_DISABLED, Cancellation, HostTunnel, PROJECT_LIMIT_EXCEEDED, ScreenReceiver,
+    BILLING_DISABLED, Cancellation, ServerTunnel, PROJECT_LIMIT_EXCEEDED, ScreenReceiver,
     ScreenSender, ScreenSocket, ServiceCode, StreamEvent,
 };
 

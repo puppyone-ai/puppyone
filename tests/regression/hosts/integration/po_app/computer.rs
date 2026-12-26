@@ -1,7 +1,7 @@
 use super::{Action, commands};
 use po_workspace::workspace::hosts::{
     protocol::Capability,
-    remote::Hosts,
+    remote::ServerConnections,
     testing::{DEVICE, FOLDER, fake},
 };
 
@@ -43,7 +43,7 @@ fn only_explicit_noninteractive_commands_parse() {
 #[tokio::test]
 async fn ambiguous_paused_managed_and_unauthorized_targets_fail_closed() {
     let dir = tempfile::tempdir().unwrap();
-    let hosts = Hosts::new(fake(dir.path().to_owned()));
+    let hosts = ServerConnections::new(fake(dir.path().to_owned()));
     let mut devices = hosts.catalog().await.unwrap();
     assert!(commands::select(&devices, DEVICE, |_| None).is_ok());
     let mut other = devices[0].clone();
@@ -96,7 +96,7 @@ async fn ambiguous_paused_managed_and_unauthorized_targets_fail_closed() {
 async fn cli_confirms_and_runs_one_literal_ssh_command_over_ssh() {
     let dir = tempfile::tempdir().unwrap();
     let cloud = fake(dir.path().to_owned());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let args = [
         "execute",
@@ -134,7 +134,7 @@ exit 13"#,
 async fn computer_ls_lists_devices_without_command_access_or_tunnels() {
     let dir = tempfile::tempdir().unwrap();
     let cloud = fake(dir.path().to_owned());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     for json in [false, true] {
         let mut args = vec!["ls".to_string()];
         if json {

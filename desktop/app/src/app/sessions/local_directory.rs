@@ -68,7 +68,7 @@ impl Sessions {
         self.projects.entry(Machine::Local).or_default().wake = Some(wake);
         cx.spawn(async move |this, cx| {
             let port = AgentClient::local_socket(
-                crate::platform::paths::host_data_dir(),
+                crate::platform::paths::server_data_dir(),
                 crate::platform::paths::home_dir()
                     .to_string_lossy()
                     .into_owned(),

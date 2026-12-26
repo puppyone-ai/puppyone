@@ -57,7 +57,7 @@ impl AgentBenchLauncher {
             }
         }
     }
-    /// Hosts `browser` in the launcher tab `tab`.
+    /// ServerConnections `browser` in the launcher tab `tab`.
     pub(super) fn install_history(
         &mut self,
         tab: Id,

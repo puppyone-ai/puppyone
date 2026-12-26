@@ -11,7 +11,7 @@ use crate::cloud::auth::model::ApiRequest;
 use crate::workspace::cloud::agent_compute_api::Client;
 use crate::workspace::cloud::services::{self, Error};
 use crate::workspace::hosts::testing::agent_peer::{Agent as TestAgent, fake_with_agent};
-use crate::workspace::hosts::remote::Hosts;
+use crate::workspace::hosts::remote::ServerConnections;
 use crate::workspace::hosts::testing::DEVICE;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, Once};
@@ -200,7 +200,7 @@ fn port_on(
 ) -> (CloudComputerSessionPort, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
+    let hosts = ServerConnections::new(fake_with_agent(root, host.clone()));
     let client = Client::new(cloud.clone());
     let reach: Reach = {
         let hosts = hosts.clone();
@@ -300,7 +300,7 @@ fn a_cloud_follow_up_is_verified_against_the_woken_host_before_sending() {
     let host = Arc::new(CloudHost::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
+    let hosts = ServerConnections::new(fake_with_agent(root, host.clone()));
     let reach_host: Reach = {
         let client = Client::new(cloud);
         let hosts = hosts.clone();
@@ -359,7 +359,7 @@ fn a_cloud_computer_without_a_host_says_so() {
 fn access_on(cloud: &Arc<Cloud>, host: &Arc<CloudHost>) -> (Access, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
+    let hosts = ServerConnections::new(fake_with_agent(root, host.clone()));
     (
         Access {
             client: Client::new(cloud.clone()),
@@ -680,7 +680,7 @@ fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_h
     let host = Arc::new(ReasoningCloudHost::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent(root, host.clone()));
+    let hosts = ServerConnections::new(fake_with_agent(root, host.clone()));
     let access = Access {
         client: Client::new(cloud.clone()),
         hosts: hosts.clone(),
@@ -789,7 +789,7 @@ fn probe_reads_backend_catalog_without_waking_and_prefers_host_capabilities() {
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let access = Access {
         client: Client::new(cloud.clone()),
-        hosts: Hosts::new(fake_with_agent(root, host)),
+        hosts: ServerConnections::new(fake_with_agent(root, host)),
     };
     let mut agents = ComputerAgents::new(Pace::FAST);
 
@@ -952,7 +952,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
     let host = Arc::new(CloudHost::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
-    let hosts = Hosts::new(fake_with_agent(root, host));
+    let hosts = ServerConnections::new(fake_with_agent(root, host));
     let client = Client::new(cloud.clone());
     let access = Access {
         client: client.clone(),
@@ -1072,16 +1072,16 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
 #[test]
 fn message_completion_without_text_survives_cloud_replay_and_late_status() {
     use crate::workspace::cloud::agent_compute_api::{
-        HostChatEventRecord, HostChatEventsPage, HostChatSessionRecord,
+        ServerChatEventRecord, ServerChatEventsPage, ServerChatSessionRecord,
     };
     let mut history = history::CloudHistoryFold::default();
     let mut apply = |seq, kind: &str, item: &str, payload: Value| {
-        history.apply_page(&HostChatEventsPage {
-            session: HostChatSessionRecord {
+        history.apply_page(&ServerChatEventsPage {
+            session: ServerChatSessionRecord {
                 id: "thread".into(),
                 ..Default::default()
             },
-            events: vec![HostChatEventRecord {
+            events: vec![ServerChatEventRecord {
                 sequence: seq,
                 kind: kind.into(),
                 turn_id: Some("turn".into()),
@@ -1115,20 +1115,20 @@ fn message_completion_without_text_survives_cloud_replay_and_late_status() {
 #[test]
 fn a_cloud_computers_failed_turn_keeps_its_reason() {
     use crate::workspace::cloud::agent_compute_api::{
-        HostChatEventRecord, HostChatEventsPage, HostChatSessionRecord,
+        ServerChatEventRecord, ServerChatEventsPage, ServerChatSessionRecord,
     };
-    let event = |sequence: u64, kind: &str, turn: &str, payload: Value| HostChatEventRecord {
+    let event = |sequence: u64, kind: &str, turn: &str, payload: Value| ServerChatEventRecord {
         sequence,
         kind: kind.into(),
         turn_id: Some(turn.into()),
         envelope: json!({ "type": kind, "turnId": turn, "payload": payload }),
-        ..HostChatEventRecord::default()
+        ..ServerChatEventRecord::default()
     };
-    let page = HostChatEventsPage {
-        session: HostChatSessionRecord {
+    let page = ServerChatEventsPage {
+        session: ServerChatSessionRecord {
             id: "s".into(),
             provider_id: "codex".into(),
-            ..HostChatSessionRecord::default()
+            ..ServerChatSessionRecord::default()
         },
         events: vec![
             event(1, "turn.started", "t-1", json!({ "prompt": "one" })),
@@ -1235,9 +1235,9 @@ fn reached_catalog_is_scoped_by_machine_and_path_and_keeps_an_unavailable_choice
 #[test]
 fn cloud_history_keeps_named_metadata_and_reasoning_out_of_tool_counts() {
     use crate::workspace::cloud::agent_compute_api::{
-        HostChatEventRecord, HostChatEventsPage, HostChatSessionRecord,
+        ServerChatEventRecord, ServerChatEventsPage, ServerChatSessionRecord,
     };
-    let event = |sequence, kind: &str, payload: Value| HostChatEventRecord {
+    let event = |sequence, kind: &str, payload: Value| ServerChatEventRecord {
         sequence,
         kind: kind.into(),
         turn_id: Some("t".into()),
@@ -1245,8 +1245,8 @@ fn cloud_history_keeps_named_metadata_and_reasoning_out_of_tool_counts() {
         ..Default::default()
     };
     let mut history = history::CloudHistoryFold::default();
-    history.apply_page(&HostChatEventsPage {
-        session: HostChatSessionRecord {
+    history.apply_page(&ServerChatEventsPage {
+        session: ServerChatSessionRecord {
             id: "chat".into(),
             ..Default::default()
         },

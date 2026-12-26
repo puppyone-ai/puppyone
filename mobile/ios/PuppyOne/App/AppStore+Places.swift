@@ -1,7 +1,7 @@
 import Foundation
 
-@MainActor protocol HostAgentDirectory {
-    func agentFeed(_ cid: String, folder: String, refresh: Bool) throws -> HostAgentFeed
+@MainActor protocol ServerAgentDirectory {
+    func agentFeed(_ cid: String, folder: String, refresh: Bool) throws -> ServerAgentFeed
 }
 
 @MainActor protocol MachineDirectorySink: AnyObject {
@@ -22,8 +22,8 @@ extension AppStore: MachineDirectorySink {
 
 /// Where the person is: the computer they were in last time, and what waits for them on the others.
 extension AppStore {
-    func agentFeed(at place: Place, refresh: Bool) throws -> HostAgentFeed {
-        guard let source = backend as? any HostAgentDirectory, let folder = place.folder,
+    func agentFeed(at place: Place, refresh: Bool) throws -> ServerAgentFeed {
+        guard let source = backend as? any ServerAgentDirectory, let folder = place.folder,
               directory.computer(place.cid)?.canSend(in: folder) == true else { throw ServiceUnavailable() }
         return try source.agentFeed(place.cid, folder: folder, refresh: refresh)
     }
@@ -35,7 +35,7 @@ extension AppStore {
         return try await service.accessDevices()
     }
 
-    /// Cloud projects and personal Hosts may arrive in either order. Never replace populated tiles.
+    /// Cloud projects and personal ServerConnections may arrive in either order. Never replace populated tiles.
     var loadingFirstComputers: Bool {
         guard directory.computers.isEmpty, account?.state != .offline else { return false }
         if loadState == .idle || loadState == .loading { return true }

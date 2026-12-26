@@ -418,8 +418,8 @@ class Step19EngineBoundaryGuardTests(unittest.TestCase):
         with self.write(
             {
                 "desktop/app/src/main.rs": "fn main() { po_providers::install(); }\n",
-                "desktop/app/src/features/hosts/host_engine.rs": "fn f() { let _ = puppyone_server::run; }\n",
-                "desktop/app/src/features/hosts/bootstrap.rs": "use po_providers::install;\n",
+                "desktop/app/src/features/computers/server_process.rs": "fn f() { let _ = puppyone_server::run; }\n",
+                "desktop/app/src/features/computers/bootstrap.rs": "use po_providers::install;\n",
                 "desktop/app/src/app/good.rs": "use crate::agent::contract::dto::SessionMetadata;\n",
                 "desktop/app/src/app/bad.rs": (
                     "use crate::agent::connections::legacy_runtime_registry::Runtime;\n"

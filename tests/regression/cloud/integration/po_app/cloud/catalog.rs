@@ -369,7 +369,7 @@ fn the_project_envelope_parses_into_catalog_entries() {
 #[gpui::test]
 fn verifying_access_keeps_projects_and_recovers_mac_windows_and_cloud(cx: &mut TestAppContext) {
     use crate::cloud::auth;
-    use crate::features::{cloud::account, hosts};
+    use crate::features::{cloud::account, computers};
     use crate::workspace::machine::MachineRoute;
     cx.executor().allow_parking();
     let (broker, browser, control) = auth::sign_in_fixture();
@@ -422,9 +422,9 @@ fn verifying_access_keeps_projects_and_recovers_mac_windows_and_cloud(cx: &mut T
             {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","platform":"linux","managed_by":"cloud",
                 "name":"VM","online":true,"state":"active","folders":[]}
         ]});
-        hosts::global(cx).update(cx, |h,cx| h.install_fixture(&data,mac,cx));
+        computers::global(cx).update(cx, |h,cx| h.install_fixture(&data,mac,cx));
         let projects = catalog.read(cx).projects();
-        let registry = hosts::current(cx).unwrap().registry();
+        let registry = computers::current(cx).unwrap().registry();
         let routes = registry.routes(projects).collect::<Vec<_>>();
         assert!(matches!(&routes[..], [MachineRoute::LocalIpc(_), MachineRoute::VmGateway(a),
             MachineRoute::VmGateway(b), MachineRoute::Relay(d)] if a.id=="cloud-a" && b.id=="cloud-b" && d.id==win));
@@ -436,6 +436,6 @@ fn verifying_access_keeps_projects_and_recovers_mac_windows_and_cloud(cx: &mut T
     });
     catalog.update(cx, |c, cx| c.ensure(true, false, cx));
     assert!(catalog.read_with(cx, |c, _| c.projects().is_empty()));
-    assert!(cx.update(|cx| hosts::current(cx).is_none()));
+    assert!(cx.update(|cx| computers::current(cx).is_none()));
     broker.shutdown();
 }

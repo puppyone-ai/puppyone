@@ -24,13 +24,13 @@ pub trait KeyStore: Send + Sync {
     fn get(&self, item: &str) -> Result<Option<Vec<u8>>, String>;
     fn delete(&self, item: &str) -> Result<(), String>;
 }
-/// System credential store under [`crate::platform::credentials::Namespace::HostDeviceKey`].
+/// System credential store under [`crate::platform::credentials::Namespace::ServerDeviceKey`].
 pub struct Keychain;
 impl KeyStore for Keychain {
     fn put(&self, item: &str, secret: &[u8]) -> Result<(), String> {
         crate::platform::credentials::system()
             .set(
-                crate::platform::credentials::Namespace::HostDeviceKey,
+                crate::platform::credentials::Namespace::ServerDeviceKey,
                 item,
                 secret,
             )
@@ -38,12 +38,12 @@ impl KeyStore for Keychain {
     }
     fn get(&self, item: &str) -> Result<Option<Vec<u8>>, String> {
         crate::platform::credentials::system()
-            .get(crate::platform::credentials::Namespace::HostDeviceKey, item)
+            .get(crate::platform::credentials::Namespace::ServerDeviceKey, item)
             .map_err(|e| e.to_string())
     }
     fn delete(&self, item: &str) -> Result<(), String> {
         crate::platform::credentials::system()
-            .delete(crate::platform::credentials::Namespace::HostDeviceKey, item)
+            .delete(crate::platform::credentials::Namespace::ServerDeviceKey, item)
             .map_err(|e| e.to_string())
     }
 }

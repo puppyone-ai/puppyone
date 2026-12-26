@@ -8,7 +8,7 @@ pub mod create_new;
 pub mod desktop_agent;
 pub mod feedback;
 pub mod flags;
-pub mod hosts;
+pub mod computers;
 pub mod local_agents;
 pub mod model_connections;
 pub mod project_import;

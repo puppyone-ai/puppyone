@@ -3,7 +3,7 @@
 use super::super::settings_workspace_surface::{SettingsEvent, SettingsWorkspaceSurface};
 use super::Page;
 use crate::{
-    features::hosts::{self, HostLink},
+    features::computers::{self, LocalServerConnection},
     localization::{bidi_isolate, t as tr, tf},
     theme::{self, Theme},
     ui::components::{
@@ -46,20 +46,20 @@ enum Access {
 impl SettingsWorkspaceSurface {
     /// Refresh the same discovery state as Home and the workbench.
     pub(in crate::features::settings) fn read_computers(&mut self, cx: &mut Context<Self>) {
-        let catalog = hosts::global(cx);
-        let link = hosts::host_link(cx);
+        let catalog = computers::global(cx);
+        let link = computers::local_server(cx);
         link.update(cx, |l, cx| {
             l.sync_account(cx);
             l.ensure(false, cx);
             l.refresh(cx);
         });
-        hosts::refresh_catalog(true, true, cx);
-        let feed = hosts::host_status_feed(cx);
+        computers::refresh_computers(true, true, cx);
+        let feed = computers::server_status_feed(cx);
         self.computers = vec![
             cx.observe(&feed, |_, _, cx| cx.notify()),
             cx.observe(&catalog, |_, _, cx| cx.notify()),
             cx.observe(&link, |_, _, cx| {
-                hosts::refresh_catalog(true, false, cx);
+                computers::refresh_computers(true, false, cx);
                 cx.notify();
             }),
         ];
@@ -87,13 +87,13 @@ impl SettingsWorkspaceSurface {
                             .debug_selector(|| "access-stop-screen".into())
                             .label(tr("hosts.screen.stop"))
                             .on_click(cx.listener(|_, _, _, cx| {
-                                hosts::host_link(cx)
+                                computers::local_server(cx)
                                     .update(cx, |l, cx| l.set_screen_access("off", cx));
                             })),
                     ),
             );
         }
-        if let Some(key) = hosts::read(cx).and_then(|c| c.action_error)
+        if let Some(key) = computers::read(cx).and_then(|c| c.action_error)
             && !matches!(
                 key,
                 "hosts.settings.visibilityFailed" | "hosts.settings.revokeFailed"
@@ -171,7 +171,7 @@ impl SettingsWorkspaceSurface {
             if status.is_some_and(|s| s.state == "outdated") {
                 tr("hosts.catalog.offline")
             } else {
-                hosts::connection_status(status)
+                computers::connection_status(status)
             },
             online,
             Some(tr(detail).to_owned()),
@@ -200,7 +200,7 @@ impl SettingsWorkspaceSurface {
                     }))
                     .disabled(state.pending)
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        hosts::host_link(cx).update(cx, |l, cx| l.set_paused(!paused, cx));
+                        computers::local_server(cx).update(cx, |l, cx| l.set_paused(!paused, cx));
                     })),
             );
         }
@@ -211,7 +211,7 @@ impl SettingsWorkspaceSurface {
                     .label(tr("hosts.settings.reconnect"))
                     .disabled(state.pending)
                     .on_click(cx.listener(|_, _, _, cx| {
-                        hosts::host_link(cx).update(cx, |l, cx| l.reconnect(cx));
+                        computers::local_server(cx).update(cx, |l, cx| l.reconnect(cx));
                     })),
             );
         }
@@ -323,7 +323,7 @@ impl SettingsWorkspaceSurface {
     fn login_setting(&self, t: Theme, state: &LocalAccess, cx: &Context<Self>) -> Div {
         let mut content = access_content();
         let pending = state.pending;
-        if let Some(autostart) = HostLink::autostart().filter(|_| {
+        if let Some(autostart) = LocalServerConnection::autostart().filter(|_| {
             state.reason.is_none()
                 && state.registered
                 && (!state.no_folders
@@ -343,8 +343,8 @@ impl SettingsWorkspaceSurface {
                     .checked(on)
                     .disabled(pending)
                     .on_change(move |enabled, _, cx| {
-                        if let Some(failure) = hosts::start_at_login(&autostart, enabled) {
-                            hosts::global(cx).update(cx, |c, cx| {
+                        if let Some(failure) = computers::start_at_login(&autostart, enabled) {
+                            computers::global(cx).update(cx, |c, cx| {
                                 c.action_error = Some(failure);
                                 cx.notify();
                             });
@@ -359,14 +359,14 @@ impl SettingsWorkspaceSurface {
     fn folder_row(
         &self,
         t: Theme,
-        row: hosts::SharedRow,
+        row: computers::SharedRow,
         home: bool,
         pending: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let ty = theme::ty();
         let (folder, name) = (row.id.clone(), row.name.clone());
-        let permissions = hosts::permission_labels([row.access]);
+        let permissions = computers::permission_labels([row.access]);
         let selector = format!("shared-folder-{}", row.id);
         let folder_row = v_flex()
             .id(SharedString::from(selector.clone()))
@@ -436,7 +436,7 @@ impl SettingsWorkspaceSurface {
         {
             return None;
         }
-        let panel = if hosts::read(cx).is_some_and(|c| c.reauth) {
+        let panel = if computers::read(cx).is_some_and(|c| c.reauth) {
             access_panel(t).child(
                 h_flex()
                     .w_full()
@@ -459,7 +459,7 @@ impl SettingsWorkspaceSurface {
     }
 
     fn other_computer_list(&self, t: Theme, mode: ComputerList, cx: &mut Context<Self>) -> Div {
-        let catalog = hosts::read(cx);
+        let catalog = computers::read(cx);
         let failed = catalog.is_some_and(|c| c.error());
         let pending = catalog.is_some_and(|c| c.pending);
         let mut list = access_panel(t);
@@ -485,12 +485,12 @@ impl SettingsWorkspaceSurface {
                             .label(tr("common.action.retry"))
                             .disabled(catalog.is_some_and(|c| c.reading()))
                             .on_click(
-                                cx.listener(|_, _, _, cx| hosts::refresh_catalog(true, true, cx)),
+                                cx.listener(|_, _, _, cx| computers::refresh_computers(true, true, cx)),
                             ),
                     ),
             );
         }
-        let Some(catalog) = hosts::current(cx) else {
+        let Some(catalog) = computers::current(cx) else {
             return if failed {
                 list
             } else {
@@ -516,7 +516,7 @@ impl SettingsWorkspaceSurface {
             let detail = if online {
                 Some(catalog.machine_detail(d, online))
             } else {
-                let seen = hosts::presence(false, d.last_seen_at.as_deref(), now);
+                let seen = computers::presence(false, d.last_seen_at.as_deref(), now);
                 (!failed && !d.paused() && seen != tr("hosts.catalog.offline")).then_some(seen)
             };
             let name = catalog.device_label(d);
@@ -524,7 +524,7 @@ impl SettingsWorkspaceSurface {
             let mut row = computer_row(t, &d.id, identity, name.clone(), presence, online, detail);
             if online {
                 let grants =
-                    hosts::permission_labels(d.shared_paths().map(|folder| folder.access()));
+                    computers::permission_labels(d.shared_paths().map(|folder| folder.access()));
                 if !grants.is_empty() {
                     row = row.child(grant_summary(t, grants));
                 }
@@ -543,7 +543,7 @@ impl SettingsWorkspaceSurface {
                             }))
                             .tooltip(tr("hosts.settings.hideHint"))
                             .on_click(cx.listener(move |_, _, _, cx| {
-                                hosts::global(cx)
+                                computers::global(cx)
                                     .update(cx, |c, cx| c.set_sidebar_hidden(&id, !hidden, cx));
                             })),
                     );
@@ -574,7 +574,7 @@ impl SettingsWorkspaceSurface {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(scope) = hosts::read(cx).and_then(|c| c.revocation_scope(&device, cx)) else {
+        let Some(scope) = computers::read(cx).and_then(|c| c.revocation_scope(&device, cx)) else {
             return;
         };
         let title = tf(
@@ -591,7 +591,7 @@ impl SettingsWorkspaceSurface {
         cx.spawn(async move |_, cx| {
             if answer.await == Ok(1) {
                 cx.update(|cx| {
-                    hosts::global(cx).update(cx, |c, cx| {
+                    computers::global(cx).update(cx, |c, cx| {
                         if c.revocation_scope(&device, cx).as_ref() == Some(&scope) {
                             c.revoke_access(device, cx);
                         }
@@ -608,14 +608,14 @@ impl SettingsWorkspaceSurface {
 /// keep the local stop controls but never show the previous account's paths.
 struct LocalAccess {
     access: Access,
-    sharing: Option<hosts::HostStatus>,
+    sharing: Option<computers::LocalServerStatus>,
     name: String,
     registered: bool,
     can_pause: bool,
     pending: bool,
     reconnect: bool,
     reason: Option<&'static str>,
-    rows: Option<Vec<hosts::SharedRow>>,
+    rows: Option<Vec<computers::SharedRow>>,
     home: Option<String>,
     home_pending: bool,
     no_folders: bool,
@@ -634,7 +634,7 @@ impl LocalAccess {
             Status::Restoring | Status::SigningIn | Status::SigningOut
         ) {
             Access::Checking
-        } else if hosts::read(cx).is_some_and(|c| c.reauth) {
+        } else if computers::read(cx).is_some_and(|c| c.reauth) {
             Access::Revoked
         } else if account::broker_and_binding(cx).is_some() {
             Access::Ready
@@ -642,21 +642,21 @@ impl LocalAccess {
             Access::SignedOut
         };
         let available = access == Access::Ready;
-        let catalog = hosts::read(cx).filter(|_| available);
-        let link = hosts::read_link(cx);
-        let sharing = link.and_then(HostLink::sharing);
+        let catalog = computers::read(cx).filter(|_| available);
+        let link = computers::read_link(cx);
+        let sharing = link.and_then(LocalServerConnection::sharing);
         let this_device = catalog.and_then(|c| c.this_device());
         let mine = catalog.and_then(|c| c.this_registration());
         let rows = available
-            .then(|| hosts::shared_rows(sharing.as_ref(), mine))
+            .then(|| computers::shared_rows(sharing.as_ref(), mine))
             .flatten();
         let home_access =
             mine.and_then(|device| device.shared_paths().find(|f| f.is_home && f.agent()));
         let name = local_name(cx);
-        let no_folders = hosts::no_folders(rows.as_deref(), sharing.as_ref(), this_device);
+        let no_folders = computers::no_folders(rows.as_deref(), sharing.as_ref(), this_device);
         let pending = catalog.is_some_and(|c| c.pending);
         let restart = catalog.is_some_and(|c| c.restart_required);
-        let reconnect = available && link.is_some_and(HostLink::needs_reconnect);
+        let reconnect = available && link.is_some_and(LocalServerConnection::needs_reconnect);
         let outdated = sharing.as_ref().is_some_and(|s| s.state == "outdated");
         let can_extend = available && !restart && !reconnect && !outdated;
         let paused = sharing.as_ref().is_some_and(|s| s.paused);
@@ -700,11 +700,11 @@ impl LocalAccess {
 }
 
 fn local_name(cx: &App) -> String {
-    hosts::current(cx)
+    computers::current(cx)
         .filter(|c| !c.reauth)
         .and_then(|c| c.this_registration())
         .map(|d| d.name.clone())
-        .or_else(|| hosts::read_link(cx).map(|l| l.name.clone()))
+        .or_else(|| computers::read_link(cx).map(|l| l.name.clone()))
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| tr("hosts.settings.thisComputer").to_owned())
 }
@@ -728,7 +728,7 @@ fn commands(
             if on {
                 let _ = surface.update(cx, |s, cx| s.open_access_dialog(Action::Commands, cx));
             } else {
-                hosts::host_link(cx).update(cx, |l, cx| l.set_device_exec(false, cx));
+                computers::local_server(cx).update(cx, |l, cx| l.set_device_exec(false, cx));
             }
         });
     let description = if enabled {
@@ -811,7 +811,7 @@ fn access_link(
         .on_click(cx.listener(move |s, _, _, cx| s.show_access_page(target, cx)))
 }
 
-fn folder_summary(rows: Option<&[hosts::SharedRow]>) -> String {
+fn folder_summary(rows: Option<&[computers::SharedRow]>) -> String {
     match rows {
         None => tr("hosts.settings.foldersHint").to_owned(),
         Some([]) => tr("hosts.paths.none").to_owned(),
@@ -859,7 +859,7 @@ fn screen_selector(
                         let _ =
                             surface.update(cx, |s, cx| s.open_access_dialog(Action::Control, cx));
                     } else {
-                        hosts::host_link(cx).update(cx, |l, cx| l.set_screen_access(target, cx));
+                        computers::local_server(cx).update(cx, |l, cx| l.set_screen_access(target, cx));
                     }
                 })
         }))
@@ -999,7 +999,7 @@ fn computer_row(
                         div()
                             .text_size(px(ty.meta))
                             .text_color(t.muted)
-                            .child(hosts::this_machine_label()),
+                            .child(computers::this_machine_label()),
                     )
                 })
                 .child(status),

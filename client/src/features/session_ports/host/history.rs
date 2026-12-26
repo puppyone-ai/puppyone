@@ -41,11 +41,11 @@ impl Inner {
 /// (`list_sessions` + `capabilities`), replacing the legacy
 /// `ConversationHistoryController`.
 #[derive(Clone)]
-pub struct HostHistorySource {
+pub struct ServerHistorySource {
     inner: Arc<Inner>,
 }
 
-impl HostHistorySource {
+impl ServerHistorySource {
     pub fn new(client: AgentClient, workspace_root: String) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -141,7 +141,7 @@ impl HostHistorySource {
     }
 }
 
-impl ConversationHistorySource for HostHistorySource {
+impl ConversationHistorySource for ServerHistorySource {
     fn snapshot(&self) -> ConversationHistoryState {
         self.inner.state.lock().unwrap().clone()
     }

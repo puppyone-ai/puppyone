@@ -1,6 +1,6 @@
 //! The same connection instructions are available during setup and after sign-in.
 use crate::{
-    features::{billing_ui::*, hosts},
+    features::{billing_ui::*, computers},
     localization::{bidi_isolate, t as tr, tf},
     theme,
     ui::{
@@ -82,7 +82,7 @@ pub(super) fn render(
                     t,
                 )),
         );
-    if let Some(catalog) = hosts::current(cx) {
+    if let Some(catalog) = computers::current(cx) {
         for peer in catalog
             .others()
             .filter(|peer| catalog.sidebar_hidden(&peer.id))
@@ -99,7 +99,7 @@ pub(super) fn render(
                     .icon(Icon::new("eye").small())
                     .label(label)
                     .on_click(move |_, _, cx| {
-                        hosts::global(cx).update(cx, |c, cx| c.set_sidebar_hidden(&id, false, cx));
+                        computers::global(cx).update(cx, |c, cx| c.set_sidebar_hidden(&id, false, cx));
                     }),
             );
         }

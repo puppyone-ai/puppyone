@@ -84,21 +84,21 @@ fn rollout(_: &App) -> bool {
 }
 #[cfg(test)]
 fn rollout(cx: &App) -> bool {
-    cx.try_global::<HostDevicesRollout>()
+    cx.try_global::<ComputersRollout>()
         .map_or(crate::workspace::hosts::AVAILABLE, |gate| gate.0)
 }
 /// Exercise both release states in tests, independent of the build default.
 #[cfg(test)]
-struct HostDevicesRollout(bool);
+struct ComputersRollout(bool);
 #[cfg(test)]
-impl gpui::Global for HostDevicesRollout {}
+impl gpui::Global for ComputersRollout {}
 #[cfg(test)]
 pub fn open_host_devices_rollout(cx: &mut App) {
-    cx.set_global(HostDevicesRollout(true));
+    cx.set_global(ComputersRollout(true));
 }
 #[cfg(test)]
 pub fn close_host_devices_rollout(cx: &mut App) {
-    cx.set_global(HostDevicesRollout(false));
+    cx.set_global(ComputersRollout(false));
 }
 
 /// ADE starts on a computer. Keep Home out of every sidebar layout and

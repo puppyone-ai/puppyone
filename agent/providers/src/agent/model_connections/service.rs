@@ -15,7 +15,7 @@
 //!   disabling Payments immediately interrupts in-flight inference.
 use super::configuration::{self, ModelConnection};
 use super::drivers::{self, Candidate, CatalogModel};
-use super::host_access::{HostAccess, HostManagedGateway, HostSession};
+use super::host_access::{ServerAccess, ServerManagedGateway, ServerSession};
 use super::managed::{
     BrokerManagedGateway, ManagedCore, ManagedGateway, ManagedSession, Purchase, REFRESH_INTERVAL,
     run_checkout, run_purchase, run_receipt, run_refresh,
@@ -88,9 +88,9 @@ pub struct ModelConnectionService {
     data_dir: PathBuf,
     broker: Option<Arc<Broker>>,
     gateway: Option<Arc<dyn ManagedGateway>>,
-    /// A PuppyOne Host's own access: it bills with model tokens, never a
+    /// A PuppyOne Server's own access: it bills with model tokens, never a
     /// person's credential.
-    host: Option<Arc<HostAccess>>,
+    host: Option<Arc<ServerAccess>>,
     state: Mutex<ServiceState>,
     leases: Mutex<HashMap<String, ActiveLease>>,
     tx: watch::Sender<Arc<ModelConnectionSnapshot>>,
@@ -141,13 +141,13 @@ impl ModelConnectionService {
         service
     }
 
-    /// A PuppyOne Host's authority: its saved connections, and PuppyOne
+    /// A PuppyOne Server's authority: its saved connections, and PuppyOne
     /// compute for whomever `access` bills (the App's signed-in person, or
     /// a cloud computer's owner), spent with model tokens. Whom it bills
     /// and whether they allow it are read again every
     /// [`REFRESH_INTERVAL`] and on [`Self::reload_host`].
-    pub fn for_host(data_dir: PathBuf, access: Arc<HostAccess>) -> Arc<Self> {
-        let gateway: Arc<dyn ManagedGateway> = Arc::new(HostManagedGateway::new(access.clone()));
+    pub fn for_host(data_dir: PathBuf, access: Arc<ServerAccess>) -> Arc<Self> {
+        let gateway: Arc<dyn ManagedGateway> = Arc::new(ServerManagedGateway::new(access.clone()));
         let service = Self::build(
             data_dir,
             None,
@@ -177,7 +177,7 @@ impl ModelConnectionService {
         let Some(access) = self.host.clone() else {
             return;
         };
-        let session: Option<HostSession> = tokio::task::spawn_blocking(move || access.reload())
+        let session: Option<ServerSession> = tokio::task::spawn_blocking(move || access.reload())
             .await
             .unwrap_or(None);
         let payments = session.as_ref().is_some_and(|s| s.payments);
@@ -221,7 +221,7 @@ impl ModelConnectionService {
         broker: Option<Arc<Broker>>,
         gateway: Option<Arc<dyn ManagedGateway>>,
         deadline: Duration,
-        host: Option<Arc<HostAccess>>,
+        host: Option<Arc<ServerAccess>>,
     ) -> Arc<Self> {
         let connections = configuration::load_at(&data_dir).unwrap_or_default();
         let managed = ManagedCore {
@@ -1028,7 +1028,7 @@ impl super::ComputeAccount for ModelConnectionService {
         self.note_managed_reservation(binding, reservation_id, model_id);
     }
 
-    fn host(&self) -> Option<(Arc<HostAccess>, Binding)> {
+    fn host(&self) -> Option<(Arc<ServerAccess>, Binding)> {
         let access = self.host.clone()?;
         let state = self.state.lock().unwrap();
         if !state.payments_enabled {
@@ -1068,7 +1068,7 @@ impl super::ComputeAccount for ServiceComputeAccount {
     fn on_inference_finished(&self) {
         self.0.on_managed_inference_finished();
     }
-    fn host(&self) -> Option<(Arc<HostAccess>, Binding)> {
+    fn host(&self) -> Option<(Arc<ServerAccess>, Binding)> {
         super::ComputeAccount::host(self.0.as_ref())
     }
 }

@@ -3164,7 +3164,7 @@ fn local_launcher_distinguishes_host_inventory_from_legacy_and_missing_installat
 fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     cx: &mut TestAppContext,
 ) {
-    use crate::features::{cloud::account, flags, hosts};
+    use crate::features::{cloud::account, flags, computers};
     let (workbench, launcher, cx) = compose(cx);
     let root = tempfile::tempdir().unwrap();
     launcher.update(cx, |l, cx| l.show_local(root.path().to_owned(), cx));
@@ -3208,8 +3208,8 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
             "folders":[{"id":"22222222-2222-4222-8222-222222222222","name":"Home","state":"active","is_home":true,
             "capabilities":["folder.read","folder.write","folder.shell"]}]}
         ]});
-        let pool = hosts::account_hosts(cx).unwrap();
-        hosts::global(cx).update(cx, |h,cx| {
+        let pool = computers::account_connections(cx).unwrap();
+        computers::global(cx).update(cx, |h,cx| {
             h.install_fixture(&catalog,"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",cx);
             h.install(pool,h.devices().to_vec(),cx);
         });
@@ -3277,7 +3277,7 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
         );
     });
     cx.update(|_, cx| {
-        hosts::global(cx).update(cx, |h, cx| {
+        computers::global(cx).update(cx, |h, cx| {
             let mut peers = h.devices().to_vec();
             peers[0].folders[0].revision += 1;
             h.install(h.hosts().unwrap(), peers, cx);
@@ -3296,8 +3296,8 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
 #[gpui::test]
 fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mut TestAppContext) {
     use crate::features::chat_session::SeededAttachment;
-    use crate::features::{cloud::account, flags, hosts};
-    use crate::workspace::hosts::{remote::Hosts, testing};
+    use crate::features::{cloud::account, flags, computers};
+    use crate::workspace::hosts::{remote::ServerConnections, testing};
     let (workbench, launcher, cx) = compose(cx);
     let source = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -3319,9 +3319,9 @@ fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mu
             {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Unavailable","platform":"linux",
             "online":false,"state":"active","folders":[]}
         ]});
-        hosts::global(cx).update(cx, |h, cx| {
+        computers::global(cx).update(cx, |h, cx| {
             h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
-            h.install(Hosts::new(peer.clone()), h.devices().to_vec(), cx);
+            h.install(ServerConnections::new(peer.clone()), h.devices().to_vec(), cx);
         });
     });
     draw(cx);

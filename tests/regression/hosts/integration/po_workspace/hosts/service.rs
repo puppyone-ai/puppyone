@@ -78,7 +78,7 @@ fn this_computer_shares_a_folder_through_the_apps_person() {
         })
     };
     let gateways: Gateways = Arc::new(|_| Arc::new(Unreachable));
-    let host = HostService::new(
+    let host = ServerService::new(
         temp.path().join("host"),
         vec![],
         "0.4.0",
@@ -133,7 +133,7 @@ fn this_computer_shares_a_folder_through_the_apps_person() {
     assert!(host.registry_remove(DEVICE, &folder).unwrap().is_some());
     assert_eq!(app.0.lock().unwrap().last().unwrap().0, "DELETE");
     assert!(host.status()["folders"].as_array().unwrap().is_empty());
-    assert!(HostService::has_state(&temp.path().join("host")));
+    assert!(ServerService::has_state(&temp.path().join("host")));
 }
 
 /// A Cloud this computer cannot reach: the connection keeps trying.
@@ -196,9 +196,9 @@ fn sharing_outlives_the_app_and_follows_who_is_signed_in() {
             Box::new(Same(shared.clone())) as Box<dyn KeyStore>
         });
         let gateways: Gateways = Arc::new(|_: &str| Arc::new(Unreachable) as Arc<dyn Gateway>);
-        HostService::new(dir.clone(), vec![], "0.4.0", Some(gateways), keys, None)
+        ServerService::new(dir.clone(), vec![], "0.4.0", Some(gateways), keys, None)
     };
-    let state = |host: &Arc<HostService>| host.status()["state"].as_str().unwrap().to_owned();
+    let state = |host: &Arc<ServerService>| host.status()["state"].as_str().unwrap().to_owned();
     let first = host();
     first.configure(API).unwrap();
     first.set_person(Some(Arc::new(App::default())));
@@ -273,7 +273,7 @@ fn the_host_asks_the_app_only_for_its_own_routes() {
 fn personal_sign_in_announces_once_without_a_path_and_removal_blocks_automatic_reentry() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("host");
-    let host = HostService::with_access(
+    let host = ServerService::with_access(
         dir.clone(),
         vec![],
         "0.4.0",
@@ -282,7 +282,7 @@ fn personal_sign_in_announces_once_without_a_path_and_removal_blocks_automatic_r
         None,
         FolderAccess::personal(true, false),
         super::super::access::AgentAuthority::PersonalOwner,
-        super::super::process::HostModules {
+        super::super::process::ServerModules {
             execute: Some(Arc::new(super::super::testing::Plain)),
             ..Default::default()
         },
@@ -303,7 +303,7 @@ fn personal_sign_in_announces_once_without_a_path_and_removal_blocks_automatic_r
         assert_eq!(status["folders"], json!([]));
         assert!(host.services().unwrap().connector.is_active());
         assert!(host.services().unwrap().ssh.lock().unwrap().is_none());
-        assert!(HostService::active_device(&dir).is_none());
+        assert!(ServerService::active_device(&dir).is_none());
     }
     assert_eq!(app.0.lock().unwrap().len(), 1);
     let owner = host.identity_existing(ACCOUNT).unwrap().unwrap();
@@ -373,7 +373,7 @@ fn signed_personal_home_serves_owner_files_and_agent_without_restoring_a_removed
         .join("CNM");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("identity.txt"), "CNM").unwrap();
-    let mut host = HostService::with_access(
+    let mut host = ServerService::with_access(
         temp.path().join("host"),
         vec![],
         "0.4.0",
@@ -382,7 +382,7 @@ fn signed_personal_home_serves_owner_files_and_agent_without_restoring_a_removed
         None,
         FolderAccess::for_host(true, false, AgentAuthority::PersonalOwner, true),
         AgentAuthority::PersonalOwner,
-        super::super::process::HostModules {
+        super::super::process::ServerModules {
             execute: Some(Arc::new(super::super::testing::Plain)),
             ..Default::default()
         },
@@ -465,7 +465,7 @@ fn execute_only_consent_does_not_enable_folder_screen_or_agent_access() {
 
 fn verify_consent(minimal: bool) {
     let temp = tempfile::tempdir().unwrap();
-    let host = HostService::with_access(
+    let host = ServerService::with_access(
         temp.path().join("host"),
         vec![],
         "0.4.0",
@@ -474,7 +474,7 @@ fn verify_consent(minimal: bool) {
         None,
         FolderAccess::personal(!minimal, false),
         super::super::access::AgentAuthority::PersonalOwner,
-        super::super::process::HostModules {
+        super::super::process::ServerModules {
             execute: Some(Arc::new(super::super::testing::Plain)),
             host_version: Some("0.1.3"),
             screen: (!minimal).then_some(test_screen),
@@ -557,7 +557,7 @@ fn test_screen() -> Box<dyn super::super::screen::ScreenServer> {
 #[test]
 fn screen_only_requires_its_own_grant_and_never_starts_ssh() {
     let temp = tempfile::tempdir().unwrap();
-    let host = HostService::with_access(
+    let host = ServerService::with_access(
         temp.path().join("host"),
         vec![],
         "0.4.0",
@@ -566,7 +566,7 @@ fn screen_only_requires_its_own_grant_and_never_starts_ssh() {
         None,
         FolderAccess::personal(false, false),
         super::super::access::AgentAuthority::PersonalOwner,
-        super::super::process::HostModules {
+        super::super::process::ServerModules {
             screen: Some(test_screen),
             ..Default::default()
         },

@@ -113,7 +113,7 @@ impl DocumentSession {
     }
     pub fn open_device(
         &mut self,
-        hosts: std::sync::Arc<crate::workspace::hosts::remote::Hosts>,
+        hosts: std::sync::Arc<crate::workspace::hosts::remote::ServerConnections>,
         opened: crate::workspace::hosts::device::Opened,
     ) {
         self.files.open_device(hosts, opened, &self.wake);

@@ -1,5 +1,5 @@
 //! Two computers against the real Cloud (`two-computer-acceptance`): this
-//! process is both. Computer A is PuppyOne Host (device key, registry,
+//! process is both. Computer A is PuppyOne Server (device key, registry,
 //! device connection, SSH server, the folder sandbox); computer B is the
 //! access side. Both are the same person, signed in with a Supabase password
 //! grant in place of the browser; everything after the token is this
@@ -19,11 +19,11 @@ use super::{
     exec::Mechanism,
     git::GitRequest,
     identity::{DeviceIdentity, KeyStore, MemoryKeys, Owner},
-    lines::HostError,
+    lines::ServerError,
     protocol::Request,
     registry::Execution,
-    remote::{Cloud, FolderEvent, Hosts, Socket, runtime},
-    service::{HostService, Person, PersonSession},
+    remote::{Cloud, FolderEvent, ServerConnections, Socket, runtime},
+    service::{ServerService, Person, PersonSession},
     ssh::Output,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -235,23 +235,23 @@ impl Access {
 }
 
 impl Cloud for Access {
-    fn revoke(&self, device: &str) -> Result<Value, HostError> {
+    fn revoke(&self, device: &str) -> Result<Value, ServerError> {
         self.account
             .blocking("DELETE", &format!("/hosts/devices/{device}"), None)
-            .map_err(|(s, _)| HostError {
+            .map_err(|(s, _)| ServerError {
                 status: s,
-                ..HostError::new("folder_unavailable")
+                ..ServerError::new("folder_unavailable")
             })
     }
-    fn catalog(&self) -> Result<Value, HostError> {
+    fn catalog(&self) -> Result<Value, ServerError> {
         self.account
             .blocking("GET", "/hosts", None)
-            .map_err(|(s, _)| HostError {
+            .map_err(|(s, _)| ServerError {
                 status: s,
-                ..HostError::new("folder_unavailable")
+                ..ServerError::new("folder_unavailable")
             })
     }
-    fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
+    fn certificate(&self, device: &str, public_key: &str) -> Result<Value, ServerError> {
         let path = format!("/hosts/devices/{device}/ssh-certificate");
         let headers = self.headers("ssh-certificate", device);
         self.account
@@ -261,16 +261,16 @@ impl Cloud for Access {
                 Some(json!({"public_key": public_key})),
                 &headers,
             )
-            .map_err(|(status, _)| HostError {
+            .map_err(|(status, _)| ServerError {
                 status,
-                ..HostError::new("folder_unavailable")
+                ..ServerError::new("folder_unavailable")
             })
     }
     fn origin(&self) -> url::Url {
         let api = url::Url::parse(&self.account.api).unwrap();
         url::Url::parse(&api.origin().ascii_serialization()).unwrap()
     }
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
+    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, ServerError> {
         let routes = crate::cloud::auth::Routes::new().unwrap();
         let bearer = format!("version.bearer.{}", self.account.token);
         let folder = url
@@ -293,7 +293,7 @@ impl Cloud for Access {
             .map(|socket| Box::new(socket) as Box<dyn Socket>)
             .map_err(|e| {
                 eprintln!("tunnel refused: {e}");
-                HostError::new("tunnel_unavailable")
+                ServerError::new("tunnel_unavailable")
             })
     }
 }
@@ -342,7 +342,7 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
     // the folder backends directly, keeping real sandboxing for both paths.
     let sandbox = Mechanism::detect();
     let authority = super::access::AgentAuthority::Guest;
-    let modules = super::process::HostModules {
+    let modules = super::process::ServerModules {
         files: Some(super::process::FilesModule {
             available: || true,
             control: |_, _, _| Err("local IPC is not part of the relay fixture".into()),
@@ -352,7 +352,7 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
         ..Default::default()
     };
     let supported = modules.folder_access(authority, sandbox.is_some(), false);
-    let host = HostService::with_access(
+    let host = ServerService::with_access(
         temp.path().join("host-service"),
         vec![temp.path().join("app-data")],
         env!("CARGO_PKG_VERSION"),
@@ -391,7 +391,7 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
         step("A online", started);
         // Computer B: the access side.
         let (access, _device) = Access::registered();
-        let hosts = Hosts::new(Arc::new(access));
+        let hosts = ServerConnections::new(Arc::new(access));
         let devices = runtime().block_on(hosts.catalog()).unwrap();
         let device = devices
             .iter()
@@ -572,7 +572,7 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
 fn a_folder_a_typescript_host_shares_opens_here() {
     let folder = std::env::var("ACCEPT_INTEROP_FOLDER").expect("the TypeScript host's folder id");
     let (access, _device) = Access::registered();
-    let hosts = Hosts::new(Arc::new(access));
+    let hosts = ServerConnections::new(Arc::new(access));
     let request = |request: Request| runtime().block_on(hosts.request(&folder, &request));
     let read = request(Request::Read {
         path: "note.md".into(),
@@ -653,7 +653,7 @@ fn a_folder_this_host_shares_opens_from_typescript() {
     let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("interop");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("note.md"), "shared by the Rust host\n").unwrap();
-    let host = HostService::new(
+    let host = ServerService::new(
         temp.path().join("host-service"),
         vec![],
         env!("CARGO_PKG_VERSION"),
@@ -752,7 +752,7 @@ fn an_installed_host_serves_a_disposable_cross_platform_workspace() {
     // Use a distinct access device and the same caller proofs as the desktop.
     // Keep its registration alive until both channels are done.
     let (access, _device) = Access::registered();
-    let hosts = Hosts::new(Arc::new(access));
+    let hosts = ServerConnections::new(Arc::new(access));
     let catalog = runtime().block_on(hosts.catalog()).unwrap();
     let candidates: Vec<_> = catalog
         .iter()

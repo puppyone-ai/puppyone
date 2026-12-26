@@ -426,7 +426,7 @@ impl Shell {
             .read(cx)
             .device(cx)
             .as_ref()
-            .and_then(|remote| crate::features::hosts::current(cx)?.tools_target(remote));
+            .and_then(|remote| crate::features::computers::current(cx)?.tools_target(remote));
         let gone = target.is_none();
         if gone {
             self.sidebar.update(cx, |s, cx| s.leave_host_tools(cx));

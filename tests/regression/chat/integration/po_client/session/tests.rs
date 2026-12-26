@@ -407,11 +407,11 @@ fn switching_machines_retires_the_pending_send_and_its_late_receipt() {
 fn computer_lease_is_revoked_on_refusal_and_close_without_polluting_the_draft() {
     use crate::workspace::hosts::{
         computer::Target,
-        remote::{Hosts, runtime},
+        remote::{ServerConnections, runtime},
         testing::{FOLDER, fake},
     };
     let dir = tempfile::tempdir().unwrap();
-    let hosts = Hosts::new(fake(dir.path().to_owned()));
+    let hosts = ServerConnections::new(fake(dir.path().to_owned()));
     let device = runtime().block_on(hosts.catalog()).unwrap().remove(0);
     let (chat, answer) = held_chat();
     let send = || {

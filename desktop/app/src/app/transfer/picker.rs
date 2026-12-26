@@ -76,7 +76,7 @@ impl Picker {
                     });
                 }
                 Machine::Remote(device_id) => {
-                    let Some(catalog) = hosts::current(cx) else {
+                    let Some(catalog) = computers::current(cx) else {
                         continue;
                     };
                     let Some(host) = catalog.other_device(&device_id) else {
@@ -151,7 +151,7 @@ fn open_destination(target: WorkspaceTarget, cancel: Cancellation, cx: &App) -> 
             device_id,
             folder_id,
         } => {
-            let catalog = hosts::current(cx)?;
+            let catalog = computers::current(cx)?;
             let (remote, name) = catalog.remote_folder_for(&device_id, Some(&folder_id))?;
             if !remote.writable {
                 return None;

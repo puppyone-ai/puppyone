@@ -13,7 +13,7 @@
 //! - `features::session_ports` and `features::session_transport`: where a
 //!   chat runs, one port each.
 //!   - `cloud_computer`: the person's cloud computer (built-in PuppyOne Agent
-//!     and pinned CLIs) reached through its PuppyOne Host (`ComputerAgents`,
+//!     and pinned CLIs) reached through its PuppyOne Server (`ComputerAgents`,
 //!     `CloudComputerSessionPort`, `reach`, `wake`).
 //!   - `local`: this computer; the Agent engine runs in this process.
 //!   - `remote_host`: another computer, over SSH.
@@ -101,7 +101,7 @@ pub mod features {
         pub mod remote_host;
 
         // The names this crate reads from the session_ports facade.
-        pub use host::{Channel1Connector, AgentClient, HostHistorySource};
+        pub use host::{Channel1Connector, AgentClient, ServerHistorySource};
         pub use memory::{
             MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,
         };
@@ -121,7 +121,7 @@ pub mod features {
 }
 
 // The modules below this crate, under the names the sources use.
-// `agent` is the Agent contract: the client speaks Channel 1 to Hosts and
+// `agent` is the Agent contract: the client speaks Channel 1 to ServerConnections and
 // never links `po-agent` or `po-providers` (even in tests or `dev-capture`).
 pub(crate) mod agent {
     #[allow(unused_imports)]

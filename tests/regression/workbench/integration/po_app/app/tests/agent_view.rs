@@ -9531,7 +9531,7 @@ fn ade_blank_computer_mention_keeps_location_and_editor_fixed(cx: &mut TestAppCo
 }
 
 fn check_new_chat_computer(cx: &mut TestAppContext, template: Option<&'static str>) {
-    use crate::features::{cloud::account, flags, hosts};
+    use crate::features::{cloud::account, flags, computers};
     let (view, cx) = setup_agent_view(cx);
     cx.simulate_resize(size(px(1000.), px(710.)));
     if let Some(template) = template {
@@ -9554,8 +9554,8 @@ fn check_new_chat_computer(cx: &mut TestAppContext, template: Option<&'static st
             "folders":[{"name":"Project","id":"11111111-1111-4111-8111-111111111111","revision":2,
                 "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
         ]});
-        let pool = hosts::account_hosts(cx).unwrap();
-        hosts::global(cx).update(cx, |h, cx| {
+        let pool = computers::account_connections(cx).unwrap();
+        computers::global(cx).update(cx, |h, cx| {
             h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
             h.install(pool, h.devices().to_vec(), cx);
         });

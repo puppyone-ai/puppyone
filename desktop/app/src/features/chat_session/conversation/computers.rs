@@ -3,7 +3,7 @@
 use super::{UnifiedChatConversation, UnifiedSessionState};
 use crate::agent::contract::dto::PromptMention;
 use crate::features::chat_session::AgentTheme;
-use crate::features::{flags, hosts};
+use crate::features::{computers, flags};
 use crate::localization::t;
 mod access;
 mod browser;
@@ -37,7 +37,7 @@ pub(crate) struct DraftComputer {
     browser: Option<Entity<Browser>>,
 }
 
-use crate::features::hosts::mention_alias as alias;
+use crate::features::computers::mention_alias as alias;
 
 /// Byte offsets in the document. File chips have UTF-16 offsets.
 fn mention(draft: &str, files: &[PromptMention]) -> Option<Range<usize>> {
@@ -139,10 +139,10 @@ fn rows(cx: &App) -> Vec<Peer> {
     if !flags::host_devices_available(cx) {
         return Vec::new();
     }
-    let Some(catalog) = hosts::current(cx) else {
+    let Some(catalog) = computers::current(cx) else {
         return Vec::new();
     };
-    let Some(account) = hosts::saved_account_key(cx) else {
+    let Some(account) = computers::saved_account_key(cx) else {
         return Vec::new();
     };
     catalog
@@ -220,7 +220,7 @@ pub(crate) enum Pick {
     Dismiss,
     Choose(Choice),
     Peer(Option<String>),
-    Browse(hosts::AttachmentRoot),
+    Browse(computers::AttachmentRoot),
 }
 
 fn local(state: &UnifiedSessionState) -> bool {

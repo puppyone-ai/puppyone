@@ -1,5 +1,5 @@
 pub(super) fn available() -> bool {
     po_platform::platform::capabilities::Capabilities::probe()
-        .host_sharing
+        .computer_sharing
         .is_available()
 }

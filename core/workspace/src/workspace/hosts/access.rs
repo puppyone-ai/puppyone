@@ -5,7 +5,7 @@ use super::{protocol::Capability, registry::Execution};
 use serde::{Deserialize, Serialize};
 
 /// The executable chooses its trust boundary. A remote client cannot select it.
-/// For either owner mode HostSsh still verifies the session certificate against
+/// For either owner mode ServerSsh still verifies the session certificate against
 /// this exact device and account and admits only registered folder IDs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AgentAuthority {

@@ -1,19 +1,19 @@
-//! What a Host process is told when it starts: its command line, then its
+//! What a Server process is told when it starts: its command line, then its
 //! environment, then the platform's defaults.
 //!
 //! The desktop app starts it as `<app> --puppyone-server` and keeps device
-//! keys in the system keychain; a headless Host (`--headless`, a cloud
+//! keys in the system keychain; a headless Server (`--headless`, a cloud
 //! computer) keeps them in files beside its state and is told its Cloud
 //! deployment when it starts, because no window will tell it.
 use std::path::PathBuf;
 
-/// The desktop app's argument for its Host branch (accepted and ignored).
+/// The desktop app's argument for its Server branch (accepted and ignored).
 pub use po_workspace::workspace::hosts::process::{LEGACY_SERVER_ARGUMENT, SERVER_ARGUMENT};
 /// Run without the app: device keys in files, no release gate.
 pub const HEADLESS_FLAG: &str = "--headless";
-/// Where the Host keeps its state (the app's data directory).
+/// Where the Server keeps its state (the app's data directory).
 pub const DATA_DIR_FLAG: &str = "--data-dir";
-/// The Cloud deployment's API base this Host belongs to.
+/// The Cloud deployment's API base this Server belongs to.
 pub const DEPLOYMENT_FLAG: &str = "--deployment";
 /// Where chat records are kept: `local` (this computer's `chats.sqlite`) or
 /// `cloud` (the Cloud's records, for a cloud computer).
@@ -27,7 +27,7 @@ pub const ENROLL_CODE_FILE_FLAG: &str = "--enroll-code-file";
 /// The folder an enrolling cloud computer shares (its workspace).
 pub const SHARE_FLAG: &str = "--share";
 /// The Cloud's pinned Agent CLIs (its version manifest) a cloud computer's
-/// Host keeps installed.
+/// Server keeps installed.
 pub const CLI_MANIFEST_FLAG: &str = "--cli-manifest";
 /// The name an enrolling cloud computer's device is shown by.
 pub const NAME_ENV: &str = "PUPPYONE_HOST_NAME";
@@ -39,14 +39,14 @@ pub const SHARED_FOLDER_NAME: &str = "workspace";
 /// Where device keys live.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyStorage {
-    /// The system credential store (the desktop's Host).
+    /// The system credential store (the desktop's Server).
     System,
-    /// Private files beside the Host's state (a headless Host has no
+    /// Private files beside the Host's state (a headless Server has no
     /// keychain to use).
     Files,
 }
 
-/// Where this Host's Agents keep their chat records (ADR-026: where the
+/// Where this Server's Agents keep their chat records (ADR-026: where the
 /// Agent runs).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Records {
@@ -58,17 +58,17 @@ pub enum Records {
     Cloud,
 }
 
-/// One Host process's settings.
+/// One Server process's settings.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HostConfig {
+pub struct ServerConfig {
     pub data_dir: PathBuf,
     pub version: String,
     /// The Cloud's API base (`https://…/api/v1`), configured at start.
     pub deployment: Option<String>,
     pub keys: KeyStorage,
     pub records: Records,
-    /// Whether the release gate decides that the Host runs at all: the
-    /// desktop's Host obeys it, a headless Host is started on purpose.
+    /// Whether the release gate decides that the Server runs at all: the
+    /// desktop's Host obeys it, a headless Server is started on purpose.
     pub gated: bool,
     /// A new cloud computer enrolls itself with the code the Cloud hands it.
     pub enrollment: Option<Enrollment>,
@@ -77,8 +77,8 @@ pub struct HostConfig {
     pub cli_manifest: Option<PathBuf>,
 }
 
-/// How a new cloud computer's Host enrolls (ADR-025 decision A): no one
-/// signs in on it; the Cloud writes a one-time code to `code_file`, the Host
+/// How a new cloud computer's Server enrolls (ADR-025 decision A): no one
+/// signs in on it; the Cloud writes a one-time code to `code_file`, the Server
 /// proves it once with its own key and shares `share` for its owner's Agents.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Enrollment {
@@ -101,9 +101,9 @@ pub enum ConfigError {
     BadRecords(String),
     /// Cloud records need the Cloud deployment.
     RecordsNeedDeployment,
-    /// Enrolling needs a headless Host, its Cloud and a folder to share.
+    /// Enrolling needs a headless Server, its Cloud and a folder to share.
     EnrollmentIncomplete,
-    /// Only a headless Host (a cloud computer) installs CLIs on its own.
+    /// Only a headless Server (a cloud computer) installs CLIs on its own.
     CliManifestNeedsHeadless,
 }
 
@@ -128,8 +128,8 @@ impl std::fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-impl HostConfig {
-    /// A Host with no App beside it (a cloud computer): no one signs in
+impl ServerConfig {
+    /// A Server with no App beside it (a cloud computer): no one signs in
     /// here, so it answers as the device its owner provisioned.
     pub fn headless(&self) -> bool {
         !self.gated
@@ -245,5 +245,5 @@ fn deployment_base(value: &str) -> Result<String, ConfigError> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/agent/unit/puppyone_server/host/config_tests.rs"]
+#[path = "../../../tests/regression/agent/unit/puppyone_server/runtime/config_tests.rs"]
 mod unit_tests;

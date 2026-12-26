@@ -7,7 +7,7 @@ use po_client::features::session_ports::AgentClient;
 use po_client::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::Workspace;
-use po_workspace::workspace::hosts::{device, protocol::Capability, remote::Hosts};
+use po_workspace::workspace::hosts::{device, protocol::Capability, remote::ServerConnections};
 
 use crate::{
     ChatEvents, FileContent, FileEntry, LiveChat, MobileError, SessionInfo, Shared, blocking, chat,
@@ -55,7 +55,7 @@ pub struct SharedFolderInfo {
 pub struct SharedFolder {
     owner: Weak<Shared>,
     account: Binding,
-    hosts: Arc<Hosts>,
+    hosts: Arc<ServerConnections>,
     device: String,
     registration: String,
     folder: String,
@@ -178,7 +178,7 @@ pub(crate) fn snapshot(shared: &Arc<Shared>) -> MachineSnapshot {
 fn project(
     shared: &Arc<Shared>,
     account: &Binding,
-    hosts: &Arc<Hosts>,
+    hosts: &Arc<ServerConnections>,
     state: &places::State,
 ) -> Vec<PersonalComputerInfo> {
     state
@@ -191,7 +191,7 @@ fn project(
 fn computer(
     shared: &Arc<Shared>,
     account: &Binding,
-    hosts: &Arc<Hosts>,
+    hosts: &Arc<ServerConnections>,
     view: po_workspace::workspace::machine::PeerView<'_>,
     stale: bool,
 ) -> PersonalComputerInfo {
@@ -315,7 +315,7 @@ impl SharedFolder {
     pub fn open_chat(
         self: Arc<Self>,
         session_id: Option<String>,
-        choice: crate::HostAgentChoice,
+        choice: crate::ServerAgentChoice,
         events: Arc<dyn ChatEvents>,
     ) -> Result<Arc<LiveChat>, MobileError> {
         let mut port = self.port()?;

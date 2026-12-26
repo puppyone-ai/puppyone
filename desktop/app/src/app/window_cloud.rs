@@ -115,8 +115,8 @@ pub(super) struct WindowCloud {
     pub dismissed_notice: Option<String>,
     /// `CloudLinkDisconnectDialog`, while it is open.
     pub disconnect: Option<Disconnect>,
-    /// `HostFolderSharingDialog`, while it is open.
-    pub(super) host_sharing: Option<super::host_sharing::HostSharing>,
+    /// `SharedFoldersDialog`, while it is open.
+    pub(super) computer_sharing: Option<super::computer_sharing::ComputerSharing>,
     /// The open folder's one `puppyone` remote (`canDisconnectCloudLink`),
     /// read on a worker for the folder it names.
     pub(super) cloud_remote: Option<(PathBuf, String)>,
@@ -211,7 +211,7 @@ impl WindowCloud {
         crate::features::cloud::account::observe(window, cx, |s, _, cx| s.refresh(cx)).detach();
         // What this computer's host shared or stopped is remembered with
         // the folder, and the window follows its sharing.
-        let link = crate::features::hosts::host_link(cx);
+        let link = crate::features::computers::local_server(cx);
         cx.observe(&link, |s, link, cx| {
             let marks = link.update(cx, |l, _| l.take_marks());
             if !marks.is_empty() {
@@ -273,7 +273,7 @@ impl WindowCloud {
             capture_hosted: false,
             dismissed_notice: None,
             disconnect: None,
-            host_sharing: None,
+            computer_sharing: None,
             cloud_remote: None,
             source_control,
             recovery: None,
@@ -311,8 +311,8 @@ impl WindowCloud {
             .filter(|n| !n.trim().is_empty())
             .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
-        self.open_host_sharing(
-            super::host_sharing::Target::Share { root: path, name },
+        self.open_computer_sharing(
+            super::computer_sharing::Target::Share { root: path, name },
             false,
             window,
             cx,
@@ -327,14 +327,14 @@ impl WindowCloud {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = crate::features::hosts::read_link(cx)
+        let name = crate::features::computers::read_link(cx)
             .and_then(|l| l.status.as_ref())
             .and_then(|s| s.folders.iter().find(|f| f.folder_id == folder))
             .map(|f| f.name.clone())
             .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
-        self.open_host_sharing(
-            super::host_sharing::Target::Settings { folder, name },
+        self.open_computer_sharing(
+            super::computer_sharing::Target::Settings { folder, name },
             stop,
             window,
             cx,
@@ -525,7 +525,7 @@ impl WindowCloud {
     }
     /// `useHomepageCloudProjects`: load or revalidate the account catalog and
     /// Cloud Machines (`Personal Machine` / `Team Machine`).
-    pub fn refresh_catalog(&mut self, retry: bool, cx: &mut Context<Self>) {
+    pub fn refresh_computers(&mut self, retry: bool, cx: &mut Context<Self>) {
         let enabled = self.cloud_enabled(cx);
         self.catalog
             .update(cx, |c, cx| c.ensure(enabled, retry, cx));
@@ -623,8 +623,8 @@ impl WindowCloud {
                     .into_any_element()
             }),
             DialogKey::Agents => Some(self.agents_dialog(cx).into_any_element()),
-            DialogKey::HostSharing => self
-                .host_sharing
+            DialogKey::ComputerSharing => self
+                .computer_sharing
                 .is_some()
                 .then(|| self.host_sharing_dialog(cx).into_any_element()),
             DialogKey::CreateSpace => self
@@ -650,7 +650,7 @@ impl WindowCloud {
             }
             DialogKey::CloudRecovery => self.close_cloud_recovery(cx),
             DialogKey::Agents => self.close_agents_dialog(window, cx),
-            DialogKey::HostSharing => self.close_host_sharing(cx),
+            DialogKey::ComputerSharing => self.close_computer_sharing(cx),
             DialogKey::CreateSpace => self.close_create_space(cx),
             DialogKey::SignIn => self.close_sign_in(window, cx),
             _ => {}

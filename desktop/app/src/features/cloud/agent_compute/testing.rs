@@ -10,11 +10,11 @@ use crate::agent::contract::session_port::{
 use crate::cloud::auth::model::ApiRequest;
 use crate::workspace::cloud::agent_compute_api::Client;
 use crate::workspace::cloud::services::{self, Error};
-use puppyone_server::host::channel1::{
-    HostAgentExecutor, HostExecutionContext, HostExecutionOutput,
+use puppyone_server::runtime::channel1::{
+    ServerAgentExecutor, ServerExecutionContext, ServerExecutionOutput,
 };
-use crate::workspace::hosts::remote::Hosts;
-use puppyone_server::host::channel1::fake_with_agent_executor;
+use crate::workspace::hosts::remote::ServerConnections;
+use puppyone_server::runtime::channel1::fake_with_agent_executor;
 use crate::workspace::hosts::testing::DEVICE;
 use gpui::{App, Entity};
 use po_client::features::session_ports::cloud_computer::{
@@ -174,7 +174,7 @@ impl CloudHost {
     }
 }
 
-impl HostAgentExecutor for CloudHost {
+impl ServerAgentExecutor for CloudHost {
     fn providers(&self) -> Vec<ProviderCapability> {
         self.signed_in
             .lock()
@@ -190,7 +190,7 @@ impl HostAgentExecutor for CloudHost {
             .collect()
     }
 
-    fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+    fn execute(&self, ctx: ServerExecutionContext) -> Result<ServerExecutionOutput, SessionPortError> {
         let raw = ctx.turn.provider_id.as_deref().unwrap_or_default();
         let agent = if raw.is_empty() || is_built_in_agent(raw) {
             built_in_agent()
@@ -229,7 +229,7 @@ impl HostAgentExecutor for CloudHost {
             assistant_text: assistant_text.clone(),
             ..DurableRun::default()
         });
-        Ok(HostExecutionOutput {
+        Ok(ServerExecutionOutput {
             assistant_text,
             tools: Vec::new(),
             state: DurableRunState::Succeeded,
@@ -306,7 +306,7 @@ pub(crate) fn computer(running: bool, signed_in: &[&str]) -> Computer {
     }
     let access = Access {
         client: Client::new(cloud.clone()),
-        hosts: Hosts::new(fake_with_agent_executor(root, host.clone())),
+        hosts: ServerConnections::new(fake_with_agent_executor(root, host.clone())),
     };
     Computer {
         cloud,

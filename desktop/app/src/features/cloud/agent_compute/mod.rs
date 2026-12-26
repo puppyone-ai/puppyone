@@ -1,6 +1,6 @@
 //! A cloud computer's own Agent CLIs in the window. What they are and how
 //! they get ready lives in core (`po_client::…::cloud_computer`): every new
-//! cloud computer runs a PuppyOne Host that keeps them installed, and each
+//! cloud computer runs a PuppyOne Server that keeps them installed, and each
 //! one signs in there in a terminal. Here are the window's parts:
 //! - [`store`]: the GPUI entity that drives core's [`ComputerAgents`];
 //! - [`status_row`]: draws the one status line under the composer;

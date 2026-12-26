@@ -17,7 +17,7 @@ fn read_only_browsing_never_wakes_sleeping_compute() {
         ComputeSurface::Browser,
         ComputeSurface::Git,
         ComputeSurface::Settings,
-        ComputeSurface::HostTools,
+        ComputeSurface::ComputerTools,
     ] {
         assert!(!surface.requires_compute(), "{surface:?}");
         assert_eq!(surface.wake_reason(), None, "{surface:?}");

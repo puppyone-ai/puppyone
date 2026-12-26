@@ -2,14 +2,14 @@
 //! layout shells over **borrowed** handles to the window's first-class Context
 //! and Agent cores:
 //! - [`FilesRightShell`] (`WorkspaceView::Files` and HTML File Mode): renders
-//!   `AgentBench`, `SourceControl`, `CloudHistory`, and `HostTools`.
+//!   `AgentBench`, `SourceControl`, `CloudHistory`, and `ComputerTools`.
 //! - [`ContextDrawer`] (`WorkspaceView::Agent`): renders the computer drawer
 //!   (`[Computer] …                         Screen | Files`) over
 //!   `Explorer`, `EditorArea`, `CloudScreen`, `SourceControl`, `CloudHistory`,
-//!   and `HostTools`.
+//!   and `ComputerTools`.
 //!
 //! [`RightSidebar`] owns **no** kernel entities (`AgentBench`, `Explorer`,
-//! `EditorArea`, `CloudScreen`, `SourceControl`, `CloudHistory`, `HostTools`
+//! `EditorArea`, `CloudScreen`, `SourceControl`, `CloudHistory`, `ComputerTools`
 //! all live as first-class cores on `Shell`). Whether the right column is open
 //! and how wide is owned by [`super::panes::PaneLayout`].
 mod browser;
@@ -53,7 +53,7 @@ pub(super) enum Surface {
     /// Inline computer overview & settings tab (`Settings` in ADE Context Drawer).
     ComputerSettings,
     /// What runs on the other computer for its folder (`desktop-host-tools`).
-    HostTools,
+    ComputerTools,
 }
 
 impl Surface {
@@ -71,7 +71,7 @@ impl Surface {
             Self::Git => ComputeSurface::Git,
             Self::CloudHistory => ComputeSurface::CloudHistory,
             Self::ComputerSettings => ComputeSurface::Settings,
-            Self::HostTools => ComputeSurface::HostTools,
+            Self::ComputerTools => ComputeSurface::ComputerTools,
         }
     }
 
@@ -540,7 +540,7 @@ impl RightSidebar {
             WorkspaceView::Agent => {
                 self.agent_right_open = currently_open;
                 self.agent_surface = match self.surface {
-                    Surface::Agent | Surface::HostTools => Surface::Files,
+                    Surface::Agent | Surface::ComputerTools => Surface::Files,
                     other => other,
                 };
                 if self.context.cloud_screen.read(cx).is_shown(cx) {
@@ -551,7 +551,7 @@ impl RightSidebar {
         self.view = view;
         if view == WorkspaceView::Agent {
             self.surface = match self.agent_surface {
-                Surface::Agent | Surface::HostTools => Surface::Files,
+                Surface::Agent | Surface::ComputerTools => Surface::Files,
                 other => other,
             };
             self.guard_screen_surface(cx);
@@ -971,7 +971,7 @@ impl RightSidebar {
             self.settings = Some(SettingsVisit {
                 machine,
                 source: match self.surface {
-                    Surface::ComputerSettings | Surface::Agent | Surface::HostTools => {
+                    Surface::ComputerSettings | Surface::Agent | Surface::ComputerTools => {
                         Surface::Files
                     }
                     other => other,
@@ -1127,7 +1127,7 @@ impl RightSidebar {
     /// show it (`DeviceFolderHeaderActions`).
     pub fn toggle_host_tool(
         &mut self,
-        tool: crate::features::hosts::Tool,
+        tool: crate::features::computers::Tool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1140,20 +1140,20 @@ impl RightSidebar {
             .update(cx, |h, cx| h.show(tool, window, cx));
         if shown {
             self.settings = None;
-            self.surface = Surface::HostTools;
+            self.surface = Surface::ComputerTools;
             self.sync_shells(cx);
             self.set_open(true, cx);
         }
         cx.notify();
     }
 
-    pub fn shows_host_tool(&self, tool: crate::features::hosts::Tool, cx: &App) -> bool {
-        self.shows(Surface::HostTools, cx) && self.context.host_tools.read(cx).tool == Some(tool)
+    pub fn shows_host_tool(&self, tool: crate::features::computers::Tool, cx: &App) -> bool {
+        self.shows(Surface::ComputerTools, cx) && self.context.host_tools.read(cx).tool == Some(tool)
     }
 
     /// The other computer's folder left: its tools close with it.
     pub fn leave_host_tools(&mut self, cx: &mut Context<Self>) {
-        if self.surface == Surface::HostTools {
+        if self.surface == Surface::ComputerTools {
             self.set_open(false, cx);
             self.surface = if self.is_agent_shell() {
                 Surface::Files
@@ -1202,7 +1202,7 @@ impl RightSidebar {
         if matches!(
             self.surface,
             Surface::CloudHistory
-                | Surface::HostTools
+                | Surface::ComputerTools
                 | Surface::Files
                 | Surface::Preview
                 | Surface::Browser
@@ -1247,7 +1247,7 @@ impl RightSidebar {
             Surface::Screen
             | Surface::CloudHistory
             | Surface::ComputerSettings
-            | Surface::HostTools => None,
+            | Surface::ComputerTools => None,
         }
     }
 

@@ -8,7 +8,7 @@ fn the_app_drives_its_host_over_the_control_socket() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("host-service");
     let keys = Arc::new(MemoryKeys::default());
-    let host = HostService::new(
+    let host = ServerService::new(
         dir.clone(),
         vec![],
         "0.4.0",

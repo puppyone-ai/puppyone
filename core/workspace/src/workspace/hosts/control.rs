@@ -5,7 +5,7 @@
 //! there (0600). Both ends can call the other: the App asks the host to
 //! share or stop, and the host asks the App for the few Cloud calls that
 //! need the signed-in person.
-use super::service::{HostService, Person, PersonSession};
+use super::service::{ServerService, Person, PersonSession};
 use crate::platform::{fs as platform_fs, local_ipc};
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -230,7 +230,7 @@ impl Person for AppPerson {
 struct Desktops(Vec<(uuid::Uuid, Arc<AppPerson>)>);
 
 impl Desktops {
-    fn detach(&mut self, id: uuid::Uuid, host: &HostService) {
+    fn detach(&mut self, id: uuid::Uuid, host: &ServerService) {
         self.0.retain(|(key, app)| *key != id && !app.0.is_closed());
         host.set_person(self.0.last().map(|(_, app)| app.clone() as Arc<dyn Person>));
     }
@@ -239,7 +239,7 @@ impl Desktops {
         &mut self,
         id: uuid::Uuid,
         peer: Peer,
-        host: &Arc<HostService>,
+        host: &Arc<ServerService>,
         method: &str,
         params: &Value,
     ) -> Result<Value, String> {
@@ -300,7 +300,7 @@ fn write_private(file: &Path, content: &str) -> std::io::Result<()> {
 /// Serves `host` on its control socket until `shutdown` is asked for.
 pub async fn serve(
     dir: PathBuf,
-    host: Arc<HostService>,
+    host: Arc<ServerService>,
     shutdown: mpsc::UnboundedSender<()>,
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;

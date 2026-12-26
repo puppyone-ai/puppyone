@@ -83,7 +83,7 @@ pub(super) trait Remote: Send + Sync {
         _session: &Session,
         _url: &url::Url,
         _fence: &Fence,
-    ) -> Result<super::HostTunnel> {
+    ) -> Result<super::ServerTunnel> {
         Err(Error::Unsupported)
     }
     fn host_tunnel_with_headers(
@@ -92,7 +92,7 @@ pub(super) trait Remote: Send + Sync {
         url: &url::Url,
         _extra_headers: &[(String, String)],
         fence: &Fence,
-    ) -> Result<super::HostTunnel> {
+    ) -> Result<super::ServerTunnel> {
         self.host_tunnel(session, url, fence)
     }
     /// `VncScreenViewer`: the WebSocket of a Cloud Computer's screen stream,
@@ -217,7 +217,7 @@ impl Http {
         protocols: (&str, &str),
         proof: &[(String, String)],
         fence: &Fence,
-    ) -> Result<super::HostTunnel> {
+    ) -> Result<super::ServerTunnel> {
         let timeout = Duration::from_secs(20);
         Self::fenced(
             fence,
@@ -558,7 +558,7 @@ impl Remote for Http {
         session: &Session,
         url: &url::Url,
         fence: &Fence,
-    ) -> Result<super::HostTunnel> {
+    ) -> Result<super::ServerTunnel> {
         self.host_tunnel_with_headers(session, url, &[], fence)
     }
     fn host_tunnel_with_headers(
@@ -567,7 +567,7 @@ impl Remote for Http {
         url: &url::Url,
         extra_headers: &[(String, String)],
         fence: &Fence,
-    ) -> Result<super::HostTunnel> {
+    ) -> Result<super::ServerTunnel> {
         let bearer = zeroize::Zeroizing::new(format!("version.bearer.{}", session.access.0));
         self.websocket(url, ("version.v1", &bearer), extra_headers, fence)
     }

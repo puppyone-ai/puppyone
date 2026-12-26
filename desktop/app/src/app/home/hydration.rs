@@ -17,7 +17,7 @@ impl Homepage {
     /// on and the page shows.
     pub(in crate::app) fn read_hosts(&mut self, retry: bool, cx: &mut Context<Self>) {
         let enabled = crate::features::flags::host_devices_enabled(&self.preferences, cx);
-        crate::features::hosts::discover(enabled, retry, cx);
+        crate::features::computers::discover(enabled, retry, cx);
     }
 
     /// This computer's own sharing (`HomepageComputers`): what it offers, its
@@ -26,7 +26,7 @@ impl Homepage {
         let fixture = self.hosts.read(cx).is_fixture();
         let on = fixture || crate::features::flags::host_devices_enabled(&self.preferences, cx);
         let account = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
-        let link = crate::features::hosts::host_link(cx);
+        let link = crate::features::computers::local_server(cx);
         if on {
             link.update(cx, |l, cx| {
                 l.sync_account(cx);
@@ -49,7 +49,7 @@ impl Homepage {
         self.local_share = on
             && account.is_some()
             && crate::platform::capabilities::Capabilities::probe()
-                .host_sharing
+                .computer_sharing
                 .is_available();
         self.presence = link.read(cx).status.as_ref().filter(|_| on).and_then(|s| {
             let key = if s.state == "outdated" {

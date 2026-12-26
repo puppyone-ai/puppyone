@@ -3,7 +3,7 @@ use po_client::features::session_ports::cloud_computer::Access;
 use po_workspace::cloud::auth::model::ApiRequest;
 use po_workspace::cloud::auth::{responding_account_fixture, sign_in_fixture};
 use po_workspace::workspace::cloud::{agent_compute_api, services};
-use po_workspace::workspace::hosts::remote::Hosts;
+use po_workspace::workspace::hosts::remote::ServerConnections;
 use po_workspace::workspace::hosts::testing::{DEVICE, fake};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -23,24 +23,24 @@ fn only_a_fresh_unambiguous_host_draft_takes_a_default() {
         .into_iter().map(|(id, availability)| AgentListing {
             id: id.into(), display_name: id.into(), icon_key: None, availability, can_sign_in: false,
         }).collect());
-    let summary = HostAgentCatalog { capabilities: caps.clone(), checking_logins: false };
+    let summary = ServerAgentCatalog { capabilities: caps.clone(), checking_logins: false };
     assert!(summary.selection(None, true).is_none());
     assert!(summary.draft_default().is_none());
     assert_eq!(summary.rows().iter().map(|r| r.state).collect::<Vec<_>>(), [
-        HostAgentState::Detected, HostAgentState::SignInRequired,
-        HostAgentState::NotInstalled, HostAgentState::Unavailable,
+        ServerAgentState::Detected, ServerAgentState::SignInRequired,
+        ServerAgentState::NotInstalled, ServerAgentState::Unavailable,
     ]);
     caps.agent_list.as_mut().unwrap()[0].availability = AgentAvailability::Ready;
     caps.providers.push(ProviderCapability {
         id: "hermes".into(), display_name: "Custom Agent".into(), models: vec!["my-model".into()],
         ..Default::default()
     });
-    let preview = HostAgentCatalog { capabilities: caps.clone(), checking_logins: true };
+    let preview = ServerAgentCatalog { capabilities: caps.clone(), checking_logins: true };
     assert_eq!(preview.rows().len(), 1);
     assert_eq!(preview.rows()[0].id, "hermes");
     assert!(preview.selection(None, true).is_none());
     assert!(preview.draft_default().is_none());
-    let live = HostAgentCatalog { capabilities: caps, checking_logins: false };
+    let live = ServerAgentCatalog { capabilities: caps, checking_logins: false };
     let mut pick = live.selection(None, true).unwrap();
     assert!(preview.selection(Some(pick.clone()), false).is_some());
     assert_eq!(pick.provider, "hermes");
@@ -524,7 +524,7 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
     let host = fake("/workspace".into());
     let access = Access {
         client: agent_compute_api::Client::new(Arc::new(StaticCloud::default())),
-        hosts: Hosts::new(host.clone()),
+        hosts: ServerConnections::new(host.clone()),
     };
     mobile
         .shared

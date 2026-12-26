@@ -6,7 +6,7 @@ use super::{
         status_client::{caller_headers_for_account, note_caller_refusal},
     },
 };
-use crate::cloud::auth::{Broker, Cancellation, HostTunnel, ScreenSocket, model::Binding};
+use crate::cloud::auth::{Broker, Cancellation, ServerTunnel, ScreenSocket, model::Binding};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -200,7 +200,7 @@ impl ScreenPort for ScreenTarget {
     }
 }
 
-async fn read(socket: &mut HostTunnel) -> Result<Value, ScreenFailure> {
+async fn read(socket: &mut ServerTunnel) -> Result<Value, ScreenFailure> {
     use ScreenFailure::*;
     let Some(Ok(Message::Text(text))) = socket.next().await else {
         return Err(Offline);
@@ -219,7 +219,7 @@ async fn read(socket: &mut HostTunnel) -> Result<Value, ScreenFailure> {
 }
 
 async fn admit(
-    mut socket: HostTunnel,
+    mut socket: ServerTunnel,
     display: Option<&str>,
     allow_control: bool,
     parent: Option<&str>,

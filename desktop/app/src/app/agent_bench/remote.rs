@@ -11,7 +11,7 @@ use crate::features::session_ports::{
     CatalogStart, AgentClient, follow_catalog, inspection_from_capabilities,
 };
 use crate::localization::t;
-use crate::workspace::hosts::remote::Hosts;
+use crate::workspace::hosts::remote::ServerConnections;
 use std::path::Path;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -29,7 +29,7 @@ enum Inventory {
 
 pub(super) struct RemoteDraft {
     key: RemoteKey,
-    hosts: Arc<Hosts>,
+    hosts: Arc<ServerConnections>,
     name: String,
     signing_in: Option<Entity<crate::features::terminal::TerminalView>>,
     port: Arc<AgentClient>,
@@ -48,7 +48,7 @@ impl RemoteDraft {
         else {
             return false;
         };
-        let Some(catalog) = crate::features::hosts::current(cx) else {
+        let Some(catalog) = crate::features::computers::current(cx) else {
             return false;
         };
         crate::app::cloud_authority::account_key(cx).as_ref() == Some(&self.key.authority)
@@ -296,7 +296,7 @@ impl AgentBenchLauncher {
         let Ok((hosts, host, _)) = Self::remote_host(device, folder, cx) else {
             return;
         };
-        let target = crate::features::hosts::Target {
+        let target = crate::features::computers::Target {
             hosts,
             device: device.into(),
             folder: folder.into(),

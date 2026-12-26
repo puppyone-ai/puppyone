@@ -7,7 +7,7 @@ struct DeviceExec {
     current: tokio::sync::watch::Receiver<Option<String>>,
 }
 
-impl HostSsh {
+impl ServerSsh {
     pub(in super::super) fn set_device_grant(&self, grant: Option<String>) {
         let old = self.device_grant.send_replace(grant);
         if let Some(id) = old {

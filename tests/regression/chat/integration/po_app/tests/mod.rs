@@ -25,12 +25,12 @@ use crate::features::session_ports::{MemoryBackend, MemorySessionPort, MemoryTur
 use crate::ui::form_input::PastedFiles;
 use crate::wake::Wake;
 use crate::features::session_ports::RemoteAgentSessionPort;
-use puppyone_server::host::channel1::{
-    HostAgentExecutor, HostExecutionContext, HostExecutionOutput,
+use puppyone_server::runtime::channel1::{
+    ServerAgentExecutor, ServerExecutionContext, ServerExecutionOutput,
 };
 use crate::workspace::hosts::device::{Opened, open as open_device_folder};
-use crate::workspace::hosts::remote::{Hosts, runtime};
-use puppyone_server::host::channel1::fake_with_agent_executor;
+use crate::workspace::hosts::remote::{ServerConnections, runtime};
+use puppyone_server::runtime::channel1::fake_with_agent_executor;
 use crate::workspace::hosts::testing::{
     ACCOUNT, DEVICE, FOLDER,
 };
@@ -56,7 +56,7 @@ impl MemoryBackend for EchoLocalBackend {
 }
 
 struct ParityHostExecutor;
-impl HostAgentExecutor for ParityHostExecutor {
+impl ServerAgentExecutor for ParityHostExecutor {
     fn providers(&self) -> Vec<ProviderCapability> {
         vec![
             ProviderCapability {
@@ -77,8 +77,8 @@ impl HostAgentExecutor for ParityHostExecutor {
             },
         ]
     }
-    fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
-        Ok(HostExecutionOutput {
+    fn execute(&self, ctx: ServerExecutionContext) -> Result<ServerExecutionOutput, SessionPortError> {
+        Ok(ServerExecutionOutput {
             assistant_text: format!(
                 "remote-reply:{} (imgs={})",
                 ctx.turn.prompt_text(),
@@ -106,7 +106,7 @@ impl HostAgentExecutor for ParityHostExecutor {
 }
 
 struct ParityCloudHostExecutor;
-impl HostAgentExecutor for ParityCloudHostExecutor {
+impl ServerAgentExecutor for ParityCloudHostExecutor {
     fn providers(&self) -> Vec<ProviderCapability> {
         vec![ProviderCapability {
             id: built_in_agent(),
@@ -115,10 +115,10 @@ impl HostAgentExecutor for ParityCloudHostExecutor {
             ..Default::default()
         }]
     }
-    fn execute(&self, ctx: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+    fn execute(&self, ctx: ServerExecutionContext) -> Result<ServerExecutionOutput, SessionPortError> {
         let prompt = ctx.turn.prompt_text();
         let imgs = ctx.turn.image_attachments().len();
-        Ok(HostExecutionOutput {
+        Ok(ServerExecutionOutput {
             assistant_text: format!("cloud-reply:{prompt} (imgs={imgs})"),
             tools: vec![DurableToolCall {
                 call_id: "cloud-call-1".into(),
@@ -143,9 +143,9 @@ impl HostAgentExecutor for ParityCloudHostExecutor {
 
 fn build_remote_host_pair(
     root: PathBuf,
-) -> (Arc<RemoteAgentSessionPort>, WorkspaceMediaSource, Arc<Hosts>) {
+) -> (Arc<RemoteAgentSessionPort>, WorkspaceMediaSource, Arc<ServerConnections>) {
     let cloud = fake_with_agent_executor(root, Arc::new(ParityHostExecutor));
-    let hosts = Hosts::new(cloud);
+    let hosts = ServerConnections::new(cloud);
     let (ws, _nodes) = open_device_folder(
         hosts.clone(),
         Opened {
@@ -164,7 +164,7 @@ fn build_remote_host_pair(
         runtime()
             .block_on(hosts.agent_session(FOLDER))
             .map(RemoteAgentSessionPort::new)
-            .expect("Channel 1 RemoteAgentSessionPort over shared russh Hosts"),
+            .expect("Channel 1 RemoteAgentSessionPort over shared russh ServerConnections"),
     );
     (port, media, hosts)
 }
@@ -174,7 +174,7 @@ struct ParityMachine {
     kind: MachineKind,
     port: Arc<dyn AgentSessionPort>,
     media: Option<WorkspaceMediaSource>,
-    _keep_hosts: Option<Arc<Hosts>>,
+    _keep_hosts: Option<Arc<ServerConnections>>,
 }
 
 fn build_all_three_ports(remote_root: PathBuf) -> Vec<ParityMachine> {
@@ -202,7 +202,7 @@ fn build_all_three_ports(remote_root: PathBuf) -> Vec<ParityMachine> {
     let (remote_port, remote_media, hosts) = build_remote_host_pair(remote_root.clone());
     let remote: Arc<dyn AgentSessionPort> = remote_port;
 
-    let cloud_hosts = Hosts::new(fake_with_agent_executor(
+    let cloud_hosts = ServerConnections::new(fake_with_agent_executor(
         remote_root,
         Arc::new(ParityCloudHostExecutor),
     ));
@@ -457,7 +457,7 @@ fn unified_conversation_and_workbench_item_drive_all_three_machines_and_channel2
 fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_local_and_russh() {
     use crate::agent::contract::session_port::RunEventKind;
     use crate::features::session_ports::{MemoryExecutionMode, MemoryRunSink};
-    use puppyone_server::host::channel1::{HostExecutionMode, HostRunSink};
+    use puppyone_server::runtime::channel1::{ServerExecutionMode, ServerRunSink};
     use std::sync::{
         Condvar,
         atomic::{AtomicBool, Ordering},
@@ -518,7 +518,7 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
         stopped: Arc<AtomicBool>,
     }
 
-    impl HostAgentExecutor for ProgressiveHostExecutor {
+    impl ServerAgentExecutor for ProgressiveHostExecutor {
         fn providers(&self) -> Vec<ProviderCapability> {
             vec![ProviderCapability {
                 id: "pi".into(),
@@ -527,15 +527,15 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
             }]
         }
 
-        fn execute(&self, _: HostExecutionContext) -> Result<HostExecutionOutput, SessionPortError> {
+        fn execute(&self, _: ServerExecutionContext) -> Result<ServerExecutionOutput, SessionPortError> {
             unreachable!("uses start_turn")
         }
 
         fn start_turn(
             &self,
-            ctx: HostExecutionContext,
-            sink: HostRunSink,
-        ) -> Result<HostExecutionMode, SessionPortError> {
+            ctx: ServerExecutionContext,
+            sink: ServerRunSink,
+        ) -> Result<ServerExecutionMode, SessionPortError> {
             let gate = self.gate.clone();
             let stopped = self.stopped.clone();
             let prompt = ctx.turn.prompt_text();
@@ -562,10 +562,10 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
                 });
                 sink.finish(DurableRunState::Succeeded, None);
             });
-            Ok(HostExecutionMode::Streaming)
+            Ok(ServerExecutionMode::Streaming)
         }
 
-        fn stop(&self, _: &str, _: &str, sink: HostRunSink) -> Result<(), SessionPortError> {
+        fn stop(&self, _: &str, _: &str, sink: ServerRunSink) -> Result<(), SessionPortError> {
             self.stopped.store(true, Ordering::SeqCst);
             sink.finish(DurableRunState::Stopped, None);
         Ok(())
@@ -591,7 +591,7 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
             stopped: Arc::new(AtomicBool::new(false)),
         }),
     );
-    let hosts = Hosts::new(cloud);
+    let hosts = ServerConnections::new(cloud);
     let remote_port: Arc<dyn AgentSessionPort> = Arc::new(
         runtime()
             .block_on(hosts.agent_session(FOLDER))

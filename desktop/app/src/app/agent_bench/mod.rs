@@ -277,7 +277,7 @@ impl AgentBenchLauncher {
             },
         )
         .detach();
-        let local_host = crate::features::hosts::host_link(cx);
+        let local_host = crate::features::computers::local_server(cx);
         cx.observe(&local_host, |s, _, cx| s.prewarm_active_models(cx)).detach();
         let book = agent_model_book(cx);
         cx.observe(&book, |s, book, cx| {
@@ -831,7 +831,7 @@ impl AgentBenchLauncher {
     /// The Host validates the executable and the folder grant on each open.
     fn place_host_sign_in(
         &self,
-        target: crate::features::hosts::Target,
+        target: crate::features::computers::Target,
         agent: &str,
         tab_root: PathBuf,
         window: &mut Window,
@@ -845,7 +845,7 @@ impl AgentBenchLauncher {
         if workbench.read(cx).is_global_tabs() {
             workbench.update(cx, |w, cx| w.set_tab_root(id, tab_root, cx));
         }
-        let view = crate::features::hosts::remote_terminal(target, launcher, true, window, cx);
+        let view = crate::features::computers::remote_terminal(target, launcher, true, window, cx);
         let runtime = crate::features::cloud::agent_compute::agent_runtime(agent);
         let item: Rc<dyn AgentBenchItem> =
             Rc::new(TerminalItem::remote(view.clone(), title, runtime));
@@ -868,7 +868,7 @@ impl AgentBenchLauncher {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
         };
-        let Some(hosts) = crate::features::hosts::account_hosts(cx) else {
+        let Some(hosts) = crate::features::computers::account_connections(cx) else {
             return;
         };
         let is_global = workbench.read(cx).is_global_tabs();
@@ -884,7 +884,7 @@ impl AgentBenchLauncher {
             };
             root
         };
-        let target = crate::features::hosts::Target {
+        let target = crate::features::computers::Target {
             hosts,
             device: sign_in.host.device_id.clone(),
             folder: sign_in.host.folder_id.clone(),
@@ -1224,7 +1224,7 @@ impl AgentBenchLauncher {
     }
 
     /// A Cloud Computer conversation a link names (`?session=`): opens it in a
-    /// tab on the computer's PuppyOne Host.
+    /// tab on the computer's PuppyOne Server.
     pub fn open_hosted_session(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project_id) = self.hosted_project() else {
             return;
@@ -1812,7 +1812,7 @@ impl AgentBenchLauncher {
             return;
         }
         #[cfg(not(test))]
-        if crate::features::hosts::read_link(cx).is_none_or(|host| host.status.is_none()) {
+        if crate::features::computers::read_link(cx).is_none_or(|host| host.status.is_none()) {
             return;
         }
         self.load_local_catalog(false, cx);
@@ -2925,7 +2925,7 @@ impl AgentBenchLauncher {
     }
 
     /// Opens a built-in PuppyOne Agent chat on `project_id`'s cloud computer
-    /// through its PuppyOne Host.
+    /// through its PuppyOne Server.
     fn hosted_chat_for(
         &mut self,
         project_id: &str,
@@ -3072,9 +3072,9 @@ impl AgentBenchLauncher {
         device_id: &str,
         folder_id: &str,
         cx: &App,
-    ) -> Result<(Arc<crate::workspace::hosts::remote::Hosts>, String, String), String> {
+    ) -> Result<(Arc<crate::workspace::hosts::remote::ServerConnections>, String, String), String> {
         let denied = || crate::localization::t("hosts.folder.denied").to_string();
-        let catalog = crate::features::hosts::current(cx).ok_or_else(denied)?;
+        let catalog = crate::features::computers::current(cx).ok_or_else(denied)?;
         let (device, folder) = catalog
             .remote_agent_for(device_id, Some(folder_id))
             .ok_or_else(denied)?;

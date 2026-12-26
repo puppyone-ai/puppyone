@@ -1,6 +1,6 @@
 //! A cancel-by-drop cursor for a single target. The Host owns discovery;
 //! consumers only choose when a detailed inspection is appropriate.
-use super::{CatalogUpdates, HostCatalog, AgentClient, client::needs_login_recheck};
+use super::{CatalogUpdates, AgentCatalogStream, AgentClient, client::needs_login_recheck};
 use crate::agent::contract::session_port::{AgentCatalogMode, MachineCapabilities, SessionPortError};
 use crate::workspace::hosts::remote::runtime;
 
@@ -23,7 +23,7 @@ impl CatalogStart {
     pub async fn next_read(
         self,
         mode: AgentCatalogMode,
-    ) -> Option<impl FnOnce() -> Result<HostCatalog, SessionPortError> + Send> {
+    ) -> Option<impl FnOnce() -> Result<AgentCatalogStream, SessionPortError> + Send> {
         let (client, refresh, opening) = match self {
             Self::Load(client, refresh) => (client, refresh, true),
             Self::Follow(mut updates) => {
@@ -40,7 +40,7 @@ impl CatalogStart {
     pub async fn next(
         self,
         mode: AgentCatalogMode,
-    ) -> Option<Result<HostCatalog, SessionPortError>> {
+    ) -> Option<Result<AgentCatalogStream, SessionPortError>> {
         let read = self.next_read(mode).await?;
         Some(run(read).await)
     }
@@ -71,8 +71,8 @@ impl CatalogStart {
     }
 }
 
-impl From<HostCatalog> for PickerCatalog {
-    fn from(catalog: HostCatalog) -> Self {
+impl From<AgentCatalogStream> for PickerCatalog {
+    fn from(catalog: AgentCatalogStream) -> Self {
         Self {
             capabilities: catalog.capabilities,
             checking_logins: false,
@@ -82,8 +82,8 @@ impl From<HostCatalog> for PickerCatalog {
 }
 
 async fn run(
-    read: impl FnOnce() -> Result<HostCatalog, SessionPortError> + Send + 'static,
-) -> Result<HostCatalog, SessionPortError> {
+    read: impl FnOnce() -> Result<AgentCatalogStream, SessionPortError> + Send + 'static,
+) -> Result<AgentCatalogStream, SessionPortError> {
     runtime().spawn_blocking(read).await.unwrap_or_else(|_| {
         Err(SessionPortError::unavailable("Could not read the Agent catalog."))
     })

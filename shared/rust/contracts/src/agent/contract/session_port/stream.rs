@@ -3,7 +3,7 @@
 //! into cursor-ordered Channel 1 [`RunEventKind`] deltas.
 //!
 //! Shared by BOTH Local (`LocalAgentSessionPort`) and Remote Host
-//! (`RuntimeHostAgentExecutor`) so neither polls `ResumeSession` during normal
+//! (`RuntimeAgentExecutor`) so neither polls `ResumeSession` during normal
 //! streaming.
 use super::types::{
     ArtifactKind, ArtifactSource, DurableActivity, DurableRunState, DurableToolCall, ReplyPhase,

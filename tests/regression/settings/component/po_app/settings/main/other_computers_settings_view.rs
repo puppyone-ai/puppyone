@@ -1,6 +1,6 @@
 use super::*;
 use crate::features::{
-    hosts::{HostStatus, SharedFolder},
+    computers::{LocalServerStatus, SharedFolder},
     settings::PreferencesStore,
 };
 use crate::test_support::RecordingText;
@@ -112,16 +112,16 @@ impl Fixture {
     }
     fn catalog(&mut self, devices: serde_json::Value, this: &str) {
         self.cx.update(|_, cx| {
-            hosts::global(cx).update(cx, |c, cx| {
+            computers::global(cx).update(cx, |c, cx| {
                 c.install_fixture(&serde_json::json!({ "devices": devices }), this, cx);
                 cx.notify();
             })
         });
         self.draw();
     }
-    fn sharing(&mut self, status: Option<HostStatus>) {
+    fn sharing(&mut self, status: Option<LocalServerStatus>) {
         self.cx.update(|_, cx| {
-            hosts::host_link(cx).update(cx, |l, cx| {
+            computers::local_server(cx).update(cx, |l, cx| {
                 l.status = status;
                 cx.notify();
             })
@@ -140,7 +140,7 @@ fn device(id: &str, name: &str, online: bool, folders: serde_json::Value) -> ser
 fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
     let mut f = Fixture::mount(true);
     // Nothing read yet of the computers: this computer still shows.
-    f.sharing(Some(HostStatus {
+    f.sharing(Some(LocalServerStatus {
         state: "off".into(),
         ..Default::default()
     }));
@@ -170,7 +170,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
         ]),
         THIS,
     );
-    f.sharing(Some(HostStatus {
+    f.sharing(Some(LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         folders: vec![SharedFolder {
@@ -209,7 +209,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
     );
     f.click("access-back");
     // Paused: Resume where Pause was.
-    f.sharing(Some(HostStatus {
+    f.sharing(Some(LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         paused: true,
@@ -221,7 +221,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
         ..Default::default()
     }));
     assert!(f.said("Paused") && f.said("Resume"));
-    f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
+    f.cx.update(|_, cx| computers::global(cx).update(cx, |c, _| c.reauth = true));
     f.draw();
     assert!(f.cx.debug_bounds("computer-access-account").is_some());
     assert!(f.cx.debug_bounds("sharing-pause").is_none());
@@ -248,10 +248,10 @@ fn signed_out_it_keeps_its_purpose_and_offers_sign_in() {
 #[test]
 fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
     let mut f = Fixture::mount(true);
-    f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
+    f.cx.update(|_, cx| computers::global(cx).update(cx, |c, _| c.reauth = true));
     // Deliver an active IPC snapshot after the remote credential expired.
     // It must still be possible to stop this share without disclosing its path.
-    f.sharing(Some(HostStatus {
+    f.sharing(Some(LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         screen_mode: Some("view".into()),
@@ -274,8 +274,8 @@ fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
 #[test]
 fn removed_computer_explains_recovery_and_keeps_both_permissions_visible() {
     let mut f = Fixture::mount(true);
-    f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
-    f.sharing(Some(HostStatus {
+    f.cx.update(|_, cx| computers::global(cx).update(cx, |c, _| c.reauth = true));
+    f.sharing(Some(LocalServerStatus {
         state: "off".into(),
         screen_mode: Some("off".into()),
         ..Default::default()
@@ -342,7 +342,7 @@ fn home_scope_stays_with_its_folder_and_screen_modes_are_grouped() {
         ..Default::default()
     };
     home.execution.agent = true;
-    f.sharing(Some(HostStatus {
+    f.sharing(Some(LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         screen_mode: Some("off".into()),
@@ -381,7 +381,7 @@ fn the_mention_and_control_buttons_explain_scope_before_granting() {
         serde_json::json!([device(THIS, "Studio Mac", true, serde_json::json!([]))]),
         THIS,
     );
-    let mut status = HostStatus {
+    let mut status = LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         screen_mode: Some("off".into()),

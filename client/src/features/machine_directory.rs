@@ -27,7 +27,7 @@ impl DirectoryFailure {
 }
 
 #[derive(Default)]
-pub struct MachineDirectory {
+pub struct ComputerDirectory {
     registry: MachineRegistry,
     links: HashMap<String, String>,
     revision: u64,
@@ -37,7 +37,7 @@ pub struct MachineDirectory {
     pub loaded: bool,
 }
 
-impl MachineDirectory {
+impl ComputerDirectory {
     pub fn registry(&self) -> &MachineRegistry {
         &self.registry
     }

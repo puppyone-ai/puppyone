@@ -71,7 +71,7 @@ pub(super) enum ChromeEvent {
     /// The project rail came or went: the panes share another width.
     RailChanged,
     /// A tool of the other computer's folder, shown or hidden.
-    HostTool(crate::features::hosts::Tool),
+    ComputerTool(crate::features::computers::Tool),
     /// A place, the account or Home, from a navigation menu.
     Navigate(navigation::Navigate),
 }
@@ -84,7 +84,7 @@ pub(super) struct Owners {
     pub panes: Entity<PaneLayout>,
     pub sidebar: Entity<RightSidebar>,
     pub source_control: Entity<crate::features::source_control::SourceControl>,
-    pub host_tools: Entity<crate::features::hosts::HostTools>,
+    pub host_tools: Entity<crate::features::computers::ComputerTools>,
     pub home: Entity<Homepage>,
     pub cloud: Entity<WindowCloud>,
     pub editor: Entity<EditorArea>,
@@ -382,7 +382,7 @@ impl WindowChrome {
         // `DeviceFolderHeaderActions`: what that computer allows here, and
         // nothing of this computer's own.
         if session.device.is_some() {
-            use crate::features::hosts::Tool;
+            use crate::features::computers::Tool;
             use gpui_kit::base::Selectable as _;
             for tool in o.host_tools.read(cx).tools() {
                 let icon = match tool {
@@ -399,7 +399,7 @@ impl WindowChrome {
                         .selected(sidebar.shows_host_tool(tool, cx))
                         .w(px(theme::metric::TITLEBAR_TOOL_ACTION_WIDTH))
                         .on_click(
-                            self.listener(move |_, _, _, cx| cx.emit(ChromeEvent::HostTool(tool))),
+                            self.listener(move |_, _, _, cx| cx.emit(ChromeEvent::ComputerTool(tool))),
                         )
                         .into_any_element(),
                 );

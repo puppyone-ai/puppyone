@@ -1,14 +1,14 @@
 //! Outer right-sidebar shell for Context (`Files`) view and HTML File Mode.
 //!
 //! Renders Puppy One's auxiliary surface (`AgentBench` / `SourceControl` /
-//! `CloudHistory` / `HostTools`) using **borrowed** handles to the window's
+//! `CloudHistory` / `ComputerTools`) using **borrowed** handles to the window's
 //! first-class Context and Agent cores. Never owns any kernel entity.
 use super::Surface;
 use crate::{
     app::fill,
     features::{
         agent_bench::AgentBench,
-        hosts::HostTools,
+        computers::ComputerTools,
         source_control::{CloudHistory, SourceControl},
     },
     ui::appearance::ActiveAppearance,
@@ -20,7 +20,7 @@ pub(super) struct FilesRightShell {
     bench: Entity<AgentBench>,
     source_control: Entity<SourceControl>,
     cloud_history: Entity<CloudHistory>,
-    host_tools: Entity<HostTools>,
+    host_tools: Entity<ComputerTools>,
     surface: Surface,
 }
 
@@ -29,7 +29,7 @@ impl FilesRightShell {
         bench: Entity<AgentBench>,
         source_control: Entity<SourceControl>,
         cloud_history: Entity<CloudHistory>,
-        host_tools: Entity<HostTools>,
+        host_tools: Entity<ComputerTools>,
         surface: Surface,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -61,7 +61,7 @@ impl Render for FilesRightShell {
                 .cached(fill())
                 .into_any_element(),
             Surface::CloudHistory => self.cloud_history.clone().cached(fill()).into_any_element(),
-            Surface::HostTools => self.host_tools.clone().into_any_element(),
+            Surface::ComputerTools => self.host_tools.clone().into_any_element(),
             Surface::Agent
             | Surface::Files
             | Surface::Preview

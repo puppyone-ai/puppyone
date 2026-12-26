@@ -25,9 +25,9 @@ fn directory_hints_follow_the_history_fold_without_granting_approval() {
 
 #[test]
 fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
-    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
+    use po_client::features::machine_directory::{DirectoryFailure, ComputerDirectory};
     use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
-    let mut dir = MachineDirectory::default();
+    let mut dir = ComputerDirectory::default();
     let load = dir.begin().unwrap();
     assert!(dir.begin().is_none());
     let rows = parse_catalog(&serde_json::json!({"devices":[
@@ -50,9 +50,9 @@ fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
 
 #[test]
 fn retiring_a_login_clears_personal_routes_and_stops_pending_retries() {
-    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
+    use po_client::features::machine_directory::{DirectoryFailure, ComputerDirectory};
     use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
-    let mut dir = MachineDirectory::default();
+    let mut dir = ComputerDirectory::default();
     let load = dir.begin().unwrap();
     let rows = parse_catalog(&serde_json::json!({"devices":[{"id":DEVICE,"name":"PC"}]})).unwrap();
     assert_eq!(dir.finish(load, Ok(rows)), Some(false));
@@ -67,14 +67,14 @@ fn retiring_a_login_clears_personal_routes_and_stops_pending_retries() {
     assert_eq!(DirectoryFailure::from_catalog("device_revoked", 403), DirectoryFailure::DeviceRevoked);
     let hint = crate::PersonalIssue::from(error);
     assert!(!hint.retryable && hint.message.contains("Sign out"));
-    assert!(MachineDirectory::default().begin().is_some());
+    assert!(ComputerDirectory::default().begin().is_some());
 }
 
 #[test]
 fn screen_route_uses_current_registration_not_the_stable_computer_id() {
-    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
+    use po_client::features::machine_directory::{DirectoryFailure, ComputerDirectory};
     use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
-    let mut dir = MachineDirectory::default();
+    let mut dir = ComputerDirectory::default();
     let stable = "43124816-c549-4a0d-9608-88ae1778aad8";
     let rows = parse_catalog(&serde_json::json!({"devices":[{"id":DEVICE,"registration_id":DEVICE,
         "device_id":stable,"name":"PC","online":true,"state":"active"}]})).unwrap();

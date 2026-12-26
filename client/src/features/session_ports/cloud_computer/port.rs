@@ -1,5 +1,5 @@
 //! [`CloudComputerSessionPort`]: a chat with one Agent CLI on the person's
-//! cloud computer, through the computer's PuppyOne Host.
+//! cloud computer, through the computer's PuppyOne Server.
 use super::catalog::{agent_icon_key, agent_label, is_built_in_agent};
 use super::history::{CloudHistoryFold, map_history_error, session_record_to_summary};
 use super::reach::Reach;
@@ -13,7 +13,7 @@ use crate::agent::contract::session_port::{DurableRunState, SessionPortErrorCode
 use crate::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
 use crate::localization::tf;
 use crate::workspace::cloud::agent_compute_api::Client as CloudClient;
-use crate::workspace::hosts::remote::Hosts;
+use crate::workspace::hosts::remote::ServerConnections;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -62,7 +62,7 @@ const UNAUTHORIZED: &str = "Unauthorized";
 /// offers the chosen Agent from the catalog; then it reaches the computer
 /// once and talks to its Host as another computer's chat.
 pub struct CloudComputerSessionPort {
-    hosts: Arc<Hosts>,
+    hosts: Arc<ServerConnections>,
     reach: Reach,
     choice: Mutex<AgentChoice>,
     host: Mutex<Option<Arc<LazyRemoteAgentSessionPort>>>,
@@ -74,7 +74,7 @@ pub struct CloudComputerSessionPort {
 }
 
 impl CloudComputerSessionPort {
-    pub fn new(hosts: Arc<Hosts>, reach: Reach, choice: AgentChoice) -> Self {
+    pub fn new(hosts: Arc<ServerConnections>, reach: Reach, choice: AgentChoice) -> Self {
         Self {
             hosts,
             reach,

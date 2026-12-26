@@ -230,7 +230,7 @@ impl Shell {
             ChromeEvent::OpenItem(item) => self.open_item(item, window, cx),
             ChromeEvent::OpenProject(path) => self.open_project(path.clone(), window, cx),
             ChromeEvent::RefreshCatalog => self.refresh_cloud_catalog(true, cx),
-            ChromeEvent::HostTool(tool) => {
+            ChromeEvent::ComputerTool(tool) => {
                 let tool = *tool;
                 self.sidebar
                     .update(cx, |s, cx| s.toggle_host_tool(tool, window, cx));
@@ -257,7 +257,7 @@ impl Shell {
     fn open_screen_billing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::{
             features::{
-                hosts,
+                computers,
                 settings::{BillingIntent, Page},
             },
             workspace::machine::ConnectionTarget,
@@ -272,7 +272,7 @@ impl Shell {
         };
         let name = match &target {
             ConnectionTarget::Local => return,
-            ConnectionTarget::Remote(device) => hosts::current(cx)
+            ConnectionTarget::Remote(device) => computers::current(cx)
                 .and_then(|h| h.other_device(device).map(|d| h.device_label(d)))
                 .unwrap_or_else(|| crate::localization::t("hosts.settings.others").to_owned()),
             ConnectionTarget::Cloud(project) => self.resolve_cloud_computer_identity(project, cx).0,
@@ -830,7 +830,7 @@ impl Shell {
                 .update(cx, |c, cx| c.open_create_space(window, cx)),
             DialogEvent::RequestSignIn => self.cloud.update(cx, |c, cx| {
                 if crate::features::cloud::account::has_account(cx)
-                    && crate::features::hosts::read(cx).is_some_and(|catalog| catalog.reauth)
+                    && crate::features::computers::read(cx).is_some_and(|catalog| catalog.reauth)
                 {
                     c.open_ade_sign_in(window_cloud::sign_in::Reason::VerifyAccess, window, cx);
                 } else {
@@ -844,12 +844,12 @@ impl Shell {
                 }
             }
             DialogEvent::FolderSharing { folder, name } => {
-                let target = super::super::host_sharing::Target::Settings {
+                let target = super::super::computer_sharing::Target::Settings {
                     folder: folder.clone(),
                     name: name.clone(),
                 };
                 self.cloud
-                    .update(cx, |c, cx| c.open_host_sharing(target, false, window, cx));
+                    .update(cx, |c, cx| c.open_computer_sharing(target, false, window, cx));
             }
             DialogEvent::Closed => self.frame.focus.focus(window, cx),
             DialogEvent::Error(error) => {
@@ -1194,7 +1194,7 @@ impl Shell {
         if self.file_mode() {
             return;
         }
-        let resolved = crate::features::hosts::current(cx)
+        let resolved = crate::features::computers::current(cx)
             .and_then(|c| c.remote_folder_for(&device_id, folder_id.as_deref()));
         let Some((remote, name)) = resolved else {
             self.session
@@ -1202,7 +1202,7 @@ impl Shell {
                 .update(cx, |p, _| p.record.pending_create = None);
             // Ensure catalog refreshes in case the remote folder list was not yet loaded.
             let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
-            crate::features::hosts::global(cx)
+            crate::features::computers::global(cx)
                 .update(cx, |c, cx| c.ensure(enabled, true, true, cx));
             return;
         };
@@ -1250,17 +1250,17 @@ impl Shell {
         {
             return;
         }
-        crate::features::hosts::host_status_feed(cx).update(cx, |f, cx| {
+        crate::features::computers::server_status_feed(cx).update(cx, |f, cx| {
             f.reconcile_now(cx);
         });
     }
 
-    /// Keeps `HostCatalog` and `HostStatusFeed` (P3/P5 SSE + reconcile) running
+    /// Keeps `DesktopComputerDirectory` and `ServerStatusFeed` (P3/P5 SSE + reconcile) running
     /// whenever `host_devices_enabled` is on and the user is signed in.
-    fn ensure_host_status_feed(&mut self, cx: &mut Context<Self>) {
+    fn ensure_server_status_feed(&mut self, cx: &mut Context<Self>) {
         let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
-        crate::features::hosts::discover(enabled, false, cx);
-        crate::features::hosts::host_status_feed(cx).update(cx, |f, cx| f.ensure(enabled, cx));
+        crate::features::computers::discover(enabled, false, cx);
+        crate::features::computers::server_status_feed(cx).update(cx, |f, cx| f.ensure(enabled, cx));
     }
 
     /// Attaches the zero-latency Chat Plane and probes Cloud Computer Host
@@ -1607,15 +1607,15 @@ impl Shell {
             }
         })
         .detach();
-        self.ensure_host_status_feed(cx);
+        self.ensure_server_status_feed(cx);
         let prefs = self.prefs.store.clone();
-        cx.observe(&prefs, |s, _, cx| s.ensure_host_status_feed(cx))
+        cx.observe(&prefs, |s, _, cx| s.ensure_server_status_feed(cx))
             .detach();
-        let host_link = crate::features::hosts::host_link(cx);
-        cx.observe(&host_link, |s, _, cx| s.ensure_host_status_feed(cx))
+        let local_server = crate::features::computers::local_server(cx);
+        cx.observe(&local_server, |s, _, cx| s.ensure_server_status_feed(cx))
             .detach();
         crate::features::cloud::account::observe(window, cx, |s, _, cx| {
-            s.ensure_host_status_feed(cx);
+            s.ensure_server_status_feed(cx);
         })
         .detach();
     }
@@ -1737,7 +1737,7 @@ impl Shell {
             Capability::Read
         };
         if !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
-            || crate::features::hosts::current(cx)
+            || crate::features::computers::current(cx)
                 .and_then(|c| {
                     let host = c.other_device(device)?;
                     c.reachable(host, cx).then_some(())?;
@@ -1852,7 +1852,7 @@ impl Shell {
                 if self.active_context(cx).is_current(*generation)
                     && super::super::cloud_authority::account_key(cx).as_ref() == Some(authority)
                     && crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
-                    && crate::features::hosts::current(cx)
+                    && crate::features::computers::current(cx)
                         .and_then(|c| c.other_device(device))
                         .is_some()
                 {
@@ -1922,7 +1922,7 @@ impl Shell {
                         });
                     }
                     sessions::Machine::Remote(device_id) => {
-                        let Some(host) = crate::features::hosts::current(cx)
+                        let Some(host) = crate::features::computers::current(cx)
                             .and_then(|catalog| catalog.other_device(device_id))
                         else {
                             return;
@@ -2753,14 +2753,14 @@ impl Shell {
         let sessions::Machine::Remote(device_id) = self.active_context(cx).machine().clone() else {
             return;
         };
-        let catalog = crate::features::hosts::current(cx);
+        let catalog = crate::features::computers::current(cx);
         let Some((catalog, device)) = catalog.and_then(|c| Some((c, c.other_device(&device_id)?)))
         else {
             // A failed refresh keeps all previous rows. Once a loaded catalog
             // no longer has this peer, an earlier network error cannot keep
             // the window bound to it.
             if catalog.is_some()
-                || crate::features::hosts::read(cx).is_some_and(|c| c.reauth)
+                || crate::features::computers::read(cx).is_some_and(|c| c.reauth)
                 || !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
             {
                 self.show_remote_machine(&device_id, window, cx);
@@ -2913,7 +2913,7 @@ impl Shell {
             Err(error) => self.show_error(error, cx),
         }
         // What the folder allows can change on its computer at any time.
-        crate::features::hosts::global(cx).update(cx, |h, cx| h.ensure(true, true, true, cx));
+        crate::features::computers::global(cx).update(cx, |h, cx| h.ensure(true, true, true, cx));
         cx.notify();
     }
     /// Switch to a remembered project (`onSelectProject`).
@@ -2947,7 +2947,7 @@ impl Shell {
     }
     /// `useHomepageCloudProjects`: load or revalidate the account catalog.
     pub(in crate::app) fn refresh_cloud_catalog(&mut self, retry: bool, cx: &mut Context<Self>) {
-        self.cloud.update(cx, |c, cx| c.refresh_catalog(retry, cx));
+        self.cloud.update(cx, |c, cx| c.refresh_computers(retry, cx));
     }
 }
 
@@ -3390,9 +3390,9 @@ impl Shell {
         self.cloud.update(cx, |c, cx| c.probe(cx));
         crate::features::model_connections::refresh_managed(false, cx);
         if crate::features::flags::host_devices_enabled(&self.prefs.store, cx) {
-            self.ensure_host_status_feed(cx);
-            crate::features::hosts::host_status_feed(cx).update(cx, |f, cx| f.reconcile_now(cx));
-            crate::features::hosts::request_status_snapshot(cx);
+            self.ensure_server_status_feed(cx);
+            crate::features::computers::server_status_feed(cx).update(cx, |f, cx| f.reconcile_now(cx));
+            crate::features::computers::request_status_snapshot(cx);
         }
         // Focus revalidation complements the bound file's subscription.
         if self.file_mode() {

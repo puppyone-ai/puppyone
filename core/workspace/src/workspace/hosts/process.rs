@@ -1,4 +1,4 @@
-//! PuppyOne Host as its own process (`electron-main.mjs`, `launcher.mjs`,
+//! PuppyOne Server as its own process (`electron-main.mjs`, `launcher.mjs`,
 //! `autostart.mjs`): the same program started with `--puppyone-server`, with
 //! no windows, keeping its state beside the App's, never inside it. It keeps
 //! sharing after the App quits; the person may start it at login.
@@ -6,7 +6,7 @@ use super::{
     control,
     exec::Mechanism,
     identity::KeyStore,
-    service::{HostService, Keys},
+    service::{ServerService, Keys},
 };
 use std::{
     path::{Path, PathBuf},
@@ -33,9 +33,9 @@ pub fn state_dir(app_data: &Path) -> PathBuf {
 /// launches a fork can briefly retain a duplicate of the descriptor. Release
 /// the lock at handoff even if that duplicate has not reached exec yet.
 #[must_use]
-pub struct HostLease(std::fs::File, Option<std::fs::File>);
+pub struct ServerLease(std::fs::File, Option<std::fs::File>);
 
-impl Drop for HostLease {
+impl Drop for ServerLease {
     fn drop(&mut self) {
         let _ = self.0.unlock();
         if let Some(owner) = &self.1 {
@@ -46,23 +46,23 @@ impl Drop for HostLease {
 
 /// The OS releases this lock on exit, including after a crash. Keep the
 /// handle alive through socket cleanup. A concurrent launcher simply attaches.
-pub fn claim_host(root: &Path) -> std::io::Result<Option<HostLease>> {
+pub fn claim_server(root: &Path) -> std::io::Result<Option<ServerLease>> {
     claim_profile(root, &crate::platform::paths::host_identity_root(root))
 }
 
-fn claim_profile(root: &Path, identity_root: &Path) -> std::io::Result<Option<HostLease>> {
+fn claim_profile(root: &Path, identity_root: &Path) -> std::io::Result<Option<ServerLease>> {
     // Preserve the physical lock for old binaries. The logical lease spans
     // a profile switch, before any new engine or IPC listener can start.
     let Some(owner) = lock_file(identity_root, "host-profile.lock")? else {
         return Ok(None);
     };
-    Ok(lock_file(&state_dir(root), "host-process.lock")?.map(|file| HostLease(file, Some(owner))))
+    Ok(lock_file(&state_dir(root), "host-process.lock")?.map(|file| ServerLease(file, Some(owner))))
 }
 
 /// Only the elected signed-in desktop publishes engine observations.
 /// Standby clients can take over when it quits or signs out.
-pub fn claim_reporter(dir: &Path) -> std::io::Result<Option<HostLease>> {
-    Ok(lock_file(dir, "status-reporter.lock")?.map(|file| HostLease(file, None)))
+pub fn claim_reporter(dir: &Path) -> std::io::Result<Option<ServerLease>> {
+    Ok(lock_file(dir, "status-reporter.lock")?.map(|file| ServerLease(file, None)))
 }
 
 fn lock_file(dir: &Path, name: &str) -> std::io::Result<Option<std::fs::File>> {
@@ -85,14 +85,14 @@ pub fn keys() -> Keys {
     Arc::new(|| Box::new(super::identity::Keychain) as Box<dyn KeyStore>)
 }
 
-/// Callback invoked once a [`HostService`] has been created (before it starts).
-pub type HostStartedCallback = Box<dyn FnOnce(&Arc<HostService>) + Send>;
+/// Callback invoked once a [`ServerService`] has been created (before it starts).
+pub type ServerStartedCallback = Box<dyn FnOnce(&Arc<ServerService>) + Send>;
 
 /// Hooks into the shared wire protocol. Only the binary chooses implementations.
 pub type GitFactory = fn(Arc<super::exec::FolderSandbox>) -> Option<Arc<super::git::GitService>>;
 pub type TerminalFactory = fn(Arc<super::exec::FolderSandbox>) -> Arc<dyn super::exec::Execution>;
 pub type FilesControl =
-    fn(&HostService, &str, &serde_json::Value) -> Result<serde_json::Value, String>;
+    fn(&ServerService, &str, &serde_json::Value) -> Result<serde_json::Value, String>;
 
 #[derive(Clone, Copy)]
 pub struct FilesModule {
@@ -101,7 +101,7 @@ pub struct FilesModule {
 }
 
 #[derive(Clone, Default)]
-pub struct HostModules {
+pub struct ServerModules {
     pub host_version: Option<&'static str>,
     pub execute: Option<Arc<dyn super::exec::Execution>>,
     pub files: Option<FilesModule>,
@@ -111,7 +111,7 @@ pub struct HostModules {
     pub agent_runtime: bool,
 }
 
-impl HostModules {
+impl ServerModules {
     pub fn profile(&self) -> &'static str {
         match (
             self.files.is_some(),
@@ -179,8 +179,8 @@ impl HostModules {
 /// keys in the system keychain and learns its Cloud from the App; a
 /// headless Host (a cloud computer) keeps them in files and is told its
 /// Cloud when it starts.
-pub struct HostProcessOptions {
-    pub modules: HostModules,
+pub struct ServerProcessOptions {
+    pub modules: ServerModules,
     /// Where device keys live.
     pub keys: Keys,
     /// The Host's Channel 1 endpoint.
@@ -196,7 +196,7 @@ pub struct HostProcessOptions {
     pub agent_authority: super::access::AgentAuthority,
     /// Told the Host's service once it exists (before it starts), for the
     /// parts of the process that ask it who is signed in.
-    pub started: Option<HostStartedCallback>,
+    pub started: Option<ServerStartedCallback>,
     /// Whether an operating-system stop request (SIGTERM, Ctrl-C, ...) shuts
     /// the Host down like a `shutdown` over its control socket. Only a
     /// process that is the Host sets it; a test running a Host in its own
@@ -204,10 +204,10 @@ pub struct HostProcessOptions {
     pub stop_on_signals: bool,
 }
 
-impl Default for HostProcessOptions {
+impl Default for ServerProcessOptions {
     fn default() -> Self {
         Self {
-            modules: HostModules::default(),
+            modules: ServerModules::default(),
             keys: keys(),
             channel1: None,
             deployment: None,
@@ -222,11 +222,11 @@ impl Default for HostProcessOptions {
 
 /// Runs a Host process for `app_data` until it is asked to shut down (over
 /// its control socket, or by the operating system when
-/// [`HostProcessOptions::stop_on_signals`]); a second Host for the same
+/// [`ServerProcessOptions::stop_on_signals`]); a second Host for the same
 /// state leaves at once.
 /// Without the release gate ([`super::AVAILABLE`]) a gated Host still runs
 /// (it serves this computer's own Agents), but never shares a folder.
-pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions) -> i32 {
+pub fn run_server(app_data: &Path, app_version: &str, options: ServerProcessOptions) -> i32 {
     if (!options.modules.agent_runtime && options.channel1.is_some())
         || (options.modules.files.is_none()
             && (!options.gated
@@ -264,7 +264,7 @@ pub fn run_host(app_data: &Path, app_version: &str, options: HostProcessOptions)
             sandbox.is_some(),
             options.channel1.is_some(),
         );
-        let host = HostService::with_access(
+        let host = ServerService::with_access(
             dir.clone(),
             vec![app_data.to_path_buf()],
             app_version,

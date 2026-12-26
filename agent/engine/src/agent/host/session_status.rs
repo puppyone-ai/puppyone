@@ -1,7 +1,7 @@
 //! Coarse-grained session status observations for cross-machine visibility (P4).
 //! Re-exported from `po-contracts` so clients do not need to link `po-agent`.
 pub use crate::agent::contract::session_status::{
-    HostSessionState, SessionStatusObservation, derive_session_state,
+    ServerSessionState, SessionStatusObservation, derive_session_state,
 };
 
 #[cfg(test)]

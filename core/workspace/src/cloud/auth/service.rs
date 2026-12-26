@@ -871,7 +871,7 @@ impl Broker {
         binding: &Binding,
         url: &url::Url,
         cancel: &super::Cancellation,
-    ) -> Result<super::HostTunnel> {
+    ) -> Result<super::ServerTunnel> {
         self.host_tunnel_with_headers(binding, url, &[], cancel)
     }
     pub fn host_tunnel_with_headers(
@@ -880,7 +880,7 @@ impl Broker {
         url: &url::Url,
         extra_headers: &[(String, String)],
         cancel: &super::Cancellation,
-    ) -> Result<super::HostTunnel> {
+    ) -> Result<super::ServerTunnel> {
         let hosts = ApiRequest {
             idempotency_key: None,
             method: reqwest::Method::GET,

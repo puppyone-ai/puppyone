@@ -36,7 +36,7 @@ mod file_mode;
 mod file_sheet;
 mod header;
 mod home;
-mod host_sharing;
+mod computer_sharing;
 mod machine_place;
 pub(crate) mod menus;
 mod overview;
@@ -149,14 +149,14 @@ impl Shell {
                 .unwrap_or(true)
         });
         crate::features::cloud::account::observe(window, cx, Self::account_changed).detach();
-        let hosts = crate::features::hosts::global(cx);
+        let hosts = crate::features::computers::global(cx);
         cx.observe_in(&hosts, window, |s, _, window, cx| {
             s.guard_device_binding(window, cx);
             s.restore_device(window, cx);
             s.sync_host_tools(cx);
         })
         .detach();
-        let feed = crate::features::hosts::host_status_feed(cx);
+        let feed = crate::features::computers::server_status_feed(cx);
         cx.observe_in(&feed, window, |s, _, window, cx| {
             s.guard_device_binding(window, cx);
         })

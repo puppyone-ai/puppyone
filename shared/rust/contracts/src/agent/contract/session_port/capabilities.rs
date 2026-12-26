@@ -133,7 +133,7 @@ pub struct ProviderCapability {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
     /// Rich per-model metadata (including reasoning effort levels and defaults).
-    /// Omitted by legacy v1 Hosts; callers should read via [`Self::resolved_models`].
+    /// Omitted by legacy v1 ServerConnections; callers should read via [`Self::resolved_models`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub model_infos: Vec<ProviderModelInfo>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -200,7 +200,7 @@ impl ProviderCapability {
     }
 
     /// Returns rich model entries when advertised, falling back cleanly to
-    /// plain [`Self::models`] IDs for legacy v1 Hosts.
+    /// plain [`Self::models`] IDs for legacy v1 ServerConnections.
     pub fn resolved_models(&self) -> Vec<ProviderModelInfo> {
         if !self.model_infos.is_empty() {
             return self.model_infos.clone();
@@ -444,11 +444,11 @@ pub struct MachineCapabilities {
     #[serde(default)]
     pub reports_session_state: bool,
     /// Channel 1 wire protocol version advertised by the Host (`1` when omitted
-    /// by older v1 Hosts).
+    /// by older v1 ServerConnections).
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u32,
     /// Explicit Channel 1 wire operation names supported by this Host (empty
-    /// when omitted by older v1 Hosts).
+    /// when omitted by older v1 ServerConnections).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_ops: Vec<String>,
 }
@@ -555,7 +555,7 @@ impl MachineCapabilities {
         }
     }
 
-    /// Standard capability profile for a Cloud Computer running PuppyOne Host.
+    /// Standard capability profile for a Cloud Computer running PuppyOne Server.
     pub fn cloud_computer(providers: Vec<ProviderCapability>) -> Self {
         Self {
             machine_kind: MachineKind::Cloud,
@@ -597,7 +597,7 @@ impl MachineCapabilities {
 
     /// Whether the Host supports Channel 1 wire operation `op`.
     ///
-    /// Legacy v1 Hosts omit `supported_ops` and advertise `protocol_version == 1`,
+    /// Legacy v1 ServerConnections omit `supported_ops` and advertise `protocol_version == 1`,
     /// so only the 7 original v1 ops return `true`.
     pub fn supports_op(&self, op: &str) -> bool {
         if !self.supported_ops.is_empty() {

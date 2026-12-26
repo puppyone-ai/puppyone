@@ -1,8 +1,8 @@
 //! Computer CLI's access to a personal Host. The Desktop connection pool
 //! never lends this caller a channel or accepts its restricted connections.
 use super::{
-    lines::HostError,
-    remote::{Device, Hosts},
+    lines::ServerError,
+    remote::{Device, ServerConnections},
 };
 use crate::agent::contract::session_port::ComputerShell;
 use crate::workspace::machine::Operation;
@@ -104,14 +104,14 @@ impl Target {
 // Both the POSIX sandbox and WSL use sh -c. Pass argv literally, even when
 // the provider supplied whitespace, quotes or command substitutions.
 #[cfg(test)]
-fn command(args: &[String]) -> Result<String, HostError> {
+fn command(args: &[String]) -> Result<String, ServerError> {
     if args.first().is_none_or(|s| s.is_empty()) {
-        return Err(HostError::new("invalid_request"));
+        return Err(ServerError::new("invalid_request"));
     }
     let mut command = String::new();
     for arg in args {
         if arg.contains('\0') || arg.len() > 65536 {
-            return Err(HostError::new("invalid_request"));
+            return Err(ServerError::new("invalid_request"));
         }
         if !command.is_empty() {
             command.push(' ');
@@ -120,7 +120,7 @@ fn command(args: &[String]) -> Result<String, HostError> {
         command.push_str(&arg.replace('\'', "'\\''"));
         command.push('\'');
         if command.len() > 65536 {
-            return Err(HostError::new("invalid_request"));
+            return Err(ServerError::new("invalid_request"));
         }
     }
     Ok(command)
@@ -141,11 +141,11 @@ pub enum Output {
 /// A single dispatch, scoped to the chosen account's connection pool and exact grant.
 /// The caller owns human approval. A chat must still be attached after dialing.
 pub struct ExecClient<'a> {
-    hosts: &'a Hosts,
+    hosts: &'a ServerConnections,
     target: &'a Target,
 }
 
-impl Hosts {
+impl ServerConnections {
     pub fn exec_client<'a>(&'a self, target: &'a Target) -> ExecClient<'a> {
         ExecClient {
             hosts: self,
@@ -154,13 +154,13 @@ impl Hosts {
     }
 
     #[cfg(test)]
-    async fn computer_exec(&self, target: &Target, argv: &[String]) -> Result<Command, HostError> {
+    async fn computer_exec(&self, target: &Target, argv: &[String]) -> Result<Command, ServerError> {
         self.exec_client(target).execute(&command(argv)?).await
     }
 }
 
 impl ExecClient<'_> {
-    pub async fn execute(self, cmd: &str) -> Result<Command, HostError> {
+    pub async fn execute(self, cmd: &str) -> Result<Command, ServerError> {
         self.dispatch(cmd, None).await
     }
 
@@ -169,22 +169,22 @@ impl ExecClient<'_> {
         self,
         cmd: &str,
         check: Option<cli::CheckAttachment>,
-    ) -> Result<Command, HostError> {
+    ) -> Result<Command, ServerError> {
         let Self { hosts, target } = self;
         if !cli::valid_command(cmd) {
-            return Err(HostError::new("invalid_request"));
+            return Err(ServerError::new("invalid_request"));
         }
         if !matches!(target.purpose, Purpose::Exec | Purpose::Device) {
-            return Err(HostError::new("not_allowed"));
+            return Err(ServerError::new("not_allowed"));
         }
         let (access, _) = hosts.connect(&target.folder, Some(target)).await?;
         if let Some(check) = check
             && !check().await
         {
-            return Err(HostError::new("not_allowed"));
+            return Err(ServerError::new("not_allowed"));
         }
         let channel = access.exec(cmd).await?;
-        channel.eof().await.map_err(|_| HostError::lost(true))?;
+        channel.eof().await.map_err(|_| ServerError::lost(true))?;
         Ok(Command {
             channel,
             _access: access,
@@ -194,7 +194,7 @@ impl ExecClient<'_> {
 
 impl Command {
     /// EOF is not an exit status. A lost connection is an uncertain outcome.
-    pub async fn next_output(&mut self) -> Result<Output, HostError> {
+    pub async fn next_output(&mut self) -> Result<Output, ServerError> {
         loop {
             match self.channel.wait().await {
                 Some(ChannelMsg::Data { data }) => return Ok(Output::Stdout(data.to_vec())),
@@ -205,7 +205,7 @@ impl Command {
                     return Ok(Output::Exit(exit_status));
                 }
                 Some(ChannelMsg::Close | ChannelMsg::ExitSignal { .. }) | None => {
-                    return Err(HostError::lost(true));
+                    return Err(ServerError::lost(true));
                 }
                 _ => continue,
             }

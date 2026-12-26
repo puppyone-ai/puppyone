@@ -5,7 +5,7 @@
 //! foreground `App`:
 //! - [`Namespace::CloudSignIn`] -> `"Puppyone Native Cloud Auth"`
 //! - [`Namespace::CloudGit`] -> `"PuppyOne Cloud Git credential"`
-//! - [`Namespace::HostDeviceKey`] -> `"PuppyOne Host Device Key"`
+//! - [`Namespace::ServerDeviceKey`] -> `"PuppyOne Server Device Key"`
 //! - [`Namespace::ModelConnection`] -> `"PuppyOne GPUI Model Connections"`
 //!
 //! Service names and account formats are preserved verbatim on macOS so upgrades
@@ -23,7 +23,7 @@ pub const MAX_SECRET_BYTES: usize = 64 * 1024;
 pub enum Namespace {
     CloudSignIn,
     CloudGit,
-    HostDeviceKey,
+    ServerDeviceKey,
     ModelConnection,
 }
 
@@ -33,7 +33,7 @@ impl Namespace {
         match self {
             Self::CloudSignIn => "Puppyone Native Cloud Auth",
             Self::CloudGit => "PuppyOne Cloud Git credential",
-            Self::HostDeviceKey => "PuppyOne Host Device Key",
+            Self::ServerDeviceKey => "PuppyOne Host Device Key",
             Self::ModelConnection => "PuppyOne GPUI Model Connections",
         }
     }

@@ -3,9 +3,9 @@
 //! real host SSH server), named by their computer in the Header, and run on
 //! that computer.
 use super::*;
-use crate::features::hosts::Tool;
+use crate::features::computers::Tool;
 use crate::workspace::hosts::{
-    remote::{Hosts, runtime},
+    remote::{ServerConnections, runtime},
     testing::fake,
 };
 use core::prelude::v1::test;
@@ -88,7 +88,7 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("from-windows.txt"), "example").unwrap();
-    let hosts = Hosts::new(fake(root));
+    let hosts = ServerConnections::new(fake(root));
     let devices = crate::workspace::hosts::remote::parse_catalog(&serde_json::json!({
         "devices": [{
             "id": id, "name": "Office PC", "platform": "windows", "online": true,
@@ -108,7 +108,7 @@ fn selecting_a_read_only_windows_computer_switches_files_without_starting_chat(
     }))
     .unwrap();
     cx.update(|_, cx| {
-        crate::features::hosts::global(cx).update(cx, |c, cx| c.install(hosts, devices, cx))
+        crate::features::computers::global(cx).update(cx, |c, cx| c.install(hosts, devices, cx))
     });
     cx.run_until_parked();
     draw(cx);
@@ -290,10 +290,10 @@ fn open_remote_fixture(cx: &mut TestAppContext) -> (
     settle_cloud(&view, cx, "sign-in", &|_, cx| {
         crate::features::cloud::account::has_account(cx)
     });
-    let hosts = Hosts::new(fake(root.clone()));
+    let hosts = ServerConnections::new(fake(root.clone()));
     let devices = runtime().block_on(hosts.catalog()).unwrap();
     cx.update(|_, cx| {
-        crate::features::hosts::global(cx).update(cx, |c, cx| c.install(hosts, devices, cx))
+        crate::features::computers::global(cx).update(cx, |c, cx| c.install(hosts, devices, cx))
     });
     command(&view, cx, Command::Home);
     // Listed with its computer, among my other computers.
@@ -423,7 +423,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
     // never leave the folder shown by the file tree just to get permission.
     cx.update(|_, cx| {
         use crate::workspace::hosts::protocol::Capability;
-        let catalog = crate::features::hosts::global(cx);
+        let catalog = crate::features::computers::global(cx);
         catalog.update(cx, |c, cx| {
             let mut devices = c.devices().to_vec();
             let mut sibling = devices[0].folders[0].clone();
@@ -440,7 +440,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
             Some(folder.folder.as_str())
         );
         assert!(sessions.remote_chat_folder(&folder.device, cx).is_none());
-        let catalog = crate::features::hosts::current(cx).unwrap();
+        let catalog = crate::features::computers::current(cx).unwrap();
         assert!(catalog.remote_agent_for(&folder.device, None).is_some());
         assert!(
             catalog
@@ -455,7 +455,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
     }
     // Grant Agent on the selected folder, then put its sibling first.
     cx.update(|_, cx| {
-        crate::features::hosts::global(cx).update(cx, |c, cx| {
+        crate::features::computers::global(cx).update(cx, |c, cx| {
             let mut devices = c.devices().to_vec();
             devices[0].folders[0]
                 .capabilities
@@ -494,7 +494,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
     }
     // A revoked recent cannot inherit a sibling's grant or reopen as writable.
     cx.update(|_, cx| {
-        crate::features::hosts::global(cx).update(cx, |c, cx| {
+        crate::features::computers::global(cx).update(cx, |c, cx| {
             let mut devices = c.devices().to_vec();
             devices[0].folders.remove(1);
             c.install(c.hosts().unwrap(), devices, cx);
@@ -502,7 +502,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
     });
     view.update(cx, |s, cx| {
         assert!(
-            crate::features::hosts::current(cx)
+            crate::features::computers::current(cx)
                 .unwrap()
                 .tools_target(&folder)
                 .is_none()
@@ -586,7 +586,7 @@ const DEVICE: &str = "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f";
 /// This computer's own host, in this process on its control socket, for a
 /// signed-in fixture account whose Cloud records every request in `asked`.
 struct HostHere {
-    host: std::sync::Arc<crate::workspace::hosts::service::HostService>,
+    host: std::sync::Arc<crate::workspace::hosts::service::ServerService>,
     asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     /// Signs the fixture account in again.
     sign_in_again: Box<dyn Fn()>,
@@ -610,7 +610,7 @@ fn host_with_authority<'a>(
     use crate::workspace::hosts::{
         control,
         identity::{KeyStore, MemoryKeys},
-        service::HostService,
+        service::ServerService,
     };
     let temp = tempfile::tempdir().unwrap();
     let folders: Vec<_> = remember
@@ -703,7 +703,7 @@ fn host_with_authority<'a>(
     let service = if personal {
         crate::workspace::hosts::testing::personal_host
     } else {
-        HostService::new
+        ServerService::new
     };
     let host = service(
         dir.clone(),
@@ -722,7 +722,7 @@ fn host_with_authority<'a>(
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     cx.update(|_, cx| {
-        crate::features::hosts::host_link(cx).update(cx, |l, _| l.use_dir(dir.clone()))
+        crate::features::computers::local_server(cx).update(cx, |l, _| l.use_dir(dir.clone()))
     });
     (
         view,
@@ -744,10 +744,10 @@ fn restoring_sign_in_announces_this_mac_once_without_ever_sharing_a_path(cx: &mu
     // notification to trigger the same startup path as a restored account.
     view.update(cx, |s, cx| s.prefs.store.update(cx, |_, cx| cx.notify()));
     settle_cloud(&view, cx, "machine registration", &|_, cx| {
-        crate::features::hosts::read(cx).and_then(|c| c.this_device()) == Some(DEVICE)
+        crate::features::computers::read(cx).and_then(|c| c.this_device()) == Some(DEVICE)
     });
     view.read_with(cx, |_, cx| {
-        let link = crate::features::hosts::read_link(cx).unwrap();
+        let link = crate::features::computers::read_link(cx).unwrap();
         assert_eq!(
             link.status
                 .as_ref()
@@ -759,7 +759,7 @@ fn restoring_sign_in_announces_this_mac_once_without_ever_sharing_a_path(cx: &mu
             USER
         );
         assert!(link.status.as_ref().unwrap().active.is_none());
-        let catalog = crate::features::hosts::read(cx).unwrap();
+        let catalog = crate::features::computers::read(cx).unwrap();
         assert_eq!(catalog.this_device(), Some(DEVICE));
         assert!(catalog.others().next().is_none());
     });
@@ -794,13 +794,13 @@ fn check_owner_path(cx: &mut TestAppContext, legacy: bool) {
             .update(cx, |c, cx| c.request_device_sharing(root.clone(), w, cx))
     });
     settle_cloud(&view, cx, "personal desktop", &|_, cx| {
-        crate::features::hosts::read_link(cx)
+        crate::features::computers::read_link(cx)
             .and_then(|l| l.status.as_ref())
             .is_some_and(|s| s.owner_paths())
     });
     if legacy {
         cx.update(|_, cx| {
-            crate::features::hosts::host_link(cx).update(cx, |l, cx| {
+            crate::features::computers::local_server(cx).update(cx, |l, cx| {
                 l.share(root.clone(), false, cx, |_, result, _| {
                     result.unwrap();
                 });
@@ -815,7 +815,7 @@ fn check_owner_path(cx: &mut TestAppContext, legacy: bool) {
         });
     }
     settle_cloud(&view, cx, "owner access on this path", &|_, cx| {
-        crate::features::hosts::read_link(cx)
+        crate::features::computers::read_link(cx)
             .and_then(|l| l.status.as_ref()?.folders.first())
             .is_some_and(|f| {
                 f.root_path == root
@@ -850,7 +850,7 @@ fn writable_sharing_continues_to_this_project_without_granting_agent(cx: &mut Te
         s.cloud.update(cx, |c, cx| c.request_device_sharing(root.clone(), w, cx))
     });
     settle_cloud(&view, cx, "host", &|_, cx| {
-        crate::features::hosts::read_link(cx).is_some_and(|l| l.status.is_some())
+        crate::features::computers::read_link(cx).is_some_and(|l| l.status.is_some())
     });
     view.update(cx, |s, cx| {
         s.cloud.update(cx, |c, cx| {
@@ -861,7 +861,7 @@ fn writable_sharing_continues_to_this_project_without_granting_agent(cx: &mut Te
     });
     settle_cloud(&view, cx, "permissions for the new share", &|s, cx| {
         s.cloud.read(cx).sharing_state() == Some((false, None))
-            && crate::features::hosts::read_link(cx)
+            && crate::features::computers::read_link(cx)
                 .and_then(|l| l.status.as_ref()?.folders.first())
                 .is_some_and(|f| f.root_path == root && f.writable && f.execution == Execution::default())
     });
@@ -922,7 +922,7 @@ fn check_sharing(
         assert!(
             !s.cloud
                 .read(cx)
-                .dialog_open(crate::app::dialogs::DialogKey::HostSharing, cx)
+                .dialog_open(crate::app::dialogs::DialogKey::ComputerSharing, cx)
         );
     });
     assert!(
@@ -938,13 +938,13 @@ fn check_sharing(
             .update(cx, |c, cx| c.request_device_sharing(folder.clone(), w, cx))
     });
     settle_cloud(&view, cx, "the host", &|_, cx| {
-        crate::features::hosts::read_link(cx).is_some_and(|l| l.status.is_some())
+        crate::features::computers::read_link(cx).is_some_and(|l| l.status.is_some())
     });
     view.read_with(cx, |s, cx| {
         assert!(
             s.cloud
                 .read(cx)
-                .dialog_open(crate::app::dialogs::DialogKey::HostSharing, cx)
+                .dialog_open(crate::app::dialogs::DialogKey::ComputerSharing, cx)
         )
     });
     // Asked first; then registered, without its path.
@@ -969,7 +969,7 @@ fn check_sharing(
     };
     settle_cloud(&view, cx, "the share", &|s, cx| {
         shared(s, cx).is_some()
-            && crate::features::hosts::read_link(cx)
+            && crate::features::computers::read_link(cx)
                 .and_then(|l| l.status.as_ref())
                 .is_some_and(|st| st.folders.len() == 1)
     });
@@ -1013,7 +1013,7 @@ fn check_sharing(
         s.cloud.update(cx, |c, cx| c.sharing_press("allow", cx))
     });
     let folder_now = |cx: &App| {
-        crate::features::hosts::read_link(cx)
+        crate::features::computers::read_link(cx)
             .and_then(|l| l.status.as_ref())
             .and_then(|s| s.folders.first().cloned())
     };
@@ -1084,17 +1084,17 @@ fn only_a_share_whose_folder_has_gone_is_withdrawn_once_found_elsewhere(cx: &mut
     let (view, cx, here) = host_here(cx, &["Ambassadors", "Notes"], None);
     let root = crate::platform::paths::canonical_user_path(here.temp.path()).unwrap();
     let (moved, kept) = (root.join("Ambassadors"), root.join("Notes"));
-    let link = cx.update(|_, cx| crate::features::hosts::host_link(cx));
+    let link = cx.update(|_, cx| crate::features::computers::local_server(cx));
     link.update(cx, |l, cx| l.ensure(true, cx));
     settle_cloud(&view, cx, "the host", &|_, cx| {
-        crate::features::hosts::read_link(cx).is_some_and(|l| l.status.is_some())
+        crate::features::computers::read_link(cx).is_some_and(|l| l.status.is_some())
     });
     for folder in [&moved, &kept] {
         link.update(cx, |l, cx| l.share(folder.clone(), false, cx, |_, _, _| {}));
     }
     // The screen sees shared folders by name only; their paths stay here.
     let shared = |cx: &App| {
-        let mut names: Vec<String> = crate::features::hosts::read_link(cx)
+        let mut names: Vec<String> = crate::features::computers::read_link(cx)
             .and_then(|l| l.status.as_ref())
             .map(|s| s.folders.iter().map(|f| f.name.clone()).collect())
             .unwrap_or_default();
@@ -1143,7 +1143,7 @@ fn only_a_share_whose_folder_has_gone_is_withdrawn_once_found_elsewhere(cx: &mut
         assert!(
             !s.cloud
                 .read(cx)
-                .dialog_open(crate::app::dialogs::DialogKey::HostSharing, cx)
+                .dialog_open(crate::app::dialogs::DialogKey::ComputerSharing, cx)
         );
     });
     here.host.dispose();

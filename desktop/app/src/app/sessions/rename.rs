@@ -38,7 +38,7 @@ fn rename_request(session: &Session, title: String, cx: &mut App) -> Result<Rena
             .clone()
             .unwrap_or_else(crate::platform::paths::home_dir);
         AgentClient::local_socket(
-            crate::platform::paths::host_data_dir(),
+            crate::platform::paths::server_data_dir(),
             root.to_string_lossy().into_owned(),
             None,
         )

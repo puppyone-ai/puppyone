@@ -71,7 +71,7 @@ pub use types::{
     ALLOWED_IMAGE_MIMES, ArtifactKind, ArtifactSource, AttachmentKind, BackgroundProcessInfo,
     BackgroundProcessOutput, BackgroundProcessState, ChatComputer, ChatComputerUpdate,
     ComputerIntent, ComputerReference, ComputerReferences, ComputerShell, DurableActivity,
-    DurableRun, DurableRunState, DurableToolCall, HostManagedComputeInfo, HostModelConnectionInfo,
+    DurableRun, DurableRunState, DurableToolCall, ServerManagedComputeInfo, ServerModelConnectionInfo,
     InlineAttachment, InputPart, MAX_CHAT_COMPUTERS, ModelConnectionsRead, ProviderAccountStatus,
     ReplyPhase, RunArtifact, RunEvent, RunEventKind, SessionCommand, SessionCommandOutcome,
     SessionControlAction, SessionPortError, SessionPortErrorCode, SessionSummary,

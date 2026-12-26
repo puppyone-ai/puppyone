@@ -96,7 +96,7 @@ pub struct RemoteDeviceStatuses {
 
 /// Event decoded from `GET /hosts/statuses/stream` (SSE).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HostStatusStreamEvent {
+pub enum ServerStatusStreamEvent {
     Status {
         device_id: String,
         folder_id: String,
@@ -115,7 +115,7 @@ pub enum HostStatusStreamEvent {
 }
 
 fn identity_for_binding(binding: &Binding) -> DeviceIdentity {
-    let dir = state_dir(&crate::platform::paths::host_data_dir());
+    let dir = state_dir(&crate::platform::paths::server_data_dir());
     DeviceIdentity::personal(&dir, Box::new(Keychain), binding.environment.api())
 }
 
@@ -443,7 +443,7 @@ pub struct SseStatusParser {
 }
 
 impl SseStatusParser {
-    pub fn push(&mut self, chunk: &[u8]) -> Vec<HostStatusStreamEvent> {
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<ServerStatusStreamEvent> {
         self.buffer.extend_from_slice(chunk);
         let mut events = Vec::new();
         while let Some(pos) = self.buffer.iter().position(|&b| b == b'\n') {
@@ -475,7 +475,7 @@ impl SseStatusParser {
         events
     }
 
-    fn flush_event(&mut self) -> Option<HostStatusStreamEvent> {
+    fn flush_event(&mut self) -> Option<ServerStatusStreamEvent> {
         let name = self.event_name.take()?;
         let payload_text = self.data_lines.join("\n");
         self.data_lines.clear();
@@ -498,7 +498,7 @@ impl SseStatusParser {
                     occurred_at: String,
                 }
                 let raw: RawStatus = serde_json::from_value(value).ok()?;
-                Some(HostStatusStreamEvent::Status {
+                Some(ServerStatusStreamEvent::Status {
                     device_id: raw.device_id.to_lowercase(),
                     folder_id: raw.folder_id.to_lowercase(),
                     session_id: raw.session_id,
@@ -519,7 +519,7 @@ impl SseStatusParser {
                     occurred_at: String,
                 }
                 let raw: RawDevice = serde_json::from_value(value).ok()?;
-                Some(HostStatusStreamEvent::Device {
+                Some(ServerStatusStreamEvent::Device {
                     device_id: raw.device_id.to_lowercase(),
                     online: raw.online,
                     window_online: raw.window_online,
@@ -538,7 +538,7 @@ pub fn stream_status_events(
     binding: &Binding,
     cancel: &Cancellation,
     on_connected: impl FnMut() + Send,
-    on_event: impl FnMut(HostStatusStreamEvent) -> bool + Send,
+    on_event: impl FnMut(ServerStatusStreamEvent) -> bool + Send,
 ) -> Result<(), AuthError> {
     let headers = caller_headers_for_account(broker, binding, "statuses-stream", "*", cancel)?;
     let request = ApiRequest {
@@ -558,7 +558,7 @@ pub fn stream_status_events(
 
 fn status_stream_sink(
     mut on_connected: impl FnMut() + Send,
-    mut on_event: impl FnMut(HostStatusStreamEvent) -> bool + Send,
+    mut on_event: impl FnMut(ServerStatusStreamEvent) -> bool + Send,
 ) -> impl FnMut(StreamEvent<'_>) -> Result<(), AuthError> + Send {
     let mut parser = SseStatusParser::default();
     move |event| {
@@ -1120,12 +1120,12 @@ impl RemoteStatusStore {
     pub fn apply_stream_event(
         &mut self,
         own_device_id: Option<&str>,
-        event: HostStatusStreamEvent,
+        event: ServerStatusStreamEvent,
     ) -> Vec<StatusNotification> {
         let own = own_device_id.map(str::to_lowercase);
         let mut notifications = Vec::new();
         match event {
-            HostStatusStreamEvent::Device {
+            ServerStatusStreamEvent::Device {
                 device_id,
                 online,
                 window_online,
@@ -1169,7 +1169,7 @@ impl RemoteStatusStore {
                     }
                 }
             }
-            HostStatusStreamEvent::Status {
+            ServerStatusStreamEvent::Status {
                 device_id,
                 folder_id,
                 session_id,

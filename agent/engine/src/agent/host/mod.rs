@@ -7,7 +7,7 @@ mod integration_tests;
 pub mod provider_registry;
 pub mod session_status;
 
-pub use session_status::{HostSessionState, SessionStatusObservation, derive_session_state};
+pub use session_status::{ServerSessionState, SessionStatusObservation, derive_session_state};
 
 mod installation_host;
 pub use crate::agent::tooling::installation::executable_resolver::{

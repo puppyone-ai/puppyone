@@ -1,4 +1,4 @@
-//! A PuppyOne Host spends PuppyOne compute with model tokens, never a
+//! A PuppyOne Server spends PuppyOne compute with model tokens, never a
 //! person's credential: it keeps one token until shortly before it
 //! expires, replaces one the Cloud refuses, reads its directory and the
 //! balance its token spends, and streams a turn on the token route.
@@ -19,7 +19,7 @@ const OWNER: &str = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";
 /// Whom a Host bills, in memory: one account on `api`, issuing tokens
 /// through `cloud` the way a cloud computer asks for its own.
 struct Owner {
-    session: Mutex<Option<HostSession>>,
+    session: Mutex<Option<ServerSession>>,
     issued: AtomicU64,
     api: String,
 }
@@ -27,17 +27,17 @@ impl Owner {
     fn new(api: &str, payments: bool) -> Arc<Self> {
         let binding = host_binding(api, OWNER, uuid::Uuid::nil(), 0).unwrap();
         Arc::new(Self {
-            session: Mutex::new(Some(HostSession { binding, payments })),
+            session: Mutex::new(Some(ServerSession { binding, payments })),
             issued: AtomicU64::new(0),
             api: api.to_owned(),
         })
     }
 }
-impl HostAccessSource for Owner {
-    fn session(&self) -> Option<HostSession> {
+impl ServerAccessSource for Owner {
+    fn session(&self) -> Option<ServerSession> {
         self.session.lock().unwrap().clone()
     }
-    fn issue(&self, _session: &HostSession) -> Issuing {
+    fn issue(&self, _session: &ServerSession) -> Issuing {
         self.issued.fetch_add(1, Ordering::SeqCst);
         let url = format!(
             "{}/hosts/devices/0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f/model-token",
@@ -84,7 +84,7 @@ fn a_token_is_kept_until_a_minute_before_it_expires_then_replaced() {
     let owner = Owner::new(&api, true);
     let now = Arc::new(AtomicU64::new(1_000));
     let clock = now.clone();
-    let access = HostAccess::with_clock(
+    let access = ServerAccess::with_clock(
         owner.clone(),
         Arc::new(move || clock.load(Ordering::SeqCst)),
     );
@@ -109,7 +109,7 @@ fn a_refused_token_is_forgotten_and_the_next_ask_gets_a_new_one() {
     let rt = runtime();
     let (_cloud, api) = cloud(&rt);
     let owner = Owner::new(&api, true);
-    let access = HostAccess::with_clock(owner.clone(), Arc::new(|| 1_000));
+    let access = ServerAccess::with_clock(owner.clone(), Arc::new(|| 1_000));
     let binding = access.reload().unwrap().binding;
     rt.block_on(async {
         let first = access.token(&binding).await.unwrap();
@@ -128,7 +128,7 @@ fn no_token_without_someone_to_bill_who_lets_it() {
     let (cloud, api) = cloud(&rt);
     // Payments off: nothing is asked for.
     let owner = Owner::new(&api, false);
-    let access = HostAccess::new(owner.clone());
+    let access = ServerAccess::new(owner.clone());
     let binding = access.reload().unwrap().binding;
     assert!(rt.block_on(access.token(&binding)).is_err());
     // No one at all.
@@ -137,7 +137,7 @@ fn no_token_without_someone_to_bill_who_lets_it() {
     assert!(rt.block_on(access.token(&binding)).is_err());
     // Another account's binding is never billed to this one.
     let other = host_binding(&api, "someone-else", uuid::Uuid::nil(), 0).unwrap();
-    *owner.session.lock().unwrap() = Some(HostSession {
+    *owner.session.lock().unwrap() = Some(ServerSession {
         binding,
         payments: true,
     });
@@ -155,7 +155,7 @@ fn host_service(
     let dir = tempfile::tempdir().unwrap();
     let owner = Owner::new(api, true);
     let service =
-        ModelConnectionService::for_host(dir.path().to_path_buf(), HostAccess::new(owner.clone()));
+        ModelConnectionService::for_host(dir.path().to_path_buf(), ServerAccess::new(owner.clone()));
     rt.block_on(async {
         service.reload_host().await;
         service.refresh_managed_now(true).await;

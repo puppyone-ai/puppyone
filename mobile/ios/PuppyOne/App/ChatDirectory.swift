@@ -62,12 +62,12 @@ final class ChatDirectory {
             guard seen.insert(folder).inserted, let rows = grouped[folder] else { return [] }
             var sessions = Set<String>()
             let unique = rows.filter { sessions.insert($0.sessionId ?? "").inserted }
-            let projects = Dictionary(grouping: unique, by: { $0.hostProject?.id })
+            let projects = Dictionary(grouping: unique, by: { $0.serverProject?.id })
             return projects.values.sorted {
-                ($0.first?.hostProject?.rank ?? .max) < ($1.first?.hostProject?.rank ?? .max)
+                ($0.first?.serverProject?.rank ?? .max) < ($1.first?.serverProject?.rank ?? .max)
             }.map { items in
-                guard let project = items.first?.hostProject else { return Group(id: folder, chats: items) }
-                let ordered = items.sorted { ($0.hostProject?.position ?? .max) < ($1.hostProject?.position ?? .max) }
+                guard let project = items.first?.serverProject else { return Group(id: folder, chats: items) }
+                let ordered = items.sorted { ($0.serverProject?.position ?? .max) < ($1.serverProject?.position ?? .max) }
                 return Group(id: "\(folder):\(project.id)", chats: ordered,
                              projectName: project.name.isEmpty ? computer.label(for: folder) : project.name,
                              isChatsProject: project.id == "home")

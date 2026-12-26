@@ -70,7 +70,7 @@ pub fn is_agent_launcher(name: &str) -> bool {
             .any(|id| id == name)
 }
 
-/// `HostFolderCapability`.
+/// `ServerFolderCapability`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Capability {
     #[serde(rename = "folder.read")]
@@ -112,7 +112,7 @@ pub fn status(code: &str) -> u16 {
     }
 }
 
-/// `HostFileEntry`.
+/// `ServerFileEntry`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
@@ -128,7 +128,7 @@ pub enum Kind {
     File,
 }
 
-/// `HostFileOperation`: one request on the files channel.
+/// `ServerFileOperation`: one request on the files channel.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
 pub enum Request {
@@ -162,7 +162,7 @@ pub enum Request {
     RemoveEmptyDir {
         path: String,
     },
-    /// A separate action: old Hosts must reject it, never ignore a precondition.
+    /// A separate action: old ServerConnections must reject it, never ignore a precondition.
     #[serde(rename = "remove_if_revision")]
     RemoveIfRevision {
         path: String,

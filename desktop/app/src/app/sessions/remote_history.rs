@@ -4,7 +4,7 @@ use super::*;
 use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCode};
 use crate::app::cloud_authority::account_key;
 use crate::features::session_ports::AgentClient;
-use crate::workspace::hosts::remote::Hosts;
+use crate::workspace::hosts::remote::ServerConnections;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,14 +38,14 @@ struct Target {
     folder: String,
     authority: String,
     is_home: bool,
-    hosts: Arc<Hosts>,
+    hosts: Arc<ServerConnections>,
 }
 
 impl Target {
     fn current(&self, s: &Sessions, cx: &App) -> bool {
         s.context().matches_remote(&self.device, &self.folder)
             && account_key(cx).as_ref() == Some(&self.authority)
-            && crate::features::hosts::current(cx).is_some_and(|catalog| {
+            && crate::features::computers::current(cx).is_some_and(|catalog| {
                 catalog
                     .hosts()
                     .is_some_and(|h| Arc::ptr_eq(&h, &self.hosts))
@@ -171,7 +171,7 @@ impl Sessions {
         if !self.context().matches_remote(device, folder) {
             return;
         }
-        let Some((host, grant)) = crate::features::hosts::current(cx)
+        let Some((host, grant)) = crate::features::computers::current(cx)
             .and_then(|c| c.remote_agent_for(device, Some(folder)))
         else {
             return;

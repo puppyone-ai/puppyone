@@ -70,8 +70,8 @@ impl ModelConnectionsStore {
 /// (called once at app startup right after `features::cloud::account::install`).
 pub fn install(broker: Option<Arc<Broker>>, cx: &mut App) -> Entity<ModelConnectionsStore> {
     #[cfg(test)]
-    crate::features::hosts::install_host_bootstrap();
-    let service = create_model_connections_port(crate::platform::paths::host_data_dir(), broker);
+    crate::features::computers::install_server_bootstrap();
+    let service = create_model_connections_port(crate::platform::paths::server_data_dir(), broker);
     install_entity(service, cx)
 }
 

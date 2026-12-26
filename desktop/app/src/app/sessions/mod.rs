@@ -242,15 +242,15 @@ impl Sessions {
             s.workbench_event(event, window, cx)
         })
         .detach();
-        let directory = crate::features::hosts::global(cx);
+        let directory = crate::features::computers::global(cx);
         cx.observe(&directory, |s, _, cx| s.upgrade_remote_addresses(cx))
             .detach();
-        let host_status_feed = crate::features::hosts::host_status_feed(cx);
-        cx.observe(&host_status_feed, |s, _, cx| {
+        let server_status_feed = crate::features::computers::server_status_feed(cx);
+        cx.observe(&server_status_feed, |s, _, cx| {
             s.on_remote_status_feed_changed(cx)
         })
         .detach();
-        let local_remote = crate::features::hosts::local_remote_sessions(cx);
+        let local_remote = crate::features::computers::local_remote_sessions(cx);
         cx.observe(&local_remote, |s, _, cx| {
             s.on_local_remote_sessions_changed(cx)
         })
@@ -411,7 +411,7 @@ impl Sessions {
 
     // The library and account catalog can finish loading in either order.
     fn upgrade_remote_addresses(&mut self, cx: &mut Context<Self>) {
-        let Some(catalog) = crate::features::hosts::current(cx).filter(|c| !c.error()) else {
+        let Some(catalog) = crate::features::computers::current(cx).filter(|c| !c.error()) else {
             return;
         };
         let mut changed = false;
@@ -432,7 +432,7 @@ impl Sessions {
     /// Reconciles remote computers' P3 coarse session statuses into `Library`
     /// under `Machine::Remote(device_id)` without ever stealing focus.
     fn on_remote_status_feed_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(feed) = crate::features::hosts::read_status_feed(cx) else {
+        let Some(feed) = crate::features::computers::read_status_feed(cx) else {
             return;
         };
         let store = feed.store();
@@ -440,7 +440,7 @@ impl Sessions {
         let mut next_unread = HashSet::new();
         let mut changed = false;
         let mut active_devices = HashSet::new();
-        let directory = crate::features::hosts::current(cx);
+        let directory = crate::features::computers::current(cx);
         for (address, dev) in store.devices() {
             let dev_id = directory
                 .and_then(|c| c.other_device(address))
@@ -477,7 +477,7 @@ impl Sessions {
         }
         // A focus change, reconnect or partially loaded feed can have no devices.
         // Only the authorized machine catalog can confirm a device was removed.
-        if let Some(catalog) = crate::features::hosts::current(cx).filter(|c| !c.error()) {
+        if let Some(catalog) = crate::features::computers::current(cx).filter(|c| !c.error()) {
             changed |= self.forget_remote_threads(|id| {
                 !active_devices.contains(&id.to_lowercase()) && catalog.other_device(id).is_none()
             });
@@ -497,7 +497,7 @@ impl Sessions {
 
     /// Discover work on this Host via its peer channel without stealing focus.
     fn on_local_remote_sessions_changed(&mut self, cx: &mut Context<Self>) {
-        let sessions = crate::features::hosts::local_remote_sessions(cx)
+        let sessions = crate::features::computers::local_remote_sessions(cx)
             .read(cx)
             .sessions()
             .iter()
@@ -1636,7 +1636,7 @@ impl Sessions {
             .and_then(|id| self.library.card(id))
             .and_then(|card| self.focused(card).or(card.sessions.first()))
             .and_then(|s| Some((s.remote_device.clone()?, s.thread_id()?.to_owned())));
-        crate::features::hosts::host_status_feed(cx).update(cx, |feed, cx| {
+        crate::features::computers::server_status_feed(cx).update(cx, |feed, cx| {
             if let Some((dev, thread)) = &active {
                 feed.mark_seen(dev, thread, cx);
             }
@@ -1668,7 +1668,7 @@ impl Sessions {
             && let Machine::Remote(device) = &card.machine
             && card.sessions.iter().any(|s| {
                 s.remote_folder.as_deref().is_none_or(|folder| {
-                    crate::features::hosts::current(cx)
+                    crate::features::computers::current(cx)
                         .and_then(|h| h.remote_agent_for(device, Some(folder)))
                         .is_none()
                 })
@@ -1898,7 +1898,7 @@ impl Sessions {
             return None;
         }
         let selected = self.selected_remote_folder(device_id);
-        let catalog = crate::features::hosts::current(cx)?;
+        let catalog = crate::features::computers::current(cx)?;
         let host = catalog.other_device(device_id)?;
         if !catalog.reachable(host, cx) {
             return None;

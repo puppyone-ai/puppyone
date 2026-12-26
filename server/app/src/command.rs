@@ -3,7 +3,7 @@
 //!
 //! `puppyone-server --headless --data-dir /var/lib/puppyone --deployment https://api.puppyone.ai/api/v1`
 pub fn run() {
-    // Start with an empty signal mask whatever launched us, so the Host
+    // Start with an empty signal mask whatever launched us, so the Server
     // hears its Agents exit (SIGCHLD) and stops when asked (SIGTERM).
     po_platform::platform::process::reset_signal_mask();
     #[cfg(feature = "screen")]
@@ -36,10 +36,10 @@ pub fn run() {
         }
         return;
     }
-    let config = match crate::HostConfig::from_args(
+    let config = match crate::ServerConfig::from_args(
         std::env::args().skip(1),
         |key| std::env::var(key).ok(),
-        po_platform::platform::paths::host_data_dir,
+        po_platform::platform::paths::server_data_dir,
         env!("CARGO_PKG_VERSION"),
     ) {
         Ok(config) => config,
@@ -54,7 +54,7 @@ pub fn run() {
 fn rotate(device: &str) -> Result<(), String> {
     use po_workspace::workspace::hosts::{control, process::state_dir, remote::runtime};
     use std::sync::Arc;
-    let dir = state_dir(&po_platform::platform::paths::host_data_dir());
+    let dir = state_dir(&po_platform::platform::paths::server_data_dir());
     runtime().block_on(async {
         let peer = control::connect(
             &dir,

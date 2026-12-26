@@ -329,13 +329,13 @@ async fn complete_managed(
 /// The most of a refusal's body that is read.
 const REFUSAL_BYTES: usize = 64 * 1024;
 
-/// A PuppyOne Host's turn (ADR-025 C): the same request on the token
+/// A PuppyOne Server's turn (ADR-025 C): the same request on the token
 /// route, sent with the Host's model token, never a person's credential. A
 /// refused token is replaced once (a request refused for its token was
 /// never charged); nothing else is replayed.
 async fn complete_host(
     account: &dyn crate::agent::model_connections::ComputeAccount,
-    access: std::sync::Arc<crate::agent::model_connections::host_access::HostAccess>,
+    access: std::sync::Arc<crate::agent::model_connections::host_access::ServerAccess>,
     binding: crate::cloud::auth::model::Binding,
     body: Value,
     request_id: String,

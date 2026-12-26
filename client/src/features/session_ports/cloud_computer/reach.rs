@@ -1,11 +1,11 @@
-//! Waking the person's cloud computer and finding its PuppyOne Host.
+//! Waking the person's cloud computer and finding its PuppyOne Server.
 use super::Pace;
 use super::wake::{format_wake_error, open_and_wait_until_running_detailed};
 use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCode};
 use crate::localization::t;
 use crate::workspace::cloud::agent_compute_api::Client;
 use crate::workspace::hosts::protocol::Capability;
-use crate::workspace::hosts::remote::{Device, Hosts, runtime};
+use crate::workspace::hosts::remote::{Device, ServerConnections, runtime};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -29,7 +29,7 @@ pub const HOST_PHASE: &str = "host";
 /// person's computers in `hosts`.
 pub fn reach(
     client: &Client,
-    hosts: &Hosts,
+    hosts: &ServerConnections,
     project_id: &str,
     pace: Pace,
 ) -> Result<CloudComputerHost, SessionPortError> {
@@ -40,7 +40,7 @@ pub fn reach(
 /// `starting`, ...), then [`HOST_PHASE`] while its Host is awaited.
 pub fn reach_with(
     client: &Client,
-    hosts: &Hosts,
+    hosts: &ServerConnections,
     project_id: &str,
     pace: Pace,
     mut on_phase: impl FnMut(&str),

@@ -3,7 +3,7 @@
 //! Clients (`po-mobile`, `po-client`, desktop UI) use this crate for offline
 //! display metadata (names, icons, aliases, billing mode, sign-in args) without
 //! linking `po-agent` or `po-providers` (engines and adapters live exclusively
-//! in `po-providers` / `puppyone-host`).
+//! in `po-providers` / `puppyone-server`).
 
 pub mod provider_catalog;
 

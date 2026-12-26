@@ -149,7 +149,7 @@ fun ComputerScreen(store: Store, cid: String) {
             }
             val padding = PaddingValues(bottom = pad.calculateBottomPadding() + 24.dp)
             if (tab == ComputerTab.CHATS) {
-                HostChats(store, c, padding)
+                ServerChats(store, c, padding)
                 return@Column
             }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {

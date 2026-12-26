@@ -1,6 +1,6 @@
 use super::*;
 
-impl HostService {
+impl ServerService {
     pub(super) fn device_exec_available(&self) -> bool {
         self.modules.execute.is_some()
             && self.personal_device_available()

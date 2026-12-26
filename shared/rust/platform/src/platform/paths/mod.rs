@@ -85,7 +85,7 @@ pub fn isolated_host() -> bool {
 /// The personal Host keeps the original OS user root across UI channels.
 /// A UI profile can move without moving the engine, its IPC, keys or grants.
 /// Explicit Host roots are for separate installations and disposable fixtures.
-pub fn host_data_dir() -> PathBuf {
+pub fn server_data_dir() -> PathBuf {
     if isolated_host() {
         return isolated_host_root(data_dir(), &imp::data_dir());
     }

@@ -60,7 +60,7 @@ enum Guide {
 }
 
 /// The machine's name as the user's computer calls itself.
-pub(crate) use crate::features::hosts::this_machine_label;
+pub(crate) use crate::features::computers::this_machine_label;
 
 fn cloud_computer_label() -> &'static str {
     tr("puppytwo.machine.cloudComputer")
@@ -1158,7 +1158,7 @@ impl AgentBenchLauncher {
             return groups;
         }
         let (Some(catalog), Some(sessions), Some(account)) = (
-            crate::features::hosts::current(cx),
+            crate::features::computers::current(cx),
             self.sessions.as_ref().and_then(WeakEntity::upgrade),
             crate::app::cloud_authority::account_key(cx),
         ) else {

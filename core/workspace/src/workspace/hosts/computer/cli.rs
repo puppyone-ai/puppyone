@@ -1,7 +1,7 @@
 //! Private per-turn transport behind Computer CLI. Only the owner of the
 //! live lease can dispatch a command to the selected remote Host.
 mod session;
-use super::{ComputerShell, Hosts, Output, Target};
+use super::{ComputerShell, ServerConnections, Output, Target};
 use crate::agent::contract::session_port::ComputerReference;
 use crate::platform::{fs, local_ipc};
 use crate::workspace::hosts::remote::runtime;
@@ -99,7 +99,7 @@ impl Drop for Lease {
 
 impl Lease {
     pub async fn open(
-        hosts: Arc<Hosts>,
+        hosts: Arc<ServerConnections>,
         access: impl Into<CommandAccess>,
         alias: String,
     ) -> io::Result<Self> {
@@ -107,7 +107,7 @@ impl Lease {
     }
 
     pub async fn open_checked(
-        hosts: Arc<Hosts>,
+        hosts: Arc<ServerConnections>,
         access: CommandAccess,
         alias: String,
         check: Option<CheckAttachment>,
@@ -213,7 +213,7 @@ async fn frame(stream: &mut local_ipc::Stream, kind: u8, data: &[u8]) -> io::Res
 
 async fn respond(
     stream: &mut local_ipc::Stream,
-    hosts: &Hosts,
+    hosts: &ServerConnections,
     folder: TurnFolder,
     listing: &Listing,
     args: &[String],

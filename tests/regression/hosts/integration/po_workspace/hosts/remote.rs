@@ -50,7 +50,7 @@ fn a_folder_cannot_change_devices_on_reconnect_or_cross_channels() {
     let other = "81470e89-f28e-46de-a978-60e7b9938c64";
     let temp = tempfile::tempdir().unwrap();
     let cloud = fake(temp.path().to_owned());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     hosts.bind_folder(other, FOLDER).unwrap();
     hosts
         .bind_folder(&other.to_uppercase(), &FOLDER.to_uppercase())
@@ -58,7 +58,7 @@ fn a_folder_cannot_change_devices_on_reconnect_or_cross_channels() {
     assert!(hosts.bind_folder(DEVICE, FOLDER).is_err());
     assert!(runtime().block_on(hosts.access(FOLDER)).is_err());
     assert!(cloud.tunnels.lock().unwrap().is_empty());
-    let fresh = Hosts::new(cloud);
+    let fresh = ServerConnections::new(cloud);
     runtime().block_on(fresh.access(FOLDER)).unwrap();
     assert!(fresh.bind_folder(other, FOLDER).is_err());
     fresh.close(FOLDER);
@@ -74,7 +74,7 @@ fn a_folder_on_another_computer_opens_through_the_cloud_tunnel() {
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("note.md"), "hello").unwrap();
     let cloud = fake(root.clone());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     runtime().block_on(async {
         let devices = hosts.catalog().await.unwrap();
         assert_eq!(devices.len(), 1);
@@ -162,7 +162,7 @@ fn caller_setup_failure_does_not_revoke_a_folder_or_retry_the_read() {
 
     struct RefusingCaller(AtomicUsize);
     impl Cloud for RefusingCaller {
-        fn catalog(&self) -> Result<Value, HostError> {
+        fn catalog(&self) -> Result<Value, ServerError> {
             Ok(serde_json::json!({"devices": [{
                 "id": super::super::testing::DEVICE, "name": "Windows", "platform": "win32",
                 "state": "active", "online": true, "folders": [{
@@ -171,17 +171,17 @@ fn caller_setup_failure_does_not_revoke_a_folder_or_retry_the_read() {
                 }]
             }]}))
         }
-        fn certificate(&self, _: &str, _: &str) -> Result<Value, HostError> {
+        fn certificate(&self, _: &str, _: &str) -> Result<Value, ServerError> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Err(caller_failure(AuthError::Unavailable))
         }
-        fn revoke(&self, _: &str) -> Result<Value, HostError> { unreachable!() }
+        fn revoke(&self, _: &str) -> Result<Value, ServerError> { unreachable!() }
         fn origin(&self) -> url::Url { unreachable!() }
-        fn tunnel(&self, _: &url::Url) -> Result<Box<dyn Socket>, HostError> { unreachable!() }
+        fn tunnel(&self, _: &url::Url) -> Result<Box<dyn Socket>, ServerError> { unreachable!() }
     }
 
     let cloud = Arc::new(RefusingCaller(AtomicUsize::new(0)));
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     let error = runtime().block_on(hosts.request(FOLDER, &Request::List { path: String::new() })).unwrap_err();
     assert_eq!(error.code, "caller_network");
     assert_eq!(cloud.0.load(Ordering::SeqCst), 1);
@@ -199,7 +199,7 @@ fn a_read_survives_a_lost_connection_and_a_write_is_sent_once() {
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     std::fs::write(root.join("note.md"), "hello").unwrap();
     let cloud = fake(root.clone());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     runtime().block_on(async {
         *cloud.lose.lock().unwrap() = 2;
         let read = hosts
@@ -255,7 +255,7 @@ fn a_remote_watch_reports_changes_and_rescans_after_an_outage() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let cloud = fake(root.clone());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     let (events, received) = std::sync::mpsc::channel();
     let watcher = hosts.clone();
     runtime().spawn(async move {
@@ -304,7 +304,7 @@ fn idle_tunnels_are_evicted_after_inactivity_and_reopened_on_demand() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let cloud = fake(root.clone());
-    let hosts = Hosts::new(cloud.clone());
+    let hosts = ServerConnections::new(cloud.clone());
     runtime().block_on(async {
         // Open a tunnel on demand, then drop our borrowed handle.
         let access = hosts.access(FOLDER).await.unwrap();
@@ -385,7 +385,7 @@ fn only_confirmed_offline_reports_the_other_computer_as_offline() {
         let error = caller_failure(source);
         assert_eq!(State::of(&error), expected);
         // Reconnection events previously collapsed every failure to offline.
-        assert_eq!(State::of(&HostError::new(&error.code)), expected);
+        assert_eq!(State::of(&ServerError::new(&error.code)), expected);
     }
     for (code, expected) in [
         ("device_disconnected", State::Network),
@@ -394,7 +394,7 @@ fn only_confirmed_offline_reports_the_other_computer_as_offline() {
         ("device_offline", State::Offline),
         ("folder_unavailable", State::Revoked),
     ] {
-        assert_eq!(State::of(&HostError::new(code)), expected);
+        assert_eq!(State::of(&ServerError::new(code)), expected);
     }
 }
 
@@ -402,7 +402,7 @@ fn only_confirmed_offline_reports_the_other_computer_as_offline() {
 fn cached_channels_are_fenced_by_grant_and_registration_changes_on_the_same_route() {
     let temp = tempfile::tempdir().unwrap();
     let cloud = fake(temp.path().to_owned());
-    let hosts = Hosts::new(cloud);
+    let hosts = ServerConnections::new(cloud);
     runtime().block_on(async {
         for scenario in 0..3 {
             let before = hosts.access(FOLDER).await.unwrap();

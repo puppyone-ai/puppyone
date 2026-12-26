@@ -3,21 +3,21 @@ pub mod config;
 pub mod enrollment;
 pub mod file_keys;
 
-use config::{HostConfig, KeyStorage, Records};
+use config::{ServerConfig, KeyStorage, Records};
 use file_keys::{FileKeys, key_dir};
 use po_platform::platform;
 use po_workspace::workspace;
 use workspace::hosts::{
     access::AgentAuthority,
-    process::{HostModules, HostProcessOptions, keys},
+    process::{ServerModules, ServerProcessOptions, keys},
 };
 
 /// Keep the identity and profile locked through startup, serving and drain.
 pub fn start(
-    config: &HostConfig,
-    modules: HostModules,
+    config: &ServerConfig,
+    modules: ServerModules,
     stop_on_signals: bool,
-    serve: impl FnOnce(HostProcessOptions, Option<uuid::Uuid>) -> i32,
+    serve: impl FnOnce(ServerProcessOptions, Option<uuid::Uuid>) -> i32,
 ) -> i32 {
     if !modules.valid() {
         eprintln!("Invalid Host module configuration.");
@@ -44,7 +44,7 @@ pub fn start(
     }
     // Elect the sole process before opening records, the Agent engine, IPC
     // or the relay. A failed socket probe alone cannot arbitrate two starts.
-    let _owner = match workspace::hosts::process::claim_host(&config.data_dir) {
+    let _owner = match workspace::hosts::process::claim_server(&config.data_dir) {
         Ok(Some(lock)) => lock,
         Ok(None) => return 0,
         Err(error) => {
@@ -71,15 +71,15 @@ pub fn start(
     let enrollment = config.enrollment.clone().zip(config.deployment.clone());
     let started = enrollment.map(|(enrollment, api)| {
         Box::new(
-            move |service: &std::sync::Arc<workspace::hosts::service::HostService>| {
+            move |service: &std::sync::Arc<workspace::hosts::service::ServerService>| {
                 if service.sharing_available() {
                     self::enrollment::watch(service, api, enrollment);
                 }
             },
-        ) as workspace::hosts::process::HostStartedCallback
+        ) as workspace::hosts::process::ServerStartedCallback
     });
     serve(
-        HostProcessOptions {
+        ServerProcessOptions {
             modules,
             keys,
             deployment: config.deployment.clone(),
@@ -96,7 +96,7 @@ pub fn start(
 
 /// Only a personal Desktop and the existing single-owner cloud runtime
 /// accept owner turns. Headless local-record deployments remain guests.
-/// The user certificate and folder ACL are verified by HostSsh first.
+/// The user certificate and folder ACL are verified by ServerSsh first.
 pub fn authority(records: &Records, personal_desktop: bool) -> AgentAuthority {
     match records {
         Records::Cloud => AgentAuthority::CloudOwner,

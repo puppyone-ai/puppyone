@@ -1,6 +1,6 @@
 use super::*;
 
-impl HostService {
+impl ServerService {
     pub(super) fn screen_presence(
         &self,
         grant: &Option<crate::workspace::hosts::screen::Grant>,

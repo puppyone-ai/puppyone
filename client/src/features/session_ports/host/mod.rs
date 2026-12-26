@@ -1,5 +1,5 @@
-//! Unified Channel 1 [`AgentClient`] and [`HostHistorySource`]: one client type
-//! for every PuppyOne Host — this computer (local socket), another computer
+//! Unified Channel 1 [`AgentClient`] and [`ServerHistorySource`]: one client type
+//! for every PuppyOne Server — this computer (local socket), another computer
 //! (SSH tunnel), a cloud computer (SSH tunnel with wake), and in-process test
 //! / capture hosts (duplex stream).
 //!
@@ -13,7 +13,7 @@ mod history;
 pub use catalog::{CatalogStart, PickerCatalog};
 
 pub use client::{
-    CatalogUpdates, Channel1Connector, DirectClientTransport, DuplexServiceTransport, HostCatalog,
-    AgentClient, LocalSocketTransport, SshHostTransport, inspection_from_capabilities,
+    CatalogUpdates, Channel1Connector, DirectClientTransport, DuplexServiceTransport, AgentCatalogStream,
+    AgentClient, LocalSocketTransport, SshServerTransport, inspection_from_capabilities,
 };
-pub use history::HostHistorySource;
+pub use history::ServerHistorySource;

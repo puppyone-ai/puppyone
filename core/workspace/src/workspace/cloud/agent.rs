@@ -1,7 +1,7 @@
 //! Shared identity and metadata types for a Cloud Computer's Agent chats.
 //!
 //! All Cloud Computer Agent execution now runs through the computer's
-//! PuppyOne Host (`CloudComputerSessionPort` over SSH Channel 1); the legacy
+//! PuppyOne Server (`CloudComputerSessionPort` over SSH Channel 1); the legacy
 //! `/agents/runs` HTTP client has been retired (Step 15d).
 use crate::cloud::auth::{Broker, model::Binding};
 use serde::{Deserialize, Serialize};

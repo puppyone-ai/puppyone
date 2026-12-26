@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     cloud::auth::Cancellation,
-    features::{cloud::account, hosts},
+    features::{cloud::account, computers},
     localization::t as tr,
     model::Node,
     workspace::{

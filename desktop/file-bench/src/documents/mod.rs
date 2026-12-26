@@ -54,7 +54,7 @@ pub enum Intent {
 
 /// What the document session asks the editor host (`file_bench::host`) to do.
 #[derive(Clone, Debug, PartialEq)]
-pub enum HostMessage {
+pub enum ServerMessage {
     /// Per-open-instance document context delivered before `Open` / `OpenResource` / `Oversized` (`RG-10`, `RG-11`, `RG-01`).
     Context {
         id: String,
@@ -574,7 +574,7 @@ impl Documents {
 
     pub fn open_device(
         &mut self,
-        hosts: Arc<crate::workspace::hosts::remote::Hosts>,
+        hosts: Arc<crate::workspace::hosts::remote::ServerConnections>,
         opened: crate::workspace::hosts::device::Opened,
         ctx: &Wake,
     ) {

@@ -1,7 +1,7 @@
 //! Native Cloud HTTP and WebSocket routing. An upgrade is an HTTP request until
 //! the peer accepts it. Keep DNS, proxy selection, CONNECT, TLS and exclusions in
 //! the same client rather than redialing the destination with a raw TCP socket.
-use super::{Error, HostTunnel, model::Result, transport::response_error};
+use super::{Error, ServerTunnel, model::Result, transport::response_error};
 use crate::platform::proxy;
 use reqwest::{Client, StatusCode, header};
 use std::time::Duration;
@@ -52,7 +52,7 @@ impl Routes {
         protocols: Option<(&str, &str)>,
         proof: &[(String, String)],
         timeout: Duration,
-    ) -> Result<HostTunnel> {
+    ) -> Result<ServerTunnel> {
         let mut url = target.clone();
         let scheme = match target.scheme() {
             "wss" => "https",
@@ -109,7 +109,7 @@ impl Routes {
         verify(response.headers(), &key, protocols.map(|(name, _)| name))?;
         // hyper preserves bytes coalesced with the 101, including a first ready frame.
         let stream = response.upgrade().await.map_err(|_| Error::Unavailable)?;
-        Ok(HostTunnel::from_raw_socket(stream, Role::Client, None).await)
+        Ok(ServerTunnel::from_raw_socket(stream, Role::Client, None).await)
     }
 }
 

@@ -48,13 +48,13 @@ pub trait ComputeAccount: Send + Sync {
     /// balance & usage receipts promptly.
     fn on_inference_finished(&self) {}
 
-    /// A PuppyOne Host's own access and the binding it bills, when this
+    /// A PuppyOne Server's own access and the binding it bills, when this
     /// account is a Host's: no person is signed in here, and the Host
     /// streams with a model token instead (ADR-025 C).
     fn host(
         &self,
     ) -> Option<(
-        Arc<host_access::HostAccess>,
+        Arc<host_access::ServerAccess>,
         crate::cloud::auth::model::Binding,
     )> {
         None

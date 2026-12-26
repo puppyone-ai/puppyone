@@ -39,7 +39,7 @@ impl AgentSidebar {
             return false;
         };
         crate::app::cloud_authority::account_key(cx).is_some()
-            && crate::features::hosts::current(cx)
+            && crate::features::computers::current(cx)
                 .and_then(|c| c.other_device(device))
                 .is_some_and(|host| {
                     host.shared_paths()
@@ -83,12 +83,12 @@ impl AgentSidebar {
         };
         if let Machine::Remote(device) = &machine.machine {
             let Some(host) =
-                crate::features::hosts::current(cx).and_then(|c| c.other_device(device))
+                crate::features::computers::current(cx).and_then(|c| c.other_device(device))
             else {
                 return true;
             };
             if flat && machine.remote_online == Some(false) {
-                let status = crate::features::hosts::presence(
+                let status = crate::features::computers::presence(
                     false,
                     host.last_seen_at.as_deref(),
                     chrono::Utc::now().timestamp(),
@@ -330,7 +330,7 @@ impl AgentSidebar {
                 let (active, tip) = match heading {
                     PathHeading::Remote { device, folder, .. } => (
                         sessions.context().matches_remote(device, folder),
-                        crate::features::hosts::current(cx)
+                        crate::features::computers::current(cx)
                             .and_then(|c| c.path_hint(device, folder))
                             .unwrap_or_else(|| name.clone()),
                     ),

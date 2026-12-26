@@ -160,7 +160,7 @@ fn open_long_document(view: &Entity<Shell>, cx: &mut VisualTestContext) -> tempf
             d.replace(Documents::default());
             d.workspace = Some(workspace);
             d.document = Some(document.clone());
-            d.outgoing.push(crate::documents::HostMessage::Open {
+            d.outgoing.push(crate::documents::ServerMessage::Open {
                 id: document.id.clone(),
                 name: "long.md".into(),
                 text: document.text.clone(),

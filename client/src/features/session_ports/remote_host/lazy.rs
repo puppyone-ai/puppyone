@@ -6,7 +6,7 @@ use crate::agent::contract::session_port::{
     SessionStatus, SessionSummary, SubmitTurn,
 };
 use crate::features::session_ports::host::AgentClient;
-use crate::workspace::hosts::remote::{Hosts, runtime};
+use crate::workspace::hosts::remote::{ServerConnections, runtime};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -125,7 +125,7 @@ impl LazyRemoteAgentSessionPort {
         self.inner.rename_session(session_id, title)
     }
 
-    pub fn new(hosts: Arc<Hosts>, folder_id: String, device_name: String) -> Self {
+    pub fn new(hosts: Arc<ServerConnections>, folder_id: String, device_name: String) -> Self {
         Self {
             inner: AgentClient::remote_ssh(hosts, folder_id, device_name),
             discovery: Arc::default(),
@@ -163,7 +163,7 @@ impl LazyRemoteAgentSessionPort {
     pub fn catalog(
         &self,
         refresh: bool,
-    ) -> Result<crate::features::session_ports::host::HostCatalog, SessionPortError> {
+    ) -> Result<crate::features::session_ports::host::AgentCatalogStream, SessionPortError> {
         self.inner
             .agent_catalog(AgentCatalogMode::Detailed, refresh)
     }

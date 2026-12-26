@@ -1,13 +1,13 @@
 //! The Cloud's access side in memory, for the window's tests: a catalog
 //! of one computer with one folder, certificates from its own authority,
 //! and tunnels that end at a real host SSH server for a local directory.
-use super::lines::HostError;
+use super::lines::ServerError;
 use super::protocol::Capability;
 use super::remote::{Cloud, Socket, bytes, runtime};
 use super::ssh::{new_key, public_line};
 use super::{
     files::{Folders, Grant},
-    ssh::{Authorities, HostIdentity, HostSsh},
+    ssh::{Authorities, ServerIdentity, ServerSsh},
 };
 use futures_util::SinkExt;
 use russh::keys::{
@@ -30,10 +30,10 @@ pub fn personal_host(
     gateways: Option<super::service::Gateways>,
     keys: super::service::Keys,
     sandbox: Option<super::exec::Mechanism>,
-) -> Arc<super::service::HostService> {
+) -> Arc<super::service::ServerService> {
     let authority = super::access::AgentAuthority::PersonalOwner;
     let access = super::access::FolderAccess::for_host(true, sandbox.is_some(), authority, true);
-    let mut host = super::service::HostService::with_access(
+    let mut host = super::service::ServerService::with_access(
         dir,
         app_data,
         version,
@@ -42,7 +42,7 @@ pub fn personal_host(
         sandbox,
         access,
         authority,
-        super::process::HostModules {
+        super::process::ServerModules {
             execute: Some(Arc::new(Plain)),
             ..Default::default()
         },
@@ -125,7 +125,7 @@ impl Authorities for Ca {
 pub struct Fake {
     device: String,
     ca: PrivateKey,
-    host: HostSsh,
+    host: ServerSsh,
     host_key: String,
     pub online: Mutex<bool>,
     pub refuse: Mutex<Option<&'static str>>,
@@ -161,7 +161,7 @@ impl Fake {
     }
 }
 impl Fake {
-    fn issue(&self, device: &str, public_key: &str, key_id: String) -> Result<Value, HostError> {
+    fn issue(&self, device: &str, public_key: &str, key_id: String) -> Result<Value, ServerError> {
         assert_eq!(device, self.device);
         let key = PublicKey::from_openssh(public_key).unwrap();
         let now = std::time::SystemTime::now()
@@ -184,7 +184,7 @@ impl Fake {
 }
 
 impl Cloud for Fake {
-    fn catalog(&self) -> Result<Value, HostError> {
+    fn catalog(&self) -> Result<Value, ServerError> {
         let mut capabilities = vec![
             "folder.read",
             "folder.write",
@@ -203,15 +203,15 @@ impl Cloud for Fake {
                 "capabilities": capabilities}]
         }, {"id": "not-a-uuid", "name": "x", "folders": []}]}))
     }
-    fn revoke(&self, device: &str) -> Result<Value, HostError> {
+    fn revoke(&self, device: &str) -> Result<Value, ServerError> {
         self.revoked.lock().unwrap().push(device.to_owned());
         Ok(json!({ "revoked": true }))
     }
-    fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
+    fn certificate(&self, device: &str, public_key: &str) -> Result<Value, ServerError> {
         self.issue(device, public_key, format!("user:{ACCOUNT}"))
     }
 
-    fn device_certificate(&self, device: &str, grant: &str, key: &str) -> Result<Value, HostError> {
+    fn device_certificate(&self, device: &str, grant: &str, key: &str) -> Result<Value, ServerError> {
         self.issue(device, key, format!("device-exec-v1:{ACCOUNT}:{grant}"))
     }
     fn exec_certificate(
@@ -219,7 +219,7 @@ impl Cloud for Fake {
         device: &str,
         folder: &str,
         public_key: &str,
-    ) -> Result<Value, HostError> {
+    ) -> Result<Value, ServerError> {
         self.issue(device, public_key, format!("exec-v1:{ACCOUNT}:{folder}"))
     }
     fn read_certificate(
@@ -227,19 +227,19 @@ impl Cloud for Fake {
         device: &str,
         folder: &str,
         public_key: &str,
-    ) -> Result<Value, HostError> {
+    ) -> Result<Value, ServerError> {
         self.issue(device, public_key, format!("read-v1:{ACCOUNT}:{folder}"))
     }
     fn origin(&self) -> url::Url {
         url::Url::parse("https://api.puppyone.ai").unwrap()
     }
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
+    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, ServerError> {
         self.tunnels.lock().unwrap().push(url.to_string());
         {
             let mut lose = self.lose.lock().unwrap();
             if *lose > 0 {
                 *lose -= 1;
-                return Err(HostError::new("network_unavailable"));
+                return Err(ServerError::new("network_unavailable"));
             }
         }
         let refuse = *self.refuse.lock().unwrap();
@@ -250,11 +250,11 @@ impl Cloud for Fake {
                 .device_grant
                 .borrow()
                 .clone()
-                .ok_or_else(|| HostError::new("not_allowed"))?;
+                .ok_or_else(|| ServerError::new("not_allowed"))?;
             (
                 self.host
                     .device_endpoint(&id)
-                    .ok_or_else(|| HostError::new("not_allowed"))?,
+                    .ok_or_else(|| ServerError::new("not_allowed"))?,
                 id,
             )
         } else {
@@ -262,7 +262,7 @@ impl Cloud for Fake {
                 .path()
                 .strip_prefix("/api/v1/hosts/folders/")
                 .and_then(|s| s.strip_suffix("/tunnel"))
-                .ok_or_else(|| HostError::new("folder_unavailable"))?;
+                .ok_or_else(|| ServerError::new("folder_unavailable"))?;
             (self.host.clone(), id.to_owned())
         };
         let (near, far) = tokio::io::duplex(256 * 1024);
@@ -310,8 +310,8 @@ pub fn fake_computer(
     handler: Option<Arc<dyn super::agent_session::Channel1Handler>>,
 ) -> Arc<Fake> {
     let (ca, host_key) = (new_key(), new_key());
-    let mut host = HostSsh::new(
-        Arc::new(HostIdentity {
+    let mut host = ServerSsh::new(
+        Arc::new(ServerIdentity {
             account: ACCOUNT.into(),
             device: device.into(),
             key: host_key.clone(),

@@ -155,7 +155,7 @@ pub struct Actions {
     pub rename: bool,
     pub delete: bool,
 }
-/// A folder on another of the owner's computers (`HostCatalogFolder` with
+/// A folder on another of the owner's computers (`ComputerDirectoryFolder` with
 /// its device): listed with that computer's name and what it allows; while
 /// the computer is offline or paused it stays listed and cannot be opened.
 #[derive(Clone, Debug, PartialEq)]

@@ -1,4 +1,4 @@
-//! Common WebRTC sender for the VM binary and the desktop Host's isolated child.
+//! Common WebRTC sender for the VM binary and the desktop Server's isolated child.
 #[cfg(target_os = "macos")]
 mod apple;
 pub mod capture;

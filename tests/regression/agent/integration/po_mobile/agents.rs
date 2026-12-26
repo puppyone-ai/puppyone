@@ -99,7 +99,7 @@ fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile:
     let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
     let access = Access {
         client: agent_compute_api::Client::new(Arc::new(Cloud)),
-        hosts: Hosts::new(fake_with_agent(root, Arc::new(CloudHost))),
+        hosts: ServerConnections::new(fake_with_agent(root, Arc::new(CloudHost))),
     };
     let core = AgentsCore::new(Pace::FAST);
     core.set_access_provider(Arc::new(move || Some(access.clone())));
@@ -439,7 +439,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_transcript_without_waking() 
     let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
     let access = Access {
         client: agent_compute_api::Client::new(cloud.clone()),
-        hosts: Hosts::new(fake_with_agent(root, Arc::new(CloudHost))),
+        hosts: ServerConnections::new(fake_with_agent(root, Arc::new(CloudHost))),
     };
     let core = AgentsCore::new(Pace::FAST);
     core.set_access_provider(Arc::new(move || Some(access.clone())));

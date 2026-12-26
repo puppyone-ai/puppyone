@@ -188,7 +188,7 @@ impl Budget {
         owner: impl Into<String>,
         project: impl Into<String>,
         kind: &'static str,
-    ) -> Result<HostLease, Refusal> {
+    ) -> Result<ServerLease, Refusal> {
         let (key, owner, project) = (key.into(), owner.into(), project.into());
         let p = self.policy;
         let mut inner = self.inner.lock().unwrap();
@@ -225,7 +225,7 @@ impl Budget {
                 on_exceeded: None,
             },
         );
-        Ok(HostLease {
+        Ok(ServerLease {
             budget: Arc::downgrade(self),
             key,
             released: false,
@@ -364,12 +364,12 @@ impl Budget {
 }
 
 /// The reservation; release it only after the process exit is confirmed.
-pub struct HostLease {
+pub struct ServerLease {
     budget: Weak<Budget>,
     key: String,
     released: bool,
 }
-impl HostLease {
+impl ServerLease {
     /// `bindProcess(pid, role, onExceeded)`.
     pub fn bind_process(
         &self,
@@ -402,7 +402,7 @@ impl HostLease {
         }
     }
 }
-impl Drop for HostLease {
+impl Drop for ServerLease {
     fn drop(&mut self) {
         self.release_now();
     }

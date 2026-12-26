@@ -132,7 +132,7 @@ pub(in crate::app) struct Homepage {
     preferences: Entity<PreferencesStore>,
     catalog: Entity<CloudCatalog>,
     pub(in crate::app) spaces: Entity<CloudMachines>,
-    pub(in crate::app) hosts: Entity<crate::features::hosts::HostCatalog>,
+    pub(in crate::app) hosts: Entity<crate::features::computers::DesktopComputerDirectory>,
     actions: Entity<ProjectActions>,
     dialogs: WeakEntity<DialogLayer>,
     dialog_focus: FocusHandle,
@@ -226,9 +226,9 @@ impl Homepage {
         cx.observe(&catalog, |h, _, cx| h.refresh(cx)).detach();
         let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |h, _, cx| h.refresh(cx)).detach();
-        let hosts = crate::features::hosts::global(cx);
+        let hosts = crate::features::computers::global(cx);
         cx.observe(&hosts, |h, _, cx| h.refresh(cx)).detach();
-        let link = crate::features::hosts::host_link(cx);
+        let link = crate::features::computers::local_server(cx);
         cx.observe(&link, |h, _, cx| h.refresh(cx)).detach();
         // Computer Mode's computers: a computer made, woken or put to sleep.
         let computers = crate::features::computer_mode::global(&preferences, cx);
@@ -270,7 +270,7 @@ impl Homepage {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(crate::features::hosts::REFRESH)
+                    .timer(crate::features::computers::REFRESH)
                     .await;
                 if this.update(cx, |h, cx| h.read_hosts(false, cx)).is_err() {
                     break;

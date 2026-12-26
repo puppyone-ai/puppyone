@@ -43,8 +43,8 @@ pub enum ComputeSurface {
     Git,
     /// Computer overview / appearance / settings (`Settings`).
     Settings,
-    /// Remote host tools (`HostTools`).
-    HostTools,
+    /// Remote host tools (`ComputerTools`).
+    ComputerTools,
 }
 
 impl ComputeSurface {

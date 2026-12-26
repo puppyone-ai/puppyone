@@ -24,7 +24,7 @@ pub struct Capabilities {
     pub auto_update: Availability,
     pub single_instance: Availability,
     pub url_scheme: Availability,
-    pub host_sharing: Availability,
+    pub computer_sharing: Availability,
     pub local_vm_desktop: Availability,
 }
 
@@ -56,7 +56,7 @@ impl Capabilities {
                 auto_update: Availability::Available,
                 single_instance: Availability::Available,
                 url_scheme: Availability::Available,
-                host_sharing: Availability::Available,
+                computer_sharing: Availability::Available,
                 local_vm_desktop: Availability::Available,
             },
             Os::Windows => Self {
@@ -78,7 +78,7 @@ impl Capabilities {
                 auto_update: Availability::Available,
                 single_instance: Availability::Available,
                 url_scheme: Availability::Available,
-                host_sharing: Availability::Available,
+                computer_sharing: Availability::Available,
                 local_vm_desktop: unavail(
                     "local_vm",
                     "native.localVm.windowsUnavailable",
@@ -120,7 +120,7 @@ impl Capabilities {
                 auto_update: Availability::Available,
                 single_instance: Availability::Available,
                 url_scheme: Availability::Available,
-                host_sharing: Availability::Available,
+                computer_sharing: Availability::Available,
                 local_vm_desktop: Availability::Available,
             },
             Os::Other => Self {
@@ -190,8 +190,8 @@ impl Capabilities {
                     "native.appLink.urlSchemeUnavailable",
                     "Custom URL scheme registration is not supported on this platform.",
                 ),
-                host_sharing: unavail(
-                    "host_sharing",
+                computer_sharing: unavail(
+                    "computer_sharing",
                     "native.hosts.unavailable",
                     "Computer folder sharing is not supported on this platform.",
                 ),

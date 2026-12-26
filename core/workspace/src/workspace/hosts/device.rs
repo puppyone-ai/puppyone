@@ -3,9 +3,9 @@
 //! local checkout, and no Shell, Git, external app or implicit Cloud
 //! publication of its own; what may run there is the host's to allow.
 use super::{
-    lines::HostError,
+    lines::ServerError,
     protocol::{Kind, Request, relative_path},
-    remote::{FolderEvent, Hosts, runtime},
+    remote::{FolderEvent, ServerConnections, runtime},
 };
 use crate::workspace::{Workspace, contracts::*, ports::*};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -59,7 +59,7 @@ pub enum Availability {
     Removed,
 }
 impl Availability {
-    pub fn of(error: &HostError) -> Self {
+    pub fn of(error: &ServerError) -> Self {
         match (error.code.as_str(), error.status) {
             ("computer_removed", _) => Self::Removed,
             ("device_offline", _) => Self::Offline,
@@ -138,7 +138,7 @@ struct Hub {
 pub struct DeviceFolder {
     conditional_remove: AtomicBool,
     empty_remove: AtomicBool,
-    hosts: Arc<Hosts>,
+    hosts: Arc<ServerConnections>,
     opened: Opened,
     descriptor: Descriptor,
     live: Arc<AtomicBool>,
@@ -150,7 +150,7 @@ pub struct DeviceFolder {
 /// Opens the folder: its root is listed once, so a computer that cannot
 /// serve it fails here rather than in the workbench.
 pub fn open(
-    hosts: Arc<Hosts>,
+    hosts: Arc<ServerConnections>,
     opened: Opened,
 ) -> Result<(Arc<Workspace>, Vec<crate::model::Node>)> {
     let workspace = workspace(hosts, opened)?;
@@ -160,7 +160,7 @@ pub fn open(
 
 /// Bind the same authorized provider without a redundant root listing. The first
 /// real operation still passes through the Host's per-folder permission checks.
-pub fn workspace(hosts: Arc<Hosts>, opened: Opened) -> Result<Arc<Workspace>> {
+pub fn workspace(hosts: Arc<ServerConnections>, opened: Opened) -> Result<Arc<Workspace>> {
     let writable = opened.writable;
     let descriptor = Descriptor {
         storage: storage(&opened.api, &opened.account, &opened.device, &opened.folder)?,
@@ -308,7 +308,7 @@ impl DeviceFolder {
             })
             .collect()
     }
-    fn error(&self, error: HostError) -> Error {
+    fn error(&self, error: ServerError) -> Error {
         if error.outcome_unknown {
             return Error::new(
                 ErrorKind::OutcomeUnknown,
@@ -433,7 +433,7 @@ impl DeviceFolder {
                             deliver(changed(&paths, reset))
                         }
                         FolderEvent::Offline(code) => {
-                            let mut kind = Availability::of(&HostError::new(&code));
+                            let mut kind = Availability::of(&ServerError::new(&code));
                             if kind == Availability::Online {
                                 kind = Availability::Network;
                             }

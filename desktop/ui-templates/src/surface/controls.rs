@@ -186,7 +186,7 @@ impl Region {
                 | Self::History
                 | Self::Record
                 | Self::ComputerSettings
-                | Self::HostTools
+                | Self::ComputerTools
         )
     }
 }
@@ -614,7 +614,7 @@ impl Layout {
                             DeleteComputer,
                         ]))
             }
-            Region::HostTools => {
+            Region::ComputerTools => {
                 self.native_only(NativeBody)
                     || (has(ToolTabs)
                         && has(ToolLauncher)
@@ -683,7 +683,7 @@ impl Node {
                             | Region::Git
                             | Region::History
                             | Region::ComputerSettings
-                            | Region::HostTools
+                            | Region::ComputerTools
                     )
                     || p != &Paint::default())
             || self.slot == Text

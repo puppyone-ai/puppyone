@@ -1,6 +1,6 @@
 use super::*;
 
-async fn socket(addr: std::net::SocketAddr) -> HostTunnel {
+async fn socket(addr: std::net::SocketAddr) -> ServerTunnel {
     crate::cloud::auth::Routes::new()
         .unwrap()
         .websocket(

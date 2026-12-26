@@ -6,7 +6,7 @@
 //! read. Reads may retry a lost connection; a mutation is sent once and an
 //! uncertain result is reported, never replayed.
 use super::{
-    lines::{FilesClient, HostError},
+    lines::{FilesClient, ServerError},
     protocol::{Capability, MAX_TUNNEL_CHUNK_BYTES, Request},
     ssh::{Access, new_key, public_line},
 };
@@ -244,10 +244,10 @@ impl Folder {
     }
 }
 /// The catalog's computers with valid identities; names are display text.
-pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, HostError> {
+pub fn parse_catalog(value: &Value) -> Result<Vec<Device>, ServerError> {
     let devices = value["devices"]
         .as_array()
-        .ok_or_else(|| HostError::new("file_operation_failed"))?;
+        .ok_or_else(|| ServerError::new("file_operation_failed"))?;
     let mut seen = std::collections::HashSet::new();
     Ok(devices
         .iter()
@@ -330,16 +330,16 @@ impl<T> Socket for T where
 /// What the Cloud does for the access side, as the signed-in account. Calls
 /// block; the service runs them off its runtime's workers.
 pub trait Cloud: Send + Sync {
-    fn catalog(&self) -> Result<Value, HostError>;
+    fn catalog(&self) -> Result<Value, ServerError>;
     /// `POST /hosts/devices/{device}/ssh-certificate`.
-    fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError>;
+    fn certificate(&self, device: &str, public_key: &str) -> Result<Value, ServerError>;
     fn device_certificate(
         &self,
         _device: &str,
         _grant: &str,
         _key: &str,
-    ) -> Result<Value, HostError> {
-        Err(HostError::new("not_allowed"))
+    ) -> Result<Value, ServerError> {
+        Err(ServerError::new("not_allowed"))
     }
     /// Older issuers cannot authorize Computer CLI. Never retry with a desktop key.
     fn exec_certificate(
@@ -347,29 +347,29 @@ pub trait Cloud: Send + Sync {
         _device: &str,
         _folder: &str,
         _public_key: &str,
-    ) -> Result<Value, HostError> {
-        Err(HostError::new("not_allowed"))
+    ) -> Result<Value, ServerError> {
+        Err(ServerError::new("not_allowed"))
     }
     fn read_certificate(
         &self,
         _device: &str,
         _folder: &str,
         _public_key: &str,
-    ) -> Result<Value, HostError> {
-        Err(HostError::new("not_allowed"))
+    ) -> Result<Value, ServerError> {
+        Err(ServerError::new("not_allowed"))
     }
     /// Signed revocation only. An earlier server may purge history on DELETE.
-    fn revoke(&self, device: &str) -> Result<Value, HostError>;
+    fn revoke(&self, device: &str) -> Result<Value, ServerError>;
     /// The origin a tunnel uses when the certificate names no gateway.
     fn origin(&self) -> url::Url;
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError>;
+    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, ServerError>;
 }
 
 /// `normalize`: a Cloud refusal keeps its status; anything else is a lost network.
-pub fn auth_failure(error: &AuthError) -> HostError {
+pub fn auth_failure(error: &AuthError) -> ServerError {
     if super::status_client::removal_code(error).is_some() {
         // This computer was removed from the account: say so, not "folder unavailable".
-        return HostError {
+        return ServerError {
             code: "computer_removed".into(),
             status: 403,
             outcome_unknown: false,
@@ -391,7 +391,7 @@ pub fn auth_failure(error: &AuthError) -> HostError {
         403 | 404 => "folder_unavailable",
         _ => "file_operation_failed",
     };
-    HostError {
+    ServerError {
         code: code.into(),
         status,
         outcome_unknown: matches!(error, AuthError::OutcomeUnknown),
@@ -400,7 +400,7 @@ pub fn auth_failure(error: &AuthError) -> HostError {
 
 /// A caller failure happens before the target even gets a chance to authorize a folder.
 /// In particular a 403 here is not evidence that the folder was revoked.
-pub fn caller_failure(error: AuthError) -> HostError {
+pub fn caller_failure(error: AuthError) -> ServerError {
     let mut failure = auth_failure(&error);
     if super::status_client::removal_code(&error).is_some() {
         return failure;
@@ -430,9 +430,9 @@ pub struct BrokerCloud {
 impl BrokerCloud {
     /// Sign the action and target together. Never fall back to legacy DELETE
     /// on an older server, where it could also purge the computer's history.
-    fn access(&self, device: &str, action: &str) -> Result<Value, HostError> {
+    fn access(&self, device: &str, action: &str) -> Result<Value, ServerError> {
         if !uuid(device) {
-            return Err(HostError::new("invalid_request"));
+            return Err(ServerError::new("invalid_request"));
         }
         let headers = super::status_client::caller_headers_for_account(
             &self.broker,
@@ -461,10 +461,10 @@ impl BrokerCloud {
         result.map_err(|e| auth_failure(&e))
     }
 
-    pub fn report_pause(&self, device: &str, paused: bool) -> Result<(), HostError> {
+    pub fn report_pause(&self, device: &str, paused: bool) -> Result<(), ServerError> {
         let result = self.access(device, if paused { "pause" } else { "resume" })?;
         if result["paused"] != paused {
-            return Err(HostError::new("invalid_response"));
+            return Err(ServerError::new("invalid_response"));
         }
         Ok(())
     }
@@ -474,10 +474,10 @@ impl BrokerCloud {
         device: &str,
         public_key: &str,
         folder: Option<(&str, super::computer::Purpose)>,
-    ) -> Result<Value, HostError> {
+    ) -> Result<Value, ServerError> {
         use super::computer::Purpose;
         if !uuid(device) || folder.is_some_and(|(f, _)| !uuid(f)) {
-            return Err(HostError::new("invalid_request"));
+            return Err(ServerError::new("invalid_request"));
         }
         let mut body = json!({ "public_key": public_key });
         let target = match folder {
@@ -521,7 +521,7 @@ impl BrokerCloud {
 }
 
 impl Cloud for BrokerCloud {
-    fn catalog(&self) -> Result<Value, HostError> {
+    fn catalog(&self) -> Result<Value, ServerError> {
         let request = ApiRequest {
             idempotency_key: None,
             method: reqwest::Method::GET,
@@ -540,10 +540,10 @@ impl Cloud for BrokerCloud {
                 failure
             })
     }
-    fn certificate(&self, device: &str, public_key: &str) -> Result<Value, HostError> {
+    fn certificate(&self, device: &str, public_key: &str) -> Result<Value, ServerError> {
         self.issue(device, public_key, None)
     }
-    fn device_certificate(&self, device: &str, grant: &str, key: &str) -> Result<Value, HostError> {
+    fn device_certificate(&self, device: &str, grant: &str, key: &str) -> Result<Value, ServerError> {
         self.issue(device, key, Some((grant, super::computer::Purpose::Device)))
     }
 
@@ -552,7 +552,7 @@ impl Cloud for BrokerCloud {
         device: &str,
         folder: &str,
         public_key: &str,
-    ) -> Result<Value, HostError> {
+    ) -> Result<Value, ServerError> {
         self.issue(
             device,
             public_key,
@@ -565,7 +565,7 @@ impl Cloud for BrokerCloud {
         device: &str,
         folder: &str,
         public_key: &str,
-    ) -> Result<Value, HostError> {
+    ) -> Result<Value, ServerError> {
         self.issue(
             device,
             public_key,
@@ -573,10 +573,10 @@ impl Cloud for BrokerCloud {
         )
     }
 
-    fn revoke(&self, device: &str) -> Result<Value, HostError> {
+    fn revoke(&self, device: &str) -> Result<Value, ServerError> {
         let result = self.access(device, "revoke")?;
         if result["revoked"].as_bool().is_none() {
-            return Err(HostError::new("invalid_response"));
+            return Err(ServerError::new("invalid_response"));
         }
         Ok(result)
     }
@@ -584,7 +584,7 @@ impl Cloud for BrokerCloud {
         let api = url::Url::parse(self.binding.environment.api()).expect("validated API");
         url::Url::parse(&api.origin().ascii_serialization()).expect("origin")
     }
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
+    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, ServerError> {
         let device_scope;
         let folder = if let Some(id) = url
             .path()
@@ -620,7 +620,7 @@ impl Cloud for BrokerCloud {
 }
 
 /// Waits for the tunnel's `ready`; a refusal arrives as `{type: "error", code}`.
-async fn ready(socket: &mut Box<dyn Socket>) -> Result<(), HostError> {
+async fn ready(socket: &mut Box<dyn Socket>) -> Result<(), ServerError> {
     let wait = async {
         while let Some(message) = socket.next().await {
             let Ok(Message::Text(text)) = message else {
@@ -635,16 +635,16 @@ async fn ready(socket: &mut Box<dyn Socket>) -> Result<(), HostError> {
             return if frame["type"] == "ready" {
                 Ok(())
             } else {
-                Err(HostError::new(
+                Err(ServerError::new(
                     frame["code"].as_str().unwrap_or("tunnel_unavailable"),
                 ))
             };
         }
-        Err(HostError::new("network_unavailable"))
+        Err(ServerError::new("network_unavailable"))
     };
     tokio::time::timeout(Duration::from_secs(20), wait)
         .await
-        .map_err(|_| HostError::new("device_timeout"))?
+        .map_err(|_| ServerError::new("device_timeout"))?
 }
 /// The tunnel's binary messages as a byte stream (`socketStream`).
 pub(super) fn bytes(socket: Box<dyn Socket>) -> tokio::io::DuplexStream {
@@ -694,7 +694,7 @@ pub enum FolderEvent {
     /// The computer is out of reach for now; watching resumes on its own.
     Offline(String),
     /// The folder is gone for this account (`folder_unavailable`, a denial).
-    Unavailable(HostError),
+    Unavailable(ServerError),
 }
 
 /// Idle per-folder tunnels close automatically after 5 minutes without traffic
@@ -741,7 +741,7 @@ struct FolderSlot {
 }
 type Slot = Arc<FolderSlot>;
 /// The access side's connections, one per folder.
-pub struct Hosts {
+pub struct ServerConnections {
     cloud: Arc<dyn Cloud>,
     slots: Mutex<HashMap<String, Slot>>,
     // Folder UUIDs are immutable within a deployment and account. Keep the
@@ -751,7 +751,7 @@ pub struct Hosts {
     display_paths: Mutex<HashMap<String, String>>,
     retry_delays: Vec<Duration>,
 }
-impl Hosts {
+impl ServerConnections {
     pub fn new(cloud: Arc<dyn Cloud>) -> Arc<Self> {
         let hosts = Arc::new(Self {
             cloud,
@@ -808,15 +808,15 @@ impl Hosts {
     }
     async fn blocking<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&dyn Cloud) -> Result<T, HostError> + Send + 'static,
-    ) -> Result<T, HostError> {
+        work: impl FnOnce(&dyn Cloud) -> Result<T, ServerError> + Send + 'static,
+    ) -> Result<T, ServerError> {
         let cloud = self.cloud.clone();
         tokio::task::spawn_blocking(move || work(cloud.as_ref()))
             .await
-            .map_err(|_| HostError::new("network_unavailable"))?
+            .map_err(|_| ServerError::new("network_unavailable"))?
     }
     /// The owner's computers and what each offers.
-    pub async fn catalog(&self) -> Result<Vec<Device>, HostError> {
+    pub async fn catalog(&self) -> Result<Vec<Device>, ServerError> {
         let value = self.blocking(|cloud| cloud.catalog()).await?;
         let devices = parse_catalog(&value)?;
         self.observe_catalog(&devices);
@@ -867,7 +867,7 @@ impl Hosts {
         }
     }
     /// `host:revoke-device`: the computer leaves the owner's computers.
-    pub async fn revoke(&self, device: &str) -> Result<(), HostError> {
+    pub async fn revoke(&self, device: &str) -> Result<(), ServerError> {
         let device = device.to_owned();
         self.blocking(move |cloud| cloud.revoke(&device))
             .await
@@ -875,16 +875,16 @@ impl Hosts {
     }
     /// Bind the exact target before passing a folder-only handle to a client.
     /// A new login uses a new pool. Reconnection must never change devices.
-    pub fn bind_folder(&self, device: &str, folder: &str) -> Result<(), HostError> {
+    pub fn bind_folder(&self, device: &str, folder: &str) -> Result<(), ServerError> {
         if !uuid(device) || !uuid(folder) {
-            return Err(HostError::new("invalid_request"));
+            return Err(ServerError::new("invalid_request"));
         }
         let mut bindings = self.devices_by_folder.lock().unwrap();
         let owner = bindings
             .entry(folder.to_ascii_lowercase())
             .or_insert_with(|| device.to_ascii_lowercase());
         if !owner.eq_ignore_ascii_case(device) {
-            return Err(HostError::new("folder_unavailable"));
+            return Err(ServerError::new("folder_unavailable"));
         }
         Ok(())
     }
@@ -893,7 +893,7 @@ impl Hosts {
         &self,
         folder: &str,
         target: Option<&super::computer::Target>,
-    ) -> Result<(Access, Option<FolderScope>), HostError> {
+    ) -> Result<(Access, Option<FolderScope>), ServerError> {
         self.connect_for(folder, target, Capability::Read).await
     }
 
@@ -902,7 +902,7 @@ impl Hosts {
         folder: &str,
         target: Option<&super::computer::Target>,
         need: Capability,
-    ) -> Result<(Access, Option<FolderScope>), HostError> {
+    ) -> Result<(Access, Option<FolderScope>), ServerError> {
         let devices = self.catalog().await?;
         let computer = target.is_some_and(|t| t.purpose == Purpose::Device);
         let mut owners = devices.iter().filter(|d| {
@@ -914,9 +914,9 @@ impl Hosts {
         });
         let device = owners
             .next()
-            .ok_or_else(|| HostError::new("folder_unavailable"))?;
+            .ok_or_else(|| ServerError::new("folder_unavailable"))?;
         if !device.online {
-            return Err(HostError::new("device_offline"));
+            return Err(ServerError::new("device_offline"));
         }
         let scope = (!computer)
             .then(|| FolderScope::resolve(device, folder))
@@ -924,10 +924,10 @@ impl Hosts {
         if owners.next().is_some()
             || (!computer && scope.as_ref().is_none_or(|s| !s.access.allows(need)))
         {
-            return Err(HostError::new("folder_unavailable"));
+            return Err(ServerError::new("folder_unavailable"));
         }
         if target.is_some_and(|selected| !selected.matches(device, folder)) {
-            return Err(HostError::new("folder_unavailable"));
+            return Err(ServerError::new("folder_unavailable"));
         }
         if !computer {
             self.bind_folder(&device.id, folder)?;
@@ -947,13 +947,13 @@ impl Hosts {
         let (Some(certificate), Some(host_key)) =
             (issued["certificate"].as_str(), issued["host_key"].as_str())
         else {
-            return Err(HostError::new("folder_unavailable"));
+            return Err(ServerError::new("folder_unavailable"));
         };
         if let Some(target) = target {
             // Reject a silent downgrade before opening a tunnel. The Host verifies
             // the CA signature, exact account and device during authentication.
             let cert = russh::keys::Certificate::from_openssh(certificate.trim())
-                .map_err(|_| HostError::new("not_allowed"))?;
+                .map_err(|_| ServerError::new("not_allowed"))?;
             if !cert
                 .key_id()
                 .strip_prefix(target.purpose.prefix())
@@ -966,7 +966,7 @@ impl Hosts {
                     .any(|p| p == device.registration())
                 || cert.public_key() != key.public_key().key_data()
             {
-                return Err(HostError::new("not_allowed"));
+                return Err(ServerError::new("not_allowed"));
             }
         }
         let base = issued["gateway_url"]
@@ -981,23 +981,23 @@ impl Hosts {
         };
         let mut url = base
             .join(&path)
-            .map_err(|_| HostError::new("tunnel_unavailable"))?;
+            .map_err(|_| ServerError::new("tunnel_unavailable"))?;
         let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
         url.set_scheme(scheme)
-            .map_err(|_| HostError::new("tunnel_unavailable"))?;
+            .map_err(|_| ServerError::new("tunnel_unavailable"))?;
         let mut socket = self.blocking(move |cloud| cloud.tunnel(&url)).await?;
         ready(&mut socket).await?;
         let access = Access::connect(bytes(socket), folder, key, certificate, host_key).await?;
         Ok((access, scope))
     }
     /// The folder's open connection, or a new one.
-    pub async fn access(&self, folder: &str) -> Result<Arc<Access>, HostError> {
+    pub async fn access(&self, folder: &str) -> Result<Arc<Access>, ServerError> {
         self.access_for(folder, Capability::Read).await
     }
 
-    async fn access_for(&self, folder: &str, need: Capability) -> Result<Arc<Access>, HostError> {
+    async fn access_for(&self, folder: &str, need: Capability) -> Result<Arc<Access>, ServerError> {
         if !uuid(folder) {
-            return Err(HostError::new("invalid_request"));
+            return Err(ServerError::new("invalid_request"));
         }
         let folder = folder.to_lowercase();
         let slot = self
@@ -1013,19 +1013,19 @@ impl Hosts {
                 if let Some(stale) = current.take() {
                     stale.access.close().await;
                 }
-                return Err(HostError::new("folder_unavailable"));
+                return Err(ServerError::new("folder_unavailable"));
             }
             if !open.scope.access.allows(need) {
-                return Err(HostError::new("folder_unavailable"));
+                return Err(ServerError::new("folder_unavailable"));
             }
             open.last_used = Instant::now();
             return Ok(open.access.clone());
         }
         let (access, scope) = self.connect_for(&folder, None, need).await?;
-        let scope = scope.ok_or_else(|| HostError::new("folder_unavailable"))?;
+        let scope = scope.ok_or_else(|| ServerError::new("folder_unavailable"))?;
         if slot.latest.lock().unwrap().as_ref() != Some(&scope) {
             access.close().await;
-            return Err(HostError::new("folder_unavailable"));
+            return Err(ServerError::new("folder_unavailable"));
         }
         let access = Arc::new(access);
         *current = Some(SlotEntry {
@@ -1035,14 +1035,14 @@ impl Hosts {
         });
         Ok(access)
     }
-    pub async fn files(&self, folder: &str) -> Result<FilesClient, HostError> {
+    pub async fn files(&self, folder: &str) -> Result<FilesClient, ServerError> {
         self.access(folder).await?.files().await
     }
     /// Channel 1 (`puppyone-agent-session`) over the folder's shared SSH connection.
     pub async fn agent_session(
         &self,
         folder: &str,
-    ) -> Result<super::agent_session::RemoteAgentSessionClient, HostError> {
+    ) -> Result<super::agent_session::RemoteAgentSessionClient, ServerError> {
         self.access_for(folder, Capability::Agent)
             .await?
             .agent_session()
@@ -1055,7 +1055,7 @@ impl Hosts {
         launcher: &str,
         cols: u16,
         rows: u16,
-    ) -> Result<super::ssh::RemoteSession, HostError> {
+    ) -> Result<super::ssh::RemoteSession, ServerError> {
         self.access_for(folder, Capability::Shell)
             .await?
             .session(launcher, cols, rows)
@@ -1100,13 +1100,13 @@ impl Hosts {
     }
     /// One file request. Reads retry a lost connection or a slow host twice;
     /// a mutation is sent once.
-    pub async fn request(&self, folder: &str, request: &Request) -> Result<Value, HostError> {
+    pub async fn request(&self, folder: &str, request: &Request) -> Result<Value, ServerError> {
         let attempts = if request.mutating() {
             1
         } else {
             self.retry_delays.len() + 1
         };
-        let mut last = HostError::new("network_unavailable");
+        let mut last = ServerError::new("network_unavailable");
         for attempt in 0..attempts {
             let outcome = async {
                 self.access_for(folder, request.required_capability())

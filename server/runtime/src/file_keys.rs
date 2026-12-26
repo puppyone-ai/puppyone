@@ -1,7 +1,7 @@
-//! Device keys in private files, for a Host without a system keychain (a
+//! Device keys in private files, for a Server without a system keychain (a
 //! headless Linux cloud computer).
 //!
-//! One file per key under the Host's state, readable by this user only,
+//! One file per key under the Server's state, readable by this user only,
 //! named by the key's item in hex so no item can name a path. A write goes
 //! to a private staging file first and is renamed over the old one.
 use crate::workspace::hosts::identity::KeyStore;
@@ -20,7 +20,7 @@ impl FileKeys {
         Self { dir: dir.into() }
     }
 
-    /// The Host service's key source over `dir`.
+    /// The Server service's key source over `dir`.
     pub fn shared(dir: impl Into<PathBuf>) -> Keys {
         let dir: PathBuf = dir.into();
         Arc::new(move || Box::new(FileKeys::new(dir.clone())) as Box<dyn KeyStore>)
@@ -63,11 +63,11 @@ impl KeyStore for FileKeys {
     }
 }
 
-/// Where a headless Host keeps its device keys under `app_data`.
+/// Where a headless Server keeps its device keys under `app_data`.
 pub fn key_dir(app_data: &Path) -> PathBuf {
     crate::workspace::hosts::process::state_dir(app_data).join("keys")
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/agent/integration/puppyone_server/host/file_keys_tests.rs"]
+#[path = "../../../tests/regression/agent/integration/puppyone_server/runtime/file_keys_tests.rs"]
 mod integration_tests;

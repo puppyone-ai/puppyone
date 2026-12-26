@@ -277,7 +277,7 @@ impl ContextDrawer {
             CloudHistory,
             changed(History) || changed(Record)
         );
-        bind!(host_tools, HostTools, changed(HostTools));
+        bind!(host_tools, ComputerTools, changed(ComputerTools));
         // All ADE monitors measure their native viewport inline, including the
         // official skin. A custom Screen layout can still place its own controls.
         bind!(cloud_screen, Screen, true);
@@ -398,7 +398,7 @@ impl ContextDrawer {
                 device_id,
                 folder_id,
             }) if computer.key == format!("remote:{device_id}") => {
-                if let Some(catalog) = crate::features::hosts::current(cx)
+                if let Some(catalog) = crate::features::computers::current(cx)
                     && let Some(device) = catalog.other_device(device_id)
                     && let Some(folder) = device.shared_paths().find(|p| p.id == *folder_id)
                 {
@@ -484,7 +484,7 @@ impl ContextDrawer {
         if let Some(sessions) = &sessions_entity
             && let Machine::Remote(device) = sessions.read(cx).active_machine()
         {
-            let remote = crate::features::hosts::current(cx)
+            let remote = crate::features::computers::current(cx)
                 .and_then(|catalog| catalog.other_device(&device).map(|d| (catalog, d)));
             let label = remote
                 .map(|(catalog, device)| catalog.device_label(device))
@@ -640,7 +640,7 @@ impl Render for ContextDrawer {
         } else {
             None
         };
-        if self.surface == Surface::HostTools {
+        if self.surface == Surface::ComputerTools {
             return v_flex()
                 .size_full()
                 .pl(seam_inset)
@@ -688,7 +688,7 @@ impl Render for ContextDrawer {
                 .clone()
                 .cached(fill())
                 .into_any_element(),
-            Surface::Agent | Surface::HostTools => self
+            Surface::Agent | Surface::ComputerTools => self
                 .context
                 .explorer
                 .clone()

@@ -1040,7 +1040,7 @@ pub struct StageReferenceInput {
 /// Public, secret-free summary of one model connection configured on the Host.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct HostModelConnectionInfo {
+pub struct ServerModelConnectionInfo {
     pub id: String,
     pub name: String,
     pub driver: String,
@@ -1062,7 +1062,7 @@ pub struct HostModelConnectionInfo {
 /// Public summary of the Host's PuppyOne managed compute wallet / account status.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct HostManagedComputeInfo {
+pub struct ServerManagedComputeInfo {
     #[serde(default)]
     pub payments_enabled: bool,
     #[serde(default)]
@@ -1088,9 +1088,9 @@ pub struct ModelConnectionsRead {
     #[serde(default)]
     pub revision: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub connections: Vec<HostModelConnectionInfo>,
+    pub connections: Vec<ServerModelConnectionInfo>,
     #[serde(default)]
-    pub managed: HostManagedComputeInfo,
+    pub managed: ServerManagedComputeInfo,
 }
 
 /// Provider account and local runtime inventory status read from the Host.

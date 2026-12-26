@@ -797,7 +797,7 @@ impl RemoteAgentSessionClient {
         self.subscribe(run_id, session_id, after_seq, false).await
     }
 
-    /// Register before reading the history snapshot. Older v2 Hosts ignore
+    /// Register before reading the history snapshot. Older v2 ServerConnections ignore
     /// the extra field; don't ask them to replay every retained token.
     pub async fn watch_session(
         &self,

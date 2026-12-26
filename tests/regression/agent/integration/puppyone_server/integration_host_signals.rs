@@ -1,7 +1,7 @@
 //! The Host is born with whatever signal mask its launcher had. The desktop
 //! app used to start it from a GCD worker thread, which blocks SIGCHLD and
 //! SIGTERM, so the Host never heard its Agents exit and ignored a stop. Its
-//! entry point clears that mask first; this starts the real `puppyone-host`
+//! entry point clears that mask first; this starts the real `puppyone-server`
 //! binary the old way (plain `Command`, every signal blocked) and asks it to
 //! stop the ways the operating system does.
 //!

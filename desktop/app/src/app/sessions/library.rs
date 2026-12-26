@@ -902,7 +902,7 @@ impl Library {
         changed
     }
 
-    /// Reconciles remote physical computer sessions from P3 (`HostStatusFeed`)
+    /// Reconciles remote physical computer sessions from P3 (`ServerStatusFeed`)
     /// into `Library` under `Machine::Remote(device_id)`.
     ///
     /// - Offline devices keep their entries in `sessions` as `Unknown`, so
@@ -1014,7 +1014,7 @@ impl Library {
     /// doesn't change which computer runs the chat or which card owns it.
     pub fn reconcile_local_host_sessions(
         &mut self,
-        sessions: &[crate::features::hosts::LocalRemoteSessionInfo],
+        sessions: &[crate::features::computers::LocalRemoteSessionInfo],
     ) -> bool {
         let mut changed = false;
         for info in sessions {

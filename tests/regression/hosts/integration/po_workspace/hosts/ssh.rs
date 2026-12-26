@@ -62,8 +62,8 @@ async fn a_folder_is_reached_only_with_the_clouds_certificate_for_this_device() 
     let ca = new_key();
     let host_key = new_key();
     let shared = Arc::new(Shared(root.clone(), Mutex::new(true)));
-    let host = HostSsh::new(
-        Arc::new(HostIdentity {
+    let host = ServerSsh::new(
+        Arc::new(ServerIdentity {
             account: ACCOUNT.into(),
             device: DEVICE.into(),
             key: host_key.clone(),
@@ -316,8 +316,8 @@ async fn the_openssh_client_reaches_only_the_sandboxed_folder() {
         search_path: "/usr/bin:/bin".into(),
         temp: vec![],
     };
-    let host = HostSsh::new(
-        Arc::new(HostIdentity {
+    let host = ServerSsh::new(
+        Arc::new(ServerIdentity {
             account: ACCOUNT.into(),
             device: DEVICE.into(),
             key: host_key.clone(),
@@ -468,8 +468,8 @@ async fn commands_and_terminals_run_in_the_folder() {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let (ca, host_key, user) = (new_key(), new_key(), new_key());
-    let host = HostSsh::new(
-        Arc::new(HostIdentity {
+    let host = ServerSsh::new(
+        Arc::new(ServerIdentity {
             account: ACCOUNT.into(),
             device: DEVICE.into(),
             key: host_key.clone(),
@@ -566,8 +566,8 @@ async fn another_computer_signs_an_agent_in_over_a_terminal() {
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let (ca, host_key, user) = (new_key(), new_key(), new_key());
     let recording = Arc::new(Recording::default());
-    let host = HostSsh::new(
-        Arc::new(HostIdentity {
+    let host = ServerSsh::new(
+        Arc::new(ServerIdentity {
             account: ACCOUNT.into(),
             device: DEVICE.into(),
             key: host_key.clone(),
@@ -624,8 +624,8 @@ async fn computer_credential_cannot_reconnect_or_outlive_the_folder_grant() {
     let root = tempfile::tempdir().unwrap();
     let (ca, key, client) = (new_key(), new_key(), new_key());
     let shared = Arc::new(Shared(root.path().to_owned(), Mutex::new(true)));
-    let mut host = HostSsh::new(
-        Arc::new(HostIdentity {
+    let mut host = ServerSsh::new(
+        Arc::new(ServerIdentity {
             account: ACCOUNT.into(),
             device: DEVICE.into(),
             key: key.clone(),
@@ -674,8 +674,8 @@ async fn computer_exec_reaches_a_separate_sandboxed_host_over_loopback() {
             let home = root.parent().unwrap().to_owned();
             let key = new_key();
             let public = public_line(&key);
-            let mut host = HostSsh::new(
-                Arc::new(HostIdentity {
+            let mut host = ServerSsh::new(
+                Arc::new(ServerIdentity {
                     account: ACCOUNT.into(),
                     device: DEVICE.into(),
                     key,

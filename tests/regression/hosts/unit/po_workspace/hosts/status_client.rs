@@ -130,7 +130,7 @@ fn sse_parser_handles_chunked_status_device_and_keepalive_frames() {
     assert_eq!(
         batch,
         vec![
-            HostStatusStreamEvent::Status {
+            ServerStatusStreamEvent::Status {
                 device_id: "aa".into(),
                 folder_id: "bb".into(),
                 session_id: "s1".into(),
@@ -139,7 +139,7 @@ fn sse_parser_handles_chunked_status_device_and_keepalive_frames() {
                 revision: 9,
                 occurred_at: "2026-12-08T01:00:00Z".into(),
             },
-            HostStatusStreamEvent::Device {
+            ServerStatusStreamEvent::Device {
                 device_id: "aa".into(),
                 online: true,
                 window_online: Some(false),
@@ -366,7 +366,7 @@ fn unsharing_closes_the_last_reported_folder_once_and_recovers_a_lost_close() {
 #[test]
 fn stale_reconnects_cannot_override_newer_status_or_replay_an_alert() {
     let mut store = RemoteStatusStore::new();
-    let event = HostStatusStreamEvent::Status {
+    let event = ServerStatusStreamEvent::Status {
         device_id: "Mac".into(),
         folder_id: "repo".into(),
         session_id: "SessionA".into(),
@@ -420,7 +420,7 @@ fn device_before_catalog_respects_mute_and_keeps_unread_until_seen() {
     assert!(store.device("mac").unwrap().window_online);
     assert!(!store.device("mac").unwrap().inventory_loaded);
     assert!(store.is_device_muted("mac"));
-    let status = |revision, state| HostStatusStreamEvent::Status {
+    let status = |revision, state| ServerStatusStreamEvent::Status {
         device_id: "mac".into(),
         folder_id: "repo".into(),
         session_id: "task".into(),
@@ -521,7 +521,7 @@ fn remote_status_store_reconciles_by_revision_keeps_offline_unknown_and_respects
     // 2. Stale SSE frame (same generation 1, revision 119 < 120) is ignored.
     let stale = store.apply_stream_event(
         Some("dev-self"),
-        HostStatusStreamEvent::Status {
+        ServerStatusStreamEvent::Status {
             device_id: "dev-a".into(),
             folder_id: "f-a".into(),
             session_id: "s1".into(),
@@ -541,7 +541,7 @@ fn remote_status_store_reconciles_by_revision_keeps_offline_unknown_and_respects
     // Lexicographic (2, 2) > (1, 120) MUST apply and emit NeedsApproval notification.
     let apr = store.apply_stream_event(
         Some("dev-self"),
-        HostStatusStreamEvent::Status {
+        ServerStatusStreamEvent::Status {
             device_id: "dev-a".into(),
             folder_id: "f-a".into(),
             session_id: "s1".into(),
@@ -558,7 +558,7 @@ fn remote_status_store_reconciles_by_revision_keeps_offline_unknown_and_respects
     // Delayed old-generation frame (gen=1, rev=999) MUST be ignored!
     let old_gen = store.apply_stream_event(
         Some("dev-self"),
-        HostStatusStreamEvent::Status {
+        ServerStatusStreamEvent::Status {
             device_id: "dev-a".into(),
             folder_id: "f-a".into(),
             session_id: "s1".into(),
@@ -577,7 +577,7 @@ fn remote_status_store_reconciles_by_revision_keeps_offline_unknown_and_respects
     // 4. Finished marks unread ONLY (no OS notification).
     let done = store.apply_stream_event(
         Some("dev-self"),
-        HostStatusStreamEvent::Status {
+        ServerStatusStreamEvent::Status {
             device_id: "dev-a".into(),
             folder_id: "f-a".into(),
             session_id: "s1".into(),
@@ -593,7 +593,7 @@ fn remote_status_store_reconciles_by_revision_keeps_offline_unknown_and_respects
     // 5a. Window closed while Host remains online -> AppNotRunning WITHOUT deleting session!
     let win_closed = store.apply_stream_event(
         Some("dev-self"),
-        HostStatusStreamEvent::Device {
+        ServerStatusStreamEvent::Device {
             device_id: "dev-a".into(),
             online: true,
             window_online: Some(false),
@@ -611,7 +611,7 @@ fn remote_status_store_reconciles_by_revision_keeps_offline_unknown_and_respects
     // 5b. Host offline flips session to Unknown WITHOUT deleting it.
     let offline = store.apply_stream_event(
         Some("dev-self"),
-        HostStatusStreamEvent::Device {
+        ServerStatusStreamEvent::Device {
             device_id: "dev-a".into(),
             online: false,
             window_online: None,
@@ -661,7 +661,7 @@ fn remote_status_store_reconciles_by_revision_keeps_offline_unknown_and_respects
     // 7. Closed removes the session and clears unread.
     store.apply_stream_event(
         Some("dev-self"),
-        HostStatusStreamEvent::Status {
+        ServerStatusStreamEvent::Status {
             device_id: "dev-a".into(),
             folder_id: "f-a".into(),
             session_id: "s1".into(),
@@ -685,7 +685,7 @@ fn late_identity_resolution_drops_only_the_loopback_and_its_unread_status() {
         ] {
             store.apply_stream_event(
                 None,
-                HostStatusStreamEvent::Status {
+                ServerStatusStreamEvent::Status {
                     device_id: device.into(),
                     folder_id: "folder".into(),
                     session_id: "same-session".into(),

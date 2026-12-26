@@ -10,14 +10,14 @@ use crate::agent::contract::session_port::{
     SessionPortErrorCode, SessionSummary, SessionVisibility, ToolOrigin,
 };
 use crate::workspace::cloud::agent_compute_api::{
-    HostChatEventRecord, HostChatEventsPage, HostChatSessionRecord,
+    ServerChatEventRecord, ServerChatEventsPage, ServerChatSessionRecord,
 };
 use crate::workspace::cloud::services::Error as ServiceError;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 /// Maps one persisted cloud chat-history session record to [`SessionSummary`].
-pub fn session_record_to_summary(record: &HostChatSessionRecord) -> SessionSummary {
+pub fn session_record_to_summary(record: &ServerChatSessionRecord) -> SessionSummary {
     let provider_id = (!record.provider_id.trim().is_empty()).then(|| record.provider_id.clone());
     SessionSummary {
         project_id: None,
@@ -79,14 +79,14 @@ pub(crate) struct CloudHistoryFold {
 impl CloudHistoryFold {
     /// Applies one incrementally fetched page (`sequence > self.last_sequence`)
     /// and returns `true` if any new event or state update changed the fold.
-    pub(crate) fn apply_page(&mut self, page: &HostChatEventsPage) -> bool {
+    pub(crate) fn apply_page(&mut self, page: &ServerChatEventsPage) -> bool {
         let mut changed = !self.loaded;
         self.loaded = true;
         if page.session.last_state != self.session_last_state {
             self.session_last_state = page.session.last_state.clone();
             changed = true;
         }
-        let mut events: Vec<&HostChatEventRecord> = page.events.iter().collect();
+        let mut events: Vec<&ServerChatEventRecord> = page.events.iter().collect();
         chat_replay::order_history(&mut events, |e| e.sequence);
 
         let provider_id = (!page.session.provider_id.trim().is_empty())
@@ -306,7 +306,7 @@ fn map_tool_state(raw: Option<&str>, kind: &str) -> &'static str {
 
 fn apply_event_to_turn(
     builder: &mut TurnBuilder,
-    event: &HostChatEventRecord,
+    event: &ServerChatEventRecord,
     payload: &Map<String, Value>,
     kind: &str,
 ) {

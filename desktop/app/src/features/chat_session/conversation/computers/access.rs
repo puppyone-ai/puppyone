@@ -2,19 +2,19 @@
 //! submitted turn first needs a command and has more than one choice.
 use super::{Choice, Peer};
 use super::{
-    DraftComputer, PromptMention, Target, UnifiedChatConversation, UnifiedSessionState, hosts,
+    DraftComputer, PromptMention, Target, UnifiedChatConversation, UnifiedSessionState, computers,
     local, mention, rows, t,
 };
 use crate::agent::contract::session_port::{ChatComputer, ComputerIntent};
 use crate::features::chat_session::session::ComputerSelection;
 use crate::localization::bidi_isolate;
-use crate::workspace::hosts::{computer::cli::CommandAccess, remote::Hosts};
+use crate::workspace::hosts::{computer::cli::CommandAccess, remote::ServerConnections};
 use gpui::*;
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
 pub(crate) struct Resolved {
-    hosts: Arc<Hosts>,
+    hosts: Arc<ServerConnections>,
     pub(crate) alias: String,
     label: String,
     folders: Vec<(String, Target)>,
@@ -162,7 +162,7 @@ impl DraftComputer {
     }
 
     fn resolve_choice(peer: &Peer, choice: &Choice, cx: &App) -> Result<Resolved, &'static str> {
-        let hosts = hosts::current(cx)
+        let hosts = computers::current(cx)
             .and_then(|catalog| catalog.hosts())
             .ok_or_else(|| t("agent.computer.unavailable"))?;
         let folders: Vec<_> = peer

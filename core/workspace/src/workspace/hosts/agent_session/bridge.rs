@@ -1,5 +1,5 @@
 //! Local Unix-socket bridge forwarding Channel 1 (`puppyone-agent-session`)
-//! from PuppyOne Host (`--puppyone-host`) to the running PuppyOne Window process.
+//! from PuppyOne Server (`--puppyone-server`) to the running PuppyOne Window process.
 //!
 //! Security model (mirroring `workspace::hosts::control`):
 //! - Private `0700` state directory, `0600` socket (`agent-bridge.sock`),
@@ -162,7 +162,7 @@ async fn wait_shutdown(shutdown: &mut watch::Receiver<bool>) {
 }
 
 /// Window-side local IPC server accepting Channel 1 connections forwarded from
-/// `--puppyone-host` and serving them through the Window process's single
+/// `--puppyone-server` and serving them through the Window process's single
 /// [`Channel1Handler`].
 ///
 /// Cleans up `agent-bridge.sock` and `agent-bridge-token` when `shutdown`

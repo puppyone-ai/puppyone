@@ -5,7 +5,7 @@ use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::domain::agent_session_actor::SessionActor;
 use crate::agent::domain::agent_session_model::SessionRef;
 use crate::agent::host::session_status::{
-    HostSessionState, SessionStatusObservation, derive_session_state,
+    ServerSessionState, SessionStatusObservation, derive_session_state,
 };
 use crate::agent::runtime::sender::Sender;
 use crate::clock;
@@ -311,7 +311,7 @@ impl AgentSessionStore {
                     session_id: id,
                     workspace_root: session.workspace_root(),
                     owner_window_id: session.owner_id,
-                    state: HostSessionState::Closed,
+                    state: ServerSessionState::Closed,
                     revision: binding.last_revision.saturating_add(1),
                     occurred_at: clock::now_iso(),
                 },

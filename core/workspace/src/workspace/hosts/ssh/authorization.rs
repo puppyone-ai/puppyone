@@ -1,7 +1,7 @@
 //! Bound once after SSH certificate verification. Neither the actor nor the
 //! represented account can be supplied by a model, command or file request.
 use super::super::files::Grant;
-use super::{Capability, Connection, HostIdentity, HostSsh, Scope};
+use super::{Capability, Connection, ServerIdentity, ServerSsh, Scope};
 
 #[derive(Clone)]
 enum Principal {
@@ -23,7 +23,7 @@ pub(super) struct Authority {
 }
 
 impl Authority {
-    pub(super) fn verified(identity: &HostIdentity, folder: &str, scope: Scope) -> Self {
+    pub(super) fn verified(identity: &ServerIdentity, folder: &str, scope: Scope) -> Self {
         let account = identity.account.clone();
         let principal = match scope {
             Scope::Desktop => Principal::Desktop { account },
@@ -51,7 +51,7 @@ impl Authority {
 
     pub(super) fn authorize(
         &self,
-        host: &HostSsh,
+        host: &ServerSsh,
         folder: &str,
         action: Capability,
     ) -> Option<Grant> {
