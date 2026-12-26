@@ -2,7 +2,7 @@
  * Projects API 客户端
  */
 
-import { apiRequest } from './apiClient';
+import { json as sendJson } from '@/client/bindings/api';
 import { resolveFormat } from './fileFormats';
 
 /**
@@ -82,11 +82,11 @@ export type TableData = {
 export async function getProjects(orgId?: string): Promise<ProjectInfo[]> {
   // Navigation needs project metadata/grants, never access statistics or trees.
   const params = `?include_access_counts=false${orgId ? `&org_id=${encodeURIComponent(orgId)}` : ''}`;
-  return apiRequest<ProjectInfo[]>(`/api/v1/projects/${params}`);
+  return sendJson<ProjectInfo[]>(['projects.list'], undefined, params);
 }
 
 export async function getProject(projectId: string): Promise<ProjectInfo> {
-  return apiRequest<ProjectInfo>(`/api/v1/projects/${projectId}`);
+  return sendJson<ProjectInfo>(['projects.read', projectId]);
 }
 
 export interface CreateProjectInput {
@@ -110,18 +110,20 @@ export async function createProject({
   idempotencyKey,
   appearance,
 }: CreateProjectInput): Promise<ProjectInfo> {
-  return apiRequest<ProjectInfo>('/api/v1/projects/', {
-    method: 'POST',
-    headers: {
-      'Idempotency-Key': idempotencyKey,
+  return sendJson<ProjectInfo>(
+    ['projects.create'],
+    {
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: JSON.stringify({
+        name,
+        description,
+        org_id: orgId,
+        ...(appearance ? { appearance } : {}),
+      }),
     },
-    body: JSON.stringify({
-      name,
-      description,
-      org_id: orgId,
-      ...(appearance ? { appearance } : {}),
-    }),
-  });
+  );
 }
 
 export interface ProjectTemplatePreviewNode {
@@ -138,7 +140,7 @@ export interface ProjectTemplateInfo {
 }
 
 export async function getProjectTemplates(): Promise<ProjectTemplateInfo[]> {
-  return apiRequest<ProjectTemplateInfo[]>('/api/v1/projects/templates/list');
+  return sendJson<ProjectTemplateInfo[]>(['projects.templates']);
 }
 
 export async function updateProject(
@@ -153,10 +155,12 @@ export async function updateProject(
     typeof payloadOrName === 'object' && payloadOrName !== null
       ? payloadOrName
       : { name: payloadOrName, description };
-  return apiRequest<ProjectInfo>(`/api/v1/projects/${projectId}`, {
-    method: 'PUT',
-    body: JSON.stringify(body),
-  });
+  return sendJson<ProjectInfo>(
+    ['projects.update', projectId],
+    {
+      body: JSON.stringify(body),
+    },
+  );
 }
 
 export interface ProjectDeletionStatus {
@@ -166,9 +170,7 @@ export interface ProjectDeletionStatus {
 }
 
 export async function deleteProject(projectId: string): Promise<ProjectDeletionStatus> {
-  return apiRequest<ProjectDeletionStatus>(`/api/v1/projects/${projectId}`, {
-    method: 'DELETE',
-  });
+  return sendJson<ProjectDeletionStatus>(['projects.remove', projectId]);
 }
 
 // 表/节点相关API - 使用 Tree API (path-based)
@@ -334,34 +336,38 @@ export type ProjectMember = {
 };
 
 export async function getProjectMembers(projectId: string): Promise<ProjectMember[]> {
-  return apiRequest<ProjectMember[]>(`/api/v1/projects/${projectId}/members`);
+  return sendJson<ProjectMember[]>(['projects.members', projectId]);
 }
 
 export async function addProjectMember(projectId: string, userId: string, role: string = 'editor'): Promise<void> {
-  return apiRequest<void>(`/api/v1/projects/${projectId}/members`, {
-    method: 'POST',
-    body: JSON.stringify({ user_id: userId, role }),
-  });
+  return sendJson<void>(
+    ['projects.addMember', projectId],
+    {
+      body: JSON.stringify({ user_id: userId, role }),
+    },
+  );
 }
 
 export async function updateProjectMemberRole(projectId: string, userId: string, role: string): Promise<void> {
-  return apiRequest<void>(`/api/v1/projects/${projectId}/members/${userId}/role`, {
-    method: 'PUT',
-    body: JSON.stringify({ role }),
-  });
+  return sendJson<void>(
+    ['projects.assignRole', projectId, userId],
+    {
+      body: JSON.stringify({ role }),
+    },
+  );
 }
 
 export async function removeProjectMember(projectId: string, userId: string): Promise<void> {
-  return apiRequest<void>(`/api/v1/projects/${projectId}/members/${userId}`, {
-    method: 'DELETE',
-  });
+  return sendJson<void>(['projects.removeMember', projectId, userId]);
 }
 
 export async function updateProjectVisibility(projectId: string, visibility: 'org' | 'private'): Promise<void> {
-  return apiRequest<void>(`/api/v1/projects/${projectId}`, {
-    method: 'PUT',
-    body: JSON.stringify({ visibility }),
-  });
+  return sendJson<void>(
+    ['projects.update', projectId],
+    {
+      body: JSON.stringify({ visibility }),
+    },
+  );
 }
 
 // ── Project share link (MVP) ──
@@ -384,18 +390,13 @@ export type ProjectShareJoinResult = {
 };
 
 export async function getProjectShareInfo(projectId: string): Promise<ProjectShareInfo> {
-  return apiRequest<ProjectShareInfo>(`/api/v1/projects/${projectId}/share`);
+  return sendJson<ProjectShareInfo>(['projects.share', projectId]);
 }
 
 export async function rotateProjectShareToken(projectId: string): Promise<ProjectShareInfo> {
-  return apiRequest<ProjectShareInfo>(`/api/v1/projects/${projectId}/share/rotate`, {
-    method: 'POST',
-  });
+  return sendJson<ProjectShareInfo>(['projects.rotateShare', projectId]);
 }
 
 export async function joinProjectViaShareToken(token: string): Promise<ProjectShareJoinResult> {
-  return apiRequest<ProjectShareJoinResult>(
-    `/api/v1/projects/share/${encodeURIComponent(token)}/join`,
-    { method: 'POST' },
-  );
+  return sendJson<ProjectShareJoinResult>(['projects.join', token]);
 }

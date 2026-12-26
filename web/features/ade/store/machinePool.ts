@@ -1,9 +1,9 @@
 'use client';
 
-import { apiRawRequest } from '@/lib/apiClient';
+import { raw as sendRaw } from '@/client/bindings/api';
 import { adeT } from '../i18n';
 import { chatAppsApi } from '../chatApps/api';
-import { workspaceEndpoint, type LiveWorkspace } from '@/lib/workspaceFiles';
+import { type LiveWorkspace } from '@/lib/workspaceFiles';
 import { ComputerWorkspace } from './computerWorkspace';
 import type { WebAgentClient } from '@/features/agent/runtime/client';
 import {
@@ -487,10 +487,9 @@ export class AdeMachinePool {
       apply_now?: boolean;
     },
   ): Promise<WorkbenchSandboxInfo> {
-    const sandbox = await apiRawRequest<WorkbenchSandboxInfo>(
-      `${workspaceEndpoint(projectId)}/sandbox`,
+    const sandbox = await sendRaw<WorkbenchSandboxInfo>(
+      ['computers.configure', projectId],
       {
-        method: 'PUT',
         body: JSON.stringify(patch),
         timeoutMs: patch.apply_now ? 90_000 : undefined,
       },
@@ -874,9 +873,12 @@ export class AdeMachinePool {
   async heartbeatPresence(projectId: string, activePath: string | null = null, leaving = false) {
     if (this.presenceUnsupported) return;
     try {
-      const payload = await apiRawRequest<PresencePayload>(`${workspaceEndpoint(projectId)}/presence`, {
-        method: 'POST', body: JSON.stringify({ active_path: activePath, leaving }), keepalive: leaving,
-      });
+      const payload = await sendRaw<PresencePayload>(
+        ['computers.presence', projectId],
+        {
+          body: JSON.stringify({ active_path: activePath, leaving }), keepalive: leaving,
+       },
+      );
       this.emit({ presence: { ...this.snapshot.presence, [projectId]: projectPresence(payload) } });
     } catch (error) {
       const status = getErrorStatus(error);

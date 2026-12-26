@@ -6,7 +6,7 @@ import { cliReadiness } from '@/features/ade/byo/readiness';
 import { parseDiscoveredCli } from '@/features/ade/byo/api';
 
 const raw = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: raw }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: raw }));
 
 const builtIn = { id: 'puppyone-agent', models: ['default'] };
 const codex = {

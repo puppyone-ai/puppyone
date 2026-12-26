@@ -1,8 +1,8 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { apiStreamRequest } from '@/lib/apiClient';
-import { publishedFiles, workspaceEndpoint, type FileClient } from '@/lib/workspaceFiles';
+import { observeWorkspace } from '@/client/application/workspace';
+import { publishedFiles, type FileClient } from '@/lib/workspaceFiles';
 import { createCloudFileClient } from '@/features/cloud-files/cloudFileClient';
 import { createCloudProjectFiles, type CloudProjectFiles } from '@/features/cloud-files/cloudDataPort';
 import { WorkspaceFilesContext } from '@/lib/hooks/useWorkspaceFiles';
@@ -133,10 +133,7 @@ function useWorkspaceChangeEvents({
 
     const connect = async () => {
       try {
-        const query = new URLSearchParams({ generation });
-        const response = await apiStreamRequest(`${workspaceEndpoint(projectId)}/events?${query}`, {
-          signal: controller.signal,
-        });
+        const response = await observeWorkspace(projectId, generation, controller.signal);
         attempt = 0;
         await readWorkspaceEventFrames(response, controller.signal, frame => {
           if (frame.includes('event: change')) handlers.current.onChange();

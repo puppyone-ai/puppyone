@@ -1,4 +1,4 @@
-import { apiRawRequest } from '@/lib/apiClient';
+import { raw as sendRaw } from '@/client/bindings/api';
 import * as published from '@/lib/contentTreeApi';
 import { resolveFormat } from '@/lib/fileFormats';
 
@@ -8,9 +8,8 @@ export interface LiveWorkspace {
 }
 interface NativeEntry { name: string; kind: string; size: number; modified_ns: string }
 interface NativeFile extends NativeEntry { content_base64: string; revision: string }
-export const workspaceEndpoint = (project: string) => `/api/v1/projects/${encodeURIComponent(project)}/workbench`;
 export const workspaceStatus = (project: string, signal?: AbortSignal) =>
-  apiRawRequest<{workspace: LiveWorkspace | null}>(workspaceEndpoint(project), {signal});
+  sendRaw<{workspace: LiveWorkspace | null}>(['computers.status', project], {signal});
 
 const decode = (data: string) => Uint8Array.from(atob(data), c => c.charCodeAt(0));
 const encode = (data: Uint8Array) => {
@@ -55,18 +54,21 @@ function treeEntry(entry: NativeEntry, path: string): published.TreeEntry {
 /** One captured workspace generation. Never falls back to published content. */
 export function createWorkspaceFiles(workspace: LiveWorkspace) {
   const revisions = new Map<string, string>();
-  const endpoint = workspaceEndpoint(workspace.project_id);
   function query(project: string, path: string) {
     if (project !== workspace.project_id) throw new Error('Workspace Project changed.');
     if (workspace.state !== 'running') throw new Error('Resume this workspace to access its files.');
     return new URLSearchParams({generation: workspace.generation, path});
   }
   async function nativeRead(project: string, path: string, signal?: AbortSignal) {
-    const file = await apiRawRequest<NativeFile>(`${endpoint}/file?${query(project, path)}`, {signal});
+    const file = await sendRaw<NativeFile>(['workspace.read', workspace.project_id], {signal}, `${query(project, path)}`);
     return file;
   }
   const listDir: typeof published.listDir = async (project, path = '', options) => {
-    const value = await apiRawRequest<{entries: NativeEntry[]}>(`${endpoint}/files?${query(project, path)}`, options);
+    const value = await sendRaw<{entries: NativeEntry[]}>(
+      ['workspace.list', workspace.project_id],
+      options,
+      `${query(project, path)}`,
+    );
     const nodes = value.entries.map(entry => published.entryToNodeInfo(treeEntry(entry, path ? `${path}/${entry.name}` : entry.name), project));
     return {nodes, total: nodes.length};
   };
@@ -93,30 +95,41 @@ export function createWorkspaceFiles(workspace: LiveWorkspace) {
   const writeFile: typeof published.writeFile = async (...args) => {
     const [project, path, content, , , expectedRevision] = args;
     const text = typeof content === 'string' ? content : JSON.stringify(content, null, 2);
-    const result = await apiRawRequest<{revision: string}>(`${endpoint}/file?${query(project, path)}`, {
-      method: 'PUT', body: JSON.stringify({path, content_base64: encode(new TextEncoder().encode(text ?? 'null')),
-        expected_revision: expectedRevision ?? revisions.get(path) ?? null}),
-    });
+    const result = await sendRaw<{revision: string}>(
+      ['workspace.write', workspace.project_id],
+      {
+        body: JSON.stringify({path, content_base64: encode(new TextEncoder().encode(text ?? 'null')),
+         expected_revision: expectedRevision ?? revisions.get(path) ?? null}),
+     },
+      `${query(project, path)}`,
+    );
     revisions.set(path, result.revision);
     // A native save has no Git commit. Keep this wire distinction explicit.
     return {path, commit_id: '', merged: false, conflicts: []};
   };
   const writeBinaryFile: typeof published.writeBinaryFile = async (project, path, bytes) => {
-    const result = await apiRawRequest<{revision: string}>(`${endpoint}/file?${query(project, path)}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        path,
-        content_base64: encode(bytes),
-        expected_revision: revisions.get(path) ?? null,
-      }),
-    });
+    const result = await sendRaw<{revision: string}>(
+      ['workspace.write', workspace.project_id],
+      {
+        body: JSON.stringify({
+          path,
+          content_base64: encode(bytes),
+          expected_revision: revisions.get(path) ?? null,
+        }),
+      },
+      `${query(project, path)}`,
+    );
     revisions.set(path, result.revision);
     return {path, commit_id: '', merged: false, conflicts: []};
   };
   async function operation(project: string, action: string, path: string, destination?: string) {
-    return apiRawRequest(`${endpoint}/files?${query(project, path)}`, {
-      method: 'POST', body: JSON.stringify({action, path, destination}),
-    });
+    return sendRaw(
+      ['workspace.change', workspace.project_id],
+      {
+        body: JSON.stringify({action, path, destination}),
+     },
+      `${query(project, path)}`,
+    );
   }
   const mkdir: typeof published.mkdir = async (project, path) => { await operation(project, 'mkdir', path); return {path}; };
   const moveFile: typeof published.moveFile = async (project, path, destination) => {

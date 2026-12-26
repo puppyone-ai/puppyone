@@ -4,15 +4,8 @@ import { useState } from 'react';
 import useSWR from 'swr';
 import Link from 'next/link';
 import { useAuth } from '@/contexts/SupabaseAuthProvider';
-import { accessRequest } from './api';
+import { access, type AgentConnectionReview } from './api';
 import styles from './lifecycle.module.css';
-
-interface AgentConnectionReview {
-  id: string; name: string; state: 'pending' | 'approved' | 'rejected' | 'expired' | 'revoked';
-  project_name: string; grant_seconds: number;
-}
-
-const endpoint = (connection: string) => `/api/v1/agent-links/connections/${encodeURIComponent(connection)}`;
 
 const outcomes: Record<Exclude<AgentConnectionReview['state'], 'pending'>, { title: string; detail: string }> = {
   approved: { title: 'Connected', detail: 'You can go back to your agent. Remove it any time from Share.' },
@@ -39,7 +32,7 @@ export function AgentConnectApproval({ connectionId }: { connectionId: string })
 
 function Review({ connectionId, userId }: { connectionId: string; userId: string }) {
   const { data, error, mutate } = useSWR(['agent-connection', userId, connectionId],
-    () => accessRequest<AgentConnectionReview>('GET', `${endpoint(connectionId)}/review`),
+    () => access.review(connectionId),
     { revalidateOnFocus: false, shouldRetryOnError: false });
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -49,7 +42,7 @@ function Review({ connectionId, userId }: { connectionId: string; userId: string
     setBusy(true);
     setFailed(false);
     try {
-      await mutate(await accessRequest<AgentConnectionReview>('POST', `${endpoint(connectionId)}/decision`, { decision }),
+      await mutate(await access.decideLink(connectionId, decision),
         { revalidate: false });
     } catch {
       setFailed(true);

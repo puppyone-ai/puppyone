@@ -1,4 +1,4 @@
-import { get, post } from '@/lib/apiClient';
+import { json as sendJson } from '@/client/bindings/api';
 
 /** A single conflict record carried inside a pending row.
  * Mirrors backend ``ConflictRecord`` in
@@ -64,18 +64,14 @@ export interface ResolveConflictResponse {
 }
 
 export function listPendingConflicts(projectId: string): Promise<PendingConflictSummary[]> {
-  return get<PendingConflictSummary[]>(
-    `/api/v1/content/${encodeURIComponent(projectId)}/conflicts/pending`,
-  );
+  return sendJson<PendingConflictSummary[]>(['published.conflicts', projectId]);
 }
 
 export function getPendingConflict(
   projectId: string,
   pendingConflictId: string,
 ): Promise<PendingConflictDetail> {
-  return get<PendingConflictDetail>(
-    `/api/v1/content/${encodeURIComponent(projectId)}/conflicts/${encodeURIComponent(pendingConflictId)}`,
-  );
+  return sendJson<PendingConflictDetail>(['published.conflict', projectId, pendingConflictId]);
 }
 
 export function resolveConflict(
@@ -83,9 +79,9 @@ export function resolveConflict(
   pendingConflictId: string,
   body: ResolveConflictRequest,
 ): Promise<ResolveConflictResponse> {
-  return post<ResolveConflictResponse>(
-    `/api/v1/content/${encodeURIComponent(projectId)}/conflicts/${encodeURIComponent(pendingConflictId)}/resolve`,
-    body,
+  return sendJson<ResolveConflictResponse>(
+    ['published.resolve', projectId, pendingConflictId],
+    { body: JSON.stringify(body) },
   );
 }
 

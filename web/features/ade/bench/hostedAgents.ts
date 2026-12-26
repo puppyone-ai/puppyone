@@ -3,7 +3,7 @@
  * member's own CLIs (Codex, Claude Code, GitHub Copilot) live in
  * `features/ade/byo`.
  */
-import { apiRawRequest } from '@/lib/apiClient';
+import { raw as sendRaw } from '@/client/bindings/api';
 
 export type HostedReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'max';
 
@@ -34,7 +34,7 @@ function text(value: unknown): string | null {
 
 export async function listProjectAgentConfigs(projectId: string): Promise<ProjectAgentConfig[]> {
   const items = unwrapEnvelope(
-    await apiRawRequest<unknown>(`/api/v1/agent-config/?project_id=${encodeURIComponent(projectId)}`),
+    await sendRaw<unknown>(['agents.list'], undefined, `project_id=${encodeURIComponent(projectId)}`),
   );
   if (!Array.isArray(items)) return [];
   return items

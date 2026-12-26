@@ -10,7 +10,8 @@
  * Backend: /api/v1/upload/*, /api/v1/imports, and legacy /api/v1/ingest/*
  */
 
-import { apiRequest, getAccessToken } from './apiClient';
+import { getAccessToken } from '@/client/browser/http';
+import { json as sendJson } from '@/client/bindings/api';
 
 
 // === Enums ===
@@ -223,7 +224,7 @@ export function getStatusDisplayText(status: IngestStatus | 'uploading'): string
  * Get ingest service health status
  */
 export async function getIngestHealth(): Promise<IngestHealthResponse> {
-  return apiRequest<IngestHealthResponse>('/api/v1/ingest/health');
+  return sendJson<IngestHealthResponse>(['ingest.health']);
 }
 
 /**
@@ -307,14 +308,16 @@ function _importJobStatusToIngestStatus(
 export async function submitSaaSIngest(
   params: SaaSIngestParams
 ): Promise<IngestSubmitResponse> {
-  const job = await apiRequest<ImportJobCompatResponse>('/api/v1/imports', {
-    method: 'POST',
-    body: JSON.stringify({
-      project_id: params.projectId,
-      source_url: params.url,
-      name: params.name,
-    }),
-  });
+  const job = await sendJson<ImportJobCompatResponse>(
+    ['imports.create'],
+    {
+      body: JSON.stringify({
+        project_id: params.projectId,
+        source_url: params.url,
+        name: params.name,
+      }),
+    },
+  );
 
   return {
     items: [{
@@ -334,9 +337,7 @@ export async function getIngestTask(
   taskId: string,
   sourceType: SourceType
 ): Promise<IngestTaskResponse> {
-  return apiRequest<IngestTaskResponse>(
-    `/api/v1/ingest/tasks/${taskId}?source_type=${sourceType}`
-  );
+  return sendJson<IngestTaskResponse>(['ingest.read', taskId], undefined, `source_type=${sourceType}`);
 }
 
 /**
@@ -345,10 +346,12 @@ export async function getIngestTask(
 export async function batchGetIngestTasks(
   tasks: BatchTaskQuery[]
 ): Promise<BatchTaskResponse> {
-  return apiRequest<BatchTaskResponse>('/api/v1/ingest/tasks/batch', {
-    method: 'POST',
-    body: JSON.stringify({ tasks }),
-  });
+  return sendJson<BatchTaskResponse>(
+    ['ingest.batch'],
+    {
+      body: JSON.stringify({ tasks }),
+    },
+  );
 }
 
 /**
@@ -358,9 +361,7 @@ export async function cancelIngestTask(
   taskId: string,
   sourceType: SourceType
 ): Promise<void> {
-  await apiRequest(`/api/v1/ingest/tasks/${taskId}?source_type=${sourceType}`, {
-    method: 'DELETE',
-  });
+  await sendJson(['ingest.remove', taskId], undefined, `source_type=${sourceType}`);
 }
 
 // === Polling Helper ===

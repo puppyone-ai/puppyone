@@ -1,5 +1,5 @@
 import { loadClient, loadedClient, type Client } from '../bindings/runtime';
-import { apiRawRequest } from '@/lib/apiClient';
+import { raw } from '../bindings/api';
 
 export interface PersonalComputerRow {
   deviceId: string;
@@ -132,7 +132,7 @@ export function watchPersonalComputers(owner: string, publish: (snapshot: Invent
     let again = false;
     let received = false;
     try {
-      const payload = await apiRawRequest<unknown>('/api/v1/hosts', {
+      const payload = await raw<unknown>(['computers.list'], {
         signal, cache: 'no-store', timeoutMs: 12000,
       });
       if (signal.aborted) return;

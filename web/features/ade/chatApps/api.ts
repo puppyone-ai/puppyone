@@ -5,7 +5,8 @@
  * Reading needs AGENT_READ, everything else AGENT_MANAGE. No route returns a
  * customer secret, and none is kept here after it is sent.
  */
-import { apiRawRequest } from '@/lib/apiClient';
+import { raw as sendRaw } from '@/client/bindings/api';
+import type { Operation } from '@/client/bindings/operations';
 
 export type ChatPlatform = 'telegram' | 'slack' | 'wecom';
 export const CHAT_PLATFORMS: readonly ChatPlatform[] = ['telegram', 'slack', 'wecom'];
@@ -160,14 +161,9 @@ export function parseChatsOverview(raw: unknown): ChatsOverview {
   };
 }
 
-const base = (projectId: string) => `/api/v1/projects/${encodeURIComponent(projectId)}/chat-apps`;
-const seg = (value: string) => encodeURIComponent(value);
-
-async function call<T>(endpoint: string, init?: { method: string; body?: unknown }): Promise<T> {
-  const options = init
-    ? { method: init.method, ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }) }
-    : undefined;
-  return unwrap(await apiRawRequest<unknown>(endpoint, options)) as T;
+async function call<T>(action: Operation, input?: { body: unknown }, query = ''): Promise<T> {
+  const options = input && { body: JSON.stringify(input.body) };
+  return unwrap(await sendRaw<unknown>(action, options, query)) as T;
 }
 
 export interface SlackOrigin {
@@ -199,34 +195,32 @@ export function slackMessage(text: string): string {
 
 export const chatAppsApi = {
   async origins(projectId: string, sessionId?: string) {
-    const sessions = `${base(projectId)}/sessions`;
-    return slackOrigins(await call(sessionId ? `${sessions}?session_id=${seg(sessionId)}` : sessions));
+    const query = sessionId ? 'session_id=' + encodeURIComponent(sessionId) : '';
+    return slackOrigins(await call(['apps.origins', projectId], undefined, query));
   },
   remove(projectId: string, conversationId: string): Promise<void> {
-    return call(`${base(projectId)}/conversations/${seg(conversationId)}`, { method: 'DELETE' });
+    return call(['apps.remove', projectId, conversationId]);
   },
   async chats(projectId: string): Promise<ChatsOverview> {
-    return parseChatsOverview(await apiRawRequest<unknown>(base(projectId)));
+    return parseChatsOverview(await sendRaw<unknown>(['apps.list', projectId]));
   },
   /** Telegram and WeCom wait for a knock; Slack installs once per workspace. */
   start(projectId: string, platform: ChatPlatform, connectionId?: string | null): Promise<ChatStarted> {
-    return call(`${base(projectId)}/links`, {
-      method: 'POST',
+    return call(['apps.link', projectId], {
       body: connectionId ? { platform, connection_id: connectionId } : { platform },
     });
   },
   link(projectId: string, linkId: string): Promise<ChatLink> {
-    return call(`${base(projectId)}/links/${seg(linkId)}`);
+    return call(['apps.checkLink', projectId, linkId]);
   },
   /** WeCom: the bot's ID and secret, sent once and never read back. */
   connect(projectId: string, botId: string, secret: string): Promise<ChatConnection> {
-    return call(`${base(projectId)}/connections`, {
-      method: 'POST',
+    return call(['apps.connect', projectId], {
       body: { platform: 'wecom', bot_id: botId.trim(), secret: secret.trim() },
     });
   },
   async channels(projectId: string, connectionId: string): Promise<SlackChannels> {
-    const raw = await call<Partial<SlackChannels>>(`${base(projectId)}/connections/${seg(connectionId)}/channels`);
+    const raw = await call<Partial<SlackChannels>>(['apps.channels', projectId, connectionId]);
     return {
       connection_id: raw.connection_id ?? connectionId,
       workspace_name: raw.workspace_name ?? '',
@@ -244,8 +238,7 @@ export const chatAppsApi = {
     locale: string,
   ): Promise<ChatConversation> {
     return conversation(
-      await call<ChatConversation>(`${base(projectId)}/conversations`, {
-        method: 'POST',
+      await call<ChatConversation>(['apps.bind', projectId], {
         body: {
           platform: 'slack',
           connection_id: connectionId,
@@ -258,8 +251,7 @@ export const chatAppsApi = {
   },
   async decide(projectId: string, chatId: string, allow: boolean): Promise<ChatConversation> {
     return conversation(
-      await call<ChatConversation>(`${base(projectId)}/conversations/${seg(chatId)}/decision`, {
-        method: 'POST',
+      await call<ChatConversation>(['apps.decide', projectId, chatId], {
         body: { decision: allow ? 'allow' : 'deny' },
       }),
     );

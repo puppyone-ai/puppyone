@@ -9,7 +9,7 @@ import { AdeMachinePool } from '@/features/ade/store/machinePool';
 import { makeRun, session } from '../agent/fixtures';
 
 const mocks = vi.hoisted(() => ({ raw: vi.fn(), stream: vi.fn(), runtime: {} as Record<string, unknown> }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: mocks.raw, apiStreamRequest: mocks.stream }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: mocks.raw, apiStreamRequest: mocks.stream }));
 vi.mock('@/features/ade/store/adeRuntime', () => ({ useAdeRuntime: () => mocks.runtime }));
 
 let ready = false;

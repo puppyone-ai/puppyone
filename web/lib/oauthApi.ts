@@ -1,5 +1,5 @@
 import { API_BASE_URL } from '@/config/api';
-import { getApiAccessToken } from './apiClient';
+import { getApiAccessToken } from '../client/browser/http';
 
 // ---------------------------------------------------------------------------
 // Generic types

@@ -11,7 +11,7 @@
  * Access 页（mcpEndpointsApi + /api/v1/mcp-endpoints）管理。
  */
 
-import { get, post, put, del } from './apiClient';
+import { json as sendJson } from '@/client/bindings/api';
 
 // ============================================
 // 类型定义
@@ -131,7 +131,7 @@ export interface ToolUpdateRequest {
  * 获取当前用户的所有 Tool
  */
 export async function getTools(skip = 0, limit = 100): Promise<Tool[]> {
-  return get<Tool[]>(`/api/v1/tools/?skip=${skip}&limit=${limit}`);
+  return sendJson<Tool[]>(['tools.list'], undefined, `skip=${skip}&limit=${limit}`);
 }
 
 /**
@@ -142,30 +142,28 @@ export async function getToolsByPath(
   skip = 0,
   limit = 1000
 ): Promise<Tool[]> {
-  return get<Tool[]>(
-    `/api/v1/tools/by-path/${path}?skip=${skip}&limit=${limit}`
-  );
+  return sendJson<Tool[]>(['tools.byPath', path], undefined, `skip=${skip}&limit=${limit}`);
 }
 
 /**
  * 获取指定 project 下的所有 Tool（聚合所有节点）
  */
 export async function getToolsByProjectId(projectId: string): Promise<Tool[]> {
-  return get<Tool[]>(`/api/v1/tools/by-project/${projectId}`);
+  return sendJson<Tool[]>(['tools.byProject', projectId]);
 }
 
 /**
  * 获取单个 Tool
  */
 export async function getTool(toolId: number): Promise<Tool> {
-  return get<Tool>(`/api/v1/tools/${toolId}`);
+  return sendJson<Tool>(['tools.read', String(toolId)]);
 }
 
 /**
  * 创建 Tool
  */
 export async function createTool(request: ToolCreateRequest): Promise<Tool> {
-  return post<Tool>('/api/v1/tools/', request);
+  return sendJson<Tool>(['tools.create'], { body: JSON.stringify(request) });
 }
 
 /**
@@ -175,14 +173,14 @@ export async function updateTool(
   toolId: string,
   request: ToolUpdateRequest
 ): Promise<Tool> {
-  return put<Tool>(`/api/v1/tools/${toolId}`, request);
+  return sendJson<Tool>(['tools.update', toolId], { body: JSON.stringify(request) });
 }
 
 /**
  * 删除 Tool
  */
 export async function deleteTool(toolId: string): Promise<void> {
-  return del<void>(`/api/v1/tools/${toolId}`);
+  return sendJson<void>(['tools.remove', toolId]);
 }
 
 // ============================================

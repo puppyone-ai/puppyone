@@ -1,4 +1,4 @@
-import { apiRequest } from './apiClient';
+import { json as sendJson } from '@/client/bindings/api';
 import type { ProjectInfo } from './projectsApi';
 
 export type TemplateRegistryMode = 'disabled' | 'builtin' | 'remote';
@@ -63,7 +63,7 @@ export interface TemplateInstantiation {
 }
 
 export async function getTemplateRegistryStatus(): Promise<TemplateRegistryStatus> {
-  return apiRequest<TemplateRegistryStatus>('/api/v1/templates/status');
+  return sendJson<TemplateRegistryStatus>(['templates.status']);
 }
 
 export async function getTemplateCatalog(options?: {
@@ -78,13 +78,11 @@ export async function getTemplateCatalog(options?: {
   if (options?.cursor) params.set('cursor', options.cursor);
   if (options?.limit) params.set('limit', String(options.limit));
   const query = params.size ? `?${params.toString()}` : '';
-  return apiRequest<TemplateCatalog>(`/api/v1/templates${query}`);
+  return sendJson<TemplateCatalog>(['templates.list'], undefined, query);
 }
 
 export async function getTemplate(templateId: string): Promise<TemplateDetail> {
-  return apiRequest<TemplateDetail>(
-    `/api/v1/templates/${encodeURIComponent(templateId)}`,
-  );
+  return sendJson<TemplateDetail>(['templates.read', templateId]);
 }
 
 export async function instantiateTemplate(
@@ -99,18 +97,17 @@ export async function instantiateTemplate(
   },
 ): Promise<TemplateInstantiation> {
   const { idempotencyKey, ...payload } = input;
-  return apiRequest<TemplateInstantiation>(
-    `/api/v1/templates/${encodeURIComponent(templateId)}/instantiate`,
+  return sendJson<TemplateInstantiation>(
+    ['templates.instantiate', templateId],
     {
-      method: 'POST',
       headers: {
         'Idempotency-Key': idempotencyKey,
       },
-      body: JSON.stringify(payload),
-      // A remote immutable release may need to be downloaded and verified
-      // before the Project is provisioned. Keep the normal API timeout short
-      // everywhere else while allowing this explicit operation more time.
-      timeoutMs: 90_000,
-    },
+        body: JSON.stringify(payload),
+        // A remote immutable release may need to be downloaded and verified
+        // before the Project is provisioned. Keep the normal API timeout short
+        // everywhere else while allowing this explicit operation more time.
+        timeoutMs: 90_000,
+      },
   );
 }

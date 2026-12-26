@@ -99,8 +99,8 @@ vi.mock('@/lib/organizationsApi', async original => ({
   ...(await original<typeof import('@/lib/organizationsApi')>()),
   getMembers: vi.fn(async () => [{ user_id: mocks.userId, role: 'owner', display_name: 'Owner' }]),
 }));
-vi.mock('@/lib/apiClient', async original => ({
-  ...(await original<typeof import('@/lib/apiClient')>()),
+vi.mock('@/client/browser/http', async original => ({
+  ...(await original<typeof import('@/client/browser/http')>()),
   apiRawRequest: mocks.apiRaw,
   apiStreamRequest: mocks.apiStream,
 }));

@@ -85,7 +85,7 @@ export function createCloudWorkspaceFiles(workspace: CloudWorkspaceSession, asse
         }
         const parameters = await query(path);
         if (!path) workspace.setFilesPhase();
-        const result = await workspace.request<{ entries: WorkspaceEntry[] }>(`/files?${parameters}`);
+        const result = await workspace.request<{ entries: WorkspaceEntry[] }>('workspace.list', String(parameters));
         const value = { entries: result.entries.map(entry => map(entry, path)) };
         if (epoch === cacheEpoch) {
           directories.set(path, value);
@@ -118,7 +118,7 @@ export function createCloudWorkspaceFiles(workspace: CloudWorkspaceSession, asse
   async function read(path: string) {
     let pending = reads.get(path);
     if (!pending) {
-      pending = (async () => workspace.request<WorkspaceFileReply>(`/file?${await query(path)}`))();
+      pending = (async () => workspace.request<WorkspaceFileReply>('workspace.read', String(await query(path))))();
       reads.set(path, pending);
       void pending
         .finally(() => {
@@ -142,8 +142,7 @@ export function createCloudWorkspaceFiles(workspace: CloudWorkspaceSession, asse
     if (base && (base.workspace !== row.id || base.generation !== row.generation)) {
       throw failure('The file belongs to a different workspace generation. Reload before saving.');
     }
-    const result = await workspace.request<{ revision: string }>(`/file?${await query(path)}`, {
-      method: 'PUT',
+    const result = await workspace.request<{ revision: string }>('workspace.write', String(await query(path)), {
       body: JSON.stringify({
         path,
         content_base64: encodeWorkspaceBytes(bytes),
@@ -160,15 +159,14 @@ export function createCloudWorkspaceFiles(workspace: CloudWorkspaceSession, asse
   async function uploadFile(path: string, file: File) {
     if (file.size > 1_000_000_000) throw failure('File exceeds the 1 GB upload limit.', 413);
     const uploadId = crypto.randomUUID();
-    const url = `/file?${await query(path)}`;
+    const parameters = String(await query(path));
     const chunkSize = 4 * 1024 * 1024;
     try {
       for (let offset = 0; offset < file.size; offset += chunkSize) {
         const end = Math.min(offset + chunkSize, file.size);
         const bytes = await file.slice(offset, end).arrayBuffer();
         assertCurrent();
-        const receipt = await workspace.request<{ size: number; revision?: string }>(url, {
-          method: 'PUT',
+        const receipt = await workspace.request<{ size: number; revision?: string }>('workspace.write', parameters, {
           body: JSON.stringify({
             path, upload_id: uploadId, total_bytes: file.size, offset,
             content_base64: encodeWorkspaceBytes(new Uint8Array(bytes)),
@@ -188,8 +186,7 @@ export function createCloudWorkspaceFiles(workspace: CloudWorkspaceSession, asse
     writeBytes(path, new TextEncoder().encode(content), baseline);
 
   async function change(action: 'mkdir' | 'move' | 'remove', path: string, destination?: string) {
-    await workspace.request(`/files?${await query(path)}`, {
-      method: 'POST',
+    await workspace.request('workspace.change', String(await query(path)), {
       body: JSON.stringify({ action, path, ...(destination ? { destination } : {}) }),
     });
     invalidatePaths(destination ? [path, destination] : [path]);

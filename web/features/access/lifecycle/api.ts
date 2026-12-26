@@ -1,4 +1,4 @@
-import { apiRawRequest } from '@/lib/apiClient';
+import { raw } from '@/client/bindings/api';
 import { API_BASE_URL } from '@/config/api';
 
 export interface Registration { id: string; name: string; state: string }
@@ -13,15 +13,38 @@ export interface Invitation {
   workbench_id?: string; capabilities: string[]; channels: string[];
   expires_at: string; max_approvals: number;
 }
-export const projectAccess = (project: string) => `/api/v1/projects/${encodeURIComponent(project)}/access`;
-export const accessRequest = <T>(method: string, endpoint: string, body?: unknown, signal?: AbortSignal) =>
-  apiRawRequest<T>(endpoint, { method, body: body === undefined ? undefined : JSON.stringify(body), signal, redirect: 'error' });
+export interface AgentConnectionReview {
+  id: string; name: string; state: 'pending' | 'approved' | 'rejected' | 'expired' | 'revoked';
+  project_name: string; grant_seconds: number;
+}
+
+type Decision = { decision: 'approve' | 'reject'; single_session?: boolean; expires_at?: string };
+const data = (value: unknown) => ({ body: JSON.stringify(value) });
+
+export const access = {
+  registrations: () => raw<Registration[]>(['access.registrations']),
+  requested: (id: string) => raw<AccessRecord[]>(['access.requested', id]),
+  apply: (input: { id: string; registration_id: string; invitation: string }) =>
+    raw<AccessRecord>(['access.apply'], data(input)),
+  invite: (project: string, invitation: Invitation) => raw(['access.invite', project], data(invitation)),
+  revoke: (project: string, id: string) => raw(['access.revoke', project, id]),
+  decide: (project: string, id: string, decision: Decision) =>
+    raw(['access.decide', project, id], data(decision)),
+  update: (project: string, id: string, grant: { state: 'active' | 'suspended' | 'revoked' }) =>
+    raw(['access.update', project, id], data(grant)),
+  disconnect: (project: string, id: string) => raw(['access.disconnect', project, id]),
+  review: (id: string) => raw<AgentConnectionReview>(['links.review', id]),
+  decideLink: (id: string, decision: Decision['decision']) =>
+    raw<AgentConnectionReview>(['links.decide', id], data({ decision })),
+};
 
 export async function loadAccess(project: string, signal?: AbortSignal) {
-  const [invitations, requests, grants, sessions] = await Promise.all(
-    ['invitations', 'requests', 'grants', 'sessions'].map(collection =>
-      accessRequest<AccessRecord[]>('GET', `${projectAccess(project)}/${collection}`, undefined, signal)),
-  );
+  const [invitations, requests, grants, sessions] = await Promise.all([
+    raw<AccessRecord[]>(['access.invitations', project], { signal }),
+    raw<AccessRecord[]>(['access.requests', project], { signal }),
+    raw<AccessRecord[]>(['access.grants', project], { signal }),
+    raw<AccessRecord[]>(['access.sessions', project], { signal }),
+  ]);
   return { invitations, requests, grants, sessions };
 }
 

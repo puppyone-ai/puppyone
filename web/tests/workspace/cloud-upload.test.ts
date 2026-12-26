@@ -16,7 +16,8 @@ describe('Cloud computer upload', () => {
     const workspace = {
       ensure: async () => ({ generation: 'one' }),
       forgetOpening: vi.fn(),
-      request: async (url: string, options: RequestInit) => {
+      request: async (action: string, url: string, options: RequestInit) => {
+        expect(action).toBe('workspace.write');
         expect(url).toContain('generation=one');
         const body = JSON.parse(options.body as string);
         offsets.push(body.offset);

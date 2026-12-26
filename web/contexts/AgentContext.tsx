@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react';
 import { type SavedAgent, type AgentType, type TriggerType, type TriggerConfig, type ExternalConfig } from '@/components/AgentRail';
-import { post, get, put, del } from '@/lib/apiClient';
+import { agentConfigurations } from '@/client/application/agentConfigurations';
 import { bootstrapSynchronizeBindings } from '@/lib/synchronizeApi';
 import { stat } from '@/lib/contentTreeApi';
 
@@ -213,7 +213,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
     }
 
     try {
-      const agents = await get<Array<{
+      const agents = await agentConfigurations.list<Array<{
         id: string;
         name: string;
         icon: string;
@@ -235,7 +235,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
           node_name?: string;
           node_type?: string;
         }>;
-      }>>(`/api/v1/agent-config/?project_id=${projectId}`);
+      }>>(projectId);
 
       const hasInlineNodeInfo = agents.every(a =>
         (a.bash_accesses || []).every(b => b.node_name !== undefined)
@@ -394,7 +394,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
       } else {
         // 尝试从后端加载
         try {
-          const data = await get<{
+          const data = await agentConfigurations.details<{
             id: string;
             name: string;
             icon: string;
@@ -404,7 +404,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
               path: string;
               readonly: boolean;
             }>;
-          }>(`/api/v1/agent-config/${agentId}`);
+          }>(agentId);
           
           const bashAccesses = data.bash_accesses || [];
           
@@ -440,7 +440,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
       let agentId: string;
 
       if (editingAgentId) {
-        await put<unknown>(`/api/v1/agent-config/${editingAgentId}`, {
+        await agentConfigurations.save(editingAgentId, {
           name,
           icon,
           type: draftType,
@@ -450,7 +450,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
           task_path: draftTaskNodeId,
           external_config: draftExternalConfig,
         });
-        await put<unknown>(`/api/v1/agent-config/${editingAgentId}/bash`, bashAccesses);
+        await agentConfigurations.configureShell(editingAgentId, bashAccesses);
         agentId = editingAgentId;
         
         // 更新本地 state
@@ -476,7 +476,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
         if (!projectId) {
           throw new Error('projectId is required to create agent');
         }
-        const response = await post<{
+        const response = await agentConfigurations.create<{
           id: string;
           name: string;
           icon: string;
@@ -488,7 +488,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
           task_path?: string;
           external_config?: ExternalConfig;
           bash_accesses: Array<{ id: string; path: string }>;
-        }>('/api/v1/agent-config/', {
+        }>({
           name,
           icon,
           type: draftType,
@@ -559,7 +559,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
       let nodePath: string = targetNode.path;
 
       if (params.provider === 'mcp') {
-        const result = await post<{ id: string }>('/api/v1/mcp-endpoints', {
+        const result = await agentConfigurations.createMcp({
           project_id: projectId,
           path: nodePath,
           name: (params.config?.name as string) || 'MCP Endpoint',
@@ -568,7 +568,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
         });
         syncId = result.id || null;
       } else if (params.provider === 'sandbox') {
-        const result = await post<{ id: string }>('/api/v1/sandbox-endpoints', {
+        const result = await agentConfigurations.createSandbox({
           project_id: projectId,
           path: nodePath,
           name: (params.config?.name as string) || 'Sandbox',
@@ -629,7 +629,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
   const deleteAgent = useCallback(async (agentId: string) => {
     try {
       // 调用后端 API 删除
-      await del(`/api/v1/agent-config/${agentId}`);
+      await agentConfigurations.remove(agentId);
       
       // 更新前端状态
       setSavedAgents(prev => {
@@ -656,7 +656,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
   const updateAgentInfo = useCallback(async (agentId: string, name: string, icon: string) => {
     try {
       // 调用后端 API 更新
-      await put(`/api/v1/agent-config/${agentId}`, { name, icon });
+      await agentConfigurations.save(agentId, { name, icon });
       
       // 更新前端状态
       setSavedAgents(prev => prev.map(a => 
@@ -679,7 +679,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
       }));
       
       // 调用后端 API 更新资源权限
-      await put<unknown>(`/api/v1/agent-config/${agentId}/bash`, bashAccesses);
+      await agentConfigurations.configureShell(agentId, bashAccesses);
       
       // 更新前端状态
       setSavedAgents(prev => prev.map(a => 

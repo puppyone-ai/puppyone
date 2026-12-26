@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({ token: vi.fn(), head: vi.fn(), history: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ getApiAccessToken: api.token }));
+vi.mock('@/client/browser/http', () => ({ getApiAccessToken: api.token }));
 vi.mock('@/lib/contentTreeApi', () => ({ getProjectHead: api.head, getProjectHistory: api.history }));
 import { subscribeVersionNotifications, _resetAllForTests } from '@/lib/versionWebSocketClient';
 

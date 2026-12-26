@@ -17,7 +17,7 @@ import { forgetPlatformsForTest, rememberPlatforms } from '@/features/ade/chatAp
 import { resetWorkspacePreferencesForTests, setAdeLanguage } from '@/lib/workspacePreferences';
 
 const api = vi.hoisted(() => ({ raw: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: api.raw }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: api.raw }));
 
 const SLACK_WS = { id: 'w1', platform: 'slack', display_name: 'Acme', status: 'active', linked_me: true } as const;
 

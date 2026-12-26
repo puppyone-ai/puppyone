@@ -20,8 +20,8 @@ vi.mock('@/lib/projectsApi', async original => ({
   ...(await original<typeof import('@/lib/projectsApi')>()),
   createProject: api.create, getProjects: api.list, updateProject: api.update,
 }));
-vi.mock('@/lib/apiClient', async original => ({
-  ...(await original<typeof import('@/lib/apiClient')>()), apiRawRequest: api.raw, apiRequest: vi.fn(async () => []),
+vi.mock('@/client/browser/http', async original => ({
+  ...(await original<typeof import('@/client/browser/http')>()), apiRawRequest: api.raw, apiRequest: vi.fn(async () => []),
 }));
 vi.mock('@/features/ade/livery/LiveryBanner', () => ({ LiveryBanner: () => null }));
 vi.mock('@/features/ade/drawer/ContextDrawer', () => ({ ContextDrawer: () => null }));

@@ -6,7 +6,7 @@ const ports = fileURLToPath(new URL('./agent-workbench.ports.tsx', import.meta.u
 export default defineConfig({
   root,
   resolve: { alias: [
-    ...['@/contexts/SupabaseAuthProvider', '@/contexts/AgentContext', '@/lib/hooks/useOnboarding', '@/lib/hooks/useData', '@/lib/apiClient']
+    ...['@/contexts/SupabaseAuthProvider', '@/contexts/AgentContext', '@/lib/hooks/useOnboarding', '@/lib/hooks/useData', '@/client/browser/http']
       .map(find => ({ find, replacement: ports })),
     { find: '@', replacement: root },
   ] },

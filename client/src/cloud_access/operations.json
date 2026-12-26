@@ -27,6 +27,7 @@
   "agents.remove": ["DELETE", "/api/v1/agent-config/{agent}"],
   "agents.configureShell": ["PUT", "/api/v1/agent-config/{agent}/bash"],
   "agents.executions": ["GET", "/api/v1/agent-config/{agent}/executions"],
+  "projects.list": ["GET", "/api/v1/projects"],
   "projects.create": ["POST", "/api/v1/projects"],
   "projects.read": ["GET", "/api/v1/projects/{project}"],
   "projects.update": ["PUT", "/api/v1/projects/{project}"],

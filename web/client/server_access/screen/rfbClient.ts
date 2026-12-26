@@ -1,8 +1,7 @@
 'use client';
 
 import { API_BASE_URL } from '@/config/api';
-import { apiRawRequest } from '@/lib/apiClient';
-import { workspaceEndpoint } from '@/lib/workspaceFiles';
+import { raw as sendRaw } from '@/client/bindings/api';
 import type { RfbCommand } from './keys';
 import {
   ENC_COMPRESS_LEVEL_2,
@@ -57,11 +56,13 @@ export function buildScreenWebSocketUrl(projectId: string): string {
 }
 
 export async function requestScreenSession(projectId: string, signal?: AbortSignal): Promise<ScreenSessionTicket> {
-  return apiRawRequest<ScreenSessionTicket>(`${workspaceEndpoint(projectId)}/screen/session`, {
-    method: 'POST',
-    signal,
-    timeoutMs: 90_000,
-  });
+  return sendRaw<ScreenSessionTicket>(
+    ['screens.admit', projectId],
+    {
+      signal,
+      timeoutMs: 90_000,
+    },
+  );
 }
 
 class SocketByteReader {

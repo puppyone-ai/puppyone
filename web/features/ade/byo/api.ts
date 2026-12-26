@@ -6,7 +6,7 @@
  * are discovered and run exclusively through the owner-only Host HTTP/SSE proxy
  * (`/api/v1/projects/{project_id}/host/*`).
  */
-import { apiRawRequest } from '@/lib/apiClient';
+import { raw as sendRaw } from '@/client/bindings/api';
 import { WebAgentClient, type HostCapabilitiesResponse } from '@/features/agent/runtime/client';
 
 /** The three cloud CLIs offered on cloud computers. */
@@ -158,10 +158,6 @@ function unwrap<T>(raw: unknown): T {
 const text = (value: unknown): string | null =>
   typeof value === 'string' && value.trim() ? value : null;
 
-export function agentComputeEndpoint(projectId: string): string {
-  return `/api/v1/projects/${encodeURIComponent(projectId)}/agent-compute`;
-}
-
 function parseWorkbench(raw: unknown): PersonalAgentWorkbench | null {
   const env = unwrap<Record<string, unknown> | null>(raw);
   const vm = env && typeof env === 'object' ? (env.personal_agent as Record<string, unknown>) : null;
@@ -261,15 +257,17 @@ export function parseDiscoveredCli(raw: unknown): DiscoveredCli | null {
 }
 
 export async function getAgentComputeStatus(projectId: string, signal?: AbortSignal): Promise<PersonalAgentWorkbench | null> {
-  return parseWorkbench(await apiRawRequest<unknown>(agentComputeEndpoint(projectId), { signal }));
+  return parseWorkbench(await sendRaw<unknown>(['compute.status', projectId], { signal }));
 }
 
 export async function openAgentCompute(projectId: string, signal?: AbortSignal): Promise<PersonalAgentWorkbench | null> {
   return parseWorkbench(
-    await apiRawRequest<unknown>(`${agentComputeEndpoint(projectId)}/open`, {
-      method: 'POST',
-      timeoutMs: 90_000, signal,
-    }),
+    await sendRaw<unknown>(
+      ['compute.open', projectId],
+      {
+        timeoutMs: 90_000, signal,
+      },
+    ),
   );
 }
 
@@ -343,7 +341,7 @@ export async function inspectCli(projectId: string, cli: CliProviderId): Promise
 export async function cloudCliCatalog(projectId: string): Promise<CliProviderId[]> {
   try {
     const raw = unwrap<{ agents?: { id?: string }[] }>(
-      await apiRawRequest(`${agentComputeEndpoint(projectId)}/catalog`, { timeoutMs: 5_000 }),
+      await sendRaw(['compute.catalog', projectId], { timeoutMs: 5_000 }),
     );
     if (Array.isArray(raw?.agents)) {
       return raw.agents.map(agent => parseCliAgentId(agent?.id)).filter((id): id is CliProviderId => id !== null);

@@ -6,22 +6,12 @@
  * All responses wrapped in { code: 0, message: "success", data: {...} }
  */
 
-import { apiRequest, getApiAccessToken } from './apiClient';
+import { json as sendJson, publishedBytes, signedResource } from '@/client/bindings/api';
 import {
   normalizeVersionCommitChange,
   type VersionChangeAction,
   type VersionChangeOp,
 } from './versionHistory';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:9090';
-
-function backendResourceUrl(path: string): string {
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  if (typeof window !== 'undefined') {
-    return `/api/backend${normalizedPath}`;
-  }
-  return `${API_BASE_URL.replace(/\/+$/, '')}${normalizedPath}`;
-}
 
 // === Types ===
 
@@ -138,17 +128,6 @@ export interface NodeListResponse {
 export function isVersionStorageIrrecoverableError(error: unknown): boolean {
   const value = error as { status?: number; detail?: { code?: string } } | null;
   return value?.status === 410 && value.detail?.code === 'VERSION_STORAGE_IRRECOVERABLE';
-}
-
-// === Unwrap helper ===
-// apiRequest already unwraps { code, message, data } envelope.
-// treeRequest is a simple alias for consistency.
-
-async function treeRequest<T>(
-  url: string,
-  options?: RequestInit & { timeoutMs?: number },
-): Promise<T> {
-  return apiRequest<T>(url, options);
 }
 
 // === TreeEntry → NodeInfo adapter ===
@@ -299,10 +278,7 @@ export async function listDir(
 ): Promise<NodeListResponse> {
   const params = new URLSearchParams();
   if (path) params.set('path', path);
-  const data = await treeRequest<{ entries: TreeEntry[] }>(
-    `/api/v1/content/${projectId}/ls?${params.toString()}`,
-    options,
-  );
+  const data = await sendJson<{ entries: TreeEntry[] }>(['published.list', projectId], options, `${params.toString()}`);
   const nodes = (data.entries || []).map(e => entryToNodeInfo(e, projectId));
   return { nodes, total: nodes.length };
 }
@@ -325,9 +301,7 @@ export async function readFile(
   signal?: AbortSignal,
 ): Promise<TreeCatResponse> {
   const params = new URLSearchParams({ path });
-  return treeRequest<TreeCatResponse>(
-    `/api/v1/content/${projectId}/cat?${params.toString()}`, { signal },
-  );
+  return sendJson<TreeCatResponse>(['published.read', projectId], { signal }, `${params.toString()}`);
 }
 
 /**
@@ -339,15 +313,8 @@ export async function fetchRawBlob(
   path: string,
   options: { pathBytes?: string; signal?: AbortSignal } = {},
 ): Promise<Blob> {
-  const token = await getApiAccessToken();
   const params = new URLSearchParams(options.pathBytes ? { path_bytes_b64: options.pathBytes } : { path });
-  const res = await fetch(backendResourceUrl(`/api/v1/content/${projectId}/raw?${params}`), {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    signal: options.signal,
-    cache: 'no-store',
-  });
-  if (!res.ok) throw new Error(`Failed to fetch raw file: ${res.status}`);
-  return res.blob();
+  return publishedBytes(projectId, params, options.signal);
 }
 
 /**
@@ -363,18 +330,15 @@ export async function getInlinePreviewUrl(
   path: string,
   options: { pathBytes?: string; signal?: AbortSignal } = {},
 ): Promise<string> {
-  const signed = await treeRequest<{ url: string; expires_at: number }>(
-    `/api/v1/content/${projectId}/inline/sign`,
+  const signed = await sendJson<{ url: string; expires_at: number }>(
+    ['published.signInline', projectId],
     {
-      method: 'POST',
       body: JSON.stringify(options.pathBytes ? { path_bytes_b64: options.pathBytes } : { path }),
       signal: options.signal,
     },
   );
 
-  return signed.url.startsWith('http')
-    ? signed.url
-    : backendResourceUrl(signed.url);
+  return signedResource(projectId, 'inline', signed.url);
 }
 
 /**
@@ -398,19 +362,14 @@ export async function downloadNode(
   projectId: string,
   path: string
 ): Promise<void> {
-  const signed = await treeRequest<{ url: string; expires_at: number }>(
-    `/api/v1/content/${projectId}/download/sign`,
+  const signed = await sendJson<{ url: string; expires_at: number }>(
+    ['published.signDownload', projectId],
     {
-      method: 'POST',
       body: JSON.stringify({ path }),
-    }
+    },
   );
 
-  // Build the absolute URL — the server returns a relative path so it
-  // works behind any deployment host.
-  const absoluteUrl = signed.url.startsWith('http')
-    ? signed.url
-    : backendResourceUrl(signed.url);
+  const absoluteUrl = signedResource(projectId, 'download', signed.url);
 
   // A hidden `<a download>` click — vs `window.location.assign(url)` —
   // keeps the user's current page intact (no SPA unmount, no scroll
@@ -438,9 +397,7 @@ export async function stat(
   signal?: AbortSignal,
 ): Promise<TreeStatResponse> {
   const params = new URLSearchParams({ path });
-  return treeRequest<TreeStatResponse>(
-    `/api/v1/content/${projectId}/stat?${params.toString()}`, { signal },
-  );
+  return sendJson<TreeStatResponse>(['published.stat', projectId], { signal }, `${params.toString()}`);
 }
 
 /**
@@ -455,9 +412,7 @@ export async function treeList(
   const params = new URLSearchParams();
   if (path) params.set('path', path);
   if (maxDepth >= 0) params.set('max_depth', String(maxDepth));
-  const data = await treeRequest<{ entries: TreeEntry[] }>(
-    `/api/v1/content/${projectId}/tree?${params.toString()}`
-  );
+  const data = await sendJson<{ entries: TreeEntry[] }>(['published.tree', projectId], undefined, `${params.toString()}`);
   return data.entries || [];
 }
 
@@ -476,10 +431,12 @@ export async function writeFile(
   const body: Record<string, any> = { path, content, node_type: nodeType };
   if (message) body.message = message;
   if (baseCommitId !== undefined) body.base_commit_id = baseCommitId;
-  return treeRequest<TreeWriteResponse>(`/api/v1/content/${projectId}/write`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
+  return sendJson<TreeWriteResponse>(
+    ['published.write', projectId],
+    {
+      body: JSON.stringify(body),
+    },
+  );
 }
 
 /**
@@ -519,10 +476,12 @@ export async function mkdir(
   projectId: string,
   path: string
 ): Promise<TreeMkdirResponse> {
-  return treeRequest<TreeMkdirResponse>(`/api/v1/content/${projectId}/mkdir`, {
-    method: 'POST',
-    body: JSON.stringify({ path }),
-  });
+  return sendJson<TreeMkdirResponse>(
+    ['published.mkdir', projectId],
+    {
+      body: JSON.stringify({ path }),
+    },
+  );
 }
 
 /**
@@ -537,10 +496,12 @@ export async function moveFile(
 ): Promise<TreeMvResponse> {
   const body: Record<string, any> = { old_path: oldPath, new_path: newPath };
   if (message) body.message = message;
-  return treeRequest<TreeMvResponse>(`/api/v1/content/${projectId}/mv`, {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
+  return sendJson<TreeMvResponse>(
+    ['published.move', projectId],
+    {
+      body: JSON.stringify(body),
+    },
+  );
 }
 
 /**
@@ -555,10 +516,12 @@ export async function removeFile(
   projectId: string,
   path: string
 ): Promise<TreeRmResponse> {
-  return treeRequest<TreeRmResponse>(`/api/v1/content/${projectId}/rm`, {
-    method: 'POST',
-    body: JSON.stringify({ path }),
-  });
+  return sendJson<TreeRmResponse>(
+    ['published.remove', projectId],
+    {
+      body: JSON.stringify({ path }),
+    },
+  );
 }
 
 /**
@@ -572,10 +535,12 @@ export async function bulkRemoveFiles(
   projectId: string,
   paths: string[],
 ): Promise<TreeBulkRmResponse> {
-  return treeRequest<TreeBulkRmResponse>(`/api/v1/content/${projectId}/rm`, {
-    method: 'POST',
-    body: JSON.stringify({ paths }),
-  });
+  return sendJson<TreeBulkRmResponse>(
+    ['published.remove', projectId],
+    {
+      body: JSON.stringify({ paths }),
+    },
+  );
 }
 
 // === Node convenience wrappers ===
@@ -819,9 +784,7 @@ export async function getVersionHistory(
     limit: String(limit),
     since_commit_id: sinceCommitId,
   });
-  const response = await treeRequest<VersionHistoryResponse>(
-    `/api/v1/content/${projectId}/commits?${params}`
-  );
+  const response = await sendJson<VersionHistoryResponse>(['published.commits', projectId], undefined, `${params}`);
   return normalizeHistoryResponse(response);
 }
 
@@ -836,15 +799,11 @@ export async function getVersionContent(
     commit_id: commitId,
   });
   if (options?.previewBytes) params.set('preview_bytes', String(options.previewBytes));
-  return treeRequest<FileVersionDetail>(
-    `/api/v1/content/${projectId}/commit-content?${params}`, { signal: options?.signal },
-  );
+  return sendJson<FileVersionDetail>(['published.commit', projectId], { signal: options?.signal }, `${params}`);
 }
 
 export function getProjectHead(projectId: string, signal?: AbortSignal) {
-  return treeRequest<{ project_id: string; head_commit_id: string }>(
-    `/api/v1/content/${encodeURIComponent(projectId)}/head`, { signal },
-  );
+  return sendJson<{ project_id: string; head_commit_id: string }>(['published.head', projectId], { signal });
 }
 
 /**
@@ -857,12 +816,11 @@ export async function rollbackToVersion(
   commitId: string,
   projectId: string
 ): Promise<RollbackResponse> {
-  return treeRequest<RollbackResponse>(
-    `/api/v1/content/${projectId}/rollback`,
+  return sendJson<RollbackResponse>(
+    ['published.rollback', projectId],
     {
-      method: 'POST',
       body: JSON.stringify({ target_commit_id: commitId }),
-    }
+    },
   );
 }
 
@@ -877,9 +835,7 @@ export async function diffVersions(
     from_commit_id: fromCommitId,
     to_commit_id: toCommitId,
   });
-  return treeRequest<DiffResponse>(
-    `/api/v1/content/${projectId}/diff?${params}`
-  );
+  return sendJson<DiffResponse>(['published.diff', projectId], undefined, `${params}`);
 }
 
 // === Project-level Version Commit History ===
@@ -941,9 +897,7 @@ export async function getProjectHistory(
     limit: String(limit),
     since_commit_id: sinceCommitId,
   });
-  const response = await treeRequest<VersionProjectHistoryResponse>(
-    `/api/v1/content/${projectId}/commits?${params}`
-  );
+  const response = await sendJson<VersionProjectHistoryResponse>(['published.commits', projectId], undefined, `${params}`);
   return normalizeHistoryResponse(response);
 }
 
@@ -989,10 +943,7 @@ export async function getNodeAuditLogs(
   // Backend route is GET /api/v1/nodes/{path:path}/audit-logs — the file path
   // is a path segment (slashes preserved, each segment escaped), not a query
   // param, and there is no per-node route under /content.
-  const encodedPath = filePath.split('/').map(encodeURIComponent).join('/');
-  return treeRequest<AuditLogListResponse>(
-    `/api/v1/nodes/${encodedPath}/audit-logs?${params}`
-  );
+  return sendJson<AuditLogListResponse>(['history.audit', filePath], undefined, `${params}`);
 }
 
 export async function getProjectAuditLogs(
@@ -1005,7 +956,5 @@ export async function getProjectAuditLogs(
     limit: String(limit),
     offset: String(offset),
   });
-  return treeRequest<ProjectAuditLogListResponse>(
-    `/api/v1/nodes/project-audit-logs?${params}`
-  );
+  return sendJson<ProjectAuditLogListResponse>(['history.project'], undefined, `${params}`);
 }

@@ -8,7 +8,7 @@ export default defineConfig({
   define: { 'process.env.NEXT_PUBLIC_DEFAULT_WORKSPACE_VIEW': JSON.stringify('ade') },
   resolve: { alias: [
     { find: /^\.\.\/store\/adeRuntime$/, replacement: ports },
-    { find: '@/lib/apiClient', replacement: ports },
+    { find: '@/client/browser/http', replacement: ports },
     { find: '@', replacement: root },
   ] },
   oxc: { jsx: { runtime: 'automatic' } },

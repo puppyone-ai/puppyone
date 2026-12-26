@@ -3,7 +3,7 @@ import { waitForCompute } from '@/features/ade/byo/byoTurn';
 import { createCloudWorkspaceSession } from '@/features/cloud-files/workspaceSession';
 
 const api = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: api }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: api }));
 
 const projectId = 'project-billing';
 const ready = { id: 'w', project_id: projectId, generation: 'g', state: 'running' };

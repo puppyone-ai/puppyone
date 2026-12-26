@@ -5,7 +5,7 @@ import type { AgentRun } from '@/features/agent/runtime/types';
 import { eventResponse, makeRun, session } from '../agent/fixtures';
 
 const api = vi.hoisted(() => ({ raw: vi.fn(), stream: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: api.raw, apiStreamRequest: api.stream }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: api.raw, apiStreamRequest: api.stream }));
 
 let library: AdeLibraryStore;
 let pool: AdeMachinePool;

@@ -1,7 +1,7 @@
 'use client';
 
 import { CommandBlock } from '@/features/files/components/access-points/connect-methods/CommandBlock';
-import { apiRequest } from '@/lib/apiClient';
+import { type GitCredentialIntent, issueGitCredential } from '@/client/application/gitCredentials';
 import { isSameCanonicalGitUrl } from '@/lib/gitRemote';
 import {
   sameRepositoryTarget,
@@ -10,23 +10,6 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 const GIT_CREDENTIAL_PATTERN = /^pwg_[A-Za-z0-9_-]{43}$/;
-
-type GitCredentialIntent = {
-  readonly operationKey: string;
-  readonly credential: string;
-  readonly mode: 'r' | 'rw';
-  readonly target: RepositoryTarget;
-};
-
-type GitCredentialIssueResult = {
-  readonly id: string;
-  readonly mode: 'r' | 'rw';
-  readonly remote: {
-    readonly url: string;
-    readonly target: RepositoryTarget;
-    readonly username: string;
-  };
-};
 
 type IssuedGitCredential = {
   id: string;
@@ -93,18 +76,7 @@ export function GitCredentialIssuePanel({
     setIssuing(true);
     setError(null);
     try {
-      const result = await apiRequest<GitCredentialIssueResult>(
-        `/api/v1/projects/${encodeURIComponent(target.project_id)}/git-credentials`,
-        {
-          method: 'POST',
-          headers: { 'Idempotency-Key': intent.operationKey },
-          body: JSON.stringify({
-            target: intent.target,
-            mode: intent.mode,
-            credential: intent.credential,
-          }),
-        },
-      );
+      const result = await issueGitCredential(intent);
       if (
         !GIT_CREDENTIAL_PATTERN.test(intent.credential)
         || result.remote.username !== 'x-puppyone-token'

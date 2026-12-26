@@ -569,7 +569,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
   it('loads files cleanly via published fallback on live 500 without retrying agent-config in a loop', async () => {
     setLeftSidebarLayout('default');
     mocks.apiRaw.mockImplementation(async (endpoint: string) => {
-      if (endpoint.includes('/api/v1/agent-config/')) {
+      if (endpoint.includes('/api/v1/agent-config?')) {
         return { code: 0, data: [{ id: 'agent-default', is_default: true }] };
       }
       if (endpoint.includes('/host/sessions')) {
@@ -649,7 +649,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
 
     // Agent config was fetched exactly ONCE (zero retry loop!)
     const agentConfigCalls = mocks.apiRaw.mock.calls.filter(c =>
-      String(c[0]).includes('/api/v1/agent-config/'),
+      String(c[0]).includes('/api/v1/agent-config?'),
     );
     expect(agentConfigCalls).toHaveLength(1);
 

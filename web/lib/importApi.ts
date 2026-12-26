@@ -5,7 +5,7 @@
  * then renders/polls job status; it never owns the import lifecycle.
  */
 
-import { del, get, post } from './apiClient';
+import { json as sendJson } from '@/client/bindings/api';
 
 // === Types ===
 
@@ -193,7 +193,7 @@ export function isImportJobTerminal(status: ImportJobStatus): boolean {
 }
 
 export function createImportJob(request: ImportJobCreateRequest): Promise<ImportJob> {
-  return post<ImportJob>('/api/v1/imports', request);
+  return sendJson<ImportJob>(['imports.create'], { body: JSON.stringify(request) });
 }
 
 export function getProjectImportJobs(
@@ -203,15 +203,15 @@ export function getProjectImportJobs(
   const params = new URLSearchParams({ project_id: projectId });
   if (options?.activeOnly) params.set('active_only', 'true');
   if (options?.limit) params.set('limit', String(options.limit));
-  return get<ImportJobListResponse>(`/api/v1/imports?${params.toString()}`);
+  return sendJson<ImportJobListResponse>(['imports.list'], undefined, `${params.toString()}`);
 }
 
 export function getImportJob(jobId: string): Promise<ImportJob> {
-  return get<ImportJob>(`/api/v1/imports/${encodeURIComponent(jobId)}`);
+  return sendJson<ImportJob>(['imports.read', jobId]);
 }
 
 export function cancelImportJob(jobId: string): Promise<ImportJob> {
-  return del<ImportJob>(`/api/v1/imports/${encodeURIComponent(jobId)}`);
+  return sendJson<ImportJob>(['imports.cancel', jobId]);
 }
 
 /**

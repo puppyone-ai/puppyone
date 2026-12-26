@@ -1,4 +1,4 @@
-import { get, post } from '@/lib/apiClient';
+import { json as sendJson } from '@/client/bindings/api';
 
 export type GitViewHealth = 'empty' | 'healthy' | 'history_degraded' | 'current_corrupt';
 
@@ -28,9 +28,7 @@ export interface GitViewHealthPayload {
 /** Health for the project-root Git remote — the user-visible mirror of the
  * canonical project tree. */
 export function getGitProjectHealth(projectId: string): Promise<GitViewHealthPayload> {
-  return get<GitViewHealthPayload>(
-    `/api/v1/projects/${encodeURIComponent(projectId)}/git-view/health`,
-  );
+  return sendJson<GitViewHealthPayload>(['git.health', projectId]);
 }
 
 export interface GitCacheRebuildVariant {
@@ -53,8 +51,5 @@ export interface GitCacheRebuildResponse {
  * one call so the next request hits a warm cache regardless of direction.
  * Requires Project management access. */
 export function rebuildGitProjectCache(projectId: string): Promise<GitCacheRebuildResponse> {
-  return post<GitCacheRebuildResponse>(
-    `/api/v1/projects/${encodeURIComponent(projectId)}/git-view/rebuild-cache`,
-    {},
-  );
+  return sendJson<GitCacheRebuildResponse>(['git.rebuild', projectId], { body: JSON.stringify({}) });
 }

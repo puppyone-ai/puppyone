@@ -1,4 +1,4 @@
-import { apiRawRequest, apiStreamRequest } from '@/lib/apiClient';
+import { raw as sendRaw, stream as openEvents } from '@/client/bindings/api';
 import { projectChatHistoryToRuns } from './chatHistory';
 import { readAgentEvents } from './events';
 import { AgentProtocolError } from './types';
@@ -34,10 +34,6 @@ function unwrapSessions(value: unknown): AgentSession[] {
     return (unwrapped as { sessions: AgentSession[] }).sessions;
   }
   return [];
-}
-
-export function projectHostEndpoint(projectId: string): string {
-  return `/api/v1/projects/${encodeURIComponent(projectId)}/host`;
 }
 
 function validRunContent(run: AgentRun) {
@@ -77,10 +73,6 @@ export interface HostCapabilitiesResponse {
 export class WebAgentClient {
   constructor(readonly projectId: string, readonly agentId: string = '') {}
 
-  private get base(): string {
-    return projectHostEndpoint(this.projectId);
-  }
-
   owned(run: AgentRun): AgentRun {
     if (
       !run ||
@@ -119,10 +111,14 @@ export class WebAgentClient {
     if (refresh) params.set('refresh', 'true');
     if (runtimeId) params.set('runtime_id', runtimeId);
     const query = params.size ? `?${params}` : '';
-    const raw = await apiRawRequest<HostCapabilitiesResponse>(`${this.base}/capabilities${query}`, {
-      signal,
-      timeoutMs: wake ? 150_000 : 30_000,
-    });
+    const raw = await sendRaw<HostCapabilitiesResponse>(
+      ['agent.capabilities', this.projectId],
+      {
+        signal,
+        timeoutMs: wake ? 150_000 : 30_000,
+      },
+      query,
+    );
     return unwrapMaybeEnvelope<HostCapabilitiesResponse>(raw);
   }
 
@@ -134,12 +130,14 @@ export class WebAgentClient {
     if (!payload.agent_id && this.agentId) {
       payload.agent_id = this.agentId;
     }
-    const raw = await apiRawRequest<AgentRun>(`${this.base}/turns`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-      // Host enrollment and engine admission can consume 120 seconds before the receipt.
-      timeoutMs: 150_000,
-    });
+    const raw = await sendRaw<AgentRun>(
+      ['agent.submit', this.projectId],
+      {
+        body: JSON.stringify(payload),
+        // Host enrollment and engine admission can consume 120 seconds before the receipt.
+        timeoutMs: 150_000,
+      },
+    );
     const run = this.owned(unwrapMaybeEnvelope<AgentRun>(raw));
     if (run.request_id !== input.request_id || (input.session_id && run.session_id !== input.session_id)) {
       throw new AgentProtocolError('Cloud Agent returned a different submission receipt.');
@@ -148,7 +146,7 @@ export class WebAgentClient {
   }
 
   async receipt(request: string) {
-    const raw = await apiRawRequest<AgentRun>(`${this.base}/requests/${encodeURIComponent(request)}`);
+    const raw = await sendRaw<AgentRun>(['agent.receipt', this.projectId, request]);
     const run = this.owned(unwrapMaybeEnvelope<AgentRun>(raw));
     if (run.request_id !== request) throw new AgentProtocolError('Cloud Agent returned a different request.');
     return run;
@@ -156,7 +154,7 @@ export class WebAgentClient {
 
   async snapshot(id: string, signal?: AbortSignal, sessionId?: string) {
     const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
-    const raw = await apiRawRequest<AgentRun>(`${this.base}/runs/${encodeURIComponent(id)}${query}`, { signal });
+    const raw = await sendRaw<AgentRun>(['agent.run', this.projectId, id], { signal }, query);
     const run = this.owned(unwrapMaybeEnvelope<AgentRun>(raw));
     if (run.id !== id) throw new AgentProtocolError('Cloud Agent returned a different run.');
     if (sessionId && run.session_id !== sessionId) throw new AgentProtocolError('Cloud Agent returned a different session.');
@@ -170,10 +168,7 @@ export class WebAgentClient {
     signal?: AbortSignal,
   ): Promise<HostChatHistoryEventsResponse> {
     const query = new URLSearchParams({ after: String(Math.max(0, after)) });
-    const raw = await apiRawRequest<HostChatHistoryEventsResponse>(
-      `${this.base}/sessions/${encodeURIComponent(session)}/events?${query}`,
-      { signal },
-    );
+    const raw = await sendRaw<HostChatHistoryEventsResponse>(['agent.events', this.projectId, session], { signal }, `${query}`);
     const payload = unwrapMaybeEnvelope<HostChatHistoryEventsResponse>(raw);
     if (
       !payload ||
@@ -198,9 +193,10 @@ export class WebAgentClient {
 
   async history(session: string, signal?: AbortSignal) {
     const query = new URLSearchParams({ after: '0' });
-    const raw = await apiRawRequest<HostChatHistoryEventsResponse | AgentRun[]>(
-      `${this.base}/sessions/${encodeURIComponent(session)}/events?${query}`,
+    const raw = await sendRaw<HostChatHistoryEventsResponse | AgentRun[]>(
+      ['agent.events', this.projectId, session],
       { signal },
+      `${query}`,
     );
     const unwrapped = unwrapMaybeEnvelope<HostChatHistoryEventsResponse | AgentRun[]>(raw);
     if (Array.isArray(unwrapped)) {
@@ -234,7 +230,7 @@ export class WebAgentClient {
   async liveProvider(session: string, signal: AbortSignal): Promise<string> {
     try {
       const result = unwrapMaybeEnvelope<{ session?: AgentSession; runs: AgentRun[] } | AgentRun[]>(
-        await apiRawRequest(`${this.base}/sessions/${encodeURIComponent(session)}/runs?include_session=true`, { signal }),
+        await sendRaw(['agent.history', this.projectId, session], { signal }, `include_session=true`),
       );
       const row = Array.isArray(result) ? undefined : result.session;
       if (row && row.id !== session) throw new AgentProtocolError('Cloud Agent returned a different session.');
@@ -254,10 +250,7 @@ export class WebAgentClient {
   }
 
   async projectAgents(signal?: AbortSignal): Promise<string[]> {
-    const raw = await apiRawRequest<unknown>(
-      `/api/v1/agent-config/?project_id=${encodeURIComponent(this.projectId)}`,
-      { signal },
-    );
+    const raw = await sendRaw<unknown>(['agents.list'], { signal }, `project_id=${encodeURIComponent(this.projectId)}`);
     const items = unwrapMaybeEnvelope<unknown>(raw);
     if (!Array.isArray(items)) return [];
     const sorted = [...items].sort((a, b) => {
@@ -272,9 +265,10 @@ export class WebAgentClient {
 
   async sessions(signal?: AbortSignal, explicitAgentId?: string) {
     const targetAgent = explicitAgentId ?? this.agentId;
-    const raw = await apiRawRequest<AgentSession[] | { sessions: AgentSession[] }>(
-      `${this.base}/sessions?limit=200`,
+    const raw = await sendRaw<AgentSession[] | { sessions: AgentSession[] }>(
+      ['agent.sessions', this.projectId],
       { signal },
+      `limit=200`,
     );
     const rows = unwrapSessions(raw);
     if (!targetAgent) return rows.filter(row => row.mode === 'cloud_pi');
@@ -287,9 +281,10 @@ export class WebAgentClient {
 
   /** All sessions on the caller's cloud computer (read-only, never wakes; step 17g). */
   async projectSessions(signal?: AbortSignal): Promise<AgentSession[]> {
-    const raw = await apiRawRequest<AgentSession[] | { sessions: AgentSession[] }>(
-      `${this.base}/sessions?limit=200`,
+    const raw = await sendRaw<AgentSession[] | { sessions: AgentSession[] }>(
+      ['agent.sessions', this.projectId],
       { signal },
+      `limit=200`,
     );
     return unwrapSessions(raw);
   }
@@ -304,26 +299,25 @@ export class WebAgentClient {
   async *events(run: string, after: number, signal: AbortSignal, sessionId?: string) {
     const query = new URLSearchParams({ after: String(after) });
     if (sessionId) query.set('session_id', sessionId);
-    const response = await apiStreamRequest(
-      `${this.base}/runs/${encodeURIComponent(run)}/events?${query}`,
+    const response = await openEvents(
+      ['agent.follow', this.projectId, run],
       { signal, headers: { Accept: 'text/event-stream' }, cache: 'no-store' },
+      `${query}`,
     );
     yield* readAgentEvents(response);
   }
 
   async stop(id: string) {
-    const raw = await apiRawRequest<AgentRun>(`${this.base}/runs/${encodeURIComponent(id)}/stop`, {
-      method: 'POST',
-    });
+    const raw = await sendRaw<AgentRun>(['agent.stop', this.projectId, id]);
     const run = this.owned(unwrapMaybeEnvelope<AgentRun>(raw));
     if (run.id !== id) throw new AgentProtocolError('Cloud Agent returned a different run.');
     return run;
   }
 
   async approve(id: string, call: string, decision: string, allow: boolean) {
-    const raw = await apiRawRequest<AgentRun>(
-      `${this.base}/runs/${encodeURIComponent(id)}/approvals/${encodeURIComponent(call)}`,
-      { method: 'POST', body: JSON.stringify({ decision_id: decision, allow }) },
+    const raw = await sendRaw<AgentRun>(
+      ['agent.decide', this.projectId, id, call],
+      { body: JSON.stringify({ decision_id: decision, allow }) },
     );
     const run = this.owned(unwrapMaybeEnvelope<AgentRun>(raw));
     if (run.id !== id) throw new AgentProtocolError('Cloud Agent returned a different run.');
@@ -335,10 +329,7 @@ export class WebAgentClient {
     questionId: string,
     body: { answers?: Array<Record<string, unknown>>; answer?: string; rejected?: boolean },
   ) {
-    const raw = await apiRawRequest<AgentRun>(
-      `${this.base}/runs/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}`,
-      { method: 'POST', body: JSON.stringify(body) },
-    );
+    const raw = await sendRaw<AgentRun>(['agent.answer', this.projectId, id, questionId], { body: JSON.stringify(body) });
     const run = this.owned(unwrapMaybeEnvelope<AgentRun>(raw));
     if (run.id !== id) throw new AgentProtocolError('Cloud Agent returned a different run.');
     return run;

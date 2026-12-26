@@ -6,7 +6,7 @@
  * Ingest task endpoints.
  */
 
-import { getAccessToken } from './apiClient';
+import { getAccessToken } from '../client/browser/http';
 
 // ============= Types =============
 

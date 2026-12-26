@@ -35,7 +35,7 @@
  *   sync daemon instead.
  */
 
-import { getAccessToken } from './apiClient';
+import { getAccessToken } from '../client/browser/http';
 
 // ----- Tunables --------------------------------------------------
 

@@ -63,8 +63,8 @@ vi.mock('@/lib/hooks/useData', () => ({
   refreshAllContentNodes: vi.fn(),
   refreshProjectHistory: vi.fn(),
 }));
-vi.mock('@/lib/apiClient', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/apiClient')>();
+vi.mock('@/client/browser/http', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/client/browser/http')>();
   return { ...actual, apiRawRequest: mocks.apiRaw, apiStreamRequest: vi.fn() };
 });
 vi.mock('@/components/UserMenuPanel', () => ({ default: () => null }));
@@ -101,7 +101,7 @@ describe('ADE sidebar layouts follow the desktop', () => {
     window.localStorage.clear();
     mocks.apiRaw.mockReset();
     mocks.apiRaw.mockImplementation(async (endpoint: string) => {
-      if (endpoint.includes('/api/v1/agent-config/')) return { code: 0, data: [] };
+      if (endpoint.includes('/api/v1/agent-config?')) return { code: 0, data: [] };
       if (endpoint.includes('/host/sessions')) return [];
       throw Object.assign(new Error('Not Found'), { status: 404 });
     });
@@ -211,7 +211,7 @@ describe('web chrome: one 48px band, no title-bar stand-ins', () => {
     window.localStorage.clear();
     mocks.apiRaw.mockReset();
     mocks.apiRaw.mockImplementation(async (endpoint: string) => {
-      if (endpoint.includes('/api/v1/agent-config/')) return { code: 0, data: [] };
+      if (endpoint.includes('/api/v1/agent-config?')) return { code: 0, data: [] };
       if (endpoint.includes('/host/sessions')) return [];
       throw Object.assign(new Error('Not Found'), { status: 404 });
     });

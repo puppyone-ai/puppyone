@@ -10,7 +10,7 @@ import { replyStreaming, type AgentTool } from '@/features/agent/runtime/types';
 import { makeRun, session } from '../agent/fixtures';
 
 const api = vi.hoisted(() => ({ raw: vi.fn(), stream: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: api.raw, apiStreamRequest: api.stream }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: api.raw, apiStreamRequest: api.stream }));
 const project = 'project-1';
 const base = `/api/v1/projects/${project}`;
 let library: AdeLibraryStore;

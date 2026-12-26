@@ -22,7 +22,7 @@
  *   Clients that don't recognise a ``type`` should ignore the frame.
  */
 
-import { getApiAccessToken } from './apiClient';
+import { getApiAccessToken } from '../client/browser/http';
 import { getProjectHead, getProjectHistory, type VersionCommitInfo } from './contentTreeApi';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:9090';

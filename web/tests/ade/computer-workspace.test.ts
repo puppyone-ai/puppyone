@@ -6,7 +6,7 @@ import { useScopedAdeStores } from '@/features/ade/store/useScopedAdeStores';
 import { createCloudProjectFiles, type CloudProjectFilesInput } from '@/features/cloud-files/cloudDataPort';
 
 const api = vi.hoisted(() => ({ raw: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: api.raw }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: api.raw }));
 
 beforeEach(() => {
   localStorage.clear();

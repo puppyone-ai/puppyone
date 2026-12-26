@@ -3,12 +3,12 @@ import { SWRConfig } from 'swr';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { AccessManagement } from '@/features/access/lifecycle/AccessManagement';
 import { AccessInvitation } from '@/features/access/lifecycle/AccessInvitation';
-import { apiRawRequest } from '@/lib/apiClient';
+import { apiRawRequest } from '@/client/browser/http';
 import { invitationLink, readInvitation } from '@/features/access/lifecycle/api';
 
 const auth = vi.hoisted(() => ({ userId: 'owner', session: { access_token: 'session', user: { id: 'owner', is_anonymous: false } }, isAuthReady: true }));
 vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => auth }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: vi.fn() }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: vi.fn() }));
 vi.mock('@/lib/workspaceFiles', () => ({ workspaceStatus: async () => ({ workspace: { id: 'workspace-1', state: 'running' } }) }));
 const token = `pai_${'a'.repeat(43)}`;
 const initial = { id: 'request-1', state: 'pending', registration_name: 'Agent B', registration_id: 'client-1',
@@ -22,7 +22,7 @@ beforeEach(() => {
 
 it('uses the same grant decision and revocation APIs for owner controls', async () => {
   vi.mocked(apiRawRequest).mockImplementation(async (path, options) => {
-    if (options?.method !== 'GET') return {};
+    if ((options?.method ?? 'GET') !== 'GET') return {};
     if (path.endsWith('/requests')) return [initial];
     if (path.endsWith('/grants')) return [{ ...initial, id: 'grant-1', state: 'active' }];
     return [];

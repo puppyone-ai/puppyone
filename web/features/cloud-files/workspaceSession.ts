@@ -2,11 +2,11 @@
  * One pinned Cloud workbench for one project: opening, readiness and
  * authenticated requests. File bytes and their caches live in `workspaceFiles`.
  * Ported from Desktop `cloudWorkspaceSession.ts`; the web authenticates through
- * `apiRawRequest` (Supabase session + `/api/backend` proxy) instead of Main.
+ * the shared Application instead of Main.
  */
 import { getErrorCode } from '@/features/agent/runtime/errors';
 import { billingMessage, openingBlock } from './openingFailure';
-import { apiRawRequest } from '@/lib/apiClient';
+import { raw as sendRaw } from '@/client/bindings/api';
 import {
   workspaceFailure as failure,
   type CloudWorkbench,
@@ -65,7 +65,6 @@ function isReady(row: CloudWorkbench, projectId: string): boolean {
 }
 
 export function createCloudWorkspaceSession({ userId, projectId, assertCurrent, onRequestFailed }: CloudWorkspaceSessionInput) {
-  const endpoint = `/api/v1/projects/${encodeURIComponent(projectId)}/workbench`;
   const identity = JSON.stringify([userId, projectId]);
   let workspace: CloudWorkbench | null = null;
   let preparing: Promise<CloudWorkbench> | null = null;
@@ -85,17 +84,21 @@ export function createCloudWorkspaceSession({ userId, projectId, assertCurrent, 
     for (const listener of workspaceListeners) listener();
   };
 
-  const request = async <T>(suffix: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> => {
+  const request = async <T>(
+    operation: 'computers.status' | 'computers.open' | 'workspace.read' | 'workspace.list' | 'workspace.write' | 'workspace.change',
+    query = '',
+    init: { body?: string; timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<T> => {
     assertCurrent();
     try {
-      const value = await apiRawRequest<T>(endpoint + suffix, init);
+      const value = await sendRaw<T>([operation, projectId], init, query);
       assertCurrent();
       return value;
     } catch (error) {
       onRequestFailed();
       const code = getErrorCode(error);
       const message = billingMessage(code);
-      if (!suffix && message) throw failure(message, 402, code, false);
+      if (!query && message) throw failure(message, 402, code, false);
       throw error;
     }
   };
@@ -137,7 +140,7 @@ export function createCloudWorkspaceSession({ userId, projectId, assertCurrent, 
         throw failure('This workspace did not become ready in time.', 504, 'workbench_start_timeout');
       }
       const started = Date.now();
-      const next = await request<WorkspaceStatusReply>(`?wait_seconds=${STATUS_WAIT_SECONDS}`, {
+      const next = await request<WorkspaceStatusReply>('computers.status', `wait_seconds=${STATUS_WAIT_SECONDS}`, {
         timeoutMs: STATUS_TIMEOUT_MS,
       });
       if (!next.workspace) throw failure('This workspace is unavailable.', 404);
@@ -157,7 +160,7 @@ export function createCloudWorkspaceSession({ userId, projectId, assertCurrent, 
     let pending = openings.get(identity);
     if (!pending) {
       const result = (async () => {
-        const status = await request<WorkspaceStatusReply>('');
+        const status = await request<WorkspaceStatusReply>('computers.status');
         assertCurrent();
         const current = status.workspace;
         if (current && openingBlock(current.state, current.operation?.error, current.operation?.pending)) {
@@ -174,7 +177,7 @@ export function createCloudWorkspaceSession({ userId, projectId, assertCurrent, 
           return { ...status, workspace: status.workspace };
         }
         setPhase('connecting');
-        const woken = await request<CloudWorkbench>('', { method: 'POST', timeoutMs: WAKE_TIMEOUT_MS });
+        const woken = await request<CloudWorkbench>('computers.open', '', { timeoutMs: WAKE_TIMEOUT_MS });
         observe(woken);
         return waitForReady(woken);
       })();

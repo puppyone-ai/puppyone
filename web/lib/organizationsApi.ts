@@ -1,4 +1,4 @@
-import { apiRequest } from './apiClient';
+import { json as sendJson } from '@/client/bindings/api';
 
 export type OrganizationInfo = {
   /** Unified Space; historical server fields do not select another membership model. */
@@ -77,40 +77,44 @@ export type AcceptInvitationResult = {
 };
 
 export async function getOrganizations(): Promise<OrganizationInfo[]> {
-  return apiRequest<OrganizationInfo[]>('/api/v1/organizations/');
+  return sendJson<OrganizationInfo[]>(['organizations.list']);
 }
 
 export async function getOrganization(orgId: string): Promise<OrganizationInfo> {
-  return apiRequest<OrganizationInfo>(`/api/v1/organizations/${orgId}`);
+  return sendJson<OrganizationInfo>(['organizations.read', orgId]);
 }
 
 export async function getOrganizationEntitlements(orgId: string): Promise<OrganizationEntitlements> {
-  return apiRequest<OrganizationEntitlements>(`/api/v1/organizations/${orgId}/entitlements`);
+  return sendJson<OrganizationEntitlements>(['organizations.entitlements', orgId]);
 }
 
 export async function createOrganization(name: string, slug?: string): Promise<OrganizationInfo> {
-  return apiRequest<OrganizationInfo>('/api/v1/organizations/', {
-    method: 'POST',
-    body: JSON.stringify({ name, slug }),
-  });
+  return sendJson<OrganizationInfo>(
+    ['organizations.create'],
+    {
+      body: JSON.stringify({ name, slug }),
+    },
+  );
 }
 
 export async function updateOrganization(
   orgId: string,
   data: { name?: string; avatar_url?: string }
 ): Promise<OrganizationInfo> {
-  return apiRequest<OrganizationInfo>(`/api/v1/organizations/${orgId}`, {
-    method: 'PUT',
-    body: JSON.stringify(data),
-  });
+  return sendJson<OrganizationInfo>(
+    ['organizations.update', orgId],
+    {
+      body: JSON.stringify(data),
+    },
+  );
 }
 
 export async function deleteOrganization(orgId: string): Promise<void> {
-  return apiRequest<void>(`/api/v1/organizations/${orgId}`, { method: 'DELETE' });
+  return sendJson<void>(['organizations.remove', orgId]);
 }
 
 export async function getMembers(orgId: string): Promise<OrgMember[]> {
-  return apiRequest<OrgMember[]>(`/api/v1/organizations/${orgId}/members`);
+  return sendJson<OrgMember[]>(['organizations.members', orgId]);
 }
 
 export async function inviteMember(
@@ -118,10 +122,12 @@ export async function inviteMember(
   email: string,
   role: string = 'member'
 ): Promise<OrgInvitation> {
-  return apiRequest<OrgInvitation>(`/api/v1/organizations/${orgId}/invite`, {
-    method: 'POST',
-    body: JSON.stringify({ email, role }),
-  });
+  return sendJson<OrgInvitation>(
+    ['organizations.invite', orgId],
+    {
+      body: JSON.stringify({ email, role }),
+    },
+  );
 }
 
 export async function updateMemberRole(
@@ -129,37 +135,25 @@ export async function updateMemberRole(
   targetUserId: string,
   role: string
 ): Promise<void> {
-  return apiRequest<void>(
-    `/api/v1/organizations/${orgId}/members/${targetUserId}/role`,
-    { method: 'PUT', body: JSON.stringify({ role }) }
-  );
+  return sendJson<void>(['organizations.assignRole', orgId, targetUserId], { body: JSON.stringify({ role }) });
 }
 
 export async function removeMember(orgId: string, targetUserId: string): Promise<void> {
-  return apiRequest<void>(
-    `/api/v1/organizations/${orgId}/members/${targetUserId}`,
-    { method: 'DELETE' }
-  );
+  return sendJson<void>(['organizations.removeMember', orgId, targetUserId]);
 }
 
 export async function leaveOrganization(orgId: string): Promise<void> {
-  return apiRequest<void>(`/api/v1/organizations/${orgId}/leave`, { method: 'POST' });
+  return sendJson<void>(['organizations.leave', orgId]);
 }
 
 export async function getInvitations(orgId: string): Promise<OrgInvitation[]> {
-  return apiRequest<OrgInvitation[]>(`/api/v1/organizations/${orgId}/invitations`);
+  return sendJson<OrgInvitation[]>(['organizations.invitations', orgId]);
 }
 
 export async function revokeInvitation(orgId: string, invitationId: string): Promise<void> {
-  return apiRequest<void>(
-    `/api/v1/organizations/${orgId}/invitations/${invitationId}`,
-    { method: 'DELETE' },
-  );
+  return sendJson<void>(['organizations.cancelInvitation', orgId, invitationId]);
 }
 
 export async function acceptInvitation(token: string): Promise<AcceptInvitationResult> {
-  return apiRequest<AcceptInvitationResult>(
-    `/api/v1/organizations/invitations/${token}/accept`,
-    { method: 'POST' },
-  );
+  return sendJson<AcceptInvitationResult>(['organizations.acceptInvitation', token]);
 }

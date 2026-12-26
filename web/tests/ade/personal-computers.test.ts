@@ -1,10 +1,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { apiRawRequest } from '@/lib/apiClient';
+import { apiRawRequest } from '@/client/browser/http';
 import { lastOnlineTime, personalComputers } from '@/client/application/computers';
 import { usePersonalComputers } from '@/features/ade/store/usePersonalComputers';
 
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: vi.fn() }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: vi.fn() }));
 
 const registration = 'a0000000-0000-4000-8000-000000000001';
 const device = 'a0000000-0000-4000-8000-000000000002';

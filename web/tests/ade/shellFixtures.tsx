@@ -55,8 +55,8 @@ vi.mock('@/lib/hooks/useData', () => ({
   refreshAllContentNodes: vi.fn(),
   refreshProjectHistory: vi.fn(),
 }));
-vi.mock('@/lib/apiClient', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/apiClient')>();
+vi.mock('@/client/browser/http', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/client/browser/http')>();
   return {
     ...actual,
     apiRawRequest: mocks.apiRaw,

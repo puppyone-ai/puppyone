@@ -1,4 +1,4 @@
-import { getApiAccessToken } from '@/lib/apiClient';
+import { getApiAccessToken } from '@/client/browser/http';
 
 type Identity = { publicKey: string; privateKey: CryptoKey; clientId?: string };
 export type Caller = Readonly<{ owner: string; clientId: string }>;

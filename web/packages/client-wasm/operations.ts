@@ -28,6 +28,7 @@ export type Operation =
   | [name: 'agents.remove', agent: string]
   | [name: 'agents.configureShell', agent: string]
   | [name: 'agents.executions', agent: string]
+  | [name: 'projects.list']
   | [name: 'projects.create']
   | [name: 'projects.read', project: string]
   | [name: 'projects.update', project: string]

@@ -1,4 +1,4 @@
-import { get } from '@/lib/apiClient';
+import { json as sendJson } from '@/client/bindings/api';
 
 export interface ResourceEntry {
   name: string;
@@ -28,7 +28,11 @@ export function readWorkspaceResource(projectId: string, path: string, cursor?: 
   // A resource link is an authorized read-only Workspace, not a truncated excerpt.
   query.set('text_mode', 'full');
   if (cursor) query.set('cursor', cursor);
-  return get<WorkspaceResource>(`/api/v1/content/${encodeURIComponent(projectId)}/resource?${query}`, {
-    cache: 'no-store',
-  });
+  return sendJson<WorkspaceResource>(
+    ['published.resource', projectId],
+    {
+      cache: 'no-store',
+    },
+    `${query}`,
+  );
 }

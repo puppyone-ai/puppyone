@@ -9,7 +9,7 @@ import wire from '../agent/host-stream.generated.json';
 import { eventResponse, session } from '../agent/fixtures';
 
 const api = vi.hoisted(() => ({ raw: vi.fn(), stream: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: api.raw, apiStreamRequest: api.stream }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: api.raw, apiStreamRequest: api.stream }));
 const { sse, start } = wire;
 const { project_id: project, session_id: sid } = start;
 const final = contract.responses.receipt.result.run;

@@ -30,7 +30,7 @@ export default defineConfig({
     alias: [
       { find: '@/contexts/SupabaseAuthProvider', replacement: here('./mocks/auth.tsx') },
       { find: '@/contexts/OrganizationContext', replacement: here('./mocks/org.tsx') },
-      { find: '@/lib/apiClient', replacement: here('./mocks/api.ts') },
+      { find: '@/client/browser/http', replacement: here('./mocks/api.ts') },
       { find: '@/components/UserMenuPanel', replacement: here('./mocks/empty.tsx') },
       { find: 'next-themes', replacement: here('./mocks/theme.tsx') },
       { find: /^@\//, replacement: front },

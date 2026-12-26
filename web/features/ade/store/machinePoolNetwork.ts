@@ -1,6 +1,5 @@
 import { reduceLiveBatch } from '@/features/agent/runtime/liveBatch';
-import { apiRawRequest } from '@/lib/apiClient';
-import { workspaceEndpoint } from '@/lib/workspaceFiles';
+import { raw as sendRaw } from '@/client/bindings/api';
 import type { WebAgentClient } from '@/features/agent/runtime/client';
 import { AgentProtocolError, runActive, type AgentRun, type AgentSession } from '@/features/agent/runtime/types';
 import { chatAppsApi, type SlackOrigin } from '../chatApps/api';
@@ -48,7 +47,7 @@ export function createWorkbenchReader(
   return (projectId: string): Promise<WorkbenchStatusPayload | null> => {
     const existing = pending.get(projectId);
     if (existing) return existing;
-    const task = apiRawRequest<WorkbenchStatusPayload>(workspaceEndpoint(projectId))
+    const task = sendRaw<WorkbenchStatusPayload>(['computers.status', projectId])
       .then(payload => {
         const workspace = record(projectId, payload);
         return { workspace, sandbox: workspace?.sandbox ?? payload?.sandbox };
@@ -68,9 +67,11 @@ export async function runWorkbenchWakeFlow(params: {
   setCompute: (state: ComputeState) => void;
 }): Promise<string | null> {
   const { projectId, prevCompute, recordPayload, setCompute, signal } = params;
-  const endpoint = workspaceEndpoint(projectId);
-  const read = async (url: string, method?: 'POST') => {
-    const payload = await apiRawRequest<WorkbenchStatusPayload>(url, { signal, method });
+  const read = async (step: 'open' | 'poll' | 'status') => {
+    const payload = await sendRaw<WorkbenchStatusPayload>(
+      [step === 'open' ? 'computers.open' : 'computers.status', projectId],
+      { signal }, step === 'poll' ? 'wait_seconds=10' : '',
+    );
     signal.throwIfAborted();
     return recordPayload(payload);
   };
@@ -79,8 +80,7 @@ export async function runWorkbenchWakeFlow(params: {
 
   try {
     const ws = await waitForCompute(projectId, signal, step => {
-      if (step === 'open') return read(endpoint, 'POST');
-      return read(step === 'poll' ? `${endpoint}?wait_seconds=10` : endpoint);
+      return read(step === 'open' || step === 'poll' ? step : 'status');
     }, 500);
     return ws.id;
   } catch (error) {

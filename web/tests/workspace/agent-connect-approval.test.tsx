@@ -2,14 +2,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { AgentConnectApproval } from '@/features/access/lifecycle/AgentConnectApproval';
-import { apiRawRequest } from '@/lib/apiClient';
+import { apiRawRequest } from '@/client/browser/http';
 
 const auth = vi.hoisted(() => ({
   userId: 'owner' as string | null, isAuthReady: true,
   session: { user: { id: 'owner', is_anonymous: false } } as { user: { id: string; is_anonymous: boolean } } | null,
 }));
 vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => auth }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: vi.fn() }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: vi.fn() }));
 
 const pending = { id: 'c1', name: 'Claude Code', state: 'pending', project_name: 'Launch plan', grant_seconds: 2592000 };
 const wrap = () => render(<SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, dedupingInterval: 0 }}>

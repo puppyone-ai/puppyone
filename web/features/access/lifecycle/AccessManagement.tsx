@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import useSWR from 'swr';
 import { useAuth } from '@/contexts/SupabaseAuthProvider';
 import { workspaceStatus } from '@/lib/workspaceFiles';
-import { accessRequest, loadAccess, projectAccess, newInvitation, invitationLink, type Invitation, type AccessRecord } from './api';
+import { access, loadAccess, newInvitation, invitationLink, type Invitation, type AccessRecord } from './api';
 import styles from './lifecycle.module.css';
 
 const describe = (record: AccessRecord) => record.target_kind === 'workspace'
@@ -27,7 +27,6 @@ function Management({ projectId, userId }: { projectId: string; userId: string }
   const [durations, setDurations] = useState<Record<string, string>>({});
   const pendingInvitation = useRef<Invitation>();
   const inFlight = useRef(false);
-  const base = projectAccess(projectId);
 
   async function perform(action: () => Promise<unknown>) {
     if (inFlight.current) return;
@@ -44,7 +43,7 @@ function Management({ projectId, userId }: { projectId: string; userId: string }
       pendingInvitation.current = newInvitation(workspace?.id, target !== 'repository-write', allowWake);
     }
     const invitation = pendingInvitation.current;
-    await accessRequest('POST', `${base}/invitations`, invitation);
+    await access.invite(projectId, invitation);
     setLink(invitationLink(invitation.secret, window.location.origin));
     pendingInvitation.current = undefined;
   }
@@ -91,11 +90,11 @@ function Management({ projectId, userId }: { projectId: string; userId: string }
               <option value="day">Up to 24 hours</option>
               {item.channels?.length === 1 && item.channels[0] === 'ssh' && <option value="session">One session</option>}
             </select>
-            <button className={styles.button} disabled={busy} onClick={() => void perform(() => accessRequest('POST', `${base}/requests/${item.id}/decision`, {
+            <button className={styles.button} disabled={busy} onClick={() => void perform(() => access.decide(projectId, item.id, {
               decision: 'approve', single_session: duration === 'session',
               ...(duration !== 'ongoing' ? { expires_at: new Date(Date.now() + Math.min(86400, item.max_grant_seconds ?? 86400) * 1000).toISOString() } : {}),
             }))}>Approve</button>
-            <button className={styles.button} disabled={busy} onClick={() => void perform(() => accessRequest('POST', `${base}/requests/${item.id}/decision`, { decision: 'reject' }))}>Reject</button>
+            <button className={styles.button} disabled={busy} onClick={() => void perform(() => access.decide(projectId, item.id, { decision: 'reject' }))}>Reject</button>
           </div>
         </div>;
       })}
@@ -107,8 +106,8 @@ function Management({ projectId, userId }: { projectId: string; userId: string }
         <div className={styles.row}><strong>{item.registration_name}</strong><span className={styles.muted}>{item.state}</span></div>
         <p className={styles.muted}>{describe(item)} · {item.expires_at ? new Date(item.expires_at).toLocaleString() : 'Until revoked'}</p>
         <div className={styles.actions}>
-          <button className={styles.button} disabled={busy} onClick={() => void perform(() => accessRequest('PATCH', `${base}/grants/${item.id}`, { state: item.state === 'active' ? 'suspended' : 'active' }))}>{item.state === 'active' ? 'Suspend' : 'Resume'}</button>
-          <button className={styles.button} disabled={busy} onClick={() => void perform(() => accessRequest('PATCH', `${base}/grants/${item.id}`, { state: 'revoked' }))}>Revoke</button>
+          <button className={styles.button} disabled={busy} onClick={() => void perform(() => access.update(projectId, item.id, { state: item.state === 'active' ? 'suspended' : 'active' }))}>{item.state === 'active' ? 'Suspend' : 'Resume'}</button>
+          <button className={styles.button} disabled={busy} onClick={() => void perform(() => access.update(projectId, item.id, { state: 'revoked' }))}>Revoke</button>
         </div>
       </div>)}
       {data && !data.grants.some(item => item.state !== 'revoked') && <p className={styles.muted}>No approved agents.</p>}
@@ -117,7 +116,7 @@ function Management({ projectId, userId }: { projectId: string; userId: string }
       <h3 className={styles.heading}>Connections</h3>
       {data?.sessions.filter(item => ['active', 'stopping'].includes(item.state)).map(item => <div className={styles.row} key={item.id}>
         <span>{item.registration_name} · {item.channel} · {item.state}</span>
-        <button className={styles.button} disabled={busy || item.state !== 'active'} onClick={() => void perform(() => accessRequest('DELETE', `${base}/sessions/${item.id}`))}>Disconnect</button>
+        <button className={styles.button} disabled={busy || item.state !== 'active'} onClick={() => void perform(() => access.disconnect(projectId, item.id))}>Disconnect</button>
       </div>)}
       {data && !data.sessions.some(item => ['active', 'stopping'].includes(item.state)) && <p className={styles.muted}>No active connections.</p>}
     </section>
@@ -125,7 +124,7 @@ function Management({ projectId, userId }: { projectId: string; userId: string }
       <h3 className={styles.heading}>Invitation links</h3>
       {data?.invitations.filter(item => item.state === 'active').map(item => <div className={styles.row} key={item.id}>
         <span className={styles.muted}>{describe(item)} · expires {new Date(item.expires_at!).toLocaleDateString()}</span>
-        <button className={styles.button} disabled={busy} onClick={() => void perform(() => accessRequest('DELETE', `${base}/invitations/${item.id}`))}>Revoke link</button>
+        <button className={styles.button} disabled={busy} onClick={() => void perform(() => access.revoke(projectId, item.id))}>Revoke link</button>
       </div>)}
     </section>
   </div>;
