@@ -102,18 +102,20 @@ impl ManagedCompute {
     }
 
     pub(crate) fn resume_top_up(&self, reopen: bool, cx: &mut App) {
-        if !self.matches_account(cx) {
+        let Some(key) = self
+            .snapshot
+            .session_key
+            .as_ref()
+            .filter(|_| self.matches_account(cx))
+        else {
             return;
-        }
-        let store = match &self.source {
-            Source::Store(store) => store,
-            #[cfg(test)]
-            Source::Scripted(_) => return,
         };
-        if let Some(key) = &self.snapshot.session_key
-            && let Some(url) = store.read(cx).service().resume_top_up(key)
-            && reopen
-        {
+        let url = match &self.source {
+            Source::Store(store) => store.read(cx).service().resume_top_up(key),
+            #[cfg(test)]
+            Source::Scripted(_) => None,
+        };
+        if reopen && let Some(url) = url {
             cx.open_url(&url);
         }
     }
