@@ -8,7 +8,7 @@ use crate::cloud_access::{
 use futures_util::{SinkExt, StreamExt};
 use po_transport::relay::runtime;
 pub use crate::application::screen::{DisplayInfo, ScreenCapabilities};
-use crate::application::screen::{PreviewGroup, SelectionError};
+use crate::application::screen::SelectionError;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio_tungstenite::tungstenite::Message;
@@ -64,56 +64,65 @@ pub struct ScreenSession {
     pub transport: ConnectedScreen,
     pub capabilities: Option<ScreenCapabilities>,
     pub selected_display: Option<String>,
-    group: Option<PreviewGroup>,
+    /// Authenticated, bounded read-only invitations. No ticket or primary
+    /// input channel is exposed to a thumbnail.
+    pub previews: Vec<ScreenPreview>,
 }
+
 impl ScreenSession {
-    /// The primary's grant determines the available previews. Reuse its
-    /// account and registration, never its ticket, transport or input lease.
-    pub fn preview_targets(&self, primary: &ScreenTarget) -> Vec<(String, ScreenTarget)> {
-        let (
-            Some(group),
+    pub fn display_limit(&self) -> usize {
+        1 + self.previews.len()
+    }
+}
+
+#[derive(Clone)]
+pub struct ScreenPreview(ScreenTarget);
+
+impl ScreenPreview {
+    pub fn display(&self) -> &str {
+        match &self.0 {
             ScreenTarget::Personal {
-                broker,
-                binding,
-                device,
-                display,
-                preview_of: None,
-                ..
-            },
-        ) = (&self.group, primary)
-        else {
-            return Vec::new();
-        };
-        if self.selected_display.as_ref() != Some(&group.display)
-            || display
-                .as_ref()
-                .is_some_and(|requested| requested != &group.display)
-        {
-            return Vec::new();
+                display: Some(id), ..
+            } => id,
+            _ => unreachable!("only an admitted personal primary can create previews"),
         }
-        group
-            .previews
-            .iter()
-            .map(|id| {
-                (
-                    id.clone(),
-                    ScreenTarget::Personal {
-                        broker: broker.clone(),
-                        binding: binding.clone(),
-                        device: device.clone(),
-                        display: Some(id.clone()),
-                        allow_control: false,
-                        preview_of: Some(group.id.clone()),
-                    },
-                )
-            })
-            .collect()
     }
 
-    pub fn display_limit(&self) -> usize {
-        self.group
-            .as_ref()
-            .map_or(1, |group| group.previews.len() + 1)
+    /// Re-admit each secondary on its own ticket and connection. There is no
+    /// command handle on this API, including when the primary has control.
+    #[cfg(feature = "screen-webrtc")]
+    pub async fn stream(
+        self,
+        sink: impl stream::H264Sink,
+        cancel: Cancellation,
+    ) -> Result<(), ScreenFailure> {
+        let expected = self.display().to_owned();
+        let stop = cancel.clone();
+        let session = runtime()
+            .spawn_blocking(move || self.0.connect(true, &stop))
+            .await
+            .map_err(|_| ScreenFailure::Failed)??;
+        if cancel.is_cancelled()
+            || session.selected_display.as_ref() != Some(&expected)
+            || session.capabilities.is_none_or(|caps| caps.control)
+            || !session.previews.is_empty()
+        {
+            return Err(ScreenFailure::Disabled);
+        }
+        let ConnectedScreen::WebRtc {
+            signal,
+            ice_servers,
+            ..
+        } = session.transport
+        else {
+            return Err(ScreenFailure::Failed);
+        };
+        let (_hold, commands) = async_channel::bounded(1);
+        tokio::select! {
+            _ = cancel.cancelled() => Ok(()),
+            result = stream::webrtc::run_session(signal, ice_servers, commands, || {}, sink) =>
+                result.map_err(|_| ScreenFailure::Offline),
+        }
     }
 }
 
@@ -237,9 +246,7 @@ impl ScreenTarget {
                 broker,
                 binding,
                 device,
-                display,
-                allow_control,
-                preview_of,
+                ..
             } => {
                 let device = uuid::Uuid::parse_str(device)
                     .map_err(|_| Failed)?
@@ -258,14 +265,7 @@ impl ScreenTarget {
                         Signaling(error)
                     })?;
                 return runtime().block_on(async {
-                    let handshake = admit(
-                        socket,
-                        display.as_deref(),
-                        *allow_control,
-                        preview_of.as_deref(),
-                        cancel.clone(),
-                        alternatives,
-                    );
+                    let handshake = admit(socket, self, cancel.clone(), alternatives);
                     tokio::select! {
                         _ = cancel.cancelled() => Err(Failed),
                         result = tokio::time::timeout(Duration::from_secs(15), handshake) => {
@@ -279,7 +279,7 @@ impl ScreenTarget {
             transport,
             capabilities: None,
             selected_display: None,
-            group: None,
+            previews: Vec::new(),
         })
     }
 }
@@ -304,13 +304,24 @@ async fn read(socket: &mut ServerTunnel) -> Result<Value, ScreenFailure> {
 
 async fn admit(
     mut socket: ServerTunnel,
-    display: Option<&str>,
-    allow_control: bool,
-    parent: Option<&str>,
+    target: &ScreenTarget,
     cancel: Cancellation,
     alternatives: &mut Vec<DisplayInfo>,
 ) -> Result<ScreenSession, ScreenFailure> {
     use ScreenFailure::*;
+    let ScreenTarget::Personal {
+        broker,
+        binding,
+        device,
+        display,
+        allow_control,
+        preview_of,
+    } = target
+    else {
+        return Err(Failed);
+    };
+    let display = display.as_deref();
+    let parent = preview_of.as_deref();
     let hello = read(&mut socket).await?;
     if hello["type"] != "displays" || hello["ticket"].as_str().is_none_or(str::is_empty) {
         return Err(Failed);
@@ -319,7 +330,7 @@ async fn admit(
     let decision = match caps.choose(
         display,
         hello["max_displays"].as_u64(),
-        allow_control,
+        *allow_control,
         parent.is_some(),
     ) {
         Ok(decision) => decision,
@@ -348,7 +359,27 @@ async fn admit(
     }
     let grant = decision.admit(&ready)?;
     caps.control = grant.control;
-    let group = grant.group;
+    // Derive every secondary from this exact authenticated route. A caller
+    // cannot substitute another account or registration after the handshake.
+    let previews = grant
+        .group
+        .map(|group| {
+            group
+                .previews
+                .into_iter()
+                .map(|id| {
+                    ScreenPreview(ScreenTarget::Personal {
+                        broker: broker.clone(),
+                        binding: binding.clone(),
+                        device: device.clone(),
+                        display: Some(id),
+                        allow_control: false,
+                        preview_of: Some(group.id.clone()),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let ice_servers: Vec<IceServerSpec> =
         serde_json::from_value(ready["ice_servers"].clone()).map_err(|_| Failed)?;
     let (tx, cmd) = async_channel::bounded::<Vec<u8>>(64);
@@ -382,7 +413,7 @@ async fn admit(
         },
         capabilities: Some(caps),
         selected_display: Some(selected),
-        group,
+        previews,
     })
 }
 

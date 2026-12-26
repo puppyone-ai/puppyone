@@ -1,5 +1,17 @@
 use super::*;
 
+fn target(display: Option<&str>, parent: Option<&str>) -> ScreenTarget {
+    let (broker, _) = crate::cloud_access::account::account_fixture();
+    ScreenTarget::Personal {
+        binding: broker.signed_in_binding().unwrap(),
+        broker,
+        device: "device-A".into(),
+        display: display.map(str::to_owned),
+        allow_control: true,
+        preview_of: parent.map(str::to_owned),
+    }
+}
+
 async fn socket(addr: std::net::SocketAddr) -> ServerTunnel {
     crate::cloud_access::account::Routes::new()
         .unwrap()
@@ -32,9 +44,7 @@ async fn machine_screen_requires_paid_seat_before_display_selection() {
         let socket = socket(addr).await;
         let result = admit(
             socket,
-            None,
-            true,
-            None,
+            &target(None, None),
             Cancellation::default(),
             &mut Vec::new(),
         )
@@ -86,9 +96,7 @@ async fn machine_screen_socket_admits_one_display_and_cancels_signaling() {
     let cancel = Cancellation::default();
     let session = admit(
         socket,
-        Some("B"),
-        true,
-        None,
+        &target(Some("B"), None),
         cancel.clone(),
         &mut Vec::new(),
     )
@@ -137,11 +145,10 @@ async fn machine_screen_selection_requires_matching_receipt_and_can_only_lose_co
                 "display":"B","control":false,"subscription":"cf652e69-710c-41eb-855d-66551d6885c5"
             }).to_string().into())).await.unwrap();
         });
+        let primary = target(Some("B"), preview.then_some("primary"));
         let session = admit(
             socket(addr).await,
-            Some("B"),
-            true,
-            preview.then_some("primary"),
+            &primary,
             Cancellation::default(),
             &mut Vec::new(),
         )
@@ -149,6 +156,37 @@ async fn machine_screen_selection_requires_matching_receipt_and_can_only_lose_co
         .unwrap();
         assert!(!session.capabilities.as_ref().unwrap().control);
         assert_eq!(session.display_limit(), if preview { 1 } else { 2 });
+        if !preview {
+            let item = &session.previews[0];
+            assert_eq!(item.display(), "A");
+            let ScreenTarget::Personal {
+                broker: owner,
+                binding: account,
+                ..
+            } = primary
+            else {
+                panic!()
+            };
+            let ScreenTarget::Personal {
+                broker,
+                binding,
+                device,
+                allow_control,
+                preview_of,
+                ..
+            } = &item.0
+            else {
+                panic!()
+            };
+            assert!(Arc::ptr_eq(&owner, broker));
+            assert_eq!(&account, binding);
+            assert_eq!(device, "device-A");
+            assert!(!allow_control);
+            assert_eq!(
+                preview_of.as_deref(),
+                Some("cf652e69-710c-41eb-855d-66551d6885c5")
+            );
+        }
         server.await.unwrap();
     }
 }
@@ -183,9 +221,7 @@ async fn an_unplugged_monitor_offers_only_valid_replacements_without_selecting_o
         let mut alternatives = Vec::new();
         let result = admit(
             socket(addr).await,
-            Some("removed"),
-            true,
-            parent,
+            &target(Some("removed"), parent),
             Cancellation::default(),
             &mut alternatives,
         )
