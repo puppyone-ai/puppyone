@@ -839,7 +839,8 @@ fn a_host_tunnel_offers_the_token_as_a_subprotocol_and_carries_bytes() {
         address.port()
     ))
     .unwrap();
-    assert!(super::service::tunnel_address(&url));
+    let allowed_tunnel = |url: &url::Url| super::service::tunnel_address(url, &env);
+    assert!(allowed_tunnel(&url));
     let control = Control::new();
     let mut socket = Http::new()
         .unwrap()
@@ -863,7 +864,7 @@ fn a_host_tunnel_offers_the_token_as_a_subprotocol_and_carries_bytes() {
         .err();
     assert_eq!(refused, Some(Error::Http(403)));
     // Both SSH scopes use byte tunnels. Never send credentials to a command route.
-    assert!(super::service::tunnel_address(
+    assert!(allowed_tunnel(
         &url::Url::parse(
             "wss://gateway.puppyone.ai/api/v1/hosts/devices/6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f/tunnel"
         )
@@ -878,11 +879,11 @@ fn a_host_tunnel_offers_the_token_as_a_subprotocol_and_carries_bytes() {
         "https://api.puppyone.ai/api/v1/hosts/folders/6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f/tunnel",
     ] {
         assert!(
-            !super::service::tunnel_address(&url::Url::parse(address).unwrap()),
+            !allowed_tunnel(&url::Url::parse(address).unwrap()),
             "{address}"
         );
     }
-    assert!(super::service::tunnel_address(
+    assert!(allowed_tunnel(
         &url::Url::parse(
             "wss://gateway.puppyone.ai/api/v1/hosts/folders/6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f/tunnel"
         )

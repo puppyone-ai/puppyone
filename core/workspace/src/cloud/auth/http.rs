@@ -312,6 +312,12 @@ impl Http {
                 .ok_or(Error::InvalidResponse)?,
             false,
         )?;
+        if env.self_hosted {
+            let api = endpoint(env.api(), false)?;
+            if api.host_str() != url.host_str() || api.scheme() != url.scheme() {
+                return Err(Error::Configuration);
+            }
+        }
         if url.path() != "/" {
             return Err(Error::InvalidResponse);
         }

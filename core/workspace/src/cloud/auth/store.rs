@@ -50,6 +50,12 @@ impl Keychain {
         }
     }
 
+    pub(super) fn scope_to(&mut self, env: &super::model::Environment) {
+        let origins = format!("{}\n{}", env.api(), env.web());
+        self.account
+            .push_str(&format!("/instance:{}", blake3::hash(origins.as_bytes())));
+    }
+
     pub fn is_available(&self) -> bool {
         self.backend.availability().is_available()
     }

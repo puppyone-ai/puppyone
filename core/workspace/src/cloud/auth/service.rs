@@ -107,7 +107,10 @@ impl Broker {
         environment: Environment,
         profile: Option<std::path::PathBuf>,
     ) -> Result<(Arc<Self>, async_channel::Receiver<BrowserEvent>)> {
-        let keychain = super::store::Keychain::new(profile.as_deref());
+        let mut keychain = super::store::Keychain::new(profile.as_deref());
+        if environment.self_hosted {
+            keychain.scope_to(&environment);
+        }
         if !keychain.is_available() {
             return Err(Error::Unsupported);
         }
@@ -886,7 +889,7 @@ impl Broker {
             body: None,
         };
         self.request_scoped(binding, &hosts, cancel)?;
-        if !tunnel_address(url) {
+        if !tunnel_address(url, &binding.environment) {
             return Err(Error::Configuration);
         }
         let mut fence = self.authorized(binding)?;
@@ -1135,7 +1138,7 @@ impl Broker {
 
 /// Folder and device SSH tunnels and device screen signaling over WSS (WS only for loopback
 /// development), with no credentials, query or fragment of its own.
-pub(super) fn tunnel_address(url: &url::Url) -> bool {
+pub(super) fn tunnel_address(url: &url::Url, env: &Environment) -> bool {
     let secure = match url.scheme() {
         "wss" => true,
         "ws" => false,
@@ -1158,7 +1161,12 @@ pub(super) fn tunnel_address(url: &url::Url) -> bool {
                         .or_else(|| s.strip_suffix("/tunnel"))
                 })
         });
-    super::model::endpoint(&origin, true).is_ok()
+    let trusted = if env.self_hosted {
+        format!("{origin}/api/v1") == env.api()
+    } else {
+        super::model::endpoint(&origin, true).is_ok()
+    };
+    trusted
         && resource.is_some_and(|f| {
             f.len() == 36
                 && uuid::Uuid::parse_str(f).is_ok()

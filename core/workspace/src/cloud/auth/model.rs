@@ -159,6 +159,8 @@ impl std::error::Error for Error {}
 pub struct Environment {
     pub(super) api: String,
     pub(super) web: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) self_hosted: bool,
 }
 impl<'de> Deserialize<'de> for Environment {
     fn deserialize<D: serde::Deserializer<'de>>(
@@ -168,9 +170,11 @@ impl<'de> Deserialize<'de> for Environment {
         struct Raw {
             api: String,
             web: String,
+            #[serde(default)]
+            self_hosted: bool,
         }
         let raw = Raw::deserialize(deserializer)?;
-        Self::new(&raw.api, &raw.web).map_err(serde::de::Error::custom)
+        Self::checked(&raw.api, &raw.web, raw.self_hosted).map_err(serde::de::Error::custom)
     }
 }
 impl Environment {
@@ -182,17 +186,32 @@ impl Environment {
         &self.api
     }
     pub fn new(api: &str, web: &str) -> Result<Self> {
-        let api = endpoint(api, true)?;
-        let web = endpoint(web, true)?;
+        Self::checked(api, web, false)
+    }
+    fn checked(api: &str, web: &str, self_hosted: bool) -> Result<Self> {
+        let api = endpoint(api, !self_hosted)?;
+        let web = endpoint(web, !self_hosted)?;
+        if self_hosted
+            && (api.host_str() != web.host_str()
+                || api.scheme() != web.scheme()
+                || api.path().trim_end_matches('/') != "/api/v1"
+                || api
+                    .host_str()
+                    .is_some_and(|h| h == "puppyone.ai" || h.ends_with(".puppyone.ai")))
+        {
+            return Err(Error::Configuration);
+        }
         if !api.path().trim_end_matches('/').ends_with("/api/v1") || web.path() != "/" {
             return Err(Error::Configuration);
         }
         Ok(Self {
             api: api.as_str().trim_end_matches('/').into(),
             web: web.origin().ascii_serialization(),
+            self_hosted,
         })
     }
-    /// `loadDesktopCloudConfiguration`: a packaged app reads only its public
+    /// `loadDesktopCloudConfiguration`: a local deployment file takes
+    /// precedence. Otherwise a packaged app reads only its public
     /// `desktop-cloud.json` (`schemaVersion: 1`) from its platform bundle
     /// layout; a development build reads only `VITE_DESKTOP_CLOUD_API_URL` /
     /// `VITE_DESKTOP_CLOUD_WEB_URL`. Missing or invalid configuration fails
@@ -217,6 +236,14 @@ impl Environment {
         packaged: Option<&std::path::Path>,
         env: impl Fn(&str) -> Option<String>,
     ) -> Result<Self> {
+        if let Some(file) = env("PUPPYONE_DEPLOYMENT_FILE") {
+            let path = std::path::Path::new(&file);
+            if !path.is_absolute() || !path.is_file() {
+                return Err(Error::Configuration);
+            }
+            let bytes = std::fs::read(path).map_err(|_| Error::Configuration)?;
+            return Self::from_config(&bytes, true);
+        }
         match packaged {
             Some(path) => std::fs::read(path)
                 .map_err(|_| Error::Configuration)
@@ -229,19 +256,26 @@ impl Environment {
     }
     /// `dist/desktop-cloud.json`: `{schemaVersion: 1, apiBase, webOrigin}`.
     pub fn from_packaged(bytes: &[u8]) -> Result<Self> {
+        Self::from_config(bytes, false)
+    }
+    fn from_config(bytes: &[u8], self_hosted: bool) -> Result<Self> {
         let value: serde_json::Value =
             serde_json::from_slice(bytes).map_err(|_| Error::Configuration)?;
         if value["schemaVersion"] != 1 {
             return Err(Error::Configuration);
         }
-        Self::new(
+        Self::checked(
             value["apiBase"].as_str().ok_or(Error::Configuration)?,
             value["webOrigin"].as_str().ok_or(Error::Configuration)?,
+            self_hosted,
         )
     }
     /// `VITE_DESKTOP_CLOUD_GIT_ORIGIN`: the hosted Git origin a loopback
     /// development API may trust; never consulted for a non-loopback API.
     pub fn hosted_git_origin(&self) -> Option<String> {
+        if self.self_hosted {
+            return None;
+        }
         let api = Url::parse(&self.api).ok()?;
         if !matches!(
             api.host_str(),
@@ -317,7 +351,12 @@ pub(super) struct Credential {
 impl Credential {
     pub fn valid(&self) -> bool {
         self.version == 1
-            && Environment::new(&self.environment.api, &self.environment.web).as_ref()
+            && Environment::checked(
+                &self.environment.api,
+                &self.environment.web,
+                self.environment.self_hosted,
+            )
+            .as_ref()
                 == Ok(&self.environment)
             && valid_identity(&self.user, 512)
             && valid_identity(&self.email, 320)

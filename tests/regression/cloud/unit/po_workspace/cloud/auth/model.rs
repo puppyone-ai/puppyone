@@ -5,6 +5,63 @@ mod configuration_tests {
     use super::Environment;
 
     #[test]
+    fn explicit_instance_is_origin_bound_and_never_falls_back() {
+        let env = Environment::checked(
+            "https://local.example/api/v1",
+            "https://local.example",
+            true,
+        )
+        .unwrap();
+        assert!(
+            Environment::checked("http://local.example/api/v1", "http://local.example", true)
+                .is_err()
+        );
+        assert!(
+            Environment::checked(
+                "https://local.example/api/v1",
+                "https://other.example",
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            Environment::checked("https://puppyone.ai/api/v1", "https://puppyone.ai", true)
+                .is_err()
+        );
+        let roundtrip: Environment =
+            serde_json::from_slice(&serde_json::to_vec(&env).unwrap()).unwrap();
+        assert_eq!(env, roundtrip);
+        let path = std::env::temp_dir().join(format!("puppy-{}.json", uuid::Uuid::new_v4()));
+        let sources = |name: &str| {
+            (name == "PUPPYONE_DEPLOYMENT_FILE").then(|| path.to_string_lossy().to_string())
+        };
+        assert!(Environment::from_sources(None, sources).is_err());
+        std::fs::write(&path, br#"{"schemaVersion":1,"apiBase":"https://local.example/api/v1","webOrigin":"https://local.example"}"#).unwrap();
+        assert_eq!(Environment::from_sources(None, sources).unwrap(), env);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn self_hosted_tunnel_is_bound_to_its_exact_api() {
+        let env = Environment::checked(
+            "https://local.example:9443/api/v1",
+            "https://local.example",
+            true,
+        )
+        .unwrap();
+        let accepts = |origin| {
+            let address = format!(
+                "{origin}/api/v1/hosts/devices/6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f/tunnel"
+            );
+            super::super::super::service::tunnel_address(&url::Url::parse(&address).unwrap(), &env)
+        };
+        assert!(accepts("wss://local.example:9443"));
+        assert!(!accepts("wss://local.example:9444"));
+        assert!(!accepts("ws://local.example:9443"));
+        assert!(!accepts("wss://gateway.puppyone.ai"));
+    }
+
+    #[test]
     fn endpoints_follow_the_desktop_allowlist() {
         assert!(Environment::new("https://api.puppyone.ai/api/v1", "https://puppyone.ai").is_ok());
         assert!(Environment::new("http://127.0.0.1:9090/api/v1", "http://localhost:3000").is_ok());
