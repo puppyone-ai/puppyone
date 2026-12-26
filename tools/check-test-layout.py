@@ -178,6 +178,30 @@ def detect_layer(
     return None, matched
 
 
+# Desktop ships the Server binary. Only the process entry points and its
+# platform adapter compose that runtime. Business requests belong to Client.
+SERVER_ENTRY_POINTS = {
+    "desktop/app/src/main.rs": {"po_server_screen"},
+    "desktop/app/src/startup.rs": {"po_server_runtime"},
+    "desktop/app/src/features/computers/server_process.rs": {
+        "puppyone_server", "po_server_runtime", "po_server_screen",
+    },
+}
+
+
+def native_client_violations(file: dict):
+    path = file["path"]
+    if not path.startswith(("desktop/app/", "mobile/bridge/")) or file.get("verificationOnly"):
+        return
+    allowed = SERVER_ENTRY_POINTS.get(path, set())
+    for usage in file.get("clientReferences", []):
+        line, name = usage["line"], usage["name"]
+        if name in allowed or any(span["start"] <= line <= span["end"] for span in file.get("excluded", [])):
+            continue
+        yield (f"client:{path}:{line}:{name}",
+               f"{path}:{line}: use po-client Application or Access instead of {name} in the UI")
+
+
 def validate_layout(
     index_data: dict,
     contract: dict,
@@ -219,6 +243,8 @@ def validate_layout(
         parts = rel_path.split("/")
         tests = f.get("tests", [])
 
+        for key, message in native_client_violations(f):
+            record(key, message)
         central = parts[0] == "tests" and len(parts) >= 5
         if central and policy.get("require_reachable_test_files", True) and rel_path not in mounted:
             record(f"orphan:{rel_path}", f"{rel_path}: no path from a crate root or Cargo test target")

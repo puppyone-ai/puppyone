@@ -62,6 +62,21 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         )
         self.assertEqual(found, [])
 
+    def test_native_clients_cannot_reintroduce_a_direct_transport(self):
+        found = self.scan({
+            "Cargo.toml": ROOT_MANIFEST + 'net = { package = "reqwest", version = "0.12" }\n',
+            "desktop/app/Cargo.toml": crate("po-app",
+                '[dependencies]\nnet = { workspace = true }\n'
+                '[dev-dependencies]\nwebrtc = "0.17"\n'),
+            "mobile/bridge/Cargo.toml": crate("po-mobile",
+                '[target.\'cfg(unix)\'.dependencies]\n'
+                'connection = { package = "po-transport", path = "../../shared/rust/transport" }\n'),
+        })
+        self.assertEqual(found, [
+            "desktop/app/Cargo.toml [dependencies] net: move reqwest transport into po-client",
+            "mobile/bridge/Cargo.toml [target.cfg(unix).dependencies] connection: move po-transport transport into po-client",
+        ])
+
     def test_gpui_is_refused_under_any_key_rename_or_target(self) -> None:
         found = self.scan(
             {

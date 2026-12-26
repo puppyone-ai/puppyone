@@ -1094,6 +1094,18 @@ def main(argv: list[str] | None = None) -> int:
             commit_sha=commit,
         )
 
+        # A regenerated manifest must never bless UI code that owns a route.
+        misplaced = sorted({
+            source
+            for group in ("endpoints", "optional_endpoints", "websockets")
+            for entry in extracted[group]
+            for source in entry["sources"]
+            if source.startswith(("desktop/", "mobile/bridge/"))
+        })
+        if misplaced:
+            print("Move Cloud routes from native UI to po-client:\n" + "\n".join(misplaced), file=sys.stderr)
+            return 1
+
     if args.generate:
         assert extracted is not None
         out_path = (args.output or manifest_path).resolve()

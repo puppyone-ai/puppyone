@@ -16,6 +16,18 @@ class CheckTestLayoutTests(unittest.TestCase):
     def setUp(self) -> None:
         self.contract = MOD.load_contract()
 
+    def test_native_ui_checks_use_only_production_spans_and_narrow_server_entry_points(self):
+        refs = [{"name": "ApiRequest", "line": 11}, {"name": "po_server_runtime", "line": 22}]
+        source = {"path": "desktop/app/src/main.rs", "clientReferences": refs}
+        def names(**overrides):
+            return [key.rsplit(":", 1)[1] for key, _ in MOD.native_client_violations({**source, **overrides})]
+        self.assertEqual(names(), ["ApiRequest", "po_server_runtime"])
+        self.assertEqual(names(path="desktop/app/src/startup.rs"), ["ApiRequest"])
+        self.assertEqual(names(path="mobile/bridge/src/places.rs", excluded=[{"start": 10, "end": 11}]),
+                         ["po_server_runtime"])
+        self.assertEqual(names(verificationOnly=True), [])
+        self.assertEqual(names(path="client/src/cloud_access/account/mod.rs"), [])
+
     def test_accepts_properly_layered_tests_across_all_layers(self) -> None:
         index = {
             "files": [

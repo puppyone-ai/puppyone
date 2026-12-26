@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import sys
 import tempfile
@@ -306,6 +308,22 @@ fn ignored() {
             manifest = CONTRACT.extract_usage_manifest(root)
             self.assertEqual(manifest["optional_endpoints"], [])
             self.assertEqual(len(manifest["endpoints"]), 1)
+
+    def test_regenerating_cannot_authorize_ui_business_calls(self):
+        for directory, code in [
+            ("desktop/app", 'fn direct() { self.api("POST", "/hosts/devices", Some(body)); }'),
+            ("mobile/bridge", 'fn tunnel() { format!("/api/v1/hosts/devices/{}/tunnel", id); }'),
+        ]:
+            with self.subTest(directory), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                file = root / directory / "src" / "direct.rs"
+                file.parent.mkdir(parents=True)
+                file.write_text(code, encoding="utf-8")
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    result = CONTRACT.main(["--repo-root", tmp, "--generate"])
+                self.assertEqual(result, 1)
+                self.assertIn(f"{directory}/src/direct.rs:1", err.getvalue())
+                self.assertFalse((root / "contracts" / "cloud-api-usage.json").exists())
 
     def test_committed_desktop_manifest_matches_current_source(self):
         rc = CONTRACT.main(["--repo-root", str(REPO_ROOT), "--check-manifest"])

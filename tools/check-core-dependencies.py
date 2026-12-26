@@ -204,11 +204,35 @@ def layer_of(root: Path, path: Path) -> str | None:
         return None
 
 
+# The UI composes the local Server and can request OS permissions. It has
+# no reason to link a transport or HTTP client for direct business traffic.
+UI_TRANSPORTS = frozenset({
+    "po-transport", "reqwest", "zed-reqwest", "ureq", "hyper",
+    "tokio-tungstenite", "tungstenite", "webrtc", "russh",
+})
+
+
+def native_client_dependencies(root: Path, inherited: dict) -> list[str]:
+    problems = []
+    for rel in ("desktop/app/Cargo.toml", "mobile/bridge/Cargo.toml"):
+        if not (root / rel).is_file():
+            continue
+        for table, key, spec in dependencies(load(root / rel)):
+            if table.endswith("dev-dependencies"):
+                continue  # Integration tests own the local TURN and HTTP fixtures.
+            if isinstance(spec, dict) and spec.get("workspace"):
+                spec = inherited.get(key, spec)
+            package = spec.get("package", key) if isinstance(spec, dict) else key
+            if package in UI_TRANSPORTS:
+                problems.append(f"{rel} [{table}] {key}: move {package} transport into po-client")
+    return problems
+
+
 def scan(root: Path = ROOT) -> list[str]:
     root_manifest = load(root / "Cargo.toml") if (root / "Cargo.toml").is_file() else {}
     inherited = root_manifest.get("workspace", {}).get("dependencies", {})
     desktop = desktop_crates(root)
-    problems = []
+    problems = native_client_dependencies(root, inherited)
     for layer, reach in REACH.items():
         manifests = [path for pattern in CRATES[layer] for path in root.glob(pattern)]
         for manifest_path in sorted(manifests):
