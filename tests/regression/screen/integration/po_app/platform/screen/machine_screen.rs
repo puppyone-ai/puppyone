@@ -1,6 +1,6 @@
 use super::*;
-use po_client::server_access::screen::stream::ScreenCommand;
 use po_client::cloud_access::account::ScreenSocket;
+use po_client::server_access::screen::stream::ScreenCommand;
 use po_client::server_access::screen::stream::{H264Decoder, webrtc::run_session_tokio};
 use puppyone_stream::{
     Access,
@@ -98,6 +98,15 @@ async fn local_turn() -> (::webrtc::turn::server::Server, String) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn machine_screen_personal_sender_to_desktop_viewer() {
+    personal_session(Access::View, (1024, 768)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn machine_screen_preview_is_a_smaller_view_only_stream() {
+    personal_session(Access::Preview, (512, 384)).await;
+}
+
+async fn personal_session(access: Access, expected: (u32, u32)) {
     // Real ICE, DTLS, H.264 and the production decoder. No desktop or OS input.
     let start = Instant::now();
     let (viewer, host) = ScreenSocket::personal_pair();
@@ -152,7 +161,7 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
         },
         from_viewer,
         to_viewer,
-        Access::View,
+        access,
     ));
     let (cmd, rx) = async_channel::bounded(8);
     let (slot, wake) = FrameSlot::pair();
@@ -176,7 +185,7 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
         #[cfg(target_os = "macos")]
         FramePayload::Hardware(pixel) => pixel.dims(),
     };
-    assert_eq!(dims, (1024, 768));
+    assert_eq!(dims, expected);
     eprintln!("first personal frame {dims:?} in {first:?}");
     // A view-only peer refuses control without tearing down the picture.
     for enabled in [true, false] {
@@ -202,7 +211,12 @@ async fn machine_screen_personal_sender_to_desktop_viewer() {
     })
     .await
     .expect("never received both RTP and sender performance data");
-    eprintln!("personal screen metrics {report:?}");
+    eprintln!("personal screen {access:?} metrics {report:?}");
+    if access == Access::Preview {
+        assert!((400..=600).contains(&report.bitrate_kbps));
+        // The first one-second window can straddle a frame boundary.
+        assert!(report.encoder_fps <= 7);
+    }
     assert!(report.encode_us > 0);
     assert!(report.write_us > 0);
     assert!(report.decode_us > 0);

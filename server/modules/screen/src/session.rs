@@ -229,7 +229,13 @@ async fn stream(
     let subscription = Subscription::reserve(group, id, display, parent, control)?;
     let mut child = helper("--puppyone-screen")?
         .arg(display)
-        .arg(if control { "control" } else { "view" })
+        .arg(if subscription.secondary {
+            "preview"
+        } else if control {
+            "control"
+        } else {
+            "view"
+        })
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|_| "unavailable")?;

@@ -15,9 +15,14 @@ pub fn dispatch() -> bool {
             let Some(display) = args.next() else {
                 return true;
             };
-            let control = args.next().as_deref() == Some("control");
+            use crate::platform::Access;
+            let mode = match args.next().as_deref() {
+                Some("control") => Access::Control,
+                Some("preview") => Access::Preview,
+                _ => Access::View,
+            };
             if !crate::platform::displays().contains(&display)
-                || (control && !crate::platform::control_available())
+                || (mode == Access::Control && !crate::platform::control_available())
             {
                 return true;
             }
@@ -26,11 +31,6 @@ pub fn dispatch() -> bool {
                 fps: 30,
                 bitrate_kbps: 4000,
                 test_pattern: false,
-            };
-            let mode = if control {
-                crate::platform::Access::Control
-            } else {
-                crate::platform::Access::View
             };
             if let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
