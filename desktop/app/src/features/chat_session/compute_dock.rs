@@ -26,16 +26,7 @@ use gpui_kit::component::Sizable as _;
 fn managed_compute_of(
     wallet: &crate::features::model_connections::ComputeWallet,
 ) -> ManagedCompute {
-    let reason = wallet.reason();
-    ManagedCompute {
-        signed_in: wallet.signed_in(),
-        available: reason == crate::features::model_connections::ComputeReason::Ready,
-        reason: reason.key(),
-        error_code: wallet.error_code().map(|c| c.key()),
-        trial_credit_micro_usd: wallet.trial_credit_micro_usd(),
-        pending: wallet.pending,
-        sign_in_failed: wallet.sign_in_failed,
-    }
+    managed_compute_of_snapshot(&wallet.snapshot, wallet.sign_in_failed)
 }
 
 /// Direct projection from the `po-agent` authority snapshot.
@@ -433,6 +424,7 @@ impl UnifiedChatConversation {
                 let wallet = global_compute(cx);
                 let wallet = wallet.read(cx);
                 let available = wallet
+                    .snapshot
                     .balance
                     .filter(|_| wallet.matches_account(cx))
                     .map(|b| money(b.available_micro_usd))

@@ -291,7 +291,7 @@ impl Surface {
             Credit => {
                 let wallet = models::global_compute(cx);
                 if matches!(
-                    wallet.read(cx).top_up,
+                    wallet.read(cx).snapshot.top_up,
                     models::ComputeTopUp::Waiting | models::ComputeTopUp::NotYet
                 ) && wallet.read(cx).matches_account(cx)
                 {

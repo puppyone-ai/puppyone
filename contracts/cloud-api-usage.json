@@ -21,19 +21,17 @@
       "method": "GET",
       "path": "/api/v1/ai/balance",
       "sources": [
-        "desktop/app/src/features/model_connections/managed/mod.rs:385",
         "shared/rust/transport/src/auth/service.rs:1061",
         "shared/rust/transport/src/model_connections/configuration.rs:365",
-        "shared/rust/transport/src/model_connections/managed.rs:467"
+        "shared/rust/transport/src/model_connections/managed.rs:480"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/ai/catalog",
       "sources": [
-        "desktop/app/src/features/model_connections/managed/mod.rs:376",
         "shared/rust/transport/src/model_connections/configuration.rs:355",
-        "shared/rust/transport/src/model_connections/managed.rs:456"
+        "shared/rust/transport/src/model_connections/managed.rs:469"
       ]
     },
     {
@@ -47,8 +45,7 @@
       "method": "POST",
       "path": "/api/v1/ai/checkouts",
       "sources": [
-        "desktop/app/src/features/model_connections/managed/mod.rs:565",
-        "shared/rust/transport/src/model_connections/managed.rs:549"
+        "shared/rust/transport/src/model_connections/managed.rs:563"
       ]
     },
     {
@@ -76,23 +73,21 @@
       "method": "GET",
       "path": "/api/v1/ai/purchases/{param}",
       "sources": [
-        "shared/rust/transport/src/model_connections/managed.rs:587"
+        "shared/rust/transport/src/model_connections/managed.rs:601"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/ai/trial",
       "sources": [
-        "desktop/app/src/features/model_connections/managed/mod.rs:402",
-        "shared/rust/transport/src/model_connections/managed.rs:483"
+        "shared/rust/transport/src/model_connections/managed.rs:495"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/ai/usage/{param}",
       "sources": [
-        "desktop/app/src/features/model_connections/managed/mod.rs:496",
-        "shared/rust/transport/src/model_connections/managed.rs:524"
+        "shared/rust/transport/src/model_connections/managed.rs:540"
       ]
     },
     {

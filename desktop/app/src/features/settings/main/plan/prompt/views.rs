@@ -917,6 +917,7 @@ impl Surface {
                         .on_click(cx.listener(|s, _, _, cx| s.refresh_compute_now(true, cx))),
                 );
         }
+        let w = &w.snapshot;
         if matches!(w.top_up, TopUp::Waiting | TopUp::NotYet) {
             let resume = |reopen| {
                 cx.listener(move |s, _, _, cx| {
@@ -1051,7 +1052,7 @@ impl Surface {
                 t.danger,
             ));
         }
-        let ready = w.signed_in() && w.balance.is_some() && w.error_code().is_none();
+        let ready = w.signed_in && w.balance.is_some() && w.error_code.is_none();
         #[cfg(feature = "dev-capture")]
         let ready = ready || self.plan_page.lab.is_some();
         if let Some(pack) = selected.filter(|_| ready) {
@@ -1073,11 +1074,12 @@ impl Surface {
                         return;
                     }
                     models::global_compute(cx).update(cx, |w, cx| {
-                        if !w.pending
+                        if !w.snapshot.pending
                             && w.matches_account(cx)
-                            && w.error_code().is_none()
-                            && !matches!(w.top_up, TopUp::Waiting | TopUp::NotYet)
-                            && w.catalog
+                            && w.snapshot.error_code.is_none()
+                            && !matches!(w.snapshot.top_up, TopUp::Waiting | TopUp::NotYet)
+                            && w.snapshot
+                                .catalog
                                 .iter()
                                 .flat_map(|c| &c.packs)
                                 .any(|pack| pack.id == id && pack.price_cents == amount)

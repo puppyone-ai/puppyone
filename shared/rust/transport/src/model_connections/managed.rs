@@ -447,6 +447,19 @@ pub async fn run_refresh(
     gateway: Arc<dyn ManagedGateway>,
     plan: RefreshPlan,
 ) -> Result<RefreshOutcome, ErrorCode> {
+    match tokio::time::timeout(plan.deadline, fetch_refresh(gateway, plan)).await {
+        Ok(Ok(outcome)) => Ok(outcome),
+        Ok(Err(Failed)) => Err(ErrorCode::GatewayUnavailable),
+        Err(_) => Err(ErrorCode::Timeout),
+    }
+}
+
+/// Concurrent requests without a timer, for an executor that owns its own
+/// deadline. Dropping this future cancels both outstanding reads.
+pub async fn fetch_refresh(
+    gateway: Arc<dyn ManagedGateway>,
+    plan: RefreshPlan,
+) -> Result<RefreshOutcome, Failed> {
     let signed_in = plan.user.is_some();
     let gw_dir = gateway.clone();
     let dir_fut = async move {
@@ -469,65 +482,66 @@ pub async fn run_refresh(
             .await?;
         Ok(Some(value))
     };
-    let job = async move {
-        let (dir_res, bal_res) = tokio::join!(dir_fut, bal_fut);
-        let (catalog, fresh_catalog) = dir_res?;
-        let wallet = bal_res?;
-        let mut balance = wallet.as_ref().map(parse_balance);
-        let mut claimed = false;
-        if plan.claim_trial && catalog.trial_credit_micro_usd > 0 {
-            if !balance
-                .flatten()
-                .is_some_and(|b| b.trial_granted_micro_usd > 0)
-            {
-                let granted = gateway
-                    .request(
-                        plan.binding,
-                        Method::POST,
-                        "/ai/trial",
-                        Some(json!({})),
-                        None,
-                    )
-                    .await?;
-                balance = Some(parse_balance(&granted));
-            }
-            claimed = true;
+    let (dir_res, bal_res) = tokio::join!(dir_fut, bal_fut);
+    let (catalog, fresh_catalog) = dir_res?;
+    let wallet = bal_res?;
+    let mut balance = wallet.as_ref().map(parse_balance);
+    let mut claimed = false;
+    if plan.claim_trial && catalog.trial_credit_micro_usd > 0 {
+        if !balance
+            .flatten()
+            .is_some_and(|b| b.trial_granted_micro_usd > 0)
+        {
+            let granted = gateway
+                .request(
+                    plan.binding,
+                    Method::POST,
+                    "/ai/trial",
+                    Some(json!({})),
+                    None,
+                )
+                .await?;
+            balance = Some(parse_balance(&granted));
         }
-        let balance = match balance {
-            Some(balance) => Some(balance.ok_or(Failed)?),
-            None => None,
-        };
-        Ok::<_, Failed>(RefreshOutcome {
-            catalog,
-            fresh_catalog,
-            balance,
-            claimed,
-        })
-    };
-    match tokio::time::timeout(plan.deadline, job).await {
-        Ok(Ok(outcome)) => Ok(outcome),
-        Ok(Err(Failed)) => Err(ErrorCode::GatewayUnavailable),
-        Err(_) => Err(ErrorCode::Timeout),
+        claimed = true;
     }
+    let balance = match balance {
+        Some(balance) => Some(balance.ok_or(Failed)?),
+        None => None,
+    };
+    Ok::<_, Failed>(RefreshOutcome {
+        catalog,
+        fresh_catalog,
+        balance,
+        claimed,
+    })
 }
 
-/// Reads `/ai/usage/{reservation}` bounded by `deadline`.
+/// Reads an account receipt with a Tokio deadline.
 pub async fn run_receipt(
     gateway: Arc<dyn ManagedGateway>,
     binding: Option<Binding>,
     reservation: String,
     deadline: Duration,
 ) -> Option<Usage> {
+    tokio::time::timeout(deadline, fetch_receipt(gateway, binding, &reservation))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The executor supplies the deadline for this read.
+pub async fn fetch_receipt(
+    gateway: Arc<dyn ManagedGateway>,
+    binding: Option<Binding>,
+    reservation: &str,
+) -> Option<Usage> {
     let path = format!("/ai/usage/{reservation}");
-    match tokio::time::timeout(
-        deadline,
-        gateway.request(binding, Method::GET, &path, None, None),
-    )
-    .await
-    {
-        Ok(Ok(value)) => parse_usage(&value, &reservation),
-        _ => None,
-    }
+    let value = gateway
+        .request(binding, Method::GET, &path, None, None)
+        .await
+        .ok()?;
+    parse_usage(&value, reservation)
 }
 
 /// What `POST /ai/checkouts` opened: the checkout page, and the purchase to

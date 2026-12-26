@@ -81,6 +81,7 @@ impl AgentSidebar {
     fn personal_credit(&self, t: Theme, cx: &Context<Self>) -> Option<AnyElement> {
         let wallet = self.account_readings(cx)?.wallet.read(cx);
         let amount = wallet
+            .snapshot
             .balance
             .filter(|_| wallet.matches_account(cx))
             .map(|b| models::money(b.available_micro_usd))

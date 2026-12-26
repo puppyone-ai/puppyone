@@ -856,7 +856,7 @@ fn production_store_projects_wallet_and_rediscovers_on_first_ready_snapshot(
     cx.run_until_parked();
     draw(cx);
     assert_eq!(
-        wallet.read_with(cx, |w, _| w.reason()),
+        wallet.read_with(cx, |w, _| w.snapshot.reason),
         Reason::SignInRequired
     );
 
@@ -887,7 +887,7 @@ fn production_store_projects_wallet_and_rediscovers_on_first_ready_snapshot(
     loop {
         cx.run_until_parked();
         draw(cx);
-        let ready = wallet.read_with(cx, |w, _| w.reason() == Reason::Ready);
+        let ready = wallet.read_with(cx, |w, _| w.snapshot.reason == Reason::Ready);
         let panel_has_managed = panel.read_with(cx, |p, _| {
             p.setup.compute
                 .as_ref()
@@ -905,7 +905,7 @@ fn production_store_projects_wallet_and_rediscovers_on_first_ready_snapshot(
     }
 
     assert_eq!(
-        wallet.read_with(cx, |w, _| w.balance.unwrap().available_micro_usd),
+        wallet.read_with(cx, |w, _| w.snapshot.balance.unwrap().available_micro_usd),
         1_000_000
     );
     let trial_calls = gw

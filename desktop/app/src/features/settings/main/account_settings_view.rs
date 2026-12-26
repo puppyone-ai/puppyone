@@ -204,8 +204,8 @@ impl SettingsWorkspaceSurface {
             ComputeReason as Reason, ComputeTopUp as TopUp, global_compute, money,
         };
         let compute = global_compute(cx);
-        let state = compute.read(cx);
-        let reason = state.reason();
+        let state = &compute.read(cx).snapshot;
+        let reason = state.reason;
         let value = match reason {
             Reason::Loading | Reason::GatewayUnavailable => "—".to_owned(),
             _ => money(state.balance.map_or(0, |b| b.available_micro_usd)),
