@@ -15,9 +15,9 @@ import {
   getAccessProviderLabel,
   getAccessProviderTypeLineLabel,
   isGitRemoteProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import type { NodeInfo } from '@/client/application/repository/published';
-import { accessPointProfileSlug } from '@/lib/accessPointCliPrompt';
+import { accessPointProfileSlug } from '@/client/application/access/cli';
 import {
   type ConnectorGroupKey,
 } from '@/features/access/lib/constants';
@@ -56,10 +56,7 @@ export function timeAgo(iso: string | null): string {
   return `${Math.floor(secs / 86400)}d ago`;
 }
 
-export function getApiBase(): string {
-  if (globalThis.window === undefined) return process.env.NEXT_PUBLIC_API_URL || '';
-  return process.env.NEXT_PUBLIC_API_URL || globalThis.location.origin;
-}
+export { getApiBase } from '@/client/application/access/links';
 
 export function scopePathToDataUrl(projectId: string, scopePath: string): string {
   const segments = scopePath.split('/').filter(Boolean);

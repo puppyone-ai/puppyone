@@ -2,11 +2,11 @@
 
 import { CommandBlock } from '@/features/files/components/access-points/connect-methods/CommandBlock';
 import { type GitCredentialIntent, issueGitCredential } from '@/client/application/gitCredentials';
-import { isSameCanonicalGitUrl } from '@/lib/gitRemote';
+import { isSameCanonicalGitUrl } from '@/client/application/repository/gitRemote';
 import {
   sameRepositoryTarget,
   type RepositoryTarget,
-} from '@puppyone/cloud-core';
+} from '@/client/application/access/targets';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 const GIT_CREDENTIAL_PATTERN = /^pwg_[A-Za-z0-9_-]{43}$/;

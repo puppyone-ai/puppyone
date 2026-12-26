@@ -1,5 +1,6 @@
 'use client';
 
+import { mcpProxyUrl } from '@/client/application/access/links';
 import { useCallback, useState } from 'react';
 import { StatusIndicator } from '@/components/ui/StatusDot';
 import { createMcpEndpoint, type McpEndpoint } from '@/client/application/access/mcpEndpoints';
@@ -9,11 +10,7 @@ import { ProviderIcon } from '@/features/access/components/icons';
 
 function mcpServerUrl(created: McpEndpoint): string {
   if (created.server_url) return created.server_url;
-  const apiBase =
-    typeof window !== 'undefined'
-      ? (process.env.NEXT_PUBLIC_API_URL || window.location.origin)
-      : '';
-  return `${apiBase}/api/v1/mcp/proxy`;
+  return mcpProxyUrl();
 }
 
 export function McpConnectCard({

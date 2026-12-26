@@ -38,7 +38,7 @@ import {
   isCliProvider,
   isMcpProvider,
   normalizeConnectorProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { T } from '@/features/access/lib/tokens';
 import {
   STATUS_LABEL,

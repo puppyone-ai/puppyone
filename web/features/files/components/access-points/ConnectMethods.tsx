@@ -49,7 +49,7 @@ import {
   profileSlug,
 } from '@/features/files/components/access-points/connect-methods';
 import { AI_AGENT_ENABLED } from '@/lib/featureFlags';
-import { canonicalGitUrlForTarget } from '@/lib/gitRemote';
+import { canonicalGitUrlForTarget } from '@/client/application/repository/gitRemote';
 import {
   activateAccessSurfaceAgent,
   pauseAccessSurface,

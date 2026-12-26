@@ -1,5 +1,6 @@
 'use client';
 
+import { accountEnvironment } from '@/client/application/preferences';
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import useSWR from 'swr';
 import {
@@ -47,7 +48,7 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
   // Stored preferences are hints only and must belong to the authorized list.
   // localStorage is partitioned by web origin. Also separate API environments
   // when a single local frontend is pointed at different backends.
-  const environment = process.env.NEXT_PUBLIC_API_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
+  const environment = accountEnvironment();
   const storageKey = `puppyone_current_org:${environment ? environment + ':' : ''}${userId}`;
   let stored: string | null = null;
   try {

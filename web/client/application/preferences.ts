@@ -300,3 +300,8 @@ export function subscribePreferences(listener: () => void): () => void {
     listeners.delete(listener);
   };
 }
+
+/** Separate account preferences when the same Web origin connects to another environment. */
+export function accountEnvironment() {
+  return process.env.NEXT_PUBLIC_API_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
+}

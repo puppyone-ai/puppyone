@@ -5,8 +5,8 @@ import { CommandBlock } from '@/features/files/components/access-points/connect-
 import { Disclosure } from '@/features/files/components/access-points/connect-methods/Disclosure';
 import { NumberedStep } from '@/features/files/components/access-points/connect-methods/NumberedStep';
 import { PromptBlock } from '@/features/files/components/access-points/connect-methods/PromptBlock';
-import { buildTerminalCliPrompt } from '@/lib/accessPointCliPrompt';
-import type { RepositoryTarget } from '@puppyone/cloud-core';
+import { buildTerminalCliPrompt } from '@/client/application/access/cli';
+import type { RepositoryTarget } from '@/client/application/access/targets';
 
 export function TerminalCliBody({
   apiBase,

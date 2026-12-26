@@ -1,3 +1,5 @@
+import { mcpProxyUrl } from './links';
+
 export interface TerminalCliPromptInput {
   readonly apiBase: string;
   readonly accessKey: string;
@@ -198,7 +200,7 @@ export function buildMcpSetupPrompt({
   scopeName,
   accessPointName,
 }: McpSetupPromptInput): McpSetupPrompt {
-  const serverUrl = `${apiBase || '<api-url>'}/api/v1/mcp/proxy`;
+  const serverUrl = mcpProxyUrl(apiBase || '<api-url>');
   const key = apiKey || '<mcp-api-key>';
   const label = accessPointName || 'Puppyone MCP';
   const serverName = accessPointProfileSlug(label || scopeName || 'puppyone-mcp');

@@ -11,7 +11,7 @@ import {
   ACCESS_PROVIDER_GROUP_ORDER,
   ACCESS_PROVIDER_LABELS,
   type AccessProviderGroupKey,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 
 export const PROVIDER_LABELS = ACCESS_PROVIDER_LABELS;
 

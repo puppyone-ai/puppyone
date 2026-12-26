@@ -4,7 +4,7 @@ import { useConnectorSpecs } from '@/lib/hooks/useData';
 import {
   getAccessProviderLabel,
   normalizeConnectorProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { resolveProviderIconUrl } from '@/lib/providerIcons';
 import { PROVIDER_COLORS } from '../lib/constants';
 import { parseAgentIcon } from '../lib/format';

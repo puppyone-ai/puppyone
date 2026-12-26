@@ -3,7 +3,7 @@
 import { CommandBlock } from '@/features/files/components/access-points/connect-methods/CommandBlock';
 import { regenerateAccessSurfaceKey } from '@/client/application/access/repository';
 import { useAuth } from '@/contexts/AccountProvider';
-import { repositoryTargetKey, sameRepositoryTarget, type RepositoryTarget } from '@puppyone/cloud-core';
+import { repositoryTargetKey, sameRepositoryTarget, type RepositoryTarget } from '@/client/application/access/targets';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 const CLI_CREDENTIAL_PATTERN = /^cli_[A-Za-z0-9_-]{32,128}$/;

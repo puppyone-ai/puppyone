@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { WorkspaceLink } from '@/features/workspace/navigation';
-import { workspaceEntryPath } from '@puppyone/cloud-core';
+import { workspaceEntryPath } from '@/client/application/repository/links';
 import { FileGlyphIcon } from '@/lib/fileIcons';
 import { TreeDisclosureMarker } from '@/components/ui/TreeDisclosureMarker';
 import { DirectoryLoadingState } from '@/components/loading/DirectoryLoadingState';

@@ -2,7 +2,7 @@
 import { createScopesApi, createAccessSurfacesApi, createRepositoryIdentityApi } from '@puppyone/cloud-core';
 import { webCloudTransport } from '@/client/cloud_access/shared';
 
-export { isGitRemoteProvider, normalizeConnectorProvider } from '@/lib/accessProviderRegistry';
+export { isGitRemoteProvider, normalizeConnectorProvider } from '@/client/application/access/providers';
 export {
   matchScopeForPath,
   matchRepositoryViewForPath,

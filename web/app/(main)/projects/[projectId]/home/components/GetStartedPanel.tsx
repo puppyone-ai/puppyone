@@ -1,8 +1,9 @@
 'use client';
 
+import { getApiBase } from '@/client/application/access/links';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@/contexts/AccountProvider';
-import { canonicalProjectGitUrl } from '@/lib/gitRemote';
+import { canonicalProjectGitUrl } from '@/client/application/repository/gitRemote';
 import { uploadFiles as uploadFilesApi } from '@/client/application/imports/uploads';
 import { useTaskActions } from '@/contexts/TaskProvider';
 import { useOrganization } from '@/contexts/OrganizationContext';
@@ -502,10 +503,7 @@ function GitSyncBlock({
   // Next.js origin) — local dev set `NEXT_PUBLIC_API_URL` to the
   // backend, single-host deployments fall back to `window.location.origin`.
   // This is the canonical Git-native transport.
-  const apiBase = typeof window !== 'undefined'
-    ? (process.env.NEXT_PUBLIC_API_URL || window.location.origin)
-    : '';
-  const apUrl = canonicalProjectGitUrl(apiBase, projectId);
+  const apUrl = canonicalProjectGitUrl(getApiBase(), projectId);
 
   // The onboarding command for an EMPTY project bootstraps a fresh
   // git repo and pushes the user's local folder up. `clone` pulls

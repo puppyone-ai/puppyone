@@ -19,7 +19,7 @@ import {
   isBuiltInAccessProvider,
   isCliProvider,
   isGitRemoteProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { AI_AGENT_ENABLED } from '@/lib/featureFlags';
 import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
 import { useMemo, useState } from 'react';

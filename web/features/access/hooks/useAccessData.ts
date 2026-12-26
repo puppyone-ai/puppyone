@@ -41,7 +41,7 @@ import {
 import {
   getAccessProviderSortRank,
   isAgentProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { AI_AGENT_ENABLED } from '@/lib/featureFlags';
 
 /**

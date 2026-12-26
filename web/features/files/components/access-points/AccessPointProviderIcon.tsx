@@ -6,7 +6,7 @@ import type { EntrypointBadge } from '@/features/files/components/explorer';
 import {
   isMcpProvider,
   isSandboxProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { resolveProviderIconUrl } from '@/lib/providerIcons';
 
 export function StatusDot({ status, borderColor = 'var(--po-panel)' }: { status: string; borderColor?: string }) {

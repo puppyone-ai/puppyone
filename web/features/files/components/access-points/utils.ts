@@ -2,8 +2,8 @@ import type { EndpointEntry, EndpointNameMap } from '@/features/files/components
 import type { EntrypointBadge } from '@/features/files/components/explorer';
 import type { PanelState } from '@/features/files/usePanelStore';
 import { entrypointBadgeKey } from '@/features/files/entrypointBadges';
-import { repositoryTargetKey } from '@puppyone/cloud-core';
-import { isMcpProvider, isSandboxProvider } from '@/lib/accessProviderRegistry';
+import { repositoryTargetKey } from '@/client/application/access/targets';
+import { isMcpProvider, isSandboxProvider } from '@/client/application/access/providers';
 
 export function endpointToPanelState(ep: EntrypointBadge, nodeId: string): PanelState {
   if (ep.resourceKind === 'synchronize') return { type: 'sync_config', nodeId, synchronizeBindingId: ep.id };

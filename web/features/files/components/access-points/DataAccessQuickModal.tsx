@@ -17,15 +17,15 @@ import {
   accessPointProfileSlug,
   buildGitSyncPrompt,
   buildTerminalCliPrompt,
-} from '@/lib/accessPointCliPrompt';
+} from '@/client/application/access/cli';
 import {
   getAccessProviderCardTitle,
   getAccessProviderMethodMeta,
   getAccessProviderPromptKind,
   isCliProvider,
   isGitRemoteProvider,
-} from '@/lib/accessProviderRegistry';
-import { canonicalGitUrlForTarget } from '@/lib/gitRemote';
+} from '@/client/application/access/providers';
+import { canonicalGitUrlForTarget } from '@/client/application/repository/gitRemote';
 import {
   repositoryViewKey,
   sortAccessSurfacesBuiltinFirst,

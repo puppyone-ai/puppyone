@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import useSWR from 'swr';
 import { Files, Link2, Download, LockKeyhole } from 'lucide-react';
-import { workspaceResourcePath, workspaceByteResourcePath, workspaceEntryPath } from '@puppyone/cloud-core';
+import { workspaceResourcePath, workspaceByteResourcePath, workspaceEntryPath } from '@/client/application/repository/links';
 import { useAuth } from '@/contexts/AccountProvider';
 import { useWorkspaceRouter } from '@/features/workspace/navigation';
 import { ProjectHeaderFrame } from '@/components/project/ProjectHeaderFrame';

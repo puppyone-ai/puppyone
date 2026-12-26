@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ResourceContent, resourceViewerId } from '@/features/resource-preview/ResourceContent';
+import { readLocalPreview } from '@/shared-ui/src/editor/localPreview';
 import { FileViewer } from '@/lib/viewers/FileViewer';
 import { resolveViewer } from '@/lib/viewers/resolveViewer';
 import { FileViewerModePicker } from '@/features/files/components/FileViewerHeaderActions';
@@ -193,4 +194,17 @@ it('uses identical HTML resource policies on both surfaces and prevents document
   expect(document.querySelector('meta[http-equiv="refresh"], base[href]')).toBeNull();
   expect(workspaceFrame.getAttribute('sandbox')).toBe('allow-popups');
   expect(workspaceFrame.getAttribute('referrerpolicy')).toBe('no-referrer');
+});
+
+it('receives Office preview bytes through the file service and rejects arbitrary remote URLs', async () => {
+  const arrayBuffer = vi.fn().mockRejectedValue(new Error('Malformed office preview'));
+  files.raw.mockResolvedValueOnce({ arrayBuffer });
+  render(<FileViewer projectId="p" filePath="notes.docx" nodeName="notes.docx" />);
+  await screen.findByText(/Malformed office preview/);
+  expect(arrayBuffer).toHaveBeenCalledOnce();
+  expect(files.raw).toHaveBeenCalledWith('p', 'notes.docx', expect.objectContaining({ signal: expect.anything() }));
+  expect(files.inline).not.toHaveBeenCalled();
+  for (const url of ['https://example.invalid', '/api/v1/files', '//example.invalid']) {
+    await expect(readLocalPreview(url)).rejects.toThrow('Local preview data required');
+  }
 });
