@@ -1,13 +1,15 @@
 //! Project publication and Cloud workbench lifecycle.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod publication;
 
 use super::{
-    account::model::ApiRequest,
-    computers::sandbox::{self, CloudSandbox, SandboxSettings},
     organizations::Member,
     services::{Client, Error, Result, decode, segment, unwrap},
 };
-use reqwest::Method;
+#[cfg(not(target_arch = "wasm32"))]
+use super::computers::sandbox::{self, CloudSandbox, SandboxSettings};
+use po_contracts::cloud::ApiRequest;
+use http::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -244,6 +246,7 @@ impl Client {
     /// choices for their Cloud Computer in this project. `desktop` picks the
     /// Profile of the next computer, so a new project sends it before it
     /// first opens.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn update_project_sandbox(
         &self,
         id: &str,

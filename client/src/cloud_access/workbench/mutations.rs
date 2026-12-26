@@ -72,5 +72,5 @@ impl Drop for Lease<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/cloud/unit/po_client/cloud_access/mutations.rs"]
+#[path = "../../../../tests/regression/cloud/unit/po_client/cloud_access/workbench/mutations.rs"]
 mod unit_tests;

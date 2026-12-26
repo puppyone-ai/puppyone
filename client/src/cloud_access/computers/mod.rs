@@ -5,10 +5,11 @@
 //! this client only to read status and wake the computer; once running, all
 //! Agent operations speak the Host protocol over the device gateway.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod sandbox;
 use super::services::{self, Error, Result, Transport};
-use crate::cloud_access::account::model::ApiRequest;
-use reqwest::Method;
+use po_contracts::cloud::ApiRequest;
+use http::Method;
 use serde::Deserialize;
 use std::sync::Arc;
 

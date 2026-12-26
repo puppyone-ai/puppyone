@@ -9,7 +9,10 @@
 //! 3. Without a session the location asks to sign in.
 //! 4. `POST /projects/{id}/repository-context` for the exact target, with
 //!    401 / 403 / 404 / retryable failures told apart.
-use super::{Refusal, Target, authorize_target, locator, recovery};
+use super::{
+    Target, locator, recovery,
+    workbench::{Refusal, authorize_target},
+};
 use crate::cloud_access::account::{Broker, Cancellation, Error as AuthError, model::Binding};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -658,5 +658,5 @@ fn attempt(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/cloud/unit/po_client/cloud_access/opening.rs"]
+#[path = "../../../../tests/regression/cloud/unit/po_client/cloud_access/workbench/opening.rs"]
 mod unit_tests;

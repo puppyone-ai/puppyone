@@ -7,6 +7,7 @@ use crate::cloud_access::catalog::CloudEntry;
 use crate::cloud_access::livery::{LiveryFamily, LiverySpec, resolve_machine_livery};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::OnceLock;
 
 /// The 12 Hall-of-Fame computer silhouettes in unified flat style (`v1.html` B).
@@ -224,6 +225,7 @@ impl ComputerShape {
 
     /// Detects the local computer's real hardware form factor once (`MacBook` →
     /// `MacBook`, `iMac` → `IMacG4`, `MacPro`/`MacStudio` → `MacPro13`).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn detect_local() -> Self {
         static DETECTED: OnceLock<ComputerShape> = OnceLock::new();
         *DETECTED.get_or_init(|| {
@@ -345,6 +347,7 @@ fn default_local_color() -> u32 {
 
 impl ComputerIdentity {
     /// Default identity for This Mac: hardware form factor + calm slate.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn local_default() -> Self {
         Self {
             name: None,
@@ -628,7 +631,7 @@ pub fn sync_cloud_appearances(
     changed
 }
 
-/// Resolves the [`ComputerIdentity`] for `"local"` and every visible Cloud
+/// Resolves the [`ComputerIdentity`] for the native device (when present) and every visible Cloud
 /// Computer ID using:
 /// 1. Persisted / cloud-synced identity in `identities`.
 /// 2. Collision-free default in `defaults`.
@@ -638,12 +641,15 @@ pub fn resolve_identities(
     defaults: &HashMap<String, ComputerIdentity>,
     cloud_ids: &[&str],
 ) -> HashMap<String, ComputerIdentity> {
-    let local = identities
-        .get("local")
-        .cloned()
-        .unwrap_or_else(ComputerIdentity::local_default);
     let mut resolved = HashMap::with_capacity(cloud_ids.len() + 1);
-    resolved.insert("local".to_owned(), local);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let local = identities
+            .get("local")
+            .cloned()
+            .unwrap_or_else(ComputerIdentity::local_default);
+        resolved.insert("local".to_owned(), local);
+    }
     for id in cloud_ids {
         let identity = identities
             .get(*id)

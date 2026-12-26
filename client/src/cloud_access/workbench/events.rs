@@ -378,5 +378,5 @@ impl Parser {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/cloud/unit/po_client/cloud_access/events.rs"]
+#[path = "../../../../tests/regression/cloud/unit/po_client/cloud_access/workbench/events.rs"]
 mod unit_tests;

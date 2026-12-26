@@ -69,10 +69,10 @@ pub struct CloudEntry {
     pub appearance: Option<super::projects::ProjectAppearance>,
 }
 /// `GET /projects/`: every Cloud Project this account may open.
-pub fn projects_request() -> crate::cloud_access::account::model::ApiRequest {
-    crate::cloud_access::account::model::ApiRequest {
+pub fn projects_request() -> po_contracts::cloud::ApiRequest {
+    po_contracts::cloud::ApiRequest {
         idempotency_key: None,
-        method: reqwest::Method::GET,
+        method: http::Method::GET,
         path: "/projects/".into(),
         query: vec![("include_access_counts".into(), "false".into())],
         body: None,

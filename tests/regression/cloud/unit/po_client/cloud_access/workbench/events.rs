@@ -13,7 +13,7 @@ fn paths(values: &[&str]) -> WatchEvent {
 #[test]
 fn actual_typescript_event_parser_oracle_including_fragmented_unicode() {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../../fixtures/test-parity-oracle.json"
+        "../../../../../../../fixtures/test-parity-oracle.json"
     ))
     .unwrap();
     for (index, case) in fixture["eventCases"].as_array().unwrap().iter().enumerate() {

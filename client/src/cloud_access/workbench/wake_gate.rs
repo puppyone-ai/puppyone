@@ -194,5 +194,5 @@ pub(super) fn acquire(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/cloud/unit/po_client/cloud_access/wake_gate.rs"]
+#[path = "../../../../tests/regression/cloud/unit/po_client/cloud_access/workbench/wake_gate.rs"]
 mod unit_tests;

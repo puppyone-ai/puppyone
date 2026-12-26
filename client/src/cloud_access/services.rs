@@ -1,12 +1,8 @@
 //! Common Cloud request transport. Each domain owns its requests and responses.
-use crate::{
-    cloud_access::account as auth,
-    cloud_access::account::{
-        Broker, Cancellation,
-        model::{ApiRequest, Binding},
-    },
-};
-use reqwest::Method;
+#[cfg(not(target_arch = "wasm32"))]
+use super::account::{self as auth, Broker, Cancellation, model::Binding};
+use po_contracts::cloud::ApiRequest;
+use http::Method;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -21,7 +17,7 @@ pub enum Error {
         code: Option<&'static str>,
         stage: Option<&'static str>,
         retryable: Option<bool>,
-        request_id: Option<auth::model::RequestId>,
+        request_id: Option<po_contracts::cloud::RequestId>,
     },
     /// A mutation's outcome is unknown; never repeated automatically.
     Unknown,
@@ -73,6 +69,7 @@ impl Error {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_auth(error: auth::Error) -> Self {
         match error {
             auth::Error::Response(404, Some(auth::BILLING_DISABLED), _) => Self::BillingDisabled,
@@ -120,11 +117,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub trait Transport: Send + Sync {
     fn request(&self, request: ApiRequest) -> Result<Value>;
 }
+#[cfg(not(target_arch = "wasm32"))]
 pub struct BrokerTransport {
     pub broker: Arc<Broker>,
     pub binding: Binding,
     pub cancel: Cancellation,
 }
+#[cfg(not(target_arch = "wasm32"))]
 impl Transport for BrokerTransport {
     fn request(&self, request: ApiRequest) -> Result<Value> {
         self.broker

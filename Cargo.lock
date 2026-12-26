@@ -7253,6 +7253,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "getrandom 0.3.4",
+ "http",
  "httparse",
  "hyper-rustls",
  "hyper-util",
@@ -7293,6 +7294,7 @@ dependencies = [
  "async-channel",
  "base64",
  "chrono",
+ "http",
  "icu_collator",
  "po-theme",
  "regex",
@@ -7301,6 +7303,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "url",
+ "uuid",
 ]
 
 [[package]]

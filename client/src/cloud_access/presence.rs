@@ -6,8 +6,8 @@
 use super::organizations;
 use super::livery::{LiveryStarMember, member_avatar_color, member_avatar_initial};
 use super::services::{self, Error, Result, Transport};
-use crate::cloud_access::account::model::ApiRequest;
-use reqwest::Method;
+use po_contracts::cloud::ApiRequest;
+use http::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;

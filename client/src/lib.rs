@@ -6,7 +6,8 @@ pub mod application;
 pub mod cloud_access;
 pub mod server_access;
 
-pub(crate) use po_contracts::{
-    agent, clock, file_kind, formats, model, text, ui_preferences, wake,
-};
+pub(crate) use po_contracts::text;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use po_contracts::{agent, clock, file_kind, formats, model, ui_preferences, wake};
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use po_platform::{localization, platform};

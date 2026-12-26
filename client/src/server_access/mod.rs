@@ -1,13 +1,24 @@
 //! Connect a client to an authorized computer over IPC or a Cloud relay.
-pub use po_transport::{access, agent_session, control, identity, profile::AVAILABLE, protocol};
+pub use po_contracts::server::{access, protocol};
+#[cfg(not(target_arch = "wasm32"))]
+pub use po_transport::{agent_session, control, identity, profile::AVAILABLE};
+#[cfg(not(target_arch = "wasm32"))]
 pub mod agent;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod connections;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod execute;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod files;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod git;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod lines;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod screen;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ssh;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod terminal;
 #[cfg(test)]
 pub use po_server_runtime::testing;

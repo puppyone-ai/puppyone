@@ -569,7 +569,7 @@ def extract_from_rust_file(file_path: Path, rel_path: str) -> list[CallSite]:
         re.search(r"\bfn\s+get\s*\(&self,\s*path\b[^{]*\{[^}]*Method::GET", clean, re.DOTALL)
     )
     # - `fn request(..., method: Method, ...)` wrapping `ApiRequest { method, path: format!(...) }`
-    #   (used in client/src/cloud_access/opening.rs)
+    #   (used in client/src/cloud_access/workbench/opening.rs)
     param_method_wrappers: dict[str, list[str]] = {}
     for fn_name, params, _, body in _extract_functions(clean):
         if re.search(r"\bmethod\s*:\s*(?:reqwest::)?Method\b", params):

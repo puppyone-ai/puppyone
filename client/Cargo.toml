@@ -16,12 +16,24 @@ test = false
 bench = false
 
 [dependencies]
-po-transport = { path = "../shared/rust/transport" }
-po-contracts = { path = "../shared/rust/contracts" }
-po-platform = { path = "../shared/rust/platform" }
-async-channel = "2"
 base64 = "0.22"
 blake3 = "1.8"
+chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
+http = "1"
+po-contracts = { path = "../shared/rust/contracts" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+url = "2.5"
+uuid = { version = "1", features = ["serde"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+uuid = { version = "1", features = ["js", "v4"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+po-transport = { path = "../shared/rust/transport" }
+po-platform = { path = "../shared/rust/platform" }
+async-channel = "2"
 cap-std = "3.4"
 chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock"] }
 encoding_rs = "=0.8.42"
@@ -37,8 +49,6 @@ regex = "1.13.1"
 russh = { version = "0.65.1", default-features = false, features = ["ring"] }
 portable-pty = "0.9"
 reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["json", "stream", "rustls-tls", "macos-system-configuration"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 tempfile = "3"
 # Routes owns the dial and TLS. Keep framing and handshake helpers only;
@@ -46,7 +56,6 @@ tempfile = "3"
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util", "net"] }
 tokio-util = "0.7"
-url = "2.5"
 uuid = { version = "1", features = ["v4", "serde"] }
 # Cloud Computer Screen WebRTC H.264 transport (pure Rust ICE/STUN/TURN/DTLS/SRTP/SCTP).
 webrtc = { version = "0.17", optional = true }

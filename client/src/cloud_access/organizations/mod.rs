@@ -5,7 +5,7 @@ use super::catalog::Item;
 use super::livery::{LiveryFamily, LiverySpec, normalize_seed, resolve_machine_livery};
 use super::services::{Client, Error, Result, decode, segment, unwrap};
 use crate::text::locale_compare;
-use reqwest::Method;
+use http::Method;
 use serde::Deserialize;
 use serde_json::json;
 

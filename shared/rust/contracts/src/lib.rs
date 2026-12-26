@@ -4,6 +4,7 @@
 pub mod acp_agents;
 pub mod asset_catalog;
 pub mod clock;
+pub mod cloud;
 pub mod computer;
 pub mod file_kind;
 pub mod formats;

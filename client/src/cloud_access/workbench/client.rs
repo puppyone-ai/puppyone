@@ -597,9 +597,9 @@ impl<T: Clone> Flights<T> {
 const READ_ATTEMPTS: usize = 8;
 
 #[cfg(test)]
-#[path = "../../../tests/regression/cloud/unit/po_client/cloud_access/client.rs"]
+#[path = "../../../../tests/regression/cloud/unit/po_client/cloud_access/workbench/client.rs"]
 mod unit_tests;
 
 #[cfg(test)]
-#[path = "../../../tests/regression/cloud/integration/po_client/cloud_access/client.rs"]
+#[path = "../../../../tests/regression/cloud/integration/po_client/cloud_access/workbench/client.rs"]
 mod integration_tests;

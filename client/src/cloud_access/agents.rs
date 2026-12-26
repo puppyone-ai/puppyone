@@ -5,9 +5,9 @@
 //! allows it and is then spent, so there are no links to look after. Only
 //! the owner may read or change any of it.
 use super::services::{Error, Result, Transport, decode, segment};
-use crate::cloud_access::account::model::ApiRequest;
+use po_contracts::cloud::ApiRequest;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use reqwest::Method;
+use http::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;

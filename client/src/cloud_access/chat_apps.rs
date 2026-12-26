@@ -4,8 +4,8 @@
 //! Reading needs AGENT_READ; everything else AGENT_MANAGE. No route returns a
 //! customer secret, and none is kept here after it is sent.
 use super::services::{Result, Transport, decode, segment};
-use crate::cloud_access::account::model::ApiRequest;
-use reqwest::Method;
+use po_contracts::cloud::ApiRequest;
+use http::Method;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;

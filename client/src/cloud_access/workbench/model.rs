@@ -29,7 +29,7 @@ impl Target {
         Ok(project_id)
     }
     /// The owning Project of either kind of target.
-    pub(super) fn owner(&self) -> Option<&str> {
+    pub(in crate::cloud_access) fn owner(&self) -> Option<&str> {
         let (Self::ProjectRoot { project_id } | Self::Scope { project_id, .. }) = self;
         let scope = match self {
             Self::Scope { scope_id, .. } => Some(scope_id),
@@ -38,7 +38,7 @@ impl Target {
         (identifier(project_id) && scope.is_none_or(|s| identifier(s))).then_some(project_id)
     }
 }
-pub(super) fn identifier(value: &str) -> bool {
+pub(in crate::cloud_access) fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 100
         && value
@@ -84,13 +84,13 @@ pub(super) fn child(parent: &RelativePath, name: &str) -> Result<RelativePath> {
     Ok(result)
 }
 #[derive(Deserialize)]
-pub(super) struct Context {
+pub(in crate::cloud_access) struct Context {
     pub target: Target,
     pub project: Project,
     pub scope_path: Option<String>,
 }
 #[derive(Deserialize)]
-pub(super) struct Project {
+pub(in crate::cloud_access) struct Project {
     pub id: String,
     pub name: String,
     pub capabilities: Vec<String>,

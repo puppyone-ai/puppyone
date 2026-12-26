@@ -5,6 +5,7 @@
 mod capabilities;
 mod catalog;
 pub use catalog::{Device, Folder, RelayRoute, parse_catalog};
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use catalog::valid_id;
 pub mod directory;
 pub mod identity;
