@@ -55,7 +55,9 @@ pub use personal::{
     SharedFolder, SharedFolderInfo,
 };
 pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
-pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize};
+pub use screen::{
+    DisplayChoice, LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize,
+};
 
 uniffi::setup_scaffolding!();
 

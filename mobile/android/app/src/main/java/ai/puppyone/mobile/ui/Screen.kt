@@ -329,9 +329,12 @@ fun FullScreen(store: Store, cid: String, dismiss: () -> Unit) {
     Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val mine = cid in store.tookOver
         var typing by remember { mutableStateOf(false) }
+        LaunchedEffect(mine) { if (!mine) typing = false }
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                val wFit = minOf(maxWidth, maxHeight * 1.6f)
+                val feed = store.screen(cid)
+                val aspect = if (feed.width > 0 && feed.height > 0) feed.width.toFloat() / feed.height else 1.6f
+                val wFit = minOf(maxWidth, maxHeight * aspect)
                 ScreenWithControl(store, cid, Modifier.width(wFit))
             }
             if (mine && typing && !store.isSample) {
@@ -342,8 +345,8 @@ fun FullScreen(store: Store, cid: String, dismiss: () -> Unit) {
                 FilledTonalIconButton(dismiss, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color.White.copy(alpha = 0.15f))) {
                     Sym(R.drawable.ms_close_fullscreen, 20.dp, tint = Color.White)
                 }
-                Text(store.computer(cid)?.name ?: "", color = Color.White, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.weight(1f))
+                Text(store.computer(cid)?.name ?: "", Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1)
+                if (store.computer(cid)?.personal == true) ScreenDisplayMenu(store, cid, full = true)
                 if (mine) FilledTonalIconButton({ typing = !typing }, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Color.White.copy(alpha = 0.15f))) {
                     Sym(R.drawable.ms_keyboard, 20.dp, tint = Color.White)
                 }

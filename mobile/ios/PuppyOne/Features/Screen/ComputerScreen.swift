@@ -46,6 +46,33 @@ struct ComputerScreen: View {
     }
 }
 
+struct ScreenDisplayMenu: View {
+    let feed: ScreenFeed
+
+    var body: some View {
+        if !feed.displays.isEmpty {
+            Menu {
+                ForEach(feed.displays, id: \.id) { display in
+                    Button {
+                        feed.selectDisplay(display.id)
+                    } label: {
+                        if display.selected {
+                            Label("Display \(Int(display.number))", systemImage: "checkmark")
+                        } else {
+                            Text("Display \(Int(display.number))")
+                        }
+                    }
+                    .disabled(display.selected)
+                }
+            } label: {
+                Image(systemName: "display.2").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Choose display")
+            .accessibilityIdentifier("screen-displays")
+        }
+    }
+}
+
 private struct ScreenStrip: View {
     let status: ScreenStatus
     let feed: ScreenFeed?
@@ -76,16 +103,7 @@ private struct ScreenStrip: View {
                 } else {
                     Text(status.label).lineLimit(2)
                 }
-                if let feed, feed.displays.count > 1 {
-                    Menu {
-                        ForEach(feed.displays, id: \.self) { id in
-                            Button(id) { feed.selectDisplay(id) }
-                        }
-                    } label: {
-                        Image(systemName: "display.2").frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("Choose display")
-                }
+                if let feed { ScreenDisplayMenu(feed: feed) }
                 if status.live {
                     Button(action: openFullScreen) {
                         ViewThatFits(in: .horizontal) {

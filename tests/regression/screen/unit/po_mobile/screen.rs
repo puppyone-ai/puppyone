@@ -266,8 +266,17 @@ fn superseded_renderer_cannot_publish_into_a_new_screen_run() {
     let (broker, _browser) = account_fixture();
     let (screen, _, _rx) = make_screen(broker, false);
     let old = Sink(screen.inner.clone(), 1);
+    assert!(screen.accepts_frame(1));
+    assert!(screen.display_choices().is_empty());
+    assert!(!screen.select_display("unlisted".into()));
     *screen.inner.run.lock().unwrap() = 2;
-    old.publish(ScreenFrame { width: 1, height: 1, bgra: vec![1, 2, 3, 255] });
+    assert!(!screen.accepts_frame(1));
+    assert!(screen.accepts_frame(2));
+    old.publish(ScreenFrame {
+        width: 1,
+        height: 1,
+        bgra: vec![1, 2, 3, 255],
+    });
     assert!(screen.take_frame().is_none());
     screen.inner.set(1, ScreenState::Unavailable);
     assert!(matches!(screen.state(), ScreenState::Opening { .. }));
@@ -276,5 +285,18 @@ fn superseded_renderer_cannot_publish_into_a_new_screen_run() {
     });
     assert!(matches!(screen.state(), ScreenState::Live { .. }));
     screen.leave();
+    assert!(!screen.accepts_frame(2));
     assert!(screen.take_frame().is_none());
+}
+
+#[test]
+fn mobile_picker_keeps_a_single_alternative_after_unplug_and_numbers_the_active_display() {
+    let ids = ["screen:one".to_owned(), "screen:two".to_owned()];
+    assert!(choices(&ids[..1], Some("screen:one")).is_empty());
+    let options = choices(&ids, Some("screen:two"));
+    assert_eq!(options[0].number, 1);
+    assert!(!options[0].selected);
+    assert_eq!(options[1].number, 2);
+    assert!(options[1].selected);
+    assert_eq!(choices(&ids[..1], Some("screen:two")), &options[..1]);
 }

@@ -1,8 +1,6 @@
-//! One computer's live screen, as desktop's Cloud Computer Screen streams it:
-//! the computer's files open first (its workspace carries the screen), the
-//! sandbox says whether a screen exists, then a ticketed VNC stream runs
-//! core's RFB client with desktop's three reconnects. The phone draws the
-//! frames it is handed and sends input only while the user has taken over.
+//! Live screens. Cloud computers use a sandbox ticket and RFB. Personal
+//! computers use an admitted WebRTC display. Both replace the presentation
+//! generation on reconnect and end their input lease when the viewer leaves.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -305,17 +303,72 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
     crate::runtime::get().spawn_blocking(work).await.expect("screen worker")
 }
 
+#[derive(uniffi::Record, Debug, PartialEq, Eq)]
+pub struct DisplayChoice {
+    /// Only used for routing. Native menus show the local ordinal.
+    pub id: String,
+    pub number: u32,
+    pub selected: bool,
+}
+
+fn choices(ids: &[String], pinned: Option<&str>) -> Vec<DisplayChoice> {
+    // With one remaining display after unplug, selection is still explicit.
+    if matches!(ids, [only] if Some(only.as_str()) == pinned) {
+        return Vec::new();
+    }
+    ids.iter()
+        .enumerate()
+        .map(|(i, id)| DisplayChoice {
+            id: id.clone(),
+            number: i as u32 + 1,
+            selected: Some(id.as_str()) == pinned,
+        })
+        .collect()
+}
+
 #[uniffi::export]
 impl LiveScreen {
-    pub fn displays(&self) -> Vec<String> {
-        self.inner.personal.as_ref().map(|p| p.displays.lock().unwrap().clone()).unwrap_or_default()
+    pub fn display_choices(&self) -> Vec<DisplayChoice> {
+        let Some(peer) = &self.inner.personal else {
+            return Vec::new();
+        };
+        if self.inner.closed.load(Ordering::Acquire) || !peer.current(&self.inner.shared) {
+            return Vec::new();
+        }
+        let pinned = peer.display.lock().unwrap();
+        choices(&peer.displays.lock().unwrap(), pinned.as_deref())
     }
 
-    pub fn select_display(&self, id: String) {
-        let Some(peer) = &self.inner.personal else { return };
-        if self.inner.closed.load(Ordering::Acquire) || !self.displays().contains(&id) { return; }
+    pub fn select_display(&self, id: String) -> bool {
+        let Some(peer) = &self.inner.personal else {
+            return false;
+        };
+        if !self
+            .display_choices()
+            .iter()
+            .any(|c| c.id == id && !c.selected)
+        {
+            return false;
+        }
+        // Revoke the old run's input before changing the target. A new primary
+        // will not receive input until the user enables it again.
+        self.enable_input(false);
         *peer.display.lock().unwrap() = Some(id);
         start(&self.inner, None, false);
+        true
+    }
+
+    /// A decoded frame may still be queued on the UI thread after a display
+    /// switch. Check the generation again immediately before presentation.
+    pub fn accepts_frame(&self, generation: u64) -> bool {
+        let active = self.inner.commands.lock().unwrap();
+        active.is_some()
+            && self.inner.current(generation)
+            && self
+                .inner
+                .personal
+                .as_ref()
+                .is_none_or(|p| p.current(&self.inner.shared))
     }
 
     pub fn can_control(&self) -> bool {

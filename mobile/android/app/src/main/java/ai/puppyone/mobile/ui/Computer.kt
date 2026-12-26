@@ -372,6 +372,7 @@ private fun ScreenTab(store: Store, c: Computer) {
                         else -> "Not connected"
                     }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (c.personal) ScreenDisplayMenu(store, c.id)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button({ store.toggleInput(c.id) }, Modifier.weight(1f).height(48.dp), enabled = store.isSample || store.screen(c.id).canControl) {
                         Sym(if (mine) R.drawable.ms_undo else R.drawable.ms_pan_tool, 18.dp, tint = MaterialTheme.colorScheme.onPrimary)
@@ -383,9 +384,30 @@ private fun ScreenTab(store: Store, c: Computer) {
         }
     }
     if (full) FullScreen(store, c.id) { full = false }
-    if (c.personal && store.screen(c.id).displays.size > 1) {
-        store.screen(c.id).displays.forEach { id ->
-            TextButton({ store.screen(c.id).selectDisplay(id) }) { Text(id) }
+}
+
+@Composable
+internal fun ScreenDisplayMenu(store: Store, cid: String, full: Boolean = false) {
+    val feed = store.screen(cid)
+    if (feed.displays.isEmpty()) return
+    var menu by remember(cid) { mutableStateOf(false) }
+    Box {
+        TextButton({ menu = true }) {
+            Text("Choose display", color = if (full) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.primary)
+        }
+        DropdownMenu(menu, { menu = false }) {
+            feed.displays.forEach { display ->
+                DropdownMenuItem(
+                    text = { Text("Display ${display.number}") },
+                    onClick = {
+                        menu = false
+                        if (cid in store.tookOver) store.toggleInput(cid)
+                        feed.selectDisplay(display.id)
+                    },
+                    enabled = !display.selected,
+                    trailingIcon = { if (display.selected) Sym(R.drawable.ms_check, 18.dp) }
+                )
+            }
         }
     }
 }

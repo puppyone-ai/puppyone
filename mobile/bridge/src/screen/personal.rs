@@ -150,6 +150,7 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
     let session = match session {
         Ok(s) => s,
         Err(rejection) => {
+            let missing = !rejection.alternatives.is_empty();
             {
                 let mut choices = peer.displays.lock().unwrap();
                 if !inner.current(run) || !peer.current(&inner.shared) {
@@ -157,7 +158,14 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
                 }
                 *choices = rejection.alternatives.into_iter().map(|d| d.id).collect();
             }
-            return inner.set(run, connection_failure(rejection.reason));
+            let failure = if missing {
+                ScreenState::Failed {
+                    message: "This display is no longer available. Choose another display.".into(),
+                }
+            } else {
+                connection_failure(rejection.reason)
+            };
+            return inner.set(run, failure);
         }
     };
     let (

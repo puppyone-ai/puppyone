@@ -1,7 +1,7 @@
 import os
 import SwiftUI
 
-// A computer's live screen through the shared core: desktop's RFB stream, drawn natively.
+// A computer's live screen through the shared core: WebRTC and RFB, drawn natively.
 
 /// One computer's live screen, shared by every view showing it (screen tab, island, full screen).
 /// The stream opens with the first view and ends a moment after the last one goes.
@@ -14,18 +14,21 @@ final class ScreenFeed {
     var poster: CGImage?
     /// The remote display, in its pixels.
     var size: CGSize = .zero
-    var displays: [String] = []
+    var displays: [DisplayChoice] = []
     var canControl = false
     private(set) var pointer = ScreenPointer()
     var keyboardDraft = ""
 
     func selectDisplay(_ id: String) {
+        guard displays.contains(where: { $0.id == id && !$0.selected }) else { return }
         releaseInput()
+        guard live?.selectDisplay(id: id) == true else { return }
+        state = .opening(stage: "")
         pointer = ScreenPointer()
         size = .zero
         canControl = false
         image = nil
-        live?.selectDisplay(id: id)
+        poster = nil
     }
 
     func control(_ enabled: Bool) -> Bool { live?.enableInput(enabled: enabled) == true }
@@ -60,9 +63,9 @@ final class ScreenFeed {
             onState: { [weak self] next in
                 guard let self, token == self.generation else { return }
                 self.state = self.live?.state() ?? next
-                self.displays = self.live?.displays() ?? []
+                self.displays = self.live?.displayChoices() ?? []
                 self.canControl = self.live?.canControl() == true
-                if !ScreenStatus(next).live || !self.canControl { self.releaseInput() }
+                if !ScreenStatus(self.state).live || !self.canControl { self.releaseInput() }
             },
             onFrame: { [weak self] image, size in
                 guard let self, token == self.generation else { return }
@@ -76,7 +79,7 @@ final class ScreenFeed {
         if let live {
             state = live.state()
             canControl = live.canControl()
-            displays = live.displays()
+            displays = live.displayChoices()
         } else { state = .failed(message: String(localized: "The screen couldn’t open.")) }
         l.pull()
     }
@@ -144,22 +147,28 @@ final class ScreenFeed {
 /// The core's calls arrive on its threads; pictures are made there and handed to the main actor.
 final class ScreenListener: ScreenEvents, VideoOutput, Sendable {
     private let decoder = OSAllocatedUnfairLock(uncheckedState: VideoDecoder())
-    private let pending = OSAllocatedUnfairLock(initialState: false)
+    private let pending = OSAllocatedUnfairLock<(UInt64, CGImage)?>(uncheckedState: nil)
 
     func decode(data: Data, generation: UInt64) -> VideoSize? {
         guard let image = decoder.withLockUnchecked({ $0.image(data, generation: generation) }) else { return nil }
-        // Decode every reference frame but only queue one pending presentation.
-        let busy = pending.withLock { flag in
-            let old = flag
-            flag = true
-            return old
+        // Decode every reference frame and present only the latest one when
+        // the main thread catches up. A queued frame belongs to a single run.
+        let schedule = pending.withLockUnchecked { current in
+            let idle = current == nil
+            if let current, current.0 > generation { return false }
+            current = (generation, image)
+            return idle
         }
-        if !busy {
+        if schedule {
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                defer { self.pending.withLock { $0 = false } }
-                guard self.liveBox.withLock({ $0 }) != nil else { return }
-                self.onFrame(image, CGSize(width: image.width, height: image.height))
+                let latest = self.pending.withLockUnchecked { current in
+                    defer { current = nil }
+                    return current
+                }
+                guard let (run, frame) = latest, let live = self.liveBox.withLock({ $0 }),
+                      live.acceptsFrame(generation: run) else { return }
+                self.onFrame(frame, CGSize(width: frame.width, height: frame.height))
             }
         }
         return VideoSize(width: UInt32(image.width), height: UInt32(image.height))

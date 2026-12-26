@@ -9,7 +9,7 @@ import uniffi.po_mobile.VideoOutput
 import uniffi.po_mobile.VideoSize
 
 /** MediaCodec consumes ordered Annex B access units; never reinterpret a delta as a complete image. */
-internal class VideoDecoder(private val present: (Bitmap) -> Unit) : VideoOutput, AutoCloseable {
+internal class VideoDecoder(private val present: (ULong, Bitmap) -> Unit) : VideoOutput, AutoCloseable {
     private var codec: MediaCodec? = null
     private var run = 0uL
     private var closed = false
@@ -47,7 +47,7 @@ internal class VideoDecoder(private val present: (Bitmap) -> Unit) : VideoOutput
             try {
                 val image = decoder.getOutputImage(out) ?: return null
                 val bitmap = image.use { it.toBitmap() }
-                present(bitmap)
+                present(generation, bitmap)
                 VideoSize(bitmap.width.toUInt(), bitmap.height.toUInt())
             } finally { decoder.releaseOutputBuffer(out, false) }
         }.getOrElse {

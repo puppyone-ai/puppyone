@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import uniffi.po_mobile.DisplayChoice
 import uniffi.po_mobile.LiveScreen
 import uniffi.po_mobile.Mobile
 import uniffi.po_mobile.ScreenEvents
@@ -77,9 +78,16 @@ class ScreenFeed(val cid: String) {
     private var users = 0
     private var video: VideoDecoder? = null
     var canControl by mutableStateOf(false)
-    var displays by mutableStateOf(emptyList<String>())
+    var displays by mutableStateOf(emptyList<DisplayChoice>())
     fun enableInput(enabled: Boolean) = live?.enableInput(enabled) == true
-    fun selectDisplay(id: String) { live?.selectDisplay(id) }
+    fun selectDisplay(id: String) {
+        if (live?.selectDisplay(id) != true) return
+        state = ScreenState.Opening("")
+        width = 0
+        height = 0
+        image = null
+        canControl = false
+    }
     private val main = Handler(Looper.getMainLooper())
     private companion object { val decode = Executors.newSingleThreadExecutor() }
 
@@ -90,16 +98,20 @@ class ScreenFeed(val cid: String) {
             override fun changed() { main.post { live?.let {
                 state = it.state()
                 canControl = it.canControl()
-                displays = it.displays()
+                displays = it.displayChoices()
             } } }
             override fun frame() { pull() }
         }
         live = runCatching {
             if (cid.startsWith("device:")) {
                 lateinit var output: VideoDecoder
-                output = VideoDecoder { bitmap ->
-                    main.post {
-                        if (video === output) {
+                // One pending decoded picture. Do not retain a backlog on the
+                // main thread or show a picture from a superseded display.
+                val pending = java.util.concurrent.atomic.AtomicReference<Pair<ULong, android.graphics.Bitmap>?>()
+                output = VideoDecoder { generation, frame ->
+                    if (pending.getAndSet(generation to frame) == null) main.post {
+                        val (run, bitmap) = pending.getAndSet(null) ?: return@post
+                        if (video === output && live?.acceptsFrame(run) == true) {
                             image = bitmap.asImageBitmap()
                             width = bitmap.width
                             height = bitmap.height
@@ -111,6 +123,8 @@ class ScreenFeed(val cid: String) {
             } else core.openScreen(cid, true, events)
         }.getOrNull()
         state = live?.state() ?: ScreenState.Failed("The screen couldn’t open.")
+        displays = live?.displayChoices().orEmpty()
+        canControl = live?.canControl() == true
         pull()
     }
 
@@ -121,6 +135,7 @@ class ScreenFeed(val cid: String) {
 
     fun close() {
         live?.leave(); live = null; image = null; users = 0
+        width = 0; height = 0
         video?.close(); video = null; canControl = false; displays = emptyList()
         state = ScreenState.Opening("")
     }
