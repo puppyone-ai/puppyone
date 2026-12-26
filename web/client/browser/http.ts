@@ -1,7 +1,7 @@
 import { accessToken, refreshToken, expireLogin } from './credentials';
 import { currentLogin, checkOwner } from '../application/login';
 import { createRequestScope, withAbort } from '@/lib/requestScope';
-import { API_BASE_URL } from '@/config/api';
+import { API_BASE_URL } from '@/client/bindings/environment';
 import { scopedResponseBody } from '@/lib/responseStream';
 import {
   REPOSITORY_TARGET_CONTRACT_HEADER,
@@ -330,4 +330,15 @@ export async function submitDeviceProof<T>(endpoint: string, owner: string, logi
   } finally {
     scope.dispose();
   }
+}
+
+// Login initialization must use precisely the freshly verified session. The
+// ordinary API retry and refresh flow may refer to a different Web account.
+export function loginResponse(plan: { endpoint: string; method: string }, login: AbortSignal, token?: string) {
+  login.throwIfAborted();
+  return fetch(apiDestination(plan.endpoint), {
+    method: plan.method, cache: 'no-store', credentials: 'omit', redirect: 'error',
+    ...(token && { headers: { Authorization: `Bearer ${token}` } }),
+    signal: AbortSignal.any([login, AbortSignal.timeout(token ? 30_000 : 10_000)]),
+  });
 }

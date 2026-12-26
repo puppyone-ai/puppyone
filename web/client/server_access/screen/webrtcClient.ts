@@ -12,7 +12,7 @@
  * RFB with a fresh ticket, as the desktop does.
  */
 import { ticketSocket } from '../api';
-import { createPeer } from '../../browser/realtime';
+import { createPeer, peerSupported } from '../../browser/realtime';
 import { screenPeerConfig } from './screenRelay';
 import type { RfbCommand } from './keys';
 import type { ScreenSessionTicket } from '../../application/screen/ticket';
@@ -49,7 +49,7 @@ export interface WebRtcDeps {
 
 export function offersWebRtc(ticket: WebRtcScreenTicket): boolean {
   return (
-    typeof RTCPeerConnection !== 'undefined' &&
+    peerSupported() &&
     Array.isArray(ticket.transports) &&
     ticket.transports.includes('webrtc') &&
     ticket.signal_protocol === SIGNAL_PROTOCOL

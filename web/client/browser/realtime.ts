@@ -1,10 +1,11 @@
-import { API_BASE_URL } from '@/config/api';
+import { API_BASE_URL } from '@/client/bindings/environment';
 import { accessToken } from './credentials';
 import { withAbort } from '@/lib/requestScope';
 import { checkOwner } from '../application/login';
 
 export type SocketFactory = (url: string, protocols: string[]) => WebSocket;
 export const openSocket: SocketFactory = (url, protocols) => new WebSocket(url, protocols);
+export const peerSupported = () => typeof RTCPeerConnection !== 'undefined';
 export const createPeer = (config: RTCConfiguration) => new RTCPeerConnection(config);
 
 export function socketUrl(endpoint: string, relay = false) {

@@ -2,9 +2,8 @@ import { createDelegatedContext } from './delegatedContext';
 import type { Session } from '@supabase/supabase-js';
 import { attachWebAccount, initialAccount, watchAccount } from '../credentials';
 import { accountActions } from './actions';
-import { readyPlan } from '../../bindings/operations';
 import { admitAccount } from '../../bindings/account';
-import { apiDestination } from '../http';
+import { signInMethods } from '../../cloud_access/api';
 import { getOAuthCallbackUrl } from '@/lib/auth-urls';
 import { authEvent } from '@/client/application/account/auth-errors';
 import { createLoginCoordinator } from './completion';
@@ -99,11 +98,7 @@ export function createBrowserLogin(location: URL, storage: Storage) {
     if (location.pathname !== '/login' || process.env.NEXT_PUBLIC_AUTH_EMAIL_ONLY === 'true')
       return enabled;
     try {
-      const plan = readyPlan(['account.methods'], 'public');
-      const response = await fetch(apiDestination(plan.endpoint), {
-        method: plan.method, cache: 'no-store', credentials: 'omit', redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-      });
+      const response = await signInMethods();
       if (response.ok) {
         const providers = (await response.json())?.data?.providers;
         if (Array.isArray(providers))

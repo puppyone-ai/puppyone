@@ -1,7 +1,8 @@
+import { currentLogin } from '../application/login';
 import { execute, readyPlan, type Plan } from './operations';
 import type { CloudOperation, ServerOperation } from '@/packages/client-wasm/operations';
 import {
-  apiBlob, publicJson, submitDeviceProof, signedApiResource, apiRequest,
+  apiBlob, loginResponse, publicJson, submitDeviceProof, signedApiResource, apiRequest,
   apiRawRequest, apiStreamRequest, type ApiRequestOptions,
 } from '@/client/browser/http';
 
@@ -83,4 +84,16 @@ export function deviceProof<T>(
     }
     return submitDeviceProof<T>(plan.endpoint, owner, login, request);
   });
+}
+
+export function signInMethods() {
+  const plan = readyPlan(['account.methods'], 'public');
+  if (plan.access !== 'cloud' || plan.method !== 'GET') throw new Error('invalid_transport');
+  return loginResponse(plan, currentLogin());
+}
+
+export function initializeSignIn(token: string, login: AbortSignal) {
+  const plan = readyPlan(['account.initialize'], 'login');
+  if (!token || plan.access !== 'cloud' || plan.method !== 'POST') throw new Error('invalid_transport');
+  return loginResponse(plan, login, token);
 }

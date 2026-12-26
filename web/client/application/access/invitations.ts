@@ -1,5 +1,5 @@
 import { raw } from '@/client/cloud_access/api';
-import { API_BASE_URL } from '@/config/api';
+import { API_BASE_URL } from '@/client/bindings/environment';
 
 export interface Registration { id: string; name: string; state: string }
 export interface AccessRecord {

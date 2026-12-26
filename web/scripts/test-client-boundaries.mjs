@@ -1,0 +1,70 @@
+import test from 'node:test';
+import { strict as assert } from 'node:assert';
+import { violations } from './check-client-boundaries.mjs';
+
+const view = 'features/pane/index.tsx';
+const useCases = [
+  'fetch("/x")', 'window.fetch("/x")', 'const request = globalThis.fetch',
+  'const { fetch: get } = window', 'const fx = self["fetch"]', 'new WebSocket(url)',
+  'new RTCPeerConnection()', 'const EventStream = EventSource', 'new XMLHttpRequest()',
+  'navigator.sendBeacon(url)', 'new WebTransport(url)', 'const Socket = window["WebSocket"]',
+  'const api = "/api/v1/projects"', 'const url = `${origin}/api/backend/${path}`',
+  'const k = session?.access_token', 'const { refresh_token: t } = session',
+  'const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY', 'const s = supabase.auth.getSession()',
+  'import sdk from "@supabase/ssr"', 'import { createClient } from "@supabase/supabase-js"',
+  'import http from "node:https"', 'const request = require("axios")', 'import("ws")',
+  'import { createScopesApi } from "@puppyone/cloud-core"', 'import("../../packages/cloud-core/src/transport")',
+  'import { raw } from "@/client/server_access/api"', 'export * from "@/client/cloud_access/api"',
+  'import("@/client/application/../bindings/runtime")', 'import("../../client/browser/http.ts?raw")',
+  'export { accessToken } from "@/client/browser/credentials"', 'import(path)',
+  'import client from "@/packages/client-wasm/client_core"', 'import("@/packages/ssh-wasm/ssh_core")',
+  'const f = require("@/client/application/files/session")', 'import "@/client/application/personal/admission"',
+  'import "@/client/application/login"', 'import "@/lib/server-env"',
+  'import "@/app/api/_shared/transfer"', 'import "@/app/auth/_shared/serverClient"',
+];
+for (const code of useCases) {
+  test(`views cannot bypass Application with ${code}`, () => {
+    assert.ok(violations(view, code).some(issue => issue.startsWith(view + ':1:')));
+  });
+}
+
+const forbidden = [
+  ['hooks/useData.ts', 'export * from "../client/browser/http";'],
+  ['app/api/new/route.ts', 'fetch("/api/v1/hosts")'],
+  ['app/auth/callback/route.ts', '"use client";'],
+  ['app/layout.tsx', '"use client"; import "@/lib/server-deployment"'],
+  ['client/application/devices.ts', 'fetch("/x")'],
+  ['client/application/test.ts', 'import "@/features/ade"'],
+  ['client/application/test.ts', 'import "@/client/browser/credentials"'],
+  ['client/application/test.ts', 'import "@/client/browser/http"'],
+  ['client/application/test.ts', 'export * from "../cloud_access/api"'],
+  ['client/application/test.ts', 'import { raw as send } from "../server_access/api"; export { send as run };'],
+  ['client/application/test.ts', 'import { raw } from "../server_access/api"; export const send = raw;'],
+  ['client/application/test.ts', 'import { loadClient } from "../bindings/runtime"; export default loadClient;'],
+  ['client/server_access/screen/test.ts', 'import { openSocket } from "../../browser/realtime";'],
+  ['client/server_access/test.ts', 'import "../cloud_access/api"'],
+  ['client/cloud_access/test.ts', 'import "../server_access/api"'],
+  ['client/browser/unregistered.ts', 'fetch("/x")'],
+  ['client/browser/http.ts', 'new WebSocket(url)'],
+  ['packages/cloud-core/src/service.ts', 'fetch("/x")'],
+  ['shared-ui/src/editor/viewers/Document.tsx', 'fetch(fileUrl)'],
+];
+for (const [file, code] of forbidden) {
+  test(`rejects ${code} in ${file}`, () => assert.notEqual(violations(file, code).length, 0));
+}
+
+test('allows typed actions, comments, DTOs, admitted adapters and exact server exceptions', () => {
+  const allowed = [
+    [view, 'import { listDir } from "@/client/application/repository/published"; await listDir(project);'],
+    [view, '// fetch("/api/v1/hosts")\nconst message = "WebSocket disconnected";'],
+    ['client/server_access/screen/personal.ts', 'import { createPeer } from "../../browser/realtime";'],
+    ['client/application/files.ts', 'import { raw } from "../server_access/api";'],
+    ['client/browser/http.ts', 'await fetch(url)'],
+    ['client/browser/realtime.ts', 'new RTCPeerConnection(config)'],
+    ['app/api/_shared/transfer.ts', 'await fetch(url)'],
+    ['app/layout.tsx', 'import "@/lib/server-deployment"'],
+    ['client/browser/credentials.ts', 'import { createBrowserClient } from "@supabase/ssr"'],
+    ['client/server_access/test.ts', 'const pending: WebSocket | null = null;'],
+  ];
+  for (const [file, code] of allowed) assert.deepEqual(violations(file, code), []);
+});

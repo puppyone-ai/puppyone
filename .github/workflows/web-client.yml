@@ -73,6 +73,8 @@ jobs:
           [[ "$BASE" =~ ^[0-9a-f]{40}$ ]]
           git cat-file -e "$BASE^{commit}" || git fetch --no-tags --depth=1 origin "$BASE"
           npm run lint:baselines -- "$BASE"
+          npm run test:client-boundaries
+          npm run check:client
           npm run test:readability-gates
           npm run lint
           npm run lint:dependencies

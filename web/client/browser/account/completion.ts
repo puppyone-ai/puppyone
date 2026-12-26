@@ -3,19 +3,13 @@ import { isDelegatedIntent, type LoginIntent } from '@/client/application/accoun
 import { completeDelegatedSession } from './handoff';
 import { authEvent } from '@/client/application/account/auth-errors';
 import { admitAccount } from '../../bindings/account';
-import { readyPlan } from '../../bindings/operations';
 import { currentLogin } from '../../application/login';
 import { loginDestination } from '../../application/account/destination';
-import { apiDestination } from '../http';
+import { initializeSignIn } from '../../cloud_access/api';
 
 async function initializeWeb(session: Session, next: string | null) {
-  const plan = readyPlan(['account.initialize'], 'login');
   const login = currentLogin();
-  const destination = await loginDestination(next, () => fetch(apiDestination(plan.endpoint), {
-    method: plan.method,
-    headers: { Authorization: `Bearer ${session.access_token}` },
-    cache: 'no-store', redirect: 'error', signal: AbortSignal.any([login, AbortSignal.timeout(30_000)]),
-  }));
+  const destination = await loginDestination(next, () => initializeSignIn(session.access_token, login));
   login.throwIfAborted();
   return destination;
 }
