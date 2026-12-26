@@ -8,7 +8,7 @@ use crate::features::chat_session::session_menu::{
     self, AgentChoice, SessionMenu, SessionMenuNotice, SessionMenuSetup,
 };
 use crate::features::session_ports::{
-    CatalogStart, HostClient, follow_catalog, inspection_from_capabilities,
+    CatalogStart, AgentClient, follow_catalog, inspection_from_capabilities,
 };
 use crate::localization::t;
 use crate::workspace::hosts::remote::Hosts;
@@ -32,7 +32,7 @@ pub(super) struct RemoteDraft {
     hosts: Arc<Hosts>,
     name: String,
     signing_in: Option<Entity<crate::features::terminal::TerminalView>>,
-    port: Arc<HostClient>,
+    port: Arc<AgentClient>,
     pub prompt: String,
     inventory: Inventory,
     catalog_task: Option<Task<()>>,
@@ -81,7 +81,7 @@ impl RemoteDraft {
         session_menu::mode_control(&self.controls)
     }
 
-    pub(super) fn port_key(&self) -> std::sync::Weak<HostClient> {
+    pub(super) fn port_key(&self) -> std::sync::Weak<AgentClient> {
         Arc::downgrade(&self.port)
     }
 
@@ -194,7 +194,7 @@ impl AgentBenchLauncher {
         };
         let (device, folder) = ConnectionTarget::remote_target_from_tab_root(root)?;
         let (hosts, name, prompt) = Self::remote_host(device, folder, cx).ok()?;
-        let port = Arc::new(HostClient::remote_ssh(
+        let port = Arc::new(AgentClient::remote_ssh(
             hosts.clone(),
             folder.to_owned(),
             name.clone(),
@@ -268,7 +268,7 @@ impl AgentBenchLauncher {
     fn sign_in_on_peer(
         &mut self,
         slot: LauncherSlot,
-        port: &std::sync::Weak<HostClient>,
+        port: &std::sync::Weak<AgentClient>,
         id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,

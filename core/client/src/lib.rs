@@ -101,7 +101,7 @@ pub mod features {
         pub mod remote_host;
 
         // The names this crate reads from the session_ports facade.
-        pub use host::{Channel1Connector, HostClient, HostHistorySource};
+        pub use host::{Channel1Connector, AgentClient, HostHistorySource};
         pub use memory::{
             MemoryBackend, MemoryExecutionMode, MemoryRunSink, MemorySessionPort, MemoryTurnPayload,
         };

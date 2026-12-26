@@ -3,7 +3,7 @@
 use std::sync::{Arc, Weak};
 
 use po_client::features::machine_directory::DirectoryFailure;
-use po_client::features::session_ports::HostClient;
+use po_client::features::session_ports::AgentClient;
 use po_client::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
 use po_workspace::cloud::auth::model::Binding;
 use po_workspace::workspace::Workspace;
@@ -264,9 +264,9 @@ impl SharedFolder {
             .map_err(|_| unavailable())
     }
 
-    pub(crate) fn host_client(&self) -> Result<HostClient, MobileError> {
+    pub(crate) fn host_client(&self) -> Result<AgentClient, MobileError> {
         self.check_agent()?;
-        Ok(HostClient::remote_ssh(
+        Ok(AgentClient::remote_ssh(
             self.hosts.clone(),
             self.folder.clone(),
             self.host.clone(),

@@ -10,7 +10,7 @@ use crate::features::chat_session::{
     ConversationHistorySource, ConversationHistoryState, HistoryBrowser, HistoryBrowserEvent,
 };
 use po_client::features::chat_session::NativeScanContinuation;
-use crate::features::session_ports::{HostClient, HostHistorySource, typed};
+use crate::features::session_ports::{AgentClient, HostHistorySource, typed};
 use crate::wake::Wake;
 use puppyone_host::host::channel1::{
     HostAgentExecutor, HostAgentSessionService, HostExecutionContext, HostExecutionOutput,
@@ -328,7 +328,7 @@ fn channel1_host_history_source_lists_saved_sessions_opens_and_navigates_back(
     let service = Arc::new(HostAgentSessionService::new_local(Arc::new(
         StaticHistoryExecutor,
     )));
-    let client = HostClient::duplex_service(
+    let client = AgentClient::duplex_service(
         service,
         "/workspace".into(),
         Arc::new(|_| Some("/workspace".into())),

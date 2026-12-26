@@ -13,7 +13,7 @@ use crate::features::chat_session::{
 };
 use crate::features::hosts::LocalHostEndpoint;
 use crate::features::local_agents::hidden_agent_chat_runtime_ids;
-use crate::features::session_ports::{HostClient, HostHistorySource};
+use crate::features::session_ports::{AgentClient, HostHistorySource};
 use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
 #[cfg(any(test, feature = "dev-capture"))]
 use crate::workspace::hosts::agent_session::Channel1Handler;
@@ -36,13 +36,13 @@ enum WindowLink {
 }
 
 impl WindowLink {
-    fn client_for_root(&self, root: &Path) -> HostClient {
+    fn client_for_root(&self, root: &Path) -> AgentClient {
         let folder_id = root.to_string_lossy().into_owned();
         match self {
             #[cfg(any(test, feature = "dev-capture"))]
             Self::InProcess(service) => {
                 let root_buf = root.to_path_buf();
-                HostClient::duplex_service(
+                AgentClient::duplex_service(
                     service.clone(),
                     folder_id.clone(),
                     Arc::new(move |_| Some(root_buf.clone())),
@@ -50,7 +50,7 @@ impl WindowLink {
                     Some(folder_id),
                 )
             }
-            Self::Host(endpoint) => HostClient::local_socket(
+            Self::Host(endpoint) => AgentClient::local_socket(
                 endpoint.data_dir.clone(),
                 folder_id,
                 Some(endpoint.host_version.clone()),
@@ -74,7 +74,7 @@ fn engine_link(cx: &mut App) -> Result<WindowLink, String> {
 
 /// Project-scoped Channel 1 client and conversation history source.
 struct ProjectAgents {
-    client: HostClient,
+    client: AgentClient,
     history: HostHistorySource,
 }
 
@@ -83,7 +83,7 @@ struct ProjectAgents {
 /// its session opened.
 pub struct SavedChat {
     root: PathBuf,
-    client: HostClient,
+    client: AgentClient,
     opening: Option<LocalBoxFuture<'static, Result<(), OpenFailure>>>,
 }
 
@@ -154,13 +154,13 @@ impl SavedChat {
 struct Reserve {
     root: PathBuf,
     runtime_id: String,
-    client: HostClient,
+    client: AgentClient,
     panel: Entity<UnifiedChatConversation>,
 }
 
 /// Builds the async tab-close hook releasing a local Channel 1 session port's
 /// live subscriptions.
-fn local_commit_close(client: HostClient) -> CommitCloseFn {
+fn local_commit_close(client: AgentClient) -> CommitCloseFn {
     Rc::new(move || {
         client.close_session();
         Box::pin(async { true })
@@ -299,8 +299,8 @@ impl AgentChats {
         Ok(link)
     }
 
-    /// Creates an isolated Channel 1 [`HostClient`] for a chat panel in `root`.
-    fn new_panel_client(&mut self, root: &Path, cx: &mut App) -> Result<HostClient, String> {
+    /// Creates an isolated Channel 1 [`AgentClient`] for a chat panel in `root`.
+    fn new_panel_client(&mut self, root: &Path, cx: &mut App) -> Result<AgentClient, String> {
         if !self.is_authorized_root(root) {
             return Err("This project is closing.".into());
         }
@@ -324,12 +324,12 @@ impl AgentChats {
         Ok(&self.projects[root])
     }
 
-    /// The chat over a Channel 1 [`HostClient`], wired to the window's routing
+    /// The chat over a Channel 1 [`AgentClient`], wired to the window's routing
     /// identically to a remote Host or cloud computer chat.
     fn panel_for(
         &mut self,
         root: &Path,
-        client: HostClient,
+        client: AgentClient,
         document: Option<(String, Vec<PromptMention>)>,
         window: &mut Window,
         cx: &mut App,
@@ -358,7 +358,7 @@ impl AgentChats {
         &mut self,
         root: &Path,
         cx: &mut App,
-    ) -> Result<HostClient, String> {
+    ) -> Result<AgentClient, String> {
         if !self.is_authorized_root(root) {
             return Err("This project is closing.".into());
         }
@@ -470,7 +470,7 @@ impl AgentChats {
     }
 
     fn bind_chat(
-        client: &HostClient,
+        client: &AgentClient,
         runtime_id: &str,
         session_id: Option<String>,
     ) -> Result<(), String> {

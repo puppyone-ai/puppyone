@@ -4,10 +4,10 @@ use super::*;
 use crate::agent::contract::session_port::{FollowedDisplay, MachineKind};
 use crate::workspace::hosts::agent_session::server::Channel1Handler;
 use crate::workspace::hosts::testing::fake_with_handler;
-use po_client::features::session_ports::HostClient;
+use po_client::features::session_ports::AgentClient;
 use std::time::{Duration, Instant};
 
-fn pair(host: &AgentHostHandle, root: &Path) -> ([HostClient; 2], Arc<HostAgentSessionService>) {
+fn pair(host: &AgentHostHandle, root: &Path) -> ([AgentClient; 2], Arc<HostAgentSessionService>) {
     let (local, remote) = channel_services(
         host.clone(),
         None,
@@ -21,9 +21,9 @@ fn clients(
     root: &Path,
     local: HostAgentSessionService,
     remote: HostAgentSessionService,
-) -> ([HostClient; 2], Arc<HostAgentSessionService>) {
+) -> ([AgentClient; 2], Arc<HostAgentSessionService>) {
     let local_root = root.to_path_buf();
-    let local = HostClient::duplex_service(
+    let local = AgentClient::duplex_service(
         Arc::new(local),
         root.to_string_lossy().into_owned(),
         Arc::new(move |_| Some(local_root.clone())),
@@ -35,7 +35,7 @@ fn clients(
     (
         [
             local,
-            HostClient::remote_ssh(peers, FOLDER.into(), "peer".into()),
+            AgentClient::remote_ssh(peers, FOLDER.into(), "peer".into()),
         ],
         remote,
     )
@@ -59,7 +59,7 @@ fn wait_until(label: &str, mut condition: impl FnMut() -> bool) {
     }
 }
 
-fn answers(tab: &HostClient, sid: &str) -> Vec<String> {
+fn answers(tab: &AgentClient, sid: &str) -> Vec<String> {
     // With a wake listener this reads only the client replica. No GetRuns
     // poll or user refresh is allowed to conceal a missing notification.
     let mut display = FollowedDisplay::default();
@@ -146,7 +146,7 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
             .is_err()
     );
     use crate::workspace::hosts::agent_session::protocol::AgentSessionRequest;
-    let folder_peer = HostClient::remote_ssh(
+    let folder_peer = AgentClient::remote_ssh(
         Hosts::new(fake_with_handler(child.clone(), Some(service.clone()))),
         FOLDER.into(),
         "folder".into(),
@@ -351,7 +351,7 @@ fn other_views_discover_new_runs_show_failures_and_catch_up_after_detach() {
     let host = start_recording_host(db, false);
     let ([local, peer], remote) = pair(&host, &root);
     // A second SSH client, not a clone sharing the first one's display or socket.
-    let phone = HostClient::remote_ssh(
+    let phone = AgentClient::remote_ssh(
         Hosts::new(fake_with_handler(root.clone(), Some(remote))),
         FOLDER.into(),
         "phone".into(),
@@ -535,7 +535,7 @@ fn distinct_simultaneous_messages_share_one_bounded_queue_and_replays_do_not_con
             .iter()
             .all(|r| r.state == DurableRunState::Queued)
     );
-    let order = |tab: &HostClient| {
+    let order = |tab: &AgentClient| {
         tab.get_runs(&sid)
             .unwrap()
             .into_iter()

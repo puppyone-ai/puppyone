@@ -1,4 +1,4 @@
-//! Unified Channel 1 [`HostClient`] implementing [`AgentSessionPort`] and
+//! Unified Channel 1 [`AgentClient`] implementing [`AgentSessionPort`] and
 //! [`RunSource`] identically across local Unix socket, remote SSH relay, and
 //! in-process duplex Host transports.
 use crate::agent::contract::chat_directory::{
@@ -330,7 +330,7 @@ pub struct HostCatalog {
 
 pub struct CatalogUpdates {
     changes: tokio::sync::watch::Receiver<()>,
-    client: HostClient,
+    client: AgentClient,
 }
 
 impl CatalogUpdates {
@@ -338,7 +338,7 @@ impl CatalogUpdates {
         self.changes.changed().await.is_ok()
     }
 
-    pub fn client(&self) -> HostClient {
+    pub fn client(&self) -> AgentClient {
         self.client.clone()
     }
 }
@@ -368,7 +368,7 @@ fn normalize_catalog(caps: &mut MachineCapabilities) {
 
 /// Unified Channel 1 Host client for local, remote, cloud, and in-process Hosts.
 #[derive(Clone)]
-pub struct HostClient {
+pub struct AgentClient {
     shared: Arc<Shared>,
 }
 
@@ -388,7 +388,7 @@ impl Shared {
     }
 }
 
-impl HostClient {
+impl AgentClient {
     pub fn from_connector(connector: Arc<dyn Channel1Connector>) -> Self {
         let draft = Arc::new(DraftAttachments {
             epoch: format!("ch1-{}", uuid::Uuid::new_v4()),
@@ -1157,7 +1157,7 @@ pub fn inspection_from_capabilities(
     inspection
 }
 
-impl AgentSessionPort for HostClient {
+impl AgentSessionPort for AgentClient {
     fn chat_computers(
         &self,
         session_id: String,
@@ -1671,7 +1671,7 @@ impl AgentSessionPort for HostClient {
     }
 }
 
-impl RunSource for HostClient {
+impl RunSource for AgentClient {
     fn get_runs(&self, session_id: &str) -> Result<Vec<DurableRun>, SessionPortError> {
         let sid = session_id.to_owned();
         let (header, runs) = self.with_client(|c| async move { c.session_runs(sid).await })?;

@@ -1735,14 +1735,14 @@ fn send_turn(
 fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
     use crate::agent::contract::session_port::MachineKind;
     use crate::host::channel1::HostAgentSessionService;
-    use po_client::features::session_ports::HostClient;
+    use po_client::features::session_ports::AgentClient;
 
     for remote_first in [false, true] {
         let (_temp, root, db) = restartable_host_dirs();
         let answers = Sandboxes::default();
         let host = start_observed_host(db, false, answers.clone());
         let local_root = root.clone();
-        let local = HostClient::duplex_service(
+        let local = AgentClient::duplex_service(
             Arc::new(HostAgentSessionService::new_local(
                 build_local_host_agent_executor_with_models(host.clone(), None),
             )),
@@ -1757,7 +1757,7 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
             RemoteTurns::PersonalOwner,
         );
         let hosts = Hosts::new(fake_with_agent_executor(root.clone(), executor.clone()));
-        let remote = HostClient::remote_ssh(hosts, FOLDER.into(), "PC".into());
+        let remote = AgentClient::remote_ssh(hosts, FOLDER.into(), "PC".into());
         let (id, writer, reader) = if remote_first {
             ("phone", &remote, &local)
         } else {
@@ -1906,7 +1906,7 @@ fn a_restart_keeps_the_recorded_binding_and_rejects_unknown_continuations() {
         build_window_host_agent_executor(host.clone()),
     ));
     let in_folder = |root: PathBuf| {
-        po_client::features::session_ports::HostClient::duplex_service(
+        po_client::features::session_ports::AgentClient::duplex_service(
             service.clone(),
             FOLDER.into(),
             Arc::new(move |_| Some(root.clone())),

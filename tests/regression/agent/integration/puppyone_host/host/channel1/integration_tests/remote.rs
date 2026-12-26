@@ -981,7 +981,7 @@ fn remote_restore_keeps_the_original_agent_through_history_and_the_next_submit()
     use crate::host::channel1::{HostAgentExecutor, HostExecutionContext, HostExecutionOutput};
     use crate::workspace::hosts::{remote::Hosts, testing::FOLDER};
     use po_client::features::{
-        chat_session::session::UnifiedSessionController, session_ports::HostClient,
+        chat_session::session::UnifiedSessionController, session_ports::AgentClient,
     };
     use po_contracts::wake::Wake;
     use std::time::{Duration, Instant};
@@ -1015,7 +1015,7 @@ fn remote_restore_keeps_the_original_agent_through_history_and_the_next_submit()
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let agents = Arc::new(Agents::default());
     let hosts = Hosts::new(fake_with_agent_executor(root, agents.clone()));
-    let client = || HostClient::remote_ssh(hosts.clone(), FOLDER.into(), "Studio".into());
+    let client = || AgentClient::remote_ssh(hosts.clone(), FOLDER.into(), "Studio".into());
     let text = || InputPart::Text {
         text: "continue".into(),
     };

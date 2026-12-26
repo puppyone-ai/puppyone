@@ -1,7 +1,7 @@
 //! The layout owns panes, not membership. Publish membership changes only;
 //! never replace the Host snapshot with the cards in one window.
 use super::*;
-use crate::features::session_ports::HostClient;
+use crate::features::session_ports::AgentClient;
 use po_contracts::agent::contract::chat_directory::{ChatKey, DirectoryChanges};
 
 #[derive(Default)]
@@ -67,7 +67,7 @@ impl Sessions {
         self.directory.wake = Some(wake.clone());
         self.projects.entry(Machine::Local).or_default().wake = Some(wake);
         cx.spawn(async move |this, cx| {
-            let port = HostClient::local_socket(
+            let port = AgentClient::local_socket(
                 crate::platform::paths::host_data_dir(),
                 crate::platform::paths::home_dir()
                     .to_string_lossy()

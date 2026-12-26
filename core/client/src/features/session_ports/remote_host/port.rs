@@ -1,19 +1,19 @@
 //! [`RemoteAgentSessionPort`]: another computer's Agent sessions over its
-//! SSH channel (`puppyone-agent-session`), unified over [`HostClient`].
+//! SSH channel (`puppyone-agent-session`), unified over [`AgentClient`].
 use crate::agent::contract::session_port::{
     AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, MachineKind, RunEvent,
     RunSource, SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
     SessionStatus, SessionSummary, SubmitTurn,
 };
-use crate::features::session_ports::host::HostClient;
+use crate::features::session_ports::host::AgentClient;
 use crate::workspace::hosts::agent_session::RemoteAgentSessionClient;
 use std::sync::Arc;
 
 /// Synchronous [`AgentSessionPort`] adapter over [`RemoteAgentSessionClient`],
-/// backed by the unified Channel 1 [`HostClient`].
+/// backed by the unified Channel 1 [`AgentClient`].
 #[derive(Clone)]
 pub struct RemoteAgentSessionPort {
-    inner: HostClient,
+    inner: AgentClient,
 }
 
 impl RemoteAgentSessionPort {
@@ -27,7 +27,7 @@ impl RemoteAgentSessionPort {
 
     pub fn new(client: RemoteAgentSessionClient) -> Self {
         Self {
-            inner: HostClient::direct(client, MachineKind::RemoteHost, None),
+            inner: AgentClient::direct(client, MachineKind::RemoteHost, None),
         }
     }
 }

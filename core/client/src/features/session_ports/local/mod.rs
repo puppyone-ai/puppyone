@@ -1,7 +1,7 @@
 //! This computer (`This Mac`): in production the Agent engine runs in the
 //! local PuppyOne Host process (`puppyone --puppyone-host`) reached over the
 //! local Channel 1 Unix socket (`channel1.sock`) via the unified
-//! [`HostClient`](super::host::HostClient).
+//! [`AgentClient`](super::host::AgentClient).
 //!
 //! All computers — this computer, another computer over SSH, and a cloud
 //! computer — speak the exact same Channel 1 v2 protocol and share the same

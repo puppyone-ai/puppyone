@@ -171,7 +171,7 @@ impl Follow {
     }
 }
 
-impl HostClient {
+impl AgentClient {
     pub(super) fn ensure_push_subscription(&self, run: &DurableRun) {
         if run.session_id.is_empty() || run.id.is_empty() || !run.state.is_active() {
             return;

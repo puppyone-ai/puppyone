@@ -28,7 +28,7 @@ impl Channel1Handler for SavedChat {
 }
 
 fn saved_chat() -> (
-    HostClient,
+    AgentClient,
     std::sync::mpsc::Sender<AgentSessionResponse>,
     Arc<SavedChat>,
 ) {
@@ -37,7 +37,7 @@ fn saved_chat() -> (
         replies: Mutex::new(replies),
         requests: Mutex::default(),
     });
-    let port = HostClient::duplex_service(
+    let port = AgentClient::duplex_service(
         host.clone(),
         "folder".into(),
         Arc::new(|_| Some("/workspace".into())),
@@ -279,7 +279,7 @@ impl Channel1Connector for DroppedReply {
 #[test]
 fn reconnects_to_read_the_receipt_after_submit_loses_the_reply() {
     let connector = Arc::new(DroppedReply(AtomicU64::new(0)));
-    let port = HostClient::from_connector(connector.clone());
+    let port = AgentClient::from_connector(connector.clone());
     let run = port
         .submit(SubmitTurn {
             request_id: "unique".into(),
@@ -357,7 +357,7 @@ impl Channel1Connector for LostTerminal {
 #[test]
 fn a_lost_terminal_push_reconciles_without_resending_the_turn() {
     let connector = Arc::new(LostTerminal(AtomicU64::new(0)));
-    let port = HostClient::from_connector(connector.clone());
+    let port = AgentClient::from_connector(connector.clone());
     let (wake, notified) = std::sync::mpsc::channel();
     let unsubscribe = port
         .subscribe_wake(Arc::new(move || {
@@ -483,14 +483,14 @@ impl crate::workspace::hosts::agent_session::Channel1Handler for Machine {
     }
 }
 
-fn client_of(answers_one: bool) -> (HostClient, Arc<Machine>) {
+fn client_of(answers_one: bool) -> (AgentClient, Arc<Machine>) {
     let machine = Arc::new(Machine {
         revision: tokio::sync::watch::channel(0).0,
         answers_one,
         sign_out: Mutex::default(),
         asked: Mutex::default(),
     });
-    let client = HostClient::duplex_service(
+    let client = AgentClient::duplex_service(
         machine.clone(),
         "/workspace".into(),
         Arc::new(|_| Some("/workspace".into())),
@@ -838,7 +838,7 @@ fn unsupported_personal_directory_is_visible_and_retried_without_downgrading() {
         }
     }
     let host = Arc::new(Peer(0.into()));
-    let port = HostClient::duplex_service(host.clone(), "folder".into(), Arc::new(|_| Some("/workspace".into())), MachineKind::RemoteHost, None);
+    let port = AgentClient::duplex_service(host.clone(), "folder".into(), Arc::new(|_| Some("/workspace".into())), MachineKind::RemoteHost, None);
     let err = port.projects(vec![]).unwrap_err();
     assert_eq!(err.code, SessionPortErrorCode::Unsupported);
     assert_eq!(err.message, crate::localization::t("hosts.groups.unsupported"));

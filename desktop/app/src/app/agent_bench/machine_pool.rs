@@ -20,7 +20,7 @@ use crate::features::chat_session::{
 };
 use crate::features::cloud::CloudComputerChats;
 use crate::features::cloud::agent_compute::built_in_agent;
-use crate::features::session_ports::{HostClient, LazyRemoteAgentSessionPort};
+use crate::features::session_ports::{AgentClient, LazyRemoteAgentSessionPort};
 use crate::wake::Wake;
 use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment};
 use crate::workspace::hosts::remote::Hosts;
@@ -32,7 +32,7 @@ use std::sync::Arc;
 /// Only a new chat accepts a launch selection. A saved chat keeps its binding.
 pub(super) enum RemoteChat {
     New {
-        port: Arc<HostClient>,
+        port: Arc<AgentClient>,
         provider: String,
         model: Option<String>,
         effort: Option<String>,
@@ -401,7 +401,7 @@ impl MachinePool {
         cx: &mut App,
     ) -> Entity<HistoryBrowser> {
         // PortHistory reads the catalog and sessions together on its worker.
-        let port: Arc<dyn AgentSessionPort> = Arc::new(HostClient::remote_ssh(
+        let port: Arc<dyn AgentSessionPort> = Arc::new(AgentClient::remote_ssh(
             hosts,
             folder_id.to_owned(),
             device_name.to_owned(),

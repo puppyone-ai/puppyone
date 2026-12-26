@@ -4,7 +4,7 @@ use super::follow::{Follow, MAX_RETRY, MIN_RETRY};
 use super::*;
 use crate::agent::contract::session_port::RunEventKind;
 
-impl HostClient {
+impl AgentClient {
     pub(super) fn watch_bound_chat(&self) {
         let SessionBindingMode::BoundSaved {
             session_id,
@@ -70,7 +70,7 @@ async fn watch_chat(
                             let Some(shared) = owner.upgrade() else {
                                 return Ok(());
                             };
-                            let tab = HostClient { shared };
+                            let tab = AgentClient { shared };
                             tab.shared
                                 .sessions
                                 .install_title(&session, header.and_then(|s| s.title));
@@ -106,7 +106,7 @@ async fn watch_chat(
                                 continue;
                             }
                             let Some(shared) = owner.upgrade() else { break };
-                            let tab = HostClient { shared };
+                            let tab = AgentClient { shared };
                             tab.shared.sessions.track_admission(&run, &mut confirmed);
                             tab.ensure_push_subscription(&run);
                             tab.notify_listeners();

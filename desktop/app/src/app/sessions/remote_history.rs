@@ -3,7 +3,7 @@
 use super::*;
 use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCode};
 use crate::app::cloud_authority::account_key;
-use crate::features::session_ports::HostClient;
+use crate::features::session_ports::AgentClient;
 use crate::workspace::hosts::remote::Hosts;
 use std::sync::Arc;
 use std::time::Duration;
@@ -193,7 +193,7 @@ impl Sessions {
         };
         self.import_titles(&Machine::remote(device), cx);
         let machine = Machine::remote(device);
-        let port = HostClient::remote_ssh(hosts.clone(), folder.to_owned(), name);
+        let port = AgentClient::remote_ssh(hosts.clone(), folder.to_owned(), name);
         let (wake, rx) = async_channel::bounded(1);
         let view = self.projects.entry(machine.clone()).or_default();
         if view.folder.as_deref() != Some(folder) || self.remote_history.is_some() {

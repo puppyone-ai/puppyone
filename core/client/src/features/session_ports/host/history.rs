@@ -1,6 +1,6 @@
 //! Channel 1 conversation history source implementing
-//! [`ConversationHistorySource`] directly over [`HostClient`].
-use super::client::HostClient;
+//! [`ConversationHistorySource`] directly over [`AgentClient`].
+use super::client::AgentClient;
 use crate::agent::contract::dto::{
     RuntimeCatalogEntry, RuntimeDescriptor, RuntimeReadiness, SessionMetadata,
 };
@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 const DEFAULT_HISTORY_LIMIT: usize = 50;
 
 struct Inner {
-    client: HostClient,
+    client: AgentClient,
     workspace_root: String,
     state: Mutex<ConversationHistoryState>,
     active: AtomicBool,
@@ -46,7 +46,7 @@ pub struct HostHistorySource {
 }
 
 impl HostHistorySource {
-    pub fn new(client: HostClient, workspace_root: String) -> Self {
+    pub fn new(client: AgentClient, workspace_root: String) -> Self {
         Self {
             inner: Arc::new(Inner {
                 client,

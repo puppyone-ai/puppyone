@@ -2,7 +2,7 @@
 //! publish the binding only after the Host has identified this conversation.
 use super::*;
 
-impl HostClient {
+impl AgentClient {
     pub(crate) fn restoring(&self) -> bool {
         matches!(
             *self.shared.binding_mode.lock().unwrap(),

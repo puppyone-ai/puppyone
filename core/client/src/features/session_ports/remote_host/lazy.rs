@@ -1,16 +1,16 @@
 //! [`LazyRemoteAgentSessionPort`]: a chat on another computer that opens
-//! before the computer answers, unified over [`HostClient::remote_ssh`].
+//! before the computer answers, unified over [`AgentClient::remote_ssh`].
 use crate::agent::contract::session_port::{
     AgentCatalogMode, AgentSessionPort, DisplayRead, DurableRun, MachineCapabilities, RunEvent,
     RunSource, SessionCommand, SessionCommandOutcome, SessionControlAction, SessionPortError,
     SessionStatus, SessionSummary, SubmitTurn,
 };
-use crate::features::session_ports::host::HostClient;
+use crate::features::session_ports::host::AgentClient;
 use crate::workspace::hosts::remote::{Hosts, runtime};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Zero-blocking lazy [`AgentSessionPort`] wrapper over [`HostClient::remote_ssh`].
+/// Zero-blocking lazy [`AgentSessionPort`] wrapper over [`AgentClient::remote_ssh`].
 ///
 /// Instantiated synchronously on the UI thread (`0ms`) when opening a remote
 /// computer's session in ADE View; lazily opens Channel 1 over SSH on the
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 /// remote computer without touching Channel 2 file access.
 #[derive(Clone)]
 pub struct LazyRemoteAgentSessionPort {
-    inner: HostClient,
+    inner: AgentClient,
     // Shared by all views of this chat. A slow or offline peer must never
     // cause a second discovery for every render or retained-tab snapshot.
     discovery: Arc<Mutex<Discovery>>,
@@ -127,7 +127,7 @@ impl LazyRemoteAgentSessionPort {
 
     pub fn new(hosts: Arc<Hosts>, folder_id: String, device_name: String) -> Self {
         Self {
-            inner: HostClient::remote_ssh(hosts, folder_id, device_name),
+            inner: AgentClient::remote_ssh(hosts, folder_id, device_name),
             discovery: Arc::default(),
             draft: None,
             reply: Arc::default(),

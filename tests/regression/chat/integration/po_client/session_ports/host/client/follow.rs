@@ -20,7 +20,7 @@ impl Channel1Connector for Reconnect {
 #[tokio::test]
 async fn idle_session_reconnects_before_snapshot_without_discovery_or_resubmit() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let port = HostClient::from_connector(Arc::new(Reconnect(tx)));
+    let port = AgentClient::from_connector(Arc::new(Reconnect(tx)));
     *port.shared.binding_mode.lock().unwrap() = SessionBindingMode::BoundSaved {
         session_id: "s".into(),
         runtime_id: "codex".into(),
@@ -128,7 +128,7 @@ async fn send(server: &mut BufReader<DuplexStream>, frame: WireResponse) {
 async fn a_delta_gap_never_publishes_a_broken_prefix_or_retries_submission() {
     let (client, server) = tokio::io::duplex(8192);
     let mut server = BufReader::new(server);
-    let port = HostClient::from_connector(Arc::new(ExistingConnection));
+    let port = AgentClient::from_connector(Arc::new(ExistingConnection));
     *port.shared.client.lock().unwrap() =
         Some(AgentSessionClient::new(client).with_negotiated_protocol(2, vec![]));
     let mut run = DurableRun {
@@ -227,7 +227,7 @@ async fn a_delta_gap_never_publishes_a_broken_prefix_or_retries_submission() {
 async fn a_silent_subscription_rechecks_only_its_run_and_never_blocks_final_push() {
     let (client, server) = tokio::io::duplex(8192);
     let mut server = BufReader::new(server);
-    let port = HostClient::from_connector(Arc::new(ExistingConnection));
+    let port = AgentClient::from_connector(Arc::new(ExistingConnection));
     *port.shared.client.lock().unwrap() =
         Some(AgentSessionClient::new(client).with_negotiated_protocol(2, vec![]));
     let mut run = DurableRun {

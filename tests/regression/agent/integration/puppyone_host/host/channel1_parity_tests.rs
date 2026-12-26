@@ -21,7 +21,7 @@ use crate::workspace::hosts::agent_session::{
     LocalChannel1Server, connect_local_socket_with_welcome, probe_local_socket_version,
 };
 use crate::workspace::hosts::remote::runtime;
-use po_client::features::session_ports::host::HostClient;
+use po_client::features::session_ports::host::AgentClient;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -365,7 +365,7 @@ fn turn_text(req_id: &str, session_id: Option<String>, prompt: &str) -> SubmitTu
     }
 }
 
-/// Runs all 8 operations over Path B (Channel 1 local socket + unified `HostClient`).
+/// Runs all 8 operations over Path B (Channel 1 local socket + unified `AgentClient`).
 fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome {
     let welcome = runtime()
         .block_on(probe_local_socket_version(data_dir))
@@ -380,7 +380,7 @@ fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome 
     assert_eq!(greet.host_version, TEST_VERSION);
     drop(probe_client);
 
-    let port = HostClient::local_socket(
+    let port = AgentClient::local_socket(
         data_dir.to_path_buf(),
         workspace.to_string_lossy().into_owned(),
         Some(TEST_VERSION.to_owned()),
@@ -609,7 +609,7 @@ fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome 
     drop(_unsub);
     drop(port);
 
-    let port2 = HostClient::local_socket(
+    let port2 = AgentClient::local_socket(
         data_dir.to_path_buf(),
         workspace.to_string_lossy().into_owned(),
         Some(TEST_VERSION.to_owned()),
@@ -734,7 +734,7 @@ fn a_turn_walks_its_workspace_once_each_way_and_the_receipt_does_not_wait() {
     scan_observer::slow_down(&workspace, walk);
 
     let (host, server) = start_parity_host(&data);
-    let port = HostClient::local_socket(
+    let port = AgentClient::local_socket(
         data.clone(),
         workspace.to_string_lossy().into_owned(),
         Some(TEST_VERSION.to_owned()),

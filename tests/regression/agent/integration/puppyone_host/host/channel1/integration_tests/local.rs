@@ -11,7 +11,7 @@ use crate::host::channel1::{
 };
 use crate::workspace::hosts::agent_session::LocalChannel1Server;
 use crate::workspace::hosts::remote::runtime;
-use po_client::features::session_ports::host::HostClient;
+use po_client::features::session_ports::host::AgentClient;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{
@@ -122,7 +122,7 @@ fn the_local_channel1_port_passes_the_conformance_suite() {
     check_port(&Fixture {
         name: "local-channel1",
         make: Box::new(move || {
-            let port = HostClient::local_socket(
+            let port = AgentClient::local_socket(
                 ddir.clone(),
                 ws_str.clone(),
                 Some("0.7.0-local-test".into()),
@@ -159,7 +159,7 @@ fn in_process_channel1_passes_the_same_local_port_conformance_suite() {
         name: "duplex-channel1",
         make: Box::new(move || {
             let path = root.clone();
-            let port = HostClient::duplex_service(
+            let port = AgentClient::duplex_service(
                 service.clone(),
                 root.to_string_lossy().into_owned(),
                 Arc::new(move |_| Some(path.clone())),

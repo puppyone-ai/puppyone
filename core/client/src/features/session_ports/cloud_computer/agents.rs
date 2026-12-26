@@ -31,7 +31,7 @@ use crate::agent::contract::session_port::{
 use crate::features::chat_session::domain::session_controls::{
     AgentSessionControl, AgentSessionControlId, AgentSessionControlOption,
 };
-use crate::features::session_ports::host::{CatalogUpdates, HostCatalog, HostClient};
+use crate::features::session_ports::host::{CatalogUpdates, HostCatalog, AgentClient};
 use crate::workspace::cloud::agent_compute_api::{CatalogAgent, Client, PersonalAgentWorkbench};
 use crate::workspace::cloud::services::Error as ServiceError;
 use crate::workspace::hosts::protocol::sign_in_launcher;
@@ -186,7 +186,7 @@ impl Job {
                     *phase.lock().unwrap() = Some(p.to_owned());
                 })?;
                 // Reach already runs on a worker and needs the full catalog.
-                let port = HostClient::remote_ssh(
+                let port = AgentClient::remote_ssh(
                     access.hosts.clone(),
                     host.folder_id.clone(),
                     host.name.clone(),

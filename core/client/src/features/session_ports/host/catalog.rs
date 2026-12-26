@@ -1,11 +1,11 @@
 //! A cancel-by-drop cursor for a single target. The Host owns discovery;
 //! consumers only choose when a detailed inspection is appropriate.
-use super::{CatalogUpdates, HostCatalog, HostClient, client::needs_login_recheck};
+use super::{CatalogUpdates, HostCatalog, AgentClient, client::needs_login_recheck};
 use crate::agent::contract::session_port::{AgentCatalogMode, MachineCapabilities, SessionPortError};
 use crate::workspace::hosts::remote::runtime;
 
 pub enum CatalogStart {
-    Load(HostClient, bool),
+    Load(AgentClient, bool),
     Follow(CatalogUpdates),
 }
 

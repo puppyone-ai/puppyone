@@ -2,7 +2,7 @@
 //! Layout names are reserved for split workspaces and non-chat cards.
 use super::*;
 use crate::features::cloud::agent_compute::{self, AgentChoice, global_computer_agents};
-use crate::features::session_ports::HostClient;
+use crate::features::session_ports::AgentClient;
 
 type Rename = Box<dyn FnOnce() -> Result<String, String> + Send>;
 
@@ -31,13 +31,13 @@ fn rename_request(session: &Session, title: String, cx: &mut App) -> Result<Rena
     let port = if let Some(device) = &session.remote_device {
         let folder = session.remote_folder.as_deref().ok_or_else(missing)?;
         let (hosts, name, _) = AgentBenchLauncher::remote_host(device, folder, cx)?;
-        HostClient::remote_ssh(hosts, folder.to_owned(), name)
+        AgentClient::remote_ssh(hosts, folder.to_owned(), name)
     } else {
         let root = session
             .folder
             .clone()
             .unwrap_or_else(crate::platform::paths::home_dir);
-        HostClient::local_socket(
+        AgentClient::local_socket(
             crate::platform::paths::host_data_dir(),
             root.to_string_lossy().into_owned(),
             None,

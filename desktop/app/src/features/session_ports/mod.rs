@@ -3,7 +3,7 @@
 //! interface.
 //!
 //! All real computers — this computer (`channel1.sock`), another computer over
-//! SSH, and a cloud computer — share the unified Channel 1 [`HostClient`] in
+//! SSH, and a cloud computer — share the unified Channel 1 [`AgentClient`] in
 //! `po-client`. Desktop keeps only the test/dev-capture in-process Channel 1
 //! global (`agent_host_global`).
 mod catalog;
@@ -24,7 +24,7 @@ pub use agent_host_global::install_for_test;
 pub use agent_host_global::in_process_channel1_service;
 #[allow(unused_imports)]
 pub use po_client::features::session_ports::host::{
-    HostClient, HostHistorySource, inspection_from_capabilities,
+    AgentClient, HostHistorySource, inspection_from_capabilities,
 };
 #[allow(unused_imports)]
 pub use local::resolve_agent_workspace_provider_path;
