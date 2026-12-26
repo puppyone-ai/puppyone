@@ -111,7 +111,7 @@ windows = { version = "=0.61.3", features = [
 [features]
 desktop-video = ["dep:objc2-core-foundation", "dep:objc2-core-video"]
 test-support = ["po-contracts/test-support"]
-dev-capture = []
+dev-capture = ["objc2-app-kit/NSRunningApplication"]
 native-probes = ["dev-capture"]
 
 [build-dependencies]
