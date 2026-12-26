@@ -358,7 +358,7 @@ impl DeviceFolder {
         self.call(request)
     }
     fn check(&self) -> Result<()> {
-        if self.live.load(Ordering::Acquire) {
+        if self.live.load(Ordering::Acquire) && self.servers.check_login().is_ok() {
             Ok(())
         } else {
             Err(Error::new(

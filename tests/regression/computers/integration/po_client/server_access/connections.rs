@@ -457,3 +457,37 @@ fn a_folder_closed_during_ssh_setup_never_returns_its_late_handle() {
     // Closing a folder is distinct from ending a login. A fresh open can succeed.
     runtime().block_on(servers.access(FOLDER)).unwrap();
 }
+
+#[test]
+fn retiring_a_login_stops_file_watches_without_reconnecting_or_publishing_a_late_row() {
+    let temp = tempfile::tempdir().unwrap();
+    let cloud = fake(crate::platform::paths::canonical_user_path(temp.path()).unwrap());
+    let servers = ServerConnections::new(cloud.clone());
+    let (events, received) = std::sync::mpsc::channel();
+    let watcher = servers.clone();
+    let watch = runtime().spawn(async move {
+        watcher
+            .watch(FOLDER, move |event| events.send(event).is_ok())
+            .await
+    });
+    let first = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(first, FolderEvent::Change { .. }), "{first:?}");
+    servers.retire();
+    runtime().block_on(async {
+        tokio::time::timeout(Duration::from_secs(2), watch)
+            .await
+            .unwrap()
+            .unwrap();
+        servers
+            .watch(FOLDER, |_| panic!("a retired login cannot start a watch"))
+            .await;
+        let list = Request::List {
+            path: String::new(),
+        };
+        assert_eq!(
+            servers.request(FOLDER, &list).await.unwrap_err().code,
+            "cancelled"
+        );
+    });
+    assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
+}

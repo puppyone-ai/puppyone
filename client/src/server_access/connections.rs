@@ -180,7 +180,7 @@ impl ServerConnections {
         }
         evicted
     }
-    fn check_login(&self) -> Result<(), ServerError> {
+    pub(super) fn check_login(&self) -> Result<(), ServerError> {
         self.lifetime
             .check()
             .map_err(|_| ServerError::new("cancelled"))
@@ -533,6 +533,7 @@ impl ServerConnections {
         };
         let mut last = ServerError::new("network_unavailable");
         for attempt in 0..attempts {
+            self.check_login()?;
             let outcome = async {
                 self.access_for(folder, request.required_capability())
                     .await?
@@ -542,6 +543,14 @@ impl ServerConnections {
                     .await
             }
             .await;
+            // A write already in flight may have been applied. Never replay
+            // it, and do not return the old login's data to a new owner.
+            if self.lifetime.is_cancelled() {
+                return Err(ServerError {
+                    outcome_unknown: request.mutating(),
+                    ..ServerError::new("cancelled")
+                });
+            }
             match outcome {
                 Ok(value) => {
                     if matches!(request, Request::List { path } if path.is_empty()) {
@@ -568,7 +577,10 @@ impl ServerConnections {
                         break;
                     }
                     self.close(folder);
-                    tokio::time::sleep(self.retry_delays[attempt]).await;
+                    tokio::select! {
+                        _ = self.lifetime.cancelled() => return Err(ServerError::new("cancelled")),
+                        _ = tokio::time::sleep(self.retry_delays[attempt]) => {}
+                    }
                 }
             }
         }
@@ -578,6 +590,14 @@ impl ServerConnections {
     /// retryable outage reconnects with backoff and then asks for a rescan;
     /// a refusal ends the watch.
     pub async fn watch(&self, folder: &str, emit: impl Fn(FolderEvent) -> bool) {
+        tokio::select! {
+            biased;
+            _ = self.lifetime.cancelled() => {}
+            _ = self.watch_active(folder, |event| !self.lifetime.is_cancelled() && emit(event)) => {}
+        }
+    }
+
+    async fn watch_active(&self, folder: &str, emit: impl Fn(FolderEvent) -> bool) {
         let delays = [500, 1000, 3000, 10_000].map(Duration::from_millis);
         let (mut attempt, mut missed) = (0usize, false);
         loop {
