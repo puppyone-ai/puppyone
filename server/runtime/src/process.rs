@@ -486,5 +486,5 @@ impl Autostart {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_server_runtime/process.rs"]
+#[path = "../../../tests/regression/server/integration/po_server_runtime/process.rs"]
 mod integration_tests;

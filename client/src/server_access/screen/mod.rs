@@ -297,9 +297,9 @@ async fn admit(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/unit/po_client/server_access/screen/mod.rs"]
+#[path = "../../../../tests/regression/screen/unit/po_client/server_access/screen/mod.rs"]
 mod unit_tests;
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/integration/po_client/server_access/screen/mod.rs"]
+#[path = "../../../../tests/regression/screen/integration/po_client/server_access/screen/mod.rs"]
 mod integration_tests;

@@ -205,5 +205,5 @@ fn contain(bounds: Bounds<Pixels>, (fw, fh): (u32, u32)) -> Option<Bounds<Pixels
 }
 
 #[cfg(test)]
-#[path = "../../../../../../../tests/regression/cloud/unit/po_app/cloud/screen/video/mod.rs"]
+#[path = "../../../../../../../tests/regression/screen/unit/po_app/cloud/screen/video/mod.rs"]
 mod unit_tests;

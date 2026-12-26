@@ -162,5 +162,5 @@ pub fn run(data_dir: &Path, version: &str) -> i32 {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/integration/po_app/computers/server_process_tests.rs"]
+#[path = "../../../../../tests/regression/computers/integration/po_app/computers/server_process_tests.rs"]
 mod integration_tests;

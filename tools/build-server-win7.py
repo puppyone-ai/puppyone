@@ -1,4 +1,4 @@
-"""Build the standalone x64 Execute-only Host with nightly + rust-src and MSVC."""
+"""Build the standalone x64 Execute-only Server with nightly + rust-src and MSVC."""
 import argparse
 import hashlib
 import os
@@ -22,7 +22,7 @@ def main():
     target_dir = ROOT / "target" / "win7"
     cmd = ["cargo", "+nightly", "rustc", "-Z", "build-std", "--locked",
            "--target", TARGET, "--target-dir", str(target_dir),
-           "-p", "puppyone-server", "--bin", "puppyone-host",
+           "-p", "puppyone-server", "--bin", "puppyone-server",
            "--no-default-features", "--features", "execute",
            "--config", f'target.{TARGET}.rustflags=["-C","target-feature=+crt-static"]']
     if args.config:
@@ -37,7 +37,7 @@ def main():
     env = os.environ.copy()
     env.setdefault("CARGO_PROFILE_DEV_DEBUG", "0")
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)
-    exe = target_dir / TARGET / ("release" if args.release else "debug") / "puppyone-host.exe"
+    exe = target_dir / TARGET / ("release" if args.release else "debug") / "puppyone-server.exe"
     if args.llvm_readobj:
         imports = subprocess.check_output([args.llvm_readobj, "--coff-imports", str(exe)],
                                           text=True).lower()

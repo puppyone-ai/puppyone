@@ -273,5 +273,5 @@ pub async fn serve(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_server_runtime/control.rs"]
+#[path = "../../../tests/regression/server/integration/po_server_runtime/control.rs"]
 mod integration_tests;

@@ -271,5 +271,5 @@ impl Drop for InputInjector {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/unit/puppyone_stream/input.rs"]
+#[path = "../../../../../tests/regression/screen/unit/puppyone_stream/input.rs"]
 mod unit_tests;

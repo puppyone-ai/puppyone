@@ -303,5 +303,5 @@ impl<'de> Deserialize<'de> for ConnectionTarget {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/workspace/unit/po_client/application/computers/targets.rs"]
+#[path = "../../../../tests/regression/computers/unit/po_client/application/computers/targets.rs"]
 mod unit_tests;

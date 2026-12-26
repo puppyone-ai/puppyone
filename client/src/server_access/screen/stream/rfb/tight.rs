@@ -197,5 +197,5 @@ async fn read_compact_len(reader: &mut ByteReader) -> Result<usize, TransportErr
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/regression/hosts/unit/po_client/server_access/screen/stream/rfb/tight.rs"]
+#[path = "../../../../../../tests/regression/screen/unit/po_client/server_access/screen/stream/rfb/tight.rs"]
 mod unit_tests;

@@ -14,11 +14,13 @@ canonical = [
   "chat",
   "cloud",
   "computer-mode",
+  "computers",
   "editor",
-  "hosts",
   "model-connections",
   "platform",
   "release",
+  "screen",
+  "server",
   "settings",
   "source-control",
   "terminal",
@@ -55,10 +57,14 @@ canonical = [
 "shared/rust/contracts/src/text.rs" = "editor"
 "desktop/file-bench/src/bench.rs" = "editor"
 "desktop/file-bench/" = "editor"
-"shared/rust/contracts/src/server/" = "hosts"
-"shared/rust/transport/" = "hosts"
-"client/src/server_access/" = "hosts"
-"desktop/app/src/features/computers/" = "hosts"
+"shared/rust/contracts/src/server/" = "server"
+"client/src/application/screen/" = "screen"
+"client/src/server_access/screen/" = "screen"
+"desktop/app/src/features/cloud/screen/" = "screen"
+"mobile/bridge/src/screen.rs" = "screen"
+"shared/rust/transport/" = "computers"
+"client/src/server_access/" = "computers"
+"desktop/app/src/features/computers/" = "computers"
 "desktop/app/src/features/model_connections/" = "model-connections"
 "shared/rust/platform/src/platform/updates/" = "release"
 "shared/rust/platform/src/platform/build_identity" = "release"
@@ -102,7 +108,7 @@ canonical = [
 "desktop/app/src/main.rs" = "workbench"
 "client/src/application/workspace/" = "workspace"
 "client/src/application/preview/" = "workspace"
-"client/src/application/computers/" = "hosts"
+"client/src/application/computers/" = "computers"
 "shared/rust/contracts/src/workspace/" = "workspace"
 "client/src/application/create_new/" = "workspace"
 "desktop/app/src/features/create_new/" = "workspace"
@@ -112,19 +118,8 @@ canonical = [
 "agent/engine/" = "agent"
 "agent/provider-catalog/" = "agent"
 "agent/providers/" = "agent"
-"server/modules/files/" = "hosts"
-"server/modules/git/" = "hosts"
-"server/modules/screen/" = "hosts"
-"server/runtime/src/service" = "hosts"
-"server/runtime/src/control" = "hosts"
-"server/runtime/src/connector" = "hosts"
-"server/runtime/src/ssh" = "hosts"
-"server/runtime/src/process" = "hosts"
-"server/runtime/src/git" = "hosts"
-"server/runtime/src/lines" = "hosts"
-"server/runtime/src/registry" = "hosts"
-"server/runtime/src/exec" = "hosts"
-"server/" = "agent"
+"server/modules/screen/" = "screen"
+"server/" = "server"
 "mobile/bridge/src/agents.rs" = "agent"
 "mobile/bridge/src/chat.rs" = "chat"
 "mobile/bridge/src/files.rs" = "workspace"
@@ -162,7 +157,7 @@ module_segment = "e2e_native_tests"
 target_prefix = "e2e_native_"
 required_feature = "native-probes"
 forbidden_signals = []
-description = "Real OS native engines and sandboxes: PDFium, WKWebView/WebView2, macOS Seatbelt, real host PTY, pinned viewer packs, and installers."
+description = "Real OS native engines and sandboxes: PDFium, WKWebView/WebView2, macOS Seatbelt, real Server PTY, pinned viewer packs, and installers."
 cargo_filter = "e2e_native_tests::"
 
 [layers.e2e_live]

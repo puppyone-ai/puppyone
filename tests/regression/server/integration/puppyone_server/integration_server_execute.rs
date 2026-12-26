@@ -8,8 +8,8 @@ use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-struct Host(Child);
-impl Drop for Host {
+struct Server(Child);
+impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
@@ -65,14 +65,14 @@ fn personal_only_build_rejects_cloud_configuration_before_claiming_an_identity()
 }
 
 #[test]
-fn standalone_personal_host() {
-    check_host(false)
+fn standalone_personal_server() {
+    check_server(false)
 }
 
 #[cfg(feature = "files")]
 #[test]
-fn cloud_host_without_an_agent_does_not_offer_personal_device_grants() {
-    check_host(true)
+fn cloud_server_without_an_agent_does_not_offer_personal_device_grants() {
+    check_server(true)
 }
 
 #[cfg(feature = "files")]
@@ -88,7 +88,7 @@ fn managed_agent_installation_requires_the_runtime() {
     assert_eq!(dir.path().read_dir().unwrap().count(), 0);
 }
 
-fn check_host(cloud: bool) {
+fn check_server(cloud: bool) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let mut cmd = launch(root);
@@ -101,7 +101,7 @@ fn check_host(cloud: bool) {
             "http://127.0.0.1:1/api/v1",
         ]);
     }
-    let mut host = Host(cmd.spawn().unwrap());
+    let mut server = Server(cmd.spawn().unwrap());
     let deadline = Instant::now() + Duration::from_secs(30);
     runtime().block_on(async {
         let peer = loop {
@@ -117,10 +117,10 @@ fn check_host(cloud: bool) {
                 break peer;
             }
             assert!(
-                host.0.try_wait().unwrap().is_none(),
-                "Host exited before IPC"
+                server.0.try_wait().unwrap().is_none(),
+                "Server exited before IPC"
             );
-            assert!(Instant::now() < deadline, "Host IPC timed out");
+            assert!(Instant::now() < deadline, "Server IPC timed out");
             tokio::time::sleep(Duration::from_millis(20)).await;
         };
         let s = peer.call("status", json!({})).await.unwrap();
@@ -183,9 +183,9 @@ fn check_host(cloud: bool) {
         assert!(!root.join("chats.sqlite").exists());
         peer.call("shutdown", json!({})).await.unwrap();
     });
-    while host.0.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "Host did not stop");
+    while server.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "Server did not stop");
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(host.0.wait().unwrap().success());
+    assert!(server.0.wait().unwrap().success());
 }

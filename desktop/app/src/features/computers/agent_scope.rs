@@ -154,5 +154,5 @@ pub fn shared_agent_scope(cx: &mut App) -> SharedAgentScope {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/integration/po_app/computers/agent_scope.rs"]
+#[path = "../../../../../tests/regression/computers/integration/po_app/computers/agent_scope.rs"]
 mod integration_tests;

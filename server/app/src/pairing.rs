@@ -235,5 +235,5 @@ async fn setup(root: PathBuf, name: Option<&str>, screen: bool) -> Result<(), St
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/agent/integration/puppyone_server/pairing_tests.rs"]
+#[path = "../../../tests/regression/server/integration/puppyone_server/pairing_tests.rs"]
 mod integration_tests;

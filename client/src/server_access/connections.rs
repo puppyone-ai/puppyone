@@ -567,9 +567,9 @@ impl ServerConnections {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_client/server_access/connections.rs"]
+#[path = "../../../tests/regression/computers/integration/po_client/server_access/connections.rs"]
 mod integration_tests;
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/unit/po_client/server_access/selection.rs"]
+#[path = "../../../tests/regression/computers/unit/po_client/server_access/selection.rs"]
 mod unit_tests;

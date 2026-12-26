@@ -14,4 +14,4 @@ po-platform = { path = "../../../shared/rust/platform" }
 
 [[test]]
 name = "integration_native"
-path = "../../../tests/regression/agent/integration/po_server_execute/integration_native.rs"
+path = "../../../tests/regression/server/integration/po_server_execute/integration_native.rs"

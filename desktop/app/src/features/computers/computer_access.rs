@@ -182,5 +182,5 @@ pub fn presence(online: bool, last_seen_at: Option<&str>, now: i64) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/unit/po_app/computers/computer_access.rs"]
+#[path = "../../../../../tests/regression/computers/unit/po_app/computers/computer_access.rs"]
 mod unit_tests;

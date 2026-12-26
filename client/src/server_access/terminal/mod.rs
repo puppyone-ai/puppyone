@@ -82,5 +82,5 @@ impl Access {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/unit/po_client/server_access/terminal.rs"]
+#[path = "../../../../tests/regression/computers/unit/po_client/server_access/terminal.rs"]
 mod unit_tests;

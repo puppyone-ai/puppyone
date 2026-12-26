@@ -9,7 +9,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 ROUTES = tomllib.loads((ROOT / 'tests/config/ci-routes.toml').read_text())['routes']
-ALL = {'mac', 'windows', 'linux', 'ios', 'android', 'bridge', 'host'}
+ALL = {'mac', 'windows', 'linux', 'ios', 'android', 'bridge', 'server'}
 DESKTOP = {'mac', 'windows', 'linux'}
 
 
@@ -123,15 +123,15 @@ def plan(event, branch, files, *, full=False, packages=False, reuse=None, releas
     if packages:
         targets.update(('windows', 'linux', 'windows-package', 'linux-package'))
     if exhaustive:
-        # Always check the real desktop, Host and updater. Packaging Linux
+        # Always check the real desktop, Server and updater. Packaging Linux
         # depends on its own inputs. The two phone builds have their own
         # push workflow; shared Rust must still compile for both phones.
-        targets.update(DESKTOP | {'host', 'windows-package'})
+        targets.update(DESKTOP | {'server', 'windows-package'})
         if candidate and not manual:
             targets.difference_update(('ios', 'android'))
-    # Preserve the Host workflow's shared dependency coverage even when a
+    # Preserve the Server workflow's shared dependency coverage even when a
     # narrower installer or desktop routing rule determines the other jobs.
-    host = 'host' in targets or any(
+    server = 'server' in targets or any(
         path.startswith(('client/', 'shared/rust/', 'agent/', 'vendor/'))
         or (path.startswith('tests/regression/') and '/po_platform/' in path)
         for path in files or ()
@@ -152,7 +152,7 @@ def plan(event, branch, files, *, full=False, packages=False, reuse=None, releas
         if reuse in ('full', 'promotion'):
             mac = windows = linux = False
             targets.clear()
-            host = False
+            server = False
         else:
             modes = ['release']
     return {
@@ -164,7 +164,7 @@ def plan(event, branch, files, *, full=False, packages=False, reuse=None, releas
         'full': candidate, 'quick': quick, 'nightly': nightly, 'mac': mac,
         'cross': windows or linux, 'windows': windows, 'linux': linux,
         'ios': 'ios' in targets, 'android': 'android' in targets, 'bridge': 'bridge' in targets,
-        'host': (pr or candidate or nightly) and host,
+        'server': (pr or candidate or nightly) and server,
         'mobile': (pr or candidate or nightly) and bool({'ios', 'android', 'bridge'} & targets),
         'packages': 'windows-package' in targets, 'linux_packages': 'linux-package' in targets,
         'sections': ['quick'] if quick else modes,
@@ -176,7 +176,7 @@ def plan(event, branch, files, *, full=False, packages=False, reuse=None, releas
 def validate_jobs(plan, results):
     """The always-running status accepts only explicitly planned skips."""
     expected = {'fast-gate': True, 'macos': plan['mac'], 'cross-platform': plan['cross'],
-                'mobile': plan['mobile'], 'host': plan['host'], 'receipt': plan['receipt'],
+                'mobile': plan['mobile'], 'server': plan['server'], 'receipt': plan['receipt'],
                 'diagnostics': plan['diagnostics']}
     for name, required in expected.items():
         wanted = 'success' if required else 'skipped'

@@ -373,5 +373,5 @@ impl Drop for WindowsCapture {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/unit/puppyone_stream/capture.rs"]
+#[path = "../../../../../tests/regression/screen/unit/puppyone_stream/capture.rs"]
 mod unit_tests;

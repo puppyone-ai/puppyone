@@ -262,5 +262,5 @@ fn shifted_ascii(ch: char) -> char {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/regression/cloud/unit/po_app/cloud/screen/input.rs"]
+#[path = "../../../../../../tests/regression/screen/unit/po_app/cloud/screen/input.rs"]
 mod unit_tests;

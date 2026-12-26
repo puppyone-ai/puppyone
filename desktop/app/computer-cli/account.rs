@@ -211,5 +211,5 @@ impl Session {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_app/computer_account.rs"]
+#[path = "../../../tests/regression/computers/integration/po_app/computer_account.rs"]
 mod integration_tests;

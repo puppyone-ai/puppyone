@@ -156,5 +156,5 @@ impl ServerAccessSource for DeviceOwner {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/agent/integration/puppyone_server/runtime/model_access_tests.rs"]
+#[path = "../../../../../tests/regression/server/integration/puppyone_server/runtime/model_access_tests.rs"]
 mod integration_tests;

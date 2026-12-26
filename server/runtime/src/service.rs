@@ -1399,5 +1399,5 @@ impl ServerService {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_server_runtime/service.rs"]
+#[path = "../../../tests/regression/server/integration/po_server_runtime/service.rs"]
 mod integration_tests;

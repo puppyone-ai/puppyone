@@ -1,4 +1,4 @@
-name: Linux Host verification
+name: Linux Server verification
 
 on:
   workflow_call:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    name: Host (linux-${{ matrix.arch }})
+    name: Server (linux-${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     container: rust:1.97.1-bookworm
     timeout-minutes: 60
@@ -36,7 +36,7 @@ jobs:
         run: echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
       - uses: ./.github/actions/rust-cache
         with:
-          profile: host-debian12-test-no-debug
+          profile: server-debian12-test-no-debug
           directory: target/debug
       - name: Install system libraries
         run: |
@@ -45,15 +45,15 @@ jobs:
             python3 pkg-config libssl-dev libdbus-1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libvulkan-dev libfontconfig1-dev libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libasound2-dev
-      - name: Test the Host
+      - name: Test the Server
         shell: bash
         run: |
           set -euo pipefail
-          python3 tools/test-host.py | tee "$RUNNER_TEMP/host-tests.log"
-          grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$RUNNER_TEMP/host-tests.log"
+          python3 tools/test-server.py | tee "$RUNNER_TEMP/server-tests.log"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$RUNNER_TEMP/server-tests.log"
       # Cloud desktop media has its own service. Keep this artifact runnable
       # on a headless Debian image without personal screen capture libraries.
-      - name: Build the cloud Host
+      - name: Build the cloud Server
         run: cargo build --locked --release -p puppyone-server --no-default-features --features agent-runtime,git,terminal
       - name: Package
         run: |

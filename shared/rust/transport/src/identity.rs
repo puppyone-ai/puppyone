@@ -824,5 +824,5 @@ pub fn save_private(file: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/integration/po_transport/identity.rs"]
+#[path = "../../../../tests/regression/computers/integration/po_transport/identity.rs"]
 mod integration_tests;

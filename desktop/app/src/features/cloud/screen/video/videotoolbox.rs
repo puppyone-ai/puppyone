@@ -553,5 +553,5 @@ pub(in crate::features::cloud::screen) fn pixel_buffer_to_pixels(
 }
 
 #[cfg(test)]
-#[path = "../../../../../../../tests/regression/cloud/unit/po_app/cloud/screen/video/videotoolbox.rs"]
+#[path = "../../../../../../../tests/regression/screen/unit/po_app/cloud/screen/video/videotoolbox.rs"]
 mod unit_tests;

@@ -873,5 +873,5 @@ impl Gateway for HttpGateway {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_server_runtime/connector.rs"]
+#[path = "../../../tests/regression/server/integration/po_server_runtime/connector.rs"]
 mod integration_tests;

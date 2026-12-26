@@ -550,5 +550,5 @@ pub async fn run_windows_loopback_verify(display: &str, out_png: &str) -> Result
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/unit/puppyone_stream/loopback_verify.rs"]
+#[path = "../../../../../tests/regression/screen/unit/puppyone_stream/loopback_verify.rs"]
 mod unit_tests;

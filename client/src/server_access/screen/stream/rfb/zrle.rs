@@ -193,5 +193,5 @@ pub(super) fn decode_zrle(
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/regression/hosts/unit/po_client/server_access/screen/stream/rfb/zrle.rs"]
+#[path = "../../../../../../tests/regression/screen/unit/po_client/server_access/screen/stream/rfb/zrle.rs"]
 mod unit_tests;

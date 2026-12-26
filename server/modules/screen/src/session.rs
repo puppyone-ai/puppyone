@@ -290,5 +290,5 @@ async fn stream(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/unit/po_server_screen/session.rs"]
+#[path = "../../../../tests/regression/screen/unit/po_server_screen/session.rs"]
 mod unit_tests;

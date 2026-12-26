@@ -101,5 +101,5 @@ impl ScreenCapabilities {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/unit/po_client/application/screen/mod.rs"]
+#[path = "../../../../tests/regression/screen/unit/po_client/application/screen/mod.rs"]
 mod unit_tests;

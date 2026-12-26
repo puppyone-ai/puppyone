@@ -1,6 +1,7 @@
-"""Verify Host assembly, isolation and the supported build profiles."""
+"""Verify Server assembly, isolation and the supported build profiles."""
 from pathlib import Path
 import argparse
+import os
 import subprocess
 
 
@@ -52,6 +53,11 @@ def main():
     if args.tree_only:
         return
 
+    # This crate has its own lockfile for the Cloud mirror. A workspace
+    # build links the library without running its tests.
+    cargo("test", "--manifest-path", "server/modules/screen/stream/Cargo.toml",
+          "--target-dir", os.getenv("CARGO_TARGET_DIR", str(root / "target")))
+
     for profile in ("execute", "screen", "human-agent"):
         cargo("test", *standalone, profile)
     for profile in ("files", "agent-runtime,git,terminal"):
@@ -59,7 +65,7 @@ def main():
     cargo("test", "-p", "puppyone-server", "-p", "po-server-runtime", "-p", "po-server-execute",
           "-p", "po-server-files", "-p", "po-server-git", "-p", "po-server-screen",
           "-p", "po-server-terminal", "-p", "po-server-agent-runtime")
-    cargo("test", "-p", "po-client", "--lib", "--", "server_access::", "cloud_access::devices::", "application::computers::")
+    cargo("test", "-p", "po-client", "--lib", "--", "server_access::", "cloud_access::devices::", "application::computers::", "application::screen::")
 
 
 if __name__ == "__main__":

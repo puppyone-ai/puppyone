@@ -247,5 +247,5 @@ impl GitRequest {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/unit/po_contracts/server/protocol.rs"]
+#[path = "../../../../../tests/regression/server/unit/po_contracts/server/protocol.rs"]
 mod unit_tests;

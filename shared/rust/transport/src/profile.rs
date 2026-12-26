@@ -38,7 +38,7 @@ pub fn next_status_generation(dir: &Path) -> u64 {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/unit/po_transport/profile.rs"]
+#[path = "../../../../tests/regression/computers/unit/po_transport/profile.rs"]
 mod unit_tests;
 
 /// Preflight before publishing an upgrade, checked again under the registry

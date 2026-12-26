@@ -519,5 +519,5 @@ async fn read_loop(
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/regression/hosts/unit/po_client/server_access/screen/stream/rfb/mod.rs"]
+#[path = "../../../../../../tests/regression/screen/unit/po_client/server_access/screen/stream/rfb/mod.rs"]
 mod unit_tests;

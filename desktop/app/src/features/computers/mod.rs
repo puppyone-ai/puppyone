@@ -855,5 +855,5 @@ impl DesktopComputerDirectory {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/integration/po_app/computers/mod.rs"]
+#[path = "../../../../../tests/regression/computers/integration/po_app/computers/mod.rs"]
 mod integration_tests;

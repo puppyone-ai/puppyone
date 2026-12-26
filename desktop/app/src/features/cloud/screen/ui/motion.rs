@@ -318,5 +318,5 @@ impl ScreenMotion {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../../tests/regression/cloud/unit/po_app/cloud/screen/ui/motion.rs"]
+#[path = "../../../../../../../tests/regression/screen/unit/po_app/cloud/screen/ui/motion.rs"]
 mod unit_tests;

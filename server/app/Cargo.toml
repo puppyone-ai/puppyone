@@ -57,13 +57,13 @@ tempfile = "3"
 
 [[test]]
 required-features = ["agent-runtime"]
-name = "integration_host_signals"
-path = "../../tests/regression/agent/integration/puppyone_server/integration_host_signals.rs"
+name = "integration_server_signals"
+path = "../../tests/regression/server/integration/puppyone_server/integration_server_signals.rs"
 
 [[test]]
-name = "integration_host_execute"
-path = "../../tests/regression/agent/integration/puppyone_server/integration_host_execute.rs"
+name = "integration_server_execute"
+path = "../../tests/regression/server/integration/puppyone_server/integration_server_execute.rs"
 
 [[test]]
 name = "integration_modules"
-path = "../../tests/regression/agent/integration/puppyone_server/integration_modules.rs"
+path = "../../tests/regression/server/integration/puppyone_server/integration_modules.rs"

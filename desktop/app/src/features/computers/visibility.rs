@@ -63,5 +63,5 @@ impl Visibility {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/integration/po_app/computers/visibility.rs"]
+#[path = "../../../../../tests/regression/computers/integration/po_app/computers/visibility.rs"]
 mod integration_tests;

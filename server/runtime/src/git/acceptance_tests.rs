@@ -34,9 +34,9 @@ fn repository(root: &Path) {
     }
 }
 
-#[path = "../../../../tests/regression/hosts/integration/po_server_runtime/git/acceptance_tests.rs"]
+#[path = "../../../../tests/regression/server/integration/po_server_runtime/git/acceptance_tests.rs"]
 mod integration_tests;
 
 #[cfg(all(target_os = "macos", feature = "native-probes"))]
-#[path = "../../../../tests/regression/hosts/native/po_server_runtime/git/acceptance_tests.rs"]
+#[path = "../../../../tests/regression/server/native/po_server_runtime/git/acceptance_tests.rs"]
 mod e2e_native_tests;

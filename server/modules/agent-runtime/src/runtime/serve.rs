@@ -283,12 +283,12 @@ mod integration_tests {
     #[allow(unused_imports)]
     use super::*;
 
-    #[path = "../../../../../tests/regression/agent/integration/puppyone_server/runtime/serve_tests.rs"]
+    #[path = "../../../../../tests/regression/server/integration/puppyone_server/runtime/serve_tests.rs"]
     mod serve;
 
-    #[path = "../../../../../tests/regression/agent/integration/puppyone_server/runtime/serve_agent_tests.rs"]
+    #[path = "../../../../../tests/regression/server/integration/puppyone_server/runtime/serve_agent_tests.rs"]
     mod agent;
 
-    #[path = "../../../../../tests/regression/agent/integration/puppyone_server/runtime/channel1_parity_tests.rs"]
+    #[path = "../../../../../tests/regression/server/integration/puppyone_server/runtime/channel1_parity_tests.rs"]
     mod channel1_parity;
 }

@@ -250,5 +250,5 @@ fn is_allocate(packet: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/regression/hosts/unit/po_client/server_access/screen/stream/webrtc/turn_tls.rs"]
+#[path = "../../../../../../tests/regression/screen/unit/po_client/server_access/screen/stream/webrtc/turn_tls.rs"]
 mod unit_tests;

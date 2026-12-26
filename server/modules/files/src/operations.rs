@@ -768,5 +768,5 @@ impl po_server_ports::files::FilesServer for FileService {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/integration/po_server_files/operations.rs"]
+#[path = "../../../../tests/regression/server/integration/po_server_files/operations.rs"]
 mod integration_tests;

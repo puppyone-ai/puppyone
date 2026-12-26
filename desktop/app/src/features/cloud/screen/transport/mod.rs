@@ -189,9 +189,9 @@ pub(super) mod webrtc {
 }
 
 #[cfg(all(test, target_os = "macos", feature = "live-tests"))]
-#[path = "../../../../../../../tests/regression/cloud/live/po_app/cloud/screen/transport/mod.rs"]
+#[path = "../../../../../../../tests/regression/screen/live/po_app/cloud/screen/transport/mod.rs"]
 mod e2e_live_tests;
 
 #[cfg(test)]
-#[path = "../../../../../../../tests/regression/cloud/integration/po_app/cloud/screen/transport/machine_screen.rs"]
+#[path = "../../../../../../../tests/regression/screen/integration/po_app/cloud/screen/transport/machine_screen.rs"]
 mod integration_tests;

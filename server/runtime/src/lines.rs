@@ -178,5 +178,5 @@ pub(super) async fn serve_files<S>(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_server_runtime/lines.rs"]
+#[path = "../../../tests/regression/server/integration/po_server_runtime/lines.rs"]
 mod integration_tests;

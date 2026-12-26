@@ -619,5 +619,5 @@ fn capture_and_encode_loop(
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/integration/puppyone_stream/peer.rs"]
+#[path = "../../../../../tests/regression/screen/integration/puppyone_stream/peer.rs"]
 mod integration_tests;

@@ -1461,5 +1461,5 @@ fn hostname() -> String {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/integration/po_app/computers/server_connection.rs"]
+#[path = "../../../../../tests/regression/computers/integration/po_app/computers/server_connection.rs"]
 mod integration_tests;

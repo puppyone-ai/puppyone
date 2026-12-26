@@ -676,5 +676,5 @@ pub fn resolve_cloud_entries(entries: &[CloudEntry]) -> HashMap<String, Computer
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/workspace/unit/po_client/application/computers/identity.rs"]
+#[path = "../../../../tests/regression/computers/unit/po_client/application/computers/identity.rs"]
 mod unit_tests;

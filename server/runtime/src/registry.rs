@@ -448,5 +448,5 @@ impl Folders for Shared {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_server_runtime/registry.rs"]
+#[path = "../../../tests/regression/server/integration/po_server_runtime/registry.rs"]
 mod integration_tests;

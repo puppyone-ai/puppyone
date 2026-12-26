@@ -150,5 +150,5 @@ impl Framebuffer {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/regression/hosts/unit/po_client/server_access/screen/stream/rfb/framebuffer.rs"]
+#[path = "../../../../../../tests/regression/screen/unit/po_client/server_access/screen/stream/rfb/framebuffer.rs"]
 mod unit_tests;

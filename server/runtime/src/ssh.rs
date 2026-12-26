@@ -679,5 +679,5 @@ impl server::Handler for Connection {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_server_runtime/ssh.rs"]
+#[path = "../../../tests/regression/server/integration/po_server_runtime/ssh.rs"]
 mod integration_tests;

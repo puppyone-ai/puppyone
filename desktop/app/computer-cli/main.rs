@@ -98,5 +98,5 @@ fn run(action: Action<'_>) -> Result<u32, String> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_app/computer.rs"]
+#[path = "../../../tests/regression/computers/integration/po_app/computer.rs"]
 mod integration_tests;

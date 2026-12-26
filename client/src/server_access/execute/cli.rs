@@ -385,5 +385,5 @@ async fn exchange(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/integration/po_client/server_access/execute/cli.rs"]
+#[path = "../../../../tests/regression/computers/integration/po_client/server_access/execute/cli.rs"]
 mod integration_tests;

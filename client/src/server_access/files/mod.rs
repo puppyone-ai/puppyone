@@ -735,5 +735,5 @@ impl ResourceWatchPort for DeviceFolder {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/integration/po_client/server_access/files/mod.rs"]
+#[path = "../../../../tests/regression/computers/integration/po_client/server_access/files/mod.rs"]
 mod integration_tests;

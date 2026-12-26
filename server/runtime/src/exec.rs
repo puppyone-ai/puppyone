@@ -289,9 +289,9 @@ fn spawn_plain(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_server_runtime/exec.rs"]
+#[path = "../../../tests/regression/server/integration/po_server_runtime/exec.rs"]
 mod integration_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "native-probes"))]
-#[path = "../../../tests/regression/hosts/native/po_server_runtime/exec.rs"]
+#[path = "../../../tests/regression/server/native/po_server_runtime/exec.rs"]
 mod e2e_native_tests;

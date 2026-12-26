@@ -591,5 +591,5 @@ async fn note_ice_progress(pc: &webrtc::peer_connection::RTCPeerConnection, tls_
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/regression/hosts/unit/po_client/server_access/screen/stream/webrtc/mod.rs"]
+#[path = "../../../../../../tests/regression/screen/unit/po_client/server_access/screen/stream/webrtc/mod.rs"]
 mod unit_tests;

@@ -116,5 +116,5 @@ pub fn clear_last_active(dir: &Path, deployment: &str, account: &str) {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/integration/po_app/computers/recents.rs"]
+#[path = "../../../../../tests/regression/computers/integration/po_app/computers/recents.rs"]
 mod integration_tests;

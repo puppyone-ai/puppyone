@@ -405,5 +405,5 @@ impl Drop for LiveScreen {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/workbench/unit/po_mobile/screen.rs"]
+#[path = "../../../tests/regression/screen/unit/po_mobile/screen.rs"]
 mod unit_tests;

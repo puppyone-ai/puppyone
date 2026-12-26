@@ -26,5 +26,5 @@ pub mod terminal;
 #[cfg(test)]
 pub use po_server_runtime::testing;
 #[cfg(all(test, feature = "live-tests"))]
-#[path = "../../../tests/regression/hosts/live/po_client/server_access/acceptance.rs"]
+#[path = "../../../tests/regression/computers/live/po_client/server_access/acceptance.rs"]
 pub(crate) mod e2e_live_tests;

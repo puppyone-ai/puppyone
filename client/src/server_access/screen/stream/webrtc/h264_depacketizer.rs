@@ -94,5 +94,5 @@ impl H264Depacketizer {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../tests/regression/hosts/unit/po_client/server_access/screen/stream/webrtc/h264_depacketizer.rs"]
+#[path = "../../../../../../tests/regression/screen/unit/po_client/server_access/screen/stream/webrtc/h264_depacketizer.rs"]
 mod unit_tests;

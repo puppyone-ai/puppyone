@@ -13,5 +13,5 @@ pub mod steward;
 pub(crate) mod testing;
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/agent/integration/puppyone_server/runtime/enrollment_tests.rs"]
+#[path = "../../../../../tests/regression/server/integration/puppyone_server/runtime/enrollment_tests.rs"]
 mod integration_tests;

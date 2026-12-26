@@ -114,5 +114,5 @@ impl GitClient<'_> {
     }
 }
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/unit/po_client/server_access/git.rs"]
+#[path = "../../../../tests/regression/computers/unit/po_client/server_access/git.rs"]
 mod unit_tests;

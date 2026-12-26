@@ -221,5 +221,5 @@ pub async fn read_inventory(
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/workspace/unit/po_client/application/computers/directory.rs"]
+#[path = "../../../../tests/regression/computers/unit/po_client/application/computers/directory.rs"]
 mod unit_tests;

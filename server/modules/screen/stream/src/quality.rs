@@ -122,5 +122,5 @@ pub(crate) fn next_fps(current: u32, ceiling: u32, loss_permille: u32) -> u32 {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/unit/puppyone_stream/quality.rs"]
+#[path = "../../../../../tests/regression/screen/unit/puppyone_stream/quality.rs"]
 mod unit_tests;

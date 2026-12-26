@@ -295,7 +295,7 @@ impl GitService {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/regression/hosts/integration/po_server_git/operations.rs"]
+#[path = "../../../../tests/regression/server/integration/po_server_git/operations.rs"]
 mod integration_tests;
 
 impl po_server_ports::git::GitServer for GitService {

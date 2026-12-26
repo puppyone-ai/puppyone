@@ -8,7 +8,7 @@
 //! (`DesktopLocalComputerWorkspace`): its desktop's display over loopback
 //! VNC, or what keeps it from showing — asleep, starting, or no desktop yet.
 #[cfg(test)]
-#[path = "../../../../../../tests/regression/cloud/component/po_app/cloud/screen/first_frame.rs"]
+#[path = "../../../../../../tests/regression/screen/component/po_app/cloud/screen/first_frame.rs"]
 mod component_tests;
 mod input;
 mod session;

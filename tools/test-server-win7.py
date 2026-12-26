@@ -25,7 +25,7 @@ def main():
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a new output file")
-    probe = Path(__file__).resolve().parents[1] / "tests/regression/hosts/live/win7/notepad.ps1"
+    probe = Path(__file__).resolve().parents[1] / "tests/regression/server/live/win7/notepad.ps1"
     marker = "PuppyOne" + secrets.token_hex(6)
     script = probe.read_text(encoding="utf-8").replace("MARKER", marker)
     # Retain terminal stdin/stderr for the normal target and approval prompts.

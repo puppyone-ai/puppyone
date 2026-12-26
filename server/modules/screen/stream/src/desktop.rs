@@ -61,7 +61,7 @@ impl Controller {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/hosts/unit/puppyone_stream/desktop.rs"]
+#[path = "../../../../../tests/regression/screen/unit/puppyone_stream/desktop.rs"]
 mod unit_tests;
 
 pub fn permission(control: bool, ask: bool) -> bool {
