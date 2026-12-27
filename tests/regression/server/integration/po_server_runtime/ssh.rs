@@ -287,6 +287,11 @@ async fn the_openssh_client_reaches_only_the_sandboxed_folder() {
     let (true, Some(mechanism)) = (tools, mechanism) else {
         return;
     };
+    // Linux mounts a private, writable /tmp. Keep these sibling probes on
+    // the real read-only tree so a scratch file cannot satisfy the write.
+    #[cfg(target_os = "linux")]
+    let temp = tempfile::tempdir_in("/var/tmp").unwrap();
+    #[cfg(not(target_os = "linux"))]
     let temp = tempfile::tempdir().unwrap();
     let work = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let root = work.join("Shared");
@@ -554,7 +559,8 @@ impl super::super::process_channel::Execution for Recording {
         self.0.lock().unwrap().push(run.clone());
         Ok(super::super::process_channel::Prepared {
             program: "/bin/sh".into(),
-            args: vec!["-c".into(), "echo signing in".into()],
+            // Keep the fixture alive until the Client has inspected the session.
+            args: vec!["-c".into(), "echo signing in; read -r reply".into()],
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
         })
     }
@@ -603,9 +609,14 @@ async fn another_computer_signs_an_agent_in_over_a_terminal() {
         recording.0.lock().unwrap().as_slice(),
         [super::super::process_channel::Run::SignIn("codex".into())]
     );
-    assert_eq!(watching.running()[0].kind, "agent");
-    assert_eq!(watching.running()[0].launcher, "codex");
-    let (out, _, status) = collect(signing_in).await;
+    let running = watching.running();
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].kind, "agent");
+    assert_eq!(running[0].launcher, "codex");
+    signing_in.data(&b"continue\n"[..]).await.unwrap();
+    let (out, _, status) = tokio::time::timeout(Duration::from_secs(10), collect(signing_in))
+        .await
+        .expect("fixture received terminal input and exited");
     assert!(out.contains("signing in"), "{out}");
     assert_eq!(status, Some(0));
     for refused in ["pi --sign-in", "shell --sign-in", "codex --sign-in --yes"] {
