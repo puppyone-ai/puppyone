@@ -36,7 +36,7 @@
   "../client/src/application/screen/mod.rs": "de9c325ef33a8b853b9f855447e8f938588bbafa27e4758cfd31bc6062276e0a",
   "../client/src/application/screen/playback.rs": "777b0e47ce7242fa55604d4981fed02e6da952b6fccd9790549957952145f9ea",
   "../client/src/cloud_access/billing/mod.rs": "03c2c7893f7dd0ab74eafcb6889c993ae53bd6d95dcf5106046bbd2c108e4cb2",
-  "../client/src/cloud_access/cache.rs": "368bb200e3ea7f4647c229039c2fa992794e8109ebb437af860162798d8eef91",
+  "../client/src/cloud_access/cache.rs": "1fd66938ddea6494c76fe78831db2f3c25dd207de1c84b8d4adf7987739570b1",
   "../client/src/cloud_access/catalog.rs": "ab871fad912f15e6d08746304c74479af98184984ae8c3c122633afe536d5115",
   "../client/src/cloud_access/chat_apps.rs": "b044a34402406a13adc9b18853c86ee3bee33a9769280dc3787c0d423184c3be",
   "../client/src/cloud_access/computers/mod.rs": "5ba4f4fb353db307089823ae144c15ec1e2e1ccdd23a40df80a4e17be573f272",
