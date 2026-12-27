@@ -1,4 +1,4 @@
-//! Three independent Host endpoints. Each window selects the other two from
+//! Three independent Server endpoints. Each window selects the other two from
 //! the real sidebar. Both channels cross the same in-memory gateway and SSH.
 use super::*;
 use crate::agent::contract::session_port::{
@@ -748,7 +748,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         pending["devices"][2]["folders"] = json!([]);
         update(cx, &pending);
         click(cx, TILE[2]);
-        // This thread exists only in the Windows Host's durable history.
+        // This thread exists only in the Windows Server's durable history.
         // The Mac has neither a saved card nor a live status for it.
         fleet.endpoints[2].history.lock().unwrap().push(SessionSummary {
             id: "saved-on-windows".into(),
@@ -1130,7 +1130,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
 }
 
 #[test]
-fn retained_snapshots_never_wait_for_an_unresponsive_remote_host() {
+fn retained_snapshots_never_wait_for_an_unresponsive_remote_server() {
     use crate::agent::contract::session_port::{AgentSessionPort, ProviderCapability};
     use crate::features::chat_session::UnifiedSessionController;
     use crate::features::session_ports::LazyRemoteAgentSessionPort;
@@ -1139,12 +1139,12 @@ fn retained_snapshots_never_wait_for_an_unresponsive_remote_host() {
     use std::sync::{Mutex, mpsc};
     use std::time::Duration;
 
-    struct SlowHost {
+    struct SlowServer {
         requests: mpsc::Sender<()>,
         release: Mutex<mpsc::Receiver<()>>,
     }
 
-    impl Channel1Handler for SlowHost {
+    impl Channel1Handler for SlowServer {
         fn handle_with_root(
             &self,
             _: &str,
@@ -1169,7 +1169,7 @@ fn retained_snapshots_never_wait_for_an_unresponsive_remote_host() {
     let (requests, seen) = mpsc::channel();
     let (allow, release) = mpsc::channel();
     let dir = tempfile::tempdir().unwrap();
-    let handler = SlowHost {
+    let handler = SlowServer {
         requests,
         release: Mutex::new(release),
     };

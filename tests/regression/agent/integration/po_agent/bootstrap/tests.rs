@@ -1,5 +1,5 @@
-//! The Agent host thread end to end: a window's typed requests reach the
-//! service on the host thread and its session frames come back as events.
+//! The Agent engine thread end to end: a window's typed requests reach the
+//! service on the engine thread and its session frames come back as events.
 use super::engine::{AgentEngineHandle, AgentEngineServices, window_root_authorizer};
 use crate::agent::application::agent_requests::AgentRequests;
 use crate::agent::application::tests::harness::{HarnessOptions, create_service_harness};
@@ -39,7 +39,7 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 }
 
 #[test]
-fn serves_a_window_on_the_host_thread_and_returns_its_session_frames() {
+fn serves_a_window_on_the_engine_thread_and_returns_its_session_frames() {
     let host = start();
     let workspace = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(workspace.path())
@@ -266,7 +266,7 @@ fn shutdown_waits_for_active_sessions_or_inspected_sidecars_and_coalesces_duplic
 }
 
 #[test]
-fn an_empty_host_does_not_hold_up_an_updater_quit() {
+fn an_empty_engine_does_not_hold_up_an_updater_quit() {
     let host = start();
     block_on(async {
         tokio::time::timeout(std::time::Duration::from_secs(2), host.shutdown())

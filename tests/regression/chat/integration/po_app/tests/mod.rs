@@ -1,4 +1,4 @@
-//! 3-Machine Parity Test Suite proving that **Local**, **Remote Host** (over a
+//! 3-Machine Parity Test Suite proving that **Local**, **Remote Server** (over a
 //! real Ed25519-certificate `russh` tunnel + Channel 2 `DeviceFolder`), and
 //! **Cloud** execute through the **EXACT SAME** [`UnifiedSessionController`],
 //! [`UnifiedChatConversation`], and [`UnifiedChatItem`] with zero machine
@@ -55,8 +55,8 @@ impl MemoryBackend for EchoLocalBackend {
     }
 }
 
-struct ParityHostExecutor;
-impl ServerAgentExecutor for ParityHostExecutor {
+struct ParityServerExecutor;
+impl ServerAgentExecutor for ParityServerExecutor {
     fn providers(&self) -> Vec<ProviderCapability> {
         vec![
             ProviderCapability {
@@ -105,8 +105,8 @@ impl ServerAgentExecutor for ParityHostExecutor {
     }
 }
 
-struct ParityCloudHostExecutor;
-impl ServerAgentExecutor for ParityCloudHostExecutor {
+struct ParityCloudServerExecutor;
+impl ServerAgentExecutor for ParityCloudServerExecutor {
     fn providers(&self) -> Vec<ProviderCapability> {
         vec![ProviderCapability {
             id: built_in_agent(),
@@ -141,10 +141,14 @@ impl ServerAgentExecutor for ParityCloudHostExecutor {
     }
 }
 
-fn build_remote_host_pair(
+fn build_remote_server_pair(
     root: PathBuf,
-) -> (Arc<RemoteAgentSessionPort>, WorkspaceMediaSource, Arc<ServerConnections>) {
-    let cloud = fake_with_agent_executor(root, Arc::new(ParityHostExecutor));
+) -> (
+    Arc<RemoteAgentSessionPort>,
+    WorkspaceMediaSource,
+    Arc<ServerConnections>,
+) {
+    let cloud = fake_with_agent_executor(root, Arc::new(ParityServerExecutor));
     let servers = ServerConnections::new(cloud);
     let (ws, _nodes) = open_device_folder(
         servers.clone(),
@@ -199,12 +203,12 @@ fn build_all_three_ports(remote_root: PathBuf) -> Vec<ParityMachine> {
     let local: Arc<dyn AgentSessionPort> =
         Arc::new(MemorySessionPort::new(local_caps, Arc::new(EchoLocalBackend)));
 
-    let (remote_port, remote_media, servers) = build_remote_host_pair(remote_root.clone());
+    let (remote_port, remote_media, servers) = build_remote_server_pair(remote_root.clone());
     let remote: Arc<dyn AgentSessionPort> = remote_port;
 
     let cloud_hosts = ServerConnections::new(fake_with_agent_executor(
         remote_root,
-        Arc::new(ParityCloudHostExecutor),
+        Arc::new(ParityCloudServerExecutor),
     ));
     let cloud: Arc<dyn AgentSessionPort> = Arc::new(CloudComputerSessionPort::new(
         cloud_hosts.clone(),
@@ -365,7 +369,7 @@ fn unified_controller_parity_across_local_remote_russh_and_cloud() {
                 "{label}: tool ActivityMedia preserved in projection"
             );
         }
-        // Capability-gated takeover is a safe no-op on Local and Remote Host.
+        // Capability-gated takeover is a safe no-op on Local and Remote Server.
         if !caps.collaboration.takeover {
             ctrl.takeover();
             assert!(!ctrl.snapshot().taking_over);
@@ -517,12 +521,12 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
         }
     }
 
-    struct ProgressiveHostExecutor {
+    struct ProgressiveServerExecutor {
         gate: Arc<(Mutex<usize>, Condvar)>,
         stopped: Arc<AtomicBool>,
     }
 
-    impl ServerAgentExecutor for ProgressiveHostExecutor {
+    impl ServerAgentExecutor for ProgressiveServerExecutor {
         fn providers(&self) -> Vec<ProviderCapability> {
             vec![ProviderCapability {
                 id: "pi".into(),
@@ -590,7 +594,7 @@ fn unified_controller_streams_progressive_deltas_and_mid_stream_stop_across_loca
     let remote_gate = Arc::new((Mutex::new(0usize), Condvar::new()));
     let cloud = fake_with_agent_executor(
         root,
-        Arc::new(ProgressiveHostExecutor {
+        Arc::new(ProgressiveServerExecutor {
             gate: remote_gate.clone(),
             stopped: Arc::new(AtomicBool::new(false)),
         }),

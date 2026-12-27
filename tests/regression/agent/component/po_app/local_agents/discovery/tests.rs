@@ -3,7 +3,7 @@ use crate::platform::local_agent_setup::ObservationStatus;
 use core::prelude::v1::test;
 
 #[gpui::test]
-fn disconnected_host_events_settle_scanning_as_failed(cx: &mut TestAppContext) {
+fn disconnected_server_events_settle_scanning_as_failed(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let (host, _actual_events) =

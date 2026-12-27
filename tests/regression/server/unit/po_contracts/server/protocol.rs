@@ -4,7 +4,7 @@ use core::prelude::v1::test;
 /// The contract is the pinned copy, and what this module encodes of it
 /// agrees with it.
 #[test]
-fn the_host_protocol_is_the_pinned_contract() {
+fn the_server_protocol_is_the_pinned_contract() {
     use sha2::Digest;
     let digest: String = sha2::Sha256::digest(CONTRACT.as_bytes())
         .iter()

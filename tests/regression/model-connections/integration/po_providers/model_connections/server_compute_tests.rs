@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const OWNER: &str = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";
 
-/// Whom a Host bills, in memory: one account on `api`, issuing tokens
+/// Whom a Server bills, in memory: one account on `api`, issuing tokens
 /// through `cloud` the way a cloud computer asks for its own.
 struct Owner {
     session: Mutex<Option<ServerModelSession>>,
@@ -147,8 +147,8 @@ fn no_token_without_someone_to_bill_who_lets_it() {
     assert!(cloud.lock().unwrap().issued.is_empty());
 }
 
-/// A Host's model service, reading whom it bills and its wallet from the fake Cloud.
-fn host_service(
+/// A Server's model service, reading whom it bills and its wallet from the fake Cloud.
+fn server_service(
     rt: &tokio::runtime::Runtime,
     api: &str,
 ) -> (Arc<ModelConnectionService>, Arc<Owner>, tempfile::TempDir) {
@@ -166,10 +166,10 @@ fn host_service(
 }
 
 #[test]
-fn a_hosts_wallet_reads_the_directory_and_the_balance_its_token_spends() {
+fn a_servers_wallet_reads_the_directory_and_the_balance_its_token_spends() {
     let rt = runtime();
     let (cloud, api) = cloud(&rt);
-    let (service, _owner, _dir) = host_service(&rt, &api);
+    let (service, _owner, _dir) = server_service(&rt, &api);
 
     let snapshot = service.snapshot();
     assert!(snapshot.payments_enabled);
@@ -215,13 +215,16 @@ fn a_hosts_wallet_reads_the_directory_and_the_balance_its_token_spends() {
 }
 
 #[test]
-fn a_hosts_turn_streams_puppyone_compute_with_its_token() {
+fn a_servers_turn_streams_puppyone_compute_with_its_token() {
     let rt = runtime();
     let (cloud, api) = cloud(&rt);
-    let (service, _owner, _dir) = host_service(&rt, &api);
+    let (service, _owner, _dir) = server_service(&rt, &api);
     let connection = service.snapshot().managed_connections[0].clone();
     let account = ServiceComputeAccount(service.clone());
-    assert!(account.current().is_none(), "no person's broker in a Host");
+    assert!(
+        account.current().is_none(),
+        "no person's broker in a Server"
+    );
     assert!(account.server_model_access().is_some());
 
     let mut streamed = String::new();
@@ -259,7 +262,7 @@ fn a_hosts_turn_streams_puppyone_compute_with_its_token() {
 fn a_refused_token_is_replaced_once_and_the_turn_goes_through() {
     let rt = runtime();
     let (cloud, api) = cloud(&rt);
-    let (service, owner, _dir) = host_service(&rt, &api);
+    let (service, owner, _dir) = server_service(&rt, &api);
     let connection = service.snapshot().managed_connections[0].clone();
     // The Cloud stops accepting the token the wallet was read with.
     cloud.lock().unwrap().refused.push("pmt1.fake-1".into());
@@ -291,7 +294,7 @@ fn a_refused_token_is_replaced_once_and_the_turn_goes_through() {
 fn a_refused_turn_reads_as_the_products_words() {
     let rt = runtime();
     let (cloud, api) = cloud(&rt);
-    let (service, _owner, _dir) = host_service(&rt, &api);
+    let (service, _owner, _dir) = server_service(&rt, &api);
     let connection = service.snapshot().managed_connections[0].clone();
     cloud.lock().unwrap().available_micro_usd = 0;
 
@@ -310,10 +313,10 @@ fn a_refused_turn_reads_as_the_products_words() {
 }
 
 #[test]
-fn turning_payments_off_takes_puppyone_compute_away_from_the_host() {
+fn turning_payments_off_takes_puppyone_compute_away_from_the_server() {
     let rt = runtime();
     let (_cloud, api) = cloud(&rt);
-    let (service, owner, _dir) = host_service(&rt, &api);
+    let (service, owner, _dir) = server_service(&rt, &api);
     assert!(!service.snapshot().managed_connections.is_empty());
 
     owner.session.lock().unwrap().as_mut().unwrap().payments = false;

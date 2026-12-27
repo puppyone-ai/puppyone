@@ -267,7 +267,7 @@ fn project_durable_runs_produces_transcript_parts_and_preserves_tool_media() {
 }
 
 #[test]
-fn host_history_preserves_submission_for_chat_attribution() {
+fn server_history_preserves_submission_for_chat_attribution() {
     let runs = [DurableRun {
         id: "agent-turn".into(),
         request_id: "host-run-42".into(),

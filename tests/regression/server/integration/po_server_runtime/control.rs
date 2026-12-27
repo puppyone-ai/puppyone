@@ -5,7 +5,7 @@ use std::time::Duration;
 /// The App reaches its host with the token, the host borrows the App's
 /// person for its Cloud calls, and a client without the token is refused.
 #[test]
-fn the_app_drives_its_host_over_the_control_socket() {
+fn the_app_drives_its_server_over_the_control_socket() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("host-service");
     let keys = Arc::new(MemoryKeys::default());

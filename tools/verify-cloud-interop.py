@@ -75,7 +75,7 @@ def main():
     if 'rust-host' in scope:
         result = run_gate('cloud-interop-rust-host', [dict(package='po-client',
             features=['live-tests'],
-            test=PREFIX + 'a_folder_this_host_shares_opens_from_typescript', timeout=600)],
+            test=PREFIX + 'a_folder_this_server_shares_opens_from_typescript', timeout=600)],
             env=env, metadata=metadata)
         unchanged = reference_unchanged(ts, reference['commit'], tree)
         result['typescriptUnchangedDuringVerification'] = unchanged

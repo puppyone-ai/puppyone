@@ -245,7 +245,7 @@ async fn cursor_resume_approval_control_and_dynamic_revocation_over_russh() {
 }
 
 #[test]
-fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel1() {
+fn server_connections_serve_files_media_and_agent_sessions_on_separate_channels() {
     use po_client::server_access::files::{Opened, open as open_device_folder};
     use po_client::server_access::connections::{ServerConnections, runtime};
     use po_server_runtime::testing::{ACCOUNT, DEVICE, FOLDER as TEST_FOLDER};
@@ -294,13 +294,13 @@ fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel
     );
 }
 
-struct StreamingHostExecutor {
+struct StreamingServerExecutor {
     stop_signals: Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
     gate: Arc<std::sync::Condvar>,
     gate_lock: Arc<Mutex<usize>>,
 }
 
-impl StreamingHostExecutor {
+impl StreamingServerExecutor {
     fn new() -> Self {
         Self {
             stop_signals: Mutex::default(),
@@ -316,7 +316,7 @@ impl StreamingHostExecutor {
     }
 }
 
-impl ServerAgentExecutor for StreamingHostExecutor {
+impl ServerAgentExecutor for StreamingServerExecutor {
     fn providers(&self) -> Vec<ProviderCapability> {
         vec![ProviderCapability {
             id: "pi".into(),
@@ -448,7 +448,7 @@ async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_su
         caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
         active: Mutex::new(true),
     });
-    let executor = Arc::new(StreamingHostExecutor::new());
+    let executor = Arc::new(StreamingServerExecutor::new());
     let service = Arc::new(AgentSessionService::new(executor.clone()));
     let (host, access) = connect_pair(folders.clone(), Some(service)).await;
 
@@ -663,7 +663,7 @@ async fn streaming_submit_returns_immediately_delivers_incremental_deltas_and_su
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn host_service_auto_publishes_workspace_fs_diff_artifacts_over_channel1() {
+async fn server_service_auto_publishes_workspace_fs_diff_artifacts_over_channel1() {
     use crate::agent::contract::session_port::{ArtifactKind, ArtifactSource};
 
     struct ShellWritingExecutor;
@@ -849,7 +849,7 @@ async fn conformance_port() -> (Arc<dyn AgentSessionPort>, Box<dyn std::any::Any
 
 /// The contract's conformance suite, over SSH to another computer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_remote_host_port_passes_the_conformance_suite() {
+async fn the_remote_agent_port_passes_the_conformance_suite() {
     use crate::agent::contract::session_port::conformance::{Fixture, check_port};
     let handle = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
@@ -1078,7 +1078,7 @@ fn remote_restore_keeps_the_original_agent_through_history_and_the_next_submit()
 }
 
 #[test]
-fn remote_host_session_port_surfaces_per_model_reasoning_efforts_in_status() {
+fn remote_agent_session_port_surfaces_per_model_reasoning_efforts_in_status() {
     use crate::agent::contract::session_port::{
         ProviderCapability, ProviderModelInfo, SessionControlKind,
     };

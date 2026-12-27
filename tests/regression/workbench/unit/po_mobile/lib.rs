@@ -11,7 +11,7 @@ use std::sync::{Condvar, OnceLock};
 use std::time::{Duration, Instant};
 
 #[test]
-fn only_a_fresh_unambiguous_host_draft_takes_a_default() {
+fn only_a_fresh_unambiguous_server_draft_takes_a_default() {
     use po_contracts::agent::contract::session_port::{
         AgentAvailability, AgentListing, MachineCapabilities, ProviderCapability,
     };
@@ -480,7 +480,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
 }
 
 #[test]
-fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
+fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     #[derive(Default)]
     struct StaticCloud(std::sync::atomic::AtomicUsize);
     impl services::Transport for StaticCloud {
@@ -538,7 +538,7 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
     assert!(events.wait_until(Duration::from_secs(5), |_| {
         mobile.load_state() == LoadState::Ready && mobile.computers().len() == 1
     }));
-    // Reading history for a paused computer must not open a Host tunnel.
+    // Reading history for a paused computer must not open a Server tunnel.
     let host = fake("/workspace".into());
     let access = Access {
         client: computers::Client::new(Arc::new(StaticCloud::default())),

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn the_login_entry_runs_this_program_as_the_host() {
+fn the_login_entry_runs_this_program_as_the_server() {
     let temp = tempfile::tempdir().unwrap();
     let start = Autostart::mac(temp.path(), Path::new("/Applications/Puppy <One>.app/x"));
     let plist = &start.contents;
@@ -47,21 +47,21 @@ fn memory_keys() -> super::super::service::Keys {
     })
 }
 
-/// The desktop's Host shares folders only inside the rollout; a
+/// The desktop's Server shares folders only inside the rollout; a
 /// headless one is started on purpose and always does.
 #[test]
-fn a_host_shares_only_inside_the_rollout() {
+fn a_server_shares_only_inside_the_rollout() {
     assert!(!shares(true, false));
     assert!(shares(true, true));
     assert!(shares(false, false));
 }
 
-/// Outside the rollout the Host still runs (this computer's Agents live
+/// Outside the rollout the Server still runs (this computer's Agents live
 /// in it) but shares nothing: it answers its status, takes pausing and
 /// stopping, ignores the Cloud it is told, refuses every sharing method,
-/// and never connects; the Host process's own methods still answer.
+/// and never connects; the Server process's own methods still answer.
 #[test]
-fn a_host_that_does_not_share_still_answers_and_refuses_sharing() {
+fn a_server_that_does_not_share_still_answers_and_refuses_sharing() {
     let temp = tempfile::tempdir().unwrap();
     let host = ServerService::new(
         state_dir(temp.path()),
@@ -111,7 +111,7 @@ fn a_host_that_does_not_share_still_answers_and_refuses_sharing() {
     host.dispose();
 }
 
-/// A second Host for the same App leaves the one already serving alone.
+/// A second Server for the same App leaves the one already serving alone.
 #[test]
 fn a_second_server_leaves_the_serving_one_alone() {
     let temp = tempfile::tempdir().unwrap();

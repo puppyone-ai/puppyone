@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn pairing_lends_only_the_pinned_registration_to_the_host() {
+fn pairing_lends_only_the_pinned_registration_to_the_server() {
     let (broker, _) = po_transport::auth::responding_account_fixture(Arc::new(|req| {
         assert_eq!(req.path, "/hosts/devices");
         assert_eq!(req.method.as_str(), "POST");

@@ -8,7 +8,7 @@ fn owner() -> Owner {
 }
 
 #[test]
-fn restored_grants_are_limited_by_this_hosts_runtime_and_current_consent() {
+fn restored_grants_are_limited_by_this_servers_runtime_and_current_consent() {
     use super::super::access::FolderAccess;
     use std::sync::Arc;
     let temp = tempfile::tempdir().unwrap();

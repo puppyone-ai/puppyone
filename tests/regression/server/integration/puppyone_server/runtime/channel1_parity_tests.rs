@@ -221,7 +221,7 @@ fn configure_parity_adapter(adapter: &Rc<FakeAdapter>) {
     }
 }
 
-fn start_parity_host(data_dir: &Path) -> (AgentEngineHandle, LocalChannel1Server) {
+fn start_parity_server(data_dir: &Path) -> (AgentEngineHandle, LocalChannel1Server) {
     let attachment_dir = data_dir.join("attachments");
     let handle = AgentEngineHandle::start(Box::new(move |roots| {
         let store = crate::agent::storage::agent_attachment_store::AgentAttachmentStore::new(
@@ -687,7 +687,7 @@ fn channel1_local_socket_covers_all_8_session_operations() {
     std::fs::create_dir_all(&ws_c1).unwrap();
     std::fs::write(ws_c1.join("README.md"), "# Parity Workspace\n").unwrap();
     let ws_c1 = crate::platform::paths::canonical_user_path(&ws_c1).unwrap();
-    let (h_c1, c1_srv) = start_parity_host(&data_c1);
+    let (h_c1, c1_srv) = start_parity_server(&data_c1);
     let outcome = run_channel1_scenarios(&data_c1, &ws_c1);
     runtime().block_on(c1_srv.stop());
     runtime().block_on(h_c1.shutdown());
@@ -733,7 +733,7 @@ fn a_turn_walks_its_workspace_once_each_way_and_the_receipt_does_not_wait() {
     let walk = Duration::from_millis(1_500);
     scan_observer::slow_down(&workspace, walk);
 
-    let (host, server) = start_parity_host(&data);
+    let (host, server) = start_parity_server(&data);
     let port = AgentClient::local_socket(
         data.clone(),
         workspace.to_string_lossy().into_owned(),

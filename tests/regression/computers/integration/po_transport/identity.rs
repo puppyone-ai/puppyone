@@ -5,7 +5,7 @@ const ACCOUNT: &str = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";
 const DEVICE: &str = "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f";
 
 #[test]
-fn a_client_can_sign_for_a_remote_host_without_a_host_profile() {
+fn a_client_can_sign_for_a_remote_server_without_a_local_server_profile() {
     let temp = tempfile::tempdir().unwrap();
     let identity = DeviceIdentity::new(
         temp.path().join("client-access/identity.json"),
@@ -136,8 +136,11 @@ fn a_device_registers_once_per_account_and_signs_with_its_key() {
 const OTHER: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 
 #[test]
-fn simultaneous_desktop_and_host_registration_share_one_identity_and_revocation() {
-    use std::sync::{Barrier, atomic::{AtomicUsize, Ordering}};
+fn simultaneous_desktop_and_server_registration_share_one_identity_and_revocation() {
+    use std::sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    };
     let temp = tempfile::tempdir().unwrap();
     let open = || DeviceIdentity::new(
         temp.path().join("identity.json"), Box::new(MemoryKeys::default()), "test",

@@ -182,7 +182,7 @@ fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
 }
 
 #[test]
-fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider() {
+fn server_session_info_maps_agents_falls_back_title_and_filters_unknown_provider() {
     use po_client::application::computers::cloud::built_in_agent;
     // This test calls the mapper without constructing the mobile client.
     po_provider_catalog::install();

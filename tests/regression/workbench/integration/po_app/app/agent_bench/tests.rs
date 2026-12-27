@@ -672,7 +672,7 @@ fn cloud_launcher<'a>(
     (workbench, launcher, tab, cx)
 }
 
-/// `project`'s computer is reached and its Host runs `signed_in`.
+/// `project`'s computer is reached and its Server runs `signed_in`.
 fn computer_reached(cx: &mut VisualTestContext, project: &str, signed_in: &[&str]) {
     use crate::agent::contract::session_port::ProviderCapability;
     use po_client::application::computers::cloud::CloudComputerEndpoint;
@@ -716,7 +716,7 @@ fn draw(cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-fn permission_picker_is_bound_to_the_offering_cloud_host(cx: &mut TestAppContext) {
+fn permission_picker_is_bound_to_the_offering_cloud_computer(cx: &mut TestAppContext) {
     use crate::agent::contract::session_port::{ProviderCapability, permission};
     use po_client::application::computers::cloud::CloudComputerEndpoint;
     let project = "project-modes";
@@ -767,7 +767,7 @@ fn permission_picker_is_bound_to_the_offering_cloud_host(cx: &mut TestAppContext
 fn cloud_launcher_picker_shows_the_computers_clis_sign_in_and_models(cx: &mut TestAppContext) {
     const PROJECT: &str = "project-computer-picker";
     let (_workbench, launcher, tab, cx) = cloud_launcher(cx, PROJECT);
-    // Codex is kept by the computer's Host but nobody signed it in there.
+    // Codex is kept by the computer's Server but nobody signed it in there.
     computer_reached(cx, PROJECT, &["claude"]);
     choose_cli(cx, PROJECT, "codex");
     launcher.update(cx, |l, cx| {
@@ -802,7 +802,7 @@ fn cloud_launcher_picker_shows_the_computers_clis_sign_in_and_models(cx: &mut Te
     });
     assert_eq!(signing_in.as_deref(), Some("codex"));
 
-    // Signed in there: Codex lists its Host's models instead of the card.
+    // Signed in there: Codex lists its Server's models instead of the card.
     cx.update(|_, cx| {
         crate::features::cloud::global_computer_agents(cx).update(cx, |store, _| {
             let _ = store.agents_mut().sign_in_ended(PROJECT, "codex", None);
@@ -846,7 +846,7 @@ fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(cx: &mut T
     assert!(cx.debug_bounds("cloud-status-sign-in").is_some());
     assert!(cx.debug_bounds("cloud-status-check-again").is_some());
 
-    // 2. A computer without a Host: said once, Check again, no sign-in.
+    // 2. A computer without a Server: said once, Check again, no sign-in.
     state(cx, ComputerState::NoServer);
     draw(cx);
     assert!(cx.debug_bounds("cloud-status-row").is_some());
@@ -921,7 +921,7 @@ fn a_message_sent_before_sign_in_waits_and_goes_out_once_signed_in(cx: &mut Test
 
     // Back on Codex, send again: it waits on the open sign-in without
     // opening another; once Codex is signed in there it goes out alone, to
-    // the computer's Host.
+    // the computer's Server.
     choose_cli(cx, PROJECT, "codex");
     send(cx, "Fix the flaky test");
     assert!(waiting(cx));
@@ -940,7 +940,7 @@ fn a_message_sent_before_sign_in_waits_and_goes_out_once_signed_in(cx: &mut Test
     while computer.host.turns.lock().unwrap().is_empty() {
         assert!(
             std::time::Instant::now() < deadline,
-            "the Host never ran it"
+            "the Server never ran it"
         );
         cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -2987,7 +2987,7 @@ fn l1_launcher_cloud_accepts_pasted_and_dropped_images_enforces_limits_and_forwa
         l.submit_hero(slot, 0, Some(tab), w, cx);
     });
 
-    // Wait for background Cloud Computer Host submit to reach the Host.
+    // Wait for the background submit to reach the cloud computer’s Server.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while computer.host.turns.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
         cx.run_until_parked();
@@ -3129,10 +3129,8 @@ fn conversation_locations_use_the_target_computers_path_syntax() {
 }
 
 #[test]
-fn local_launcher_distinguishes_host_inventory_from_legacy_and_missing_installations() {
-    use crate::agent::contract::session_port::{
-        AgentAvailability, AgentListing, MachineCapabilities,
-    };
+fn local_launcher_distinguishes_server_inventory_from_legacy_and_missing_installations() {
+    use crate::agent::contract::session_port::{AgentAvailability, AgentListing, MachineCapabilities};
     let mut caps = MachineCapabilities::local(vec![], true, true);
     assert!(local_catalog::chat_rows(&caps).is_none());
     caps.agent_list = Some(vec![]);

@@ -1,6 +1,6 @@
 //! A chat with a CLI on the person's cloud computer, end to end in memory:
-//! the Cloud answers the computer's status, its Host serves Channel 1 over a
-//! real `russh` loopback, and the port wakes the computer, finds its Host and
+//! the Cloud answers the computer's status, its Server serves Channel 1 over a
+//! real `russh` loopback, and the port wakes the computer, finds its Server and
 //! runs the chosen Agent there.
 use super::*;
 use crate::agent::contract::session_port::{
@@ -104,7 +104,7 @@ fn ensure_test_catalog() {
 }
 
 /// The Cloud's answers about the person's cloud computer: asleep until it
-/// is opened, then running; its Host enrolls after `enrolls_after` reads.
+/// is opened, then running; its Server enrolls after `enrolls_after` reads.
 struct Cloud {
     running: Mutex<bool>,
     reads: Mutex<usize>,
@@ -228,10 +228,10 @@ fn say(text: &str) -> SubmitTurn {
 
 /// Before the computer is reached the chat already offers the chosen Agent,
 /// without waking anything; the first turn wakes the computer, waits for its
-/// Host and runs that Agent there; the turn's answer comes back as the
+/// Server and runs that Agent there; the turn's answer comes back as the
 /// session's display.
 #[test]
-fn a_cloud_computers_cli_runs_on_its_host() {
+fn a_cloud_computers_cli_runs_on_its_server() {
     let cloud = Cloud::new(Some(2));
     let host = Arc::new(TestCloudServer::default());
     let (port, _temp) = port_on(&cloud, &host, "codex");
@@ -266,7 +266,7 @@ fn a_cloud_computers_cli_runs_on_its_host() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(answered(&port));
-    // Reaching the Host preserves the selected product without inventory discovery.
+    // Reaching the Server preserves the selected product without inventory discovery.
     assert!(
         port.capabilities()
             .providers
@@ -295,7 +295,7 @@ fn the_chat_runs_the_agent_it_was_opened_with() {
 }
 
 #[test]
-fn a_cloud_follow_up_is_verified_against_the_woken_host_before_sending() {
+fn a_cloud_follow_up_is_verified_against_the_woken_server_before_sending() {
     let cloud = Cloud::new(Some(0));
     let host = Arc::new(TestCloudServer::default());
     let temp = tempfile::tempdir().unwrap();
@@ -340,10 +340,10 @@ fn a_cloud_follow_up_is_verified_against_the_woken_host_before_sending() {
     assert_eq!(host.turns.lock().unwrap().len(), 2);
 }
 
-/// A cloud computer set up before Agents ran on it has no Host: the turn
+/// A cloud computer set up before Agents ran on it has no Server: the turn
 /// says so (a new cloud computer is the way), instead of waiting forever.
 #[test]
-fn a_cloud_computer_without_a_host_says_so() {
+fn a_cloud_computer_without_a_server_says_so() {
     let cloud = Cloud::new(None);
     let host = Arc::new(TestCloudServer::default());
     let (port, _temp) = port_on(&cloud, &host, "codex");
@@ -382,7 +382,7 @@ fn drive(agents: &mut ComputerAgents, step: Step, access: &Access) -> Option<Sig
 }
 
 /// Choosing one of the computer's CLIs gets the computer ready: it is woken,
-/// its Host found and asked which Agents it runs. The ones signed in there
+/// its Server found and asked which Agents it runs. The ones signed in there
 /// are ready with their models; one it does not run needs signing in.
 #[test]
 fn choosing_a_cli_gets_its_computer_ready() {
@@ -426,7 +426,7 @@ fn choosing_a_cli_gets_its_computer_ready() {
 }
 
 /// Signing a CLI in opens its own sign-in in a terminal on the computer's
-/// Host (once the computer is reached); when that terminal ends, the Host is
+/// Server (once the computer is reached); when that terminal ends, the Server is
 /// asked again.
 #[test]
 fn a_cli_signs_in_in_a_terminal_on_its_computer() {
@@ -528,10 +528,10 @@ fn a_turn_of_a_cli_not_signed_in_asks_for_its_sign_in() {
     );
 }
 
-/// A computer set up before Agents ran on it has no Host: the row says a new
+/// A computer set up before Agents ran on it has no Server: the row says a new
 /// cloud computer is the way, and choosing again does not wait again.
 #[test]
-fn a_computer_without_a_host_is_said_once() {
+fn a_computer_without_a_server_is_said_once() {
     crate::localization::set_current("en");
     let cloud = Cloud::new(None);
     let host = Arc::new(TestCloudServer::default());
@@ -569,12 +569,12 @@ fn reading_the_computer_wakes_nothing() {
     assert!(agents.probe_status("proj-1", Some(access)).jobs.is_empty());
 }
 
-/// The built-in PuppyOne Agent runs directly on the cloud computer's Host
+/// The built-in PuppyOne Agent runs directly on the cloud computer's Server
 /// through `CloudComputerSessionPort`: no terminal sign-in is ever needed,
-/// its capabilities report `MachineKind::Cloud`, and Host lists its saved
+/// its capabilities report `MachineKind::Cloud`, and Server lists its saved
 /// sessions for reopening.
 #[test]
-fn built_in_agent_runs_on_the_cloud_computers_host_without_cli_sign_in_and_lists_sessions() {
+fn built_in_agent_runs_on_the_cloud_computers_server_without_cli_sign_in_and_lists_sessions() {
     use crate::agent::contract::session_port::MachineKind;
     ensure_test_catalog();
 
@@ -618,7 +618,7 @@ fn built_in_agent_runs_on_the_cloud_computers_host_without_cli_sign_in_and_lists
     assert_eq!(run.state, DurableRunState::Succeeded);
     assert!(
         run.assistant_text.contains(&built_in),
-        "expected Host to execute built-in agent, got: {}",
+        "expected Server to execute built-in agent, got: {}",
         run.assistant_text
     );
     let listed = port.list_sessions(20).unwrap();
@@ -643,16 +643,16 @@ fn cloud_computer_port_disables_team_visibility_takeover_and_multi_sender() {
 }
 
 #[test]
-fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_host() {
+fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_server() {
     use crate::agent::contract::session_port::{ProviderModelInfo, SessionControlKind};
     use crate::application::chat::domain::session_controls::AgentSessionControlId;
 
     #[derive(Default)]
-    struct ReasoningCloudHost {
+    struct ReasoningCloudServer {
         turns: Mutex<Vec<SubmitTurn>>,
     }
 
-    impl TestAgent for ReasoningCloudHost {
+    impl TestAgent for ReasoningCloudServer {
         fn providers(&self) -> Vec<ProviderCapability> {
             vec![ProviderCapability::from_catalog_with_models(
                 "codex",
@@ -677,7 +677,7 @@ fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_h
     }
 
     let cloud = Cloud::new(Some(0));
-    let host = Arc::new(ReasoningCloudHost::default());
+    let host = Arc::new(ReasoningCloudServer::default());
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let servers = ServerConnections::new(fake_with_agent(root, host.clone()));
@@ -749,7 +749,7 @@ fn cloud_computer_surfaces_per_model_reasoning_efforts_and_passes_selection_to_h
 }
 
 #[test]
-fn probe_reads_backend_catalog_without_waking_and_prefers_host_capabilities() {
+fn probe_reads_backend_catalog_without_waking_and_prefers_server_capabilities() {
     ensure_test_catalog();
 
     struct CatalogCloud {
@@ -802,7 +802,7 @@ fn probe_reads_backend_catalog_without_waking_and_prefers_host_capabilities() {
     assert_eq!(computer.cloud_cli_ids(), vec!["claude", "github-copilot"]);
     assert_eq!(computer.cli_label("claude"), "Claude Code (Cloud)");
 
-    // Once Host reports capabilities, Host display_name / icon_key take precedence.
+    // Once Server reports capabilities, Server display_name / icon_key take precedence.
     agents.seed_reached(
         "proj-1",
         CloudComputerEndpoint {

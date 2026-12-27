@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn a_host_push_preserves_remote_changes_that_arrived_after_its_last_status() {
+fn a_server_push_preserves_remote_changes_that_arrived_after_its_last_status() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("work");
     let bare = temp.path().join("remote.git");
@@ -81,7 +81,7 @@ fn literal_file_names_cannot_stage_another_matching_path() {
 }
 
 #[test]
-fn host_git_keeps_binary_stdin_but_refuses_oversized_output() {
+fn server_git_keeps_binary_stdin_but_refuses_oversized_output() {
     let temp = tempfile::tempdir().unwrap();
     repository(temp.path());
     let bytes: Vec<u8> = (0..4 * 1024 * 1024 + 1).map(|i| (i % 256) as u8).collect();

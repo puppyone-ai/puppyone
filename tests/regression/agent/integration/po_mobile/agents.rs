@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::sync::Condvar;
 use std::time::Instant;
 
-/// The Cloud: the computer runs, its Host enrolled.
+/// The Cloud: the computer runs, its Server enrolled.
 struct Cloud;
 impl Transport for Cloud {
     fn request(&self, request: ApiRequest) -> Result<Value, ServiceError> {
@@ -110,7 +110,7 @@ fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile:
 }
 
 #[test]
-fn choosing_a_cli_reaches_its_computer_and_lists_the_hosts_models() {
+fn choosing_a_cli_reaches_its_computer_and_lists_the_servers_models() {
     let (agents, events, _root) = agents_on_a_computer();
     agents.select_agent("proj-1".into(), Some("codex".into()), None, None);
     let ready = events.wait_until(Duration::from_secs(20), || {
@@ -179,7 +179,7 @@ fn a_cli_not_signed_in_there_says_to_sign_in_from_a_computer() {
     assert_eq!(status.code, None);
     assert_eq!(status.auth_url, None);
 
-    // Retry asks the computer's Host again: still not signed in there.
+    // Retry asks the computer's Server again: still not signed in there.
     agents.retry("proj-1".into(), "copilot".into());
     let asked = events.wait_until(Duration::from_secs(20), || {
         let info = agents.computer_info("proj-1".into(), "Studio".into());
@@ -190,7 +190,7 @@ fn a_cli_not_signed_in_there_says_to_sign_in_from_a_computer() {
 }
 
 #[test]
-fn a_chat_runs_on_the_computers_host_and_a_refused_turn_asks_for_the_sign_in() {
+fn a_chat_runs_on_the_computers_server_and_a_refused_turn_asks_for_the_sign_in() {
     let (agents, events, _root) = agents_on_a_computer();
     let choice = |agent: &str| AgentChoice {
         agent: agent.into(),
@@ -310,7 +310,7 @@ fn debug_demo_agents_shows_menu_waking_and_sign_in_states() {
 }
 
 #[test]
-fn built_in_agent_chat_runs_on_host_and_lists_sessions_without_hub() {
+fn built_in_agent_chat_runs_on_server_and_lists_sessions_without_hub() {
     use po_client::application::computers::cloud::built_in_agent;
 
     let (agents, events, _root) = agents_on_a_computer();
@@ -334,11 +334,11 @@ fn built_in_agent_chat_runs_on_host_and_lists_sessions_without_hub() {
             }],
             ..SubmitTurn::default()
         })
-        .expect("built-in Agent runs on the cloud computer Host");
+        .expect("built-in Agent runs on the cloud computer Server");
     assert_eq!(run.provider_id.as_deref(), Some(built_in.as_str()));
     assert!(run.assistant_text.contains("check workspace"));
 
-    // Probe refreshes chats from Host and projects built-in + CLI chats alike.
+    // Probe refreshes chats from Server and projects built-in + CLI chats alike.
     agents.probe_status("proj-1".into());
     assert!(events.wait_until(Duration::from_secs(20), || {
         !agents.core.chats("proj-1").is_empty()
@@ -526,7 +526,7 @@ fn mobile_agents_sign_in_lifecycle_helpers_notify_listener_and_select_hosted_age
     agents.cancel_sign_in("proj-1".into());
     assert!(wait_for_change(&events, before));
 
-    // request_sign_in for a known CLI re-checks the computer's Host.
+    // request_sign_in for a known CLI re-checks the computer's Server.
     agents.select_agent("proj-1".into(), Some("claude".into()), None, None);
     assert!(events.wait_until(Duration::from_secs(10), || {
         let info = agents.computer_info("proj-1".into(), "Studio".into());

@@ -192,7 +192,7 @@ fn shown(client: &super::UnifiedSessionController, text: &str) -> usize {
 }
 
 #[test]
-fn a_host_preview_retires_only_when_its_user_row_is_visible() {
+fn a_server_preview_retires_only_when_its_user_row_is_visible() {
     use crate::agent::contract::dto::{AgentProjection, Part, SubmissionIntent, TimelineRow};
     use crate::agent::contract::session_port::AgentControllerState;
 

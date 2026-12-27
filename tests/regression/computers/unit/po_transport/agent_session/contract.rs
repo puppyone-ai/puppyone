@@ -1,9 +1,9 @@
 //! Channel 1 golden contract (`contracts/host-agent-session-v2.json`).
 //!
-//! The Cloud backend speaks Channel 1 to a cloud computer's Host from Python
+//! The Cloud backend speaks Channel 1 to a cloud computer's Server from Python
 //! (`src/platform/hosts/agent_client.py`), so the wire shapes cannot be
 //! shared as Rust types. This module writes one canonical example of every
-//! request and reply from the Host's own types, pins the file's digest, and
+//! request and reply from the Server's own types, pins the file's digest, and
 //! checks that every example decodes back to itself. The Cloud keeps a
 //! byte-identical copy and checks its client against the same examples
 //! (`tests/platform/hosts/contract/test_agent_session_protocol.py`).
@@ -687,7 +687,7 @@ fn responses() -> Vec<(&'static str, WireResponse)> {
         (
             "runs",
             ok(AgentSessionResponse::Runs {
-                session: None, // v1 fixture: a Host before session bindings
+                session: None, // v1 fixture: a Server before session bindings
                 runs: vec![terminal.clone()],
             }),
         ),
@@ -979,9 +979,9 @@ mod unit_tests {
     use super::*;
     use core::prelude::v1::test;
 
-    /// The pinned file is exactly what the Host's types produce today.
+    /// The pinned file is exactly what the Server's types produce today.
     #[test]
-    fn the_contract_file_is_what_the_host_types_produce() {
+    fn the_contract_file_is_what_the_server_types_produce() {
         let generated = rendered();
         if std::env::var_os(WRITE_ENV).is_some() {
             write_contract(&generated);
@@ -1003,7 +1003,7 @@ mod unit_tests {
         );
     }
 
-    /// What the Python backend sends, the Host decodes to the same request.
+    /// What the Python backend sends, the Server decodes to the same request.
     #[test]
     fn ade_replay_matches_the_pinned_receipt_at_every_resume_cursor() {
         use crate::agent::contract::session_port::{apply_run_event, project_durable_runs};
@@ -1050,7 +1050,7 @@ mod unit_tests {
         }
     }
 
-    /// What the Host sends, decodes back to the same reply (no silent fields).
+    /// What the Server sends, decodes back to the same reply (no silent fields).
     #[test]
     fn every_reply_example_decodes_to_itself() {
         let contract = pinned();
@@ -1232,7 +1232,7 @@ mod unit_tests {
     /// The Python client only speaks v1 operations, so it works against v1
     /// and v2 ServerConnections alike; the contract says which those are.
     #[test]
-    fn the_v1_operations_need_no_newer_host() {
+    fn the_v1_operations_need_no_newer_server() {
         for (name, request) in requests() {
             let v1 = AGENT_SESSION_V1_OPS.contains(&request.op_name());
             assert_eq!(
@@ -1246,16 +1246,16 @@ mod unit_tests {
     /// `capabilities` as ServerConnections before the per-runtime fields typed it.
     #[derive(Debug, serde::Deserialize, PartialEq)]
     #[serde(tag = "op", rename_all = "snake_case")]
-    enum HostBeforeRuntimeFields {
+    enum ServerBeforeRuntimeFields {
         Capabilities,
     }
 
     /// Asking one runtime's capabilities works with every Host: an older
-    /// Host reads the request as a plain `capabilities` (and answers with
-    /// every runtime), and a newer Host reads an older client's request as
+    /// Server reads the request as a plain `capabilities` (and answers with
+    /// every runtime), and a newer Server reads an older client's request as
     /// the whole manifest.
     #[test]
-    fn a_runtime_capabilities_request_works_with_older_and_newer_hosts() {
+    fn a_runtime_capabilities_request_works_with_older_and_newer_servers() {
         let asked = serde_json::to_value(AgentSessionRequest::Capabilities {
             catalog: None,
             runtime_id: Some("codex".into()),
@@ -1267,8 +1267,8 @@ mod unit_tests {
             json!({"op": "capabilities", "runtime_id": "codex", "refresh": true})
         );
         assert_eq!(
-            serde_json::from_value::<HostBeforeRuntimeFields>(asked).unwrap(),
-            HostBeforeRuntimeFields::Capabilities
+            serde_json::from_value::<ServerBeforeRuntimeFields>(asked).unwrap(),
+            ServerBeforeRuntimeFields::Capabilities
         );
 
         let whole = AgentSessionRequest::Capabilities {

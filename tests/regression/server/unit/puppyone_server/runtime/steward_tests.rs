@@ -72,7 +72,7 @@ fn the_manifest_becomes_one_pinned_step_per_installed_product() {
 /// Unknown products, ranges, tags, missing integrity, path-like binaries
 /// and versions already installed are left out, each with its reason.
 #[test]
-fn entries_the_host_cannot_or_need_not_install_are_skipped_with_a_reason() {
+fn entries_the_server_cannot_or_need_not_install_are_skipped_with_a_reason() {
     let manifest = manifest(&format!(
         r#""aaa-unknown": {}, "claude": {}, "codex": {}, "copilot": {}, "cursor": {}, "hermes": {}"#,
         entry("@x/y", "1.0.0", "y"),
@@ -121,7 +121,7 @@ fn entries_the_host_cannot_or_need_not_install_are_skipped_with_a_reason() {
 /// A manifest from a newer Cloud schema, or not a manifest at all, is
 /// refused before anything is planned.
 #[test]
-fn a_manifest_this_host_cannot_read_is_refused() {
+fn a_manifest_this_server_cannot_read_is_refused() {
     assert_eq!(
         read_manifest(r#"{"schemaVersion": 2, "agents": {}}"#),
         Err(StewardError::UnsupportedSchema(2))

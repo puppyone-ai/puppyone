@@ -11,7 +11,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 SYSTEMS = {"darwin": "macOS", "win32": "Windows", "linux": "Linux"}
 TEST = ("server_access::e2e_live_tests::"
-        "an_installed_host_serves_a_disposable_cross_platform_workspace")
+        "an_installed_server_serves_a_disposable_cross_platform_workspace")
 
 
 def prepare(parent):

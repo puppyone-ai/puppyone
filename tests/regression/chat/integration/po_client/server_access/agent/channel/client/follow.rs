@@ -72,7 +72,7 @@ async fn idle_session_reconnects_before_snapshot_without_discovery_or_resubmit()
 }
 
 #[test]
-fn host_admission_order_wins_over_late_pushes_and_a_restarted_host_replaces_transient_ids() {
+fn server_admission_order_wins_over_late_pushes_and_a_restarted_server_replaces_transient_ids() {
     let sessions = RunSessions::new(None);
     let run = |id: &str| DurableRun {
         id: id.into(),

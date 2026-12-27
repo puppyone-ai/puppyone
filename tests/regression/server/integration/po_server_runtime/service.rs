@@ -248,7 +248,7 @@ fn sharing_outlives_the_app_and_follows_who_is_signed_in() {
 }
 
 #[test]
-fn the_host_asks_the_app_only_for_its_own_routes() {
+fn the_server_asks_the_app_only_for_its_own_routes() {
     let device = DEVICE;
     for route in [
         "/hosts/devices".to_owned(),

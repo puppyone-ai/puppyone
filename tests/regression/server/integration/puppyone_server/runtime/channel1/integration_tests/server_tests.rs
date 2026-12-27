@@ -600,7 +600,7 @@ async fn bridge_refuses_wrong_token_and_window_side_denied_folder() {
     let n = BufReader::new(&mut raw).read_line(&mut line).await.unwrap();
     assert_eq!(n, 0, "forged token must receive immediate EOF");
 
-    // 2. Host presenting valid token for a folder denied by Window policy gets PermissionDenied.
+    // 2. Server presenting valid token for a folder denied by Window policy gets PermissionDenied.
     let folders = Arc::new(TestFolders {
         root,
         caps: Mutex::new(vec![Capability::Read, Capability::Write, Capability::Agent]),
@@ -1122,7 +1122,7 @@ async fn channel1_v2_ops_parity_across_local_unix_socket_and_ssh_loopback() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn channel1_v2_client_negotiates_and_gracefully_degrades_against_v1_host() {
+async fn channel1_v2_client_negotiates_and_gracefully_degrades_against_v1_server() {
     use crate::agent::contract::session_port::{
         CHANNEL1_PROTOCOL_VERSION_V1, DurableRun, RunEvent, RunEventKind,
     };

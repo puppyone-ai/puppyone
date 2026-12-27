@@ -57,7 +57,7 @@ fn responder(seen: Arc<Mutex<Vec<String>>>, project: &str) -> Responder {
     })
 }
 
-fn seeded_host() -> computer_testing::Computer {
+fn seeded_computer() -> computer_testing::Computer {
     let comp = computer_testing::computer(true, &[]);
     for sid in ["sess-1", "sess-2"] {
         comp.host.seed_session(
@@ -95,7 +95,7 @@ fn signed_in(
     computer_testing::Computer,
 ) {
     let (view, cx) = setup(cx);
-    let comp = seeded_host();
+    let comp = seeded_computer();
     cx.update(|_, cx| {
         let store = global_computer_agents(cx);
         computer_testing::install(&store, &comp, cx);
@@ -293,7 +293,7 @@ fn a_conversation_that_is_not_theirs_only_opens_the_project(cx: &mut TestAppCont
             s.dialog_names(cx)
         )
     });
-    // A malformed session is the same as none: nothing is asked of the Host or Cloud.
+    // A malformed session is the same as none: nothing is asked of the Server or Cloud.
     let before = comp.host.opened_sessions.lock().unwrap().len();
     assert!(open_link(cx, link(&project, Some("a%2Fb"))));
     draw(cx);

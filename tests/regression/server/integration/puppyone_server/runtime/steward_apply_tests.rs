@@ -118,7 +118,7 @@ fn codex_npm() -> FakeNpm {
 }
 
 /// An installed CLI leaves a receipt naming its version, so the next start
-/// of the Host plans nothing for it; a new pinned version is installed again.
+/// of the Server plans nothing for it; a new pinned version is installed again.
 #[test]
 fn an_installed_cli_is_remembered_and_not_installed_again() {
     let temp = tempfile::tempdir().unwrap();
@@ -155,11 +155,11 @@ fn an_installed_cli_is_remembered_and_not_installed_again() {
     );
 }
 
-/// The Host tends its CLIs from the manifest file it was given: the pinned
+/// The Server tends its CLIs from the manifest file it was given: the pinned
 /// CLIs are installed under the Agent user's home; a missing or unreadable
 /// manifest installs nothing and says why.
 #[test]
-fn the_host_tends_the_clis_its_manifest_file_pins() {
+fn the_server_tends_the_clis_its_manifest_file_pins() {
     let temp = tempfile::tempdir().unwrap();
     let layout = InstallLayout::under_home(&temp.path().join("home"));
     let manifest = temp.path().join("catalog.json");

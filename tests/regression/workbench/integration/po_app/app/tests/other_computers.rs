@@ -1,6 +1,6 @@
 //! Folders on the owner's other computers: listed under those computers,
 //! opened here through the Cloud's tunnel (an in-memory one, ending at a
-//! real host SSH server), named by their computer in the Header, and run on
+//! real SSH server), named by their computer in the Header, and run on
 //! that computer.
 use super::*;
 use crate::features::computers::Tool;
@@ -578,9 +578,9 @@ impl po_server_runtime::connector::Gateway for Offline {
 const USER: &str = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";
 const DEVICE: &str = "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f";
 
-/// This computer's own host, in this process on its control socket, for a
+/// This computer's own Server, in this process on its control socket, for a
 /// signed-in fixture account whose Cloud records every request in `asked`.
-struct HostHere {
+struct TestServer {
     host: std::sync::Arc<po_server_runtime::service::ServerService>,
     asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     /// Signs the fixture account in again.
@@ -588,20 +588,20 @@ struct HostHere {
     temp: tempfile::TempDir,
     _shutdown: tokio::sync::mpsc::UnboundedReceiver<()>,
 }
-fn host_here<'a>(
+fn test_server<'a>(
     cx: &'a mut TestAppContext,
     remember: &[&str],
     sandbox: Option<po_server_runtime::process_channel::Mechanism>,
-) -> (Entity<Shell>, &'a mut VisualTestContext, HostHere) {
-    host_with_authority(cx, remember, sandbox, false)
+) -> (Entity<Shell>, &'a mut VisualTestContext, TestServer) {
+    server_with_authority(cx, remember, sandbox, false)
 }
 
-fn host_with_authority<'a>(
+fn server_with_authority<'a>(
     cx: &'a mut TestAppContext,
     remember: &[&str],
     sandbox: Option<po_server_runtime::process_channel::Mechanism>,
     personal: bool,
-) -> (Entity<Shell>, &'a mut VisualTestContext, HostHere) {
+) -> (Entity<Shell>, &'a mut VisualTestContext, TestServer) {
     use po_server_runtime::{control, service::ServerService};
     use po_client::server_access::identity::{KeyStore, MemoryKeys};
     let temp = tempfile::tempdir().unwrap();
@@ -677,7 +677,7 @@ fn host_with_authority<'a>(
     settle_cloud(&view, cx, "sign-in", &|_, cx| {
         crate::features::cloud::account::has_account(cx)
     });
-    // This computer's host, in this process.
+    // This computer's Server, in this process.
     let dir = temp.path().join("host-service");
     let keys = std::sync::Arc::new(MemoryKeys::default());
     struct Same(std::sync::Arc<MemoryKeys>);
@@ -719,7 +719,7 @@ fn host_with_authority<'a>(
     (
         view,
         cx,
-        HostHere {
+        TestServer {
             host,
             asked,
             sign_in_again: Box::new(move || po_client::cloud_access::account::sign_in_again(&kept, USER)),
@@ -731,8 +731,8 @@ fn host_with_authority<'a>(
 
 #[gpui::test]
 fn restoring_sign_in_announces_this_mac_once_without_ever_sharing_a_path(cx: &mut TestAppContext) {
-    let (view, cx, here) = host_with_authority(cx, &[], None, true);
-    // The fixture Host starts after sign-in. Repeat the normal preference
+    let (view, cx, here) = server_with_authority(cx, &[], None, true);
+    // The fixture Server starts after sign-in. Repeat the normal preference
     // notification to trigger the same startup path as a restored account.
     view.update(cx, |s, cx| s.prefs.store.update(cx, |_, cx| cx.notify()));
     settle_cloud(&view, cx, "machine registration", &|_, cx| {
@@ -777,7 +777,7 @@ fn sharing_a_personal_path_once_enables_editing_and_agent(cx: &mut TestAppContex
 }
 
 fn check_owner_path(cx: &mut TestAppContext, legacy: bool) {
-    let (view, cx, here) = host_with_authority(cx, &["notes"], None, true);
+    let (view, cx, here) = server_with_authority(cx, &["notes"], None, true);
     let root = crate::platform::paths::canonical_user_path(here.temp.path())
         .unwrap()
         .join("notes");
@@ -836,8 +836,10 @@ fn a_folder_here_opens_to_my_other_computers_after_i_allow_it(cx: &mut TestAppCo
 fn writable_sharing_continues_to_this_project_without_granting_agent(cx: &mut TestAppContext) {
     use po_server_runtime::registry::Execution;
     let sandbox = po_server_runtime::process_channel::Mechanism::Seatbelt("unused-sandbox".into());
-    let (view, cx, here) = host_here(cx, &["notes"], Some(sandbox));
-    let root = crate::platform::paths::canonical_user_path(here.temp.path()).unwrap().join("notes");
+    let (view, cx, here) = test_server(cx, &["notes"], Some(sandbox));
+    let root = crate::platform::paths::canonical_user_path(here.temp.path())
+        .unwrap()
+        .join("notes");
     view.update_in(cx, |s, w, cx| {
         s.cloud.update(cx, |c, cx| c.request_device_sharing(root.clone(), w, cx))
     });
@@ -867,7 +869,7 @@ fn writable_sharing_continues_to_this_project_without_granting_agent(cx: &mut Te
 }
 
 #[gpui::test]
-fn a_file_only_host_refuses_terminal_access_without_closing_the_dialog(cx: &mut TestAppContext) {
+fn a_file_only_server_refuses_terminal_access_without_closing_the_dialog(cx: &mut TestAppContext) {
     check_sharing(cx, None);
 }
 
@@ -877,8 +879,8 @@ fn check_sharing(
 ) {
     use po_server_runtime::registry::Execution;
     let supports_terminal = sandbox.is_some();
-    let (view, cx, here) = host_here(cx, &["notes"], sandbox);
-    let HostHere {
+    let (view, cx, here) = test_server(cx, &["notes"], sandbox);
+    let TestServer {
         host,
         asked,
         sign_in_again,
@@ -1073,7 +1075,7 @@ fn check_sharing(
 /// Cloud is told, and nobody is asked.
 #[gpui::test]
 fn only_a_share_whose_folder_has_gone_is_withdrawn_once_found_elsewhere(cx: &mut TestAppContext) {
-    let (view, cx, here) = host_here(cx, &["Ambassadors", "Notes"], None);
+    let (view, cx, here) = test_server(cx, &["Ambassadors", "Notes"], None);
     let root = crate::platform::paths::canonical_user_path(here.temp.path()).unwrap();
     let (moved, kept) = (root.join("Ambassadors"), root.join("Notes"));
     let link = cx.update(|_, cx| crate::features::computers::local_server(cx));

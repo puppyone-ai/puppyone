@@ -148,7 +148,7 @@ fn history_pages_are_atomic_and_cannot_repeat_a_cursor_or_switch_sessions() {
 }
 
 #[test]
-fn list_host_chat_sessions_and_read_events_use_owner_readonly_history_routes() {
+fn list_computer_chat_sessions_and_read_events_use_owner_readonly_history_routes() {
     let transport = MockTransport::new(vec![
         Ok(json!({
             "sessions": [{

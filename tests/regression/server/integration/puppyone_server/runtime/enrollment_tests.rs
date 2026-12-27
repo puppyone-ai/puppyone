@@ -1,4 +1,4 @@
-//! A new cloud computer's Host enrolls itself with the one-time code the
+//! A new cloud computer's Server enrolls itself with the one-time code the
 //! Cloud handed the machine (ADR-025 decision A): no person signs in, no
 //! person's credential is sent.
 use crate::agent::model_connections::fake_managed_cloud::{self, Enrollment, SharedCloud};
@@ -122,7 +122,7 @@ fn a_new_cloud_computer_enrolls_with_its_code_and_shares_its_workspace() {
     let relay = Relay::default();
     let host = start(config(&data_dir, &api, &workspace), &relay);
     // It connects as the device the code made it.
-    wait_until("the Host connects as its enrolled device", || {
+    wait_until("the Server connects as its enrolled device", || {
         relay.0.lock().unwrap().iter().any(|d| d == DEVICE)
     });
     {
@@ -160,7 +160,7 @@ fn a_new_cloud_computer_enrolls_with_its_code_and_shares_its_workspace() {
     // Started again (a reboot), it is still that device and asks nothing.
     relay.0.lock().unwrap().clear();
     let host = start(config(&data_dir, &api, &workspace), &relay);
-    wait_until("the Host connects again", || {
+    wait_until("the Server connects again", || {
         relay.0.lock().unwrap().iter().any(|d| d == DEVICE)
     });
     assert_eq!(
@@ -197,13 +197,16 @@ fn a_cloud_computer_keeping_its_records_in_the_cloud_enrolls_before_its_engine_s
     // Not a device yet, so it cannot keep Cloud records: it waits for its
     // code instead of quitting.
     std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(!host.is_finished(), "the Host quit before its code arrived");
+    assert!(
+        !host.is_finished(),
+        "the Server quit before its code arrived"
+    );
 
     std::fs::write(data_dir.join("enroll-code"), format!("{CODE}\n")).unwrap();
-    wait_until("the Host connects as its enrolled device", || {
+    wait_until("the Server connects as its enrolled device", || {
         relay.0.lock().unwrap().iter().any(|d| d == DEVICE)
     });
-    // Enrolled once, then the Host proper serves as that device.
+    // Enrolled once, then the Server proper serves as that device.
     let status = status(&data_dir);
     assert_eq!(status["active"]["deviceId"], DEVICE, "{status}");
     assert_eq!(
@@ -220,7 +223,7 @@ fn a_cloud_computer_keeping_its_records_in_the_cloud_enrolls_before_its_engine_s
 }
 
 #[test]
-fn a_host_waits_for_its_code_and_drops_one_the_cloud_refuses() {
+fn a_server_waits_for_its_code_and_drops_one_the_cloud_refuses() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -247,7 +250,7 @@ fn a_host_waits_for_its_code_and_drops_one_the_cloud_refuses() {
 
     // The machine's code arrives later: it enrolls then.
     std::fs::write(data_dir.join("enroll-code"), CODE).unwrap();
-    wait_until("the Host connects as its enrolled device", || {
+    wait_until("the Server connects as its enrolled device", || {
         relay.0.lock().unwrap().iter().any(|d| d == DEVICE)
     });
     shut_down(&data_dir);
@@ -255,7 +258,7 @@ fn a_host_waits_for_its_code_and_drops_one_the_cloud_refuses() {
 }
 
 #[test]
-fn an_enrolling_host_needs_its_cloud_and_a_folder_to_share() {
+fn an_enrolling_server_needs_its_cloud_and_a_folder_to_share() {
     let parse = |args: &[&str]| {
         ServerConfig::from_args(
             args.iter().map(|a| a.to_string()),
@@ -300,7 +303,7 @@ fn an_enrolling_host_needs_its_cloud_and_a_folder_to_share() {
     assert_eq!(enrollment.name, "Cloud computer");
 }
 
-/// The Host's status over its control channel, with its folders.
+/// The Server's status over its control channel, with its folders.
 fn status(data_dir: &Path) -> serde_json::Value {
     crate::runtime::testing::control_call(data_dir, "status")
 }

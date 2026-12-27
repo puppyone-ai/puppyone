@@ -99,7 +99,7 @@ fn early_push_replaces_only_its_own_preview(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn host_early_push_does_not_render_a_second_bubble(cx: &mut TestAppContext) {
+fn server_early_push_does_not_render_a_second_bubble(cx: &mut TestAppContext) {
     let mut caps = super::combined::models();
     caps.reports_session_state = true;
     submit(cx, caps, true);

@@ -164,7 +164,7 @@ impl agent_peer::Agent for Echo {
 }
 
 #[test]
-fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
+fn personal_chat_reaches_the_granted_server_and_is_listed_by_that_folder() {
     let dir = tempfile::tempdir().unwrap();
     let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
     let host = agent_peer::fake_with_agent(root, Arc::new(Echo));
@@ -303,7 +303,7 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
 }
 
 #[test]
-fn phone_edits_the_granted_host_file_and_rechecks_write_independently_of_agent() {
+fn phone_edits_the_granted_server_file_and_rechecks_write_independently_of_agent() {
     use po_client::{
         server_access::protocol::Capability, cloud_access::gateway::AccessGateway,
         application::computers::parse_catalog,
@@ -361,7 +361,7 @@ fn open_phone_file_observes_desktop_replacement_then_writes_the_new_revision() {
         tokio::time::timeout(Duration::from_secs(5), watch.next_change(8)).await.unwrap().unwrap()
     });
     assert!(next()); // local subscription registered
-    // A real Host may request a full rescan on registration or when the
+    // A real Server may request a full rescan on registration or when the
     // directory changes. Even then a sibling write must leave this file
     // untouched. The path-specific notification contract is tested with
     // explicit events in file_watch_filters_named_changes_but_honors_rescans.

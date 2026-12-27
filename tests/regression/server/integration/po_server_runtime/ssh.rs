@@ -658,11 +658,11 @@ async fn computer_credential_cannot_reconnect_or_outlive_the_folder_grant() {
     assert!(access.exec("echo refused").await.is_err());
 }
 
-/// The same test binary runs a Host child with a fresh key and an isolated
+/// The same test binary runs a Server child with a fresh key and an isolated
 /// folder. Only the ephemeral test CA's public key crosses into that process.
 #[cfg(all(target_os = "macos", feature = "native-probes"))]
 #[tokio::test]
-async fn computer_exec_reaches_a_separate_sandboxed_host_over_loopback() {
+async fn computer_exec_reaches_a_separate_sandboxed_server_over_loopback() {
     use super::super::process_channel::FolderSandbox;
     use std::net::Ipv4Addr;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

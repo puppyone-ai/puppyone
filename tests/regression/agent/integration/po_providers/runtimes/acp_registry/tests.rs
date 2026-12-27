@@ -291,7 +291,7 @@ fn antigravity_is_a_data_product_that_runs_agy_acp() {
 }
 
 #[test]
-fn antigravity_is_discoverable_in_the_local_chat_picker_and_host() {
+fn antigravity_is_discoverable_in_the_local_chat_picker_and_server() {
     use crate::agent::contract::local_installation::{Locator, local_agents};
     use crate::agent::bootstrap::provider_registry::builtin_installation_definitions;
     use crate::agent::tooling::installation::installation_definition::{
@@ -323,7 +323,10 @@ fn antigravity_is_discoverable_in_the_local_chat_picker_and_host() {
         .into_iter()
         .find(|candidate| candidate.id == spec.id)
         .unwrap();
-    assert_eq!(spec, offline, "the Host and the offline client must agree");
+    assert_eq!(
+        spec, offline,
+        "the Server and the offline client must agree"
+    );
 }
 
 async fn assert_chat_turn(
@@ -380,7 +383,7 @@ async fn assert_chat_turn(
 }
 
 #[test]
-fn antigravity_uses_the_host_login_path_and_completes_a_turn() {
+fn antigravity_uses_the_server_login_path_and_completes_a_turn() {
     use crate::agent::bootstrap::registry_factory::{RuntimeRegistryOptions, create_default_registry};
     use crate::agent::runtime::adapter_commands::AdapterCommand;
     use crate::agent::tooling::discovery::command_environment::{

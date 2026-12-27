@@ -994,12 +994,12 @@ fn metadata_requests_run_two_at_a_time_and_a_waiting_one_can_be_cancelled() {
     );
 }
 
-/// The App and its Host read the same data directory: what the App saves,
-/// removes or verifies, and switching Payments, tick its Host changes; the
-/// Host reads them again. A connection whose security changed loses its
+/// The App and its Server read the same data directory: what the App saves,
+/// removes or verifies, and switching Payments, tick its Server changes; the
+/// Server reads them again. A connection whose security changed loses its
 /// catalog there, and one removed is gone.
 #[test]
-fn a_host_reads_again_what_the_app_changed() {
+fn a_server_reads_again_what_the_app_changed() {
     let dir = tempfile::tempdir().unwrap();
     let app = ModelConnectionService::with_gateway(
         dir.path().to_path_buf(),

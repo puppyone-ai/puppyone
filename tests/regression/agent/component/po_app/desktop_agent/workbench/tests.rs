@@ -282,7 +282,7 @@ fn native_source_limits_and_catalog_capacity_are_visible_without_hiding_saved_ch
 }
 
 #[gpui::test]
-fn channel1_host_history_source_lists_saved_sessions_opens_and_navigates_back(
+fn channel1_server_history_source_lists_saved_sessions_opens_and_navigates_back(
     cx: &mut TestAppContext,
 ) {
     struct StaticHistoryExecutor;

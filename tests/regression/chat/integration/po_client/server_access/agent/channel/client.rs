@@ -124,7 +124,7 @@ fn opening_is_not_a_draft_even_before_the_first_reply_and_empty_history_is_concl
 }
 
 #[test]
-fn a_legacy_host_must_confirm_the_exact_entry_and_a_failed_restore_can_retry() {
+fn a_legacy_server_must_confirm_the_exact_entry_and_a_failed_restore_can_retry() {
     let (port, replies, host) = saved_chat();
     let legacy = || AgentSessionResponse::Runs {
         session: None,
@@ -390,8 +390,8 @@ fn a_lost_terminal_push_reconciles_without_resending_the_turn() {
     unsubscribe();
 }
 
-/// A Host with `antigravity` and `codex`, where `claude` is installed
-/// but signed out. `answers_one` is a Host that understands the
+/// A Server with `antigravity` and `codex`, where `claude` is installed
+/// but signed out. `answers_one` is a Server that understands the
 /// per-runtime question; one that predates it answers with everything.
 struct Machine {
     revision: tokio::sync::watch::Sender<u64>,
@@ -506,7 +506,7 @@ fn models(inspection: &RuntimeInspection) -> Vec<String> {
     inspection.models.iter().map(|m| m.id.clone()).collect()
 }
 
-/// A model check asks the Host about that one Agent, passes `refresh`
+/// A model check asks the Server about that one Agent, passes `refresh`
 /// on, and gets that Agent's models or the reason it cannot run here
 /// (a sign-in), never another Agent's.
 #[test]
@@ -532,11 +532,11 @@ fn a_model_check_asks_about_its_agent_alone() {
     );
 }
 
-/// A Host that predates the per-runtime question answers with every
+/// A Server that predates the per-runtime question answers with every
 /// Agent: the check keeps only the asked one, and an Agent missing from
 /// the answer is a failed check, not the first Agent's models.
 #[test]
-fn a_model_check_on_an_older_host_keeps_only_its_agent() {
+fn a_model_check_on_an_older_server_keeps_only_its_agent() {
     let (client, _) = client_of(false);
     let codex = client.inspect_runtime("codex", false).unwrap();
     assert_eq!(models(&codex), ["gpt-5.5"]);

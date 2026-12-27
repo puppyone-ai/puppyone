@@ -143,7 +143,7 @@ async fn withdrawing_shell_stops_exec_but_keeps_file_access() {
 }
 
 #[tokio::test]
-async fn one_read_does_not_confer_other_actions_even_on_a_writable_host() {
+async fn one_read_does_not_confer_other_actions_even_on_a_writable_server() {
     use crate::server_access::protocol::Request;
     let root = tempfile::tempdir().unwrap();
     let cloud = fake(crate::platform::paths::canonical_user_path(root.path()).unwrap());

@@ -679,7 +679,7 @@ fn a_folder_a_typescript_host_shares_opens_here() {
 /// Interop, the other way: a folder this host shares, read and edited by
 /// the TypeScript access side (`ACCEPT_TS_ACCESS`, a Node script).
 #[test]
-fn a_folder_this_host_shares_opens_from_typescript() {
+fn a_folder_this_server_shares_opens_from_typescript() {
     let script = std::env::var("ACCEPT_TS_ACCESS").expect("the TypeScript access script");
     let account = Arc::new(Account::sign_in());
     let temp = tempfile::tempdir().unwrap();
@@ -760,11 +760,11 @@ impl MemoryKeysOnce {
     }
 }
 
-/// Access an actual installed desktop Host, selected by a single-use test
+/// Access an actual installed desktop Server, selected by a single-use test
 /// folder. The helper in tools/verify-machine-access.py provisions the marker.
 /// No default account or implicit model turn. Never edit a pre-existing file.
 #[test]
-fn an_installed_host_serves_a_disposable_cross_platform_workspace() {
+fn an_installed_server_serves_a_disposable_cross_platform_workspace() {
     use crate::agent::contract::session_port::{
         DurableRunState, InputPart, SessionControlAction, SubmitTurn,
     };
@@ -817,7 +817,7 @@ fn an_installed_host_serves_a_disposable_cross_platform_workspace() {
     assert_eq!(
         marker,
         expected.as_bytes(),
-        "Host marker or platform mismatch"
+        "Server marker or platform mismatch"
     );
     let path = "访问方 👋.md";
     let write = |text: &str, revision| {

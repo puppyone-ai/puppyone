@@ -62,7 +62,7 @@ fn a_status_event_newer_than_an_outstanding_read_stands(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
-fn only_the_bound_local_host_can_identify_this_computer(cx: &mut gpui::TestAppContext) {
+fn only_the_bound_local_server_can_identify_this_computer(cx: &mut gpui::TestAppContext) {
     let (broker, _) =
         po_client::cloud_access::account::responding_account_fixture(Arc::new(|_| panic!()));
     let binding = broker.signed_in_binding().unwrap();

@@ -10,10 +10,10 @@ use po_agent::agent::bootstrap::engine::{
 use std::rc::Rc;
 
 impl AgentChats {
-    /// Exercise the real per-folder client against a controlled Channel 1 host.
-    pub(crate) fn with_test_host(host: std::sync::Arc<dyn super::Channel1Handler>) -> Self {
+    /// Exercise the real per-folder client against a controlled Channel 1 service.
+    pub(crate) fn with_test_engine(service: std::sync::Arc<dyn super::Channel1Handler>) -> Self {
         Self {
-            link: Some(super::WindowLink::InProcess(host)),
+            link: Some(super::WindowLink::InProcess(service)),
             ..Self::new(1)
         }
     }
@@ -38,7 +38,7 @@ fn start_server() -> AgentEngineHandle {
     .expect("host")
 }
 
-/// Lets the host thread answer until `done` holds.
+/// Lets the engine thread answer until `done` holds.
 fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
     for _ in 0..400 {
         cx.run_until_parked();

@@ -137,7 +137,7 @@ fn device(id: &str, name: &str, online: bool, folders: serde_json::Value) -> ser
 
 /// The two sections keep separate actions, permissions and device status.
 #[test]
-fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
+fn this_computer_and_the_others_read_as_the_server_and_the_directory_say() {
     let mut f = Fixture::mount(true);
     // Nothing read yet of the computers: this computer still shows.
     f.sharing(Some(LocalServerStatus {

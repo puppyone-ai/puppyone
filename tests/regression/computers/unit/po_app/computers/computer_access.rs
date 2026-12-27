@@ -17,7 +17,7 @@ fn status(state: &str, paused: bool, folders: Vec<SharedFolder>) -> LocalServerS
 }
 
 #[test]
-fn the_host_says_what_is_shared_and_the_catalog_says_what_opens_settings() {
+fn the_server_says_what_is_shared_and_the_directory_says_what_opens_settings() {
     let mine = device(serde_json::json!([
         {"id": "a", "name": "notes", "state": "active", "capabilities": ["folder.read", "folder.write"]},
         {"id": "b", "name": "old", "state": "paused"}

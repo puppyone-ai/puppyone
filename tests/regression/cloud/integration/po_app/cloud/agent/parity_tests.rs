@@ -1,6 +1,6 @@
 //! End-to-end Cloud Computer (built-in PuppyOne Agent and pinned CLI) parity
 //! tests running strictly through [`UnifiedChatConversation`],
-//! [`UnifiedChatItem`], [`CloudComputerSessionPort`], the computer's Host, and
+//! [`UnifiedChatItem`], [`CloudComputerSessionPort`], the computer's Server, and
 //! [`CloudComputerChats`].
 use super::CloudComputerChats;
 use crate::agent::contract::session_port::MachineCapabilities;
@@ -128,10 +128,10 @@ fn cloud_conversation_stages_up_to_four_pasted_images_on_shared_shelf(cx: &mut T
 }
 
 /// The built-in PuppyOne Agent runs its turn directly on the cloud computer's
-/// Host through `CloudComputerSessionPort` (no legacy Control Plane calls, no
-/// CLI sign-in) and reopens cleanly from the Host's record.
+/// Server through `CloudComputerSessionPort` (no legacy Control Plane calls, no
+/// CLI sign-in) and reopens cleanly from the Server's record.
 #[gpui::test]
-fn built_in_cloud_chat_runs_on_host_and_reopens_from_host_record(cx: &mut TestAppContext) {
+fn built_in_cloud_chat_runs_on_server_and_reopens_from_server_record(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let computer = testing::computer(true, &[]);
@@ -162,7 +162,7 @@ fn built_in_cloud_chat_runs_on_host_and_reopens_from_host_record(cx: &mut TestAp
         })
         .expect("a built-in Agent chat");
     let conversation = first.conversation().clone();
-    settle(cx, "the Host answered built-in turn", &|cx| {
+    settle(cx, "the Server answered built-in turn", &|cx| {
         conversation.read_with(cx, |c, _| {
             c.controller().projection().messages.len() == 2
                 && !c.controller().snapshot().running()
@@ -196,7 +196,7 @@ fn built_in_cloud_chat_runs_on_host_and_reopens_from_host_record(cx: &mut TestAp
         retained_computer_chat(runtime_id.as_deref(), runtime.as_str(), thread.as_deref())
             .expect("built-in cloud chat must round-trip through retained_computer_chat");
     assert_eq!(agent, built_in);
-    let session = session.expect("the Host's session id");
+    let session = session.expect("the Server's session id");
 
     let again = cx
         .update(|window, cx| {
@@ -216,7 +216,7 @@ fn built_in_cloud_chat_runs_on_host_and_reopens_from_host_record(cx: &mut TestAp
         })
         .expect("reopened");
     let conversation = again.conversation().clone();
-    settle(cx, "the Host's built-in record restored", &|cx| {
+    settle(cx, "the Server's built-in record restored", &|cx| {
         conversation.read_with(cx, |c, _| c.controller().projection().messages.len() == 2)
     });
     conversation.read_with(cx, |c, _| {
@@ -226,10 +226,12 @@ fn built_in_cloud_chat_runs_on_host_and_reopens_from_host_record(cx: &mut TestAp
     assert_eq!(computer.host.turns.lock().unwrap().len(), 1);
 }
 
-/// A chat of the computer's own CLI runs its turn on the computer's Host;
-/// reopened from its saved tab, it restores the Host's record of the conversation.
+/// A chat of the computer's own CLI runs its turn on the computer's Server;
+/// reopened from its saved tab, it restores the Server's record of the conversation.
 #[gpui::test]
-fn a_computer_cli_chat_runs_on_its_host_and_reopens_from_the_hosts_record(cx: &mut TestAppContext) {
+fn a_computer_cli_chat_runs_on_its_server_and_reopens_from_the_servers_record(
+    cx: &mut TestAppContext,
+) {
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let computer = testing::computer(true, &["codex"]);
@@ -259,7 +261,7 @@ fn a_computer_cli_chat_runs_on_its_host_and_reopens_from_the_hosts_record(cx: &m
         })
         .expect("a chat of Codex");
     let conversation = first.conversation().clone();
-    settle(cx, "the Host answered", &|cx| {
+    settle(cx, "the Server answered", &|cx| {
         conversation.read_with(cx, |c, _| {
             c.controller().projection().messages.len() == 2
                 && !c.controller().snapshot().running()
@@ -290,7 +292,7 @@ fn a_computer_cli_chat_runs_on_its_host_and_reopens_from_the_hosts_record(cx: &m
         retained_computer_chat(runtime_id.as_deref(), runtime.as_str(), thread.as_deref())
             .expect("a chat of the computer's CLI");
     assert_eq!(agent, "codex");
-    let session = session.expect("the Host's session");
+    let session = session.expect("the Server's session");
 
     let again = cx
         .update(|window, cx| {
@@ -310,7 +312,7 @@ fn a_computer_cli_chat_runs_on_its_host_and_reopens_from_the_hosts_record(cx: &m
         })
         .expect("reopened");
     let conversation = again.conversation().clone();
-    settle(cx, "the Host's record restored", &|cx| {
+    settle(cx, "the Server's record restored", &|cx| {
         conversation.read_with(cx, |c, _| c.controller().projection().messages.len() == 2)
     });
     conversation.read_with(cx, |c, _| {

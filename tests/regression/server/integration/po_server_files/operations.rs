@@ -20,7 +20,7 @@ fn service(root: &Path, capabilities: Vec<Capability>) -> FileService {
 /// `conformance`: the contract's fifteen cases, each in a folder of its
 /// own beside an `outside.md` the folder must never reach.
 #[test]
-fn the_host_file_service_meets_the_protocols_conformance_cases() {
+fn the_server_file_service_meets_the_protocols_conformance_cases() {
     let contract: Value = serde_json::from_str(po_transport::protocol::CONTRACT).unwrap();
     let cases = contract["conformance"].as_array().unwrap();
     assert_eq!(cases.len(), 15);

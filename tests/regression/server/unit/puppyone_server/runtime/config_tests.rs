@@ -16,7 +16,7 @@ fn read(args: &[&str], env: &[(&str, &str)]) -> Result<ServerConfig, ConfigError
 /// The desktop's Host: started as `<app> --puppyone-host`, keys in the
 /// keychain, behind the release gate, its Cloud told later by the app.
 #[test]
-fn the_desktop_host_uses_the_keychain_the_gate_and_the_apps_data() {
+fn the_desktop_server_uses_the_keychain_the_gate_and_the_apps_data() {
     let config = read(&["--puppyone-server"], &[]).unwrap();
     let legacy = read(&["--puppyone-host"], &[]).unwrap();
     assert_eq!(config.data_dir, legacy.data_dir);
@@ -36,10 +36,10 @@ fn the_desktop_host_uses_the_keychain_the_gate_and_the_apps_data() {
     );
 }
 
-/// A headless Host keeps its keys in files, ignores the gate and is told
+/// A headless Server keeps its keys in files, ignores the gate and is told
 /// its Cloud; flags beat the environment, which beats the default.
 #[test]
-fn a_headless_host_is_told_where_it_lives_and_which_cloud_it_belongs_to() {
+fn a_headless_server_is_told_where_it_lives_and_which_cloud_it_belongs_to() {
     let config = read(
         &[
             "--headless",
@@ -65,7 +65,7 @@ fn a_headless_host_is_told_where_it_lives_and_which_cloud_it_belongs_to() {
 }
 
 /// Plain http to another machine, a missing value or an unknown flag stop
-/// the Host before it starts.
+/// the Server before it starts.
 #[test]
 fn a_wrong_command_line_is_refused() {
     assert_eq!(
@@ -107,10 +107,10 @@ fn cloud_records_are_chosen_on_the_command_line_and_need_a_deployment() {
     );
 }
 
-/// A cloud computer's Host keeps the Cloud's pinned Agent CLIs installed
-/// (`--cli-manifest`); the desktop's Host leaves the person's CLIs alone.
+/// A cloud computer's Server keeps the Cloud's pinned Agent CLIs installed
+/// (`--cli-manifest`); the desktop's Server leaves the person's CLIs alone.
 #[test]
-fn a_headless_host_tends_the_clis_its_manifest_pins() {
+fn a_headless_server_tends_the_clis_its_manifest_pins() {
     let config = read(
         &[
             "--headless",

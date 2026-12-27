@@ -32,7 +32,7 @@ fn sessions(library: &Library, card: &str) -> Vec<String> {
 }
 
 #[test]
-fn applying_host_groups_preserves_layout_and_fold_and_publishes_only_user_edits() {
+fn applying_server_groups_preserves_layout_and_fold_and_publishes_only_user_edits() {
     use crate::app::sessions::projects::ProjectView;
     use po_contracts::agent::contract::chat_directory::{
         ChatProject, ProjectDirectory, ProjectEdit, ProjectKind,
@@ -697,7 +697,7 @@ fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respect
         },
         SessionSummary {
             id: "host-session-builtin".into(),
-            title: Some("Built-in on Host".into()),
+            title: Some("Built-in on Server".into()),
             provider_id: Some("puppyone-agent".into()),
             updated_at: "2026-12-07T01:00:01Z".into(),
             ..SessionSummary::default()
@@ -730,7 +730,7 @@ fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respect
         Some("host-session-builtin")
     );
 
-    // Hosted server reconciliation never overwrites or removes the Host's cards.
+    // Hosted server reconciliation never overwrites or removes the Server's cards.
     let hosted = vec![po_client::cloud_access::chat_metadata::Session {
         id: "hosted-1".into(),
         agent_id: "agent-1".into(),

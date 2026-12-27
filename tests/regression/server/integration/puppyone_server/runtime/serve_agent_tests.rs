@@ -88,7 +88,7 @@ fn model_gateway() -> (String, Arc<Mutex<Vec<Value>>>) {
     (endpoint, completions)
 }
 
-/// The model connection the computer was given, saved where the Host reads
+/// The model connection the computer was given, saved where the Server reads
 /// it, with its model checked; returns the Built-in Agent's route to it.
 fn give_model(data_dir: &Path, endpoint: &str) -> String {
     let (saved, _) = configuration::save_at(
@@ -119,7 +119,7 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// A headless Host for the provisioned cloud computer at `data_dir`, on the
+/// A headless Server for the provisioned cloud computer at `data_dir`, on the
 /// Cloud at `api`, keeping its chats in the Cloud.
 fn start_headless(data_dir: &Path, api: &str) -> std::thread::JoinHandle<i32> {
     let config = ServerConfig::from_args(
@@ -147,8 +147,10 @@ fn start_headless(data_dir: &Path, api: &str) -> std::thread::JoinHandle<i32> {
 /// This computer's Channel 1 client scoped to `root`.
 fn connect(data_dir: &Path, root: &str) -> RemoteAgentSessionClient {
     let mut connection = None;
-    wait_until("the Host Channel 1 socket answers", || {
-        connection = runtime().block_on(connect_local_socket(data_dir, root)).ok();
+    wait_until("the Server Channel 1 socket answers", || {
+        connection = runtime()
+            .block_on(connect_local_socket(data_dir, root))
+            .ok();
         connection.is_some()
     });
     connection.unwrap()
@@ -222,13 +224,13 @@ fn shut_down(data_dir: &Path) {
 }
 
 /// The Built-in Agent (`puppyone-agent`) answers one turn in a headless
-/// Host on a provisioned cloud computer: the computer's saved model
+/// Server on a provisioned cloud computer: the computer's saved model
 /// connection is offered over the Server protocol, the turn reaches that
 /// model gateway, and the conversation (its session row and its events,
 /// the reply among them) lands in the Cloud's records under the computer's
 /// device, every request signed by that device for its owner's account.
 #[test]
-fn a_cloud_computers_host_runs_the_built_in_agent_and_keeps_the_chat_in_the_cloud() {
+fn a_cloud_computers_server_runs_the_built_in_agent_and_keeps_the_chat_in_the_cloud() {
     // The Cloud: its records API, on loopback.
     let cloud = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -309,13 +311,13 @@ fn a_cloud_computers_host_runs_the_built_in_agent_and_keeps_the_chat_in_the_clou
 }
 
 /// PuppyOne compute in a cloud computer's Host: no one is signed in there
-/// and it was given no model. The Host asks the Cloud for its own model
+/// and it was given no model. The Server asks the Cloud for its own model
 /// token, signed with its device key for its owner; the Built-in Agent
 /// offers PuppyOne's model; a turn is streamed on the token route, billed
 /// to the owner, and its record is kept in the Cloud. No person's
 /// credential is ever sent.
 #[test]
-fn a_cloud_computers_host_runs_the_built_in_agent_on_puppyone_compute() {
+fn a_cloud_computers_server_runs_the_built_in_agent_on_puppyone_compute() {
     let cloud = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -377,8 +379,8 @@ fn a_cloud_computers_host_runs_the_built_in_agent_on_puppyone_compute() {
     assert_eq!(running.join().unwrap(), 0);
 }
 
-/// The App and its Host share one data directory. A model connection the
-/// App saves after the Host started is offered by the Host's Built-in
+/// The App and its Server share one data directory. A model connection the
+/// App saves after the Server started is offered by the Server's Built-in
 /// Agent as soon as the App says so (`modelConnectionsChanged`), without a
 /// restart.
 #[test]
@@ -403,7 +405,7 @@ fn a_model_the_app_saves_later_is_offered_once_the_app_says_so() {
     let running = start_headless(&data_dir, &api);
     let connection = connect(&data_dir, &root);
 
-    // Saved after the Host read its connections.
+    // Saved after the Server read its connections.
     let route = give_model(&data_dir, &endpoint);
     let dir = state_dir(&data_dir);
     let mut app = None;
@@ -431,11 +433,11 @@ fn a_model_the_app_saves_later_is_offered_once_the_app_says_so() {
     assert_eq!(running.join().unwrap(), 0);
 }
 
-/// Every window of the App reaches the one engine in the Host: a
+/// Every window of the App reaches the one engine in the Server: a
 /// conversation one window starts is in the other's list, and its turn
 /// goes on after the window that started it closes.
 #[test]
-fn two_windows_of_one_host_see_the_same_conversations() {
+fn two_windows_of_one_server_see_the_same_conversations() {
     let cloud = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -477,11 +479,11 @@ fn two_windows_of_one_host_see_the_same_conversations() {
     assert_eq!(running.join().unwrap(), 0);
 }
 
-/// On a headless cloud computer Host, `publish_to_git` pauses for explicit
+/// On a headless cloud computer Server, `publish_to_git` pauses for explicit
 /// approval and, once approved, signs a POST to `/hosts/devices/{id}/publish`
 /// with the device key and `X-PuppyOne-Device-Owner`.
 #[test]
-fn a_cloud_computers_host_publishes_to_git_over_device_signed_route_only_after_approval() {
+fn a_cloud_computers_server_publishes_to_git_over_device_signed_route_only_after_approval() {
     let cloud = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -664,7 +666,7 @@ fn a_cloud_computers_host_publishes_to_git_over_device_signed_route_only_after_a
     });
     assert!(publish_calls.lock().unwrap().is_empty());
 
-    // Approve over Channel 1 -> Host invokes the device-signed publish endpoint.
+    // Approve over Channel 1 -> Server invokes the device-signed publish endpoint.
     let (run_id, call_id) = approval_req.unwrap();
     let resolved = runtime().block_on(connection.control(
         run_id,
