@@ -99,7 +99,9 @@ flate2 = "1.1"
 tar = { version = "=0.4.46", default-features = false }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
+h264-reader = "0.10"
 openh264 = "0.9"
+yuv = "0.8.23"
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
@@ -113,7 +115,9 @@ gpui-pre-apple = { version = "=0.3.9", features = ["font-kit"] }
 po-server-runtime = { path = "../../server/runtime", features = ["test-support"] }
 puppyone-stream = { path = "../../server/modules/screen/stream" }
 webrtc = "0.17"
+h264-reader = "0.10"
 openh264 = "0.9"
+yuv = "0.8.23"
 po-ui-templates = { path = "../ui-templates", features = ["legacy-packages"] }
 puppyone-server = { path = "../../server/app", features = ["test-support"] }
 gpui-kit = { version = "=0.8.0", features = ["test-support"] }

@@ -10,13 +10,18 @@ use puppyone_stream::{
 use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
+fn take_cpu(slot: &FrameSlot) -> ScreenFrame {
+    match slot.take().unwrap() {
+        FramePayload::Cpu(image) => image,
+        #[cfg(target_os = "macos")]
+        FramePayload::Hardware(_) => panic!("expected CPU frame"),
+    }
+}
+
 #[test]
 fn machine_screen_h264_is_decodable_on_the_software_viewer() {
     let (slot, _) = FrameSlot::pair();
-    let mut dec = CpuDecoder {
-        slot: slot.clone(),
-        decoder: Some(openh264::decoder::Decoder::new().unwrap()),
-    };
+    let mut dec = CpuDecoder::new(slot.clone());
     let mut enc = puppyone_stream::encoder::H264Encoder::open(640, 360, 30, 1500).unwrap();
     // Decode the actual Retina-sized IDR and a display rotation on the
     // same OpenH264 viewer used by Windows. The slot may have just
@@ -26,18 +31,82 @@ fn machine_screen_h264_is_decodable_on_the_software_viewer() {
         let frame = [15u8, 80, 225, 255].repeat(size);
         let idr = enc.encode_bgra(&frame, width, height, true, false).unwrap();
         assert!(dec.decode_annex_b(&idr));
-        #[cfg(not(target_os = "macos"))]
-        let FramePayload::Cpu(image) = slot.take().unwrap();
-        #[cfg(target_os = "macos")]
-        let image = match slot.take().unwrap() {
-            FramePayload::Cpu(image) => image,
-            FramePayload::Hardware(_) => panic!("expected CPU frame"),
-        };
+        let image = take_cpu(&slot);
         assert_eq!(
             (image.width, image.height, image.bgra.len()),
             (width, height, size * 4)
         );
         assert!(image.bgra[0] < image.bgra[1] && image.bgra[1] < image.bgra[2]);
+        assert!(
+            image.bgra[..3]
+                .iter()
+                .zip([15, 80, 225])
+                .all(|(a, e)| a.abs_diff(e) <= 8),
+            "sender and software viewer disagree: {:?}",
+            &image.bgra[..4]
+        );
+    }
+}
+
+/// Each received IDR may belong to a different sender. Keep the
+/// matrix and range associated with its SPS, including a resolution change.
+#[test]
+fn machine_screen_software_viewer_matches_the_senders_color_signal() {
+    use openh264::{
+        OpenH264API,
+        encoder::{Encoder, EncoderConfig, VuiConfig},
+        formats::YUVSlices,
+    };
+    let (slot, _) = FrameSlot::pair();
+    let mut decoder = CpuDecoder::new(slot.clone());
+
+    let mut check = |idr: &[u8], expected: [u8; 3]| {
+        assert!(decoder.decode_annex_b(idr));
+        let image = take_cpu(&slot);
+
+        let offset = ((image.height / 2 * image.width + image.width / 2) * 4) as usize;
+        let actual = &image.bgra[offset..offset + 4];
+        assert_eq!(actual[3], 255);
+        assert!(
+            actual.iter().zip(expected).all(|(a, e)| a.abs_diff(e) <= 6),
+            "{actual:?} vs {expected:?}"
+        );
+    };
+    // A mid tone catches limited/full range confusion. These two
+    // chromatic samples approximate the same green in 709 and 601.
+    for (signal, [y, u, v], expected) in [
+        (
+            Some(VuiConfig::bt601().full_range(true)),
+            [64, 128, 128],
+            [64, 64, 64],
+        ),
+        (Some(VuiConfig::bt709()), [142, 91, 68], [67, 186, 39]),
+        (Some(VuiConfig::bt601()), [126, 98, 72], [67, 186, 39]),
+        (
+            Some(VuiConfig::bt601().full_range(true)),
+            [192, 128, 128],
+            [192, 192, 192],
+        ),
+        // An untagged, legacy VideoToolbox IDR must also reset
+        // a previous full range, BT.601 stream to limited BT.709.
+        (None, [142, 91, 68], [67, 186, 39]),
+    ] {
+        let config = EncoderConfig::new().debug(false);
+        let mut enc = Encoder::with_api_config(
+            OpenH264API::from_source(),
+            if let Some(signal) = signal {
+                config.vui(signal)
+            } else {
+                config
+            },
+        )
+        .unwrap();
+        // Non-aligned dimensions exercise the decoder's padded strides.
+        let (w, h) = (126, 66);
+        let (luma, cb, cr) = (vec![y; w * h], vec![u; w * h / 4], vec![v; w * h / 4]);
+        let data = YUVSlices::new((&luma, &cb, &cr), (w, h), (w, w / 2, w / 2));
+        let stream = enc.encode(&data).unwrap().to_vec();
+        check(&stream, expected);
     }
 }
 

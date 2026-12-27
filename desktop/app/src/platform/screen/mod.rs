@@ -106,45 +106,15 @@ impl po_client::server_access::screen::stream::H264Sink for FrameSlot {
 }
 
 #[cfg(any(test, not(target_os = "macos")))]
-pub(crate) struct CpuDecoder {
-    slot: FrameSlot,
-    decoder: Option<openh264::decoder::Decoder>,
-}
+mod software;
 #[cfg(any(test, not(target_os = "macos")))]
-impl po_client::server_access::screen::stream::H264Decoder for CpuDecoder {
-    fn decode_annex_b(&mut self, data: &[u8]) -> bool {
-        use openh264::formats::YUVSource;
-        let Some(decoder) = self.decoder.as_mut() else {
-            return false;
-        };
-        let Ok(Some(image)) = decoder.decode(data) else {
-            return false;
-        };
-        let (width, height) = image.dimensions();
-        if width.saturating_mul(height) > 33_554_432 {
-            return false;
-        }
-        let mut bgra = vec![0; width * height * 4];
-        image.write_rgba8(&mut bgra);
-        for p in bgra.chunks_exact_mut(4) {
-            p.swap(0, 2);
-        }
-        self.slot.publish(ScreenFrame {
-            width: width as u32,
-            height: height as u32,
-            bgra,
-        });
-        true
-    }
-}
+use software::CpuDecoder;
+
 #[cfg(not(target_os = "macos"))]
 impl po_client::server_access::screen::stream::H264Sink for FrameSlot {
     type Decoder = CpuDecoder;
     fn create_decoder(&self) -> Self::Decoder {
-        CpuDecoder {
-            slot: self.clone(),
-            decoder: openh264::decoder::Decoder::new().ok(),
-        }
+        CpuDecoder::new(self.clone())
     }
     fn update_stats(&self, stats: StreamStats) {
         FrameSlot::update_stats(self, stats)
