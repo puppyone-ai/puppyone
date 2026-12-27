@@ -7,3 +7,6 @@ mod store;
 pub use publication::{LocalSessionObservation, PublicationState, StatusTransport};
 pub use scope::SharedAgentScope;
 pub use store::{RemoteDeviceEntry, RemoteSessionEntry, RemoteStatusStore, StatusNotification};
+
+mod feed;
+pub use feed::{DirectoryRefresh, FeedEffect, FeedMessage, SessionFeed};

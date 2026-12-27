@@ -1247,9 +1247,7 @@ impl Shell {
         if self.file_mode() || !crate::features::flags::personal_computers_available(cx) {
             return;
         }
-        crate::features::computers::server_status_feed(cx).update(cx, |f, cx| {
-            f.reconcile_now(cx);
-        });
+        crate::features::computers::server_status_feed(cx).update(cx, |f, _| f.reconcile_now());
     }
 
     /// Keeps `DesktopComputerDirectory` and `ServerStatusFeed` (P3/P5 SSE + reconcile) running
@@ -3393,7 +3391,7 @@ impl Shell {
         crate::features::model_connections::refresh_managed(false, cx);
         if crate::features::flags::personal_computers_available(cx) {
             self.ensure_server_status_feed(cx);
-            crate::features::computers::server_status_feed(cx).update(cx, |f, cx| f.reconcile_now(cx));
+            crate::features::computers::server_status_feed(cx).update(cx, |f, _| f.reconcile_now());
             crate::features::computers::request_status_snapshot(cx);
         }
         // Focus revalidation complements the bound file's subscription.
