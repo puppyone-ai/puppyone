@@ -312,6 +312,15 @@ impl ContextDrawer {
         }
     }
 
+    pub(super) fn destination(
+        &self,
+        cx: &App,
+    ) -> Option<(Machine, Option<crate::app::active_context::WorkspaceTarget>)> {
+        let sessions = self.sessions.as_ref()?.upgrade()?;
+        let active = sessions.read(cx).context();
+        Some((active.machine().clone(), active.workspace().cloned()))
+    }
+
     pub(super) fn active_machine(&self, cx: &App) -> Option<Machine> {
         Some(self.sessions.as_ref()?.upgrade()?.read(cx).active_machine())
     }
