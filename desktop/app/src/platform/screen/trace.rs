@@ -1,5 +1,5 @@
 //! Opt-in local measurements. Keep the draw callback independent of I/O and
-//! record only sizes, durations and rates, never display IDs, keys or pixels.
+//! record only sizes, counters, durations and rates, never display IDs, keys or pixels.
 use super::StreamStats;
 use std::{
     cell::Cell,
@@ -118,6 +118,7 @@ impl PaintSample {
             "stream": self.stream,
             "first_paint_ms":state.first_paint_ms,"first_decode_ms":s.first_decode_ms,
             "max_paint_gap_ms": max_paint_gap_ms,
+            "video_payload_bytes":s.video_payload_bytes,
             "budget_kbps":s.budget_kbps, "coalesced":s.coalesced_frames,
             "encoded_px":s.encoded_size, "decoded_px":self.decoded,
             "paint_px":[(w*scale).round() as u32,(h*scale).round() as u32],

@@ -26,12 +26,7 @@ pub fn dispatch() -> bool {
             {
                 return true;
             }
-            let opts = crate::platform::StreamOptions {
-                display,
-                fps: 30,
-                bitrate_kbps: 4000,
-                test_pattern: false,
-            };
+            let opts = crate::platform::StreamOptions::desktop(display);
             if let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()
