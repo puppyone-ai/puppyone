@@ -5,6 +5,8 @@ import { channelReport, type ScreenDiagnostics } from './diagnostics';
 type Sink = (stats: ScreenDiagnostics) => void;
 type Counters = { at: number; bytes: number; frames: number; seconds: number };
 const MAX_AGE = 3000;
+// A local ordinal separates previews and reconnects without logging display IDs.
+let nextStream = 0;
 
 /** The same one-second measurement window for Cloud and personal video.
  * No identifiers, candidates, input data, or raw reports leave the peer. */
@@ -22,7 +24,7 @@ export class ScreenMeasurements {
   private roundTrip?: { ms: number; at: number };
   private previous?: Counters;
   private stopFrames?: () => void;
-  private readonly trace: boolean;
+  private readonly trace: number;
 
   constructor(
     private readonly pc: RTCPeerConnection,
@@ -32,7 +34,7 @@ export class ScreenMeasurements {
   ) {
     let trace = false;
     try { trace = sessionStorage.getItem('puppyone.screen.diagnostics') === '1'; } catch { /* optional */ }
-    this.trace = trace;
+    this.trace = trace ? ++nextStream : 0;
     if (sink || trace) channel.onmessage = event => this.receive(event.data);
   }
 
@@ -130,7 +132,7 @@ export class ScreenMeasurements {
     const end = performance.now();
     stats.sender = this.sender && end - this.sender.at <= MAX_AGE ? this.sender.report : undefined;
     if (this.roundTrip && end - this.roundTrip.at <= MAX_AGE) stats.inputRttMs = this.roundTrip.ms;
-    if (this.trace) console.info('screen.webrtc.sample', stats);
+    if (this.trace) console.info('screen.webrtc.sample', JSON.stringify({ stream: this.trace, ...stats }));
     this.sink?.(stats);
   }
 

@@ -4,6 +4,7 @@ use super::StreamStats;
 use std::{
     cell::Cell,
     rc::Rc,
+    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 
@@ -16,6 +17,7 @@ struct State {
 }
 
 pub(crate) struct Trace {
+    stream: u32,
     started: Instant,
     sequence: u64,
     state: Rc<Cell<State>>,
@@ -27,7 +29,10 @@ impl Trace {
             .then(|| Self::at(Instant::now()))
     }
     fn at(started: Instant) -> Self {
+        // Only an ordinal in this process. No remote identifier is logged.
+        static NEXT: AtomicU32 = AtomicU32::new(1);
         Self {
+            stream: NEXT.fetch_add(1, Ordering::Relaxed),
             started,
             sequence: 0,
             state: Rc::new(Cell::new(State {
@@ -45,6 +50,7 @@ impl Trace {
 
     pub(crate) fn sample(&self, stats: StreamStats, decoded: (u32, u32)) -> PaintSample {
         PaintSample {
+            stream: self.stream,
             state: self.state.clone(),
             started: self.started,
             sequence: self.sequence,
@@ -55,6 +61,7 @@ impl Trace {
 }
 
 pub(crate) struct PaintSample {
+    stream: u32,
     started: Instant,
     sequence: u64,
     stats: StreamStats,
@@ -95,15 +102,20 @@ impl PaintSample {
         state.since = now;
         self.state.set(state);
         let s = self.stats;
+        let sender = s.bitrate_kbps > 0;
+        let receiving = s.first_decode_ms.is_some();
+        let reported = |us: u32| (us > 0).then_some(us);
         Some(serde_json::json!({
+            "stream": self.stream,
             "first_paint_ms":state.first_paint_ms,"first_decode_ms":s.first_decode_ms,
             "encoded_px":s.encoded_size, "decoded_px":self.decoded,
             "paint_px":[(w*scale).round() as u32,(h*scale).round() as u32],
-            "fps_limit":s.fps_limit,"encoder_fps":s.encoder_fps,"skipped":s.skipped_frames,
-            "decoded_fps":s.decoded_fps,"paint_fps":fps,
-            "target_kbps":s.bitrate_kbps,"received_kbps":s.received_kbps,
-            "loss_permille":s.loss_permille,"input_rtt_us":s.input_rtt_us,
-            "capture_us":s.capture_us,"encode_us":s.encode_us,"write_us":s.write_us,"decode_us":s.decode_us
+            "fps_limit":s.fps_limit,"encoder_fps":sender.then_some(s.encoder_fps),"skipped":s.skipped_frames,
+            "decoded_fps":receiving.then_some(s.decoded_fps),"paint_fps":fps,
+            "target_kbps":sender.then_some(s.bitrate_kbps),"received_kbps":receiving.then_some(s.received_kbps),
+            "loss_permille":(sender || receiving).then_some(s.loss_permille),"input_rtt_us":s.input_rtt_us,
+            "capture_us":reported(s.capture_us),"encode_us":reported(s.encode_us),
+            "write_us":reported(s.write_us),"decode_us":reported(s.decode_us)
         }))
     }
 }

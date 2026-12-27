@@ -88,15 +88,24 @@ describe('screen measurements shared by Cloud and personal displays', () => {
     callback(); // New frame callbacks can have the same rounded currentTime.
     active.send({ ...report, credentials: 'sensitive' });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(info).toHaveBeenCalledWith('screen.webrtc.sample', expect.objectContaining({
-      fps: 2, firstFrameMs: 1100, paintWidth: 1920, paintHeight: 1246,
-    }));
+    expect(info).toHaveBeenCalledWith('screen.webrtc.sample', expect.any(String));
+    const sample = () => JSON.parse(info.mock.calls.at(-1)![1]);
+    const first = sample();
+    expect(first).toMatchObject({
+      stream: expect.any(Number), fps: 2, firstFrameMs: 1100, paintWidth: 1920, paintHeight: 1246,
+    });
     active.video.getBoundingClientRect.mockReturnValue({ width: 0, height: 0 });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(info.mock.calls.at(-1)?.[1].paintWidth).toBeUndefined();
+    expect(sample().paintWidth).toBeUndefined();
+    expect(sample().stream).toBe(first.stream);
     expect(JSON.stringify(info.mock.calls)).not.toContain('sensitive');
     active.measurements.close();
     expect(active.video.cancelVideoFrameCallback).toHaveBeenCalledWith(17);
+    const reopened = setup(false);
+    reopened.measurements.frame();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sample().stream).not.toBe(first.stream);
+    reopened.measurements.close();
     expect(vi.getTimerCount()).toBe(0);
   });
 
