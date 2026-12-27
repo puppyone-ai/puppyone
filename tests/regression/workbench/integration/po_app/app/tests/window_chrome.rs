@@ -170,7 +170,9 @@ fn the_project_menu_holds_the_account_and_settings_or_sign_in(cx: &mut TestAppCo
     command(&view, cx, Command::Escape);
     cx.update(|_, cx| crate::features::cloud::account::sign_out(cx));
     settle_cloud(&view, cx, "signed out", &|_, cx| {
-        !crate::features::cloud::account::has_account(cx)
+        // The broker invalidates requests before the menu observes its new snapshot.
+        crate::features::cloud::account::status(cx)
+            == Some(crate::features::cloud::account::Status::SignedOut)
     });
     open(cx, Command::ProjectMenu);
     for key in ["shell.navigation.settings", "cloud.auth.signIn"] {
