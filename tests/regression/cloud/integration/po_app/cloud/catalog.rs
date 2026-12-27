@@ -14,6 +14,7 @@ use std::{
 #[derive(Default)]
 struct Script {
     answers: Mutex<HashMap<String, Value>>,
+    denied: std::sync::atomic::AtomicBool,
 }
 impl Script {
     fn answer(&self, path: &str, value: Option<Value>) {
@@ -26,6 +27,9 @@ impl Script {
     fn responder(self: &Arc<Self>) -> po_client::cloud_access::account::Responder {
         let script = self.clone();
         Arc::new(move |request| {
+            if request.path == LISTING && script.denied.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(po_client::cloud_access::account::Error::Http(403));
+            }
             script
                 .answers
                 .lock()
@@ -266,9 +270,31 @@ fn malformed_listing_keeps_rows_but_a_real_empty_list_removes_them(cx: &mut Test
         .advance_clock(std::time::Duration::from_secs(5));
     cx.run_until_parked();
     assert_eq!(ids(&f, cx), Some(vec![]));
-    assert!(!retryable_listing(
-        po_client::cloud_access::account::Error::Http(403)
-    ));
+    assert_eq!(ListingFailure::from(po_client::cloud_access::account::Error::Http(403)),
+        ListingFailure::Denied);
+}
+
+#[gpui::test]
+fn revoked_projects_leave_the_display_cache_and_a_later_outage_cannot_restore_them(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering;
+    let f = fixture(cx);
+    f.script.answer(LISTING, Some(listing(&["private"])));
+    ensure(&f, cx);
+    settle(cx, |cx| f.catalog.read(cx).fresh);
+    assert!(f.dir.path().join("cloud-project-catalog.v1.json").is_file());
+    f.script.denied.store(true, Ordering::Relaxed);
+    f.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+    settle(cx, |cx| f.catalog.read(cx).refresh_failed);
+    f.catalog.read_with(cx, |c, _| assert!(c.projects().is_empty()));
+    assert!(!f.dir.path().join("cloud-project-catalog.v1.json").exists());
+    f.script.denied.store(false, Ordering::Relaxed);
+    f.script.answer(LISTING, None);
+    f.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+    settle(cx, |cx| f.catalog.read(cx).refresh_failed);
+    f.catalog.read_with(cx, |c, _| assert!(c.projects().is_empty()));
+    f.script.answer(LISTING, Some(listing(&["current"])));
+    cx.executor().advance_clock(std::time::Duration::from_secs(3));
+    settle(cx, |cx| f.catalog.read(cx).projects().first().is_some_and(|entry| entry.id == "current"));
 }
 
 #[gpui::test]

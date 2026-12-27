@@ -53,7 +53,9 @@ fn make_screen(
     });
     let events = RecordingScreenEvents::new();
     let (tx, rx) = async_channel::bounded::<ScreenCommand>(64);
+    let project = shared.places().project_lease("comp-1").unwrap();
     let inner = Arc::new(Inner {
+        project,
         login: LoginScope::capture(&shared.broker).unwrap(),
         input_enabled: AtomicBool::new(false),
         personal: None,
@@ -322,6 +324,26 @@ fn mobile_picker_keeps_a_single_alternative_after_unplug_and_numbers_the_active_
     assert_eq!(options[1].number, 2);
     assert!(options[1].selected);
     assert_eq!(choices(&ids[..1], Some("screen:two")), &options[..1]);
+}
+
+#[test]
+fn withdrawing_one_project_retires_queued_frames_and_stops_input_until_a_new_takeover() {
+    let (broker, _browser) = account_fixture();
+    let (screen, _, rx) = make_screen(broker, false);
+    let sink = Sink(screen.inner.clone(), 1);
+    let frame = ScreenFrame { width: 1, height: 1, bgra: vec![0, 0, 0, 255] };
+    sink.publish(frame.clone());
+    assert!(screen.enable_input(true));
+    crate::places::clear(&screen.inner.shared);
+    screen.key(true, 65);
+    assert!(rx.try_recv().is_err());
+    assert!(!screen.accepts_frame(1));
+    assert!(screen.take_frame().is_none());
+    sink.publish(frame);
+    assert!(screen.take_frame().is_none());
+    assert!(!screen.can_control());
+    assert_eq!(screen.state(), ScreenState::Unavailable);
+    assert!(!screen.enable_input(true));
 }
 
 #[test]

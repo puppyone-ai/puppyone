@@ -16,10 +16,10 @@ use crate::ui::{
     form_input::{InputEvent, TextInput},
 };
 use po_client::cloud_access::{
-    organizations::{OrganizationMembership, Member, MemberRole},
+    organizations::{OrganizationMembership, Member},
     opening::BootStage,
     services::Error as ServiceError,
-    projects::ProjectUpdate,
+
 };
 use gpui::{prelude::*, *};
 use std::{
@@ -49,16 +49,9 @@ pub(in crate::app) enum NewCloudMachineEvent {
 }
 impl EventEmitter<NewCloudMachineEvent> for NewCloudMachine {}
 
-/// The selection is pinned by ID. A refresh can revoke it, never retarget it.
-fn destination<'a>(
-    organizations: &'a [OrganizationMembership],
-    selected: Option<&str>,
-) -> Option<&'a OrganizationMembership> {
-    let id = selected.filter(|id| !id.is_empty())?;
-    let mut matching = organizations.iter().filter(|org| org.id == id);
-    let org = matching.next()?;
-    (org.can_create_projects && matching.next().is_none()).then_some(org)
-}
+use po_client::application::computers::cloud::{
+    creation::{CreateProject, Destination}, projects::destination,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BootStep {
@@ -931,6 +924,16 @@ impl NewCloudMachine {
 
         let shape = sheet.shape;
         let color = sheet.color;
+        let appearance = ComputerIdentity {
+            name: None, shape, color, banner_color: None, banner: None,
+        };
+        let Some(creation) = CreateProject::prepare(
+            client, &organizations, Destination::Selected(&space_id), &name, &op_id, Some(appearance),
+        ) else {
+            sheet.error = Some(tr("ade.newMachine.noSpaceAvailable").into());
+            cx.notify();
+            return;
+        };
         let attempt = sheet.attempt;
         let invited_user_ids: Vec<String> = sheet.invited_user_ids.iter().cloned().collect();
         let invited_emails = sheet.invited_emails.clone();
@@ -959,34 +962,15 @@ impl NewCloudMachine {
         cx.notify();
         self.start_boot_ticker(attempt, window, cx);
 
-        let initial_appearance = ComputerIdentity {
-            name: None,
-            shape,
-            color,
-            banner_color: None,
-            banner: None,
-        }
-        .to_cloud_appearance();
-        let client_create = client.clone();
-        let create_name = name.clone();
-        let create_space = space_id.clone();
         let scope = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b);
         let same_account = move |cx: &App| {
             scope.is_some()
                 && scope == crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b)
         };
-        let create_task = cx.background_executor().spawn(async move {
-            client_create.create_project_with_appearance(
-                &create_name,
-                &create_space,
-                &op_id,
-                Some(&initial_appearance),
-            )
-        });
+        let create_task = cx.background_executor().spawn(async move { creation.create_private() });
 
         cx.spawn_in(window, async move |this, cx| {
-            let created = create_task.await;
-            let project = match created {
+            let project = match create_task.await {
                 Ok(project) => project,
                 Err(error) => {
                     let _ = this.update(cx, |s, cx| {
@@ -1013,7 +997,7 @@ impl NewCloudMachine {
                 }
             };
 
-            let project_id = project.id.clone();
+            let project_id = project.id().to_owned();
             let identity = ComputerIdentity {
                 name: Some(name.clone()),
                 shape,
@@ -1070,38 +1054,10 @@ impl NewCloudMachine {
                 return;
             }
 
-            // The default organization can be shared, too. Configure privacy
-            // before granting access to any selected collaborators.
-            let access = {
-                let pid = project_id.clone();
-                let org_id = space_id.clone();
-                let user_ids = invited_user_ids.clone();
-                let emails = invited_emails.clone();
-                let client_share = client.clone();
-                cx.background_executor()
-                    .spawn(async move {
-                        let mut blocked = false;
-                        client_share.update_project(
-                            &pid,
-                            ProjectUpdate {
-                                visibility: Some("private"),
-                                ..Default::default()
-                            },
-                        )?;
-                        for uid in user_ids {
-                            blocked |= client_share
-                                .add_project_member(&pid, &uid, "editor")
-                                .is_err_and(|e| e.seat_purchase_required());
-                        }
-                        for email in emails {
-                            blocked |= client_share
-                                .invite(&org_id, &email, MemberRole::Member)
-                                .is_err_and(|e| e.seat_purchase_required());
-                        }
-                        Ok::<bool, ServiceError>(blocked)
-                    })
-                    .await
-            };
+            // Invite only the selected collaborators to the confirmed private project.
+            let access = cx.background_executor()
+                .spawn(async move { project.invite_selected(&invited_user_ids, &invited_emails) })
+                .await;
 
             // Refresh catalog & start Compute Plane provisioning; steps now track
             // real server `operation.phase` transitions via `observe_boot_connection`.

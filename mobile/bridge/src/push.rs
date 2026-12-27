@@ -94,7 +94,7 @@ impl Mobile {
         let Some(binding) = broker.signed_in_binding() else {
             return false;
         };
-        let Some(access) = self.shared.agents.current_access() else {
+        let Some(access) = self.shared.agents.current_access(None) else {
             return false;
         };
         let app_order = intent

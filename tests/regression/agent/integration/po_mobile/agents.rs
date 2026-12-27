@@ -103,7 +103,7 @@ fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile:
         servers: ServerConnections::new(fake_with_agent(root, Arc::new(TestCloudServer))),
     };
     let core = AgentsCore::new(Pace::FAST);
-    core.set_access_provider(Arc::new(move || Some(access.clone())));
+    core.set_access_provider(Arc::new(move |_| Some(access.clone())));
     let events = RecordingEvents::new();
     let handle = core.attach_events(events.clone());
     (Arc::new(MobileAgents { core, handle }), events, root_dir)
@@ -443,7 +443,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_transcript_without_waking() 
         servers: ServerConnections::new(fake_with_agent(root, Arc::new(TestCloudServer))),
     };
     let core = AgentsCore::new(Pace::FAST);
-    core.set_access_provider(Arc::new(move || Some(access.clone())));
+    core.set_access_provider(Arc::new(move |_| Some(access.clone())));
     let events = RecordingEvents::new();
     let handle = core.attach_events(events.clone());
     let agents = Arc::new(MobileAgents { core, handle });

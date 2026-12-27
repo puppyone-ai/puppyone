@@ -52,6 +52,12 @@ pub struct OrganizationsDone {
     result: services::Result<Vec<OrganizationMembership>>,
 }
 
+impl OrganizationsDone {
+    pub(crate) fn refused(&self) -> bool {
+        self.result.as_ref().err().is_some_and(|error| super::directory_refused(error.status_code()))
+    }
+}
+
 /// Effect returned by [`OrganizationStore::ensure`].
 #[derive(Default)]
 pub struct OrganizationsStep {
@@ -314,7 +320,12 @@ impl OrganizationStore {
                     self.save_selection(None);
                 }
             }
-            // Keep what this account already answered.
+            Err(error) if super::directory_refused(error.status_code()) => {
+                if let Some(dir) = &self.cache_dir { cache::clear(dir); }
+                self.cached = None;
+                self.own = Some((done.authority, Vec::new(), true));
+            }
+            // Keep this account's last answer only on a transient failure.
             Err(_) => {
                 let kept = self
                     .own
@@ -407,6 +418,13 @@ impl OrganizationStore {
             (None, Some((_, cached))) if self.authority.is_some() => cached,
             _ => &[],
         }
+    }
+
+    /// A persisted navigation hint is insufficient to authorize a new operation.
+    pub(crate) fn verified(&self) -> bool {
+        self.own.as_ref().is_some_and(|(authority, _, failed)| {
+            !failed && self.authority.as_ref() == Some(authority)
+        })
     }
 
     pub fn status(&self) -> Status {

@@ -57,6 +57,39 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         })
         self.assertEqual(found, [])
 
+    def test_adapters_can_use_contracts_but_not_coordinate_application_workflows(self):
+        paths = {
+            "client/src/server_access/connections.rs":
+                "fn new() { crate::application::computers::directory::read_inventory(self); }",
+            "client/src/cloud_access/projects/list.rs":
+                "use crate::application::{computers::directory as alias, screen::ScreenFailure};",
+            "client/src/server_access/agent/lookup.rs":
+                "use super::super::super::application::account::home_details::*;",
+            "client/src/server_access/screen/mod.rs":
+                "use crate::application::{screen::DisplayInfo, computers::Device};",
+            "client/src/cloud_access/workbench/mod.rs":
+                "use crate::application::workspace::{contracts::*, ports::*, Workspace};",
+        }
+        found = self.scan(paths)
+        self.assertEqual(len(found), 3, found)
+        self.assertTrue(all("imports Application workflow" in issue for issue in found))
+
+    def test_moved_operations_cannot_reopen_the_public_access_api(self):
+        found = self.scan({
+            "client/src/cloud_access/catalog/native.rs":
+                "pub fn read_projects() {} pub(crate) fn last_activity() {}",
+            "client/src/cloud_access/projects/mod.rs":
+                "pub async fn create_project_with_appearance() {}",
+            "client/src/cloud_access/projects/publication/git.rs":
+                "pub fn detach() {} // pub fn reviewed_remotes() {}",
+            "client/src/cloud_access/computers/mod.rs":
+                'const SAMPLE: &str = "pub fn server_chat_page()";',
+            "client/src/application/computers/creation.rs":
+                "pub fn create_project() {}",
+        })
+        self.assertEqual(len(found), 3, found)
+        self.assertTrue(all("must stay crate-private" in issue for issue in found))
+
     def test_neither_access_module_can_import_its_sibling(self):
         found = self.scan({
             "client/src/server_access/screen/mod.rs":

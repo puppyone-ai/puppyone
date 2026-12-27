@@ -144,7 +144,7 @@ fn app_id(agent: &str) -> String {
     }
 }
 
-type AccessProvider = Arc<dyn Fn() -> Option<Access> + Send + Sync>;
+type AccessProvider = Arc<dyn Fn(Option<&str>) -> Option<Access> + Send + Sync>;
 
 struct ListenerHandle {
     wake: Wake,
@@ -235,14 +235,22 @@ impl AgentsCore {
         }
     }
 
-    pub(crate) fn current_access(&self) -> Option<Access> {
+    pub(crate) fn current_access(&self, project: Option<&str>) -> Option<Access> {
         let provider = self.access.lock().unwrap().clone()?;
-        provider()
+        provider(project)
     }
 
     fn notify(&self, computer_id: &str) {
         if let Some(handle) = self.listener.lock().unwrap().clone() {
             handle.notify(computer_id);
+        }
+    }
+
+    pub(crate) fn remove_projects(&self, projects: &[String]) {
+        for id in projects {
+            self.agents.lock().unwrap().forget(id);
+            if let Some(watch) = self.watches.lock().unwrap().remove(id) { watch.abort(); }
+            self.notify(id);
         }
     }
 
@@ -313,7 +321,7 @@ impl AgentsCore {
         on_phase: PhaseSink,
     ) -> Result<Arc<CloudComputerSessionPort>, String> {
         let access = self
-            .current_access()
+            .current_access(Some(computer_id))
             .ok_or_else(|| "Not signed in.".to_owned())?;
         let pace = self.agents.lock().unwrap().pace();
         let reach: Reach = {
@@ -395,7 +403,7 @@ impl AgentsCore {
             }
             let done = job.run();
             finished.store(true, Ordering::Release);
-            let access = core.current_access();
+            let access = core.current_access(Some(&project));
             let next = core.agents.lock().unwrap().finish(done, access);
             core.drive(&project, next);
         });
@@ -532,7 +540,7 @@ impl AgentsCore {
 
 /// The signed-in account's [`Access`] to its cloud computers: their Cloud
 /// status and the way to their ServerConnections.
-pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
+pub(crate) fn capture_access(shared: &Shared, project: Option<&str>) -> Option<Access> {
     if !shared.directories().cloud() {
         return None;
     }
@@ -540,7 +548,10 @@ pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
     let client = computers::Client::new(Arc::new(services::BrokerTransport {
         broker: shared.broker.clone(),
         binding: binding.clone(),
-        cancel: Cancellation::default(),
+        cancel: match project {
+            Some(id) => shared.project_lease_for(&binding, id)?,
+            None => Cancellation::default(),
+        },
     }));
     let servers = shared
         .agents
@@ -569,7 +580,7 @@ pub(crate) fn open(shared: &Arc<Shared>, events: Arc<dyn AgentsEvents>) -> Arc<M
 impl MobileAgents {
     /// Asks the computer's Server again whether `agent` is signed in there.
     fn check_again(&self, computer_id: &str, agent: &str) {
-        let access = self.core.current_access();
+        let access = self.core.current_access(Some(&computer_id));
         let step = self
             .core
             .agents
@@ -591,7 +602,7 @@ impl MobileAgents {
     /// Reads whether the computer runs (no wake); asks its Server which CLIs
     /// are signed in there if it does.
     pub fn probe_status(&self, computer_id: String) {
-        let access = self.core.current_access();
+        let access = self.core.current_access(Some(&computer_id));
         let step = self
             .core
             .agents
@@ -612,7 +623,7 @@ impl MobileAgents {
         effort: Option<String>,
     ) {
         let agent = cli_id.as_deref().and_then(cloud_agent);
-        let access = self.core.current_access();
+        let access = self.core.current_access(Some(&computer_id));
         let step = {
             let mut agents = self.core.agents.lock().unwrap();
             let step = agents.select_agent(&computer_id, agent.clone(), access);

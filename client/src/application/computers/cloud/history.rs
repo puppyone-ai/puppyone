@@ -16,6 +16,80 @@ use crate::cloud_access::services::Error as ServiceError;
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
+/// The project exists independently of its machine's power state and history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComputeStatus {
+    Unknown,
+    Running,
+    Waking,
+    Asleep,
+}
+
+pub struct SessionList {
+    pub compute: ComputeStatus,
+    /// No update on outage; an authoritative empty answer removes a stale link.
+    pub registration: Option<Option<String>>,
+    /// A failure to finish paging cannot publish a partial directory.
+    pub rows: Option<Vec<ServerChatSessionRecord>>,
+}
+
+/// Read status and paginated history without waking compute or probing CLIs.
+pub fn list_sessions(
+    client: &crate::cloud_access::computers::Client,
+    project: &str,
+) -> SessionList {
+    let status = client.status(project);
+    let compute = match &status {
+        Ok(Some(wb)) if wb.is_running() => ComputeStatus::Running,
+        Ok(Some(wb)) if wb.is_waking() => ComputeStatus::Waking,
+        Ok(Some(wb)) if wb.operation_error().is_some() => ComputeStatus::Unknown,
+        Ok(_) => ComputeStatus::Asleep,
+        Err(_) => ComputeStatus::Unknown,
+    };
+    let denied = |e: &ServiceError| crate::application::account::directory_refused(e.status_code());
+    let registration = match &status {
+        Ok(wb) => Some(wb.as_ref().and_then(|w| w.server_device_id.clone())),
+        Err(error) if denied(error) => Some(None),
+        Err(_) => None,
+    };
+    let result = status.and_then(|wb| {
+        let Some(device) = wb.and_then(|wb| wb.server_device_id) else {
+            return Ok(vec![]);
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut rows = Vec::new();
+        const PAGE: usize = 100;
+        for offset in (0..).step_by(PAGE) {
+            let page = client.server_chat_page(&device, PAGE, offset)?;
+            let previous = seen.len();
+            let full = page.len() >= PAGE;
+            for record in page {
+                if seen.insert(record.id.clone()) && record.archived_at.is_none() {
+                    rows.push(record);
+                }
+            }
+            if !full {
+                break;
+            }
+            if previous == seen.len() {
+                return Err(ServiceError::Invalid("Server history cursor"));
+            }
+        }
+        rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(rows)
+    });
+    let rows = match result {
+        Ok(rows) => Some(rows),
+        Err(error) if denied(&error) => Some(vec![]),
+        Err(_) => None,
+    };
+    SessionList {
+        compute,
+        registration,
+        rows,
+    }
+}
+
 /// Maps one persisted cloud chat-history session record to [`SessionSummary`].
 pub fn session_record_to_summary(record: &ServerChatSessionRecord) -> SessionSummary {
     let provider_id = (!record.provider_id.trim().is_empty()).then(|| record.provider_id.clone());
@@ -89,8 +163,8 @@ impl CloudHistoryFold {
         let mut events: Vec<&ServerChatEventRecord> = page.events.iter().collect();
         chat_replay::order_history(&mut events, |e| e.sequence);
 
-        let provider_id = (!page.session.provider_id.trim().is_empty())
-            .then(|| page.session.provider_id.clone());
+        let provider_id =
+            (!page.session.provider_id.trim().is_empty()).then(|| page.session.provider_id.clone());
 
         for event in events {
             if event.sequence <= self.last_sequence {
@@ -228,11 +302,7 @@ fn failure_words(payload: &serde_json::Map<String, Value>) -> Option<String> {
 }
 
 fn first_non_empty<'a>(candidates: &[Option<&'a str>]) -> Option<&'a str> {
-    candidates
-        .iter()
-        .flatten()
-        .copied()
-        .find(|s| !s.is_empty())
+    candidates.iter().flatten().copied().find(|s| !s.is_empty())
 }
 
 /// Use the same Server spelling for directory hints and the detailed event fold.

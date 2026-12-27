@@ -437,19 +437,19 @@ fn deployment_can_withdraw_either_directory_without_retiring_the_other_pool() {
     let mut flags = shared.capabilities();
     flags.cloud_computers = false;
     shared.deployment.set_fixture(flags);
-    assert!(agents::capture_access(shared).is_none());
+    assert!(agents::capture_access(shared, Some("project")).is_none());
     let computers = runtime::get().block_on(mobile.personal_computers()).unwrap();
     let folder = computers[0].folders[0].handle.clone();
     assert!(runtime::get().block_on(folder.clone().list_files(String::new())).is_ok());
 
     flags.cloud_computers = true;
     shared.deployment.set_fixture(flags);
-    let cloud = agents::capture_access(shared).unwrap().servers;
+    let cloud = agents::capture_access(shared, Some("project")).unwrap().servers;
     flags.personal_computers = false;
     shared.deployment.set_fixture(flags);
     assert!(mobile.machine_snapshot().personal.is_empty());
     assert!(runtime::get().block_on(folder.list_files(String::new())).is_err());
     mobile.refresh_personal();
-    assert!(Arc::ptr_eq(&cloud, &agents::capture_access(shared).unwrap().servers));
+    assert!(Arc::ptr_eq(&cloud, &agents::capture_access(shared, Some("project")).unwrap().servers));
     assert!(shared.personal_connections.lock().unwrap().binding().is_none());
 }

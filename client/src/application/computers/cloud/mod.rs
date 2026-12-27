@@ -17,12 +17,16 @@
 //! (reached or not, what its Server runs, which sign-in is open) and
 //! [`status_row`] says it under the composer.
 mod agents;
+pub mod cache;
 mod catalog;
+pub mod creation;
+pub mod directory;
 mod history;
 #[cfg(test)]
 #[path = "../../../../../tests/regression/chat/integration/po_client/application/computers/cloud/tests.rs"]
 mod integration_tests;
 mod port;
+pub mod projects;
 mod reach;
 mod status;
 mod wake;
@@ -34,9 +38,11 @@ pub use catalog::{
     account_name, agent_icon_key, agent_label, built_in_agent, cloud_agent, cloud_agents,
     cloud_computer_agent, is_built_in_agent, plan_name,
 };
-pub use history::{map_run_state, session_record_to_summary};
+pub use history::{
+    ComputeStatus, SessionList, list_sessions, map_run_state, session_record_to_summary,
+};
 pub use port::{AgentChoice, CloudComputerSessionPort, SignedOut};
-pub use reach::{CloudComputerEndpoint, SERVER_PHASE, Reach, is_missing_server, reach, reach_with};
+pub use reach::{CloudComputerEndpoint, Reach, SERVER_PHASE, is_missing_server, reach, reach_with};
 pub use status::{StatusAction, StatusRow, StatusTone, status_row, status_row_for};
 pub use wake::{
     Pace, WakeError, format_api_error, format_wake_error, open_and_wait_until_running_detailed,

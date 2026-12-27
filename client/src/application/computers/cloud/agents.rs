@@ -536,6 +536,11 @@ impl ComputerAgents {
         self.projects.clear();
     }
 
+    /// A membership can disappear while unrelated computers remain available.
+    pub fn forget(&mut self, project: &str) {
+        self.projects.remove(project);
+    }
+
     /// The cloud computers (Cloud Projects) known so far.
     pub fn projects(&self) -> impl Iterator<Item = &str> {
         self.projects.keys().map(String::as_str)
@@ -871,7 +876,7 @@ impl ComputerAgents {
     }
 
     fn finish_reach(&mut self, project: &str, result: Result<Reached, SessionPortError>) -> Step {
-        let entry = self.entry(project);
+        let Some(entry) = self.projects.get_mut(project) else { return Step::default() };
         if entry.state != ComputerState::Reaching {
             return Step::default();
         }

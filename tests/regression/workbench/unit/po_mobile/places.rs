@@ -1,14 +1,8 @@
 use super::*;
 use po_contracts::agent::contract::session_port::SessionSummary;
 
-fn space(id: &str, is_default: bool, can_create_projects: bool) -> SpaceInfo {
-    SpaceInfo {
-        id: id.into(),
-        name: id.into(),
-        is_default,
-        can_create_projects,
-    }
-}
+use po_client::application::computers::cloud::directory::rows;
+use po_client::cloud_access::catalog;
 
 #[test]
 fn directory_hints_follow_the_history_fold_without_granting_approval() {
@@ -96,29 +90,6 @@ fn screen_route_uses_current_registration_not_the_stable_computer_id() {
 }
 
 #[test]
-fn a_new_computer_goes_to_the_own_space_first() {
-    let spaces = [space("team", false, true), space("me", true, true)];
-    assert_eq!(space_for_new(&spaces, None).map(|s| s.id.as_str()), Some("me"));
-}
-
-#[test]
-fn creation_never_redirects_to_another_organization() {
-    let spaces = [
-        space("me", true, false),
-        space("viewer", false, false),
-        space("team", false, true),
-    ];
-    assert!(space_for_new(&spaces, None).is_none());
-    for unavailable in ["me", "viewer", "removed", ""] {
-        assert!(space_for_new(&spaces, Some(unavailable)).is_none());
-    }
-    assert_eq!(space_for_new(&spaces, Some("team")).unwrap().id, "team");
-    assert!(space_for_new(&[], None).is_none());
-    let duplicate = [space("one", true, true), space("two", true, true)];
-    assert!(space_for_new(&duplicate, None).is_none());
-}
-
-#[test]
 fn creation_errors_read_like_desktops() {
     assert_eq!(
         create_error(&services::Error::ProjectLimitReached),
@@ -169,7 +140,7 @@ fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
             appearance: None,
         },
     ];
-    let computers = build_computers(entries, &machines);
+    let computers = build_computers(rows(&entries, &machines));
     assert_eq!(computers.len(), 2);
     assert_eq!(computers[0].id, "proj-new");
     assert_eq!(computers[0].kind, ComputerKind::Cloud);
@@ -236,5 +207,5 @@ fn a_named_owner_requires_current_membership_and_cannot_be_replaced_by_the_defau
         is_default: true,
         ..Default::default()
     };
-    assert!(build_computers(vec![entry], &[current]).is_empty());
+    assert!(build_computers(rows(&[entry], &[current])).is_empty());
 }

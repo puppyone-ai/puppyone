@@ -10,7 +10,7 @@
 //! still authorized). Never read them on an offline launch. A transient
 //! refresh failure keeps the visible rows until a definitive answer arrives.
 use po_client::cloud_access::{
-    catalog::{ACTIVITY_CONCURRENCY, CloudEntry},
+    catalog::CloudEntry,
     projects::ProjectAppearance,
 };
 use crate::ui::components::ComputerShape;
@@ -59,95 +59,10 @@ pub struct CloudCatalog {
     enriching: usize,
 }
 
-/// `puppyone.desktop.cloud-project-catalog.v1` and
-/// `…cloud-project-activity.v1`, keyed by `[api, user]`.
-mod cache {
-    use super::CloudEntry;
-    use serde_json::{Value, json};
-    use std::{collections::HashMap, path::Path};
-
-    const CATALOG: &str = "cloud-project-catalog.v1.json";
-    const ACTIVITY: &str = "cloud-project-activity.v1.json";
-
-    fn read(dir: &Path, name: &str, scope: &str) -> Option<Value> {
-        let bytes = std::fs::read(dir.join(name)).ok()?;
-        let value: Value = serde_json::from_slice(&bytes).ok()?;
-        (value["scope"].as_str() == Some(scope)).then_some(value)
-    }
-    fn write(dir: &Path, name: &str, value: &Value) {
-        // Without the cache the next launch waits for the catalog.
-        if std::fs::create_dir_all(dir).is_ok()
-            && let Ok(bytes) = serde_json::to_vec(value)
-        {
-            let _ = std::fs::write(dir.join(name), bytes);
-        }
-    }
-    pub fn catalog(dir: &Path, scope: &str) -> Option<Vec<CloudEntry>> {
-        let value = read(dir, CATALOG, scope)?;
-        Some(
-            value["projects"]
-                .as_array()?
-                .iter()
-                .filter_map(|p| {
-                    Some(CloudEntry {
-                        id: p["id"].as_str()?.to_owned(),
-                        name: p["name"].as_str()?.to_owned(),
-                        org: p["org_id"].as_str().map(str::to_owned),
-                        updated: p["updated"].as_i64(),
-                        can_rename: p["can_rename"].as_bool().unwrap_or(false),
-                        can_delete: p["can_delete"].as_bool().unwrap_or(false),
-                        can_manage_members: p["can_manage_members"].as_bool().unwrap_or(false),
-                        appearance: p
-                            .get("appearance")
-                            .filter(|v| v.is_object())
-                            .and_then(|v| serde_json::from_value(v.clone()).ok()),
-                    })
-                })
-                .collect(),
-        )
-    }
-    pub fn activity(dir: &Path, scope: &str) -> Option<HashMap<String, i64>> {
-        let value = read(dir, ACTIVITY, scope)?;
-        Some(
-            value["activity"]
-                .as_object()?
-                .iter()
-                .filter_map(|(id, at)| Some((id.clone(), at.as_i64()?)))
-                .collect(),
-        )
-    }
-    pub fn write_catalog(dir: &Path, scope: &str, entries: &[CloudEntry]) {
-        let projects: Vec<Value> = entries
-            .iter()
-            .map(|e| {
-                json!({"id": e.id, "name": e.name, "org_id": e.org, "updated": e.updated,
-                    "can_rename": e.can_rename, "can_delete": e.can_delete,
-                    "can_manage_members": e.can_manage_members,
-                    "appearance": e.appearance})
-            })
-            .collect();
-        write(dir, CATALOG, &json!({"scope": scope, "projects": projects}));
-    }
-    pub fn write_activity(dir: &Path, scope: &str, activity: &HashMap<String, i64>) {
-        write(
-            dir,
-            ACTIVITY,
-            &json!({"scope": scope, "activity": activity}),
-        );
-    }
-    pub fn clear(dir: &Path) {
-        for name in [CATALOG, ACTIVITY] {
-            let _ = std::fs::remove_file(dir.join(name));
-        }
-    }
-}
-pub(crate) fn projects_in(entries: &[CloudEntry], org: &str) -> Vec<CloudEntry> {
-    entries
-        .iter()
-        .filter(|e| !org.is_empty() && e.org.as_deref() == Some(org))
-        .cloned()
-        .collect()
-}
+use po_client::application::computers::cloud::{
+    cache, projects::{ProjectList, ListingFailure, retry_delay},
+};
+pub(crate) use po_client::application::computers::cloud::projects::projects_in;
 
 struct Service(Entity<CloudCatalog>);
 impl Global for Service {}
@@ -196,9 +111,6 @@ pub fn name_of(project: &str, cx: &App) -> Option<String> {
         _ => None,
     }
 }
-
-// The listing's request and parsing live in core, shared with the phone app.
-use po_client::cloud_access::catalog::{last_activity, read_projects};
 
 /// `main.log`: a Cloud Machine's look reached the cloud after `attempts` tries.
 pub fn log_appearance_saved(project_id: &str, attempts: u32) {
@@ -318,7 +230,7 @@ impl CloudCatalog {
     /// The account scope of the cache (`[api, user]`, across sessions).
     fn scope(cx: &App) -> Option<String> {
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-        Some(serde_json::json!([binding.environment.api(), binding.user]).to_string())
+        Some(po_client::application::account::organizations_store::OrganizationStore::scope(&binding))
     }
     /// `applyChange`: the change also reaches the cached list.
     fn cache_change(&self, cx: &App) {
@@ -454,12 +366,13 @@ impl CloudCatalog {
             }
         }
         cx.notify();
-        let (b, bind) = (broker.clone(), binding.clone());
-        let task = cx
-            .background_executor()
-            .spawn(async move { read_projects(&b, &bind) });
+        let listing = ProjectList::new(broker, binding.clone());
+        let task = cx.background_executor().spawn(async move {
+            let result = listing.read();
+            (listing, result)
+        });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let (listing, result) = task.await;
             let _ = this.update(cx, |c, cx| {
                 if c.epoch != epoch
                     || !crate::features::cloud::account::binding_is_current(cx, &binding)
@@ -475,11 +388,22 @@ impl CloudCatalog {
                         // cached date with it.
                         c.activity
                             .retain(|id, _| projects.iter().any(|p| &p.id == id));
-                        c.enrich(&projects, broker, binding, epoch, cx);
+                        c.enrich(&projects, listing, binding, epoch, cx);
                         c.state = State::Ready(projects);
                     }
                     Err(error) => {
-                        let transient = retryable_listing(error);
+                        let transient = error == ListingFailure::Unavailable;
+                        if error == ListingFailure::Denied {
+                            c.activity.clear();
+                            c.creating = None;
+                            c.creating_org = None;
+                            if let Some(dir) = &c.cache_dir {
+                                cache::clear(dir);
+                                super::home_details_cache::clear_disk_cache(dir);
+                            }
+                            let details = super::global_home_details(cx);
+                            details.update(cx, |c, cx| c.prune_to_catalog(&Default::default(), cx));
+                        }
                         c.refresh_failed = true;
                         if !transient || c.projects().is_empty() {
                             c.state = State::Failed;
@@ -511,13 +435,8 @@ impl CloudCatalog {
         binding: po_client::cloud_access::account::model::Binding,
         cx: &mut Context<Self>,
     ) {
-        let Some(&seconds) = [3, 10, 30, 60].get(attempt) else {
-            return;
-        };
         let epoch = self.epoch;
-        let timer = cx
-            .background_executor()
-            .timer(std::time::Duration::from_secs(seconds));
+        let timer = cx.background_executor().timer(retry_delay(attempt));
         cx.spawn(async move |this, cx| {
             timer.await;
             let _ = this.update(cx, |c, cx| {
@@ -525,7 +444,7 @@ impl CloudCatalog {
                     && c.refresh_failed
                     && crate::features::cloud::account::binding_is_current(cx, &binding)
                 {
-                    c.load(true, true, attempt + 1, cx);
+                    c.load(true, true, attempt.saturating_add(1), cx);
                 }
             });
         })
@@ -537,32 +456,19 @@ impl CloudCatalog {
     fn enrich(
         &mut self,
         projects: &[CloudEntry],
-        broker: std::sync::Arc<po_client::cloud_access::account::Broker>,
+        listing: ProjectList,
         binding: po_client::cloud_access::account::model::Binding,
         epoch: u64,
         cx: &mut Context<Self>,
     ) {
-        let ids: Vec<String> = projects.iter().map(|p| p.id.clone()).collect();
-        let chunks: Vec<Vec<String>> = ids
-            .chunks(ids.len().div_ceil(ACTIVITY_CONCURRENCY).max(1))
-            .map(<[String]>::to_vec)
-            .collect();
-        self.enriching = chunks.len();
-        if chunks.is_empty() {
+        let jobs = listing.activity(projects);
+        self.enriching = jobs.len();
+        if jobs.is_empty() {
             self.fresh = true;
         }
-        for chunk in chunks {
-            let (broker, binding) = (broker.clone(), binding.clone());
+        for job in jobs {
             let expected = binding.clone();
-            let task = cx.background_executor().spawn(async move {
-                chunk
-                    .into_iter()
-                    .filter_map(|id| {
-                        let time = last_activity(&broker, &binding, &id)?;
-                        Some((id, time))
-                    })
-                    .collect::<Vec<_>>()
-            });
+            let task = cx.background_executor().spawn(async move { job.run() });
             cx.spawn(async move |this, cx| {
                 let found = task.await;
                 let _ = this.update(cx, |c, cx| {
@@ -585,16 +491,6 @@ impl CloudCatalog {
             })
             .detach();
         }
-    }
-}
-
-fn retryable_listing(error: po_client::cloud_access::account::Error) -> bool {
-    use po_client::cloud_access::account::Error;
-    match error {
-        Error::Timeout | Error::Unavailable | Error::InvalidResponse => true,
-        Error::Http(408 | 429 | 500..=599) | Error::Service(408 | 429 | 500..=599, _) => true,
-        Error::Response(408 | 429 | 500..=599, _, detail) => detail.retryable != Some(false),
-        _ => false,
     }
 }
 

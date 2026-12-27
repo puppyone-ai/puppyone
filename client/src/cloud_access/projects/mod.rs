@@ -162,6 +162,7 @@ pub struct TreeEntry {
     pub kind: String,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, Default, Deserialize)]
 struct TreeListing {
     #[serde(default)]
@@ -187,14 +188,16 @@ impl Client {
     /// `createCloudProject`: an empty Cloud project named `name` in the
     /// space `org`. `operation` is the creation's idempotency key, the same
     /// for every retry of one intent.
-    pub fn create_project(&self, name: &str, org: &str, operation: &str) -> Result<Project> {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn create_project(&self, name: &str, org: &str, operation: &str) -> Result<Project> {
         self.create_project_with_appearance(name, org, operation, None)
     }
 
     /// Creates a Cloud project with an optional persisted `appearance`.
     /// Gracefully retries without `appearance` if an older server rejects the
     /// field with HTTP 422.
-    pub fn create_project_with_appearance(
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn create_project_with_appearance(
         &self,
         name: &str,
         org: &str,
@@ -310,7 +313,8 @@ impl Client {
     }
     /// `listCloudRoot`: top-level entries of a Cloud project (`/content/{id}/ls?path=`)
     /// without reading file contents.
-    pub fn list_root_entries(&self, id: &str) -> Result<Vec<TreeEntry>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn list_root_entries(&self, id: &str) -> Result<Vec<TreeEntry>> {
         let listing: TreeListing = decode(
             self.transport().request(ApiRequest {
                 method: Method::GET,

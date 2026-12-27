@@ -186,9 +186,9 @@ impl Mobile {
             agents: agents::AgentsCore::new(Pace::REAL),
         });
         let weak_shared = Arc::downgrade(&shared);
-        shared.agents.set_access_provider(Arc::new(move || {
+        shared.agents.set_access_provider(Arc::new(move |project| {
             let s = weak_shared.upgrade()?;
-            agents::capture_access(&s)
+            agents::capture_access(&s, project)
         }));
         account::start(&shared, browser);
         Ok(Arc::new(Self { shared }))

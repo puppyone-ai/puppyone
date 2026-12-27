@@ -5,7 +5,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{last_activity, read_projects};
+pub(crate) use native::{last_activity, read_projects};
 
 use super::services::segment;
 use serde_json::Value;

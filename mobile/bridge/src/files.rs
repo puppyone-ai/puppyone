@@ -129,6 +129,7 @@ struct Slot {
 pub(crate) struct Sessions {
     login: Option<Binding>,
     slots: HashMap<String, Slot>,
+    next_run: u64,
 }
 
 // Broker changes can precede the UI account event. Gate every lookup, including
@@ -153,6 +154,22 @@ fn sessions(shared: &Shared) -> std::sync::MutexGuard<'_, Sessions> {
             }
             shared.events.changed(Change::Files { computer_id: id });
         }
+    }
+}
+
+pub(crate) fn directory_changed(shared: &Shared, binding: &Binding) {
+    let old = {
+        let mut all = sessions(shared);
+        if all.login.as_ref() != Some(binding) { return; }
+        let p = shared.places();
+        if !p.belongs_to(binding) { return; }
+        let removed: Vec<_> = all.slots.keys().filter(|id| p.excludes(id)).cloned().collect();
+        removed.into_iter().filter_map(|id| all.slots.remove_entry(&id)).collect::<Vec<_>>()
+    };
+    for (id, slot) in old {
+        if let Some(cancel) = slot.cancel { cancel.cancel(); }
+        if let Some(workspace) = slot.workspace { workspace.revoke(); }
+        shared.events.changed(Change::Files { computer_id: id });
     }
 }
 
@@ -191,6 +208,9 @@ pub(crate) fn open_for(
         let Some(binding) = all.login.clone().filter(|current| current == owner) else {
             return;
         };
+        let Some(cancel) = shared.project_lease_for(owner, &id) else { return; };
+        all.next_run += 1;
+        let next_run = all.next_run;
         let slot = all.slots.entry(id.clone()).or_default();
         let open = slot.workspace.as_ref().is_some_and(|w| !w.lost());
         let workspace_warm = open && !again;
@@ -215,11 +235,10 @@ pub(crate) fn open_for(
             cancel.cancel();
         }
         let old = slot.workspace.take();
-        slot.run += 1;
+        slot.run = next_run;
         slot.state = FilesState::Opening {
             stage: stage(opening::Phase::Checking),
         };
-        let cancel = Cancellation::default();
         slot.cancel = Some(cancel.clone());
         (binding, slot.run, cancel, old)
     };

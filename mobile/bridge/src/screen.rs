@@ -77,6 +77,7 @@ pub trait ScreenEvents: Send + Sync {
 struct Inner {
     shared: Arc<Shared>,
     login: LoginScope,
+    project: Cancellation,
     input_enabled: AtomicBool,
     personal: Option<personal::Personal>,
     computer_id: String,
@@ -148,7 +149,8 @@ impl Inner {
         }
     }
     fn active(&self) -> bool {
-        !self.closed.load(Ordering::Acquire) && self.login.is_current() && self.offered()
+        !self.closed.load(Ordering::Acquire) && !self.project.is_cancelled()
+            && self.login.is_current() && self.offered()
     }
     fn current(&self, run: u64) -> bool {
         self.active() && *self.run.lock().unwrap() == run
@@ -232,8 +234,15 @@ pub(crate) fn open(
         .ok_or_else(|| MobileError::Failed {
             reason: "Signed out.".into(),
         })?;
+    let project = if personal.is_some() {
+        Cancellation::default()
+    } else {
+        shared.project_lease_for(login.binding(), &computer_id).ok_or_else(|| MobileError::Failed {
+            reason: "Cloud computer access was withdrawn.".into(),
+        })?
+    };
     let inner = Arc::new(Inner {
-        login,
+        login, project,
         input_enabled: AtomicBool::new(false),
         personal,
         shared: shared.clone(),
@@ -303,6 +312,10 @@ fn start(inner: &Arc<Inner>, reason: Option<WakeReason>, reopen: bool) {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => {},
+            _ = inner.project.cancelled() => {
+                inner.disconnect();
+                inner.events.changed();
+            },
             _ = withdrawn => {
                 inner.disconnect();
                 inner.events.changed();

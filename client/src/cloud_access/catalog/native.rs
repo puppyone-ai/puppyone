@@ -4,7 +4,7 @@ use crate::cloud_access::account::{Broker, Error, model::Binding};
 use http::Method;
 use po_contracts::cloud::ApiRequest;
 
-pub fn read_projects(broker: &Broker, binding: &Binding) -> Result<Vec<CloudEntry>, Error> {
+pub(crate) fn read_projects(broker: &Broker, binding: &Binding) -> Result<Vec<CloudEntry>, Error> {
     let value = broker.request(binding, &projects_request())?;
     if !value["data"].is_array() {
         return Err(Error::InvalidResponse);
@@ -13,7 +13,7 @@ pub fn read_projects(broker: &Broker, binding: &Binding) -> Result<Vec<CloudEntr
 }
 
 /// A failed lookup leaves the last successful activity date unchanged.
-pub fn last_activity(broker: &Broker, binding: &Binding, project: &str) -> Option<i64> {
+pub(crate) fn last_activity(broker: &Broker, binding: &Binding, project: &str) -> Option<i64> {
     let id = segment(project).ok()?;
     let request = ApiRequest {
         idempotency_key: None,
