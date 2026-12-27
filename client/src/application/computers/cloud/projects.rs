@@ -2,7 +2,7 @@
 //! feature are independent; neither a cached row nor a default org is a grant.
 use crate::cloud_access::{
     account::{Broker, Error, model::Binding},
-    catalog::{self, ACTIVITY_CONCURRENCY, CloudEntry},
+    catalog::{self, CloudEntry},
     organizations::OrganizationMembership,
 };
 use std::{sync::Arc, time::Duration};
@@ -112,39 +112,5 @@ impl ProjectList {
             return Err(ListingFailure::Stopped);
         }
         catalog::read_projects(&self.broker, &self.binding).map_err(Into::into)
-    }
-
-    /// A history lookup never launches compute. An absent date leaves the
-    /// project metadata time untouched.
-    pub fn activity(&self, projects: &[CloudEntry]) -> Vec<ActivityJob> {
-        let width = projects.len().div_ceil(ACTIVITY_CONCURRENCY).max(1);
-        projects
-            .chunks(width)
-            .map(|chunk| ActivityJob {
-                account: self.clone(),
-                ids: chunk.iter().map(|p| p.id.clone()).collect(),
-            })
-            .collect()
-    }
-}
-
-pub struct ActivityJob {
-    account: ProjectList,
-    ids: Vec<String>,
-}
-
-impl ActivityJob {
-    pub fn run(self) -> Vec<(String, i64)> {
-        let ProjectList { broker, binding } = self.account;
-        let mut dates = Vec::new();
-        for id in self.ids {
-            if broker.signed_in_binding().as_ref() != Some(&binding) {
-                break;
-            }
-            if let Some(time) = catalog::last_activity(&broker, &binding, &id) {
-                dates.push((id, time));
-            }
-        }
-        dates
     }
 }

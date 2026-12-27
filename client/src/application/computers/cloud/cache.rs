@@ -1,10 +1,11 @@
 //! Account-owned display cache. Cached rows cannot authorize a project.
 use crate::cloud_access::catalog::CloudEntry;
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::Path};
+use std::path::Path;
 
 const CATALOG: &str = "cloud-project-catalog.v1.json";
-const ACTIVITY: &str = "cloud-project-activity.v1.json";
+// Remove obsolete per-project dates on sign-out, never load them.
+const LEGACY_ACTIVITY: &str = "cloud-project-activity.v1.json";
 
 fn read(dir: &Path, name: &str, scope: &str) -> Option<Value> {
     let bytes = std::fs::read(dir.join(name)).ok()?;
@@ -43,16 +44,6 @@ pub fn catalog(dir: &Path, scope: &str) -> Option<Vec<CloudEntry>> {
             .collect(),
     )
 }
-pub fn activity(dir: &Path, scope: &str) -> Option<HashMap<String, i64>> {
-    let value = read(dir, ACTIVITY, scope)?;
-    Some(
-        value["activity"]
-            .as_object()?
-            .iter()
-            .filter_map(|(id, at)| Some((id.clone(), at.as_i64()?)))
-            .collect(),
-    )
-}
 pub fn write_catalog(dir: &Path, scope: &str, entries: &[CloudEntry]) {
     let projects: Vec<Value> = entries
         .iter()
@@ -65,15 +56,8 @@ pub fn write_catalog(dir: &Path, scope: &str, entries: &[CloudEntry]) {
         .collect();
     write(dir, CATALOG, &json!({"scope": scope, "projects": projects}));
 }
-pub fn write_activity(dir: &Path, scope: &str, activity: &HashMap<String, i64>) {
-    write(
-        dir,
-        ACTIVITY,
-        &json!({"scope": scope, "activity": activity}),
-    );
-}
 pub fn clear(dir: &Path) {
-    for name in [CATALOG, ACTIVITY] {
+    for name in [CATALOG, LEGACY_ACTIVITY] {
         let _ = std::fs::remove_file(dir.join(name));
     }
 }

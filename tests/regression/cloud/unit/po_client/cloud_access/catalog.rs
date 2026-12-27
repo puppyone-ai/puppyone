@@ -34,7 +34,6 @@ fn one_flat_list_ordered_by_actual_modification() {
             local("/a/old", None, None),
         ],
         &[cloud("c1", "Hosted", Some(500)), cloud("c2", "Quiet", None)],
-        &Default::default(),
     );
     let ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
     // Unknown times tie; names compare like `localeCompare` ("old" <
@@ -55,8 +54,7 @@ fn a_folder_and_its_cloud_project_are_two_entries() {
             local("/x/newer", Some(20), locator("p", None)),
             local("/x/scoped", Some(30), locator("p", Some("s"))),
         ],
-        &[cloud("p", "Project", Some(5))],
-        &[("p".to_string(), 40)].into_iter().collect(),
+        &[cloud("p", "Project", Some(40))],
     );
     let ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(
@@ -99,7 +97,7 @@ fn a_folder_and_its_cloud_project_are_two_entries() {
 fn a_cloud_entry_offers_only_what_the_account_may_do() {
     let mut entry = cloud("p", "Project", None);
     entry.can_rename = true;
-    let items = build(&[], &[entry], &Default::default());
+    let items = build(&[], &[entry]);
     assert_eq!(
         items[0].actions,
         Some(Actions {
@@ -108,13 +106,8 @@ fn a_cloud_entry_offers_only_what_the_account_may_do() {
         })
     );
     let unknown = local("/x/unknown", None, locator("gone", None));
-    let items = build(&[unknown], &[], &Default::default());
+    let items = build(&[unknown], &[]);
     assert_eq!(items[0].location(), Location::Local);
-}
-
-#[test]
-fn activity_reads_are_bounded() {
-    assert_eq!(ACTIVITY_CONCURRENCY, 4);
 }
 
 #[test]
@@ -126,7 +119,6 @@ fn unknown_times_sort_last_and_ties_use_name_then_identity() {
             cloud("a", "Same", None),
             cloud("z", "Alpha", None),
         ],
-        &Default::default(),
     );
     let ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(ids, ["cloud:z", "cloud:a", "cloud:b"]);

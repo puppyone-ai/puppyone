@@ -4,7 +4,7 @@ use core::prelude::v1::test;
 use po_client::cloud_access::account::Status;
 use serde_json::{Value, json};
 use std::{
-    rc::Rc,
+    collections::HashMap,
     sync::{Arc, Mutex},
 };
 
@@ -13,6 +13,7 @@ use std::{
 /// are given before the work runs, never awaited.
 #[derive(Default)]
 struct Script {
+    requests: Mutex<Vec<String>>,
     answers: Mutex<HashMap<String, Value>>,
     denied: std::sync::atomic::AtomicBool,
     org_denied: std::sync::atomic::AtomicBool,
@@ -28,6 +29,7 @@ impl Script {
     fn responder(self: &Arc<Self>) -> po_client::cloud_access::account::Responder {
         let script = self.clone();
         Arc::new(move |request| {
+            script.requests.lock().unwrap().push(request.path.clone());
             if (request.path == LISTING && script.denied.load(std::sync::atomic::Ordering::Relaxed))
                 || (request.path == "/organizations/"
                     && script.org_denied.load(std::sync::atomic::Ordering::Relaxed))
@@ -51,12 +53,7 @@ fn listing(ids: &[&str]) -> Value {
             "description": "private notes", "updated_at": "2026-05-01T00:00:00Z"
         })).collect::<Vec<_>>()})
 }
-fn history(date: &str) -> Value {
-    json!({"code": 0, "data": {"commits": [{"created_at": date}]}})
-}
-fn commits(id: &str) -> String {
-    format!("/content/{id}/commits")
-}
+
 struct Fixture {
     script: Arc<Script>,
     catalog: Entity<CloudCatalog>,
@@ -118,47 +115,19 @@ fn set_status(status: Status, signed_in: bool, cx: &mut TestAppContext) {
     });
 }
 
-/// `remembers only what the list and the Header's place need from the
-/// catalog`, `shows the list once, in final order`: a first listing
-/// keeps nothing on screen until it answers, its order is real only
-/// once every project's history has answered, and the account keeps
-/// the list (names, place and permissions only) and the dates.
 #[gpui::test]
-fn a_fresh_list_is_real_once_its_dates_arrive_and_is_kept_for_its_account(cx: &mut TestAppContext) {
+fn a_single_listing_is_fresh_without_history_even_for_fifty_projects(cx: &mut TestAppContext) {
     let f = fixture(cx);
-    let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let _watch = cx.update(|cx| {
-        let seen = seen.clone();
-        cx.observe(&f.catalog, move |c, cx| {
-            let c = c.read(cx);
-            seen.borrow_mut().push((
-                matches!(c.state, State::Ready(_)),
-                c.fresh,
-                c.activity.len(),
-            ));
-        })
-    });
-    f.script.answer(LISTING, Some(listing(&["old", "new"])));
-    f.script
-        .answer(&commits("old"), Some(history("2026-10-01T00:00:00Z")));
-    f.script
-        .answer(&commits("new"), Some(history("2026-07-01T00:00:00Z")));
+    let names: Vec<_> = (0..50).map(|i| format!("project-{i}")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    f.script.answer(LISTING, Some(listing(&names)));
     ensure(&f, cx);
-    f.catalog.read_with(cx, |c, _| {
-        assert_eq!((&c.state, c.fresh), (&State::Loading, false))
-    });
     settle(cx, |cx| f.catalog.read(cx).fresh);
-    // Listed but not yet dated is never the real order.
-    assert!(
-        seen.borrow()
-            .iter()
-            .any(|&(ready, fresh, _)| ready && !fresh)
-    );
-    assert!(
-        seen.borrow()
-            .iter()
-            .all(|&(_, fresh, dated)| !fresh || dated == 2)
-    );
+    cx.run_until_parked();
+    let requests = f.script.requests.lock().unwrap();
+    assert_eq!(requests.iter().filter(|p| p.as_str() == LISTING).count(), 1);
+    assert!(!requests.iter().any(|p| p.ends_with("/commits")));
+    assert_eq!(ids(&f, cx).unwrap().len(), 50);
     let scope = cx.update(|cx| CloudCatalog::scope(cx)).unwrap();
     let stored: Value = serde_json::from_slice(
         &std::fs::read(f.dir.path().join("cloud-project-catalog.v1.json")).unwrap(),
@@ -167,40 +136,20 @@ fn a_fresh_list_is_real_once_its_dates_arrive_and_is_kept_for_its_account(cx: &m
     assert_eq!(stored["scope"], scope.as_str());
     assert_eq!(stored["projects"][0]["org_id"], "org");
     assert!(!stored.to_string().contains("private notes"));
-    assert_eq!(cache::activity(f.dir.path(), &scope).unwrap().len(), 2);
 }
 
-/// `holds a returning account's list until its real order is known`,
-/// `never dates a project from another account's cache`, `holds again
-/// for another account`, `does not trust a cached list it cannot read`,
-/// `does not let unknown or malformed cache data hold or break the
-/// list`, `does not show a cached list offline`, `shows local projects
-/// at once when the Cloud listing fails`: an account's kept list stands
-/// in at once but is not the real order until its own listing and dates
-/// answer; a list kept for another account, or one that cannot be read,
-/// is never shown; offline nothing kept is shown, and a failed listing
-/// settles with no Cloud rows.
+/// Only show cached rows for the current account while revalidating online.
 #[gpui::test]
 fn a_kept_list_stands_in_only_for_its_own_account_online(cx: &mut TestAppContext) {
     let f = fixture(cx);
     let scope = cx.update(|cx| CloudCatalog::scope(cx)).unwrap();
     let entries = parse_projects(&listing(&["old", "new"]));
     cache::write_catalog(f.dir.path(), &scope, &entries);
-    cache::write_activity(
-        f.dir.path(),
-        &scope,
-        &HashMap::from([("old".into(), 1), ("new".into(), 2)]),
-    );
     f.script.answer(LISTING, Some(listing(&["old", "new"])));
-    f.script
-        .answer(&commits("old"), Some(history("2026-10-01T00:00:00Z")));
-    f.script
-        .answer(&commits("new"), Some(history("2026-07-01T00:00:00Z")));
     ensure(&f, cx);
     assert_eq!(ids(&f, cx), Some(vec!["old".into(), "new".into()]));
     f.catalog.read_with(cx, |c, _| {
         assert!(!c.fresh);
-        assert_eq!(c.activity.len(), 2);
     });
     settle(cx, |cx| f.catalog.read(cx).fresh);
     // Another account's list, or one that cannot be read, never shows.
@@ -315,15 +264,8 @@ fn disabling_cloud_cancels_an_outstanding_catalog_retry(cx: &mut TestAppContext)
         .read_with(cx, |c, _| assert_eq!(c.state, State::Idle));
 }
 
-/// `keeps a project's last known date when its history read fails`,
-/// `keeps cached dates across a new session generation`, `keeps the
-/// list through a new session generation of one account`, `takes rows
-/// the fresh list adds or removes, without emptying the list`: a failed
-/// history read keeps the date the project had; a new sign-in of the
-/// same account keeps its list on screen while it lists again; a fresh
-/// list takes and drops rows, and the kept list follows it.
 #[gpui::test]
-fn known_dates_and_rows_survive_failures_and_a_new_session(cx: &mut TestAppContext) {
+fn cached_rows_are_replaced_after_a_new_session(cx: &mut TestAppContext) {
     let f = fixture(cx);
     let scope = cx.update(|cx| CloudCatalog::scope(cx)).unwrap();
     cache::write_catalog(
@@ -331,18 +273,9 @@ fn known_dates_and_rows_survive_failures_and_a_new_session(cx: &mut TestAppConte
         &scope,
         &parse_projects(&listing(&["old", "new"])),
     );
-    cache::write_activity(
-        f.dir.path(),
-        &scope,
-        &HashMap::from([("old".into(), 1_000), ("new".into(), 2_000)]),
-    );
     f.script.answer(LISTING, Some(listing(&["old", "new"])));
-    f.script
-        .answer(&commits("new"), Some(history("2026-07-01T00:00:00Z")));
     ensure(&f, cx);
     settle(cx, |cx| f.catalog.read(cx).fresh);
-    f.catalog
-        .read_with(cx, |c, _| assert_eq!(c.activity["old"], 1_000));
     // A new sign-in of the same account keeps the list while it lists.
     let epoch =
         |cx: &App| crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.epoch);
@@ -354,8 +287,6 @@ fn known_dates_and_rows_survive_failures_and_a_new_session(cx: &mut TestAppConte
     assert_eq!(ids(&f, cx), Some(vec!["old".into(), "new".into()]));
     settle(cx, |cx| f.catalog.read(cx).fresh);
     assert_eq!(ids(&f, cx), Some(vec!["new".into()]));
-    f.catalog
-        .read_with(cx, |c, _| assert!(!c.activity.contains_key("old")));
     let kept = cache::catalog(f.dir.path(), &scope).unwrap();
     assert_eq!(
         kept.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
@@ -409,9 +340,6 @@ fn verifying_access_keeps_projects_and_recovers_mac_windows_and_cloud(cx: &mut T
     let (broker, browser, control) = auth::sign_in_fixture();
     let script = Arc::new(Script::default());
     script.answer(LISTING, Some(listing(&["cloud-a"])));
-    for id in ["cloud-a", "cloud-b"] {
-        script.answer(&commits(id), Some(history("2026-05-01T00:00:00Z")));
-    }
     control.respond_with(script.responder());
     auth::relogin(&broker, "alice");
     let catalog = cx.update(|cx| {
@@ -481,8 +409,6 @@ fn revalidating_a_saved_session_keeps_the_directory_without_starting_a_request(
     use crate::features::cloud::account;
     let f = fixture(cx);
     f.script.answer(LISTING, Some(listing(&["first"])));
-    f.script
-        .answer(&commits("first"), Some(history("2026-05-01T10:00:00Z")));
     ensure(&f, cx);
     settle(cx, |cx| f.catalog.read(cx).fresh);
     set_status(Status::Restoring, true, cx);
