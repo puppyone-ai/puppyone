@@ -103,7 +103,21 @@ impl SessionFeed {
         true
     }
 
-    pub fn ensure(&mut self, login: Option<Login>, registry: &MachineRegistry) -> bool {
+    /// Re-evaluate on both sign-in and catalog changes. A pending local
+    /// identity can become unambiguous without another account notification.
+    pub fn align(
+        &mut self,
+        login: Option<Login>,
+        owner: Option<&Binding>,
+        registry: &MachineRegistry,
+    ) -> bool {
+        let active = login.filter(|(broker, binding)| {
+            owner == Some(binding) && broker.signed_in_binding().as_ref() == Some(binding)
+        });
+        self.ensure(active, registry)
+    }
+
+    fn ensure(&mut self, login: Option<Login>, registry: &MachineRegistry) -> bool {
         let Some((broker, binding)) = login.filter(|_| registry.can_list_peers()) else {
             return self.stop();
         };
@@ -130,7 +144,7 @@ impl SessionFeed {
 
     /// Learn aliases even if the status frame arrived before the directory.
     /// Local, managed and retired entries can never become peer alerts.
-    pub fn sync_directory(&mut self, owner: Option<&Binding>, registry: &MachineRegistry) -> bool {
+    fn sync_directory(&mut self, owner: Option<&Binding>, registry: &MachineRegistry) -> bool {
         if self.authority().is_none() {
             return false;
         }

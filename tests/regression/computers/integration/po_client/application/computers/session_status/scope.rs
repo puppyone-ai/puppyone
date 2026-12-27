@@ -97,21 +97,23 @@ fn files_screen_files_does_not_republish_the_agent_inventory() {
     let scope = SharedAgentScope::default();
     let mut changes = scope.subscribe();
     scope.sync_from_status(Some(&server));
-    changes.try_recv().unwrap();
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
     for viewing in [true, false] {
         server.screen_viewing = viewing;
         server.screen_mode = Some("view".into());
         scope.sync_from_status(Some(&server));
         assert!(
-            changes.try_recv().is_err(),
+            !changes.has_changed().unwrap(),
             "Screen changed the session inventory"
         );
     }
     server.folders.clear();
     scope.sync_from_status(Some(&server));
-    changes
-        .try_recv()
-        .expect("removing an Agent grant must reconcile");
+    assert!(
+        changes.has_changed().unwrap(),
+        "removing an Agent grant must reconcile"
+    );
     assert!(scope.resolve_shared_folder(root.path()).is_none());
 }
 

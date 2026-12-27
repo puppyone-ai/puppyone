@@ -293,10 +293,8 @@ pub fn note_caller_refusal(binding: &Binding, error: &AuthError) {
     }
 }
 
-pub use po_transport::profile::next_status_generation;
-
 /// Reports a single opaque status transition for one of this user's active devices.
-pub fn report_session_status(
+pub(crate) fn report_session_status(
     broker: &Arc<Broker>,
     binding: &Binding,
     device_id: &str,
@@ -320,7 +318,7 @@ pub fn report_session_status(
 }
 
 /// Reports a full or partial snapshot of active shared-agent sessions on `device_id`.
-pub fn report_session_snapshot(
+pub(crate) fn report_session_snapshot(
     broker: &Arc<Broker>,
     binding: &Binding,
     device_id: &str,
@@ -348,7 +346,7 @@ pub fn report_session_snapshot(
 }
 
 /// Renews this desktop Window's 30-second liveness lease (`PUT .../window/heartbeat`).
-pub fn renew_window_heartbeat(
+pub(crate) fn renew_window_heartbeat(
     broker: &Arc<Broker>,
     binding: &Binding,
     device_id: &str,
@@ -372,7 +370,7 @@ pub fn renew_window_heartbeat(
 }
 
 /// Immediately marks this desktop Window offline on graceful exit (`DELETE .../window/heartbeat`).
-pub fn close_window_heartbeat(
+pub(crate) fn close_window_heartbeat(
     broker: &Arc<Broker>,
     binding: &Binding,
     device_id: &str,
@@ -390,7 +388,7 @@ pub fn close_window_heartbeat(
 }
 
 /// Reads all non-revoked devices and their session statuses (`unknown` / `app_not_running`).
-pub fn fetch_statuses(
+pub(crate) fn fetch_statuses(
     broker: &Arc<Broker>,
     binding: &Binding,
     cancel: &Cancellation,
@@ -411,7 +409,7 @@ pub fn fetch_statuses(
     parse_statuses_response(&value).ok_or(AuthError::InvalidResponse)
 }
 
-pub fn parse_statuses_response(value: &Value) -> Option<Vec<RemoteDeviceStatuses>> {
+pub(crate) fn parse_statuses_response(value: &Value) -> Option<Vec<RemoteDeviceStatuses>> {
     let devices = value.get("devices")?.as_array()?;
     let mut out = Vec::with_capacity(devices.len());
     for item in devices {
@@ -528,7 +526,7 @@ impl SseStatusParser {
 
 /// Streams `status` and `device` SSE events from `GET /hosts/statuses/stream`
 /// until `cancel` is triggered, the stream closes, or `on_event` returns `false`.
-pub fn stream_status_events(
+pub(crate) fn stream_status_events(
     broker: &Arc<Broker>,
     binding: &Binding,
     cancel: &Cancellation,
@@ -587,7 +585,3 @@ pub fn is_safe_opaque_session_id(id: &str) -> bool {
 #[cfg(test)]
 #[path = "../../../../tests/regression/cloud/unit/po_client/cloud_access/devices/status.rs"]
 mod unit_tests;
-
-#[cfg(test)]
-#[path = "../../../../tests/regression/cloud/integration/po_client/cloud_access/devices/status.rs"]
-mod integration_tests;

@@ -3,7 +3,7 @@
 //! meant an Agent at work for a conversation but a live process for a terminal, so
 //! an idle shell could not close).
 use crate::features::agent_bench::{GlobalTab, ItemKind, ItemStatus, RetainedItem};
-use po_client::cloud_access::devices::status::RemoteSessionState;
+use po_client::application::computers::session_status::RemoteSessionState;
 
 /// P3 reports a thread, not a Run. Retire only a hint already observed when
 /// the direct session finished. Never compare these counters to Channel 1.

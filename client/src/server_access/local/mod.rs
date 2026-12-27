@@ -1,12 +1,14 @@
 //! Client endpoint for a local PuppyOne Server. The platform adapter owns
 //! process launch and profile storage, while the protocol stays in Server Access.
 mod command;
+mod session_status;
 mod status;
 
 use super::control;
 pub use super::control::{Events, platform};
 pub use command::{FolderUpdate, LocalCommand, Registration};
 use serde_json::Value;
+pub use session_status::LocalServerStatuses;
 pub use status::{LocalServerStatus, SharedFolder};
 use std::path::Path;
 
@@ -61,3 +63,7 @@ pub fn verify_status(
 #[cfg(test)]
 #[path = "../../../../tests/regression/computers/unit/po_client/server_access/local/mod.rs"]
 mod unit_tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/regression/computers/integration/po_client/server_access/local/mod.rs"]
+mod integration_tests;

@@ -103,17 +103,6 @@ fn only_the_bound_local_host_can_identify_this_computer(cx: &mut gpui::TestAppCo
     });
 }
 
-#[test]
-fn disconnected_host_is_not_a_complete_empty_inventory() {
-    use crate::features::computers::status_reporter::StatusSource;
-    let statuses = LocalServerStatuses::default();
-    assert!(
-        po_client::server_access::connections::runtime()
-            .block_on(statuses.snapshot())
-            .is_none()
-    );
-}
-
 #[gpui::test]
 fn an_explicit_opt_out_takes_effect_while_login_is_being_revalidated(
     cx: &mut gpui::TestAppContext,

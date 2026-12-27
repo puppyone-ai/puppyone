@@ -399,14 +399,14 @@
       "method": "PUT",
       "path": "/api/v1/hosts/devices/{param}/sessions/snapshot",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:333"
+        "client/src/cloud_access/devices/status.rs:331"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/sessions/status",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:308"
+        "client/src/cloud_access/devices/status.rs:306"
       ]
     },
     {
@@ -420,14 +420,14 @@
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/window/heartbeat",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:382"
+        "client/src/cloud_access/devices/status.rs:380"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/hosts/devices/{param}/window/heartbeat",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:360"
+        "client/src/cloud_access/devices/status.rs:358"
       ]
     },
     {
@@ -441,14 +441,14 @@
       "method": "GET",
       "path": "/api/v1/hosts/statuses",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:399"
+        "client/src/cloud_access/devices/status.rs:397"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/statuses/stream",
       "sources": [
-        "client/src/cloud_access/devices/status.rs:539"
+        "client/src/cloud_access/devices/status.rs:537"
       ]
     },
     {

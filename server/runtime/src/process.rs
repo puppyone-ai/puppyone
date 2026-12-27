@@ -24,58 +24,7 @@ pub fn is_server_argument(arg: &str) -> bool {
 /// The login entry's label (a per-user LaunchAgent).
 pub const LAUNCH_AGENT_LABEL: &str = "ai.puppyone.gpui.host";
 
-pub use po_transport::profile::state_dir;
-
-/// Exclusive ownership of a local Server role. During concurrent subprocess
-/// launches a fork can briefly retain a duplicate of the descriptor. Release
-/// the lock at handoff even if that duplicate has not reached exec yet.
-#[must_use]
-pub struct ServerLease(std::fs::File, Option<std::fs::File>);
-
-impl Drop for ServerLease {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-        if let Some(owner) = &self.1 {
-            let _ = owner.unlock();
-        }
-    }
-}
-
-/// The OS releases this lock on exit, including after a crash. Keep the
-/// handle alive through socket cleanup. A concurrent launcher simply attaches.
-pub fn claim_server(root: &Path) -> std::io::Result<Option<ServerLease>> {
-    claim_profile(root, &crate::platform::paths::server_identity_root(root))
-}
-
-fn claim_profile(root: &Path, identity_root: &Path) -> std::io::Result<Option<ServerLease>> {
-    // Preserve the physical lock for old binaries. The logical lease spans
-    // a profile switch, before any new engine or IPC listener can start.
-    let Some(owner) = lock_file(identity_root, "host-profile.lock")? else {
-        return Ok(None);
-    };
-    Ok(lock_file(&state_dir(root), "host-process.lock")?.map(|file| ServerLease(file, Some(owner))))
-}
-
-/// Only the elected signed-in desktop publishes engine observations.
-/// Standby clients can take over when it quits or signs out.
-pub fn claim_reporter(dir: &Path) -> std::io::Result<Option<ServerLease>> {
-    Ok(lock_file(dir, "status-reporter.lock")?.map(|file| ServerLease(file, None)))
-}
-
-fn lock_file(dir: &Path, name: &str) -> std::io::Result<Option<std::fs::File>> {
-    crate::platform::fs::create_private_dir_all(dir)?;
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join(name))?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-        Err(std::fs::TryLockError::Error(error)) => Err(error),
-    }
-}
+pub use po_transport::profile::{claim_server, state_dir};
 
 /// Where device keys live on this computer.
 pub fn keys() -> Keys {

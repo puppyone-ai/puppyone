@@ -14,61 +14,10 @@ pub use po_client::server_access::local::{LocalServerStatus, SharedFolder};
 use po_client::server_access::{
     access::Execution,
     connections::runtime,
-    local::{self, LocalCommand, LocalServer},
+    local::{self, LocalCommand, LocalServer, LocalServerStatuses},
 };
 use serde_json::Value;
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
-
-/// The Server engine's session statuses as its control channel tells them,
-/// for the status reporter.
-#[derive(Default)]
-pub struct LocalServerStatuses {
-    peer: Mutex<Option<LocalServer>>,
-    subscribers: Mutex<
-        Vec<
-            tokio::sync::mpsc::UnboundedSender<
-                crate::agent::contract::session_status::SessionStatusObservation,
-            >,
-        >,
-    >,
-}
-impl LocalServerStatuses {
-    fn heard(&self, data: Value) {
-        if let Ok(observation) = serde_json::from_value(data) {
-            self.subscribers
-                .lock()
-                .unwrap()
-                .retain(|subscriber| subscriber.send(Clone::clone(&observation)).is_ok());
-        }
-    }
-}
-impl super::status_reporter::StatusSource for LocalServerStatuses {
-    fn subscribe(
-        &self,
-    ) -> tokio::sync::mpsc::UnboundedReceiver<
-        crate::agent::contract::session_status::SessionStatusObservation,
-    > {
-        let (sender, received) = tokio::sync::mpsc::unbounded_channel();
-        self.subscribers.lock().unwrap().push(sender);
-        received
-    }
-    fn snapshot(
-        &self,
-    ) -> futures_util::future::BoxFuture<
-        'static,
-        Option<Vec<crate::agent::contract::session_status::SessionStatusObservation>>,
-    > {
-        let peer = self.peer.lock().unwrap().clone();
-        Box::pin(async move {
-            let statuses = peer?.send(LocalCommand::SessionStatuses).await.ok()?;
-            serde_json::from_value(statuses).ok()
-        })
-    }
-}
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 pub struct LocalServerConnection {
     /// Display metadata shared by the registration request and local settings.
@@ -368,7 +317,7 @@ impl LocalServerConnection {
 
         // Reconnecting, even to identical grants, needs a fresh inventory.
         // No publisher can send an empty snapshot while the peer is missing.
-        if self.statuses.peer.lock().unwrap().take().is_some() {
+        if self.statuses.disconnect() {
             super::agent_scope::shared_agent_scope(cx).sync_from_status(None);
         }
 
@@ -392,15 +341,9 @@ impl LocalServerConnection {
         });
         // The Server's events arrive on its runtime; the App reads them here.
         let (sender, received) = async_channel::unbounded::<(String, Value)>();
-        let statuses = self.statuses.clone();
-        let events: local::Events = Arc::new(move |event, data| {
-            // Statuses go to the reporter, off the window's thread.
-            if event == crate::agent::contract::session_status::STATUS_EVENT {
-                statuses.heard(data);
-                return;
-            }
+        let events = self.statuses.events(Arc::new(move |event, data| {
             let _ = sender.try_send((event, data));
-        });
+        }));
         cx.spawn(async move |this, cx| {
             while let Ok((event, data)) = received.recv().await {
                 if this.update(cx, |s, cx| s.event(&event, data, cx)).is_err() {
@@ -485,7 +428,7 @@ impl LocalServerConnection {
                             }
                         });
                     }
-                    *s.statuses.peer.lock().unwrap() = Some(peer.clone());
+                    s.statuses.attach(peer.clone());
                     if po_client::server_access::AVAILABLE {
                         let scope = super::agent_scope::shared_agent_scope(cx);
                         super::status_reporter::start_status_reporter(

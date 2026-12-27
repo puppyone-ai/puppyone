@@ -9,7 +9,7 @@
 //! Only tests and development captures run the engine in this process: a
 //! capture must leave no Server behind.
 use gpui::App;
-pub(super) use po_server_runtime::process::{Autostart, ServerLease, claim_reporter, state_dir};
+pub(super) use po_server_runtime::process::{Autostart, state_dir};
 use std::path::{Path, PathBuf};
 
 /// OS integration stays in the platform adapter. Requests and status

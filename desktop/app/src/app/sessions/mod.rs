@@ -1024,7 +1024,7 @@ impl Sessions {
     fn remote_hint(
         &self,
         key: &RemoteSessionKey,
-    ) -> Option<po_client::cloud_access::devices::status::RemoteSessionState> {
+    ) -> Option<po_client::application::computers::session_status::RemoteSessionState> {
         self.remote_states
             .get(key)?
             .after(self.retired_remote.get(key).copied())

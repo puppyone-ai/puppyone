@@ -59,7 +59,10 @@ impl LocalCommand {
     pub(super) fn encode(self) -> (&'static str, Value) {
         match self {
             Self::Status => ("status", json!({})),
-            Self::SessionStatuses => ("sessionStatuses", json!({})),
+            Self::SessionStatuses => (
+                po_contracts::agent::contract::session_status::STATUSES_METHOD,
+                json!({}),
+            ),
             Self::Shutdown => ("shutdown", json!({})),
             Self::StopSharing => ("stopSharing", json!({})),
             Self::ModelsChanged => ("modelConnectionsChanged", json!({})),

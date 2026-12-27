@@ -165,3 +165,33 @@ fn catalog_binds_early_frames_and_hides_managed_and_local_identities() {
     assert_eq!(feed.store().devices().len(), 1);
     assert!(feed.store().device(&stable).unwrap().online);
 }
+
+#[test]
+fn pending_local_identity_retries_when_only_the_directory_changes() {
+    let mut feed = SessionFeed::default();
+    let mut registry = MachineRegistry::default();
+    let account = login();
+    let align = |feed: &mut SessionFeed, registry: &MachineRegistry| {
+        feed.align(Some(account.clone()), Some(&account.1), registry)
+    };
+    registry.observe_local(LocalMachine {
+        device_id: Some(uuid::Uuid::new_v4()),
+        resolving: true,
+        ..Default::default()
+    });
+    assert!(!align(&mut feed, &registry));
+    assert!(feed.authority().is_none());
+    registry.replace_devices(
+        serde_json::from_value(json!([
+            {"id":uuid::Uuid::new_v4(),"registration_id":"win","name":"WIN","state":"active"}
+        ]))
+        .unwrap(),
+    );
+    assert!(align(&mut feed, &registry));
+    assert_eq!(feed.authority(), Some(&account.1));
+    assert!(!align(&mut feed, &registry));
+    let mut stale = account.1.clone();
+    stale.instance = uuid::Uuid::new_v4();
+    assert!(feed.align(Some(account), Some(&stale), &registry));
+    assert!(feed.authority().is_none());
+}

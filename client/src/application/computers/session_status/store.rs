@@ -120,7 +120,7 @@ impl RemoteStatusStore {
 
     /// The first status snapshot may precede discovery. Transfer only the
     /// current registration, never merge inventories from two grants.
-    pub fn bind_registration(&mut self, registration: &str, device: &str) -> bool {
+    pub(super) fn bind_registration(&mut self, registration: &str, device: &str) -> bool {
         let source = registration.to_lowercase();
         let target = device.to_lowercase();
         if source == target || source.is_empty() || target.is_empty() {
@@ -166,7 +166,7 @@ impl RemoteStatusStore {
     }
 
     /// Late local identity discovery must also remove any early snapshot.
-    pub fn remove_device(&mut self, device: &str) -> bool {
+    pub(super) fn remove_device(&mut self, device: &str) -> bool {
         let id = device.to_ascii_lowercase();
         self.unread.retain(|(device, _)| device != &id);
         if self
@@ -179,7 +179,7 @@ impl RemoteStatusStore {
         self.devices.remove(&id).is_some()
     }
 
-    pub fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.devices.clear();
         self.muted_devices.clear();
         self.unread.clear();
@@ -210,7 +210,7 @@ impl RemoteStatusStore {
 
     /// Reconciles a full `GET /hosts/statuses` snapshot (initial load, SSE
     /// reconnect, or window foreground activation).
-    pub fn apply_reconcile(
+    pub(super) fn apply_reconcile(
         &mut self,
         own_device_id: Option<&str>,
         devices: Vec<RemoteDeviceStatuses>,
@@ -328,7 +328,7 @@ impl RemoteStatusStore {
     }
 
     /// Applies one incremental SSE frame from `GET /hosts/statuses/stream`.
-    pub fn apply_stream_event(
+    pub(super) fn apply_stream_event(
         &mut self,
         own_device_id: Option<&str>,
         event: ServerStatusStreamEvent,

@@ -1,16 +1,14 @@
 //! GPUI adapter for the client session feed. A window requests a refresh or
 //! presents notifications without managing network tasks or device identity.
 use gpui::*;
-use po_client::{
-    application::computers::session_status::{
-        DirectoryRefresh, FeedEffect, FeedMessage, RemoteDeviceEntry, RemoteStatusStore,
-        SessionFeed, StatusNotification,
-    },
-    cloud_access::devices::status::RemoteSessionState,
+use po_client::application::computers::session_status::{
+    DirectoryRefresh, FeedEffect, FeedMessage, RemoteDeviceEntry, RemoteSessionState,
+    RemoteStatusStore, SessionFeed, StatusNotification,
 };
 
 pub struct ServerStatusFeed {
     feed: SessionFeed,
+    enabled: bool,
 }
 
 struct FeedService(Entity<ServerStatusFeed>);
@@ -22,12 +20,8 @@ pub fn global(cx: &mut App) -> Entity<ServerStatusFeed> {
     }
     let catalog = super::global(cx);
     let entity = cx.new(|cx| {
-        cx.observe(&catalog, |this: &mut ServerStatusFeed, catalog, cx| {
-            let catalog = catalog.read(cx);
-            let owner = catalog.authority.as_ref().filter(|_| !catalog.reauth);
-            if this.feed.sync_directory(owner, catalog.registry()) {
-                cx.notify();
-            }
+        cx.observe(&catalog, |this: &mut ServerStatusFeed, _, cx| {
+            this.ensure(this.enabled, cx)
         })
         .detach();
         let feed = if cfg!(test) {
@@ -44,7 +38,10 @@ pub fn global(cx: &mut App) -> Entity<ServerStatusFeed> {
             .detach();
             feed
         };
-        ServerStatusFeed { feed }
+        ServerStatusFeed {
+            feed,
+            enabled: false,
+        }
     });
     cx.set_global(FeedService(entity.clone()));
     entity
@@ -84,14 +81,16 @@ impl ServerStatusFeed {
     }
 
     pub fn ensure(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.enabled = enabled;
         let Some(catalog) = super::read(cx) else {
             return;
         };
-        let login =
-            crate::features::cloud::account::broker_and_binding(cx).filter(|(_, binding)| {
-                enabled && !catalog.reauth && catalog.authority.as_ref() == Some(binding)
-            });
-        if self.feed.ensure(login, catalog.registry()) {
+        let owner = catalog
+            .authority
+            .as_ref()
+            .filter(|_| enabled && !catalog.reauth);
+        let login = crate::features::cloud::account::broker_and_binding(cx);
+        if self.feed.align(login, owner, catalog.registry()) {
             cx.notify();
         }
     }

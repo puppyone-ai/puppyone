@@ -148,41 +148,6 @@ fn a_second_server_leaves_the_serving_one_alone() {
 }
 
 #[test]
-fn concurrent_host_launch_elects_one_owner_until_shutdown() {
-    let root = tempfile::tempdir().unwrap();
-    let first = claim_server(root.path()).unwrap().unwrap();
-    assert!(claim_server(root.path()).unwrap().is_none());
-    let dir = state_dir(root.path());
-    let reporter = claim_reporter(&dir).unwrap().unwrap();
-    assert!(claim_reporter(&dir).unwrap().is_none());
-    // Simulate a concurrent fork holding a duplicate until exec. A drop
-    // that relies only on closing the original would keep the role busy.
-    #[cfg(unix)]
-    let _inherited_reporter = reporter.0.try_clone().unwrap();
-    #[cfg(unix)]
-    let _inherited_host = first.0.try_clone().unwrap();
-    drop(reporter);
-    assert!(claim_reporter(&dir).unwrap().is_some());
-    let other = tempfile::tempdir().unwrap();
-    assert!(claim_server(other.path()).unwrap().is_some());
-    drop(first);
-    assert!(claim_server(root.path()).unwrap().is_some());
-}
-
-#[test]
-fn a_profile_switch_cannot_launch_two_engines_for_one_identity() {
-    let root = tempfile::tempdir().unwrap();
-    let legacy = root.path().join("previous");
-    let current = root.path().join("current");
-    let first = claim_profile(&legacy, root.path()).unwrap().unwrap();
-    assert!(claim_profile(&current, root.path()).unwrap().is_none());
-    // An older launcher still contends on the actual data root.
-    assert!(claim_server(&legacy).unwrap().is_none());
-    drop(first);
-    assert!(claim_profile(&current, root.path()).unwrap().is_some());
-}
-
-#[test]
 fn a_headless_profile_without_files_fails_before_opening_control() {
     let temp = tempfile::tempdir().unwrap();
     let options = ServerProcessOptions {

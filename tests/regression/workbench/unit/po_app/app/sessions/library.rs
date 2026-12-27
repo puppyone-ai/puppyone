@@ -91,7 +91,7 @@ fn applying_host_groups_preserves_layout_and_fold_and_publishes_only_user_edits(
 fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path() {
     use crate::agent::contract::session_port::SessionSummary;
     use po_client::application::computers::session_status::RemoteSessionEntry;
-    use po_client::cloud_access::devices::status::RemoteSessionState;
+    use po_client::application::computers::session_status::RemoteSessionState;
     let mut library = Library::default();
     let status = RemoteSessionEntry {
         device_id: "studio".into(),
@@ -179,7 +179,7 @@ fn history_ignores_invalid_and_archived_entries_and_leaves_drafts_alone() {
 #[test]
 fn status_updates_cannot_retarget_an_existing_conversation() {
     use po_client::application::computers::session_status::RemoteSessionEntry;
-    use po_client::cloud_access::devices::status::RemoteSessionState;
+    use po_client::application::computers::session_status::RemoteSessionState;
     let mut library = Library::default();
     let mut entry = RemoteSessionEntry {
         device_id: "studio".into(),

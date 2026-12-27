@@ -1020,7 +1020,9 @@ impl Library {
     ) -> bool {
         let mut changed = false;
         for info in sessions {
-            if info.state == po_client::cloud_access::devices::status::RemoteSessionState::Closed {
+            if info.state
+                == po_client::application::computers::session_status::RemoteSessionState::Closed
+            {
                 continue;
             }
             let updated_ms = (!info.occurred_at.is_empty())
