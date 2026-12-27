@@ -52,7 +52,7 @@
       "method": "GET",
       "path": "/api/v1/ai/host/balance",
       "sources": [
-        "shared/rust/transport/src/model_connections/server_access.rs:244"
+        "shared/rust/transport/src/model_connections/server_compute.rs:244"
       ]
     },
     {
@@ -392,7 +392,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/model-token",
       "sources": [
-        "server/modules/agent-runtime/src/runtime/model_access.rs:134"
+        "server/modules/agent-runtime/src/runtime/model_access.rs:138"
       ]
     },
     {

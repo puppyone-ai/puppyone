@@ -19,18 +19,18 @@ use std::path::PathBuf;
 pub(super) struct ContextTools {
     pub source_control: Entity<SourceControl>,
     pub cloud_history: Entity<CloudHistory>,
-    pub host_tools: Entity<ComputerTools>,
+    pub computer_tools: Entity<ComputerTools>,
 }
 
 impl ContextTools {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         let source_control = cx.new(|cx| SourceControl::new(window, cx));
         let cloud_history = cx.new(CloudHistory::new);
-        let host_tools = cx.new(|cx| ComputerTools::new(window, cx));
+        let computer_tools = cx.new(|cx| ComputerTools::new(window, cx));
         Self {
             source_control,
             cloud_history,
-            host_tools,
+            computer_tools,
         }
     }
 
@@ -64,7 +64,7 @@ impl ContextTools {
             machine_screen,
             source_control: self.source_control.clone(),
             cloud_history: self.cloud_history.clone(),
-            host_tools: self.host_tools.clone(),
+            computer_tools: self.computer_tools.clone(),
         }
     }
 }
@@ -80,5 +80,5 @@ pub(super) struct ContextHandles {
     pub machine_screen: Entity<MachineScreen>,
     pub source_control: Entity<SourceControl>,
     pub cloud_history: Entity<CloudHistory>,
-    pub host_tools: Entity<ComputerTools>,
+    pub computer_tools: Entity<ComputerTools>,
 }

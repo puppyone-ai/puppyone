@@ -153,7 +153,7 @@ impl Shell {
         cx.observe_in(&directory, window, |s, _, window, cx| {
             s.guard_device_binding(window, cx);
             s.restore_device(window, cx);
-            s.sync_host_tools(cx);
+            s.sync_computer_tools(cx);
         })
         .detach();
         let feed = crate::features::computers::server_status_feed(cx);
@@ -258,7 +258,7 @@ impl Shell {
                     panes: panes.clone(),
                     sidebar: sidebar.clone(),
                     source_control: context.source_control.clone(),
-                    host_tools: context.host_tools.clone(),
+                    computer_tools: context.computer_tools.clone(),
                     home: home.clone(),
                     cloud: cloud.clone(),
                     editor: editor.clone(),

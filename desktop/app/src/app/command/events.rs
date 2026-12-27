@@ -233,7 +233,7 @@ impl Shell {
             ChromeEvent::ComputerTool(tool) => {
                 let tool = *tool;
                 self.sidebar
-                    .update(cx, |s, cx| s.toggle_host_tool(tool, window, cx));
+                    .update(cx, |s, cx| s.toggle_computer_tool(tool, window, cx));
             }
             ChromeEvent::Navigate(navigate) => self.navigate(navigate.clone(), window, cx),
             // The project rail takes room from the panes.

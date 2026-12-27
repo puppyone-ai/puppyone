@@ -38,14 +38,14 @@ impl SessionFrameDispatcher {
         runs: &mut [DurableRun],
     ) {
         let mut run_map = self.bindings.lock().unwrap();
-        let turn_to_host: HashMap<String, String> = run_map
+        let turn_to_server: HashMap<String, String> = run_map
             .iter()
             // Subscriptions are replaceable. The native turn belongs to the
             // original chat, even when the other owner channel reads history.
             .filter(|(_, b)| {
                 b.root_path == bound.root_path && b.agent_session_id == bound.agent_session_id
             })
-            .map(|(host_id, b)| (b.turn_id.clone(), host_id.clone()))
+            .map(|(server_run_id, b)| (b.turn_id.clone(), server_run_id.clone()))
             .collect();
         for run in runs {
             if let Some(outcome) = confirmed_outcome(control, &run.id) {
@@ -62,8 +62,8 @@ impl SessionFrameDispatcher {
                 run.stop_requested = true;
                 run.error_code = Some("interrupt_outcome_unknown".into());
             }
-            if let Some(host_id) = turn_to_host.get(&run.id) {
-                run.id = host_id.clone();
+            if let Some(server_run_id) = turn_to_server.get(&run.id) {
+                run.id = server_run_id.clone();
             } else {
                 let native_id = run.id.clone();
                 run.id = recovered_run_id(folder_id, &bound.agent_session_id, &native_id);

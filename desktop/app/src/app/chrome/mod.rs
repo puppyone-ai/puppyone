@@ -84,7 +84,7 @@ pub(super) struct Owners {
     pub panes: Entity<PaneLayout>,
     pub sidebar: Entity<RightSidebar>,
     pub source_control: Entity<crate::features::source_control::SourceControl>,
-    pub host_tools: Entity<crate::features::computers::ComputerTools>,
+    pub computer_tools: Entity<crate::features::computers::ComputerTools>,
     pub home: Entity<Homepage>,
     pub cloud: Entity<WindowCloud>,
     pub editor: Entity<EditorArea>,
@@ -384,7 +384,7 @@ impl WindowChrome {
         if session.device.is_some() {
             use crate::features::computers::Tool;
             use gpui_kit::base::Selectable as _;
-            for tool in o.host_tools.read(cx).tools() {
+            for tool in o.computer_tools.read(cx).tools() {
                 let icon = match tool {
                     Tool::Terminal => "square-terminal",
                     Tool::Agent => "agent-entry",
@@ -396,7 +396,7 @@ impl WindowChrome {
                         .icon(icon)
                         .accessibility_label(tool.label())
                         .tooltip(tool.label())
-                        .selected(sidebar.shows_host_tool(tool, cx))
+                        .selected(sidebar.shows_computer_tool(tool, cx))
                         .w(px(theme::metric::TITLEBAR_TOOL_ACTION_WIDTH))
                         .on_click(
                             self.listener(move |_, _, _, cx| cx.emit(ChromeEvent::ComputerTool(tool))),

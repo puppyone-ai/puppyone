@@ -11,8 +11,8 @@
 //!   scope `model-token`), and bills the owner it was provisioned for.
 use super::config::ServerConfig;
 use super::records::{OWNER_HEADER, records_target};
-use crate::agent::model_connections::server_access::{
-    ServerAccess, ServerAccessSource, ServerSession, Issuing, ModelToken, server_binding,
+use crate::agent::model_connections::server_compute::{
+    ServerModelAccess, ModelTokenSource, ServerModelSession, Issuing, ModelToken, server_binding,
 };
 use po_server_runtime::identity::DeviceIdentity;
 use po_server_runtime::process::state_dir;
@@ -28,9 +28,13 @@ pub const MODEL_TOKEN_SCOPE: &str = "model-token";
 pub type ServerSlot = Arc<Mutex<Weak<ServerService>>>;
 
 /// This Server's access to PuppyOne compute, as `config` says it runs.
-pub fn server_access(config: &ServerConfig, keys: Keys, server: ServerSlot) -> Arc<ServerAccess> {
+pub fn server_model_access(
+    config: &ServerConfig,
+    keys: Keys,
+    server: ServerSlot,
+) -> Arc<ServerModelAccess> {
     if config.headless() {
-        ServerAccess::new(Arc::new(DeviceOwner {
+        ServerModelAccess::new(Arc::new(DeviceOwner {
             state: state_dir(&config.data_dir),
             keys,
             deployment: config.deployment.clone(),
@@ -40,7 +44,7 @@ pub fn server_access(config: &ServerConfig, keys: Keys, server: ServerSlot) -> A
                 .unwrap_or_default(),
         }))
     } else {
-        ServerAccess::new(Arc::new(AppPerson(server)))
+        ServerModelAccess::new(Arc::new(AppPerson(server)))
     }
 }
 
@@ -55,18 +59,18 @@ fn sign_in(generation: &str) -> (uuid::Uuid, u64) {
 
 /// The person signed in on this computer's App.
 pub struct AppPerson(pub ServerSlot);
-impl ServerAccessSource for AppPerson {
-    fn session(&self) -> Option<ServerSession> {
+impl ModelTokenSource for AppPerson {
+    fn session(&self) -> Option<ServerModelSession> {
         let person = self.0.lock().unwrap().upgrade()?.signed_in()?;
         let session = person.session()?;
         let (instance, epoch) = sign_in(&session.session_generation);
-        Some(ServerSession {
+        Some(ServerModelSession {
             binding: server_binding(&session.api_base_url, &session.user_id, instance, epoch)?,
             payments: session.payments,
         })
     }
 
-    fn issue(&self, session: &ServerSession) -> Issuing {
+    fn issue(&self, session: &ServerModelSession) -> Issuing {
         let person = self
             .0
             .lock()
@@ -103,18 +107,18 @@ impl DeviceOwner {
         }
     }
 }
-impl ServerAccessSource for DeviceOwner {
-    fn session(&self) -> Option<ServerSession> {
+impl ModelTokenSource for DeviceOwner {
+    fn session(&self) -> Option<ServerModelSession> {
         let (deployment, owner) = self.active()?;
         let device = uuid::Uuid::parse_str(&owner.device_id).unwrap_or_default();
-        Some(ServerSession {
+        Some(ServerModelSession {
             binding: server_binding(&deployment, &owner.account_id, device, 0)?,
             // The owner provisioned it to work with PuppyOne compute.
             payments: true,
         })
     }
 
-    fn issue(&self, session: &ServerSession) -> Issuing {
+    fn issue(&self, session: &ServerModelSession) -> Issuing {
         let active = self.active();
         let identity_file = self.state.join("host-device-identity.json");
         let keys = self.keys.clone();

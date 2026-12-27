@@ -22,7 +22,7 @@ use super::config::ServerConfig;
 use super::config::KeyStorage;
 #[cfg(test)]
 use super::config::Records;
-use super::model_access::{ServerSlot, server_access};
+use super::model_access::{ServerSlot, server_model_access};
 use super::publish::install_cloud_publisher;
 use super::records::records_location;
 use super::steward::{InstallLayout, Npm, Outcome, Runner, tend};
@@ -99,7 +99,7 @@ pub fn serve(
         .unwrap_or(records);
     let server: ServerSlot = ServerSlot::default();
     let _publisher_guard = install_cloud_publisher(config, keys.clone());
-    let access = server_access(config, keys.clone(), server.clone());
+    let access = server_model_access(config, keys.clone(), server.clone());
     let models = ModelConnectionService::for_server(config.data_dir.clone(), access);
     let handle = match start_production_engine(AgentEngineOptions {
         records,

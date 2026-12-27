@@ -6,10 +6,10 @@
 //! `/ai/host/chat/completions` and `/ai/host/balance`, and asks for a new
 //! one shortly before it expires or once the Cloud refuses it.
 //!
-//! [`ServerAccess`] keeps whom the Server bills and its current token;
+//! [`ServerModelAccess`] keeps whom the Server bills and its current token;
 //! [`ServerManagedGateway`] is the wallet's gateway over the token routes; the
 //! Built-in Agent's model client streams completions with the same token
-//! (`model_client::complete_host`).
+//! (`model_client::complete_with_model_token`).
 use super::managed::{Answer, Failed, ManagedGateway};
 use super::wallet::data;
 use crate::auth::model::{Binding, Environment};
@@ -29,7 +29,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Whom this Server's PuppyOne compute bills now.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ServerSession {
+pub struct ServerModelSession {
     /// The account billed, on the Cloud the Server belongs to.
     pub binding: Binding,
     /// Whether that account lets PuppyOne compute bill it here.
@@ -66,11 +66,11 @@ impl std::fmt::Debug for ModelToken {
 pub type Issuing = Pin<Box<dyn Future<Output = Result<ModelToken, String>> + Send>>;
 
 /// Where a Server's model tokens come from.
-pub trait ServerAccessSource: Send + Sync {
+pub trait ModelTokenSource: Send + Sync {
     /// Whom the Server bills now, if anyone (blocking: it may ask the App).
-    fn session(&self) -> Option<ServerSession>;
+    fn session(&self) -> Option<ServerModelSession>;
     /// A new model token for `session`'s account.
-    fn issue(&self, session: &ServerSession) -> Issuing;
+    fn issue(&self, session: &ServerModelSession) -> Issuing;
 }
 
 /// The binding a Server bills under: `user` on the Cloud at `api`
@@ -96,9 +96,9 @@ fn unix_now() -> u64 {
 }
 
 /// Whom a Server bills and the token it spends.
-pub struct ServerAccess {
-    source: Arc<dyn ServerAccessSource>,
-    session: Mutex<Option<ServerSession>>,
+pub struct ServerModelAccess {
+    source: Arc<dyn ModelTokenSource>,
+    session: Mutex<Option<ServerModelSession>>,
     /// The token and the wallet (`reservation::key`) it was issued for.
     /// Held while one is issued, so concurrent turns share it.
     token: tokio::sync::Mutex<Option<(String, ModelToken)>>,
@@ -106,13 +106,13 @@ pub struct ServerAccess {
     now: Clock,
 }
 
-impl ServerAccess {
-    pub fn new(source: Arc<dyn ServerAccessSource>) -> Arc<Self> {
+impl ServerModelAccess {
+    pub fn new(source: Arc<dyn ModelTokenSource>) -> Arc<Self> {
         Self::with_clock(source, Arc::new(unix_now))
     }
 
-    /// [`ServerAccess::new`] with the time (unix seconds) told by `now`.
-    pub fn with_clock(source: Arc<dyn ServerAccessSource>, now: Clock) -> Arc<Self> {
+    /// [`ServerModelAccess::new`] with the time (unix seconds) told by `now`.
+    pub fn with_clock(source: Arc<dyn ModelTokenSource>, now: Clock) -> Arc<Self> {
         let client = crate::platform::proxy::system(reqwest::Client::builder())
             .redirect_policy(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(15))
@@ -128,14 +128,14 @@ impl ServerAccess {
     }
 
     /// Reads whom the Server bills again (blocking) and keeps it.
-    pub fn reload(&self) -> Option<ServerSession> {
+    pub fn reload(&self) -> Option<ServerModelSession> {
         let session = self.source.session();
         *self.session.lock().unwrap() = session.clone();
         session
     }
 
     /// Whom the Server bills, as last read.
-    pub fn current(&self) -> Option<ServerSession> {
+    pub fn current(&self) -> Option<ServerModelSession> {
         self.session.lock().unwrap().clone()
     }
 
@@ -184,10 +184,10 @@ impl ServerAccess {
 /// its token spends. A Server never claims a trial or buys credit for its
 /// account (the person does that in the App); it only reads what is left.
 pub struct ServerManagedGateway {
-    access: Arc<ServerAccess>,
+    access: Arc<ServerModelAccess>,
 }
 impl ServerManagedGateway {
-    pub fn new(access: Arc<ServerAccess>) -> Self {
+    pub fn new(access: Arc<ServerModelAccess>) -> Self {
         Self { access }
     }
 }

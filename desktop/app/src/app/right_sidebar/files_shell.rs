@@ -20,7 +20,7 @@ pub(super) struct FilesRightShell {
     bench: Entity<AgentBench>,
     source_control: Entity<SourceControl>,
     cloud_history: Entity<CloudHistory>,
-    host_tools: Entity<ComputerTools>,
+    computer_tools: Entity<ComputerTools>,
     surface: Surface,
 }
 
@@ -29,17 +29,17 @@ impl FilesRightShell {
         bench: Entity<AgentBench>,
         source_control: Entity<SourceControl>,
         cloud_history: Entity<CloudHistory>,
-        host_tools: Entity<ComputerTools>,
+        computer_tools: Entity<ComputerTools>,
         surface: Surface,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&source_control, |_, _, cx| cx.notify()).detach();
-        cx.observe(&host_tools, |_, _, cx| cx.notify()).detach();
+        cx.observe(&computer_tools, |_, _, cx| cx.notify()).detach();
         Self {
             bench,
             source_control,
             cloud_history,
-            host_tools,
+            computer_tools,
             surface,
         }
     }
@@ -61,7 +61,7 @@ impl Render for FilesRightShell {
                 .cached(fill())
                 .into_any_element(),
             Surface::CloudHistory => self.cloud_history.clone().cached(fill()).into_any_element(),
-            Surface::ComputerTools => self.host_tools.clone().into_any_element(),
+            Surface::ComputerTools => self.computer_tools.clone().into_any_element(),
             Surface::Agent
             | Surface::Files
             | Surface::Preview

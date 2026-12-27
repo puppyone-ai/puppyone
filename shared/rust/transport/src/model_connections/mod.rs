@@ -3,7 +3,7 @@
 //! trait implemented by the composition root (`ModelConnectionService`).
 pub mod configuration;
 pub mod drivers;
-pub mod server_access;
+pub mod server_compute;
 pub mod managed;
 pub mod schema;
 pub mod snapshot;
@@ -51,10 +51,10 @@ pub trait ComputeAccount: Send + Sync {
     /// A PuppyOne Server's own access and the binding it bills, when this
     /// account is a Server's: no person is signed in here, and the Server
     /// streams with a model token instead (ADR-025 C).
-    fn server(
+    fn server_model_access(
         &self,
     ) -> Option<(
-        Arc<server_access::ServerAccess>,
+        Arc<server_compute::ServerModelAccess>,
         crate::auth::model::Binding,
     )> {
         None

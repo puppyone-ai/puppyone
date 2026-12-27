@@ -343,7 +343,7 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
             Some(crate::localization::t("hosts.catalog.editable"))
         );
         assert_eq!(
-            s.context.host_tools.read(cx).tools(),
+            s.context.computer_tools.read(cx).tools(),
             [Tool::Terminal, Tool::Git]
         );
     });
@@ -358,31 +358,31 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
     // Changes, from that computer's Git.
     view.update_in(cx, |s, w, cx| {
         s.sidebar
-            .update(cx, |sb, cx| sb.toggle_host_tool(Tool::Git, w, cx))
+            .update(cx, |sb, cx| sb.toggle_computer_tool(Tool::Git, w, cx))
     });
     settle_cloud(&view, cx, "the Changes", &|s, cx| {
-        s.context.host_tools.read(cx).status().is_some()
+        s.context.computer_tools.read(cx).status().is_some()
     });
     view.read_with(cx, |s, cx| {
-        let tools = s.context.host_tools.read(cx);
+        let tools = s.context.computer_tools.read(cx);
         assert!(!tools.status().unwrap().is_repo);
-        assert!(s.sidebar.read(cx).shows_host_tool(Tool::Git, cx));
+        assert!(s.sidebar.read(cx).shows_computer_tool(Tool::Git, cx));
     });
     // A terminal there: what it prints comes back here.
     view.update_in(cx, |s, w, cx| {
         s.sidebar
-            .update(cx, |sb, cx| sb.toggle_host_tool(Tool::Terminal, w, cx))
+            .update(cx, |sb, cx| sb.toggle_computer_tool(Tool::Terminal, w, cx))
     });
     settle_cloud(&view, cx, "the terminal", &|s, cx| {
         s.context
-            .host_tools
+            .computer_tools
             .read(cx)
             .session(Tool::Terminal)
             .is_some_and(|(_, running)| running)
     });
     let terminal = view.read_with(cx, |s, cx| {
         s.context
-            .host_tools
+            .computer_tools
             .read(cx)
             .session(Tool::Terminal)
             .unwrap()
@@ -392,12 +392,12 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
         draw(cx);
         assert!(cx.debug_bounds("host-tools").is_some());
         view.read_with(cx, |s, cx| {
-            assert!(s.context.host_tools.read(cx).drawer_skin.is_some())
+            assert!(s.context.computer_tools.read(cx).drawer_skin.is_some())
         });
         use_afterglow(&view, cx, false);
         let original_id = terminal.entity_id();
         view.read_with(cx, |s, cx| {
-            let tools = s.context.host_tools.read(cx);
+            let tools = s.context.computer_tools.read(cx);
             assert!(tools.drawer_skin.is_none());
             assert_eq!(
                 tools.session(Tool::Terminal).unwrap().0.entity_id(),
@@ -502,13 +502,13 @@ fn check_remote_folder(cx: &mut TestAppContext, custom: bool) {
                 .tools_target(&folder)
                 .is_none()
         );
-        assert!(s.context.host_tools.read(cx).tools().is_empty());
+        assert!(s.context.computer_tools.read(cx).tools().is_empty());
         assert!(!s.agent.sessions.read(cx).chat_visible(cx));
         assert!(s.explorer.session.read(cx).workspace().is_none());
         assert!(s.explorer.session.read(cx).tree().roots.is_empty());
         assert!(
             s.context
-                .host_tools
+                .computer_tools
                 .read(cx)
                 .session(Tool::Terminal)
                 .is_none()

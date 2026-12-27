@@ -220,8 +220,8 @@ async fn complete_managed(
             "This conversation is too large. Start a new conversation. Reference: {request_id}"
         ));
     }
-    if let Some((access, binding)) = account.server() {
-        return complete_host(
+    if let Some((access, binding)) = account.server_model_access() {
+        return complete_with_model_token(
             account,
             access,
             binding,
@@ -333,9 +333,9 @@ const REFUSAL_BYTES: usize = 64 * 1024;
 /// route, sent with the Server's model token, never a person's credential. A
 /// refused token is replaced once (a request refused for its token was
 /// never charged); nothing else is replayed.
-async fn complete_host(
+async fn complete_with_model_token(
     account: &dyn crate::agent::model_connections::ComputeAccount,
-    access: std::sync::Arc<crate::agent::model_connections::server_access::ServerAccess>,
+    access: std::sync::Arc<crate::agent::model_connections::server_compute::ServerModelAccess>,
     binding: po_transport::auth::model::Binding,
     body: Value,
     request_id: String,

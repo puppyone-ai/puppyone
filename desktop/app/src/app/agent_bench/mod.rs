@@ -277,8 +277,9 @@ impl AgentBenchLauncher {
             },
         )
         .detach();
-        let local_host = crate::features::computers::local_server(cx);
-        cx.observe(&local_host, |s, _, cx| s.prewarm_active_models(cx)).detach();
+        let local_server = crate::features::computers::local_server(cx);
+        cx.observe(&local_server, |s, _, cx| s.prewarm_active_models(cx))
+            .detach();
         let book = agent_model_book(cx);
         cx.observe(&book, |s, book, cx| {
             let book = book.read(cx);

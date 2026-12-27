@@ -176,15 +176,15 @@ impl AgentTurnCoordinator {
             || session.turn_starting()
             || session.interrupting_turn_id().is_some()
         {
-            // Channel 1 can wait in Core even when a CLI has no native
+            // Channel 1 can wait in the Agent engine even when a CLI has no native
             // queue: the adapter only sees a start after confirmed idle.
-            let host_queue = sender.is_owner_channel()
+            let owner_queue = sender.is_owner_channel()
                 && self
                     .runtime
                     .store()
                     .require_resume_owner(sender, &session)
                     .is_ok();
-            if !host_queue && !session.capability("queue") {
+            if !owner_queue && !session.capability("queue") {
                 return Err(AgentError::new(
                     "An Agent turn is already running or stopping.",
                 ));

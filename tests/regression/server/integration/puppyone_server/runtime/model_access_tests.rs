@@ -58,7 +58,7 @@ fn on_a_persons_computer_the_apps_person_is_billed_as_they_allow() {
         None,
     );
     let slot: ServerSlot = Arc::new(Mutex::new(Arc::downgrade(&service)));
-    let access = server_access(
+    let access = server_model_access(
         &config(temp.path(), false, None),
         FileKeys::shared(key_dir(temp.path())),
         slot,
@@ -122,7 +122,7 @@ fn a_cloud_computer_bills_its_owner_with_a_token_it_signs_for_itself() {
     std::fs::create_dir(&workspace).unwrap();
     provision_at(temp.path(), &workspace, &api);
 
-    let access = server_access(
+    let access = server_model_access(
         &config(temp.path(), true, Some(&api)),
         FileKeys::shared(key_dir(temp.path())),
         ServerSlot::default(),
@@ -156,7 +156,7 @@ fn a_device_of_another_deployment_is_not_billed() {
     let workspace = temp.path().join("workspace");
     std::fs::create_dir(&workspace).unwrap();
     provision_at(temp.path(), &workspace, &api);
-    let access = server_access(
+    let access = server_model_access(
         &config(
             temp.path(),
             true,

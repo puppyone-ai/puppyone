@@ -1076,12 +1076,12 @@ impl AgentEngineDriver {
     fn bind_snapshot(
         &self,
         folder_id: &str,
-        host_session_id: &str,
+        server_session_id: &str,
         root_str: &str,
         snapshot: Box<SessionSnapshot>,
     ) -> Result<BoundSession, SessionPortError> {
         let runtime_id = Self::snapshot_runtime(&snapshot)?.to_owned();
-        if snapshot.session.id != host_session_id {
+        if snapshot.session.id != server_session_id {
             return Err(SessionPortError::conflict(
                 "The Server opened a different chat.",
             ));
@@ -1194,11 +1194,11 @@ impl AgentEngineDriver {
     fn ensure_session(
         &self,
         folder_id: &str,
-        host_session_id: &str,
+        server_session_id: &str,
         root_str: &str,
         ctx: &ServerExecutionContext,
     ) -> Result<BoundSession, SessionPortError> {
-        let key = (folder_id.to_owned(), host_session_id.to_owned());
+        let key = (folder_id.to_owned(), server_session_id.to_owned());
         let existing = self.sessions.lock().unwrap().get(&key).cloned();
         if let Some(bound) = &existing {
             if bound.root_path != root_str
@@ -1220,7 +1220,7 @@ impl AgentEngineDriver {
         // restart) must never turn a continuation into a new conversation.
         let resumed = self.request(AgentRequest::ResumeSession(ResumeSession {
             root_path: root_str.to_owned(),
-            session_id: Some(host_session_id.to_owned()),
+            session_id: Some(server_session_id.to_owned()),
             runtime_id: ctx.turn.provider_id.clone(),
             ..ResumeSession::default()
         }))?;
@@ -1230,7 +1230,7 @@ impl AgentEngineDriver {
             ));
         };
         let runtime = Self::snapshot_runtime(&resumed)?;
-        if resumed.session.id != host_session_id
+        if resumed.session.id != server_session_id
             || ctx
                 .turn
                 .provider_id
@@ -1241,7 +1241,7 @@ impl AgentEngineDriver {
                 "The resumed chat changed identity.",
             ));
         }
-        self.bind_snapshot(folder_id, host_session_id, root_str, resumed)
+        self.bind_snapshot(folder_id, server_session_id, root_str, resumed)
     }
 
     fn collect_turn_references(

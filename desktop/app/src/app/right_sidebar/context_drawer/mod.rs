@@ -142,7 +142,7 @@ impl ContextDrawer {
             .detach();
         cx.observe(&context.source_control, |_, _, cx| cx.notify())
             .detach();
-        cx.observe(&context.host_tools, |_, _, cx| cx.notify())
+        cx.observe(&context.computer_tools, |_, _, cx| cx.notify())
             .detach();
         cx.observe(&preferences, |s, _, cx| {
             s.sync_skin(cx);
@@ -274,7 +274,7 @@ impl ContextDrawer {
             CloudHistory,
             changed(History) || changed(Record)
         );
-        bind!(host_tools, ComputerTools, changed(ComputerTools));
+        bind!(computer_tools, ComputerTools, changed(ComputerTools));
         // All ADE monitors measure their native viewport inline, including the
         // official skin. A custom Screen layout can still place its own controls.
         bind!(machine_screen, Screen, true);
@@ -642,7 +642,7 @@ impl Render for ContextDrawer {
                 .size_full()
                 .pl(seam_inset)
                 .bg(self.surface_bg(cx))
-                .child(self.context.host_tools.clone())
+                .child(self.context.computer_tools.clone())
                 .into_any_element();
         }
         use po_ui_templates::surface::{Region, Slot};

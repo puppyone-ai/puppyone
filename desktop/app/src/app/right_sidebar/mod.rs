@@ -218,7 +218,7 @@ impl RightSidebar {
                 bench.clone(),
                 context.source_control.clone(),
                 context.cloud_history.clone(),
-                context.host_tools.clone(),
+                context.computer_tools.clone(),
                 if is_agent {
                     Surface::Agent
                 } else {
@@ -308,7 +308,7 @@ impl RightSidebar {
         .detach();
         cx.observe(&context.source_control, |_, _, cx| cx.notify())
             .detach();
-        cx.observe(&context.host_tools, |_, _, cx| cx.notify())
+        cx.observe(&context.computer_tools, |_, _, cx| cx.notify())
             .detach();
         cx.observe(&context.machine_screen, |s, _, cx| {
             let fell_back = s.guard_screen_surface(cx);
@@ -1125,18 +1125,18 @@ impl RightSidebar {
 
     /// A tool of the other computer's folder: close it when it shows, else
     /// show it (`DeviceFolderHeaderActions`).
-    pub fn toggle_host_tool(
+    pub fn toggle_computer_tool(
         &mut self,
         tool: crate::features::computers::Tool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.shows_host_tool(tool, cx) {
+        if self.shows_computer_tool(tool, cx) {
             return self.set_open(false, cx);
         }
         let shown = self
             .context
-            .host_tools
+            .computer_tools
             .update(cx, |h, cx| h.show(tool, window, cx));
         if shown {
             self.settings = None;
@@ -1147,12 +1147,13 @@ impl RightSidebar {
         cx.notify();
     }
 
-    pub fn shows_host_tool(&self, tool: crate::features::computers::Tool, cx: &App) -> bool {
-        self.shows(Surface::ComputerTools, cx) && self.context.host_tools.read(cx).tool == Some(tool)
+    pub fn shows_computer_tool(&self, tool: crate::features::computers::Tool, cx: &App) -> bool {
+        self.shows(Surface::ComputerTools, cx)
+            && self.context.computer_tools.read(cx).tool == Some(tool)
     }
 
     /// The other computer's folder left: its tools close with it.
-    pub fn leave_host_tools(&mut self, cx: &mut Context<Self>) {
+    pub fn leave_computer_tools(&mut self, cx: &mut Context<Self>) {
         if self.surface == Surface::ComputerTools {
             self.set_open(false, cx);
             self.surface = if self.is_agent_shell() {
