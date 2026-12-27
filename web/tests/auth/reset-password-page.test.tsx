@@ -14,12 +14,14 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/reset-password',
   useRouter: () => ({ push: mocks.push }),
 }));
 
 vi.mock('@/contexts/AccountProvider', () => ({
   useAuth: () => ({
     session: mocks.auth.session,
+    userId: mocks.auth.session ? 'recovery-owner' : null,
     isAuthReady: mocks.auth.isAuthReady,
     updatePassword: mocks.updatePassword,
     endRecoverySession: mocks.endRecoverySession,
@@ -30,12 +32,13 @@ vi.mock('@/components/loading', () => ({
   InlineLoading: ({ label }: { label?: string }) => <span>{label ?? 'Loading'}</span>,
 }));
 
+import { AccountQueries } from '@/contexts/AccountQueries';
 import ResetPasswordPage from '@/app/reset-password/page';
 
 function mount() {
   return render(
     <StrictMode>
-      <ResetPasswordPage />
+      <AccountQueries><ResetPasswordPage /></AccountQueries>
     </StrictMode>
   );
 }
@@ -119,7 +122,7 @@ describe('/reset-password page', () => {
     rerenderPage = () =>
       view.rerender(
         <StrictMode>
-          <ResetPasswordPage />
+          <AccountQueries><ResetPasswordPage /></AccountQueries>
         </StrictMode>
       );
 

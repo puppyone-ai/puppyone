@@ -21,7 +21,10 @@ import { isTaskCompletionKey } from '@/lib/tasks/invalidation';
 
 const identity = vi.hoisted(() => ({ userId: 'account-a' as string | null, projectId: 'p' }));
 vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: identity.userId, session: identity.userId ? { revision: 1 } : null }) }));
-vi.mock('next/navigation', () => ({ useParams: () => ({ projectId: identity.projectId }) }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/workspace',
+  useParams: () => ({ projectId: identity.projectId }),
+}));
 vi.mock('@/client/application/imports/tasks', async original => ({ ...await original<object>(), batchGetETLTaskStatus: vi.fn(), cancelETLTask: vi.fn() }));
 vi.mock('@/client/application/repository/published', async original => ({ ...await original<object>(), listDir: vi.fn() }));
 vi.mock('@/client/application/imports/uploads', () => ({ uploadFiles: vi.fn() }));
