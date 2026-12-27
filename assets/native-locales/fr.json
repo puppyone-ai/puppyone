@@ -1205,6 +1205,7 @@
   "puppytwo.machine.thisMac": "Ce Mac",
   "puppytwo.pane.close": "Fermer",
   "puppytwo.pane.closeTerminal": "Fermer le terminal",
+  "puppytwo.pane.copyChatId": "Copier l’identifiant de la discussion",
   "puppytwo.pane.dragToMove": "Glisser pour déplacer",
   "puppytwo.pane.restartTerminal": "Redémarrer",
   "puppytwo.pane.splitDown": "Scinder en bas",

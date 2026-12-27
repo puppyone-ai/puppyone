@@ -1205,6 +1205,7 @@
   "puppytwo.machine.thisMac": "Dieser Mac",
   "puppytwo.pane.close": "Schließen",
   "puppytwo.pane.closeTerminal": "Terminal schließen",
+  "puppytwo.pane.copyChatId": "Chat-ID kopieren",
   "puppytwo.pane.dragToMove": "Zum Verschieben ziehen",
   "puppytwo.pane.restartTerminal": "Neu starten",
   "puppytwo.pane.splitDown": "Unten teilen",

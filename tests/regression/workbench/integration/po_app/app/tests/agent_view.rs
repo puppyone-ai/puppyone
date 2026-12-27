@@ -9331,9 +9331,23 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     assert!(cx.debug_bounds(key("location")).is_none());
     let chat_bar = cx.debug_bounds(key("bar")).unwrap();
     assert_eq!(chat_bar.size.height, px(48.));
-    let menu = cx.debug_bounds(key("menu")).unwrap();
-    assert_eq!(menu.center().y, chat_bar.center().y);
-    cx.simulate_click(menu.center(), Modifiers::none());
+    assert!(cx.debug_bounds(key("menu")).is_none());
+    let name = cx.debug_bounds(key("name")).unwrap();
+    let title = point(name.left() + px(16.), name.center().y);
+    cx.simulate_mouse_move(title, None, Modifiers::none());
+    draw(cx);
+    let copy = cx.debug_bounds(key("copy-chat-id")).expect("hovering the chat title offers its ID");
+    assert_eq!(copy.center().y, chat_bar.center().y);
+    cx.simulate_click(copy.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("thread-Region view".to_owned())
+    );
+    assert!(cx.debug_bounds("workbench-menu-close-tab").is_none());
+    cx.simulate_mouse_down(title, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(title, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
     assert!(cx.debug_bounds("workbench-menu-close-tab").is_some());
