@@ -170,6 +170,7 @@ pub struct ServerSsh {
     pub authorities: Arc<dyn Authorities>,
     pub folders: Arc<dyn Folders>,
     pub files: Option<Arc<dyn FilesServer>>,
+    pub(crate) file_activity: Option<crate::files::channel::FileActivity>,
     pub execution: Option<Arc<dyn Execution>>,
     /// The folders' Git, where this computer can run it.
     pub git: Option<Arc<dyn super::git::GitServer>>,
@@ -221,6 +222,7 @@ impl ServerSsh {
         files: Option<po_server_ports::files::FilesModule>,
     ) -> Self {
         Self {
+            file_activity: None,
             files: files.map(|module| (module.open)(folders.clone())),
             identity,
             authorities,

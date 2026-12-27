@@ -133,11 +133,30 @@ impl SettingsWorkspaceSurface {
                     }),
             )
         });
+        #[cfg(any(target_os = "macos", windows))]
+        let background = crate::app::background::enabled(cx).map(|on| {
+            let prefs = self.preferences.clone();
+            let store = prefs.read(cx);
+            let disabled = !store.loaded || store.error.is_some();
+            let label = tr("native.tray.background");
+            SettingRow::new(label).control(
+                Switch::new("run-in-background", label)
+                    .tooltip(tr("native.tray.hint"))
+                    .checked(on)
+                    .disabled(disabled)
+                    .on_change(move |on, _, cx| {
+                        prefs.update(cx, |s, cx| s.change(|p| p.run_in_background = on, cx))
+                    }),
+            )
+        });
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let background = None::<SettingRow>;
         SettingsSection::new(tr(Page::General.title()))
             .child(
                 SettingsList::new()
                     .lead(true)
                     .child(SettingRow::new(tr("settings.language.selectorLabel")).control(language))
+                    .children(background)
                     .child(SettingRow::new(tr("settings.general.version")).control(version_value))
                     .child(auto_download)
                     .children(updates),

@@ -42,3 +42,15 @@ fn the_last_folder_or_file_on_the_command_line_is_the_target() {
     assert_eq!(parsed.target, Some(root.join("notes")));
     assert_eq!(parsed.open, Some(PathBuf::from("README.md")));
 }
+
+#[test]
+fn explicit_quit_wins_over_the_tray_and_a_missing_tray_uses_platform_policy() {
+    for platform in [false, true] {
+        assert_eq!(last_close_policy(false, None, platform), platform);
+        assert!(!last_close_policy(false, Some(true), platform));
+        assert!(last_close_policy(false, Some(false), platform));
+        for setting in [None, Some(true), Some(false)] {
+            assert!(last_close_policy(true, setting, platform));
+        }
+    }
+}

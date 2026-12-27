@@ -24,7 +24,7 @@ doctest = false
 po-server-runtime = { path = "../../server/runtime" }
 syn = { version = "2", features = ["full", "parsing"] }
 po-contracts = { path = "../../shared/rust/contracts" }
-po-platform = { path = "../../shared/rust/platform", features = ["desktop-video"] }
+po-platform = { path = "../../shared/rust/platform", features = ["desktop-video", "desktop-tray"] }
 po-theme = { path = "../../shared/rust/theme" }
 po-provider-catalog = { path = "../../agent/provider-catalog" }
 po-client = { path = "../../client", features = ["screen-webrtc"] }

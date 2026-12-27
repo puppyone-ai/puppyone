@@ -163,3 +163,27 @@ fn a_headless_profile_without_files_fails_before_opening_control() {
     let (socket, token) = control::paths(&state_dir(temp.path()));
     assert!(!socket.exists() && !token.exists());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn desktop_login_preserves_server_entries_and_respects_installation_ownership() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let program = Path::new("/Applications/PuppyOne.app/Contents/MacOS/PuppyOne");
+    let previous = Autostart::new(home, program);
+    assert!(previous.set(true));
+    let legacy = Autostart::desktop(home, program);
+    assert!(legacy.enabled());
+    assert!(!legacy.starts_desktop());
+    assert!(!legacy.set(false));
+    let tray = Autostart::desktop(home, program);
+    assert!(tray.starts_desktop());
+    assert!(tray.set(true));
+    assert!(Autostart::desktop(home, program).enabled());
+    let other = Autostart::desktop(home, Path::new("/another/installation"));
+    assert!(!other.set(true));
+    assert!(!other.set(false));
+    assert!(tray.enabled());
+    assert!(!tray.set(false));
+    assert!(!is_server_argument(BACKGROUND_ARGUMENT));
+}

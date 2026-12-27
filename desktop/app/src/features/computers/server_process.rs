@@ -41,7 +41,7 @@ pub(super) fn autostart() -> Option<Autostart> {
     }
     let program = std::env::current_exe().ok()?;
     let home = crate::platform::paths::home_dir();
-    Some(Autostart::new(&home, &program)).filter(|a| a.supported())
+    Some(Autostart::desktop(&home, &program)).filter(|a| a.supported())
 }
 
 /// The Server build this App expects: the one it ships.

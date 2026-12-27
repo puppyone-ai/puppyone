@@ -86,3 +86,37 @@ async fn the_files_channel_carries_requests_errors_and_watches() {
         .unwrap_err();
     assert_eq!(lost.code, "network_unavailable");
 }
+
+#[tokio::test]
+async fn remote_activity_reports_only_successful_file_reads_and_writes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    let files = Arc::new(FileService::new(Arc::new(One(root))));
+    let (host, access) = tokio::io::duplex(64 * 1024);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let served = tokio::spawn(serve_files(
+        host,
+        files,
+        None,
+        "f".into(),
+        Arc::new(|_| true),
+        false,
+        Some(Arc::new(move |write| tx.send(write).unwrap())),
+    ));
+    let client = FilesClient::new(access);
+    let read = Request::Read { path: "file.md".into() };
+    assert!(client.request(&read).await.is_err());
+    assert!(rx.try_recv().is_err());
+    let write = Request::Write {
+        path: "file.md".into(),
+        content_base64: "TWFj".into(),
+        expected_revision: Some(None),
+    };
+    client.request(&write).await.unwrap();
+    assert!(rx.try_recv().unwrap());
+    assert!(client.request(&write).await.is_err());
+    assert!(rx.try_recv().is_err());
+    client.request(&read).await.unwrap();
+    assert!(!rx.try_recv().unwrap());
+    served.abort();
+}
