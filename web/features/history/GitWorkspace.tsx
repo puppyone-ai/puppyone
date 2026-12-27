@@ -20,7 +20,7 @@ import {
 import { buildRiskyDeleteItems } from '@/features/history/components/items/riskyDeleteKind';
 import { formatOperatorLabel, formatScopeLabel, getTrackInfo, parseOperator, scopeIncludesCommit, scopeLineage } from '@/features/history/historyPresentation';
 import { useHistoryReconciliation } from '@/features/history/useHistoryReconciliation';
-import { useSessionValue } from '@/features/workspace/session';
+import { useSessionValue } from '@/contexts/workspace/session';
 import {
   getProjectHistory
 } from '@/client/application/repository/published';

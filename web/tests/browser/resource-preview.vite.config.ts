@@ -15,7 +15,7 @@ export default defineConfig({
     { find: 'next/navigation', replacement: ports },
     { find: '@/lib/hooks/useData', replacement: ports },
     { find: '@/contexts/AccountProvider', replacement: ports },
-    { find: '@/features/workspace/navigation', replacement: ports },
+    { find: '@/contexts/workspace/navigation', replacement: ports },
     { find: '@/client/application/repository/preview', replacement: ports },
     { find: '@/client/application/projects/catalog', replacement: ports },
     { find: '@', replacement: root },

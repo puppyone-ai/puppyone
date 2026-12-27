@@ -4,7 +4,7 @@
 import '@/shared-ui/src/styles/editor.css';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EditorView } from '@codemirror/view';
-import { preserveMarkdownScroll } from '@/features/files/editor/preserveMarkdownScroll';
+import { preserveMarkdownScroll } from '@/lib/preserveMarkdownScroll';
 import { MarkdownCodeMirrorEditor } from '@/shared-ui/src/editor/markdown/MarkdownCodeMirrorEditor';
 
 export type MarkdownViewMode = 'wysiwyg' | 'source';

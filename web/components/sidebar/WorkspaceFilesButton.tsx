@@ -1,7 +1,7 @@
 'use client';
 
 import { FolderTree } from 'lucide-react';
-import { useWorkspaceActions, useWorkspaceNavigation } from '@/features/workspace/responsive';
+import { useWorkspaceActions, useWorkspaceNavigation } from '@/contexts/workspace/responsive';
 
 export function WorkspaceFilesButton() {
   const open = useWorkspaceNavigation(state => state.filesOpen);

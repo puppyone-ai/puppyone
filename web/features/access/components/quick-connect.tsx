@@ -1,6 +1,6 @@
 'use client';
 
-import { useWorkspaceRouter } from '@/features/workspace/navigation';
+import { useWorkspaceRouter } from '@/contexts/workspace/navigation';
 
 /**
  * Quick-Connect — per-provider "how do I use this access point?" body.

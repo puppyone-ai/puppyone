@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAdeRuntime } from '../store/adeRuntime';
-import { useOptionalWorkspaceNavigation } from '@/features/workspace/navigation';
+import { useOptionalWorkspaceNavigation } from '@/contexts/workspace/navigation';
 import { domButtonBit, mapPointer, type ScreenInputState } from '@/client/application/screen/screenRuntime';
 import { ScreenActivateView, ScreenOverlayNotices, ScreenToolbar } from './ScreenChrome';
 import {

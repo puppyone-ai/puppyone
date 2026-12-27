@@ -1,7 +1,7 @@
 'use client';
 
-import { filesHref, useWorkspaceLocation, useWorkspaceNavigation } from '@/features/workspace/navigation';
-import { useSessionValue } from '@/features/workspace/session';
+import { filesHref, useWorkspaceLocation, useWorkspaceNavigation } from '@/contexts/workspace/navigation';
+import { useSessionValue } from '@/contexts/workspace/session';
 import { useCallback, useEffect } from 'react';
 import { usePathResolver } from './usePathResolver';
 

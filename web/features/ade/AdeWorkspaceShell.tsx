@@ -1,7 +1,7 @@
 'use client';
 
 import { overviewEnabled } from './store/overview';
-import type { WorkspaceLocation } from '@/features/workspace/navigation/routes';
+import type { WorkspaceLocation } from '@/contexts/workspace/navigation/routes';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';

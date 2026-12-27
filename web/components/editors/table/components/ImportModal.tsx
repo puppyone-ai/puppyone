@@ -1,6 +1,6 @@
 'use client';
 
-import { useWorkspaceRouter } from '@/features/workspace/navigation';
+import { useWorkspaceRouter } from '@/contexts/workspace/navigation';
 
 import React, {
   useState,

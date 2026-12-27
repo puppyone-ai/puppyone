@@ -7,7 +7,7 @@ import { InlineLoading } from '@/components/loading';
 import { TreeDisclosureMarker } from '@/components/ui/TreeDisclosureMarker';
 import { useContentNodes } from '@/lib/hooks/useData';
 import { sortNodes, type NodeInfo } from '@/client/application/repository/published';
-import { FileGlyphIcon } from '@/lib/fileIcons';
+import { FileGlyphIcon } from '@/components/files/FileIcons';
 import { T } from '@/features/access/lib/tokens';
 
 const ROW_HEIGHT = 30;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WORKSPACE_INPUT, resolveWorkspaceLayout, type WorkspaceLayoutInput } from '@/features/workspace/paneLayout';
-import { createWorkspaceLayoutStore } from '@/features/workspace/layoutStore';
+import { DEFAULT_WORKSPACE_INPUT, resolveWorkspaceLayout, type WorkspaceLayoutInput } from '@/contexts/workspace/paneLayout';
+import { createWorkspaceLayoutStore } from '@/contexts/workspace/layoutStore';
 import { getWorkspaceSegments } from '@/features/workspace/WorkspaceLayoutFrame';
 
 function input(width: number, patch: Partial<WorkspaceLayoutInput> = {}): WorkspaceLayoutInput {

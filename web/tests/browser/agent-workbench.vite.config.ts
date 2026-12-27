@@ -8,7 +8,7 @@ export default defineConfig({
   root,
   define: { 'process.env.NEXT_PUBLIC_API_URL': JSON.stringify('http://localhost:9090') },
   resolve: { alias: [
-    ...['@/contexts/AccountProvider', '@/contexts/AgentContext', '@/lib/hooks/useOnboarding', '@/lib/hooks/useData', '@/client/browser/http']
+    ...['@/contexts/AccountProvider', '@/contexts/AgentContext', '@/contexts/OnboardingContext.tsx', '@/lib/hooks/useData', '@/client/browser/http']
       .map(find => ({ find, replacement: ports })),
     { find: '@', replacement: root },
     ...desktopAliases,

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { FileTypeIcon } from '@/features/files/components/explorer/ExplorerTreeRow';
-import { FileGlyphIcon } from '@/lib/fileIcons';
+import { FileGlyphIcon } from '@/components/files/FileIcons';
 
 const kinds = [
   'json', 'markdown', 'html', 'pdf', 'image', 'audio',

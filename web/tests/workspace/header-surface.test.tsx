@@ -1,9 +1,9 @@
-import { WorkspaceNavigationProvider } from '@/features/workspace/navigation';
-import { ResponsiveWorkspaceProvider } from '@/features/workspace/responsive';
+import { WorkspaceNavigationProvider } from '@/contexts/workspace/navigation';
+import { ResponsiveWorkspaceProvider } from '@/contexts/workspace/responsive';
 import { act, fireEvent, render as renderUI, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProjectHeaderBreadcrumbs, ProjectsHeader } from '@/components/ProjectsHeader';
-import { ProjectSessionProvider } from '@/features/workspace/session';
+import { ProjectSessionProvider } from '@/contexts/workspace/session';
 import { FileViewerHeaderActions } from '@/features/files/components/FileViewerHeaderActions';
 
 const router = { push: vi.fn(), prefetch: vi.fn() };

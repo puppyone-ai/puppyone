@@ -5,7 +5,7 @@ import { type MarkdownViewMode } from '@/components/editors/markdown';
 import type { CsvViewMode } from '@/components/editors/spreadsheet/CsvTableViewer';
 import { PageLoading } from '@/components/loading';
 import { isTextLikeCategory, resolveFormat } from '@/lib/fileFormats';
-import { FileViewer } from '@/lib/viewers/FileViewer';
+import { FileViewer } from '@/components/viewers/FileViewer';
 import dynamic from 'next/dynamic';
 
 // Loaded on demand — only when user opens a GitHub-connected node.

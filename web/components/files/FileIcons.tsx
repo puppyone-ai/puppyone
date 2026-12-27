@@ -1,123 +1,7 @@
 import React from 'react';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { TreeDisclosureMarker } from '@/components/ui/TreeDisclosureMarker';
-
-export type FileVisualKind =
-  | 'folder'
-  | 'json'
-  | 'markdown'
-  | 'html'
-  | 'pdf'
-  | 'image'
-  | 'audio'
-  | 'video'
-  | 'spreadsheet'
-  | 'archive'
-  | 'code'
-  | 'text'
-  | 'file';
-
-const EXTENSION_KIND: Record<string, FileVisualKind> = {
-  json: 'json',
-  jsonl: 'json',
-  md: 'markdown',
-  mdx: 'markdown',
-  markdown: 'markdown',
-  html: 'html',
-  htm: 'html',
-  xhtml: 'html',
-  pdf: 'pdf',
-  jpg: 'image',
-  jpeg: 'image',
-  png: 'image',
-  gif: 'image',
-  webp: 'image',
-  svg: 'image',
-  avif: 'image',
-  heic: 'image',
-  mp3: 'audio',
-  wav: 'audio',
-  m4a: 'audio',
-  aac: 'audio',
-  flac: 'audio',
-  ogg: 'audio',
-  opus: 'audio',
-  mp4: 'video',
-  mov: 'video',
-  webm: 'video',
-  avi: 'video',
-  mkv: 'video',
-  csv: 'spreadsheet',
-  tsv: 'spreadsheet',
-  xls: 'spreadsheet',
-  xlsx: 'spreadsheet',
-  zip: 'archive',
-  rar: 'archive',
-  '7z': 'archive',
-  tar: 'archive',
-  gz: 'archive',
-  tgz: 'archive',
-  js: 'code',
-  jsx: 'code',
-  ts: 'code',
-  tsx: 'code',
-  css: 'code',
-  scss: 'code',
-  py: 'code',
-  rb: 'code',
-  go: 'code',
-  rs: 'code',
-  java: 'code',
-  c: 'code',
-  cpp: 'code',
-  h: 'code',
-  sh: 'code',
-  yml: 'code',
-  yaml: 'code',
-  xml: 'code',
-  toml: 'code',
-  txt: 'text',
-  log: 'text',
-};
-
-const KIND_ACCENT: Record<FileVisualKind, string> = {
-  folder: 'var(--po-file-accent-default)',
-  json: 'var(--po-file-accent-json)',
-  markdown: 'var(--po-file-accent-markdown)',
-  html: 'var(--po-file-accent-html)',
-  pdf: 'var(--po-file-accent-pdf)',
-  image: 'var(--po-file-accent-image)',
-  audio: 'var(--po-file-accent-audio)',
-  video: 'var(--po-file-accent-video)',
-  spreadsheet: 'var(--po-file-accent-sheet)',
-  archive: 'var(--po-file-accent-pdf)',
-  code: 'var(--po-file-accent-code)',
-  text: 'var(--po-file-accent-default)',
-  file: 'var(--po-file-accent-default)',
-};
-
-export function getFileExtension(name: string): string | null {
-  const match = /\.([^./]{1,12})$/.exec(name.trim());
-  return match ? match[1].toLowerCase() : null;
-}
-
-export function getFileVisualKind(name: string, type?: string | null): FileVisualKind {
-  if (type === 'folder') return 'folder';
-  if (type === 'json') return 'json';
-  if (type === 'markdown') return 'markdown';
-  if (type === 'html') return 'html';
-  if (type === 'pdf') return 'pdf';
-  if (type === 'image') return 'image';
-  if (type === 'audio') return 'audio';
-  if (type === 'video') return 'video';
-
-  const ext = getFileExtension(name);
-  return ext && EXTENSION_KIND[ext] ? EXTENSION_KIND[ext] : 'file';
-}
-
-export function getFileAccent(kind: FileVisualKind): string {
-  return KIND_ACCENT[kind];
-}
+import { getFileAccent, getFileExtension, getFileVisualKind, type FileVisualKind } from '@/lib/fileVisualKind';
 
 function DocShell({
   size,
@@ -370,7 +254,7 @@ export function FilePreviewIcon({
             height: '100%',
             overflow: 'hidden',
             color: kind === 'json' ? 'var(--po-file-accent-json)' : 'var(--po-text-muted)',
-            fontFamily: kind === 'json' ? 'var(--po-font-sans)' : 'var(--po-font-sans)',
+            fontFamily: 'var(--po-font-sans)',
             fontSize: Math.max(4, size * 0.078),
             lineHeight: 1.45,
             whiteSpace: 'pre-wrap',
@@ -410,65 +294,81 @@ export function FileGlyphIcon({
 
   return (
     <svg width={size} height={size} viewBox="0 0 18 18" fill="none" aria-hidden>
-      {kind === 'audio' ? (
-        <>
-          <path d="M2.6 10.9V7.1h2.25L8.7 4.35v9.3L4.85 10.9H2.6Z" fill={color} />
-          <path d="M10.8 6.55c1.05 1.1 1.05 2.8 0 3.9" stroke={color} strokeWidth="1.45" strokeLinecap="round" />
-          <path d="M12.95 5.05c1.8 1.95 1.8 5.9 0 7.9" stroke={color} strokeWidth="1.25" strokeLinecap="round" opacity="0.78" />
-        </>
-      ) : kind === 'image' ? (
-        <>
-          <rect x="2.75" y="3.75" width="12.5" height="10.5" rx="1.25" stroke={color} strokeWidth="1.45" />
-          <path d="M3.8 12.5 6.35 9.65l2.05 2.1 2.35-3.05 3.35 3.8" stroke={color} strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
-          <rect x="10.85" y="5.6" width="2" height="2" rx="0.35" fill={color} />
-        </>
-      ) : kind === 'html' || kind === 'code' ? (
-        <>
-          <path d="m7.05 5.15-3.5 3.75 3.5 3.75" stroke={color} strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="m10.95 5.15 3.5 3.75-3.5 3.75" stroke={color} strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
-          {kind === 'html' && <path d="M9.95 4.95 8.05 12.9" stroke={color} strokeWidth="1.35" strokeLinecap="round" opacity="0.86" />}
-        </>
-      ) : kind === 'json' ? (
+      {glyphArtwork(kind, color)}
+    </svg>
+  );
+}
+
+function glyphArtwork(kind: FileVisualKind, color: string) {
+  if (kind === 'audio') {
+    return (
+      <>
+        <path d="M2.6 10.9V7.1h2.25L8.7 4.35v9.3L4.85 10.9H2.6Z" fill={color} />
+        <path d="M10.8 6.55c1.05 1.1 1.05 2.8 0 3.9" stroke={color} strokeWidth="1.45" strokeLinecap="round" />
+        <path d="M12.95 5.05c1.8 1.95 1.8 5.9 0 7.9" stroke={color} strokeWidth="1.25" strokeLinecap="round" opacity="0.78" />
+      </>
+    );
+  }
+  if (kind === 'image') {
+    return (
+      <>
+        <rect x="2.75" y="3.75" width="12.5" height="10.5" rx="1.25" stroke={color} strokeWidth="1.45" />
+        <path d="M3.8 12.5 6.35 9.65l2.05 2.1 2.35-3.05 3.35 3.8" stroke={color} strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
+        <rect x="10.85" y="5.6" width="2" height="2" rx="0.35" fill={color} />
+      </>
+    );
+  }
+  if (kind === 'html' || kind === 'code') {
+    return (
+      <>
+        <path d="m7.05 5.15-3.5 3.75 3.5 3.75" stroke={color} strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="m10.95 5.15 3.5 3.75-3.5 3.75" stroke={color} strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
+        {kind === 'html' && <path d="M9.95 4.95 8.05 12.9" stroke={color} strokeWidth="1.35" strokeLinecap="round" opacity="0.86" />}
+      </>
+    );
+  }
+  if (kind === 'json') {
+    return (
+      <text
+        x="9"
+        y="12.35"
+        textAnchor="middle"
+        fontSize="9.5"
+        fontWeight="800"
+        fontFamily="var(--po-font-sans)"
+        fill={color}
+      >
+        {'{}'}
+      </text>
+    );
+  }
+  return (
+    <>
+      <path
+        d="M5.1 2.75h5.65l2.6 2.65v8.5c0 .5-.4.9-.9.9h-7.35c-.5 0-.9-.4-.9-.9V3.65c0-.5.4-.9.9-.9Z"
+        fill="color-mix(in srgb, var(--po-file-icon-body) 65%, transparent)"
+        stroke={color}
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path d="M10.75 2.95v2.45h2.4" stroke={color} strokeWidth="1" strokeLinejoin="round" />
+      {kind === 'markdown' ? (
         <text
-          x="9"
-          y="12.35"
+          x="8.8"
+          y="12.3"
           textAnchor="middle"
-          fontSize="9.5"
-          fontWeight="800"
+          fontSize="7.6"
+          fontWeight="780"
           fontFamily="var(--po-font-sans)"
           fill={color}
         >
-          {'{}'}
+          M
         </text>
-      ) : (
-        <>
-          <path
-            d="M5.1 2.75h5.65l2.6 2.65v8.5c0 .5-.4.9-.9.9h-7.35c-.5 0-.9-.4-.9-.9V3.65c0-.5.4-.9.9-.9Z"
-            fill="color-mix(in srgb, var(--po-file-icon-body) 65%, transparent)"
-            stroke={color}
-            strokeWidth="1.2"
-            strokeLinejoin="round"
-          />
-          <path d="M10.75 2.95v2.45h2.4" stroke={color} strokeWidth="1" strokeLinejoin="round" />
-          {kind === 'markdown' ? (
-            <text
-              x="8.8"
-              y="12.3"
-              textAnchor="middle"
-              fontSize="7.6"
-              fontWeight="780"
-              fontFamily="var(--po-font-sans)"
-              fill={color}
-            >
-              M
-            </text>
-          ) : null}
-          {(kind === 'pdf' || kind === 'text' || kind === 'file' || kind === 'spreadsheet' || kind === 'archive') && (
-            <path d="M5.85 8.25h5.2M5.85 10.25h5.2M5.85 12.25h3.65" stroke={color} strokeWidth="1.05" strokeLinecap="round" opacity="0.9" />
-          )}
-        </>
+      ) : null}
+      {(kind === 'pdf' || kind === 'text' || kind === 'file' || kind === 'spreadsheet' || kind === 'archive') && (
+        <path d="M5.85 8.25h5.2M5.85 10.25h5.2M5.85 12.25h3.65" stroke={color} strokeWidth="1.05" strokeLinecap="round" opacity="0.9" />
       )}
-    </svg>
+    </>
   );
 }
 

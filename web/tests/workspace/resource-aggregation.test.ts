@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { transport } from './cloudTransport';
 import { createResourceDashboardApi, validateResourceDashboard, dashboardResourceKey, type ResourceDashboard } from '../../packages/cloud-core/src/endpoints/resourceDashboard';
 import { createActivityApi } from '../../packages/cloud-core/src/endpoints/activity';
-import { createProjectSession } from '@/features/workspace/session';
+import { createProjectSession } from '@/contexts/workspace/session';
 
 const summary = { resource_id: 'same', project_id: 'project/1', name: 'Same', path: '', status: 'active', direction: null, trigger: null, last_activity_at: null, created_at: null, error_message: null, usage_buckets: [] };
 const data: ResourceDashboard = {

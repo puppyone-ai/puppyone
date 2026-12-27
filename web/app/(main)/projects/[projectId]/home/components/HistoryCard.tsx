@@ -1,7 +1,7 @@
 'use client';
 
 import { useId } from 'react';
-import type { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
+import type { useWorkspaceRouter as useRouter } from '@/contexts/workspace/navigation';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { T } from '../lib/tokens';
 import { formatRelative } from '../lib/format';

@@ -17,7 +17,7 @@ interface OfficePreviewProps {
 
 /**
  * Lightweight Office document preview (.docx, .xlsx, .pptx, .ods, .odt, .odp)
- * powered by shared-ui's OfficeViewer. Lives in lib/viewers/ so registry.tsx
+ * powered by shared-ui's OfficeViewer. Lives in components/viewers/ so registry.tsx
  * keeps strict layered dependencies without importing application components.
  */
 export function OfficePreview({

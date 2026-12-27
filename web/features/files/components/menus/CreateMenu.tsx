@@ -1,6 +1,6 @@
 'use client';
 
-import { FileGlyphIcon } from '@/lib/fileIcons';
+import { FileGlyphIcon } from '@/components/files/FileIcons';
 import { APP_Z_INDEX } from '@/lib/zIndex';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { useLayoutEffect, useRef, useState } from 'react';

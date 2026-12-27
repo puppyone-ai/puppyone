@@ -15,7 +15,7 @@ import { runActive, runStopping } from '@/client/application/agent/types';
 import { AgentRunNotice } from '@/features/agent/components/AgentRunNotice';
 import { useMention } from '@/lib/hooks/useMention';
 import { useAgent } from '@/contexts/AgentContext';
-import { useOnboarding } from '@/lib/hooks/useOnboarding';
+import { useOnboarding } from '@/contexts/OnboardingContext.tsx';
 import { AgentChatEmptyState } from '@/components/chat/AgentChatChrome';
 import chatStyles from '@/components/chat/AgentChatSurface.module.css';
 import { AgentRuntimeHeader } from './AgentRuntimeHeader';

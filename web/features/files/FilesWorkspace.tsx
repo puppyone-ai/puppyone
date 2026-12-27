@@ -5,7 +5,7 @@ import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 
 import { CopyResourceLink } from '@/features/files/components/CopyResourceLink';
 
-import { useWorkspaceRouter } from '@/features/workspace/navigation';
+import { useWorkspaceRouter } from '@/contexts/workspace/navigation';
 
 /**
  * Data Page - File/Folder Browser & Node Editor
@@ -34,7 +34,7 @@ import { type McpToolPermissions } from '@/client/application/access/mcp';
 import { type AgentResource } from '@/features/files/components/views';
 
 import { useAgent } from '@/contexts/AgentContext';
-import { useOnboarding } from '@/lib/hooks/useOnboarding';
+import { useOnboarding } from '@/contexts/OnboardingContext.tsx';
 
 // Extracted hooks
 import { useDataGridController } from '@/features/files/hooks/useDataGridController';
@@ -49,7 +49,7 @@ import { useStructuredNodeData } from '@/features/files/hooks/useStructuredNodeD
 import {
   useEditorSaveSession,
   type EditorSaveNodeType,
-} from '@/lib/hooks/useEditorSaveSession';
+} from '@/features/files/hooks/useEditorSaveSession';
 import { useExternalFileDropCatcher } from '@/lib/hooks/useExternalFileDropCatcher';
 import { useProjectImportJobs } from '@/lib/hooks/useImportJobs';
 

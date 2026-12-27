@@ -17,7 +17,7 @@ import {
   DashboardLoadingSkeleton,
   DashboardView,
 } from '@/components/dashboard/DashboardView';
-import { useOnboarding } from '@/lib/hooks/useOnboarding';
+import { useOnboarding } from '@/contexts/OnboardingContext.tsx';
 import { nextUntitledProjectName } from '@/lib/projectNames';
 import { createProject } from '@/client/application/projects/catalog';
 import { getLastProjectId, rememberLastProject } from '@/lib/lastProject';

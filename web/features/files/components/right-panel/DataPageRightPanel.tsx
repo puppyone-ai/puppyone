@@ -1,6 +1,6 @@
 'use client';
 
-import { usePublishActiveFile } from '@/features/workspace/activeFile';
+import { usePublishActiveFile } from '@/contexts/workspace/activeFile';
 
 import { DocumentEditor } from '@/components/RightAuxiliaryPanel/DocumentEditor';
 import { PageLoading } from '@/components/loading';
@@ -10,7 +10,7 @@ import type { PanelState } from '@/features/files/usePanelStore';
 import {
   useEditorSaveSession,
   type EditorSaveNodeType,
-} from '@/lib/hooks/useEditorSaveSession';
+} from '@/features/files/hooks/useEditorSaveSession';
 import { getMcpEndpoint, type McpEndpoint } from '@/client/application/access/mcpEndpoints';
 import type { TableData } from '@/client/application/projects/catalog';
 import dynamic from 'next/dynamic';

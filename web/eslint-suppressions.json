@@ -98,11 +98,6 @@
       "count": 2
     }
   },
-  "web/components/AppSidebar.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/components/ConnectContentView.tsx": {
     "max-lines-per-function": {
       "count": 1
@@ -660,24 +655,9 @@
       "count": 1
     }
   },
-  "web/features/workspace/navigation/routes.ts": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
-  "web/features/workspace/usePaneMotion.ts": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "web/lib/conflictMarkers.ts": {
     "no-nested-ternary": {
       "count": 1
-    }
-  },
-  "web/lib/fileIcons.tsx": {
-    "no-nested-ternary": {
-      "count": 3
     }
   },
   "web/packages/cloud-core/src/endpoints/activity.ts": {

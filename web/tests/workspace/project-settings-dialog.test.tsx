@@ -1,10 +1,10 @@
-import { WorkspaceNavigationProvider } from '@/features/workspace/navigation';
-import { ResponsiveWorkspaceProvider } from '@/features/workspace/responsive';
+import { WorkspaceNavigationProvider } from '@/contexts/workspace/navigation';
+import { ResponsiveWorkspaceProvider } from '@/contexts/workspace/responsive';
 import { useState } from 'react';
 import { fireEvent, render as renderUI, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProjectHeaderContribution, ProjectWorkspaceShell } from '@/components/project/ProjectWorkspaceShell';
-import { ProjectSessionProvider, useWorkspaceChat } from '@/features/workspace/session';
+import { ProjectSessionProvider, useWorkspaceChat } from '@/contexts/workspace/session';
 import ProjectSettingsDialog from '@/components/project/ProjectSettingsDialog';
 import { updateProject } from '@/client/application/projects/catalog';
 

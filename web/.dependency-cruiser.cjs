@@ -16,6 +16,18 @@ module.exports = {
       from: { path: '^web/components/' }, to: { path: '^web/features/' },
     },
     {
+      name: 'contexts-no-features-or-routes', severity: 'error',
+      from: { path: '^web/contexts/' }, to: { path: '^web/(features|app)/' },
+    },
+    {
+      name: 'workspace-context-no-service-access', severity: 'error',
+      from: { path: '^web/contexts/workspace/' }, to: { path: '^web/client/' },
+    },
+    {
+      name: 'client-no-ui', severity: 'error',
+      from: { path: '^web/client/' }, to: { path: '^web/(features|components|contexts|app)/' },
+    },
+    {
       name: 'features-no-routes', severity: 'error',
       from: { path: '^web/features/' }, to: { path: '^web/app/' },
     },

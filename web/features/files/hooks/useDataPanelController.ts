@@ -11,7 +11,7 @@ import {
 
 import { getApiBase } from '@/features/files/components/access-points/labels';
 import type { EditorTarget } from '@/features/files/components/right-panel';
-import { selectFilePanel, useProjectSession, useProjectSessionApi } from '@/features/workspace/session';
+import { selectFilePanel, useProjectSession, useProjectSessionApi } from '@/contexts/workspace/session';
 import { canonicalProjectGitUrl } from '@/client/application/repository/gitRemote';
 import {
   matchRepositoryViewForPath,

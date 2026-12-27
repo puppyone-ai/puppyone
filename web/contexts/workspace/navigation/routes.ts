@@ -20,13 +20,19 @@ export function gitHref(projectId: string) {
   return `/projects/${encodeURIComponent(projectId)}/changes`;
 }
 
+function workspaceView(segment?: string): WorkspaceLocation['view'] {
+  if (segment === 'data') return 'files';
+  if (segment === 'changes' || segment === 'history') return 'git';
+  return 'other';
+}
+
 export function parseWorkspaceLocation(pathname: string, search = ''): WorkspaceLocation | null {
   const parts = pathname.split('/').filter(Boolean);
   if (parts[0] !== 'projects' || !parts[1]) return null;
   const params = new URLSearchParams(search);
   return {
     projectId: decode(parts[1]),
-    view: parts[2] === 'data' ? 'files' : parts[2] === 'changes' || parts[2] === 'history' ? 'git' : 'other',
+    view: workspaceView(parts[2]),
     path: parts[2] === 'data' ? parts.slice(3).map(decode) : [],
     typeHint: params.get('type') ?? '',
     href: pathname + (params.size ? `?${params}` : ''),

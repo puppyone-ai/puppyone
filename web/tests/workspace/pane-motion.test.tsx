@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ResponsiveWorkspaceProvider } from '@/features/workspace/responsive';
-import { createWorkspaceLayoutStore } from '@/features/workspace/layoutStore';
+import { ResponsiveWorkspaceProvider } from '@/contexts/workspace/responsive';
+import { createWorkspaceLayoutStore } from '@/contexts/workspace/layoutStore';
 import { WorkspaceAuxiliaryRegion } from '@/components/sidebar/WorkspaceAuxiliaryRegion';
 import { WorkspaceInspectorRegion } from '@/components/sidebar/WorkspaceInspectorRegion';
-import { PANE_MOTION_MS } from '@/features/workspace/usePaneMotion';
+import { PANE_MOTION_MS } from '@/contexts/workspace/usePaneMotion';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });

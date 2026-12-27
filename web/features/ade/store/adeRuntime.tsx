@@ -2,7 +2,7 @@
 
 import { useDeployment } from '@/contexts/Deployment';
 import { overviewEnabled } from './overview';
-import type { WorkspaceLocation } from '@/features/workspace/navigation/routes';
+import type { WorkspaceLocation } from '@/contexts/workspace/navigation/routes';
 
 import React, {
   createContext,

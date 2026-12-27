@@ -3,7 +3,7 @@
 import { useProjectMutations } from '@/lib/hooks/useDirectory';
 import { useDeployment } from '@/contexts/Deployment';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
+import { useWorkspaceRouter as useRouter } from '@/contexts/workspace/navigation';
 import { useAuth } from '@/contexts/AccountProvider';
 import {
   getGithubStatus,

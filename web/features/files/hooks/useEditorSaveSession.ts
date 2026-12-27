@@ -4,10 +4,8 @@ import { useCallback, useMemo } from 'react';
 import { nativeTextRevision } from '@/client/application/files/live';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 import { type NodeType } from '@/client/application/repository/published';
-import {
-  useManualSave,
-  type SaveStatus,
-} from '@/lib/hooks/useManualSave';
+import { useManualSave } from '../useManualSave';
+import type { SaveStatus } from '@/lib/editorSave';
 
 export type EditorSaveNodeType = Extract<NodeType, 'file' | 'json' | 'markdown'>;
 

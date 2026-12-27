@@ -8,7 +8,7 @@ import type { WorkspaceResource } from '@/client/application/repository/preview'
 const mocks = vi.hoisted(() => ({ read: vi.fn(), project: vi.fn(), replace: vi.fn(), auth: { isAuthReady: true, session: { user: { id: 'user' } } as any, authError: null } }));
 vi.mock('@/client/application/repository/preview', () => ({ readWorkspaceResource: mocks.read }));
 vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => mocks.auth }));
-vi.mock('@/features/workspace/navigation', async () => ({ WorkspaceLink: (await import('next/link')).default, useWorkspaceRouter: () => ({ replace: mocks.replace }) }));
+vi.mock('@/contexts/workspace/navigation', async () => ({ WorkspaceLink: (await import('next/link')).default, useWorkspaceRouter: () => ({ replace: mocks.replace }) }));
 vi.mock('@/client/application/projects/catalog', () => ({ getProject: mocks.project }));
 const id = '019a1111-2222-7333-8444-555555555555';
 const entry = { name: 'note.md', path: 'note.md', type: 'markdown', mime_type: 'text/markdown', size_bytes: 10, git_mode: '100644', path_bytes_b64: null };

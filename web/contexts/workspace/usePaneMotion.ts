@@ -24,7 +24,8 @@ export function usePaneMotion(expanded: boolean, presentationKey = '') {
   const key = `${environment}:${presentationKey}:${reduce}`;
   const [state, setState] = useState({ expanded, key, phase: 'idle' as PaneMotion });
   if (state.expanded !== expanded || state.key !== key) {
-    setState({ expanded, key, phase: state.key !== key || reduce ? 'idle' : expanded ? 'opening' : 'closing' });
+    const phase = expanded ? 'opening' : 'closing';
+    setState({ expanded, key, phase: state.key !== key || reduce ? 'idle' : phase });
   }
   const finish = useCallback(() => setState(current => current.phase === 'idle' ? current : { ...current, phase: 'idle' }), []);
   useEffect(() => {

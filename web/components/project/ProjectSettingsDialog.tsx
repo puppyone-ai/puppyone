@@ -1,7 +1,7 @@
 'use client';
 
 import { useProjectMutations } from '@/lib/hooks/useDirectory';
-import { useWorkspaceRouter } from '@/features/workspace/navigation';
+import { useWorkspaceRouter } from '@/contexts/workspace/navigation';
 
 import { useState, useEffect, useMemo } from 'react';
 import type { CSSProperties } from 'react';

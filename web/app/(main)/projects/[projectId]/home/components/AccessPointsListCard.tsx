@@ -1,9 +1,9 @@
 'use client';
 import { getApiBase, mcpProxyUrl } from '@/client/application/access/links';
-import { useProjectSession } from '@/features/workspace/session';
+import { useProjectSession } from '@/contexts/workspace/session';
 
 import React, { useState } from 'react';
-import type { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
+import type { useWorkspaceRouter as useRouter } from '@/contexts/workspace/navigation';
 import { ArrowRight, ArrowLeft, ArrowLeftRight } from 'lucide-react';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { CountBadge } from '@/components/ui/CountBadge';

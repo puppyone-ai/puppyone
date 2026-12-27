@@ -9,7 +9,7 @@ const live = { status: 'live' as const, workbenchId: 'vm', generation: '1' };
 const agentCompute: Record<string, ComputeState> = {};
 const runtime = { pool, poolState: { compute: { a: live }, agentCompute, sandbox: {} }, getMachineSummary: () => ({ running: 0 }) };
 vi.mock('@/features/ade/store/adeRuntime', () => ({ useAdeRuntime: () => runtime }));
-vi.mock('@/features/workspace/navigation', () => ({ useOptionalWorkspaceNavigation: () => null }));
+vi.mock('@/contexts/workspace/navigation', () => ({ useOptionalWorkspaceNavigation: () => null }));
 
 type Events = {
   onConnected: (w: number, h: number) => void;

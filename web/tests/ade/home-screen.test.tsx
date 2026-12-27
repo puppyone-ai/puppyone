@@ -43,7 +43,7 @@ vi.mock('@/client/server_access/screen/webrtcClient', () => ({
     return MockTransport;
   },
 }));
-vi.mock('@/features/workspace/navigation', () => ({ useOptionalWorkspaceNavigation: () => null }));
+vi.mock('@/contexts/workspace/navigation', () => ({ useOptionalWorkspaceNavigation: () => null }));
 
 const liveG1: ComputeState = { status: 'live', workbenchId: 'vm-b', generation: 'g1' };
 const liveG2: ComputeState = { status: 'live', workbenchId: 'vm-b', generation: 'g2' };
