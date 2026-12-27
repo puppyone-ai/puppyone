@@ -687,6 +687,44 @@ impl NewCloudMachine {
         cloud::account::has_account(cx) && crate::features::flags::personal_computers_available(cx)
     }
 
+    /// Keep creation and invitation approval on the normal native review pages.
+    pub(in crate::app) fn prefill_intro(
+        &mut self,
+        shape: &str,
+        color: &str,
+        name: &str,
+        emails: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = self.sheet.as_mut() else {
+            return;
+        };
+        if !matches!(sheet.phase, Phase::Pick) {
+            return;
+        }
+        if let Some(shape) = ComputerShape::parse_id(shape)
+            && ComputerShape::CLOUD_PICKER_ORDER.contains(&shape)
+        {
+            sheet.shape = shape;
+        }
+        if let Ok(color) = u32::from_str_radix(color, 16)
+            && po_client::application::computers::identity::COMPUTER_COLORS.contains(&color)
+        {
+            sheet.color = color;
+        }
+        let name = name.trim();
+        if !name.is_empty() && name.chars().count() <= 24 {
+            sheet.name_input.update(cx, |i, cx| i.set_text(name, cx));
+            sheet.named = true;
+        }
+        if !emails.is_empty() && emails.len() <= 3 {
+            sheet.invite_input.update(cx, |i, cx| i.set_text(&emails.join(", "), cx));
+            self.open_access(window, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn open_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let teams = self.destinations(cx);
         let Some(sheet) = self.sheet.as_mut() else {

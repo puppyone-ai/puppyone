@@ -1541,11 +1541,14 @@ fn enter_ade_startup(view: &Entity<Shell>, cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-fn ade_intro_owns_the_window_until_get_started(cx: &mut TestAppContext) {
+fn ade_intro_owns_the_window_until_the_final_camera_move(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(false));
     enter_ade_startup(&view, cx);
-    assert!(cx.debug_bounds("ade-get-started").is_none());
+    let first = view.read_with(cx, |s, _| {
+        let ade_intro::Intro::Playing { board, .. } = &s.intro else { panic!("first scene") };
+        board.entity_id()
+    });
     cx.simulate_keystrokes("enter escape");
     draw(cx);
     assert!(cx.debug_bounds("ade-intro").is_some());
@@ -1555,17 +1558,16 @@ fn ade_intro_owns_the_window_until_get_started(cx: &mut TestAppContext) {
         let board = cx.debug_bounds("ade-onboarding-board").expect("first scene");
         assert_eq!(board.size, size(px(w), px(h)));
         for hidden in ["launcher-page", "launcher-stage", "launcher-composer-input",
-                       "agent-sidebar-grid-machine-local", "ade-get-started"] {
+                       "agent-sidebar-grid-machine-local"] {
             assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
         }
     }
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    view.update(cx, |_, cx| cx.notify());
-    draw(cx);
-    let button = cx.debug_bounds("ade-get-started").expect("accessible resting frame");
-    assert!((button.center().x - px(640.)).abs() < px(1.));
-    assert!(button.top() > px(660.) && button.bottom() < px(800.));
-    cx.simulate_click(button.center(), Modifiers::none());
+    // Headless GPUI does not execute WebKit. Exercise the same completion
+    // message the scene sends when its camera reaches the workspace.
+    view.update_in(cx, |s, w, cx| {
+        s.intro_message(first, r#"{"action":"status"}"#, w, cx);
+        s.intro_message(first, r#"{"action":"finish"}"#, w, cx);
+    });
     cx.run_until_parked();
     draw(cx);
     assert!(cx.debug_bounds("ade-intro").is_none());
@@ -1579,6 +1581,10 @@ fn ade_intro_owns_the_window_until_get_started(cx: &mut TestAppContext) {
     draw(cx);
     assert!(cx.debug_bounds("ade-onboarding-board").is_some());
     assert!(cx.debug_bounds("launcher-page").is_none());
+    view.update_in(cx, |s, w, cx| {
+        s.intro_message(first, r#"{"action":"finish"}"#, w, cx);
+        assert!(s.intro.previewing(), "stale completion must not close a replay");
+    });
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(cx.debug_bounds("ade-onboarding-board").is_none());
@@ -1660,8 +1666,10 @@ fn always_onboarding_is_a_hidden_ade_preference_independent_of_history(cx: &mut 
             enter_ade_startup(&view, cx);
             assert_eq!(cx.debug_bounds("ade-onboarding-board").is_some(), enabled);
             if enabled {
-                let button = cx.debug_bounds("ade-get-started").unwrap();
-                cx.simulate_click(button.center(), Modifiers::none());
+                view.update_in(cx, |s, w, cx| {
+                    let ade_intro::Intro::Playing { board, .. } = &s.intro else { panic!("missing intro") };
+                    s.intro_message(board.entity_id(), r#"{"action":"finish"}"#, w, cx);
+                });
                 cx.run_until_parked();
                 draw(cx);
             }

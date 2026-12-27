@@ -406,8 +406,10 @@ fn restore_last_releases_to_files_home_or_the_fresh_ade_grid(cx: &mut TestAppCon
     });
     draw(vcx2);
     assert!(vcx2.debug_bounds("ade-intro").is_some());
-    let start = vcx2.debug_bounds("ade-get-started").expect("first launch");
-    vcx2.simulate_click(start.center(), gpui::Modifiers::none());
+    fresh_view.update_in(vcx2, |s, w, cx| {
+        let crate::app::ade_intro::Intro::Playing { board, .. } = &s.intro else { panic!("first launch") };
+        s.intro_message(board.entity_id(), r#"{"action":"finish"}"#, w, cx);
+    });
     vcx2.run_until_parked();
     draw(vcx2);
     assert!(vcx2.debug_bounds("ade-intro").is_none());
