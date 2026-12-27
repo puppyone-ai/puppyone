@@ -1,4 +1,5 @@
 'use client';
+import { useWorkspaceCache, workspaceCache } from '@/lib/hooks/useWorkspaceCache';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 
 import { useExplorerActions } from '@/features/files/explorerSession';
@@ -20,8 +21,7 @@ import {
   optimisticSeedEmptyDirectory,
   readCachedDirectoryNodes,
 } from '@/lib/dataTreeCache';
-import { refreshFolderNodes, refreshProjectHistory } from '@/lib/hooks/useData';
-import { useSWRConfig } from 'swr';
+import { useSWRConfig, type ScopedMutator } from 'swr';
 
 const CREATE_FOLDER_VERIFY_DELAYS_MS = [800, 1800, 3500, 7000];
 
@@ -59,7 +59,7 @@ async function parentContainsFolder(
   );
 }
 
-function recoverAmbiguousFolderCreate(args: {
+function recoverAmbiguousFolderCreate(mutate: ScopedMutator, args: {
   readonly listFiles: typeof listDir;
   readonly identity: string;
   readonly removePendingCreatingPath: (projectId: string, path: string) => void;
@@ -74,6 +74,7 @@ function recoverAmbiguousFolderCreate(args: {
   ) => void;
 }): void {
   const { projectId, parentPath, folderPath, folderName, showToast, removePendingCreatingPath, identity } = args;
+  const { refreshFolderNodes, refreshProjectHistory } = workspaceCache(mutate);
   let settled = false;
 
   const verify = async () => {
@@ -99,7 +100,7 @@ function recoverAmbiguousFolderCreate(args: {
     }
 
     if (reachedServerWithoutFolder) {
-      optimisticRemoveDirectoryNode(projectId, parentPath, folderPath, identity);
+      optimisticRemoveDirectoryNode(mutate, projectId, parentPath, folderPath, identity);
       await refreshFolderNodes(projectId, parentPath).catch(() => undefined);
       removePendingCreatingPath(projectId, folderPath);
       showToast?.(`Failed to create "${folderName}"`, 'error');
@@ -262,7 +263,8 @@ export function useDataCreateFlow({
   const {files, identity} = useWorkspaceFiles();
   const {listDir, mkdir, writeFile} = files;
   const { addPendingCreatingNode, addPendingCreatingPath, ensureExpanded, removePendingCreatingPath } = useExplorerActions();
-  const { cache } = useSWRConfig();
+  const { refreshFolderNodes, refreshProjectHistory } = useWorkspaceCache();
+  const { cache, mutate } = useSWRConfig();
   const [createTableOpen, setCreateTableOpen] = useState(false);
   const [defaultStartOption, setDefaultStartOption] = useState<'documents' | 'url'>('documents');
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
@@ -454,7 +456,7 @@ export function useDataCreateFlow({
         openSyncCreatePanel();
       }
     },
-    [currentFolderId, openSyncSetting, openSyncCreatePanel, showToast, projectId, writeFile, mkdir],
+    [refreshFolderNodes, refreshProjectHistory, currentFolderId, openSyncSetting, openSyncCreatePanel, showToast, projectId, writeFile, mkdir],
   );
 
   // Provider-pick handler that branches on which menu launched it:
@@ -564,6 +566,7 @@ export function useDataCreateFlow({
 
         addPendingCreatingPath(projectId, folderPath);
         optimisticInsertDirectoryNode(
+          mutate,
           projectId,
           parentPath,
           buildOptimisticNode({
@@ -571,7 +574,7 @@ export function useDataCreateFlow({
           }),
           identity,
         );
-        optimisticSeedEmptyDirectory(projectId, folderPath, identity);
+        optimisticSeedEmptyDirectory(mutate, projectId, folderPath, identity);
         if (targetFolderPath) ensureExpanded(projectId, targetFolderPath);
 
         let keepPendingForRecovery = false;
@@ -586,7 +589,7 @@ export function useDataCreateFlow({
           if (isAmbiguousWriteFailure(err)) {
             keepPendingForRecovery = true;
             showToast?.(`Checking "${folderName}"...`, 'loading', 5000);
-            recoverAmbiguousFolderCreate({
+            recoverAmbiguousFolderCreate(mutate, {
               listFiles: listDir, identity, removePendingCreatingPath,
               projectId,
               parentPath,
@@ -596,7 +599,7 @@ export function useDataCreateFlow({
             });
             return;
           }
-          optimisticRemoveDirectoryNode(projectId, parentPath, folderPath, identity);
+          optimisticRemoveDirectoryNode(mutate, projectId, parentPath, folderPath, identity);
           await refreshFolderNodes(projectId, parentPath);
           showToast?.(`Failed to create "${folderName}"`, 'error');
         } finally {
@@ -622,6 +625,7 @@ export function useDataCreateFlow({
 
         addPendingCreatingNode(projectId, filePath, { label: 'Creating JSON' });
         optimisticInsertDirectoryNode(
+          mutate,
           projectId,
           parentPath,
           buildOptimisticNode({
@@ -641,7 +645,7 @@ export function useDataCreateFlow({
           showToast?.(`Created "${fileName}"`);
         } catch (err) {
           console.error('Failed to create JSON:', err);
-          optimisticRemoveDirectoryNode(projectId, parentPath, filePath, identity);
+          optimisticRemoveDirectoryNode(mutate, projectId, parentPath, filePath, identity);
           await refreshFolderNodes(projectId, parentPath);
           showToast?.(`Failed to create "${fileName}"`, 'error');
         } finally {
@@ -662,6 +666,7 @@ export function useDataCreateFlow({
 
         addPendingCreatingNode(projectId, filePath, { label: 'Creating Markdown' });
         optimisticInsertDirectoryNode(
+          mutate,
           projectId,
           parentPath,
           buildOptimisticNode({
@@ -681,7 +686,7 @@ export function useDataCreateFlow({
           showToast?.(`Created "${fileName}"`);
         } catch (err) {
           console.error('Failed to create markdown:', err);
-          optimisticRemoveDirectoryNode(projectId, parentPath, filePath, identity);
+          optimisticRemoveDirectoryNode(mutate, projectId, parentPath, filePath, identity);
           await refreshFolderNodes(projectId, parentPath);
           showToast?.(`Failed to create "${fileName}"`, 'error');
         } finally {
@@ -752,7 +757,7 @@ export function useDataCreateFlow({
       onCreateMcp: () => handleAccessSelect('mcp'),
       onCreateSandbox: () => handleAccessSelect('sandbox'),
     };
-  }, [closeCreateMenu, createInFolderId, currentFolderId, cache, projectId, identity, listDir, addPendingCreatingPath, ensureExpanded, showToast, mkdir, removePendingCreatingPath, addPendingCreatingNode, highlightCreatedNode, writeFile, navigateTo, openFileImportDialogForTarget, openFilePickerForTarget, accessTargetPath, handleAccessSelect, openSyncSetting, openSyncCreatePanel]);
+  }, [mutate, refreshFolderNodes, refreshProjectHistory, closeCreateMenu, createInFolderId, currentFolderId, cache, projectId, identity, listDir, addPendingCreatingPath, ensureExpanded, showToast, mkdir, removePendingCreatingPath, addPendingCreatingNode, highlightCreatedNode, writeFile, navigateTo, openFileImportDialogForTarget, openFilePickerForTarget, accessTargetPath, handleAccessSelect, openSyncSetting, openSyncCreatePanel]);
 
   const closeCreateTable = useCallback(() => {
     setCreateTableOpen(false);

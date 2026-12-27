@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import useSWR, {mutate} from 'swr';
+import useSWR, {useSWRConfig} from 'swr';
 import { getErrorCode } from '@/client/application/agent/errors';
 import { billingMessage } from '@/client/application/files/openingFailure';
 import { useAuth } from '@/contexts/AccountProvider';
@@ -37,6 +37,7 @@ async function readEvents(response: Response, signal: AbortSignal, event: (text:
 
 export function WorkspaceFilesProvider({projectId, children}: {projectId: string; children: ReactNode}) {
   const {userId} = useAuth();
+  const {mutate} = useSWRConfig();
   const key = userId ? ['live-workspace', userId, projectId] : null;
   const {data, error, mutate: refresh} = useSWR(key, () => workspaceStatus(projectId), {
     refreshInterval: 3000, revalidateOnFocus: true, keepPreviousData: false,
@@ -73,7 +74,7 @@ export function WorkspaceFilesProvider({projectId, children}: {projectId: string
     };
     void connect();
     return () => { controller.abort(); clearTimeout(retry); };
-  }, [identity, generation, running, projectId, refresh]);
+  }, [identity, generation, running, projectId, refresh, mutate]);
 
   async function resume() {
     setOpening(true); setOpenError(undefined);

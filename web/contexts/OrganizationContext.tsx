@@ -2,13 +2,13 @@
 
 import { accountEnvironment } from '@/client/application/preferences';
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import useSWR from 'swr';
 import {
   getOrganizations,
   getMembers,
   type OrganizationInfo,
   type OrgMember,
 } from '@/client/application/projects/organizations';
+import { useDirectory } from '@/lib/hooks/useDirectory';
 import { useAuth } from '@/contexts/AccountProvider';
 
 interface OrganizationContextValue {
@@ -38,10 +38,9 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
     isLoading: isOrgsLoading,
     error: orgsError,
     mutate: mutateOrgs,
-  } = useSWR(
+  } = useDirectory(
     session && userId ? ['organizations', userId] : null,
     () => getOrganizations(),
-    { dedupingInterval: 30000, revalidateOnFocus: false }
   );
 
   // Select in the render that receives the list, not one effect/render later.
@@ -100,10 +99,9 @@ export function useOrganization({ includeMembers = false } = {}) {
   const orgId = ctx?.currentOrg?.id;
   // Only Team / member management needs the member directory. Merely mounting
   // the workspace must not enumerate every member (and their profile lookups).
-  const { data: members = EMPTY_MEMBERS, isLoading, error, mutate } = useSWR(
+  const { data: members = EMPTY_MEMBERS, isLoading, error, mutate } = useDirectory(
     includeMembers && userId && orgId ? ['org-members', userId, orgId] : null,
     () => getMembers(orgId!),
-    { dedupingInterval: 30000, revalidateOnFocus: false },
   );
   const refreshMembers = useCallback(async () => { await mutate(); }, [mutate]);
   if (!ctx) {

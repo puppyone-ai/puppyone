@@ -13,6 +13,7 @@ import { getRepoIdentity, listScopes, listAccessSurfaces } from '@/client/applic
 import { listMcpEndpoints } from '@/client/application/access/mcpEndpoints';
 import { listSandboxEndpoints } from '@/client/application/access/sandboxEndpoints';
 
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: 'tester' }) }));
 vi.mock('@/client/application/projects/catalog', () => ({ getProjects: vi.fn(), getProject: vi.fn() }));
 vi.mock('@/client/application/repository/published', async original => ({ ...await original<object>(), listDir: vi.fn() }));
 vi.mock('@/client/browser/http', () => ({ apiRequest: vi.fn() }));

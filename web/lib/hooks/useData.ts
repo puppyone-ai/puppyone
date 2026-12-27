@@ -4,7 +4,10 @@
  * 提供缓存、去重、自动重新验证的数据请求能力
  */
 
-import useSWR, { mutate } from 'swr';
+import useSWR from 'swr';
+import { useAuth } from '@/contexts/AccountProvider';
+import { useDirectory } from './useDirectory';
+import { projectKey, projectListKey } from '@/client/application/projects/directory';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 import { useMemo } from 'react';
 import { workspaceKeys } from '@/lib/queryKeys';
@@ -46,34 +49,16 @@ const defaultConfig = {
   errorRetryCount: 2, // 错误重试次数
 };
 
-/**
- * 获取项目列表
- *
- * - 自动缓存，多个组件共享同一份数据
- * - 30秒内不重复请求
- */
-function projectListKey(orgId?: string | null, accountId?: string | null) {
-  if (orgId === null || accountId === null) return null;
-  if (accountId) return ['projects', orgId, accountId];
-  return orgId ? ['projects', orgId] : 'projects';
-}
-
-export function useProjects(orgId?: string | null, accountId?: string | null) {
-  const key = projectListKey(orgId, accountId);
-  const isDisabled = key === null;
-  const {
-    data,
-    error,
-    mutate: revalidate,
-  } = useSWR<ProjectInfo[]>(
-    key,
-    () => getProjects(orgId ?? undefined),
-    { ...defaultConfig, keepPreviousData: false }
-  );
-  const status = readState(!isDisabled, data, error);
+// A caller can narrow the active account (e.g. when deployment discovery is
+// pending). It cannot select another account or issue a scope-less list read.
+export function useProjects(orgId: string | null | undefined, accountId?: string | null) {
+  const { userId } = useAuth();
+  const key = projectListKey(orgId, accountId === undefined || accountId === userId ? userId : null);
+  const { data, error, mutate: revalidate } = useDirectory(key, () => getProjects(orgId ?? undefined));
+  const status = readState(!!key, data, error);
 
   return {
-    projects: isDisabled ? EMPTY_PROJECTS : data ?? EMPTY_PROJECTS,
+    projects: data ?? EMPTY_PROJECTS,
     status,
     hasLoaded: status === 'ready',
     isLoading: status === 'loading',
@@ -90,16 +75,9 @@ export function useProjects(orgId?: string | null, accountId?: string | null) {
  * organization's project list has finished hydrating.
  */
 export function useProject(projectId?: string | null) {
-  const {
-    data,
-    error,
-    isLoading,
-    mutate: revalidate,
-  } = useSWR<ProjectInfo>(
-    projectId ? ['project', projectId] : null,
-    () => getProject(projectId!),
-    defaultConfig,
-  );
+  const { userId } = useAuth();
+  const { data, error, isLoading, mutate: revalidate } =
+    useDirectory(projectKey(projectId, userId), () => getProject(projectId!));
 
   return {
     project: data ?? null,
@@ -161,57 +139,6 @@ export function useOrphanTables() {
     error,
     refresh: revalidate,
   };
-}
-
-/**
- * 手动刷新项目列表（用于创建/删除项目后）
- * 
- * @returns Promise that resolves when the data is actually fetched
- */
-export async function refreshProjects(orgId?: string | null, accountId?: string | null) {
-  void mutate('orphan-tables').catch(() => {});
-  const key = projectListKey(orgId, accountId);
-  if (key) return mutate(key);
-  return undefined;
-}
-
-/**
- * Atomically upsert a project in the cached project list after create/update.
- *
- * This keeps the Projects dashboard from rendering a synthetic pending card
- * and then waiting for a second list fetch before counts/previews settle.
- */
-export function upsertProjectCache(
-  orgId: string | null | undefined, project: ProjectInfo, accountId?: string | null,
-) {
-  const key = projectListKey(orgId, accountId);
-  if (!key) return Promise.resolve(undefined);
-  return mutate<ProjectInfo[]>(
-    key,
-    (current = []) => {
-      const without = current.filter((p) => p.id !== project.id);
-      return [project, ...without];
-    },
-    { revalidate: false },
-  );
-}
-
-/**
- * 手动刷新指定表数据（用于保存后）
- */
-export function refreshTable(projectId: string, tableId: string) {
-  return mutate(key => Array.isArray(key) && key[0] === 'table' && key[1] === projectId && key[2] === tableId);
-}
-
-/**
- * 更新表数据缓存（乐观更新，不发请求）
- */
-export function updateTableCache(
-  projectId: string,
-  tableId: string,
-  newData: TableData
-) {
-  return mutate(['table', projectId, tableId], newData, { revalidate: false });
 }
 
 /**
@@ -279,75 +206,6 @@ export function useExplorerRootNodes(projectId: string) {
     error,
     refresh,
   };
-}
-
-/**
- * Manually refresh directory listing for a given path.
- */
-export function refreshContentNodes(projectId: string, dirPath: string | null) {
-  const normalizedPath = normalizeTreePath(dirPath);
-  return mutate(key => Array.isArray(key) && key[0] === 'tree' && key[1] === projectId && key[2] === normalizedPath);
-}
-
-/**
- * Refresh all directory caches for a project.
- *
- * Use ONLY when the set of changed folders is genuinely unknown
- * (external sync/MCP/bot pushes, supabase saves, connector writes).
- * User-initiated mutations whose target
- * folders are known should call ``refreshFolderNodes`` instead —
- * a single rename re-fetching every cached folder in the project
- * is what made saves feel slow.
- */
-export function refreshAllContentNodes(projectId: string) {
-  return mutate(
-    key => Array.isArray(key) && key[0] === 'tree' && key[1] === projectId,
-  );
-}
-
-/**
- * Refresh only the directory caches for the given folder paths.
- *
- * Use this whenever the caller knows exactly which folder listings
- * the mutation affected:
- *   - create: parent folder
- *   - rename / delete: parent folder
- *   - move: source parent + target parent
- *
- * Pass ``''`` (empty string) for the project root. ``null`` /
- * ``undefined`` are normalised to root for callers that pass
- * ``currentFolderPath`` directly.
- *
- * Compared to ``refreshAllContentNodes`` this avoids re-fetching
- * unrelated folders the user has open elsewhere — a project with
- * 20 cached folder listings now does 1 round-trip per mutation
- * instead of 20.
- */
-export function refreshFolderNodes(
-  projectId: string,
-  ...folderPaths: (string | null | undefined)[]
-) {
-  if (!folderPaths.length) return Promise.resolve();
-  const unique = Array.from(
-    new Set(folderPaths.map((p) => normalizeTreePath(p))),
-  );
-  // Explorer and content panes share this canonical path cache. Do not pass
-  // `undefined` as mutate data: that clears the tree for one render and makes
-  // both panes flash empty while revalidation is in flight.
-  return Promise.all(
-    unique.map(folderPath => mutate(key => Array.isArray(key) && key[0] === 'tree' && key[1] === projectId && key[2] === folderPath)),
-  );
-}
-
-/**
- * Refresh project history wherever it is mounted. Mutating content
- * should make the History page feel live even if the websocket event
- * is delayed or the user navigates there immediately after the action.
- */
-export function refreshProjectHistory(projectId: string) {
-  return mutate(
-    key => Array.isArray(key) && key[0] === 'project-history' && key[1] === projectId,
-  );
 }
 
 /**
@@ -421,27 +279,6 @@ export function useProjectTools(projectId: string | undefined) {
     error,
     refresh: revalidate,
   };
-}
-
-/**
- * 手动刷新指定项目的 Tools（用于：用户在 editor 侧栏配置权限后，ChatSidebar 立刻可见）
- */
-export function refreshProjectTools(projectId?: string | null) {
-  if (projectId) {
-    return mutate(['tools-by-project', projectId]);
-  }
-  return Promise.resolve(undefined);
-}
-
-/**
- * 手动刷新指定路径的 Tools
- */
-export function refreshToolsByPath(path?: string, projectId = '') {
-  if (projectId) return refreshProjectTools(projectId);
-  if (path) {
-    return mutate(workspaceKeys.tools(projectId, path));
-  }
-  return Promise.resolve(undefined);
 }
 
 /**

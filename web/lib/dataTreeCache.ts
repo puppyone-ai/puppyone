@@ -1,4 +1,4 @@
-import { mutate, unstable_serialize } from 'swr';
+import { type ScopedMutator, unstable_serialize } from 'swr';
 import {
   normalizeTreePath,
   sortNodes,
@@ -49,6 +49,7 @@ export function readCachedDirectoryNodes(
 }
 
 export function optimisticInsertDirectoryNode(
+  mutate: ScopedMutator,
   projectId: string,
   parentPath: string | null | undefined,
   node: NodeInfo,
@@ -68,6 +69,7 @@ export function optimisticInsertDirectoryNode(
 }
 
 export function optimisticRemoveDirectoryNode(
+  mutate: ScopedMutator,
   projectId: string,
   parentPath: string | null | undefined,
   nodePath: string,
@@ -83,6 +85,7 @@ export function optimisticRemoveDirectoryNode(
 }
 
 export function optimisticSeedEmptyDirectory(
+  mutate: ScopedMutator,
   projectId: string,
   dirPath: string | null | undefined,
   identity: string = 'published',

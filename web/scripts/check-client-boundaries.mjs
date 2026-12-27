@@ -57,6 +57,10 @@ function importsValue(node, name) {
 }
 
 function directoryImport(from, target, node) {
+  if (target === 'swr' && !(node.importClause?.name && !node.importClause.namedBindings)
+      && importsValue(node, 'mutate')) return 'use the current login’s SWR provider';
+  if (target === 'client/application/projects/catalog' && from !== 'lib/hooks/useData'
+      && importsValue(node, 'getProjects')) return 'use the shared project directory';
   const catalog = 'features/ade/store/useComputerCatalog';
   const personal = 'features/ade/store/usePersonalComputers';
   if (['lib/deployment', 'client/application/deployment'].includes(target) && from !== 'contexts/Deployment') {

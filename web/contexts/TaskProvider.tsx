@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
+import { AccountQueries } from './AccountQueries';
 import { useAuth } from '@/contexts/AccountProvider';
 import { createTaskActions } from '@/lib/tasks/actions';
 import { EMPTY_PROGRESS, EMPTY_TASKS, readStoredTasks, taskStorageKey, type PendingTask } from '@/lib/tasks/model';
@@ -10,32 +11,36 @@ import { etlTaskKeys } from '@/lib/queryKeys';
 
 const TaskContext = createContext<ReturnType<typeof createTaskActions> | null>(null);
 
-/** Only command lifetime belongs here; task data is owned by the SWR provider. */
+// Task actions and their consumers must always use the very same provider.
+// Keep cleanup outside the keyed subtree so it observes both login identities.
 export function TaskProvider({ children }: { children: ReactNode }) {
+  const { userId } = useAuth();
+  const previous = useRef(userId);
+  useEffect(() => {
+    const old = previous.current;
+    previous.current = userId;
+    try {
+      sessionStorage.removeItem('etl_pending_tasks');
+      if (old && old !== userId) sessionStorage.removeItem(taskStorageKey(old));
+    } catch { /* Storage may be disabled. */ }
+  }, [userId]);
+  return <AccountQueries owner={userId}>
+    <TaskSession>{children}</TaskSession>
+  </AccountQueries>;
+}
+
+/** Only command lifetime belongs here; task data is owned by the SWR provider. */
+function TaskSession({ children }: { children: ReactNode }) {
   const { userId } = useAuth();
   const { cache, mutate } = useSWRConfig();
   const generation = useMemo(() => ({ userId }), [userId]);
   const identity = useRef(generation);
   identity.current = generation;
-  const previous = useRef(userId);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  useEffect(() => {
-    const old = previous.current;
-    previous.current = userId;
-    // Unowned legacy storage cannot safely be attributed to the current account.
-    try { sessionStorage.removeItem('etl_pending_tasks'); } catch { /* Storage may be disabled. */ }
-    if (!old || old === userId) return;
-    try { sessionStorage.removeItem(taskStorageKey(old)); } catch { /* Live cache is still cleared. */ }
-    void mutate(etlTaskKeys.list(old), undefined, { revalidate: false });
-    void mutate(etlTaskKeys.progress(old), undefined, { revalidate: false });
-    // Old subscribers have detached. Revalidation also discards SWR's pending
-    // request/dedupe marker so returning to this account starts a fresh read.
-    void mutate(key => Array.isArray(key) && key[0] === 'import-jobs' && key[1] === old, undefined);
-  }, [mutate, userId]);
   const actions = useMemo(() => createTaskActions({
     accountId: userId ?? '', cache, mutate,
     isActive: () => Boolean(userId) && identity.current === generation && mounted.current,

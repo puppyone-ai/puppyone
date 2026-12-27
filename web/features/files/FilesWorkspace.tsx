@@ -1,4 +1,6 @@
 'use client';
+import { useWorkspaceCache } from '@/lib/hooks/useWorkspaceCache';
+import { useProjectMutations } from '@/lib/hooks/useDirectory';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 
 import { CopyResourceLink } from '@/features/files/components/CopyResourceLink';
@@ -20,7 +22,6 @@ import { useAuth } from '@/contexts/AccountProvider';
 import { useTaskActions } from '@/contexts/TaskProvider';
 import { useDataLayout } from '@/features/files/DataLayoutContext';
 import {
-  refreshAllContentNodes,
   useContentNodes,
   useProject,
   useProjects,
@@ -31,7 +32,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type McpToolPermissions } from '@/client/application/access/mcp';
 
 import { type AgentResource } from '@/features/files/components/views';
-import { refreshProjects } from '@/lib/hooks/useData';
 
 import { useAgent } from '@/contexts/AgentContext';
 import { useOnboarding } from '@/lib/hooks/useOnboarding';
@@ -76,6 +76,8 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
   const {writeFile} = files;
   const router = useWorkspaceRouter();
   const searchParams = useSearchParams();
+  const { refreshProjects } = useProjectMutations();
+  const { refreshAllContentNodes } = useWorkspaceCache();
   const { session, isAuthReady, userId } = useAuth();
   const { isActive: isTaskAccountActive } = useTaskActions();
   const { currentOrg } = useOrganization();
@@ -443,7 +445,7 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
     return () => {
       window.removeEventListener('saas-task-completed', handler);
     };
-  }, [currentOrg?.id, projectId]);
+  }, [refreshAllContentNodes, refreshProjects, currentOrg?.id, projectId]);
 
   const { accessPointEntries, providerIcons } = useAccessPointEntries({
     nodeEndpointMap,

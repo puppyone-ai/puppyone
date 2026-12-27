@@ -1,13 +1,13 @@
 'use client';
+import { useWorkspaceCache, workspaceCache } from '@/lib/hooks/useWorkspaceCache';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 
 import { useExplorerActions } from '@/features/files/explorerSession';
 
 import { type NodeInfo } from '@/client/application/repository/published';
 import { dataDirectoryCacheKeys } from '@/lib/dataTreeCache';
-import { refreshFolderNodes, refreshProjectHistory } from '@/lib/hooks/useData';
 import { useCallback, useRef, useState } from 'react';
-import { mutate } from 'swr';
+import { useSWRConfig, type ScopedMutator } from 'swr';
 
 export type DataPageToastType = 'success' | 'error' | 'loading';
 export type DataPageToast = { message: string; type: DataPageToastType };
@@ -64,7 +64,7 @@ function removeDeletedFromTreeCache(current: unknown, deletedRoots: readonly str
   });
 }
 
-function hideDeletedPathsInTreeCaches(projectId: string, paths: readonly string[], identity = 'published'): void {
+function hideDeletedPathsInTreeCaches(mutate: ScopedMutator, projectId: string, paths: readonly string[], identity = 'published'): void {
   const deletedRoots = collapseDescendantPaths([...paths]);
   if (!deletedRoots.length) return;
   void mutate(
@@ -74,7 +74,7 @@ function hideDeletedPathsInTreeCaches(projectId: string, paths: readonly string[
   );
 }
 
-function revalidateProjectTreeCaches(projectId: string): void {
+function revalidateProjectTreeCaches(mutate: ScopedMutator, projectId: string): void {
   void mutate(
     (key) => Array.isArray(key) && key[0] === 'tree' && key[1] === projectId,
     undefined,
@@ -83,14 +83,15 @@ function revalidateProjectTreeCaches(projectId: string): void {
 }
 
 function refreshDeletedParentFolders(
+  mutate: ScopedMutator,
   projectId: string,
   deletedPaths: readonly string[],
   parents: readonly string[],
   identity = 'published',
 ): void {
-  void refreshFolderNodes(projectId, ...parents)
+  void workspaceCache(mutate).refreshFolderNodes(projectId, ...parents)
     .catch(() => undefined)
-    .finally(() => hideDeletedPathsInTreeCaches(projectId, deletedPaths, identity));
+    .finally(() => hideDeletedPathsInTreeCaches(mutate, projectId, deletedPaths, identity));
 }
 
 function collapseDescendantPaths(paths: string[]): string[] {
@@ -116,6 +117,8 @@ function collapseDescendantPaths(paths: string[]): string[] {
 }
 
 export function useNodeActions(projectId: string, currentFolderPath: string | null) {
+  const { refreshFolderNodes, refreshProjectHistory } = useWorkspaceCache();
+  const { mutate } = useSWRConfig();
   const {files, identity} = useWorkspaceFiles();
   const {moveFile, removeFile, bulkRemoveFiles, downloadNode} = files;
   const { ensureExpanded } = useExplorerActions();
@@ -175,7 +178,7 @@ export function useNodeActions(projectId: string, currentFolderPath: string | nu
       showToast(errorObj?.message || 'Failed to rename item', 'error');
       throw err;
     }
-  }, [renameTarget, showToast, moveFile, projectId]);
+  }, [refreshFolderNodes, refreshProjectHistory, renameTarget, showToast, moveFile, projectId]);
 
   const deleteSinglePath = useCallback(async (path: string, name: string) => {
     const cleanPath = normalizeTreePath(path);
@@ -187,23 +190,23 @@ export function useNodeActions(projectId: string, currentFolderPath: string | nu
     const parent = parentOf(cleanPath);
     try {
       deletingPathsRef.current.add(cleanPath);
-      hideDeletedPathsInTreeCaches(projectId, [cleanPath], identity);
+      hideDeletedPathsInTreeCaches(mutate, projectId, [cleanPath], identity);
       showToast(`Deleting "${name}"...`, 'loading', null);
       await removeFile(projectId, cleanPath);
-      hideDeletedPathsInTreeCaches(projectId, [cleanPath], identity);
-      refreshDeletedParentFolders(projectId, [cleanPath], [parent], identity);
+      hideDeletedPathsInTreeCaches(mutate, projectId, [cleanPath], identity);
+      refreshDeletedParentFolders(mutate, projectId, [cleanPath], [parent], identity);
       refreshProjectHistory(projectId);
       showToast(`Deleted "${name}"`);
     } catch (err) {
       console.error('Failed to delete:', err);
-      revalidateProjectTreeCaches(projectId);
+      revalidateProjectTreeCaches(mutate, projectId);
       const msg = (err as { message?: string })?.message || 'Failed to delete item';
       showToast(msg, 'error');
       throw err;
     } finally {
       deletingPathsRef.current.delete(cleanPath);
     }
-  }, [showToast, projectId, identity, removeFile]);
+  }, [mutate, refreshProjectHistory, showToast, projectId, identity, removeFile]);
 
   const handleDelete = useCallback((path: string, name: string) => {
     setDeleteDialogTarget({ id: path, name });
@@ -237,24 +240,24 @@ export function useNodeActions(projectId: string, currentFolderPath: string | nu
     const parents = Array.from(new Set(clean.map(parentOf)));
     try {
       clean.forEach((p) => deletingPathsRef.current.add(p));
-      hideDeletedPathsInTreeCaches(projectId, clean, identity);
+      hideDeletedPathsInTreeCaches(mutate, projectId, clean, identity);
       showToast(`Deleting ${clean.length} item(s)...`, 'loading', null);
       await bulkRemoveFiles(projectId, clean);
-      hideDeletedPathsInTreeCaches(projectId, clean, identity);
+      hideDeletedPathsInTreeCaches(mutate, projectId, clean, identity);
       // Each unique parent listing changed; rest of the tree is untouched.
-      refreshDeletedParentFolders(projectId, clean, parents, identity);
+      refreshDeletedParentFolders(mutate, projectId, clean, parents, identity);
       refreshProjectHistory(projectId);
       showToast(`Deleted ${clean.length} item(s)`);
     } catch (err) {
       console.error('Failed to bulk delete:', err);
-      revalidateProjectTreeCaches(projectId);
+      revalidateProjectTreeCaches(mutate, projectId);
       const msg = (err as { message?: string })?.message || 'Failed to delete items';
       showToast(msg, 'error');
       throw err;
     } finally {
       clean.forEach((p) => deletingPathsRef.current.delete(p));
     }
-  }, [showToast, projectId, identity, bulkRemoveFiles]);
+  }, [mutate, refreshProjectHistory, showToast, projectId, identity, bulkRemoveFiles]);
 
   const handleDownload = useCallback(async (path: string, name: string) => {
     // App-layer toast covers only the "preparing" window — the brief gap
@@ -327,7 +330,7 @@ export function useNodeActions(projectId: string, currentFolderPath: string | nu
       showToast(msg, 'error');
       throw err;
     }
-  }, [currentFolderPath, projectId, identity, ensureExpanded, showToast, moveFile]);
+  }, [mutate, refreshFolderNodes, refreshProjectHistory, currentFolderPath, projectId, identity, ensureExpanded, showToast, moveFile]);
 
   const handleMoveNode = useCallback(async (
     nodePath: string,

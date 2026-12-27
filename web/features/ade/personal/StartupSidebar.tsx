@@ -7,7 +7,7 @@ import { useAdeI18n } from '../i18n';
 import { AdeSidebarSkeleton } from '../loading/AdeLoadingMark';
 import { SIDEBAR_RAIL_WIDTH } from '../motion/useAdePanes';
 import { useAdeRuntime } from '../store/adeRuntime';
-import { transientInventoryFailure, type PersonalComputerRow } from '@/client/application/computers';
+import { projectIconKey, transientInventoryFailure, type PersonalComputerRow } from '@/client/application/computers';
 import { usePersonal } from './navigation';
 
 type Icon = { id: string; name: string };
@@ -29,7 +29,7 @@ export function useCloudIcons() {
   const { currentOrg, pendingOrgId } = useOrganization();
   const { userId, machines, machinesLoading, machinesError } = useAdeRuntime();
   const org = currentOrg?.id ?? pendingOrgId;
-  const key = userId && org ? 'puppyone.ade.icons.v1.' + JSON.stringify([userId, org]) : null;
+  const key = userId && org ? projectIconKey(userId, org) : null;
   const transient = !!machinesError && transientInventoryFailure(machinesError);
   const unavailable = !machines.length && transient;
   const pending = machinesLoading || transient;

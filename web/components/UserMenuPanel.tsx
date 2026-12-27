@@ -1,5 +1,6 @@
 'use client';
 
+import { useProjectMutations } from '@/lib/hooks/useDirectory';
 import { useDeployment } from '@/contexts/Deployment';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
@@ -22,7 +23,6 @@ import {
   openOAuthPopup,
   type SaasType,
 } from '../client/application/imports/oauth';
-import { refreshProjects } from '../lib/hooks/useData';
 import { instantiateTemplate } from '../client/application/projects/templates';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { PageLoading, SkeletonBlock } from './loading';
@@ -177,6 +177,7 @@ export default function UserMenuPanel({
   const { billing } = useDeployment();
   const router = useRouter();
   const { session, signOut, isAuthReady } = useAuth();
+  const { refreshProjects } = useProjectMutations();
   const { currentOrg } = useOrganization();
   const [isRendered, setIsRendered] = React.useState(false);
   const [animateIn, setAnimateIn] = React.useState(false);
@@ -432,7 +433,7 @@ export default function UserMenuPanel({
     } finally {
       setStarterRepoLoading(false);
     }
-  }, [currentOrg?.id, onClose, router, starterRepoLoading]);
+  }, [refreshProjects, currentOrg?.id, onClose, router, starterRepoLoading]);
 
   const closeDisconnectModal = () => {
     setDisconnectConfirmation({ visible: false, platformId: null });

@@ -4,6 +4,9 @@ import { violations } from './check-client-boundaries.mjs';
 
 const view = 'features/pane/index.tsx';
 const useCases = [
+  'import { mutate as write } from "swr"',
+  'import * as swr from "swr"',
+  'import { getProjects as list } from "@/client/application/projects/catalog"',
   'fetch("/x")', 'window.fetch("/x")', 'const request = globalThis.fetch',
   'const { fetch: get } = window', 'const fx = self["fetch"]', 'new WebSocket(url)',
   'new RTCPeerConnection()', 'const EventStream = EventSource', 'new XMLHttpRequest()',

@@ -1,5 +1,6 @@
 'use client';
 
+import { useProjectMutations } from '@/lib/hooks/useDirectory';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   resolveDataTransferSnapshot,
@@ -7,7 +8,6 @@ import {
 } from '@/lib/dropFiles';
 import type { ProjectInfo } from '../client/application/projects/catalog';
 import { updateTable, deleteTable } from '../client/application/projects/catalog';
-import { refreshProjects } from '../lib/hooks/useData';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { useAuth } from '@/contexts/AccountProvider';
 import { ImportModal } from './editors/table/components/ImportModal';
@@ -51,6 +51,7 @@ export function TableManageDialog({
   defaultStartOption = 'documents',
 }: TableManageDialogProps) {
   const { session } = useAuth();
+  const { refreshProjects } = useProjectMutations();
   const { currentOrg } = useOrganization();
   const { addPendingTasks, replaceTaskId, updateTaskProgress, updateTaskStatusById } = useTaskActions(projectId, currentOrg?.id);
   void projects;

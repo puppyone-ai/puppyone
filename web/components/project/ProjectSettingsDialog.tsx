@@ -1,5 +1,6 @@
 'use client';
 
+import { useProjectMutations } from '@/lib/hooks/useDirectory';
 import { useWorkspaceRouter } from '@/features/workspace/navigation';
 
 import { useState, useEffect, useMemo } from 'react';
@@ -7,7 +8,7 @@ import type { CSSProperties } from 'react';
 
 import useSWR from 'swr';
 import { useAuth } from '@/contexts/AccountProvider';
-import { useProject, useProjects, refreshProjects } from '@/lib/hooks/useData';
+import { useProject, useProjects } from '@/lib/hooks/useData';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { PROJECT_CONTENT_RAIL_WIDTH } from '@/lib/layout';
 import { ProjectManageDialog } from '@/components/ProjectManageDialog';
@@ -132,6 +133,7 @@ export default function ProjectSettingsDialog({ projectId, onClose }: {
   onClose: () => void;
 }) {
   const router = useWorkspaceRouter();
+  const { refreshProjects } = useProjectMutations();
   const { session, isAuthReady } = useAuth();
   const {
     currentOrg,
@@ -230,7 +232,7 @@ export default function ProjectSettingsDialog({ projectId, onClose }: {
     setBoundBranchSaving(true);
     try {
       await updateProject(projectId, { bound_git_branch: next });
-      await refreshProjects();
+      await refreshProjects(currentOrg?.id);
       setBoundBranchEditing(false);
       setFeedback({ type: 'success', msg: 'Default branch updated.' });
       setTimeout(() => setFeedback(null), 2500);

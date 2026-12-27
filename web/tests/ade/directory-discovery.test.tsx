@@ -3,6 +3,7 @@ import { SWRConfig, useSWRConfig } from 'swr';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mockPersonalComputers, mocks } from './shellFixtures';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
+import { SWRGlobalProvider } from '@/app/SWRProvider';
 import { DeploymentProvider } from '@/contexts/Deployment';
 import { GET } from '@/app/api/deployment/route';
 import { getServerDeployment } from '@/lib/server-deployment';
@@ -20,9 +21,11 @@ const hosts = () => mocks.apiRaw.mock.calls.filter(([url]) => url === '/api/v1/h
 const cloud = () => projects.mock.calls.filter(([url]) => url.startsWith('/api/v1/projects?'));
 const sidebar = () => within(screen.getByLabelText('Agent sidebar'));
 
+let refreshCloud: () => Promise<unknown>;
 let revalidate: () => Promise<unknown>;
 function Workspace() {
   const { mutate } = useSWRConfig();
+  refreshCloud = () => mutate(['projects', 'org-1', 'user-1']);
   revalidate = () => mutate('deployment-capabilities');
   return <AdeWorkspaceShell />;
 }
@@ -146,4 +149,57 @@ it('adopts a published restriction after a rolling upgrade, even when a snapshot
   await screen.findByText(/turned off for this service/);
   expect(sidebar().queryByRole('tab')).toBeNull();
   expect(hosts()[0][1].signal.aborted).toBe(true);
+});
+
+
+it('withdraws a rejected directory even if the next read is a transient outage', async () => {
+  await launch(200, config(true, true));
+  await screen.findByRole('tab', { name: 'Alpha Machine' });
+  await screen.findByRole('tab', { name: /Ding.*Online/ });
+  const refreshWith = async (status: number) => {
+    projects.mockRejectedValueOnce(Object.assign(new Error('Unavailable'), { status }));
+    await act(async () => { await refreshCloud(); });
+  };
+  const project = () => sidebar().queryByRole('tab', { name: 'Alpha Machine' });
+  await refreshWith(503);
+  expect(project()).not.toBeNull();
+  await refreshWith(403);
+  expect(project()).toBeNull();
+  expect(sidebar().getByRole('tab', { name: /Ding.*Online/ })).toBeTruthy();
+  expect(sidebar().getByRole('button', { name: /load Cloud Computers.*Retry/ })).toBeTruthy();
+  await refreshWith(503);
+  expect(project()).toBeNull();
+  await act(async () => { await refreshCloud(); });
+  expect(project()).not.toBeNull();
+});
+
+it('recovers the Cloud list after a prolonged outage and reconnect without a manual retry', async () => {
+  vi.stubGlobal('fetch', (url: URL | string) => {
+    if (url === '/api/deployment') return GET();
+    if (String(url) === api + '/.well-known/puppyone') return Promise.resolve(Response.json(config(true, true)));
+    throw new Error('Unexpected transport');
+  });
+  const initial = await getServerDeployment();
+  let available = false;
+  projects.mockImplementation(async () => {
+    if (!available) throw Object.assign(new Error('Unavailable'), { status: 503 });
+    return mocks.projects;
+  });
+  vi.useFakeTimers();
+  try {
+    render(<SWRConfig value={{ provider: () => new Map() }}><SWRGlobalProvider>
+      <DeploymentProvider initial={initial}><Workspace /></DeploymentProvider>
+    </SWRGlobalProvider></SWRConfig>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100_000); });
+    const before = cloud().length;
+    expect(before).toBeGreaterThanOrEqual(3);
+    available = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+      window.dispatchEvent(new Event('focus'));
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(cloud().length).toBeGreaterThan(before);
+    expect(sidebar().getByRole('tab', { name: 'Alpha Machine' })).toBeTruthy();
+  } finally { vi.useRealTimers(); }
 });
