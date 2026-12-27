@@ -237,6 +237,7 @@ struct Index {
     /// Direct `use` signals scoped to each enclosing module block.
     use_signal_stack: Vec<BTreeSet<String>>,
     modules: Vec<ModuleEdge>,
+    client_references: Vec<Value>,
     pushes: Vec<Value>,
     push_bindings: Vec<Value>,
 }
@@ -306,6 +307,40 @@ impl Index {
 }
 
 impl<'ast> Visit<'ast> for Index {
+    // Record actual Rust names, including grouped and renamed imports.
+    // The consumer applies exemptions for verified fixtures and entry points.
+    fn visit_ident(&mut self, ident: &'ast proc_macro2::Ident) {
+        let symbol = ident.to_string();
+        let symbol = symbol.strip_prefix("r#").unwrap_or(&symbol);
+        if matches!(
+            symbol,
+            "ApiRequest"
+                | "po_transport"
+                | "po_server_runtime"
+                | "po_server_screen"
+                | "puppyone_server"
+                | "request_scoped"
+                | "request_scoped_with_headers"
+                | "server_tunnel"
+                | "server_tunnel_with_headers"
+        ) {
+            self.client_references
+                .push(json!({"line":ident.span().start().line, "name":symbol}));
+        }
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        // Other UI request() helpers take a boolean or no arguments.
+        if call.method == "request"
+            && call.args.len() == 2
+            && matches!(call.args.first(), Some(syn::Expr::Reference(_)))
+        {
+            self.client_references
+                .push(json!({"line":call.method.span().start().line, "name":"request"}));
+        }
+        visit::visit_expr_method_call(self, call);
+    }
+
     fn visit_file(&mut self, node: &'ast syn::File) {
         let file_feats = attrs_features(&node.attrs);
         self.feature_stack.push(file_feats);
@@ -572,6 +607,7 @@ fn walk(root: &Path, directory: &Path, files: &mut Vec<Value>) {
             "modules": modules,
             "verificationOnly": dedicated,
             "fileSignals": file_signals,
+            "clientReferences": index.client_references,
             "pushes": index.pushes,
             "pushBindings": index.push_bindings,
         }));
@@ -585,10 +621,12 @@ fn main() {
     // Desktop crates also compile Rust modules from styles/ via #[path].
     // src/ and crates/ are the old one-tree layout.
     for directory in [
-        "core",
         "desktop",
         "styles",
-        "host",
+        "client",
+        "shared/rust",
+        "agent",
+        "server",
         "mobile/bridge",
         "mobile/bindgen",
         "src",
@@ -632,6 +670,40 @@ fn main() {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn client_inventory_distinguishes_actual_calls_from_text_and_unrelated_helpers() {
+        let syntax = syn::parse_file(
+            r#"
+            // ApiRequest and po_transport are only documentation here.
+            use library::{other, ApiRequest as Wire};
+            fn production() {
+                let _ = "po_server_runtime";
+                view.request(false, cx);
+                broker.request(&binding, &request);
+                broker.request_scoped(&binding, &request, &cancel);
+                po_server_runtime::example();
+            }
+        "#,
+        )
+        .unwrap();
+        let mut index = Index::default();
+        index.visit_file(&syntax);
+        let names: Vec<_> = index
+            .client_references
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "ApiRequest",
+                "request",
+                "request_scoped",
+                "po_server_runtime"
+            ]
+        );
+    }
 
     #[test]
     fn push_inventory_uses_syntax_and_retains_flags_refs_and_test_spans() {

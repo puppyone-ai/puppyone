@@ -15,7 +15,7 @@ fn seats_wrap_in_equal_columns() {
 fn a_tile_says_only_when_its_agent_last_worked() {
     let now = 1_793_361_600; // 2026-10-30T12:00:00Z
     let tile = |active: bool, last: Option<&str>, known: bool| WorkspaceAgent {
-        agent: crate::workspace::cloud::agents::ConnectedAgent {
+        agent: po_client::cloud_access::workspace_agents::ConnectedAgent {
             id: "c1".into(),
             name: "Codex".into(),
             avatar: None,

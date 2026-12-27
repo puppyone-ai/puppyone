@@ -6,9 +6,9 @@ import { transcriptSteps, workGroups, workSummary } from '@/features/ade/bench/t
 import { useToolProgress } from '@/features/ade/bench/useToolProgress';
 import { useTranscriptScroll } from '@/features/ade/bench/useTranscriptScroll';
 import { translateAde } from '@/features/ade/i18n';
-import { replyParts } from '@/features/agent/runtime/replyParts';
-import { toolState } from '@/features/agent/runtime/toolState';
-import type { AgentTool } from '@/features/agent/runtime/types';
+import { replyParts } from '@/client/application/agent/replyParts';
+import { toolState } from '@/client/application/agent/toolState';
+import type { AgentTool } from '@/client/application/agent/types';
 
 const call = (id: string, name = 'bash', input: AgentTool['input'] = { command: id },
   state: AgentTool['state'] = 'completed'): AgentTool => ({ name, input, call_id: id, state });
@@ -176,4 +176,31 @@ it('does not silently cut off long diffs after the preview', () => {
   expect(screen.getByText('+row 42')).toBeTruthy();
   fireEvent.click(screen.getByText('Show less'));
   expect(screen.queryByText('+row 42')).toBeNull();
+});
+
+it.each([false, true])('tracks a jump to a growing live tail unless interrupted (%s)', interrupted => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  function Pane() {
+    const { scrollRef, handleScroll, scrollToBottom, atBottom } = useTranscriptScroll(undefined);
+    return <div ref={scrollRef} onScroll={handleScroll} data-bottom={atBottom}>
+      <button onClick={() => scrollToBottom(true)}>Jump</button>
+    </div>;
+  }
+  const pane = render(<Pane />).container.firstElementChild!;
+  const scrollTo = vi.fn();
+  let height = 1200;
+  Object.defineProperties(pane, {
+    scrollTo: { value: scrollTo }, scrollHeight: { get: () => height }, clientHeight: { value: 300 },
+  });
+  pane.scrollTop = 80;
+  fireEvent.scroll(pane);
+  fireEvent.click(screen.getByText('Jump'));
+  expect(scrollTo).toHaveBeenCalledWith({ top: 1200, behavior: 'smooth' });
+  height += 180;
+  if (interrupted) fireEvent.wheel(pane);
+  pane.scrollTop = 900;
+  fireEvent.scroll(pane);
+  expect(pane.getAttribute('data-bottom')).toBe(String(!interrupted));
+  if (interrupted) expect(scrollTo).toHaveBeenCalledOnce();
+  else expect(scrollTo).toHaveBeenCalledWith({ top: height, behavior: 'auto' });
 });

@@ -13,8 +13,8 @@ import {
   type McpToolPermissions,
   type McpToolType,
   type Tool,
-} from '@/lib/mcpApi';
-import type { NodeInfo } from '@/lib/contentTreeApi';
+} from '@/client/application/access/mcp';
+import type { NodeInfo } from '@/client/application/repository/published';
 
 const TOOL_TYPES: McpToolType[] = [
   'query_data',

@@ -3,11 +3,11 @@
 use super::grid::activate;
 use super::*;
 use crate::{
-    features::{cloud::CloudScreen, ui_templates::pane_title},
+    features::{screen::MachineScreen, ui_templates::pane_title},
     ui::components::{Button, ButtonVariant},
-    workspace::cloud::sandbox::SandboxError,
 };
 use gpui_kit::component::{Disableable as _, Sizable as _};
+use po_client::cloud_access::computers::sandbox::SandboxError;
 
 impl Scene<'_> {
     pub(super) fn overview_focus(
@@ -34,7 +34,7 @@ impl Scene<'_> {
         } else {
             0.
         };
-        let padding = CloudScreen::monitor_padding();
+        let padding = MachineScreen::monitor_padding();
         let available = (panel.w - inset - 2. * padding).max(1.);
         let others = computers.len() - 1;
         let header = h_flex()
@@ -127,7 +127,7 @@ impl Scene<'_> {
             && !focused.creating;
         // A change of transport must not move the strip. The stage always has
         // room for the same hardware controls that the workspace uses.
-        let controls_h = CloudScreen::monitor_controls_height();
+        let controls_h = MachineScreen::monitor_controls_height();
         let height = (panel.h - theme::HEADER - rail_h - 2. * padding - controls_h).max(1.);
         let width = available.min(height * ASPECT);
         let picture = if mounted {
@@ -247,7 +247,7 @@ impl Scene<'_> {
             .h(px(height))
             .flex_none()
             .w_full()
-            .px(px(CloudScreen::monitor_padding()))
+            .px(px(MachineScreen::monitor_padding()))
             .py(px(spacing.inline))
             .items_center()
             .when(w * count as f32 + gaps <= available, |d| d.justify_center())
@@ -265,7 +265,7 @@ impl Scene<'_> {
     fn cloud_action(
         &self,
         project: &str,
-        screen: &CloudScreen,
+        screen: &MachineScreen,
         bound: bool,
         cx: &Context<Shell>,
     ) -> Option<AnyElement> {

@@ -6,7 +6,7 @@ import { Check } from 'lucide-react';
 import { InlineLoading } from '@/components/loading';
 import { TreeDisclosureMarker } from '@/components/ui/TreeDisclosureMarker';
 import { useContentNodes } from '@/lib/hooks/useData';
-import { sortNodes, type NodeInfo } from '@/lib/contentTreeApi';
+import { sortNodes, type NodeInfo } from '@/client/application/repository/published';
 import { FileGlyphIcon } from '@/lib/fileIcons';
 import { T } from '@/features/access/lib/tokens';
 

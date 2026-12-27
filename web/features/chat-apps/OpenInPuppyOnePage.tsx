@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { getProject } from '@/lib/projectsApi';
+import { getProject } from '@/client/application/projects/catalog';
 import { desktopProjectUrl, isMobileBrowser, webAgentUrl } from './desktop-link';
 import { Button, Message, Screen } from './screen';
 import { useLoginGate } from './useLoginGate';

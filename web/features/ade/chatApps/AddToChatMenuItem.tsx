@@ -9,7 +9,7 @@ import React from 'react';
 import { MessageCircle } from 'lucide-react';
 import { useAdeI18n } from '../i18n';
 import { AdeSubmenu } from '../menu/AdeSubmenu';
-import type { ChatPlatform } from './api';
+import type { ChatPlatform } from '@/client/application/agent/chatApps';
 import { PlatformMark, usePlatformName } from './chatParts';
 import { useChatPlatforms } from './platformsCache';
 

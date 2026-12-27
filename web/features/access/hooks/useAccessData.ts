@@ -37,11 +37,11 @@ import {
   updateAccessSurface,
   type AccessSurface,
   type RepositoryView,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import {
   getAccessProviderSortRank,
   isAgentProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { AI_AGENT_ENABLED } from '@/lib/featureFlags';
 
 /**

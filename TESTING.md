@@ -1,6 +1,6 @@
 # PuppyOne testing contract
 
-Product tests live under `tests/`. In the Rust workspace, core, desktop, host and mobile bridge tests follow a single, AST-enforced layering contract defined in
+Product tests live under `tests/`. In the Rust workspace, Client, Server, Agent, shared, Desktop and Mobile bridge tests follow a single, AST-enforced layering contract defined in
 [`tests/config/testing-contract.toml`](tests/config/testing-contract.toml) and enforced by
 [`tools/check-test-layout.py`](tools/check-test-layout.py) (backed by `tools/source-index`).
 
@@ -11,7 +11,7 @@ Product tests live under `tests/`. In the Rust workspace, core, desktop, host an
 issuing a receipt. These checks do not replace the workspace suites or certify
 whole-product parity. `tools/verify-native-editor.py` checks the production editor.
 
-Only explicit historical drills need an external checkout. Host and installer
+Only explicit historical drills need an external checkout. Server and installer
 interoperability use `PUPPYONE_PARITY_ROOT` pinned by `fixtures/test-parity-reference.json`;
 asset importers that consume the original product use `PUPPYONE_PRODUCT_ROOT`
 pinned by `tools/product-source.json`. These are distinct revisions.
@@ -44,7 +44,7 @@ source inputs widen the selection. The required Build check rejects unexpected s
 run never issues a release receipt. See [DEVELOPMENT.md](DEVELOPMENT.md) for promotion and evidence reuse.
 
 For a frozen push the desktop Build requires macOS native, workspace and release checks, Windows
-and Linux regression, both Host targets and the lightweight Windows installer checks. Linux packaging
+and Linux regression, both Server targets and the lightweight Windows installer checks. Linux packaging
 and cross-compiling the phone bridge follow the full release diff. Native iOS and Android checks run
 in Mobile acceptance independently. Nightly and manual diagnostics cover frame budgets and long fuzzing.
 
@@ -56,8 +56,8 @@ temporary installers, feed and public certificate have a run-bound digest and ca
 Retry a failed smoke job within its original run while the inputs are retained.
 
 Internal and Stable install their own product bytes and verify the application, Computer CLI, PDFium,
-registration, launch and Host handshake. Stable also checks a manual upgrade from the previous public
-release using its GitHub SHA-256 and tag. A trapped Host, changed workspace or preferences, invalid
+registration, launch and Server handshake. Stable also checks a manual upgrade from the previous public
+release using its GitHub SHA-256 and tag. A trapped Server, changed workspace or preferences, invalid
 installer or incomplete uninstall blocks publication. Unsigned releases require an explicit acknowledgement
 and receive no automatic updates. Authenticode mode additionally requires a trusted signed public baseline,
 a matching publisher and a successful update through the real Rust updater using the candidate feed.
@@ -79,18 +79,18 @@ canonical layer module segment or feature-gated Cargo test target. Bare `#[ignor
 | **L1 `unit`** | `unit_tests` (`mod unit_tests` / `*_unit_tests.rs`) | *(default)* | Pure rules, parsers, state machines, and in-memory services with controlled fakes | `#[gpui::test]`, `std::fs`, `tempfile`, `cap_std`, `rusqlite`, `Command`, `portable_pty`, network, native engines, `#[ignore]` | `cargo test --workspace -- unit_tests::` (`cargo nextest run -P unit`) |
 | **L2 `component`** | `component_tests` | *(default)* | Single UI controls, individual viewers (Markdown/CSV/Code), and feature panels under headless GPUI (`#[gpui::test]`) with controlled fakes | `std::fs`, `tempfile`, `cap_std`, `rusqlite`, `Command`, `portable_pty`, network, native engines, `#[ignore]` | `cargo test --workspace -- component_tests::` (`cargo nextest run -P component`) |
 | **L3 `integration`** | `integration_tests` (or `[[test]] integration_*`) | *(default)* | Real local filesystem/`cap-std`, Git CLI, SQLite, loopback HTTP/SSE/SSH, PTY, and full `Shell` window composition | Native OS rendering engines (`Pdfium`, `WebView`), `#[ignore]` | `cargo test --workspace -- integration_tests::` (`cargo nextest run -P integration`) |
-| **L4a `e2e_native`** | `e2e_native_tests` (or `[[test]] e2e_native_*`) | `native-probes` | Real OS native engines & sandboxes: PDFium, WKWebView/WebView2, macOS Seatbelt, real host PTY, built ViewerPack, Windows NSIS / Linux packages | Bare `#[ignore]` | `cargo test --workspace --features native-probes -- e2e_native_tests::` (`cargo nextest run -P e2e-native --features native-probes`) |
-| **L4b `e2e_live`** | `e2e_live_tests` | `live-tests` | Deployed Cloud (`qubits`), dual-computer Host interop, installed external CLIs (Codex/Claude/Cursor/Pi/WorkBuddy), local Docker WebRTC/BYO | Bare `#[ignore]` | `cargo test --workspace --features live-tests -- e2e_live_tests::` |
+| **L4a `e2e_native`** | `e2e_native_tests` (or `[[test]] e2e_native_*`) | `native-probes` | Real OS native engines & sandboxes: PDFium, WKWebView/WebView2, macOS Seatbelt, real Server PTY, built ViewerPack, Windows NSIS / Linux packages | Bare `#[ignore]` | `cargo test --workspace --features native-probes -- e2e_native_tests::` (`cargo nextest run -P e2e-native --features native-probes`) |
+| **L4b `e2e_live`** | `e2e_live_tests` | `live-tests` | Deployed Cloud (`qubits`), dual-computer Server interop, installed external CLIs (Codex/Claude/Cursor/Pi/WorkBuddy), local Docker WebRTC/BYO | Bare `#[ignore]` | `cargo test --workspace --features live-tests -- e2e_live_tests::` |
 | **L5 `architecture`** | `tools/check-*.py`, `tools/check-test-layout.py`, `tests/architecture/python/` | *(none)* | Read-only AST, crate/UI/editor/platform boundaries, vocabulary, asset sync, test layout, dependency tree, `fmt`, `clippy` | Mutating worktree or network access | `python3 tools/verify.py --layer architecture` |
 | **L6 `performance`** | `perf_bench_tests` / `perf_fuzz_tests` | `perf-bench` (benchmarks) | Core Text frame-cost & scaling benchmarks (`tools/bench-editor.py`), Markdown randomized pipeline fuzzing | Mixing benchmarks into default `cargo test`; overwriting baselines automatically | `python3 tools/bench-editor.py --check` / `cargo test --release --workspace --features perf-bench -- perf_bench_tests::` |
 
 ## Canonical Domains
 
-Every Rust workspace test file maps deterministically to one of 15 canonical domains declared in
+Every Rust workspace test file maps deterministically to one of 17 canonical domains declared in
 [`tests/config/testing-contract.toml`](tests/config/testing-contract.toml):
 
-`agent`, `chat`, `cloud`, `computer-mode`, `editor`, `hosts`, `model-connections`,
-`platform`, `release`, `settings`, `source-control`, `terminal`, `ui`, `workbench`, `workspace`.
+`agent`, `chat`, `cloud`, `computer-mode`, `computers`, `editor`, `model-connections`,
+`platform`, `release`, `screen`, `server`, `settings`, `source-control`, `terminal`, `ui`, `workbench`, `workspace`.
 
 ## Key Engineering Rules
 
@@ -99,6 +99,16 @@ Every Rust workspace test file maps deterministically to one of 15 canonical dom
 3. **Zero bare `#[ignore]`.** Expensive, native-engine, or live-environment tests must use Cargo feature gates (`native-probes`, `live-tests`, `perf-bench`) rather than `#[ignore]`.
 4. **Zero orphan test files.** Each Rust test file needs a module path from a crate root or an explicit Cargo test target. Unreachable files fail `tools/check-test-layout.py`.
 5. **Coverage is opt-in.** Default verification and release checks run the workspace tests without instrumentation or percentage thresholds. To measure production coverage separately, install `llvm-tools-preview` and `cargo-llvm-cov` 0.9.1, then run `python3 -B tools/verify-coverage.py`. `tools/source-index` automatically strips `#[cfg(test)]`, `test-support`, `dev-capture`, `native-probes`, `live-tests`, `perf-bench`, and `perf-fuzz` spans before computing line/branch coverage against [`fixtures/coverage-baseline.json`](fixtures/coverage-baseline.json).
+
+## Server profiles and the screen engine
+
+`python3 tools/test-server.py --offline` checks the Server dependency graph, runs the
+standalone media tests and exercises the supported combinations of modules. Fetch
+both lockfiles with `cargo fetch --locked` and `cargo fetch --locked --manifest-path
+server/modules/screen/stream/Cargo.toml` before offline verification. The standalone
+engine is also pinned by Cloud. Run it directly with `cargo test --locked
+--manifest-path server/modules/screen/stream/Cargo.toml`. Its tests live in
+`tests/regression/screen/` alongside the Client and Server screen tests.
 
 ## Common Commands
 

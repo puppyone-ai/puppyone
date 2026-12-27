@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useAgent } from '@/contexts/AgentContext';
 import type { AccessResource } from '@/contexts/AgentContext';
-import type { Tool as DbTool } from '@/lib/mcpApi';
+import type { Tool as DbTool } from '@/client/application/access/mcp';
 import { ActivityIconButton } from '@/components/ActivityIconButton';
 import { CountBadge } from '@/components/ui/CountBadge';
 import {

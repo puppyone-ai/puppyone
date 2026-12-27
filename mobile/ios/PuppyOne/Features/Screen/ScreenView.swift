@@ -346,8 +346,11 @@ struct FullScreenView: View {
         return HStack(spacing: 12) {
             Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 40, height: 40) }
                 .buttonStyle(.glass).buttonBorderShape(.circle)
-            Text(store.directory.computer(cid)?.name ?? "").font(.headline).foregroundStyle(.white)
+            Text(store.directory.computer(cid)?.name ?? "").font(.headline).foregroundStyle(.white).lineLimit(1)
             Spacer()
+            if let feed = store.screenFeed(cid) {
+                ScreenDisplayMenu(feed: feed).foregroundStyle(.white)
+            }
             if mine {
                 Button { typing = true } label: { Image(systemName: "keyboard").frame(width: 40, height: 40) }
                     .buttonStyle(.glass).buttonBorderShape(.circle)

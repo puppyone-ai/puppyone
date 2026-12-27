@@ -1,6 +1,6 @@
 use super::*;
 use crate::features::{
-    hosts::{HostStatus, SharedFolder},
+    computers::{LocalServerStatus, SharedFolder},
     settings::PreferencesStore,
 };
 use crate::test_support::RecordingText;
@@ -24,9 +24,9 @@ impl Render for Page {
         }))
     }
 }
-struct Fixture {
-    cx: VisualTestContext,
-    text: Arc<RecordingText>,
+pub(super) struct Fixture {
+    pub(super) cx: VisualTestContext,
+    pub(super) text: Arc<RecordingText>,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -34,18 +34,18 @@ impl Drop for Fixture {
     }
 }
 impl Fixture {
-    fn mount(signed_in: bool) -> Self {
+    pub(super) fn mount(signed_in: bool) -> Self {
         let text = Arc::new(RecordingText::default());
         let app =
             TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text.clone());
         app.executor().allow_parking();
         crate::localization::set_current("en");
         let (broker, browser) = if signed_in {
-            crate::cloud::auth::responding_account_fixture(Arc::new(|_| {
-                Err(crate::cloud::auth::Error::Unavailable)
+            po_client::cloud_access::account::responding_account_fixture(Arc::new(|_| {
+                Err(po_client::cloud_access::account::Error::Unavailable)
             }))
         } else {
-            let (broker, browser, _control) = crate::cloud::auth::sign_in_fixture();
+            let (broker, browser, _control) = po_client::cloud_access::account::sign_in_fixture();
             (broker, browser)
         };
         app.update(|cx| {
@@ -54,9 +54,9 @@ impl Fixture {
         });
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let settled = if signed_in {
-            crate::cloud::auth::Status::Authenticated
+            po_client::cloud_access::account::Status::Authenticated
         } else {
-            crate::cloud::auth::Status::SignedOut
+            po_client::cloud_access::account::Status::SignedOut
         };
         while app.update(|cx| crate::features::cloud::account::status(cx)) != Some(settled) {
             app.run_until_parked();
@@ -87,7 +87,7 @@ impl Fixture {
         fixture.draw();
         fixture
     }
-    fn draw(&mut self) {
+    pub(super) fn draw(&mut self) {
         self.cx.update(|w, cx| {
             w.draw(cx).clear(cx);
         });
@@ -102,7 +102,7 @@ impl Fixture {
         self.cx.run_until_parked();
         self.draw();
     }
-    fn said(&self, expected: &str) -> bool {
+    pub(super) fn said(&self, expected: &str) -> bool {
         self.text
             .0
             .lock()
@@ -112,16 +112,16 @@ impl Fixture {
     }
     fn catalog(&mut self, devices: serde_json::Value, this: &str) {
         self.cx.update(|_, cx| {
-            hosts::global(cx).update(cx, |c, cx| {
+            computers::global(cx).update(cx, |c, cx| {
                 c.install_fixture(&serde_json::json!({ "devices": devices }), this, cx);
                 cx.notify();
             })
         });
         self.draw();
     }
-    fn sharing(&mut self, status: Option<HostStatus>) {
+    fn sharing(&mut self, status: Option<LocalServerStatus>) {
         self.cx.update(|_, cx| {
-            hosts::host_link(cx).update(cx, |l, cx| {
+            computers::local_server(cx).update(cx, |l, cx| {
                 l.status = status;
                 cx.notify();
             })
@@ -137,10 +137,10 @@ fn device(id: &str, name: &str, online: bool, folders: serde_json::Value) -> ser
 
 /// The two sections keep separate actions, permissions and device status.
 #[test]
-fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
+fn this_computer_and_the_others_read_as_the_server_and_the_directory_say() {
     let mut f = Fixture::mount(true);
     // Nothing read yet of the computers: this computer still shows.
-    f.sharing(Some(HostStatus {
+    f.sharing(Some(LocalServerStatus {
         state: "off".into(),
         ..Default::default()
     }));
@@ -170,7 +170,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
         ]),
         THIS,
     );
-    f.sharing(Some(HostStatus {
+    f.sharing(Some(LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         folders: vec![SharedFolder {
@@ -189,7 +189,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
     f.click("access-more");
     for said in [
         "MacBook Pro",
-        "Online",
+        "Access on",
         "Notes",
         "View only",
         "Pause",
@@ -209,7 +209,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
     );
     f.click("access-back");
     // Paused: Resume where Pause was.
-    f.sharing(Some(HostStatus {
+    f.sharing(Some(LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         paused: true,
@@ -221,7 +221,7 @@ fn this_computer_and_the_others_read_as_the_host_and_the_catalog_say() {
         ..Default::default()
     }));
     assert!(f.said("Paused") && f.said("Resume"));
-    f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
+    f.cx.update(|_, cx| computers::global(cx).update(cx, |c, _| c.reauth = true));
     f.draw();
     assert!(f.cx.debug_bounds("computer-access-account").is_some());
     assert!(f.cx.debug_bounds("sharing-pause").is_none());
@@ -248,10 +248,10 @@ fn signed_out_it_keeps_its_purpose_and_offers_sign_in() {
 #[test]
 fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
     let mut f = Fixture::mount(true);
-    f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
+    f.cx.update(|_, cx| computers::global(cx).update(cx, |c, _| c.reauth = true));
     // Deliver an active IPC snapshot after the remote credential expired.
     // It must still be possible to stop this share without disclosing its path.
-    f.sharing(Some(HostStatus {
+    f.sharing(Some(LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         screen_mode: Some("view".into()),
@@ -274,8 +274,8 @@ fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
 #[test]
 fn removed_computer_explains_recovery_and_keeps_both_permissions_visible() {
     let mut f = Fixture::mount(true);
-    f.cx.update(|_, cx| hosts::global(cx).update(cx, |c, _| c.reauth = true));
-    f.sharing(Some(HostStatus {
+    f.cx.update(|_, cx| computers::global(cx).update(cx, |c, _| c.reauth = true));
+    f.sharing(Some(LocalServerStatus {
         state: "off".into(),
         screen_mode: Some("off".into()),
         ..Default::default()
@@ -342,7 +342,7 @@ fn home_scope_stays_with_its_folder_and_screen_modes_are_grouped() {
         ..Default::default()
     };
     home.execution.agent = true;
-    f.sharing(Some(HostStatus {
+    f.sharing(Some(LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         screen_mode: Some("off".into()),
@@ -381,7 +381,7 @@ fn the_mention_and_control_buttons_explain_scope_before_granting() {
         serde_json::json!([device(THIS, "Studio Mac", true, serde_json::json!([]))]),
         THIS,
     );
-    let mut status = HostStatus {
+    let mut status = LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         screen_mode: Some("off".into()),
@@ -413,4 +413,44 @@ fn the_mention_and_control_buttons_explain_scope_before_granting() {
     f.click("access-cancel");
     f.click("host-screen-control");
     assert!(f.cx.debug_bounds("access-confirm").is_none());
+}
+
+#[test]
+fn the_switch_changes_local_auto_connect_and_never_fakes_a_successful_registration() {
+    let mut f = Fixture::mount(true);
+    f.cx.update(|_, cx| {
+        crate::features::flags::open_personal_computers_rollout(cx);
+        computers::local_server(cx).update(cx, |server, _| {
+            server.use_dir(std::path::PathBuf::new());
+        });
+    });
+    f.sharing(Some(LocalServerStatus {
+        state: "off".into(),
+        ..Default::default()
+    }));
+    assert!(f.said("Connect this computer automatically"));
+    let switching_on =
+        f.cx.debug_bounds("switch:Connect this computer automatically:off")
+            .is_some();
+    let (before, after) = if switching_on {
+        (
+            "switch:Connect this computer automatically:off",
+            "switch:Connect this computer automatically:on",
+        )
+    } else {
+        (
+            "switch:Connect this computer automatically:on",
+            "switch:Connect this computer automatically:off",
+        )
+    };
+    assert!(f.said("Access off"));
+    f.click(before);
+    assert!(f.cx.debug_bounds(after).is_some());
+    assert!(!f.said("Access on"));
+    f.sharing(Some(LocalServerStatus {
+        state: "online".into(),
+        device_id: Some(THIS.into()),
+        ..Default::default()
+    }));
+    assert!(f.said("Access on"));
 }

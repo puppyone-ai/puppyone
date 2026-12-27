@@ -15,10 +15,11 @@ use crate::ui::{
     components::{ComputerIdentity, ComputerShape},
     form_input::{InputEvent, TextInput},
 };
-use crate::workspace::cloud::{
-    machines::OrganizationMembership,
+use po_client::cloud_access::{
+    organizations::{OrganizationMembership, Member, MemberRole},
     opening::BootStage,
-    services::{Error as ServiceError, Member, MemberRole, ProjectUpdate},
+    services::Error as ServiceError,
+    projects::ProjectUpdate,
 };
 use gpui::{prelude::*, *};
 use std::{
@@ -690,13 +691,7 @@ impl NewCloudMachine {
     }
 
     pub(super) fn can_connect_existing(&self, cx: &App) -> bool {
-        cloud::account::has_account(cx)
-            && self
-                .launcher
-                .read(cx)
-                .preferences
-                .as_ref()
-                .is_some_and(|prefs| crate::features::flags::host_devices_enabled(prefs, cx))
+        cloud::account::has_account(cx) && crate::features::flags::personal_computers_available(cx)
     }
 
     pub(super) fn open_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1033,7 +1028,7 @@ impl NewCloudMachine {
                 .update(cx, |s, cx| {
                     if !same_account(cx)
                         || !cloud::current_memberships(cx)
-                            .is_some_and(|m| m.machines().iter().any(|org| org.id == space_id))
+                            .is_some_and(|m| m.organizations().iter().any(|org| org.id == space_id))
                     {
                         return false;
                     }
@@ -1121,7 +1116,7 @@ impl NewCloudMachine {
                 }) else {
                     if matches!(access, Ok(false))
                         && cloud::current_memberships(cx)
-                            .is_some_and(|m| m.machines().iter().any(|org| org.id == space_id))
+                            .is_some_and(|m| m.organizations().iter().any(|org| org.id == space_id))
                     {
                         cx.emit(NewCloudMachineEvent::BackgroundConnect(project_id));
                     }

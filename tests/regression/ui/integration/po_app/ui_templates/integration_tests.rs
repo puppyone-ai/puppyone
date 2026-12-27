@@ -315,7 +315,7 @@ pub(crate) fn afterglow_skin() -> Arc<Skin> {
     mount!("context_drawer/history/layout", History);
     mount!("context_drawer/history/record", Record);
     mount!("context_drawer/settings/layout", ComputerSettings);
-    mount!("context_drawer/host_tools/layout", HostTools);
+    mount!("context_drawer/host_tools/layout", ComputerTools);
     mount!("context_drawer/layout", Drawer);
     mount!("context_drawer/files/layout", Files);
     mount!("context_drawer/files/card", FileCard);

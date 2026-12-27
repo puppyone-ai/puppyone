@@ -1,7 +1,7 @@
 //! GPUI renderer and texture cache for Cloud Computer Space liveries (涂装).
 //!
 //! Each livery is one picture: rasterized once via
-//! [`crate::workspace::cloud::livery::rasterize_livery`] at
+//! [`po_client::cloud_access::livery::rasterize_livery`] at
 //! [`LIVERY_CANVAS_WIDTH`] x the banner's height (2x HiDPI) and kept by the
 //! app's picture store (`ui::media::pictures`). Every banner pastes it 1:1
 //! and crops it, so resizing a window or dragging a pane only moves the
@@ -11,7 +11,7 @@
 //! Rasterising takes tens of milliseconds in a dev build, so it runs in the
 //! background; until a new picture is ready, the last one of the same
 //! livery and height is shown.
-use crate::workspace::cloud::livery::{
+use po_client::cloud_access::livery::{
     LIVERY_CANVAS_WIDTH, LiveryAnchor, LiveryFamily, LiveryPaintOptions, LiverySpec,
     LiveryStarMember, livery_anchor, livery_edge_scrim, rasterize_livery,
 };

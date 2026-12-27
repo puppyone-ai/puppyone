@@ -7,7 +7,7 @@
 //! - [`places`]: the account's computers (each Cloud Computer is a Cloud
 //!   Project, grouped by Space) and the Agent sessions on each.
 //! - [`chat`]: one open chat — desktop's session client over the cloud
-//!   computer's PuppyOne Host — and its conversation, projected for a phone.
+//!   computer's PuppyOne Server — and its conversation, projected for a phone.
 //! - [`files`]: a computer's files, live from its Cloud Workspace, and its
 //!   saved versions from the Control Plane.
 //! - [`screen`]: a computer's live screen over core's RFB client, and the
@@ -22,7 +22,7 @@ mod file_markup;
 mod markdown;
 mod clients;
 mod personal;
-mod host_catalog;
+mod server_catalog;
 mod places;
 mod push;
 mod runtime;
@@ -30,8 +30,8 @@ mod screen;
 
 use std::sync::{Arc, Mutex};
 
-use po_client::features::session_ports::cloud_computer::Pace;
-use po_workspace::cloud::auth::{self, Broker};
+use po_client::application::computers::cloud::Pace;
+use po_client::cloud_access::{account as auth, account::Broker};
 
 pub use account::{AccountState, AccountInfo};
 pub use agents::{
@@ -49,13 +49,15 @@ pub use markdown::{
     parse_markdown,
 };
 pub use clients::AccessDevice;
-pub use host_catalog::{HostAgent, HostAgentCatalog, HostAgentChoice, HostAgentFeed, HostAgentState};
+pub use server_catalog::{ServerAgent, ServerAgentCatalog, ServerAgentChoice, ServerAgentFeed, ServerAgentState};
 pub use personal::{
     MachineSnapshot, PersonalChatProject, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue,
     SharedFolder, SharedFolderInfo,
 };
 pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
-pub use screen::{LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize};
+pub use screen::{
+    DisplayChoice, LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -111,9 +113,9 @@ pub(crate) struct Shared {
     pub events: Arc<dyn MobileEvents>,
     pub places: Mutex<places::State>,
     /// Each computer whose files were opened, and its saved versions.
-    pub files: Mutex<std::collections::HashMap<String, files::Slot>>,
+    pub files: Mutex<files::Sessions>,
     /// The cloud computers' Agents (built-in PuppyOne Agent and pinned CLIs),
-    /// run by each computer's PuppyOne Host.
+    /// run by each computer's PuppyOne Server.
     pub agents: Arc<agents::AgentsCore>,
 }
 
@@ -205,10 +207,10 @@ impl Mobile {
         account::refresh_computers(&self.shared);
     }
     pub fn load_state(&self) -> LoadState {
-        self.shared.places.lock().unwrap().load.clone()
+        self.shared.places().load.clone()
     }
     pub fn spaces(&self) -> Vec<SpaceInfo> {
-        self.shared.places.lock().unwrap().spaces.clone()
+        self.shared.places().spaces.clone()
     }
     pub fn machine_snapshot(&self) -> MachineSnapshot {
         personal::snapshot(&self.shared)
@@ -218,7 +220,7 @@ impl Mobile {
         personal::catalog(self.shared.clone()).await
     }
     pub fn computers(&self) -> Vec<ComputerInfo> {
-        self.shared.places.lock().unwrap().computers.clone()
+        self.shared.places().computers.clone()
     }
     /// Older clients create in the default organization only.
     pub async fn create_computer(
@@ -268,7 +270,7 @@ impl Mobile {
     /// Opens a chat on a computer: the saved session `session_id`, or a new
     /// one when `None` (it exists once its first message is sent). When
     /// `cli_id` is `Some` (e.g. `"codex"`, `"claude"`, `"copilot"`), the chat
-    /// is with that CLI on the computer's PuppyOne Host (core's
+    /// is with that CLI on the computer's PuppyOne Server (core's
     /// `CloudComputerSessionPort`).
     pub fn open_chat(
         &self,
@@ -291,7 +293,7 @@ impl Mobile {
         files::open(
             &self.shared,
             computer_id,
-            po_client::features::cloud::wake_policy::ComputeSurface::Files.wake_reason(),
+            po_client::application::account::wake_policy::ComputeSurface::Files.wake_reason(),
             again,
         );
     }
@@ -320,26 +322,16 @@ impl Mobile {
 
     // MARK: screen
 
-    /// Opens the computer's live screen (opening its files first, as
-    /// desktop does). `rgba`: hand pictures over as RGBA instead of BGRA.
-    pub fn open_personal_screen(&self, computer_id: String, events: Arc<dyn ScreenEvents>, output: Arc<dyn VideoOutput>) -> Result<Arc<LiveScreen>, MobileError> {
-        let flags = self.shared.capabilities();
-        if !flags.personal_computers || !flags.screen_relay {
-            return Err(MobileError::Failed { reason: "Personal screen relay is disabled.".into() });
-        }
-        screen::open_personal(&self.shared, computer_id, events, output)
-    }
-
+    /// Open one admitted screen. Native video is preferred for both personal
+    /// displays and Cloud Computers. Only a Cloud ticket can authorize raw frames.
     pub fn open_screen(
         &self,
         computer_id: String,
         rgba: bool,
         events: Arc<dyn ScreenEvents>,
+        output: Option<Arc<dyn VideoOutput>>,
     ) -> Result<Arc<LiveScreen>, MobileError> {
-        if !self.shared.capabilities().cloud_screen {
-            return Err(MobileError::Failed { reason: "Cloud screens are disabled.".into() });
-        }
-        screen::open(&self.shared, computer_id, rgba, events)
+        screen::open(&self.shared, computer_id, rgba, events, output)
     }
 }
 

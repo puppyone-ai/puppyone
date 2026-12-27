@@ -14,4 +14,4 @@ pub mod web_host;
 pub(crate) use po_contracts::{formats, model, wake};
 pub(crate) use po_platform::{localization, platform};
 pub(crate) use po_ui::{assets, theme, typography, ui};
-pub(crate) use po_workspace::{cloud, workspace};
+pub(crate) use po_client::application::workspace;

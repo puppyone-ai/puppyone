@@ -37,7 +37,7 @@ fn computer_work_is_independent_of_connection_attention_and_badges() {
 }
 
 #[test]
-fn machine_system_marks_cover_desktop_hosts_and_missing_platforms() {
+fn machine_system_marks_cover_desktop_computers_and_missing_platforms() {
     for (platform, icon) in [
         (Some("darwin"), "os-apple"),
         (Some("macos"), "os-apple"),

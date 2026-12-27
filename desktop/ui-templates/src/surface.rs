@@ -43,7 +43,9 @@ pub enum Region {
     History,
     Record,
     ComputerSettings,
-    HostTools,
+    // The native template ABI predates the product role rename.
+    #[serde(rename = "host_tools", alias = "computer_tools")]
+    ComputerTools,
 }
 
 impl Region {
@@ -66,7 +68,7 @@ impl Region {
             Self::Browser => "context_drawer/browser",
             Self::Git | Self::History | Self::Record => "context_drawer/history",
             Self::ComputerSettings => "context_drawer/settings",
-            Self::HostTools => "context_drawer/host_tools",
+            Self::ComputerTools => "context_drawer/host_tools",
             _ => "chat",
         }
     }
@@ -92,7 +94,7 @@ impl Region {
             ("context_drawer/history", "layout") => History,
             ("context_drawer/history", "record") => Record,
             ("context_drawer/settings", "layout") => ComputerSettings,
-            ("context_drawer/host_tools", "layout") => HostTools,
+            ("context_drawer/host_tools", "layout") => ComputerTools,
             ("panels", name) if valid_id(name) => Panel,
             ("agent_bench", "workbench") => Workbench,
             ("agent_bench", "pane") => Pane,
@@ -423,7 +425,7 @@ impl Layout {
                             | Region::History
                             | Region::Record
                             | Region::ComputerSettings
-                            | Region::HostTools
+                            | Region::ComputerTools
                             | Region::ChatCard
                             | Region::Drawer
                             | Region::Files
@@ -545,7 +547,7 @@ impl Layout {
             | Region::History
             | Region::Record
             | Region::ComputerSettings
-            | Region::HostTools => self.parts_valid(region, &slots),
+            | Region::ComputerTools => self.parts_valid(region, &slots),
             Region::TerminalTheme => false,
             Region::FileMarkdown => self.reading_style_valid(&leaves),
             Region::Markdown => {

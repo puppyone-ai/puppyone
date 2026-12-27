@@ -374,7 +374,7 @@ impl Homepage {
     }
 
     pub(super) fn item_shared(&self, item: &Item) -> bool {
-        item.host_folder
+        item.shared_folder_id
             .as_ref()
             .is_some_and(|id| self.shared_ids.as_ref().is_none_or(|ids| ids.contains(id)))
     }

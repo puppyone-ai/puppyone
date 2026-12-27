@@ -1,11 +1,6 @@
 use super::Action;
 use po_platform::platform::{desktop, fs};
-use po_workspace::{
-    cloud::auth::{
-        Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities,
-    },
-    workspace::hosts::remote::{BrokerCloud, Hosts},
-};
+use po_client::{cloud_access::{account::{Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities}, gateway::CloudGateway}, server_access::connections::ServerConnections};
 use std::{
     fs::{File, TryLockError},
     io::{Read, Write},
@@ -136,7 +131,7 @@ impl Session {
     pub(super) async fn authorize(
         &mut self,
         action: Action<'_>,
-    ) -> Result<Option<Arc<Hosts>>, String> {
+    ) -> Result<Option<Arc<ServerConnections>>, String> {
         if self.lock.is_none() {
             return Err("Computer login is already in use.".into());
         }
@@ -169,7 +164,7 @@ impl Session {
             eprintln!("Signed in as {:?}.", account.email);
             return Ok(None);
         }
-        // Personal CLI mode only. Chat delegation uses the Host's existing grant.
+        // Personal CLI mode only. Chat delegation uses the Server's existing grant.
         let environment = state.environment;
         let discover = self.capabilities;
         let caps = tokio::task::spawn_blocking(move || discover(&environment))
@@ -183,7 +178,7 @@ impl Session {
             .pin_computer_access(&account.binding)
             .map_err(|e| e.to_string())?;
         self.lock.take();
-        Ok(Some(Hosts::new(Arc::new(BrokerCloud {
+        Ok(Some(ServerConnections::new(Arc::new(CloudGateway {
             broker: self.broker.clone(),
             binding: account.binding,
             cancel: Default::default(),
@@ -216,5 +211,5 @@ impl Session {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_app/computer_account.rs"]
+#[path = "../../../tests/regression/computers/integration/po_app/computer_account.rs"]
 mod integration_tests;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model_connections::drivers::metadata_client;
+use po_client::cloud_access::model_connections::drivers::metadata_client;
 
 fn list(connection: &ModelConnection, key: Option<&str>) -> Result<Vec<CatalogModel>, String> {
     tokio::runtime::Builder::new_current_thread()

@@ -406,7 +406,7 @@ fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppCon
     use crate::features::cloud::{CatalogState, account};
     cx.update(crate::features::flags::enable_overview_fixture);
     let (view, cx) = setup_agent_view(cx);
-    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(
+    let (broker, browser, _live) = po_client::cloud_access::account::responding_live_account_fixture(
         with_catalog(cloud_project_responder()),
     );
     view.update(cx, |s, cx| {
@@ -491,7 +491,7 @@ fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1400.), px(820.)));
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
+    let responder: po_client::cloud_access::account::Responder = std::sync::Arc::new(move |request| {
         if request.path.contains("/projects/")
             && !request.path.contains("/projects/project-a")
             && !request.path.contains("/projects/project-b")
@@ -503,7 +503,7 @@ fn overview_all_in_one_workbench_splits_chat_and_zooms_screens_independently(
         }
         base(request)
     });
-    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(responder);
+    let (broker, browser, _live) = po_client::cloud_access::account::responding_live_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -736,7 +736,7 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
         cx.run_until_parked();
         draw(cx);
     };
-    let (broker, browser, _control) = crate::cloud::auth::sign_in_fixture();
+    let (broker, browser, _control) = po_client::cloud_access::account::sign_in_fixture();
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "signed out", &|_, cx| {
         account::status(cx) == Some(account::Status::SignedOut)
@@ -749,7 +749,7 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
     let seen = creates.clone();
     let responder = with_catalog(cloud_project_responder());
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(Arc::new(move |request| {
+        po_client::cloud_access::account::responding_live_account_fixture(Arc::new(move |request| {
             if request.path == "/organizations/" {
                 return Ok(serde_json::json!([
                     {"id":"me", "name":"Personal", "is_default":true, "can_create_projects":true},
@@ -773,7 +773,7 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
         "personal and read-only organizations",
         &|_, cx| {
             crate::features::cloud::global_machines_read(cx)
-                .is_some_and(|m| m.machines().len() == 2)
+                .is_some_and(|m| m.organizations().len() == 2)
         },
     );
     assert!(cx.debug_bounds("ade-current-organization-me").is_some());
@@ -822,7 +822,7 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
 
 #[gpui::test]
 fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestAppContext) {
-    use crate::cloud::auth::{Status, sign_in_fixture};
+    use po_client::cloud_access::account::{Status, sign_in_fixture};
     use crate::features::cloud::account;
     use crate::features::settings::{LeftSidebarLayout, Page};
 
@@ -843,7 +843,7 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
                         p.experimental.left_sidebar_layout = layout;
                         p.experimental.cloud_workspace = cloud;
                         p.experimental.computer_mode = false;
-                        p.experimental.host_devices = true;
+                        p.automatic_computer_access = true;
                     },
                     cx,
                 )
@@ -864,7 +864,7 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
     command(&view, cx, Command::Escape);
 
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+        po_client::cloud_access::account::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "signed in", &|_, cx| account::has_account(cx));
     configure(LeftSidebarLayout::ComputerGrid, false, cx);
@@ -891,7 +891,7 @@ fn computer_add_stays_visible_and_follows_account_and_cloud_setup(cx: &mut TestA
     click_add("agent-sidebar-grid-add", cx);
     assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
     command(&view, cx, Command::Escape);
-    cx.update(|_, cx| crate::features::flags::close_host_devices_rollout(cx));
+    cx.update(|_, cx| crate::features::flags::close_personal_computers_rollout(cx));
     configure(LeftSidebarLayout::ComputerRail, true, cx);
     click_add("agent-sidebar-rail-add", cx);
     assert!(cx.debug_bounds("ade-new-machine-carousel").is_some());
@@ -3414,7 +3414,7 @@ fn switching_between_files_and_agent_views_swaps_outer_shells_while_preserving_k
 
 #[gpui::test]
 fn agent_sidebar_settings_reaches_appearance_without_an_account(cx: &mut TestAppContext) {
-    use crate::cloud::auth::{Status, sign_in_fixture};
+    use po_client::cloud_access::account::{Status, sign_in_fixture};
     use crate::features::cloud::account;
     use crate::features::settings::{LeftSidebarLayout, Page};
 
@@ -3482,7 +3482,7 @@ fn organization_footer_shows_owner_balance_and_opens_billing(cx: &mut TestAppCon
 
     let (view, cx) = setup_agent_view(cx);
     let fallback = with_catalog(cloud_project_responder());
-    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(
+    let (broker, browser, _live) = po_client::cloud_access::account::responding_live_account_fixture(
         std::sync::Arc::new(move |r| {
             Ok(match r.path.as_str() {
                 "/organizations/" => json!([
@@ -3558,7 +3558,7 @@ fn organization_footer_shows_owner_balance_and_opens_billing(cx: &mut TestAppCon
 fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
     cx: &mut TestAppContext,
 ) {
-    use crate::cloud::auth::{Status, sign_in_fixture};
+    use po_client::cloud_access::account::{Status, sign_in_fixture};
     use crate::features::cloud::account;
 
     let (view, cx) = setup_agent_view(cx);
@@ -3596,7 +3596,7 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
 
     // 2. The single avatar opens the organization first and the account on demand.
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+        po_client::cloud_access::account::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "signed-in account", &|_, cx| {
         account::status(cx) == Some(Status::Authenticated) && account::has_account(cx)
@@ -3718,9 +3718,9 @@ fn cloud_catalog_grid_retry_restores_computers_without_switching_accounts(cx: &m
     let unavailable = down.clone();
     let respond = with_catalog(cloud_project_responder());
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(Arc::new(move |request| {
+        po_client::cloud_access::account::responding_live_account_fixture(Arc::new(move |request| {
             if request.path == "/projects/" && unavailable.load(Ordering::SeqCst) {
-                return Err(crate::cloud::auth::Error::Unavailable);
+                return Err(po_client::cloud_access::account::Error::Unavailable);
             }
             respond(request)
         }));
@@ -3767,7 +3767,7 @@ fn agent_view_lists_cloud_projects_switches_to_cloud_and_returns_to_this_mac(
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+        po_client::cloud_access::account::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(|p| p.experimental.cloud_workspace = true, cx)
@@ -3876,7 +3876,7 @@ fn agent_view_lists_cloud_projects_switches_to_cloud_and_returns_to_this_mac(
 fn ade_homepage_place_picker_switches_between_this_mac_and_cloud_computer(
     cx: &mut TestAppContext,
 ) {
-    use crate::cloud::auth::{Status, sign_in_fixture};
+    use po_client::cloud_access::account::{Status, sign_in_fixture};
     use crate::features::cloud::{CatalogState, account};
 
     let (view, cx) = setup_agent_view(cx);
@@ -3909,7 +3909,7 @@ fn ade_homepage_place_picker_switches_between_this_mac_and_cloud_computer(
 
     // 2. Signed-in with Cloud enabled: Cloud computer is ready with its projects.
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+        po_client::cloud_access::account::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(|p| p.experimental.cloud_workspace = true, cx)
@@ -3992,7 +3992,7 @@ fn ade_blank_composer_zero_rebuild_and_hot_machine_pool_roundtrip(cx: &mut TestA
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+        po_client::cloud_access::account::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(|p| p.experimental.cloud_workspace = true, cx)
@@ -4176,7 +4176,7 @@ fn ade_cloud_sessions_unify_into_library_spaces_and_split_cards(cx: &mut TestApp
     use crate::features::cloud::{CatalogState, account};
 
     let base = with_catalog(cloud_project_responder());
-    let responder: crate::cloud::auth::Responder =
+    let responder: po_client::cloud_access::account::Responder =
         std::sync::Arc::new(move |request| base(request));
     let comp = computer_testing::computer(true, &[]);
     comp.host.seed_session(
@@ -4206,7 +4206,7 @@ fn ade_cloud_sessions_unify_into_library_spaces_and_split_cards(cx: &mut TestApp
         let store = global_computer_agents(cx);
         computer_testing::install(&store, &comp, cx);
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(|p| p.experimental.cloud_workspace = true, cx)
@@ -4396,7 +4396,7 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
 
     let patch_calls: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new({
+    let responder: po_client::cloud_access::account::Responder = Arc::new({
         let patch_calls = patch_calls.clone();
         move |request| {
             if request.path.ends_with("/organizations/") {
@@ -4503,7 +4503,7 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
 
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(|p| p.experimental.cloud_workspace = true, cx)
@@ -4520,7 +4520,7 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
                 CatalogState::Ready(ref entries) if entries.len() == 2
             );
             let has_machines = crate::features::cloud::global_machines_read(cx)
-                .is_some_and(|m| m.machines().len() >= 2);
+                .is_some_and(|m| m.organizations().len() >= 2);
             account::has_account(cx) && has_catalog && has_machines
         },
     );
@@ -4551,7 +4551,7 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
             sess.reconcile_cloud_sessions_for_test(
                 "project-a",
                 &[
-                    crate::workspace::cloud::agent::Session {
+                    po_client::cloud_access::chat_metadata::Session {
                         id: "own-shared".into(),
                         agent_id: "agent-a".into(),
                         title: Some("My Team Task".into()),
@@ -4561,7 +4561,7 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
                         owner_name: Some("Alice".into()),
                         updated_at: "2026-12-04T02:03:00Z".into(),
                     },
-                    crate::workspace::cloud::agent::Session {
+                    po_client::cloud_access::chat_metadata::Session {
                         id: "own-locked".into(),
                         agent_id: "agent-a".into(),
                         title: Some("My Private Draft".into()),
@@ -4571,7 +4571,7 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
                         owner_name: Some("Alice".into()),
                         updated_at: "2026-12-04T02:02:00Z".into(),
                     },
-                    crate::workspace::cloud::agent::Session {
+                    po_client::cloud_access::chat_metadata::Session {
                         id: "teammate-task".into(),
                         agent_id: "agent-a".into(),
                         title: Some("Lin's Research".into()),
@@ -4864,7 +4864,7 @@ fn new_chat_row_lives_at_top_of_sidebar_and_targets_selected_machine(cx: &mut Te
     use crate::features::cloud::{CatalogState, account};
 
     let base = with_catalog(cloud_project_responder());
-    let responder: crate::cloud::auth::Responder =
+    let responder: po_client::cloud_access::account::Responder =
         std::sync::Arc::new(move |request| base(request));
     let comp = computer_testing::computer(true, &[]);
     comp.host.seed_session(
@@ -4885,7 +4885,7 @@ fn new_chat_row_lives_at_top_of_sidebar_and_targets_selected_machine(cx: &mut Te
         computer_testing::install(&store, &comp, cx);
     });
     cx.simulate_resize(size(px(1200.), px(760.)));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(|p| p.experimental.cloud_workspace = true, cx)
@@ -5244,7 +5244,7 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
     let creation_keys = Arc::new(Mutex::new(Vec::new()));
     let keys = creation_keys.clone();
 
-    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+    let responder: po_client::cloud_access::account::Responder = Arc::new(move |request| {
         let path = request.path.as_str();
         let method = request.method.as_str();
         if path.ends_with("/organizations/") || path.ends_with("/organizations") {
@@ -5286,9 +5286,9 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
             let mut keys = keys.lock().unwrap();
             keys.push(request.idempotency_key.clone().expect("creation key"));
             if denials && keys.len() == 1 {
-                return Err(crate::cloud::auth::Error::Response(
+                return Err(po_client::cloud_access::account::Error::Response(
                     403,
-                    Some(crate::cloud::auth::PROJECT_LIMIT_EXCEEDED),
+                    Some(po_client::cloud_access::account::PROJECT_LIMIT_EXCEEDED),
                     Default::default(),
                 ));
             }
@@ -5317,7 +5317,7 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
                     .push((uid.to_owned(), role.to_owned()));
             }
             if denials {
-                return Err(crate::cloud::auth::Error::Response(
+                return Err(po_client::cloud_access::account::Error::Response(
                     409,
                     Some("seat_purchase_required"),
                     Default::default(),
@@ -5381,7 +5381,7 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1400.), px(900.)));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     // Exercise the shipped defaults through creation and boot, not a forced opt-in.
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "cloud catalog and spaces ready", &|s, cx| {
@@ -5391,7 +5391,7 @@ fn new_machine_creation(cx: &mut TestAppContext, denials: bool) {
                 CatalogState::Ready(ref entries) if entries.len() == 2
             )
             && crate::features::cloud::global_machines_read(cx)
-                .is_some_and(|m| m.machines().len() == 2)
+                .is_some_and(|m| m.organizations().len() == 2)
     });
     draw(cx);
 
@@ -5655,12 +5655,12 @@ fn ade_composer_banner_shows_computer_color_and_updates_from_computer_settings(
     use crate::features::cloud::{CatalogState, account};
     use crate::features::settings::Page;
     use crate::ui::components::ComputerBanner;
-    use crate::workspace::cloud::livery::{LiveryFamily, reroll_livery_seed};
+    use po_client::cloud_access::livery::{LiveryFamily, reroll_livery_seed};
 
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+        po_client::cloud_access::account::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -5961,7 +5961,7 @@ fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1360.), px(860.)));
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+        po_client::cloud_access::account::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -6127,7 +6127,7 @@ fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
 
 #[gpui::test]
 fn computer_menu_scopes_access_to_the_target_and_confirms_member_changes(cx: &mut TestAppContext) {
-    use crate::cloud::auth::model::ApiRequest;
+    use po_client::cloud_access::account::model::ApiRequest;
     use crate::features::cloud::{CatalogState, account};
     use std::sync::{Arc, Mutex};
     let changes = Arc::new(Mutex::new(Vec::new()));
@@ -6168,7 +6168,7 @@ fn computer_menu_scopes_access_to_the_target_and_confirms_member_changes(cx: &mu
     });
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -6223,7 +6223,7 @@ fn computer_menu_scopes_access_to_the_target_and_confirms_member_changes(cx: &mu
 
 #[gpui::test]
 fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut TestAppContext) {
-    use crate::cloud::auth::model::ApiRequest;
+    use po_client::cloud_access::account::model::ApiRequest;
     use crate::features::cloud::{CatalogState, account};
     use crate::ui::components::{ComputerIdentity, ComputerShape};
     use std::sync::{Arc, Mutex};
@@ -6268,7 +6268,7 @@ fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut 
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1400.), px(900.)));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(|p| p.experimental.cloud_workspace = true, cx)
@@ -6902,7 +6902,7 @@ fn ade_view_collapsed_sidebar_and_header_never_leak_ide_project_context_rail_or_
                         path: folder.clone(),
                         name: folder_name.clone(),
                         opened_at: 1,
-                        host_folder: None,
+                        shared_folder_id: None,
                         fs_identity: None,
                     });
                 },
@@ -7287,7 +7287,7 @@ fn arc_dock_swipes_the_visible_machines_and_preserves_the_draft(cx: &mut TestApp
 
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(
+    let (broker, browser, _live) = po_client::cloud_access::account::responding_live_account_fixture(
         with_catalog(cloud_project_responder()),
     );
     let layout = |choice, cx: &mut VisualTestContext| {
@@ -7411,7 +7411,7 @@ fn computer_picker_resizes_before_mouse_up_and_reveals_the_selected_machine(
     cx.simulate_resize(size(px(1400.), px(800.)));
     let fallback = cloud_project_responder();
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(std::sync::Arc::new(move |request| {
+        po_client::cloud_access::account::responding_live_account_fixture(std::sync::Arc::new(move |request| {
             if request.path == "/projects/" {
                 return Ok(serde_json::json!({"code": 0, "data": [
                     {"id": "project-b", "name": "B", "org_id": "org-personal"}, {"id": "project-c", "name": "C", "org_id": "org-personal"},
@@ -7571,7 +7571,7 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+        po_client::cloud_access::account::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -7720,7 +7720,7 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_fixture(with_catalog(cloud_project_responder()));
+        po_client::cloud_access::account::responding_live_account_fixture(with_catalog(cloud_project_responder()));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -8016,7 +8016,7 @@ fn creating_cloud_machine_shows_loading_and_blocks_entry_in_grid_rail_and_sideba
 /// refused save is logged and retried, and a newer pick goes out the same way.
 #[gpui::test]
 fn cloud_machine_look_reaches_the_cloud_through_failures(cx: &mut TestAppContext) {
-    use crate::cloud::auth::model::ApiRequest;
+    use po_client::cloud_access::account::model::ApiRequest;
     use crate::features::cloud::{CatalogState, account};
     use crate::ui::components::{COMPUTER_COLORS, ComputerIdentity};
     use std::sync::{Arc, Mutex};
@@ -8041,14 +8041,14 @@ fn cloud_machine_look_reaches_the_cloud_through_failures(cx: &mut TestAppContext
             saves.push(body["appearance"].clone());
             // The first save fails the way a missing column grant did.
             if saves.len() == 1 {
-                return Err(crate::cloud::auth::Error::Http(400));
+                return Err(po_client::cloud_access::account::Error::Http(400));
             }
             return Ok(serde_json::json!({"code": 0, "data": {
                 "id": ID, "name": "Look", "appearance": body["appearance"]
             }}));
         }
         base(request)
-    }) as crate::cloud::auth::Responder;
+    }) as po_client::cloud_access::account::Responder;
     let colors_sent = |saves: &Arc<Mutex<Vec<serde_json::Value>>>| -> Vec<String> {
         saves
             .lock()
@@ -8077,7 +8077,7 @@ fn cloud_machine_look_reaches_the_cloud_through_failures(cx: &mut TestAppContext
             p.change(|p| p.experimental.cloud_workspace = true, cx)
         });
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "first save attempted", &|s, cx| {
         matches!(
@@ -9032,8 +9032,9 @@ fn community_panel_webview_requires_consent_and_follows_split_visibility(cx: &mu
     cx.run_until_parked();
     draw(cx);
     let (group, tab) = bench.read_with(cx, |b, _| b.active_blank_launcher().unwrap());
-    let hosts = |cx: &mut VisualTestContext| cx.update(|w, _| crate::web_host::live_host_count(w));
-    let before = hosts(cx);
+    let servers =
+        |cx: &mut VisualTestContext| cx.update(|w, _| crate::web_host::live_host_count(w));
+    let before = servers(cx);
     wear_panel_style(&view, cx, Some("desk"));
     launcher.update_in(cx, |s, w, cx| {
         s.open_panel(group, tab, "desk", "reader", w, cx)
@@ -9049,14 +9050,14 @@ fn community_panel_webview_requires_consent_and_follows_split_visibility(cx: &mu
         settle(cx);
     };
     settle(cx);
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
     assert!(cx.debug_bounds("panel-web-frame").is_none());
     click(cx, "panel-web-load");
     let rect = cx
         .debug_bounds("panel-web-frame")
         .expect("webview after a click");
     assert!(rect.size.height > px(200.) && rect.size.width > px(120.));
-    assert_eq!(hosts(cx), before + 1);
+    assert_eq!(servers(cx), before + 1);
     // A closed Files preview used to mask every native web view in Agent.
     settle(cx);
     assert_eq!(cx.update(|w, _| crate::web_host::visible_host_count(w)), 1);
@@ -9070,32 +9071,32 @@ fn community_panel_webview_requires_consent_and_follows_split_visibility(cx: &mu
     assert_eq!(bench.read_with(cx, |b, _| b.active_tab()), Some(chat));
     cx.update(|_, cx| install_for_test(cx, dir.path()));
     settle(cx);
-    assert_eq!(hosts(cx), before + 1);
+    assert_eq!(servers(cx), before + 1);
     assert_eq!(cx.update(|w, _| crate::web_host::visible_host_count(w)), 1);
     click(cx, "panel-web-reload");
-    assert_eq!(hosts(cx), before + 1);
+    assert_eq!(servers(cx), before + 1);
     click(cx, "panel-web-stop");
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
 
     // Even a same-origin address change is a new request from the package.
     click(cx, "panel-web-load");
     publish("https://example.com/changed");
     cx.update(|_, cx| install_for_test(cx, dir.path()));
     settle(cx);
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
     click(cx, "panel-web-load");
-    assert_eq!(hosts(cx), before + 1);
+    assert_eq!(servers(cx), before + 1);
     bench.update(cx, |b, cx| b.set_content_visible(false, cx));
     settle(cx);
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
     bench.update(cx, |b, cx| b.set_content_visible(true, cx));
     settle(cx);
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
     click(cx, "panel-web-load");
-    assert_eq!(hosts(cx), before + 1);
+    assert_eq!(servers(cx), before + 1);
     bench.update(cx, |b, cx| b.close_tab(tab, cx));
     settle(cx);
-    assert_eq!(hosts(cx), before);
+    assert_eq!(servers(cx), before);
 }
 
 #[gpui::test]
@@ -9531,7 +9532,7 @@ fn ade_blank_computer_mention_keeps_location_and_editor_fixed(cx: &mut TestAppCo
 }
 
 fn check_new_chat_computer(cx: &mut TestAppContext, template: Option<&'static str>) {
-    use crate::features::{cloud::account, flags, hosts};
+    use crate::features::{cloud::account, flags, computers};
     let (view, cx) = setup_agent_view(cx);
     cx.simulate_resize(size(px(1000.), px(710.)));
     if let Some(template) = template {
@@ -9546,16 +9547,16 @@ fn check_new_chat_computer(cx: &mut TestAppContext, template: Option<&'static st
     }
     cx.update(|w, cx| {
         w.activate_window();
-        let (broker, browser) = crate::cloud::auth::account_fixture();
+        let (broker, browser) = po_client::cloud_access::account::account_fixture();
         account::install_fixture(broker, browser, cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let data = serde_json::json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
             "folders":[{"name":"Project","id":"11111111-1111-4111-8111-111111111111","revision":2,
                 "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
         ]});
-        let pool = hosts::account_hosts(cx).unwrap();
-        hosts::global(cx).update(cx, |h, cx| {
+        let pool = computers::account_connections(cx).unwrap();
+        computers::global(cx).update(cx, |h, cx| {
             h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
             h.install(pool, h.devices().to_vec(), cx);
         });

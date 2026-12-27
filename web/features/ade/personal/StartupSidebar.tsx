@@ -7,7 +7,7 @@ import { useAdeI18n } from '../i18n';
 import { AdeSidebarSkeleton } from '../loading/AdeLoadingMark';
 import { SIDEBAR_RAIL_WIDTH } from '../motion/useAdePanes';
 import { useAdeRuntime } from '../store/adeRuntime';
-import { transientInventoryFailure, type PersonalHost } from '../store/personalHosts';
+import { transientInventoryFailure, type PersonalComputerRow } from '@/client/application/computers';
 import { usePersonal } from './navigation';
 
 type Icon = { id: string; name: string };
@@ -63,18 +63,18 @@ export function UnavailableCloudTiles({ kind }: { kind: 'grid' | 'rail' }) {
 }
 
 interface Props {
-  hosts: PersonalHost[];
+  personalComputers: PersonalComputerRow[];
   cloud: Icon[] | null;
   preferred: string | null;
   choose: (key: string) => void;
 }
 
-export function StartupSidebar({ hosts, cloud, preferred, choose }: Props) {
+export function StartupSidebar({ personalComputers, cloud, preferred, choose }: Props) {
   const { t } = useAdeI18n();
-  const { libraryState, personalHostsLoading, dark, getIdentity } = useAdeRuntime();
+  const { libraryState, personalComputersLoading, dark, getIdentity } = useAdeRuntime();
   const { leftSidebarLayout } = useWorkspacePreferences();
   const rail = libraryState.sidebarCollapsed || leftSidebarLayout === 'computer_rail';
-  const show = cloud && (hosts.length || !personalHostsLoading) && (hosts.length || cloud.length);
+  const show = cloud && (personalComputers.length || !personalComputersLoading) && (personalComputers.length || cloud.length);
   const tile = (key: string, name: string, mark: React.ReactNode) => (
     <button key={key} className="ade-computer-tile" type="button" role="tab"
       data-kind={rail ? 'rail' : 'grid'} data-selected={key === preferred}
@@ -87,7 +87,7 @@ export function StartupSidebar({ hosts, cloud, preferred, choose }: Props) {
     style={{ width: libraryState.sidebarCollapsed ? SIDEBAR_RAIL_WIDTH : libraryState.sidebarWidth, maxWidth: '40vw' }}>
     {!!show && <div className={rail ? 'ade-computer-rail' : 'ade-computer-grid'}>
       <div className={rail ? undefined : 'ade-computer-grid-tiles'} role="tablist" aria-label={t('sb.computers')}>
-        {hosts.map(host => tile('device:' + host.deviceId, host.name, <PersonalComputerMark host={host} />))}
+        {personalComputers.map(computer => tile('device:' + computer.deviceId, computer.name, <PersonalComputerMark computer={computer} />))}
         {cloud.map(icon => {
           const identity = getIdentity(icon.id);
           return tile('cloud:' + icon.id, identity.name || icon.name,

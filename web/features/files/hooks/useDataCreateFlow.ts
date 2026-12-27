@@ -13,7 +13,7 @@ import {
   listDir,
   type NodeInfo,
   type NodeType,
-} from '@/lib/contentTreeApi';
+} from '@/client/application/repository/published';
 import {
   optimisticInsertDirectoryNode,
   optimisticRemoveDirectoryNode,

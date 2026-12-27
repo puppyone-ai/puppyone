@@ -60,7 +60,7 @@ impl SettingsWorkspaceSurface {
             }
             Page::CloudComputer => self.cloud_computer(t, cx),
             Page::Project => self.local_project(t, window, cx),
-            Page::Host => self.host_server(t, cx),
+            Page::CloudHosting => self.cloud_hosting(t, cx),
             Page::Git => self.git(t, cx),
             Page::Files => self.files(t, cx),
             Page::Account => self.account(t, cx),

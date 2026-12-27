@@ -42,7 +42,6 @@ def capture(options, task, *, appearance=None, developer=False):
     if options.overview:
         steps.append("overview-fixture")
     if options.location:
-        preferences["host_devices"] = True
         steps.append("location-fixture")
     if drawer:
         steps.append("show-context-drawer")
@@ -60,6 +59,8 @@ def capture(options, task, *, appearance=None, developer=False):
         (profile / "preferences.json").write_text(json.dumps({
             "version": 3, "theme_mode": mode, "dark": mode == "dark",
             "workspace_view": "agent", "experimental": preferences,
+            # An outbound computer picker must work with inbound access off.
+            "automatic_computer_access": False,
         }))
         # Never inherit an author's live appearance directory or active profile.
         env = dict({k: v for k, v in os.environ.items() if not k.startswith("PUPPYONE_")},
@@ -74,6 +75,8 @@ def capture(options, task, *, appearance=None, developer=False):
         if options.location:
             home = (profile / "home").resolve()
             (home / "code" / "puppyone").mkdir(parents=True)
+            env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
+            env.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
             env.update(HOME=str(home), USERPROFILE=str(home))
         command = [options.binary]
         if developer:

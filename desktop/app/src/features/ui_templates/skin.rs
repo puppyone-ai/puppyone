@@ -219,7 +219,7 @@ impl Skin {
         match region {
             Region::Git => self.regions.git,
             Region::History => self.regions.history,
-            Region::HostTools => self.regions.host_tools,
+            Region::ComputerTools => self.regions.host_tools,
             Region::Browser => self.regions.browser,
             Region::Screen => self.regions.screen,
             Region::Preview => self.regions.preview,

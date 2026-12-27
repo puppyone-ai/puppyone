@@ -2,26 +2,26 @@ import UIKit
 import XCTest
 @testable import PuppyOne
 
-private final class ModelCatalog: HostAgentCatalog, @unchecked Sendable {
-    override func rows() -> [HostAgent] {
+private final class ModelCatalog: ServerAgentCatalog, @unchecked Sendable {
+    override func rows() -> [ServerAgent] {
         let models = [
             AgentModelInfo(id: "a", label: "Model A", efforts: [], defaultEffort: nil, isDefault: false),
             AgentModelInfo(id: "b", label: "Model B", efforts: ["low", "high"], defaultEffort: "low", isDefault: true)
         ]
         return [("pi", "Pi"), ("codex", "Codex"), ("antigravity", "Antigravity"), ("puppyone-agent", "Built-in Agent")]
-            .map { HostAgent(id: $0.0, label: $0.1, iconKey: nil, state: .ready, models: models, modes: []) }
+            .map { ServerAgent(id: $0.0, label: $0.1, iconKey: nil, state: .ready, models: models, modes: []) }
     }
-    override func draftDefault() -> HostAgentChoice? {
-        HostAgentChoice(provider: "pi", model: "b", effort: "low", mode: nil)
+    override func draftDefault() -> ServerAgentChoice? {
+        ServerAgentChoice(provider: "pi", model: "b", effort: "low", mode: nil)
     }
-    override func selection(previous: HostAgentChoice?, allowDefault: Bool) -> HostAgentChoice? {
+    override func selection(previous: ServerAgentChoice?, allowDefault: Bool) -> ServerAgentChoice? {
         previous?.model == "a" ? nil : previous
     }
 }
 
-private final class ModelFeed: HostAgentFeedProtocol {
-    let stream = AsyncStream<HostAgentCatalog>.makeStream()
-    func nextAgents() async throws -> HostAgentCatalog? {
+private final class ModelFeed: ServerAgentFeedProtocol {
+    let stream = AsyncStream<ServerAgentCatalog>.makeStream()
+    func nextAgents() async throws -> ServerAgentCatalog? {
         var reader = stream.stream.makeAsyncIterator()
         return await reader.next()
     }
@@ -93,7 +93,7 @@ final class ChatModelPickerTests: XCTestCase {
         XCTAssertFalse(time.contains("ago"))
     }
 
-    private func load(_ picker: HostAgentPicker, _ feed: ModelFeed) async {
+    private func load(_ picker: ServerAgentPicker, _ feed: ModelFeed) async {
         picker.follow(at: place, registration: computer.registration) { feed }
         feed.publish()
         let deadline = ContinuousClock.now + .seconds(2)
@@ -102,7 +102,7 @@ final class ChatModelPickerTests: XCTestCase {
     }
 
     func testDefaultSelectionAndLossOfAnExplicitModel() async throws {
-        let picker = HostAgentPicker()
+        let picker = ServerAgentPicker()
         let feed = ModelFeed()
         await load(picker, feed)
         XCTAssertEqual(picker.choice?.provider, "pi")
@@ -134,14 +134,14 @@ final class ChatModelPickerTests: XCTestCase {
         store.directory.setChats([chat])
         let agent = try XCTUnwrap(picker.agents.ready.first { $0.id == chat.a })
         let model = try XCTUnwrap(agent.models.first)
-        func choose() -> Bool { store.chooseHostModel(chat, from: picker, model: model, effort: nil) }
+        func choose() -> Bool { store.chooseServerModel(chat, from: picker, model: model, effort: nil) }
         chat.st = .working
         XCTAssertFalse(choose())
         chat.st = .done
         chat.f = "other"
         XCTAssertFalse(choose())
         chat.f = "home"
-        XCTAssertFalse(store.chooseHostModel(chat, from: picker, model: model, effort: "high"))
+        XCTAssertFalse(store.chooseServerModel(chat, from: picker, model: model, effort: "high"))
         XCTAssertNil(handle.provider)
         handle.accepted = false
         XCTAssertFalse(choose())

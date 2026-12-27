@@ -3,15 +3,15 @@ import {
   RfbFramebuffer,
   encodeFramebufferUpdateRequest,
   encodeSetDesktopSize,
-} from '@/features/ade/screen/rfbDecoder';
+} from '@/client/server_access/screen/rfbDecoder';
 import {
   ScreenInputState,
   XK_SHIFT_L,
   fitRect,
   keyEventToKeysym,
   mapPointer,
-} from '@/features/ade/screen/keys';
-import { buildScreenWebSocketUrl } from '@/features/ade/screen/rfbClient';
+} from '@/client/server_access/screen/keys';
+import { ticketDestination } from '@/client/bindings/realtime';
 
 describe('Cloud Screen RFB 3.8 Decoder & Input Parity', () => {
   it('computes exact aspect-fit geometry and pointer coordinate mapping', () => {
@@ -115,7 +115,7 @@ describe('Cloud Screen RFB 3.8 Decoder & Input Parity', () => {
   });
 
   it('derives ws:// / wss:// Cloud Screen stream URL from API_BASE_URL', () => {
-    const url = buildScreenWebSocketUrl('proj-123');
+    const url = ticketDestination(['screens.rfb', 'proj-123']);
     expect(url).toMatch(/^wss?:\/\/.*\/api\/v1\/projects\/proj-123\/workbench\/screen\/stream$/);
   });
 });

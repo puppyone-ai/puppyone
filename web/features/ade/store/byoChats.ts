@@ -1,13 +1,13 @@
 /**
- * Compatibility helpers for cloud CLI sessions on the cloud computer's Host (step 17c).
+ * Compatibility helpers for cloud CLI sessions on the cloud computer's Server (step 17c).
  *
- * Cloud CLI turns now run through the same owner-only Host HTTP/SSE proxy
+ * Cloud CLI turns now run through the same owner-only Server HTTP/SSE proxy
  * (`/api/v1/projects/{project_id}/host/*`) as built-in Agent turns.
  */
-import type { AgentSession } from '@/features/agent/runtime/types';
-import type { HostChatSummary } from '../byo/byoRecord';
+import type { AgentSession } from '@/client/application/agent/types';
+import type { AgentChatSummary } from '../byo/byoRecord';
 
-export function byoSummaryToSession(summary: HostChatSummary, ownerUserId: string | null): AgentSession {
+export function byoSummaryToSession(summary: AgentChatSummary, ownerUserId: string | null): AgentSession {
   return {
     id: summary.sessionId,
     agent_id: summary.cli,

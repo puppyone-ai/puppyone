@@ -14,7 +14,7 @@ import {
   repositoryScopeView,
   repositoryTargetKey,
   type AccessSurface,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import { useCallback, useMemo } from 'react';
 
 interface DataLayoutProps {

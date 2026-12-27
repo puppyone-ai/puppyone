@@ -1,5 +1,5 @@
 import { unstable_serialize, type Cache, type ScopedMutator } from 'swr';
-import type { ETLTaskStatus } from '@/lib/etlApi';
+import type { ETLTaskStatus } from '@/client/application/imports/tasks';
 import { invalidateTaskCompletion } from './invalidation';
 import { isPollable, persistTasks, readStoredTasks, STALE_UPLOADING_MS, type PendingTask } from './model';
 

@@ -1,8 +1,8 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { safeNext, readLoginIntent, loginReturnPath, oauthCallbackUrl } from '@/features/auth/login-intent';
-import { createLoginCoordinator } from '@/features/auth/login-coordinator';
-import { desktopCallbackTarget } from '@/features/auth/supabase/desktop-callback';
-import { allowedWebsiteOrigins, websiteCallbackTarget } from '@/features/auth/supabase/website-callback';
+import { safeNext, readLoginIntent, loginReturnPath, oauthCallbackUrl } from '@/client/application/account/login-intent';
+import { createLoginCoordinator } from '@/client/browser/account/completion';
+import { desktopCallbackTarget } from '@/client/application/account/desktop-callback';
+import { allowedWebsiteOrigins, websiteCallbackTarget } from '@/client/application/account/website-callback';
 
 const mocks = vi.hoisted(() => ({ server: vi.fn(), exchange: vi.fn(), setCookie: vi.fn() }));
 vi.mock('@supabase/ssr', () => ({ createServerClient: mocks.server }));
@@ -127,13 +127,17 @@ it('Web OAuth callback exchanges once, initializes and returns to invite', async
   expect(response.headers.get('location')).toBe('https://web.example.test/invite/abc');
   expect(mocks.exchange).toHaveBeenCalledOnce();
   expect(fetcher.mock.calls).toHaveLength(1);
+  expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/auth\/initialize$/), expect.objectContaining({
+    headers: { Authorization: `Bearer ${session.access_token}` },
+  }));
 });
 
 it('parallel Web completion initializes once without any Desktop handoff', async () => {
   const fetcher = vi.fn(async (_url: RequestInfo | URL) => Response.json({ data: {} }));
+  vi.stubGlobal('fetch', fetcher);
   const coordinator = createLoginCoordinator({
     client: { auth: { getSession: async () => ({ data: { session } }) } } as any,
-    intent: { kind: 'web', next: '/invite/one' }, fetcher,
+    intent: { kind: 'web', next: '/invite/one' },
   });
   expect(await Promise.all([coordinator.finish(), coordinator.finish(), coordinator.finish()])).toEqual(['/invite/one', '/invite/one', '/invite/one']);
   expect(fetcher).toHaveBeenCalledOnce();

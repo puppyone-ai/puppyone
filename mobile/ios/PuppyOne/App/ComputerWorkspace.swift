@@ -98,7 +98,7 @@ extension AppStore {
         case .chats:
             space.chats.refreshList()
             let draft = space.chats.draft
-            if computer.isPersonalHost, let folder = computer.validFolder(draft.folder) {
+            if computer.isPersonalComputer, let folder = computer.validFolder(draft.folder) {
                 followAgents(draft.picker, at: Place(cid: cid, folder: folder), refresh: true)
             }
         case .files: space.files.refresh()

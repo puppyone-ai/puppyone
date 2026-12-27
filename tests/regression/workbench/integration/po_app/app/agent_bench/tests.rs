@@ -672,10 +672,10 @@ fn cloud_launcher<'a>(
     (workbench, launcher, tab, cx)
 }
 
-/// `project`'s computer is reached and its Host runs `signed_in`.
+/// `project`'s computer is reached and its Server runs `signed_in`.
 fn computer_reached(cx: &mut VisualTestContext, project: &str, signed_in: &[&str]) {
     use crate::agent::contract::session_port::ProviderCapability;
-    use po_client::features::session_ports::cloud_computer::CloudComputerHost;
+    use po_client::application::computers::cloud::CloudComputerEndpoint;
     let offered = signed_in
         .iter()
         .map(|id| ProviderCapability {
@@ -689,9 +689,9 @@ fn computer_reached(cx: &mut VisualTestContext, project: &str, signed_in: &[&str
         crate::features::cloud::global_computer_agents(cx).update(cx, |store, cx| {
             store.agents_mut().seed_reached(
                 project,
-                CloudComputerHost {
-                    device_id: crate::workspace::hosts::testing::DEVICE.into(),
-                    folder_id: crate::workspace::hosts::testing::FOLDER.into(),
+                CloudComputerEndpoint {
+                    device_id: po_server_runtime::testing::DEVICE.into(),
+                    folder_id: po_server_runtime::testing::FOLDER.into(),
                     name: "Cloud computer".into(),
                 },
                 offered,
@@ -716,9 +716,9 @@ fn draw(cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-fn permission_picker_is_bound_to_the_offering_cloud_host(cx: &mut TestAppContext) {
+fn permission_picker_is_bound_to_the_offering_cloud_computer(cx: &mut TestAppContext) {
     use crate::agent::contract::session_port::{ProviderCapability, permission};
-    use po_client::features::session_ports::cloud_computer::CloudComputerHost;
+    use po_client::application::computers::cloud::CloudComputerEndpoint;
     let project = "project-modes";
     let (_bench, launcher, tab, cx) = cloud_launcher(cx, project);
     let slot = LauncherSlot::Tab(tab);
@@ -727,7 +727,7 @@ fn permission_picker_is_bound_to_the_offering_cloud_host(cx: &mut TestAppContext
             crate::features::cloud::global_computer_agents(cx).update(cx, |s, cx| {
                 s.agents_mut().seed_reached(
                     project,
-                    CloudComputerHost {
+                    CloudComputerEndpoint {
                         device_id: device.into(),
                         folder_id: "folder".into(),
                         name: "Cloud".into(),
@@ -767,7 +767,7 @@ fn permission_picker_is_bound_to_the_offering_cloud_host(cx: &mut TestAppContext
 fn cloud_launcher_picker_shows_the_computers_clis_sign_in_and_models(cx: &mut TestAppContext) {
     const PROJECT: &str = "project-computer-picker";
     let (_workbench, launcher, tab, cx) = cloud_launcher(cx, PROJECT);
-    // Codex is kept by the computer's Host but nobody signed it in there.
+    // Codex is kept by the computer's Server but nobody signed it in there.
     computer_reached(cx, PROJECT, &["claude"]);
     choose_cli(cx, PROJECT, "codex");
     launcher.update(cx, |l, cx| {
@@ -802,7 +802,7 @@ fn cloud_launcher_picker_shows_the_computers_clis_sign_in_and_models(cx: &mut Te
     });
     assert_eq!(signing_in.as_deref(), Some("codex"));
 
-    // Signed in there: Codex lists its Host's models instead of the card.
+    // Signed in there: Codex lists its Server's models instead of the card.
     cx.update(|_, cx| {
         crate::features::cloud::global_computer_agents(cx).update(cx, |store, _| {
             let _ = store.agents_mut().sign_in_ended(PROJECT, "codex", None);
@@ -819,7 +819,7 @@ fn cloud_launcher_picker_shows_the_computers_clis_sign_in_and_models(cx: &mut Te
 
 #[gpui::test]
 fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(cx: &mut TestAppContext) {
-    use po_client::features::session_ports::cloud_computer::ComputerState;
+    use po_client::application::computers::cloud::ComputerState;
     const PROJECT: &str = "project-status-row";
     let (_workbench, _launcher, _tab, cx) = cloud_launcher(cx, PROJECT);
     let state = |cx: &mut VisualTestContext, state: ComputerState| {
@@ -846,8 +846,8 @@ fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(cx: &mut T
     assert!(cx.debug_bounds("cloud-status-sign-in").is_some());
     assert!(cx.debug_bounds("cloud-status-check-again").is_some());
 
-    // 2. A computer without a Host: said once, Check again, no sign-in.
-    state(cx, ComputerState::NoHost);
+    // 2. A computer without a Server: said once, Check again, no sign-in.
+    state(cx, ComputerState::NoServer);
     draw(cx);
     assert!(cx.debug_bounds("cloud-status-row").is_some());
     assert!(cx.debug_bounds("cloud-status-check-again").is_some());
@@ -921,7 +921,7 @@ fn a_message_sent_before_sign_in_waits_and_goes_out_once_signed_in(cx: &mut Test
 
     // Back on Codex, send again: it waits on the open sign-in without
     // opening another; once Codex is signed in there it goes out alone, to
-    // the computer's Host.
+    // the computer's Server.
     choose_cli(cx, PROJECT, "codex");
     send(cx, "Fix the flaky test");
     assert!(waiting(cx));
@@ -940,7 +940,7 @@ fn a_message_sent_before_sign_in_waits_and_goes_out_once_signed_in(cx: &mut Test
     while computer.host.turns.lock().unwrap().is_empty() {
         assert!(
             std::time::Instant::now() < deadline,
-            "the Host never ran it"
+            "the Server never ran it"
         );
         cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -2987,7 +2987,7 @@ fn l1_launcher_cloud_accepts_pasted_and_dropped_images_enforces_limits_and_forwa
         l.submit_hero(slot, 0, Some(tab), w, cx);
     });
 
-    // Wait for background Cloud Computer Host submit to reach the Host.
+    // Wait for the background submit to reach the cloud computer’s Server.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while computer.host.turns.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
         cx.run_until_parked();
@@ -3129,10 +3129,8 @@ fn conversation_locations_use_the_target_computers_path_syntax() {
 }
 
 #[test]
-fn local_launcher_distinguishes_host_inventory_from_legacy_and_missing_installations() {
-    use crate::agent::contract::session_port::{
-        AgentAvailability, AgentListing, MachineCapabilities,
-    };
+fn local_launcher_distinguishes_server_inventory_from_legacy_and_missing_installations() {
+    use crate::agent::contract::session_port::{AgentAvailability, AgentListing, MachineCapabilities};
     let mut caps = MachineCapabilities::local(vec![], true, true);
     assert!(local_catalog::chat_rows(&caps).is_none());
     caps.agent_list = Some(vec![]);
@@ -3164,7 +3162,7 @@ fn local_launcher_distinguishes_host_inventory_from_legacy_and_missing_installat
 fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     cx: &mut TestAppContext,
 ) {
-    use crate::features::{cloud::account, flags, hosts};
+    use crate::features::{cloud::account, flags, computers};
     let (workbench, launcher, cx) = compose(cx);
     let root = tempfile::tempdir().unwrap();
     launcher.update(cx, |l, cx| l.show_local(root.path().to_owned(), cx));
@@ -3197,9 +3195,9 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
     assert_eq!(cx.debug_bounds("launcher-composer-input"), Some(bounds));
 
     cx.update(|_,cx| {
-        let (broker,browser) = crate::cloud::auth::account_fixture();
+        let (broker,browser) = po_client::cloud_access::account::account_fixture();
         account::install_fixture(broker,browser,cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let catalog = serde_json::json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Studio PC","online":true,"state":"active",
             "folders":[{"id":"11111111-1111-4111-8111-111111111111","name":"Project","state":"active","revision":7,
@@ -3208,8 +3206,8 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
             "folders":[{"id":"22222222-2222-4222-8222-222222222222","name":"Home","state":"active","is_home":true,
             "capabilities":["folder.read","folder.write","folder.shell"]}]}
         ]});
-        let pool = hosts::account_hosts(cx).unwrap();
-        hosts::global(cx).update(cx, |h,cx| {
+        let pool = computers::account_connections(cx).unwrap();
+        computers::global(cx).update(cx, |h,cx| {
             h.install_fixture(&catalog,"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",cx);
             h.install(pool,h.devices().to_vec(),cx);
         });
@@ -3277,10 +3275,10 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
         );
     });
     cx.update(|_, cx| {
-        hosts::global(cx).update(cx, |h, cx| {
+        computers::global(cx).update(cx, |h, cx| {
             let mut peers = h.devices().to_vec();
             peers[0].folders[0].revision += 1;
-            h.install(h.hosts().unwrap(), peers, cx);
+            h.install(h.servers().unwrap(), peers, cx);
         })
     });
     launcher.read_with(cx, |l, cx| {
@@ -3296,8 +3294,9 @@ fn computer_picker_in_launcher_lists_peers_and_pins_only_the_clicked_folder(
 #[gpui::test]
 fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mut TestAppContext) {
     use crate::features::chat_session::SeededAttachment;
-    use crate::features::{cloud::account, flags, hosts};
-    use crate::workspace::hosts::{remote::Hosts, testing};
+    use crate::features::{cloud::account, flags, computers};
+    use po_client::server_access::connections::ServerConnections;
+    use po_server_runtime::testing;
     let (workbench, launcher, cx) = compose(cx);
     let source = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -3308,10 +3307,10 @@ fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mu
         .update(cx, |w, cx| w.new_launcher_tab(0, cx))
         .unwrap();
     cx.update(|_, cx| {
-        let (broker, browser) = crate::cloud::auth::account_fixture();
-        crate::cloud::auth::sign_in_again(&broker, testing::ACCOUNT);
+        let (broker, browser) = po_client::cloud_access::account::account_fixture();
+        po_client::cloud_access::account::sign_in_again(&broker, testing::ACCOUNT);
         account::install_fixture(broker, browser, cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let data = serde_json::json!({"devices":[
             {"id":testing::DEVICE,"name":"CNM","platform":"win32","online":true,"state":"active",
             "folders":[{"id":testing::FOLDER,"name":"Home","state":"active","revision":3,
@@ -3319,9 +3318,9 @@ fn computer_picker_in_launcher_attaches_one_file_from_home_without_shell(cx: &mu
             {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Unavailable","platform":"linux",
             "online":false,"state":"active","folders":[]}
         ]});
-        hosts::global(cx).update(cx, |h, cx| {
+        computers::global(cx).update(cx, |h, cx| {
             h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
-            h.install(Hosts::new(peer.clone()), h.devices().to_vec(), cx);
+            h.install(ServerConnections::new(peer.clone()), h.devices().to_vec(), cx);
         });
     });
     draw(cx);

@@ -1,7 +1,7 @@
 //! One foreground reader. The provider coalesces events while Swift is busy.
 //! A notification grants no write and never carries another file's contents.
 use super::{Mobile, MobileError, Origin, SharedFolder, Workspace, blocking, cloud, failed};
-use po_workspace::workspace::{Subscription, contracts::RelativePath, ports::WatchEvent};
+use po_client::application::workspace::{Subscription, contracts::RelativePath, ports::WatchEvent};
 use std::{
     path::Path,
     sync::{

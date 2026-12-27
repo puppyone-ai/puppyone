@@ -3,12 +3,12 @@
 import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { LayoutTemplate } from 'lucide-react';
-import type { ProjectInfo } from '../lib/projectsApi';
+import type { ProjectInfo } from '../client/application/projects/catalog';
 import {
   createProject,
   updateProject,
   deleteProject,
-} from '../lib/projectsApi';
+} from '../client/application/projects/catalog';
 import { refreshProjects } from '../lib/hooks/useData';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { nextUntitledProjectName } from '@/lib/projectNames';

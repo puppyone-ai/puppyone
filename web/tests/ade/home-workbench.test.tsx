@@ -55,10 +55,10 @@ class FakeScreenTransport {
 }
 
 vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'dark', setTheme: vi.fn() }) }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({
+vi.mock('@/contexts/AccountProvider', () => ({
   useAuth: () => ({
     session: {
-      access_token: 'tok-1',
+      revision: 1,
       user: { id: mocks.userId, email: `${mocks.userId}@puppyone.ai`, user_metadata: { name: mocks.userId } },
     },
     userId: mocks.userId,
@@ -91,37 +91,35 @@ vi.mock('@/lib/hooks/useData', () => ({
   refreshAllContentNodes: vi.fn(),
   refreshProjectHistory: vi.fn(),
 }));
-vi.mock('@/lib/projectsApi', async original => ({
-  ...(await original<typeof import('@/lib/projectsApi')>()),
+vi.mock('@/client/application/projects/catalog', async original => ({
+  ...(await original<typeof import('@/client/application/projects/catalog')>()),
   getProjects: vi.fn(async (orgId: string) => mocks.projectsByOrg[orgId] ?? []),
 }));
-vi.mock('@/lib/organizationsApi', async original => ({
-  ...(await original<typeof import('@/lib/organizationsApi')>()),
+vi.mock('@/client/application/projects/organizations', async original => ({
+  ...(await original<typeof import('@/client/application/projects/organizations')>()),
   getMembers: vi.fn(async () => [{ user_id: mocks.userId, role: 'owner', display_name: 'Owner' }]),
 }));
-vi.mock('@/lib/apiClient', async original => ({
-  ...(await original<typeof import('@/lib/apiClient')>()),
+vi.mock('@/client/browser/http', async original => ({
+  ...(await original<typeof import('@/client/browser/http')>()),
   apiRawRequest: mocks.apiRaw,
   apiStreamRequest: mocks.apiStream,
 }));
-vi.mock('@/lib/contentTreeApi', async original => ({
-  ...(await original<typeof import('@/lib/contentTreeApi')>()),
+vi.mock('@/client/application/repository/published', async original => ({
+  ...(await original<typeof import('@/client/application/repository/published')>()),
   listDir: (...args: unknown[]) => mocks.publishedListDir(...args),
   readFile: (...args: unknown[]) => mocks.publishedReadFile(...args),
 }));
-vi.mock('@/features/ade/screen/rfbClient', async original => {
-  const actual = await original<typeof import('@/features/ade/screen/rfbClient')>();
+vi.mock('@/client/server_access/screen/rfbClient', async original => {
+  const actual = await original<typeof import('@/client/server_access/screen/rfbClient')>();
   return {
     ...actual,
-    requestScreenSession: (projectId: string) =>
-      mocks.apiRaw(`/api/v1/projects/${projectId}/workbench/screen/session`, { method: 'POST' }),
     get RfbWebSocketClient() {
       return FakeScreenTransport;
     },
   };
 });
-vi.mock('@/features/ade/screen/webrtcClient', () => ({
-  offersWebRtc: () => false,
+vi.mock('@/client/server_access/screen/webrtcClient', () => ({
+  supportsWebRtc: () => false,
   get WebRtcScreenClient() {
     return FakeScreenTransport;
   },
@@ -230,7 +228,7 @@ function installStandardApiMock() {
       return { personal_agent: { id: 'vm-c', generation: 'g1', project_id: 'proj-c', state: 'paused' } };
     }
     if (endpoint.endsWith('/workbench/screen/session') && method === 'POST') {
-      return { ticket: 't-1', protocol: 'rfb', ticket_protocol_prefix: 't.', transport: 'vnc', expires_at: 9999999999 };
+      return { ticket: 't-1', protocol: 'puppyone.screen.v1', ticket_protocol_prefix: 'puppyone.screen.ticket.', transport: 'vnc', expires_at: 9999999999 };
     }
     if (endpoint.includes('/host/turns') && method === 'POST') {
       return {

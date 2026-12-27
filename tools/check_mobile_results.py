@@ -35,4 +35,4 @@ if __name__ == '__main__':
     if args.kind == 'ios':
         check_ios(args.path)
     else:
-        check_android(args.path, {'ModelsTest', 'StoreTest'} if args.kind == 'android-unit' else {'SmokeUiTest'})
+        check_android(args.path, {'ModelsTest', 'StoreTest', 'Yuv420Test'} if args.kind == 'android-unit' else {'SmokeUiTest', 'VideoDecoderTest'})

@@ -1,26 +1,12 @@
 #!/usr/bin/env python3
-"""Keeps the shared Rust core free of the desktop.
+"""Check native package boundaries in every dependency table and target.
 
-The phone apps link core/ through mobile/bridge, so no crate under core/ or
-mobile/ may depend on:
-  - GPUI: any package named `gpui` or `gpui-*`, under any key or rename;
-  - a desktop crate: any crate under desktop/;
-  - anything else outside its own layer by path. A core crate may reach only
-    core/ and vendor/; a mobile crate may also reach mobile/.
-
-The Host program (host/app, `puppyone-host`, headless on a cloud computer)
-follows the same rules with host/ added to its reach, and never links the
-client crate: it serves clients, and only its tests drive it through one.
-
-Reads every core/*/, host/*/, host/modules/*/ and mobile/*/Cargo.toml (all dependency tables,
-target-specific ones too, and the root [workspace.dependencies] they inherit),
-so it needs no network and runs in the fast gate. A third-party crate that
-pulled GPUI in would pass here; CI's phone-targets job reads the resolved
-tree (`cargo tree -p po-mobile --target …`) for that, and builds the core and
-the bridge for Android and the iOS simulator.
+UI crates may depend on client, never the reverse. The Server composes
+capabilities and can use a client fixture in tests. Shared crates cannot
+depend on either application. CI separately verifies resolved mobile trees.
 
 It also keeps the client off the Agent engine. The client crate (po-client)
-speaks to the Agent host through the Host protocol; its tests still stand an
+speaks to the Agent engine through the Server protocol; its tests still stand an
 engine up, and those references are baselined in
 tools/client-engine-baseline.json. A file may only lose engine references:
 a new file that reaches the engine, or more references in a baselined one,
@@ -28,7 +14,7 @@ fails. `crate::agent::contract` is the shared contract, not the engine.
 
 It also keeps the products out of the Agent engine. Every Agent product
 (its Provider: runtime, adapter, installation, setup) lives in po-providers
-(core/providers), which builds on po-agent; po-agent (core/agent) may not
+(agent/providers), which builds on po-agent; po-agent (agent/engine) may not
 depend on po-providers, hold a `src/agent/runtimes/` folder, or name a
 product module (`crate::agent::runtimes`) in its sources.
 
@@ -45,15 +31,28 @@ import re
 import sys
 import tomllib
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rust_paths  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 # The layers each guarded tree may reach by path.
 REACH = {
-    "core": ("core", "vendor"),
-    "host": ("core", "host", "vendor"),
-    "mobile": ("core", "mobile", "vendor"),
+    "shared": ("shared", "vendor"),
+    "agent": ("shared", "agent", "vendor"),
+    "client": ("shared", "client", "agent", "vendor"),
+    "server": ("shared", "agent", "server", "vendor"),
+    "mobile": ("shared", "client", "agent", "mobile", "vendor"),
 }
-# The client crate. The Host program serves clients and never links one;
+CRATES = {
+    "shared": ("shared/rust/*/Cargo.toml",),
+    "agent": ("agent/*/Cargo.toml",),
+    "client": ("client/Cargo.toml",),
+    "server": ("server/*/Cargo.toml", "server/runtime/ports/Cargo.toml", "server/modules/*/Cargo.toml", "server/modules/screen/stream/Cargo.toml"),
+    "mobile": ("mobile/*/Cargo.toml",),
+}
+
+# The client crate. The Server application serves clients and never links one;
 # only its tests drive it through the real client.
 CLIENT_PACKAGES = {"po-client"}
 # The phone bridge crate: like the client, it never links the Agent engine or
@@ -61,8 +60,8 @@ CLIENT_PACKAGES = {"po-client"}
 MOBILE_PACKAGES = {"po-mobile"}
 NO_ENGINE_PACKAGES = CLIENT_PACKAGES | MOBILE_PACKAGES
 # The Agent engine and the crate that adds the products to it: a client
-# reaches them only through the Host protocol (its tests may link them to
-# stand a Host up).
+# reaches them only through the Server protocol (its tests may link them to
+# start a Server).
 ENGINE_PACKAGES = {"po-agent", "po-providers"}
 # Features that only test and capture builds turn on: they may bring the
 # engine in (as an optional dependency) for fixtures that stand one up.
@@ -81,7 +80,7 @@ def features_enabling(manifest: dict, key: str) -> list[str]:
                 break
     return names
 # The client crate's sources.
-CLIENT_SOURCES = ("core/client/src",)
+CLIENT_SOURCES = ("client/src",)
 ENGINE_BASELINE = Path("tools/client-engine-baseline.json")
 # `crate::agent::<module>` (the engine's tree, aliased in the client's
 # lib.rs), a grouped `crate::agent::{…}` import, or `po_agent::` /
@@ -98,29 +97,29 @@ CONTRACT_MODULES = {"contract", "agent_error"}
 
 
 # The engine crate and the crate that holds the products.
-ENGINE_DIR = Path("core/agent")
+ENGINE_DIR = Path("agent/engine")
 PROVIDERS_PACKAGE = "po-providers"
 PRODUCT_MODULE = re.compile(r"\bcrate::agent::runtimes\b")
 
 # Desktop UI boundary (Step 19): only the desktop composition root / bootstrap
-# and Host-mode entry points may touch po-agent / po-providers / puppyone-host.
+# and Server-mode entry points may touch po-agent / po-providers / puppyone-server.
 DESKTOP_UI_DIR = Path("desktop/app/src")
 DESKTOP_ENGINE_ALLOWLIST = {
     "desktop/app/src/main.rs",
-    "desktop/app/src/features/hosts/bootstrap.rs",
-    "desktop/app/src/features/hosts/host_engine.rs",
-    "desktop/app/src/features/session_ports/local/infrastructure/host/agent_host_global.rs",
+    "desktop/app/src/features/computers/bootstrap.rs",
+    "desktop/app/src/features/computers/server_process.rs",
+    "desktop/app/src/features/session_ports/test_engine.rs",
 }
 DESKTOP_UI_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("crate::agent::connections", re.compile(r"\bcrate::agent::connections\b")),
-    ("crate::agent::host", re.compile(r"\bcrate::agent::host\b")),
+    ("crate::agent::bootstrap", re.compile(r"\bcrate::agent::bootstrap\b")),
     ("crate::agent::model_connections", re.compile(r"\bcrate::agent::model_connections\b")),
     ("po_providers::install()", re.compile(r"\bpo_providers::install\s*\(")),
 )
 DESKTOP_UI_PROD_ONLY_FORBIDDEN: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("po_providers::", re.compile(r"\bpo_providers::")),
     ("po_agent::", re.compile(r"\bpo_agent::")),
-    ("puppyone_host::", re.compile(r"\bpuppyone_host::")),
+    ("puppyone_server::", re.compile(r"\bpuppyone_server::")),
 )
 
 # Retired Cloud BYO (Step 14g) and Cloud Hosted (Step 15d) compatibility layer
@@ -208,15 +207,54 @@ def layer_of(root: Path, path: Path) -> str | None:
         return None
 
 
+# The UI composes the local Server and can request OS permissions. It has
+# no reason to link a transport or HTTP client for direct business traffic.
+UI_TRANSPORTS = frozenset({
+    "po-transport", "reqwest", "zed-reqwest", "ureq", "hyper",
+    "tokio-tungstenite", "tungstenite", "webrtc", "russh",
+})
+
+
+def native_client_dependencies(root: Path, inherited: dict) -> list[str]:
+    problems = []
+    for rel in ("desktop/app/Cargo.toml", "mobile/bridge/Cargo.toml"):
+        if not (root / rel).is_file():
+            continue
+        for table, key, spec in dependencies(load(root / rel)):
+            if table.endswith("dev-dependencies"):
+                continue  # Integration tests own the local TURN and HTTP fixtures.
+            if isinstance(spec, dict) and spec.get("workspace"):
+                spec = inherited.get(key, spec)
+            package = spec.get("package", key) if isinstance(spec, dict) else key
+            if package in UI_TRANSPORTS:
+                problems.append(f"{rel} [{table}] {key}: move {package} transport into po-client")
+    return problems
+
+
+def client_access_problems(root: Path) -> list[str]:
+    """Application composes capabilities. Neither native access module imports the other."""
+    client = root / "client"
+    problems = []
+    for layer, other in (("cloud_access", "server_access"), ("server_access", "cloud_access")):
+        for path in sorted((client / "src" / layer).rglob("*.rs")):
+            for ref in rust_paths.paths(client, path):
+                if ref[:2] == ["crate", other]:
+                    problems.append(
+                        f"{path.relative_to(root)}: {layer} imports {'::'.join(ref)}. "
+                        "Compose both operations in application or share their transport contract."
+                    )
+                    break
+    return problems
+
+
 def scan(root: Path = ROOT) -> list[str]:
     root_manifest = load(root / "Cargo.toml") if (root / "Cargo.toml").is_file() else {}
     inherited = root_manifest.get("workspace", {}).get("dependencies", {})
     desktop = desktop_crates(root)
-    problems = []
+    problems = native_client_dependencies(root, inherited)
+    problems.extend(client_access_problems(root))
     for layer, reach in REACH.items():
-        manifests = list(root.glob(f"{layer}/*/Cargo.toml"))
-        if layer == "host":
-            manifests.extend(root.glob("host/modules/*/Cargo.toml"))
+        manifests = [path for pattern in CRATES[layer] for path in root.glob(pattern)]
         for manifest_path in sorted(manifests):
             rel = manifest_path.relative_to(root).as_posix()
             crate_dir = manifest_path.parent
@@ -232,9 +270,9 @@ def scan(root: Path = ROOT) -> list[str]:
                     spec = {"version": spec}
                 package = spec.get("package", key)
                 where = f"{rel} [{table}] {key}"
-                if layer == "host" and not table.endswith("dev-dependencies") and package in CLIENT_PACKAGES:
+                if layer == "server" and not table.endswith("dev-dependencies") and package in CLIENT_PACKAGES:
                     problems.append(
-                        f"{where}: the Host program may not depend on the client (only its tests may)"
+                        f"{where}: the Server application may not depend on the client (only its tests may)"
                     )
                 if (
                     package_name(manifest_path) in NO_ENGINE_PACKAGES
@@ -258,12 +296,40 @@ def scan(root: Path = ROOT) -> list[str]:
                     target = base / spec["path"]
                     package = package_name(target / "Cargo.toml") or package
                     reached = layer_of(root, target)
-                    if reached not in reach:
+                    # Bilateral protocol tests start a real runtime on loopback.
+                    # A dev dependency never enters a release or capture binary.
+                    fixture = (
+                        table.endswith("dev-dependencies")
+                        and package_name(manifest_path) in NO_ENGINE_PACKAGES
+                        and reached == "server"
+                        and package in {"po-server-runtime", "po-server-files"}
+                    )
+                    if reached not in reach and not fixture and not (
+                        layer == "server" and reached == "client"
+                        and (table.endswith("dev-dependencies") or package in CLIENT_PACKAGES)
+                    ):
                         problems.append(f"{where}: path {spec['path']} leaves {'/'.join(reach)}")
                 if package == "gpui" or package.startswith("gpui-"):
                     problems.append(f"{where}: GPUI crate {package}")
                 elif package in desktop:
                     problems.append(f"{where}: desktop crate {package}")
+    problems.extend(engine_startup_problems(root))
+    return problems
+
+
+def engine_startup_problems(root: Path) -> list[str]:
+    """A Server owns one production engine. Every channel borrows its handle."""
+    entry = "server/modules/agent-runtime/src/runtime/serve.rs"
+    fixture = "desktop/app/src/features/session_ports/test_engine.rs"
+    problems: list[str] = []
+    for base in ("server/modules/agent-runtime/src", "server/runtime/src", "server/app/src", "desktop/app/src"):
+        for source in sorted((root / base).rglob("*.rs")):
+            rel = source.relative_to(root).as_posix()
+            if rel in {entry, fixture}:
+                continue
+            for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+                if re.search(r"\bstart_production_engine\b", line.split("//", 1)[0]):
+                    problems.append(f"{rel}:{number}: use the Server's existing Agent engine")
     return problems
 
 
@@ -309,7 +375,7 @@ def engine_product_problems(root: Path = ROOT) -> list[str]:
     if products.is_dir():
         problems.append(
             f"{products.relative_to(root).as_posix()}: product code inside the Agent engine"
-            " (move it to core/providers)"
+            " (move it to agent/providers)"
         )
     return problems
 
@@ -329,7 +395,7 @@ def engine_problems(root: Path = ROOT) -> list[str]:
         if count > allowed:
             problems.append(
                 f"{rel}: {count} Agent engine reference(s), baseline {allowed}"
-                " (reach the Agent host through the Host protocol)"
+                " (reach the Agent engine through the Server protocol)"
             )
     return problems
 
@@ -361,7 +427,8 @@ def transitive_engine_dependency_problems(root: Path = ROOT) -> list[str]:
     root_manifest = load(root / "Cargo.toml") if (root / "Cargo.toml").is_file() else {}
     inherited = root_manifest.get("workspace", {}).get("dependencies", {})
     graph: dict[str, list[str]] = {}
-    for pattern in ("core/*/Cargo.toml", "mobile/*/Cargo.toml", "host/*/Cargo.toml", "host/modules/*/Cargo.toml", "desktop/*/Cargo.toml"):
+    patterns = [pattern for group in CRATES.values() for pattern in group]
+    for pattern in [*patterns, "desktop/*/Cargo.toml"]:
         for manifest_path in sorted(root.glob(pattern)):
             manifest = load(manifest_path)
             name = manifest.get("package", {}).get("name")
@@ -427,7 +494,7 @@ def _is_test_only_desktop_path(rel: str) -> bool:
 
 
 def desktop_ui_boundary_problems(root: Path = ROOT) -> list[str]:
-    """Desktop UI modules outside the composition root / Host entry points may
+    """Desktop UI modules outside the composition root / Server entry points may
     not reach the Agent engine internals or call `po_providers::install()`."""
     base = root / DESKTOP_UI_DIR
     if not base.is_dir():
@@ -476,7 +543,7 @@ def main() -> int:
         return 0
     problems = scan(ROOT)
     if problems:
-        print("core / mobile must not depend on GPUI or the desktop:")
+        print("invalid native package dependencies:")
         for problem in problems:
             print(f"  {problem}")
         return 1
@@ -510,8 +577,8 @@ def main() -> int:
         for problem in retired:
             print(f"  {problem}")
         return 1
-    count = len(list(ROOT.glob("core/*/Cargo.toml"))) + len(list(ROOT.glob("mobile/*/Cargo.toml")))
-    print(f"core dependencies: {count} crates, none on GPUI or the desktop")
+    count = sum(1 for group in CRATES.values() for pattern in group for _ in ROOT.glob(pattern))
+    print(f"native dependencies: {count} crates, none on GPUI or the desktop")
     return 0
 
 

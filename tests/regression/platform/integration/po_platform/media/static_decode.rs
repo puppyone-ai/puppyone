@@ -8,7 +8,7 @@ fn avif_is_transcoded_to_png_through_imageio() {
     assert!(needs_transcode("photo.AVIF"));
     assert!(!needs_transcode("photo.png"));
     let fixture =
-        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join("fixtures/media/red.avif");
+        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../..")).join("fixtures/media/red.avif");
     #[cfg(target_os = "macos")]
     {
         let png = to_png(&fixture, 1 << 20).unwrap();
@@ -87,7 +87,7 @@ fn display_size_decode_scales_down_and_preserves_straight_alpha_bgra() {
 #[cfg(target_os = "macos")]
 fn avif_decodes_in_process_to_bgra_frames() {
     let fixture =
-        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join("fixtures/media/red.avif");
+        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../..")).join("fixtures/media/red.avif");
     let decoded = decode(ImageInput::File(&fixture), 1 << 20, 512).unwrap();
     assert!(!decoded.frames.is_empty());
     let f = &decoded.frames[0];

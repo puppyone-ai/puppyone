@@ -19,7 +19,7 @@ use super::{
     project_actions::ProjectActions,
     session::SessionView,
 };
-use crate::features::cloud::{CloudCatalog, CloudMachines, MachinesStatus};
+use crate::features::cloud::{CloudCatalog, CloudOrganizations, MachinesStatus};
 use crate::features::settings::{PreferencesStore, RecentProject};
 use crate::geometry::Rect;
 use crate::localization::t as tr;
@@ -39,7 +39,7 @@ use crate::ui::components::PopoverMenu;
 use crate::ui::components::ProductIcon;
 use crate::ui::components::Spinner;
 use crate::ui::components::cover;
-use crate::workspace::cloud::{
+use po_client::cloud_access::{
     catalog::{self, Item},
     locator::{self, Locator},
 };
@@ -131,8 +131,9 @@ pub(in crate::app) struct Homepage {
     session: SessionView,
     preferences: Entity<PreferencesStore>,
     catalog: Entity<CloudCatalog>,
-    pub(in crate::app) spaces: Entity<CloudMachines>,
-    pub(in crate::app) hosts: Entity<crate::features::hosts::HostCatalog>,
+    pub(in crate::app) spaces: Entity<CloudOrganizations>,
+    pub(in crate::app) computer_directory:
+        Entity<crate::features::computers::DesktopComputerDirectory>,
     actions: Entity<ProjectActions>,
     dialogs: WeakEntity<DialogLayer>,
     dialog_focus: FocusHandle,
@@ -226,9 +227,10 @@ impl Homepage {
         cx.observe(&catalog, |h, _, cx| h.refresh(cx)).detach();
         let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |h, _, cx| h.refresh(cx)).detach();
-        let hosts = crate::features::hosts::global(cx);
-        cx.observe(&hosts, |h, _, cx| h.refresh(cx)).detach();
-        let link = crate::features::hosts::host_link(cx);
+        let computer_directory = crate::features::computers::global(cx);
+        cx.observe(&computer_directory, |h, _, cx| h.refresh(cx))
+            .detach();
+        let link = crate::features::computers::local_server(cx);
         cx.observe(&link, |h, _, cx| h.refresh(cx)).detach();
         // Computer Mode's computers: a computer made, woken or put to sleep.
         let computers = crate::features::computer_mode::global(&preferences, cx);
@@ -257,7 +259,7 @@ impl Homepage {
             if !h.session.restoring {
                 h.read_spaces(true, cx);
             }
-            h.read_hosts(true, cx);
+            h.read_computers(true, cx);
             if h.session.home {
                 h.refresh_local_agents(true, cx);
                 h.refresh_cloud_home_details(true, cx);
@@ -270,9 +272,9 @@ impl Homepage {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(crate::features::hosts::REFRESH)
+                    .timer(crate::features::computers::REFRESH)
                     .await;
-                if this.update(cx, |h, cx| h.read_hosts(false, cx)).is_err() {
+                if this.update(cx, |h, cx| h.read_computers(false, cx)).is_err() {
                     break;
                 }
             }
@@ -359,7 +361,7 @@ impl Homepage {
             preferences,
             catalog,
             spaces,
-            hosts,
+            computer_directory,
             actions,
             dialogs: dialogs.downgrade(),
             dialog_focus: dialogs.read(cx).focus_handle().clone(),
@@ -443,7 +445,7 @@ impl Homepage {
     pub(in crate::app) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.sync_import_sources(cx);
         self.read_spaces(false, cx);
-        self.read_hosts(false, cx);
+        self.read_computers(false, cx);
         self.sync_sharing(cx);
         self.refresh_activity(cx);
         self.refresh_local_agents(false, cx);
@@ -473,7 +475,7 @@ impl Homepage {
         !self.project_items(cx).is_empty()
             || self.list_held()
             || (crate::features::flags::cloud_enabled(&self.preferences, cx)
-                && !self.spaces.read(cx).machines().is_empty())
+                && !self.spaces.read(cx).organizations().is_empty())
     }
 
     fn recent<'a>(&self, cx: &'a App) -> &'a [RecentProject] {

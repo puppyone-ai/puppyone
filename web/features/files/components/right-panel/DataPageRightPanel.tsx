@@ -15,20 +15,20 @@ import {
   useEditorSaveSession,
   type EditorSaveNodeType,
 } from '@/lib/hooks/useEditorSaveSession';
-import type { Tool } from '@/lib/mcpApi';
-import { getMcpEndpoint, type McpEndpoint } from '@/lib/mcpEndpointsApi';
-import type { TableData } from '@/lib/projectsApi';
+import type { Tool } from '@/client/application/access/mcp';
+import { getMcpEndpoint, type McpEndpoint } from '@/client/application/access/mcpEndpoints';
+import type { TableData } from '@/client/application/projects/catalog';
 import {
   matchRepositoryViewForPath,
   repositoryViewKey,
   type AccessSurface,
   type RepoIdentity,
   type RepositoryView,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import {
   getSandboxEndpoint,
   type SandboxEndpoint,
-} from '@/lib/sandboxEndpointsApi';
+} from '@/client/application/access/sandboxEndpoints';
 import dynamic from 'next/dynamic';
 import { useCallback, useMemo } from 'react';
 import useSWR from 'swr';

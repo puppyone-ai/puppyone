@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { Dots } from '@/components/loading';
-import type { ImportJob } from '@/lib/importApi';
+import type { ImportJob } from '@/client/application/imports/jobs';
 import { BUTTON_HEIGHT } from '@/components/ui/buttonTokens';
 import {
   getGithubImportPhaseLabel,

@@ -2,11 +2,11 @@
 
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import {
   joinProjectViaShareToken,
   type ProjectShareJoinResult,
-} from '@/lib/projectsApi';
+} from '@/client/application/projects/catalog';
 import { Dots } from '@/components/loading';
 
 /**
@@ -99,7 +99,7 @@ function ShareAcceptInner() {
   const loginHref = `/login?redirect=${encodeURIComponent(sharePath)}`;
 
   // ── Watchdog: auth bootstrap ──────────────────────────────────────
-  // `SupabaseAuthProvider` reports an unrecoverable bootstrap failure by
+  // `AccountProvider` reports an unrecoverable bootstrap failure by
   // setting `authError` and *leaving* `isAuthReady` false. Nothing else
   // ever resolves that, so the page has to own the deadline.
   useEffect(() => {

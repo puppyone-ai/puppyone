@@ -1,0 +1,65 @@
+//! The active signed-in account owns its route pool. Views, directory
+//! refreshes and Agent sessions borrow it, but do not own its lifetime.
+use crate::{
+    cloud_access::{
+        account::{Broker, Cancellation, model::Binding},
+        gateway::CloudGateway,
+    },
+    server_access::connections::ServerConnections,
+};
+use std::sync::Arc;
+
+#[derive(Default)]
+pub struct ComputerAccess {
+    login: Option<(Binding, Arc<ServerConnections>)>,
+}
+
+impl ComputerAccess {
+    pub fn binding(&self) -> Option<&Binding> {
+        self.login.as_ref().map(|(owner, _)| owner)
+    }
+
+    /// An operation queued by a previous login cannot displace today's pool.
+    /// Binding includes the deployment, user, login instance AND generation.
+    pub fn connections(
+        &mut self,
+        broker: &Arc<Broker>,
+        binding: &Binding,
+    ) -> Option<Arc<ServerConnections>> {
+        if broker.signed_in_binding().as_ref() != Some(binding) {
+            return None;
+        }
+        if let Some((owner, pool)) = &self.login
+            && owner == binding
+        {
+            return Some(pool.clone());
+        }
+        self.clear();
+        let cancel = Cancellation::default();
+        let gateway = CloudGateway {
+            broker: broker.clone(),
+            binding: binding.clone(),
+            cancel: cancel.clone(),
+        };
+        let servers = ServerConnections::scoped(Arc::new(gateway), cancel);
+        self.login = Some((binding.clone(), servers.clone()));
+        Some(servers)
+    }
+
+    /// Retire even if a task still holds a clone of the previous pool.
+    pub fn clear(&mut self) {
+        if let Some((_, servers)) = self.login.take() {
+            servers.retire();
+        }
+    }
+}
+
+impl Drop for ComputerAccess {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/regression/computers/integration/po_client/application/computers/access.rs"]
+mod integration_tests;

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { useAgent } from '@/contexts/AgentContext';
 import { refreshAllContentNodes, refreshProjectHistory } from '@/lib/hooks/useData';
 import { ChatRuntimeView } from '../components/ChatRuntimeView';

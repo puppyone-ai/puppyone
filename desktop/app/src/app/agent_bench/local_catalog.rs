@@ -1,5 +1,5 @@
 //! The local launcher's installation evidence is useful during startup and
-//! for setup/terminal actions. Once connected, the Host owns the chat list.
+//! for setup/terminal actions. Once connected, the Server owns the chat list.
 use super::*;
 use crate::agent::contract::session_port::{
     AgentAvailability, AgentCatalogMode, MachineCapabilities,
@@ -16,7 +16,7 @@ pub(super) struct LocalCatalog {
 }
 
 pub(super) fn chat_rows(caps: &MachineCapabilities) -> Option<Vec<Installation>> {
-    // Older Hosts only report signed-in providers. Keep local setup
+    // Older ServerConnections only report signed-in providers. Keep local setup
     // evidence there so users can still find and sign in to installed CLIs.
     let rows = caps.agent_list.as_ref()?;
     Some(
@@ -65,7 +65,7 @@ impl AgentBenchLauncher {
         if self.discovery_override
             || !self.chat_mode
             || self.is_cloud_target()
-            || crate::features::hosts::read_link(cx).is_none_or(|host| host.status.is_none())
+            || crate::features::computers::read_link(cx).is_none_or(|host| host.status.is_none())
         {
             return;
         }

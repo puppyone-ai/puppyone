@@ -33,7 +33,7 @@ impl AgentBenchLauncher {
         let (identity, machine, path, segments) = match sessions.active_machine() {
             Machine::Remote(device) => {
                 let folder = session.remote_folder.as_deref()?;
-                let catalog = crate::features::hosts::current(cx)?;
+                let catalog = crate::features::computers::current(cx)?;
                 let host = catalog.other_device(&device)?;
                 let share = host.shared_paths().find(|p| p.id == folder)?;
                 let name = catalog.device_label(host);

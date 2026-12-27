@@ -1,14 +1,14 @@
 use super::*;
 use crate::Change;
-use po_client::features::session_ports::cloud_computer::Pace;
-use po_workspace::cloud::auth::{account_fixture, responding_account_fixture, sign_in_fixture};
-use po_workspace::workspace::contracts::{
+use po_client::application::workspace::contracts::{
     Capabilities, Descriptor, Entry, EntryStat, Error as WsError, ErrorKind, Limits, PreviewData,
     RelativePath, Result as WsResult, Revision, StorageId, TextSnapshot, WriteResult,
 };
-use po_workspace::workspace::ports::{
+use po_client::application::workspace::ports::{
     DataPort, DocumentStoragePort, Notify, ResourcePort, ResourceWatchPort, WatchSubscription,
 };
+use po_client::cloud_access::account::{account_fixture, responding_account_fixture, sign_in_fixture};
+use po_client::application::computers::cloud::Pace;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -166,12 +166,12 @@ impl ResourceWatchPort for InMemoryFilesProvider {
 }
 
 fn make_shared(
-    broker: Arc<po_workspace::cloud::auth::Broker>,
+    broker: Arc<po_client::cloud_access::account::Broker>,
 ) -> (Arc<Shared>, Arc<RecordingEvents>) {
     let events = Arc::new(RecordingEvents(Mutex::new(Vec::new())));
     let shared = Arc::new(Shared {
         deployment: std::sync::Mutex::new(
-            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
         events: events.clone(),
@@ -234,7 +234,7 @@ fn list_read_clear_and_lost_workspace_recovery_work_in_memory() {
 
     let (provider, authority_lost) = InMemoryFilesProvider::new(false);
     let ws = Workspace::from_provider(Arc::new(provider)).unwrap();
-    shared.files.lock().unwrap().insert(
+    sessions(&shared).slots.insert(
         "proj-1".into(),
         Slot {
             state: FilesState::Ready,
@@ -294,7 +294,7 @@ fn list_read_clear_and_lost_workspace_recovery_work_in_memory() {
     // Oversize image preview fails gracefully.
     let (big_provider, _) = InMemoryFilesProvider::new(true);
     let big_ws = Workspace::from_provider(Arc::new(big_provider)).unwrap();
-    shared.files.lock().unwrap().insert(
+    sessions(&shared).slots.insert(
         "proj-big".into(),
         Slot {
             state: FilesState::Ready,
@@ -305,8 +305,9 @@ fn list_read_clear_and_lost_workspace_recovery_work_in_memory() {
     let err = read(&shared, "proj-big", "photo.png").unwrap_err();
     assert!(err.to_string().contains("Too big"));
 
-    // clear() revokes and removes all slots.
-    clear(&shared);
+    // A sign-out event revokes and removes all slots.
+    shared.broker.sign_out();
+    account_changed(&shared);
     assert_eq!(state(&shared, "proj-big"), FilesState::Closed);
 }
 
@@ -406,7 +407,7 @@ fn versions_and_version_paginate_merge_and_decode_changes() {
                 }
             }));
         }
-        Err(po_workspace::cloud::auth::Error::Http(404))
+        Err(po_client::cloud_access::account::Error::Http(404))
     }));
 
     let (shared, _) = make_shared(broker);
@@ -435,4 +436,30 @@ fn versions_and_version_paginate_merge_and_decode_changes() {
     assert_eq!(detail.changes[2].kind, ChangeKind::Deleted);
     assert_eq!(detail.labels, vec!["main"]);
     assert!(detail.current);
+}
+
+#[test]
+fn in_flight_reads_and_opening_updates_are_scoped_to_the_login() {
+    let (broker, _browser) = account_fixture();
+    let (shared, _) = make_shared(broker);
+    let first = shared.broker.signed_in_binding().unwrap();
+    let ws = Workspace::from_provider(Arc::new(InMemoryFilesProvider::new(false).0)).unwrap();
+    install_fixture(&shared, ws.clone());
+    let next = Workspace::from_provider(Arc::new(InMemoryFilesProvider::new(false).0)).unwrap();
+    let result = with_workspace(&shared, "project", |_| {
+        po_client::cloud_access::account::sign_in_again(&shared.broker, "alice");
+        install_fixture(&shared, next.clone());
+        Ok("previous account")
+    });
+    assert!(result.is_err());
+    assert!(ws.list(std::path::Path::new("")).is_err());
+    // Even an identical local run number cannot reuse an older login.
+    assert!(!set(&shared, &first, "project", 0, FilesState::Closed));
+    account_changed(&shared);
+    assert_eq!(state(&shared, "project"), FilesState::Ready);
+    assert!(Arc::ptr_eq(
+        &workspace_handle(&shared, "project").unwrap(),
+        &next
+    ));
+    assert!(next.list(std::path::Path::new("")).is_ok());
 }

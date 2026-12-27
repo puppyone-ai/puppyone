@@ -6,7 +6,7 @@ import { AdeSpinner } from '../loading/AdeLoadingMark';
 import {
   getMembers,
   type OrgMember,
-} from '@/lib/organizationsApi';
+} from '@/client/application/projects/organizations';
 import {
   CLOUD_PICKER_SHAPES,
   COMPUTER_COLORS,

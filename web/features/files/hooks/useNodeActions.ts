@@ -3,7 +3,7 @@ import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 
 import { useExplorerActions } from '@/features/files/explorerSession';
 
-import { type NodeInfo } from '@/lib/contentTreeApi';
+import { type NodeInfo } from '@/client/application/repository/published';
 import { dataDirectoryCacheKeys } from '@/lib/dataTreeCache';
 import { refreshFolderNodes, refreshProjectHistory } from '@/lib/hooks/useData';
 import { useCallback, useRef, useState } from 'react';

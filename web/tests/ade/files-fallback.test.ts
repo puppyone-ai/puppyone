@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { FileClient } from '@/lib/workspaceFiles';
+import type { FileClient } from '@/client/application/files/live';
 import { createDrawerFileClient } from '@/features/ade/drawer/AdeFilesProvider';
 
 const mocks = vi.hoisted(() => ({
@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   publishedWriteFile: vi.fn(),
 }));
 
-vi.mock('@/lib/workspaceFiles', () => ({
+vi.mock('@/client/application/files/live', () => ({
   workspaceEndpoint: (project: string) => `/api/v1/projects/${project}/workbench`,
   publishedFiles: {
     listDir: mocks.publishedListDir,

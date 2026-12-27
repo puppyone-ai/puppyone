@@ -276,7 +276,7 @@ impl AgentBench {
     fn ensure_global_container(&mut self, root: PathBuf) {
         let key = global_tab_store_key();
         let is_cloud =
-            crate::workspace::machine::ConnectionTarget::cloud_project_from_tab_root(&root)
+            po_client::application::computers::ConnectionTarget::cloud_project_from_tab_root(&root)
                 .is_some();
         if !is_cloud {
             self.default_root = Some(root.clone());

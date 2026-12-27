@@ -1,8 +1,8 @@
 'use client';
-import { nativeTextRevision } from '@/lib/workspaceFiles';
+import { nativeTextRevision } from '@/client/application/files/live';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 
-import { type NodeType } from '@/lib/contentTreeApi';
+import { type NodeType } from '@/client/application/repository/published';
 import {
   useManualSave,
   type SaveStatus,
@@ -115,7 +115,9 @@ export function useMarkdownSave({
       if (!activeNodePath) {
         throw new Error('Cannot save: no active text file');
       }
-      await writeFile(projectId, activeNodePath, snapshot, nodeType, undefined, identity === 'published' ? undefined : await nativeTextRevision(serverContent));
+      await writeFile(projectId, activeNodePath, snapshot, nodeType, {
+        baseRevision: identity === 'published' ? undefined : await nativeTextRevision(serverContent),
+      });
     },
     [activeNodePath, writeFile, projectId, nodeType, identity, serverContent],
   );

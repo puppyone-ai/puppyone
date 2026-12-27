@@ -45,7 +45,7 @@ class RoutingTests(unittest.TestCase):
             self.assertIn('a'*40 + '...' + 'b'*40, run.call_args.args[0])
 
     def test_new_unknown_and_shared_changes_expand(self):
-        for paths in [['core/contracts/src/lib.rs'], ['Cargo.lock'], ['tests/config/testing-contract.toml'],
+        for paths in [['shared/rust/contracts/src/lib.rs'], ['Cargo.lock'], ['tests/config/testing-contract.toml'],
                       ['future-platform/ui'], ['tools/ci_plan.py']]:
             result = select(*paths)
             self.assertTrue(all(result[k] for k in ('ios', 'android', 'bridge', 'mac', 'windows', 'linux')))
@@ -72,13 +72,13 @@ class RoutingTests(unittest.TestCase):
         self.assertFalse(linux['mac'] or linux['windows'])
 
     def test_installer_regressions_exercise_the_matching_package(self):
-        for path in ('core/platform/src/platform/updates/installer/windows.rs',
+        for path in ('shared/rust/platform/src/platform/updates/installer/windows.rs',
                      'tests/regression/release/native/po_platform/updates/installer/windows.rs',
                      'tests/regression/release/integration/po_platform/updates/installer/windows.rs'):
             self.assertEqual(ci_plan.classify(path), {'windows', 'windows-package'})
-        self.assertEqual(ci_plan.classify('core/platform/src/platform/updates/installer/linux.rs'),
+        self.assertEqual(ci_plan.classify('shared/rust/platform/src/platform/updates/installer/linux.rs'),
                          {'linux', 'linux-package'})
-        shared = select('core/platform/src/platform/updates/installer/mod.rs')
+        shared = select('shared/rust/platform/src/platform/updates/installer/mod.rs')
         self.assertTrue(shared['linux_packages'] and shared['packages'] and shared['mac'])
 
     def test_targeted_push_and_full_candidate_have_different_receipts(self):
@@ -92,7 +92,7 @@ class RoutingTests(unittest.TestCase):
         for kwargs in [dict(full=True), dict(branch='main'), dict(branch='release/v1')]:
             full = select('mobile/ios/Page.swift', event='push', **kwargs)
             self.assertTrue(full['full'] and full['receipt'] and full['windows'] and full['packages'])
-            self.assertTrue(full['linux'] and full['host'])
+            self.assertTrue(full['linux'] and full['server'])
             self.assertFalse(any(full[k] for k in ('linux_packages', 'mobile', 'ios',
                                                     'android', 'bridge', 'diagnostics')))
             self.assertEqual(full['sections'], ['native', 'workspace', 'release'])
@@ -101,28 +101,28 @@ class RoutingTests(unittest.TestCase):
 
     def test_prior_evidence_only_applies_to_the_same_main_promotion(self):
         candidate = dict(branch='main', event='push')
-        prior = select('core/x', reuse='regression', **candidate)
+        prior = select('client/x', reuse='regression', **candidate)
         self.assertEqual(prior['sections'], ['release'])
         self.assertTrue(prior['windows'] and prior['packages'] and prior['receipt'])
-        full = select('core/x', reuse='full', **candidate)
+        full = select('client/x', reuse='full', **candidate)
         self.assertFalse(full['mac'] or full['cross'])
         self.assertTrue(full['receipt'])
         for event, branch in [('push', 'qubits'), ('pull_request', 'main'), ('workflow_dispatch', 'main')]:
             with self.assertRaises(ValueError):
-                select('core/x', reuse='full', branch=branch, event=event)
+                select('client/x', reuse='full', branch=branch, event=event)
 
     def test_candidate_covers_the_whole_release_and_promotion_runs_no_second_matrix(self):
-        files = ['core/client/src/lib.rs', 'tools/release/identity.py', 'mobile/ios/App.swift']
+        files = ['client/src/lib.rs', 'tools/release/identity.py', 'mobile/ios/App.swift']
         candidate = select(*files, event='push', full=True, release_base='b' * 40)
         self.assertTrue(all(candidate[k] for k in ('linux', 'linux_packages', 'windows', 'packages',
-                                                  'mac', 'mobile', 'host', 'receipt', 'full')))
+                                                  'mac', 'mobile', 'server', 'receipt', 'full')))
         self.assertEqual(candidate['release_base'], 'b' * 40)
-        results = {name: {'result': 'skipped'} for name in ('host', 'mobile', 'macos', 'cross-platform', 'receipt', 'diagnostics')}
+        results = {name: {'result': 'skipped'} for name in ('server', 'mobile', 'macos', 'cross-platform', 'receipt', 'diagnostics')}
         results['fast-gate'] = {'result': 'success'}
         for event, reuse in [('pull_request', 'promotion'), ('push', 'full')]:
             result = select(*files, event=event, branch='main', reuse=reuse)
             self.assertTrue(result['desktop'])
-            self.assertFalse(any(result[k] for k in ('windows', 'linux', 'mac', 'packages', 'linux_packages', 'mobile', 'host')))
+            self.assertFalse(any(result[k] for k in ('windows', 'linux', 'mac', 'packages', 'linux_packages', 'mobile', 'server')))
             results['receipt']['result'] = 'success' if event == 'push' else 'skipped'
             ci_plan.validate_jobs(result, results)
             with self.assertRaises(ValueError):
@@ -138,14 +138,14 @@ class RoutingTests(unittest.TestCase):
         self.assertTrue(nightly['linux_packages'] and nightly['packages'] and nightly['ios'])
         self.assertFalse(nightly['full'])
         self.assertIn('release', nightly['sections'])
-        self.assertTrue(nightly['mobile'] and nightly['host'] and nightly['diagnostics'])
+        self.assertTrue(nightly['mobile'] and nightly['server'] and nightly['diagnostics'])
         self.assertEqual(nightly['installer'], 'light')
 
     def test_build_accepts_only_the_planned_skips(self):
         result = select('mobile/ios/Chat.swift')
         jobs = {name: {'result': outcome} for name, outcome in
                 [('fast-gate', 'success'), ('macos', 'skipped'), ('cross-platform', 'skipped'),
-                 ('receipt', 'skipped'), ('host', 'skipped'), ('mobile', 'success'),
+                 ('receipt', 'skipped'), ('server', 'skipped'), ('mobile', 'success'),
                  ('diagnostics', 'skipped')]}
         ci_plan.validate_jobs(result, jobs)
         for name in jobs:
@@ -158,29 +158,31 @@ class RoutingTests(unittest.TestCase):
         selected = {k: {'result': 'success'} for k in jobs}
         selected['diagnostics'] = {'result': 'skipped'}
         ci_plan.validate_jobs(release, selected)
-        for name in ('receipt', 'macos', 'cross-platform', 'host', 'mobile', 'diagnostics'):
+        for name in ('receipt', 'macos', 'cross-platform', 'server', 'mobile', 'diagnostics'):
             wrong = 'success' if name == 'diagnostics' else 'skipped'
             with self.assertRaises(ValueError):
                 ci_plan.validate_jobs(release, {**selected, name: {'result': wrong}})
 
-    def test_host_is_required_on_affected_pr_and_has_one_owner_on_push(self):
-        for path in ('host/app/src/lib.rs', 'core/workspace/src/lib.rs',
-                     'tests/regression/agent/integration/puppyone_host/bridge.rs',
-                     'core/platform/src/platform/updates/installer/windows.rs',
+    def test_server_is_required_on_affected_pr_and_has_one_owner_on_push(self):
+        for path in ('server/app/src/lib.rs', 'client/src/lib.rs',
+                     'tests/regression/screen/unit/puppyone_stream/quality.rs',
+                     'tools/test-server.py', 'server/modules/screen/stream/Cargo.lock',
+                     'tests/regression/server/integration/puppyone_server/bridge.rs',
+                     'shared/rust/platform/src/platform/updates/installer/windows.rs',
                      'tests/regression/release/integration/po_platform/updates/installer/linux.rs',
-                     'vendor/gpui/src/lib.rs', '.github/workflows/host-tests.yml', 'Cargo.lock'):
-            self.assertTrue(select(path)['host'], path)
-            self.assertFalse(select(path, event='push')['host'], path)
-        self.assertFalse(select('desktop/app/src/lib.rs')['host'])
-        host = select('tests/regression/agent/integration/puppyone_host/bridge.rs')
-        expected = {'fast-gate': 'success', 'host': 'success', 'mobile': 'skipped',
+                     'vendor/gpui/src/lib.rs', '.github/workflows/server-tests.yml', 'Cargo.lock'):
+            self.assertTrue(select(path)['server'], path)
+            self.assertFalse(select(path, event='push')['server'], path)
+        self.assertFalse(select('desktop/app/src/lib.rs')['server'])
+        server = select('tests/regression/server/integration/puppyone_server/bridge.rs')
+        expected = {'fast-gate': 'success', 'server': 'success', 'mobile': 'skipped',
                     'macos': 'skipped', 'cross-platform': 'skipped', 'receipt': 'skipped',
                     'diagnostics': 'skipped'}
         jobs = {k: {'result': v} for k, v in expected.items()}
-        ci_plan.validate_jobs(host, jobs)
+        ci_plan.validate_jobs(server, jobs)
         for result in ('skipped', 'failure', 'cancelled'):
-            with self.assertRaisesRegex(ValueError, 'host'):
-                ci_plan.validate_jobs(host, {**jobs, 'host': {'result': result}})
+            with self.assertRaisesRegex(ValueError, 'server'):
+                ci_plan.validate_jobs(server, {**jobs, 'server': {'result': result}})
 
     def test_quick_selection_cannot_add_arguments(self):
         self.assertIn('--workspace', ci_quick.command('FULL', []))

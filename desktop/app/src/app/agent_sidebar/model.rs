@@ -70,7 +70,7 @@ pub(super) struct CardPresentation {
     pub owner_tone_key: Option<String>,
     pub is_locked_own: bool,
     pub is_shared_team: bool,
-    pub chat_origin: Option<(crate::workspace::cloud::chat_apps::Platform, String)>,
+    pub chat_origin: Option<(po_client::cloud_access::chat_apps::Platform, String)>,
     pub updated_at_ms: Option<i64>,
 }
 
@@ -147,12 +147,11 @@ impl AgentSidebar {
         cloud_entries: &[CloudEntry],
         cx: &App,
     ) -> Vec<MachineDescriptor> {
-        use crate::workspace::machine::{MachineRegistry, MachineRoute};
-        let catalog = crate::features::hosts::current(cx)
-            .filter(|_| crate::features::flags::host_devices_enabled(&self.preferences, cx));
+        use po_client::application::computers::{MachineRegistry, MachineRoute};
+        let catalog = crate::features::computers::current(cx);
         let offline = MachineRegistry::default();
         let registry = catalog.map_or(&offline, |c| c.registry());
-        let feed = crate::features::hosts::read_status_feed(cx);
+        let feed = crate::features::computers::read_status_feed(cx);
         let cloud_ids: Vec<&str> = cloud_entries.iter().map(|e| e.id.as_str()).collect();
         let identities = s.library().resolve_computer_identities(&cloud_ids);
         let creating_machine = self.catalog.read(cx).visible_creation(cx).cloned();

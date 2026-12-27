@@ -2,7 +2,7 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { googleDriveCallback } from '@/lib/oauthApi';
+import { googleDriveCallback } from '@/client/application/imports/oauth';
 import { PageLoading } from '@/components/loading';
 
 function GoogleDriveCallbackContent() {

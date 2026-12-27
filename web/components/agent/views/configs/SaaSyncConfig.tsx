@@ -3,8 +3,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAgent } from '@/contexts/AgentContext';
 import type { AccessResource } from '@/contexts/AgentContext';
-import { openOAuthPopup, type SaasType } from '@/lib/oauthApi';
-import { isWithinScope } from '@/lib/repoApi';
+import { openOAuthPopup, type SaasType } from '@/client/application/imports/oauth';
+import { isWithinScope } from '@/client/application/access/repository';
 import { SyncPreview, type AcceptedNodeType } from './SyncPreview';
 import { ScheduleTriggerSection } from './ScheduleAgentConfig';
 import { ActivityIconButton } from '@/components/ActivityIconButton';
@@ -77,7 +77,7 @@ export function SaaSyncConfig({
     }
     setChecking(true);
     try {
-      const { oauth } = await import('@/lib/oauthApi');
+      const { oauth } = await import('@/client/application/imports/oauth');
       const status = await oauth[oauthType].getStatus();
       setOauthStatus({
         connected: status.connected,

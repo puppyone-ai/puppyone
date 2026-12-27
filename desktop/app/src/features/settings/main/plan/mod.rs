@@ -15,7 +15,7 @@ use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
 use crate::features::cloud::{
     PlanSnapshot, billing_namespace, cached_billing, fetch_billing, settle_billing,
 };
-use crate::workspace::cloud::{
+use po_client::cloud_access::{
     billing::{self, Keys, Operation, Plan, Quote},
     pricing::{self, PlanId},
     services::Error,
@@ -85,7 +85,7 @@ pub(in crate::features::settings) struct PlanPage {
     /// Captures: `#cloud-plans-visual-smoke`'s space, signed in, with its
     /// fixed readings; nothing is read.
     #[cfg(feature = "dev-capture")]
-    lab: Option<crate::workspace::cloud::machines::OrganizationMembership>,
+    lab: Option<po_client::cloud_access::organizations::OrganizationMembership>,
 }
 
 impl SettingsWorkspaceSurface {
@@ -96,7 +96,7 @@ impl SettingsWorkspaceSurface {
             return None;
         }
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-        let org = self.settings_machine(cx)?.id;
+        let org = self.settings_organization(cx)?.id;
         Some((
             crate::features::cloud::billing_client(cx)?,
             billing_namespace(&binding),
@@ -152,7 +152,7 @@ impl SettingsWorkspaceSurface {
         cx: &App,
     ) -> (
         bool,
-        Option<crate::workspace::cloud::machines::OrganizationMembership>,
+        Option<po_client::cloud_access::organizations::OrganizationMembership>,
     ) {
         #[cfg(feature = "dev-capture")]
         if let Some(space) = &self.plan_page.lab {
@@ -160,7 +160,7 @@ impl SettingsWorkspaceSurface {
         }
         (
             crate::features::cloud::account::broker_and_binding(cx).is_some(),
-            self.settings_machine(cx),
+            self.settings_organization(cx),
         )
     }
     /// Captures: `#cloud-plans-visual-smoke?state=<state>` (`free`, `team`,
@@ -236,14 +236,16 @@ impl SettingsWorkspaceSurface {
                 can_manage_billing: Some(true),
                 ..Default::default()
             },
-            lab: Some(crate::workspace::cloud::machines::OrganizationMembership {
-                id: "o1".into(),
-                name: "Acme Research".into(),
-                role: Some("owner".into()),
-                can_manage_space: true,
-                can_create_projects: true,
-                ..Default::default()
-            }),
+            lab: Some(
+                po_client::cloud_access::organizations::OrganizationMembership {
+                    id: "o1".into(),
+                    name: "Acme Research".into(),
+                    role: Some("owner".into()),
+                    can_manage_space: true,
+                    can_create_projects: true,
+                    ..Default::default()
+                },
+            ),
             ..Default::default()
         };
         self.seed_seats();

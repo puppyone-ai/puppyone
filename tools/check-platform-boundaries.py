@@ -89,6 +89,8 @@ def has_dynamic_cmd_keybinding(no_comments: str) -> bool:
 MANIFEST_OS_DEPS = {
     "objc2",
     "objc2-app-kit",
+    "objc2-core-foundation",
+    "objc2-core-video",
     "objc2-foundation",
     "objc2-web-kit",
     "security-framework",

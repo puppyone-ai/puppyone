@@ -11,7 +11,7 @@ import { CheckCircle2, X } from 'lucide-react';
 import { preopenedPage } from '../browserTab';
 import { useAdeI18n } from '../i18n';
 import { AdeSpinner } from '../loading/AdeLoadingMark';
-import type { ChatConversation, ChatPlatform } from './api';
+import type { ChatConversation, ChatPlatform } from '@/client/application/agent/chatApps';
 import { ChatAddFlow, type ChatAddState } from './addFlow';
 import { CopyLine, ErrorLine, Hint, LapsedRow, PlatformMark, Step, WaitingRow, usePlatformName } from './chatParts';
 import { SlackSteps } from './SlackSteps';

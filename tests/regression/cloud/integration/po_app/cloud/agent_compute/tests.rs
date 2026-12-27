@@ -1,8 +1,8 @@
 //! A cloud computer's own CLIs in the window: the picker's rows and trigger,
 //! the menu's card, the status row, and the store driving core against a
-//! Cloud fake and the computer's Host on a real `russh` loopback.
+//! Cloud fake and the computer's Server on a real `russh` loopback.
 use super::picker_rows::build_cloud_menu_notice;
-use super::testing::{CloudHost, computer, install};
+use super::testing::{TestCloudServer, computer, install};
 use super::*;
 use crate::agent::contract::session_port::{
     AgentSessionPort, InputPart, ProviderCapability, SessionPortErrorCode, SubmitTurn,
@@ -11,14 +11,14 @@ use crate::features::cloud::hosted_installation;
 use crate::localization::{Arg, tf};
 use core::prelude::v1::test;
 use gpui::{AppContext as _, Entity, TestAppContext};
-use po_client::features::session_ports::cloud_computer::{CloudComputerHost, ComputerState};
+use po_client::application::computers::cloud::{CloudComputerEndpoint, ComputerState};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 const PROJECT: &str = "proj-computer";
 
-fn host() -> CloudComputerHost {
-    CloudComputerHost {
+fn cloud_endpoint() -> CloudComputerEndpoint {
+    CloudComputerEndpoint {
         device_id: "device-1".into(),
         folder_id: "folder-1".into(),
         name: "Cloud computer".into(),
@@ -29,18 +29,18 @@ fn offered(id: &str) -> ProviderCapability {
     ProviderCapability {
         id: id.into(),
         display_name: id.into(),
-        models: vec![CloudHost::model(id)],
+        models: vec![TestCloudServer::model(id)],
         ..ProviderCapability::default()
     }
 }
 
-/// A store whose computer for [`PROJECT`] is reached, its Host offering
+/// A store whose computer for [`PROJECT`] is reached, its Server offering
 /// `signed_in`.
 fn reached(signed_in: &[&str]) -> ComputerAgentStore {
     let mut store = ComputerAgentStore::default();
     store.seed_reached(
         PROJECT,
-        host(),
+        cloud_endpoint(),
         signed_in.iter().map(|id| offered(id)).collect(),
     );
     store
@@ -51,7 +51,7 @@ fn store_on(cx: &mut TestAppContext) -> Entity<ComputerAgentStore> {
     cx.update(global_computer_agents)
 }
 
-/// Waits (real time: the Host answers over a loopback) until `done`.
+/// Waits (real time: the Server answers over a loopback) until `done`.
 fn settle(cx: &mut TestAppContext, what: &str, done: impl Fn(&mut TestAppContext) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
@@ -65,7 +65,7 @@ fn settle(cx: &mut TestAppContext, what: &str, done: impl Fn(&mut TestAppContext
 }
 
 #[test]
-fn the_picker_lists_the_hosted_agent_then_every_cli_the_host_keeps() {
+fn the_picker_lists_the_hosted_agent_then_every_cli_the_server_keeps() {
     let store = ComputerAgentStore::default();
     let ids: Vec<&str> = cloud_visible_installations(&store, PROJECT)
         .iter()
@@ -96,7 +96,7 @@ fn the_picker_lists_the_hosted_agent_then_every_cli_the_host_keeps() {
 }
 
 #[test]
-fn the_trigger_names_the_cli_until_its_host_offers_its_models() {
+fn the_trigger_names_the_cli_until_its_server_offers_its_models() {
     let mut store = ComputerAgentStore::default();
     let _ = store
         .agents_mut()
@@ -116,7 +116,7 @@ fn the_trigger_names_the_cli_until_its_host_offers_its_models() {
     assert_ne!(
         label,
         agent_label("codex"),
-        "the Host's model names the trigger"
+        "the Server's model names the trigger"
     );
 }
 
@@ -177,7 +177,7 @@ fn the_menu_card_and_status_row_say_what_the_chosen_cli_waits_on() {
         )
     );
 
-    // Kept by the Host but not signed in there: the sign-in, in a terminal.
+    // Kept by the Server but not signed in there: the sign-in, in a terminal.
     let store = reached(&["claude"]);
     let status = row(&store).expect("a row");
     assert!(matches!(
@@ -213,9 +213,9 @@ fn the_menu_card_and_status_row_say_what_the_chosen_cli_waits_on() {
         "cloud-computer-loading"
     );
 
-    // A computer made before cloud computers ran a Host.
+    // A computer made before cloud computers ran a Server.
     let mut store = ComputerAgentStore::default();
-    store.lab_set_state(PROJECT, ComputerState::NoHost);
+    store.lab_set_state(PROJECT, ComputerState::NoServer);
     assert_eq!(
         row(&store).map(|r| (r.tone, r.actions)),
         Some((StatusTone::Failed, vec![StatusAction::CheckAgain]))
@@ -236,7 +236,7 @@ fn the_menu_card_and_status_row_say_what_the_chosen_cli_waits_on() {
 }
 
 #[gpui::test]
-fn choosing_a_cli_wakes_its_computer_and_offers_the_hosts_models(cx: &mut TestAppContext) {
+fn choosing_a_cli_wakes_its_computer_and_offers_the_servers_models(cx: &mut TestAppContext) {
     let computer = computer(false, &["codex"]);
     let store = store_on(cx);
     cx.update(|cx| install(&store, &computer, cx));
@@ -251,7 +251,7 @@ fn choosing_a_cli_wakes_its_computer_and_offers_the_hosts_models(cx: &mut TestAp
     });
     assert_eq!(computer.cloud.opened.load(Ordering::SeqCst), 0);
 
-    // Choosing Codex wakes it and asks its Host what it runs.
+    // Choosing Codex wakes it and asks its Server what it runs.
     store.update(cx, |s, cx| {
         s.select_agent(PROJECT, Some("codex".into()), cx)
     });
@@ -264,7 +264,7 @@ fn choosing_a_cli_wakes_its_computer_and_offers_the_hosts_models(cx: &mut TestAp
             .value
             .clone()
     });
-    assert_eq!(model, Some(CloudHost::model("codex")));
+    assert_eq!(model, Some(TestCloudServer::model("codex")));
     // Claude Code is kept there but nobody signed it in.
     assert_eq!(
         store.read_with(cx, |s, _| s.readiness(PROJECT, "claude")),
@@ -323,7 +323,7 @@ fn a_cli_signs_in_in_a_terminal_on_its_computer(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn replacing_the_picked_device_or_folder_does_not_redirect_a_turn(cx: &mut TestAppContext) {
-    use crate::workspace::hosts::testing::{DEVICE, FOLDER};
+    use po_server_runtime::testing::{DEVICE, FOLDER};
 
     let computer = computer(true, &["codex"]);
     let store = store_on(cx);
@@ -333,10 +333,10 @@ fn replacing_the_picked_device_or_folder_does_not_redirect_a_turn(cx: &mut TestA
             store.update(cx, |s, _| {
                 s.seed_reached(
                     PROJECT,
-                    CloudComputerHost {
+                    CloudComputerEndpoint {
                         device_id: device.into(),
                         folder_id: folder.into(),
-                        ..host()
+                        ..cloud_endpoint()
                     },
                     vec![offered("codex")],
                 );
@@ -368,7 +368,7 @@ fn replacing_the_picked_device_or_folder_does_not_redirect_a_turn(cx: &mut TestA
 }
 
 #[gpui::test]
-fn a_turn_the_host_refuses_asks_for_the_clis_sign_in(cx: &mut TestAppContext) {
+fn a_turn_the_server_refuses_asks_for_the_clis_sign_in(cx: &mut TestAppContext) {
     let computer = computer(true, &["codex"]);
     let store = store_on(cx);
     cx.update(|cx| install(&store, &computer, cx));

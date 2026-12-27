@@ -1,5 +1,5 @@
 //! The Cloud side of chats (`features/cloud/agent`): Cloud Computer chats
-//! running through each computer's PuppyOne Host.
+//! running through each computer's PuppyOne Server.
 //! - [`CloudComputerChats`] (`chats.rs`): Multi-machine cloud computer chat
 //!   registry producing unified [`crate::features::chat_session::UnifiedChatItem`]s
 //!   backed by `CloudComputerSessionPort`.

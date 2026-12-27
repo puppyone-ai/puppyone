@@ -1,5 +1,5 @@
 import type { ReactNode, ComponentProps } from 'react';
-import type { WorkspaceResource } from '@/features/resource-preview/resourceApi';
+import type { WorkspaceResource } from '@/client/application/repository/preview';
 
 export const projectId = '11111111-1111-4111-8111-111111111111';
 export const requests: string[] = [];
@@ -45,3 +45,7 @@ export function useExplorerRootNodes() { return { rootNodes: referenceNodes, isL
 export function useExplorerTreeDir() { return { nodes: [], isLoading: false, isValidating: false, error: null, refresh: async () => {} }; }
 export function usePathname() { return window.location.pathname; }
 export function useSearchParams() { return new URLSearchParams(window.location.search); }
+
+// Some common editor modules import the rest of the catalog even though the
+// preview needs only getProject. Keep its exports aligned with production.
+export * from '../../client/application/projects/catalog';

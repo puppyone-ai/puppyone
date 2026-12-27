@@ -1,10 +1,13 @@
-use po_workspace::workspace::hosts::{
-    computer::{
-        Output, Target,
-        cli::{Listing, parse_execute, write_list},
+use po_client::{
+    application::computers::Device,
+    server_access::{
+        connections::ServerConnections,
+        execute::{
+            Output, Target,
+            cli::{Listing, parse_execute, write_list},
+        },
+        ServerError,
     },
-    lines::HostError,
-    remote::{Device, Hosts},
 };
 use std::io::{self, IsTerminal, Write};
 
@@ -129,22 +132,22 @@ fn choose_project(labels: &[String], err: &mut impl Write) -> Option<usize> {
 
 const UNKNOWN: &str = "Command outcome unknown. Do not retry automatically.";
 
-fn failure(error: HostError) -> String {
+fn failure(error: ServerError) -> String {
     if error.outcome_unknown {
         UNKNOWN.to_owned()
     } else {
-        format!("Host request failed ({})", error.code)
+        format!("Server request failed ({})", error.code)
     }
 }
 
 pub(super) async fn execute(
-    hosts: &Hosts,
+    servers: &ServerConnections,
     action: Action<'_>,
     out: &mut impl Write,
     err: &mut impl Write,
     confirm: impl FnOnce(&str) -> bool,
 ) -> Result<u32, String> {
-    let devices = hosts.catalog().await.map_err(failure)?;
+    let devices = servers.catalog().await.map_err(failure)?;
     if let Action::List { json } = action {
         let rows = devices.iter().map(Listing::device).collect::<Vec<_>>();
         write_list(&rows, json, out)?;
@@ -164,8 +167,8 @@ pub(super) async fn execute(
     if !confirm(&details) {
         return Err("Command not approved or confirmation unavailable.".into());
     }
-    let mut command = hosts
-        .exec_client(&selected.target)
+    let mut command = servers
+        .execute_client(&selected.target)
         .execute(script)
         .await
         .map_err(failure)?;

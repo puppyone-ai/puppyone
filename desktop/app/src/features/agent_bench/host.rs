@@ -38,7 +38,7 @@ pub struct LauncherContext {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AgentBenchView {
     pub root: Option<PathBuf>,
-    /// The window's open projects (the Agent host authorizes their roots).
+    /// The window's open projects (the Agent engine authorizes their roots).
     pub roots: Vec<PathBuf>,
     /// The resources the shown project's chats have open.
     pub open_chats: Vec<String>,

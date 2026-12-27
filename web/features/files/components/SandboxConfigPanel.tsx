@@ -1,5 +1,6 @@
 'use client';
 
+import { sandboxRunUrl } from '@/client/application/access/links';
 import { PageLoading } from '@/components/loading';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { PanelShell } from '@/features/files/components/PanelShell';
@@ -76,10 +77,7 @@ export function SandboxConfigPanel({ endpoint, onClose, onBack }: SandboxConfigP
   // the URL we hand to external callers (Claude / Cursor etc.) must
   // point at the backend host, not the Next.js frontend origin.
   // NEXT_PUBLIC_API_URL is the canonical backend URL set at build time.
-  const apiBase = typeof window !== 'undefined'
-    ? (process.env.NEXT_PUBLIC_API_URL || window.location.origin)
-    : '';
-  const execUrl = `${apiBase}/api/v1/sandbox-endpoints/${endpoint.id}/exec`;
+  const execUrl = sandboxRunUrl(endpoint.id);
   const targetLabel = endpoint.mounts.length > 0
     ? endpoint.mounts[0].path
     : 'Workspace';

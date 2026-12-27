@@ -5,7 +5,7 @@ import { ProjectHeaderContribution } from '@/components/project/ProjectWorkspace
 import { ResizableSidebarColumn } from '@/components/sidebar/ResizableSidebarColumn';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { CommitDetail } from '@/features/history/components/CommitDetail';
 import { HistoryMoreRow, VerticalCommitNode } from '@/features/history/components/CommitTimeline';
 import { HistoryDetailViewport } from '@/features/history/components/HistoryDetailViewport';
@@ -23,12 +23,12 @@ import { useHistoryReconciliation } from '@/features/history/useHistoryReconcili
 import { useSessionValue } from '@/features/workspace/session';
 import {
   getProjectHistory
-} from '@/lib/contentTreeApi';
+} from '@/client/application/repository/published';
 import { useProject } from '@/lib/hooks/useData';
 import type {
   ResolvedResult
 } from '@/lib/needsActionRegistry';
-import { projectAllows } from '@/lib/projectsApi';
+import { projectAllows } from '@/client/application/projects/catalog';
 import { workspaceKeys } from '@/lib/queryKeys';
 import { Clock3, GitCommitHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

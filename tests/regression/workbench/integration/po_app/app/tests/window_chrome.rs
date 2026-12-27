@@ -76,7 +76,7 @@ fn project_popup_toggle_outside_and_escape_restore_focus(cx: &mut TestAppContext
 fn the_space_menu_lists_its_projects_and_escape_closes_it(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     // The place menu shows only with an account service and Cloud on.
-    let (broker, browser) = crate::cloud::auth::account_fixture();
+    let (broker, browser) = po_client::cloud_access::account::account_fixture();
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -126,7 +126,7 @@ fn the_space_menu_lists_its_projects_and_escape_closes_it(cx: &mut TestAppContex
 #[gpui::test]
 fn the_project_menu_holds_the_account_and_settings_or_sign_in(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::account_fixture();
+    let (broker, browser) = po_client::cloud_access::account::account_fixture();
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -198,7 +198,7 @@ fn the_project_menu_holds_the_account_and_settings_or_sign_in(cx: &mut TestAppCo
 #[gpui::test]
 fn the_homepage_brand_opens_the_places_and_the_account_but_not_home(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::account_fixture();
+    let (broker, browser) = po_client::cloud_access::account::account_fixture();
     view.update(cx, |s, cx| {
         s.prefs
             .store

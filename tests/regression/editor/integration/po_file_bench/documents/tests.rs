@@ -71,7 +71,7 @@ fn cloud_convergence_compares_current_input_retires_old_snapshot_and_never_write
     assert!(
         d.outgoing
             .iter()
-            .any(|m| matches!(m, HostMessage::Open { external: true, .. }))
+            .any(|m| matches!(m, ServerMessage::Open { external: true, .. }))
     );
 }
 
@@ -125,10 +125,10 @@ fn cloud_converged_save_receipt_never_replaces_newer_input_and_drains_it_to_stor
     assert!(
         !d.outgoing
             .iter()
-            .any(|m| matches!(m, HostMessage::Open { external: true, .. })),
+            .any(|m| matches!(m, ServerMessage::Open { external: true, .. })),
         "a converged receipt must not replace the live editor"
     );
-    assert!(d.outgoing.contains(&HostMessage::Saved {
+    assert!(d.outgoing.contains(&ServerMessage::Saved {
         id,
         revision: 2,
         text: "latest draft".into()
@@ -194,7 +194,7 @@ fn local_edit_waits_for_the_pause_then_snapshots_without_freezing_and_writes_rea
         assert!(
             d.outgoing
                 .iter()
-                .any(|v| matches!(v, HostMessage::Snapshot { freeze: false, .. }))
+                .any(|v| matches!(v, ServerMessage::Snapshot { freeze: false, .. }))
         );
         reply(&mut d, &ctx, request, 1, "自动落盘 🐶");
         wait(&mut d, &ctx);
@@ -278,7 +278,7 @@ fn another_close_participant_failure_thaws_the_same_session_and_resumes_its_watc
     d.outgoing.clear();
     d.cancel_quit(&ctx);
     assert!(!d.allow_quit && d.watch.is_some());
-    assert!(d.outgoing.contains(&HostMessage::Thaw));
+    assert!(d.outgoing.contains(&ServerMessage::Thaw));
     assert_eq!(d.session.as_ref().unwrap().id, id);
     std::fs::write(temp.path().join("a.md"), "external after cancelled close").unwrap();
     let deadline = Instant::now() + Duration::from_secs(4);
@@ -301,7 +301,7 @@ fn genuine_write_failure_blocks_close_and_retains_current_document() {
     assert!(d.dirty);
     assert!(d.error.is_some());
     assert!(!temp.path().join("a.md").exists());
-    assert!(d.outgoing.contains(&HostMessage::Thaw));
+    assert!(d.outgoing.contains(&ServerMessage::Thaw));
 }
 
 #[test]
@@ -359,7 +359,7 @@ fn external_text_adoption_preserves_stored_bytes_without_an_autosave_or_writebac
             .unwrap();
         d.poll(&wake);
         assert!(d.outgoing.iter().any(
-            |m| matches!(m, HostMessage::Open { text, external: true, .. } if text == &normalized)
+            |m| matches!(m, ServerMessage::Open { text, external: true, .. } if text == &normalized)
         ));
         assert!(!d.dirty && !d.saving());
         d.poll_at(&wake, Instant::now() + auto_save::MAX_WAIT);
@@ -406,7 +406,7 @@ fn observed_disk_change_replaces_model_without_a_write_or_conflict_error() {
     assert!(
         d.outgoing
             .iter()
-            .any(|v| matches!(v, HostMessage::Open { external: true, .. }))
+            .any(|v| matches!(v, ServerMessage::Open { external: true, .. }))
     );
 }
 #[test]
@@ -470,7 +470,7 @@ fn revalidation_keeps_shown_content_and_only_changed_bytes_notify_the_editor() {
             assert_eq!(
                 d.outgoing
                     .iter()
-                    .filter(|m| matches!(m, HostMessage::Open { external: true, .. }))
+                    .filter(|m| matches!(m, ServerMessage::Open { external: true, .. }))
                     .count(),
                 1
             );
@@ -632,7 +632,7 @@ fn files_their_viewer_reads_itself_open_as_resources_without_reading_text() {
     );
     assert!(d.outgoing.iter().any(|m| matches!(
         m,
-        HostMessage::OpenResource { name, path, .. }
+        ServerMessage::OpenResource { name, path, .. }
             if name == "logo.png" && path == &resource.preview
     )));
     // Opening a text file afterwards replaces it with a document.
@@ -879,7 +879,7 @@ fn hosted_documents_read_relative_assets_through_their_provider() {
         .outgoing
         .iter()
         .find_map(|m| match m {
-            HostMessage::Context {
+            ServerMessage::Context {
                 id: msg_id,
                 context,
             } if msg_id == &id => Some(context.clone()),
@@ -900,7 +900,7 @@ fn hosted_documents_read_relative_assets_through_their_provider() {
         .outgoing
         .iter()
         .find_map(|m| match m {
-            HostMessage::Context {
+            ServerMessage::Context {
                 id: msg_id,
                 context,
             } if msg_id == &id => Some(context.clone()),
@@ -1030,7 +1030,7 @@ fn source_admission_counts_utf8_bytes_and_never_opens_a_truncated_editable_fallb
             assert_eq!(rejected.limit_bytes, 6);
             assert!(!d.outgoing.iter().any(|m| matches!(
                 m,
-                HostMessage::Open { .. } | HostMessage::OpenResource { .. }
+                ServerMessage::Open { .. } | ServerMessage::OpenResource { .. }
             )));
         }
     }
@@ -1055,14 +1055,14 @@ fn leaving_the_window_flushes_pending_typing_once_without_freezing() {
     assert_eq!(
         d.outgoing
             .iter()
-            .filter(|m| matches!(m, HostMessage::Snapshot { .. }))
+            .filter(|m| matches!(m, ServerMessage::Snapshot { .. }))
             .count(),
         1
     );
     assert!(
         d.outgoing
             .iter()
-            .any(|m| matches!(m, HostMessage::Snapshot { freeze: false, .. }))
+            .any(|m| matches!(m, ServerMessage::Snapshot { freeze: false, .. }))
     );
     reply(&mut d, &wake, request, 1, "saved on blur");
     wait(&mut d, &wake);
@@ -1525,7 +1525,7 @@ fn dp01_non_overlapping_local_and_hosted_changes_merge_cleanly_and_autosave() {
         local
             .outgoing
             .iter()
-            .any(|m| matches!(m, HostMessage::Open { text, external: true, .. } if text == "ALPHA\nbeta\nGAMMA\n"))
+            .any(|m| matches!(m, ServerMessage::Open { text, external: true, .. } if text == "ALPHA\nbeta\nGAMMA\n"))
     );
     // Merged local hunk remains dirty and flushes cleanly to disk.
     local.flush_pending_auto_save(&ctx);
@@ -1558,7 +1558,7 @@ fn dp01_non_overlapping_local_and_hosted_changes_merge_cleanly_and_autosave() {
 }
 
 /// `DP-04`: overlapping local edit adopts disk on overlapping hunks, preserves
-/// disjoint local hunks, emits an external `HostMessage`, and raises a
+/// disjoint local hunks, emits an external `ServerMessage`, and raises a
 /// non-blocking neutral notice instead of an error dialog.
 #[test]
 fn dp04_local_overlapping_edit_adopts_disk_preserves_disjoint_hunks_and_sets_undo_notice() {
@@ -1639,7 +1639,7 @@ fn dp05_hosted_conflict_exits_keep_mine_accept_remote_and_save_conflict_copy() {
     assert!(!d.dirty);
     assert_eq!(d.document.as_ref().unwrap().text, "remote v3\n");
     assert!(d.outgoing.iter().any(
-        |m| matches!(m, HostMessage::Open { text, external: true, .. } if text == "remote v3\n")
+        |m| matches!(m, ServerMessage::Open { text, external: true, .. } if text == "remote v3\n")
     ));
 
     // Exit 4: Save As Copy writes `<stem> (conflict copy).<ext>` and reloads original to `theirs`.
@@ -1672,7 +1672,7 @@ fn dp05_hosted_conflict_exits_keep_mine_accept_remote_and_save_conflict_copy() {
     assert_eq!(d.document.as_ref().unwrap().text, "remote v4\n");
 }
 
-/// `DP-31`: mixed/`CR` line endings open read-only with `HostMessage::Policy`,
+/// `DP-31`: mixed/`CR` line endings open read-only with `ServerMessage::Policy`,
 /// and `normalize_open_line_endings` thaws the editor and writes normalized bytes.
 #[test]
 fn dp31_mixed_line_endings_open_readonly_until_explicitly_normalized() {
@@ -1695,7 +1695,7 @@ fn dp31_mixed_line_endings_open_readonly_until_explicitly_normalized() {
     );
     assert!(d.outgoing.iter().any(|m| matches!(
         m,
-        HostMessage::Policy {
+        ServerMessage::Policy {
             requires_line_ending_normalization: true,
             ..
         }
@@ -1710,7 +1710,7 @@ fn dp31_mixed_line_endings_open_readonly_until_explicitly_normalized() {
     );
     assert!(d.outgoing.iter().any(|m| matches!(
         m,
-        HostMessage::Policy {
+        ServerMessage::Policy {
             requires_line_ending_normalization: false,
             lossy_readonly: false,
             ..
@@ -1843,7 +1843,7 @@ fn dp10_dp11_draft_journal_lifecycle_simulated_crash_recovery_and_signout_purge(
     assert!(!recovered.cloud_conflict());
     assert!(recovered.outgoing.iter().any(|m| matches!(
         m,
-        HostMessage::Open { text, .. } if text == "crash safe cloud draft\n"
+        ServerMessage::Open { text, .. } if text == "crash safe cloud draft\n"
     )));
     // Once saved cleanly, the journal entry is deleted immediately!
     recovered.begin(Intent::Save, &ctx);
@@ -1975,7 +1975,7 @@ fn rg01_rg02_rg03_sniffing_oversized_in_pane_card_and_readonly_large_text() {
     )
     .unwrap();
     std::fs::write(temp.path().join("NOTES_PLAIN"), "sniffed utf8 line\n").unwrap();
-    // 2. Oversized HTML (> 4 MiB) opens `HostMessage::Oversized` without failing `d.error` (`RG-02`).
+    // 2. Oversized HTML (> 4 MiB) opens `ServerMessage::Oversized` without failing `d.error` (`RG-02`).
     let over_html = std::fs::File::create(temp.path().join("huge.html")).unwrap();
     over_html.set_len(5 * 1024 * 1024).unwrap();
     // 3. Large plain text (17 MiB > 16 MiB edit budget, <= 64 MiB ceiling) opens ReadOnlyLarge (`RG-03`).
@@ -2007,7 +2007,7 @@ fn rg01_rg02_rg03_sniffing_oversized_in_pane_card_and_readonly_large_text() {
     d.begin(Intent::OpenFile("huge.html".into()), &ctx);
     // Drain open first if previous doc was open.
     if let Some(req) = d.outgoing.iter().find_map(|m| match m {
-        HostMessage::Snapshot { request, .. } => Some(*request),
+        ServerMessage::Snapshot { request, .. } => Some(*request),
         _ => None,
     }) {
         reply(&mut d, &ctx, req, 0, "sniffed utf8 line\n");
@@ -2020,7 +2020,7 @@ fn rg01_rg02_rg03_sniffing_oversized_in_pane_card_and_readonly_large_text() {
     assert_eq!(d.opened().map(|(_, p)| p), Some(Path::new("huge.html")));
     assert!(d.outgoing.iter().any(|m| matches!(
         m,
-        HostMessage::Oversized {
+        ServerMessage::Oversized {
             size_bytes: 5_242_880,
             limit_bytes: 4_194_304,
             can_reveal_in_finder: true,
@@ -2036,6 +2036,6 @@ fn rg01_rg02_rg03_sniffing_oversized_in_pane_card_and_readonly_large_text() {
     assert!(
         d.outgoing
             .iter()
-            .any(|m| matches!(m, HostMessage::ReadOnlyLarge { .. }))
+            .any(|m| matches!(m, ServerMessage::ReadOnlyLarge { .. }))
     );
 }

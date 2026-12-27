@@ -1,10 +1,10 @@
-//! One cancellable subscription per live picker target. The Host coalesces
+//! One cancellable subscription per live picker target. The Server coalesces
 //! invalidations. Idle pickers do no polling and never wake a sleeping VM.
 use crate::agent::contract::session_port::{
     AgentCatalogMode, MachineCapabilities, SessionPortError,
 };
 use gpui::{Context, Task};
-pub(crate) use po_client::features::session_ports::host::CatalogStart;
+pub(crate) use po_client::server_access::agent::channel::CatalogStart;
 
 pub(crate) fn follow_catalog<T: 'static>(
     cx: &mut Context<T>,

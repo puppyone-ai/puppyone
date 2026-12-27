@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { PageLoading } from '@/components/loading';
-import { googleSearchConsoleCallback } from '@/lib/oauthApi';
+import { googleSearchConsoleCallback } from '@/client/application/imports/oauth';
 
 function GoogleSearchConsoleCallbackContent() {
   const searchParams = useSearchParams();

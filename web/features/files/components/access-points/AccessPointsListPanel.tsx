@@ -1,5 +1,6 @@
 'use client';
 
+import { getApiBase } from '@/client/application/access/links';
 import { useExplorerActions } from '@/features/files/explorerSession';
 
 import { CountBadge } from '@/components/ui/CountBadge';
@@ -7,10 +8,10 @@ import { AccessPointProviderIcon, StatusDot } from '@/features/files/components/
 import type { EndpointEntry, ProviderIconLookup } from '@/features/files/components/access-points/types';
 import type { EntrypointBadge } from '@/features/files/components/explorer';
 import { PanelShell } from '@/features/files/components/PanelShell';
-import { buildGitSyncPrompt } from '@/lib/accessPointCliPrompt';
-import { isGitRemoteProvider } from '@/lib/accessProviderRegistry';
+import { buildGitSyncPrompt } from '@/client/application/access/cli';
+import { isGitRemoteProvider } from '@/client/application/access/providers';
 import { entrypointBadgeKey } from '@/features/files/entrypointBadges';
-import { canonicalGitUrlForTarget } from '@/lib/gitRemote';
+import { canonicalGitUrlForTarget } from '@/client/application/repository/gitRemote';
 import { useEffect, useState } from 'react';
 
 function formatStatus(status: string) {
@@ -25,10 +26,7 @@ function formatDirection(direction: string) {
   return direction || 'Access';
 }
 
-function getApiBase() {
-  if (typeof window === 'undefined') return process.env.NEXT_PUBLIC_API_URL || '';
-  return process.env.NEXT_PUBLIC_API_URL || window.location.origin;
-}
+
 
 function getSetupSnippets(ep: EntrypointBadge, displayName: string, scopeName: string) {
   if (ep.resourceKind === 'access' && isGitRemoteProvider(ep.provider) && ep.repositoryTarget) {

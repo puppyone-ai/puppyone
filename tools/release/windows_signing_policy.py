@@ -4,8 +4,8 @@
 An unsigned Rust Windows build stamps no trusted update publisher
 (`PUPPYONE_WIN_EXPECTED_PUBLISHERS` in `tools/release/targets/windows.py`),
 and the Windows updater refuses updates when the running binary is unsigned or
-has an empty publisher allowlist (`core/platform/src/platform/updates/installer/windows.rs`,
-`core/platform/src/platform/updates/mod.rs`).
+has an empty publisher allowlist (`shared/rust/platform/src/platform/updates/installer/windows.rs`,
+`shared/rust/platform/src/platform/updates/mod.rs`).
 
 Therefore, shipping `windows_signing=unsigned` in `desktop-stable-release.yml`
 means users who install that Windows release will NEVER auto-update and must
@@ -71,7 +71,7 @@ def evaluate(signing_mode: str, confirm_unsigned: str | None = None) -> dict:
         f'> **警告：{UNSIGNED_WARNING_ZH}。** 装上该未签名版本的 Windows 用户以后必须手动到官网下载新版安装。',
         f'> **Warning:** {UNSIGNED_WARNING_EN}. They will have to download and install future versions manually.',
         '',
-        '- **Technical reason:** Without Authenticode signing, `tools/release/targets/windows.py` leaves `PUPPYONE_WIN_EXPECTED_PUBLISHERS` empty and `core/platform/src/platform/updates/installer/windows.rs` + `core/platform/src/platform/updates/mod.rs` keep auto-updates permanently disabled for that build.',
+        '- **Technical reason:** Without Authenticode signing, `tools/release/targets/windows.py` leaves `PUPPYONE_WIN_EXPECTED_PUBLISHERS` empty and `shared/rust/platform/src/platform/updates/installer/windows.rs` + `shared/rust/platform/src/platform/updates/mod.rs` keep auto-updates permanently disabled for that build.',
         status_line,
         '',
     ])

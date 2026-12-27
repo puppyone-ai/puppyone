@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { viewer, screenFailure } from '@/features/ade/personal/screenViewer';
+import { screenFailure } from '@/features/ade/personal/screenStatus';
+import { viewer } from '@/client/server_access/screen/personal';
 
-function connect(display = '', parent?: string) {
+function connect(display = '', parent?: string, allowControl = true) {
   const opened = vi.fn();
   const controller = new AbortController();
   const send = vi.fn();
@@ -26,7 +27,7 @@ function connect(display = '', parent?: string) {
   });
   const socket = { send, readyState: WebSocket.OPEN } as unknown as WebSocket;
   const receive = viewer(socket, {} as HTMLVideoElement, controller.signal, display, {
-    opened, parent,
+    opened, parent, allowControl,
     stage: vi.fn(), blocked: vi.fn(), fail, input,
   });
   const sent = () => send.mock.calls.map(([value]) => JSON.parse(value));
@@ -87,6 +88,17 @@ describe('personal screen admission and relay startup', () => {
     dc.onopen();
     expect(input.mock.calls).toEqual([[null]]);
     controller.abort();
+  });
+
+  it('keeps a client rollout restriction even if a remote offers control', async () => {
+    const c = connect('', undefined, false);
+    await c.receive({ type: 'displays', ticket: 'token', control: true, displays: [{ id: 'one' }] });
+    expect(c.sent()[0].control).toBe(false);
+    await c.receive({ type: 'session', ice_servers: [{ urls: 'turns:example.invalid' }], control: true });
+    c.pc.connectionState = 'connected';
+    c.dc.onopen();
+    expect(c.input.mock.calls).toEqual([[null]]);
+    c.controller.abort();
   });
 
   it('honours a server downgrade to view only at session admission', async () => {
@@ -151,9 +163,22 @@ describe('subscriptions on an authenticated screen session', () => {
     await c.receive(hello);
     expect(c.opened).not.toHaveBeenCalled();
     await expect(c.receive({ ...session, display: 'a' })).rejects.toThrow();
-    await c.receive({ ...session, display: 'b', subscription: 'primary' });
-    expect(c.opened).toHaveBeenCalledWith({ id: 'primary', limit: 2, display: 'b' });
+    await c.receive({ ...session, display: 'b', subscription: 'cf652e69-710c-41eb-855d-66551d6885c5' });
+    expect(c.opened).toHaveBeenCalledWith({ id: 'cf652e69-710c-41eb-855d-66551d6885c5', display: 'b', previews: ['a'] });
     c.controller.abort();
+  });
+
+  it('does not fan out into more streams from an unbound or malformed receipt', async () => {
+    for (const receipt of [
+      { subscription: 'cf652e69-710c-41eb-855d-66551d6885c5' },
+      { display: 'b', subscription: 'invalid' },
+    ]) {
+      const c = connect('b');
+      await c.receive(hello);
+      await c.receive({ ...session, ...receipt });
+      expect(c.opened).not.toHaveBeenCalled();
+      c.controller.abort();
+    }
   });
 
   it('a preview explicitly selects view-only and cannot negotiate a control upgrade', async () => {

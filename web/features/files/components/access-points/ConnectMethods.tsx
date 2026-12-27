@@ -49,14 +49,14 @@ import {
   profileSlug,
 } from '@/features/files/components/access-points/connect-methods';
 import { AI_AGENT_ENABLED } from '@/lib/featureFlags';
-import { canonicalGitUrlForTarget } from '@/lib/gitRemote';
+import { canonicalGitUrlForTarget } from '@/client/application/repository/gitRemote';
 import {
   activateAccessSurfaceAgent,
   pauseAccessSurface,
   resumeAccessSurface,
   type AccessSurface,
   type RepositoryView,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
 interface ConnectMethodsBlockProps {

@@ -3,7 +3,7 @@
 use super::{EditorArea, EditorEvent};
 use crate::{
     app::Command,
-    documents::{ClientMessage, HostMessage},
+    documents::{ClientMessage, ServerMessage},
     file_bench::host::DocumentEditor,
 };
 use gpui::*;
@@ -132,17 +132,17 @@ impl EditorArea {
                 }
                 let opened_fresh = matches!(
                     message,
-                    HostMessage::Open {
+                    ServerMessage::Open {
                         external: false,
                         ..
-                    } | HostMessage::OpenResource { .. }
+                    } | ServerMessage::OpenResource { .. }
                 );
                 focus_native |= slot == active
                     && matches!(
                         message,
-                        HostMessage::Open { .. }
-                            | HostMessage::OpenResource { .. }
-                            | HostMessage::Oversized { .. }
+                        ServerMessage::Open { .. }
+                            | ServerMessage::OpenResource { .. }
+                            | ServerMessage::Oversized { .. }
                     );
                 let references = self.references(slot, cx);
                 let workspace = self

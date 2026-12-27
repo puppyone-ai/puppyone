@@ -15,7 +15,7 @@ import {
   submitImport,
   supportsCrawlOptions,
   type CrawlOptions,
-} from '../../../../lib/importApi';
+} from '@/client/application/imports/jobs';
 import CrawlOptionsPanel from '../../../CrawlOptionsPanel';
 
 interface ImportModalProps {

@@ -1,7 +1,7 @@
 //! The production save chip over a native editor and a controlled storage port.
 use super::*;
 use crate::{
-    documents::{HostMessage, SaveStatus},
+    documents::{ServerMessage, SaveStatus},
     workspace::testing::Memory,
 };
 use core::prelude::v1::test;
@@ -91,7 +91,7 @@ pub(super) fn hosted(
             d.replace(Documents::default());
             d.workspace = Some(workspace);
             d.document = Some(document.clone());
-            d.outgoing.push(HostMessage::Open {
+            d.outgoing.push(ServerMessage::Open {
                 id: document.id,
                 name: "note.md".into(),
                 text: document.text,

@@ -6,16 +6,15 @@ use crate::agent::contract::local_installation::{self as legacy, Installation};
 use crate::agent::contract::runtime::Runtime;
 use crate::platform::local_agent_setup::{Observation, ObservationFailure, ObservationStatus};
 use gpui::*;
-use po_client::features::local_agent_ports::{
-    InstallationCandidate as ResolvedCandidate, InstallationEvent as Event,
-    InstallationHostPort as HostPort, InstallationProgress as Progress,
-    InstallationResult as ProductResult, InstallationSnapshot as Snapshot,
-    InstallationStatus as Status, Inventory,
+use po_client::application::local_agent_ports::{
+    InstallationCandidate as ResolvedCandidate, InstallationEvent as Event, InstallationPort,
+    InstallationProgress as Progress, InstallationResult as ProductResult,
+    InstallationSnapshot as Snapshot, InstallationStatus as Status, Inventory,
 };
 use std::sync::Arc;
 
 pub(crate) struct Installations {
-    host: Box<dyn HostPort>,
+    host: Box<dyn InstallationPort>,
     latest: Option<Arc<Snapshot>>,
     progress: Option<Arc<Progress>>,
     pub scanning: bool,
@@ -39,14 +38,14 @@ pub(crate) fn store(cx: &mut App) -> Entity<Installations> {
         return shared.0.clone();
     }
     #[cfg(not(test))]
-    let (host, events) = po_client::features::local_agent_ports::start_installation_discovery();
+    let (host, events) = po_client::application::local_agent_ports::start_installation_discovery();
     #[cfg(test)]
     let (host, events) =
-        crate::features::hosts::adapt_installation_host_factory(fixtures::service);
+        crate::features::computers::adapt_installation_discovery_factory(fixtures::service);
     install(host, events, cx)
 }
 pub(super) fn install(
-    host: Box<dyn HostPort>,
+    host: Box<dyn InstallationPort>,
     mut events: tokio::sync::mpsc::UnboundedReceiver<Event>,
     cx: &mut App,
 ) -> Entity<Installations> {

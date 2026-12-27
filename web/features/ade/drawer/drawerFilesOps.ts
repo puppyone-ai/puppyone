@@ -2,9 +2,9 @@ import {
   entryToNodeInfo,
   treeList,
   type NodeInfo,
-} from '@/lib/contentTreeApi';
-import { WORKSPACE_FILE_LIMIT } from '@/features/cloud-files/protocol';
-import type { FileClient } from '@/lib/workspaceFiles';
+} from '@/client/application/repository/published';
+import { WORKSPACE_FILE_LIMIT } from '@/client/application/files/protocol';
+import type { FileClient } from '@/client/application/files/live';
 import { adeT } from '../i18n';
 
 /** Produces a collision-safe sibling name (`untitled.md` -> `untitled 2.md`). */

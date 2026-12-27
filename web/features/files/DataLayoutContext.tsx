@@ -1,11 +1,11 @@
 'use client';
 
-import type { Tool } from '@/lib/mcpApi';
-import type { AccessSurface, RepoIdentity, RepositoryTarget, RepositoryView } from '@/lib/repoApi';
+import type { Tool } from '@/client/application/access/mcp';
+import type { AccessSurface, RepoIdentity, RepositoryTarget, RepositoryView } from '@/client/application/access/repository';
 import { createContext, useContext } from 'react';
 
-export type { SynchronizeStatusItem as SyncStatusSync } from '@/lib/synchronizeApi';
-import type { SynchronizeStatus } from '@/lib/synchronizeApi';
+export type { SynchronizeStatusItem as SyncStatusSync } from '@/client/application/imports/synchronize';
+import type { SynchronizeStatus } from '@/client/application/imports/synchronize';
 
 interface EntrypointBadgeMetadata {
   id: string;

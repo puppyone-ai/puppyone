@@ -12,13 +12,12 @@ name = "po_mobile"
 doctest = false
 
 [dependencies]
-po-contracts = { path = "../../core/contracts" }
-po-platform = { path = "../../core/platform" }
-po-workspace = { path = "../../core/workspace", features = ["screen-webrtc"] }
-po-client = { path = "../../core/client" }
+po-contracts = { path = "../../shared/rust/contracts" }
+po-platform = { path = "../../shared/rust/platform" }
+po-client = { path = "../../client", features = ["screen-webrtc"] }
 # Offline product metadata (names, icons, cloud CLI defaults) without linking
 # the Agent engine (`po-agent`) or adapters (`po-providers`).
-po-provider-catalog = { path = "../../core/provider-catalog" }
+po-provider-catalog = { path = "../../agent/provider-catalog" }
 async-channel = "2"
 pulldown-cmark = "0.13"
 ed25519-dalek = "3"
@@ -30,5 +29,6 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 uniffi = "0.33"
 
 [dev-dependencies]
-po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+po-server-runtime = { path = "../../server/runtime", features = ["test-support"] }
+po-client = { path = "../../client", features = ["test-support"] }
 tempfile = "3"

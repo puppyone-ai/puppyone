@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import useSWR, {mutate} from 'swr';
-import { getErrorCode } from '@/features/agent/runtime/errors';
-import { billingMessage } from '@/features/cloud-files/openingFailure';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
-import { apiRawRequest, apiStreamRequest } from '@/lib/apiClient';
-import { createWorkspaceFiles, publishedFiles, workspaceEndpoint, workspaceStatus } from '@/lib/workspaceFiles';
+import { getErrorCode } from '@/client/application/agent/errors';
+import { billingMessage } from '@/client/application/files/openingFailure';
+import { useAuth } from '@/contexts/AccountProvider';
+import { observeWorkspace, resumeWorkspace } from '@/client/application/workspace';
+import { createWorkspaceFiles, publishedFiles, workspaceStatus } from '@/client/application/files/live';
 import { WorkspaceFilesContext as Context } from '@/lib/hooks/useWorkspaceFiles';
 
 function workspaceMessage(state: string) {
@@ -62,8 +62,7 @@ export function WorkspaceFilesProvider({projectId, children}: {projectId: string
     };
     const connect = async () => {
       try {
-        const query = new URLSearchParams({generation});
-        const response = await apiStreamRequest(`${workspaceEndpoint(projectId)}/events?${query}`, {signal: controller.signal});
+        const response = await observeWorkspace(projectId, generation, controller.signal);
         await readEvents(response, controller.signal, frame => {
           if (frame.startsWith('event: change')) invalidate();
           if (frame.startsWith('event: unavailable')) { void refresh(); return false; }
@@ -78,7 +77,7 @@ export function WorkspaceFilesProvider({projectId, children}: {projectId: string
 
   async function resume() {
     setOpening(true); setOpenError(undefined);
-    try { await apiRawRequest(workspaceEndpoint(projectId), {method: 'POST', timeoutMs: 180000}); await refresh(); }
+    try { await resumeWorkspace(projectId); await refresh(); }
     catch (error) { setOpenError(billingMessage(getErrorCode(error)) ?? (error instanceof Error ? error.message : String(error))); }
     finally { setOpening(false); }
   }

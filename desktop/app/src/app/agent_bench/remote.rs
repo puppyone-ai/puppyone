@@ -1,5 +1,5 @@
 //! The regular launcher reads available agents from the selected computer.
-//! Each draft owns its unbound Host client. Only the first send binds it.
+//! Each draft owns its unbound Agent Client. Only the first send binds it.
 use super::*;
 use crate::agent::contract::session_port::{
     AgentAvailability, AgentCatalogMode, MachineCapabilities, ProviderCapability,
@@ -11,7 +11,7 @@ use crate::features::session_ports::{
     CatalogStart, AgentClient, follow_catalog, inspection_from_capabilities,
 };
 use crate::localization::t;
-use crate::workspace::hosts::remote::Hosts;
+use po_client::server_access::connections::ServerConnections;
 use std::path::Path;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -29,7 +29,7 @@ enum Inventory {
 
 pub(super) struct RemoteDraft {
     key: RemoteKey,
-    hosts: Arc<Hosts>,
+    servers: Arc<ServerConnections>,
     name: String,
     signing_in: Option<Entity<crate::features::terminal::TerminalView>>,
     port: Arc<AgentClient>,
@@ -38,7 +38,7 @@ pub(super) struct RemoteDraft {
     catalog_task: Option<Task<()>>,
     loaded_at: Option<std::time::Instant>,
     choices: AgentRoutingPreferences,
-    // Rebuild only when the Host reply or selection changes, never while rendering.
+    // Rebuild only when the Server reply or selection changes, never while rendering.
     controls: Vec<AgentSessionControl>,
 }
 
@@ -48,16 +48,16 @@ impl RemoteDraft {
         else {
             return false;
         };
-        let Some(catalog) = crate::features::hosts::current(cx) else {
+        let Some(catalog) = crate::features::computers::current(cx) else {
             return false;
         };
         crate::app::cloud_authority::account_key(cx).as_ref() == Some(&self.key.authority)
             && catalog
-                .hosts()
-                .is_some_and(|hosts| Arc::ptr_eq(&hosts, &self.hosts))
+                .servers()
+                .is_some_and(|servers| Arc::ptr_eq(&servers, &self.servers))
             && catalog
                 .remote_agent_for(device, Some(folder))
-                .is_some_and(|(host, _)| catalog.reachable(host, cx))
+                .is_some_and(|(computer, _)| catalog.reachable(computer, cx))
     }
 
     fn providers(&self) -> &[ProviderCapability] {
@@ -115,7 +115,7 @@ impl RemoteDraft {
         // choice must stay unresolved until a person chooses a replacement.
         if self.choices.selected_runtime_id.is_none() {
             self.choices.selected_runtime_id =
-                po_client::features::session_ports::remote_host::RemoteSelection::sole_default(&caps)
+                po_client::server_access::agent::remote::RemoteSelection::sole_default(&caps)
                     .map(|choice| choice.provider);
         }
         self.inventory = Inventory::Ready(Box::new(caps));
@@ -135,7 +135,7 @@ impl RemoteDraft {
             return;
         }
         let patch = route_patch_for_control(&inspection, &route, id, &value);
-        // Host IDs are opaque and may not be registered on this computer.
+        // Server-provided IDs are opaque and may not be registered on this computer.
         if let Some(runtime) = &self.choices.selected_runtime_id {
             self.choices
                 .routes
@@ -193,16 +193,16 @@ impl AgentBenchLauncher {
             root: root.to_owned(),
         };
         let (device, folder) = ConnectionTarget::remote_target_from_tab_root(root)?;
-        let (hosts, name, prompt) = Self::remote_host(device, folder, cx).ok()?;
+        let (servers, name, prompt) = Self::remote_computer(device, folder, cx).ok()?;
         let port = Arc::new(AgentClient::remote_ssh(
-            hosts.clone(),
+            servers.clone(),
             folder.to_owned(),
             name.clone(),
         ));
         Some(Box::new(RemoteDraft {
             choices: self.remote_choices.get(&key).cloned().unwrap_or_default(),
             key,
-            hosts,
+            servers,
             name,
             signing_in: None,
             port,
@@ -293,17 +293,17 @@ impl AgentBenchLauncher {
         let Some((device, folder)) = ConnectionTarget::remote_target_from_tab_root(&root) else {
             return;
         };
-        let Ok((hosts, host, _)) = Self::remote_host(device, folder, cx) else {
+        let Ok((servers, computer_name, _)) = Self::remote_computer(device, folder, cx) else {
             return;
         };
-        let target = crate::features::hosts::Target {
-            hosts,
+        let target = crate::features::computers::Target {
+            servers,
             device: device.into(),
             folder: folder.into(),
-            host,
+            computer_name,
             capabilities: vec!["folder.agent".into()],
         };
-        let Some(view) = self.place_host_sign_in(target, id, root, window, cx) else {
+        let Some(view) = self.place_server_sign_in(target, id, root, window, cx) else {
             return;
         };
         let Some(draft) = self.remote_draft_mut(slot) else {
@@ -509,7 +509,7 @@ impl AgentBenchLauncher {
         };
         let item = self
             .pool
-            .remote_host_chat(start, draft.prompt.clone(), root, window, cx);
+            .remote_computer_chat(start, draft.prompt.clone(), root, window, cx);
         // A stale reservation must neither send a turn nor consume the draft.
         let conversation = item.conversation().clone();
         if bench

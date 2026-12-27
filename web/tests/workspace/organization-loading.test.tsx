@@ -3,11 +3,11 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { OrganizationProvider, useOrganization } from '@/contexts/OrganizationContext';
-import { getOrganizations, getMembers, type OrganizationInfo } from '@/lib/organizationsApi';
+import { getOrganizations, getMembers, type OrganizationInfo } from '@/client/application/projects/organizations';
 
 const auth = vi.hoisted(() => ({ session: {}, userId: 'alice', isAuthReady: true }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => auth }));
-vi.mock('@/lib/organizationsApi', () => ({ getOrganizations: vi.fn(), getMembers: vi.fn() }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => auth }));
+vi.mock('@/client/application/projects/organizations', () => ({ getOrganizations: vi.fn(), getMembers: vi.fn() }));
 
 function wrapper() {
   const cache = new Map();

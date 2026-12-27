@@ -24,9 +24,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'light', setTheme: vi.fn() }) }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({
+vi.mock('@/contexts/AccountProvider', () => ({
   useAuth: () => ({
-    session: { access_token: 'tok-1', user: { id: 'user-1', email: 'dev@puppyone.ai', user_metadata: { name: 'Dev' } } },
+    session: { revision: 1, user: { id: 'user-1', email: 'dev@puppyone.ai', user_metadata: { name: 'Dev' } } },
     userId: 'user-1',
     isAuthReady: true,
   }),
@@ -55,20 +55,20 @@ vi.mock('@/lib/hooks/useData', () => ({
   refreshAllContentNodes: vi.fn(),
   refreshProjectHistory: vi.fn(),
 }));
-vi.mock('@/lib/apiClient', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/apiClient')>();
+vi.mock('@/client/browser/http', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/client/browser/http')>();
   return {
     ...actual,
     apiRawRequest: mocks.apiRaw,
     apiStreamRequest: mocks.apiStream,
   };
 });
-vi.mock('@/lib/projectsApi', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/lib/projectsApi')>()),
+vi.mock('@/client/application/projects/catalog', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/client/application/projects/catalog')>()),
   deleteProject: mocks.deleteProject,
 }));
-vi.mock('@/lib/contentTreeApi', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/contentTreeApi')>();
+vi.mock('@/client/application/repository/published', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/client/application/repository/published')>();
   return {
     ...actual,
     listDir: (...args: unknown[]) => mocks.publishedListDir(...args),
@@ -84,8 +84,8 @@ vi.mock('@/components/UserMenuPanel', () => ({
 const host = vi.hoisted(() => ({
   enroll: vi.fn(), connect: vi.fn(), chat: vi.fn(), files: vi.fn(),
 }));
-vi.mock('@/features/ade/personal/identity', () => ({ knownCaller: async () => null, enroll: host.enroll }));
-vi.mock('@/features/ade/personal/connection', () => ({ connectHost: host.connect }));
+vi.mock('@/client/cloud_access/computerIdentity', () => ({ knownCaller: async () => null, enroll: host.enroll }));
+vi.mock('@/client/server_access/personal/connection', () => ({ connectServer: host.connect }));
 
 function mockPersonalComputers() {
   host.connect.mockClear();

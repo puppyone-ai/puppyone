@@ -146,7 +146,7 @@ function MachineHomeCard({
   const title = identity.name || machine.name;
   const qualifiedTitle = [title, machine.spaceLabel].filter(Boolean).join(' · ');
   const chatOpen = Boolean(homeState.chat);
-  const isChatOwner = chatOpen && homeState.chat?.projectId === machine.id;
+  const isChatOwner = homeState.chat?.projectId === machine.id;
   const isCursor = !chatOpen && homeState.cursorProjectId === machine.id;
   const waiting = summary.waiting > 0;
   const lastActiveMs = latestActivityAt ?? (machine.updatedAt ? Date.parse(machine.updatedAt) : null);
@@ -301,7 +301,7 @@ function HomeGridEmptyOrRows({
               />
             );
             if (item.kind === 'personal') return (
-              <PersonalComputer key={item.key} host={item.host} view="home" width={metrics.cardWidth} />
+              <PersonalComputer key={item.key} computer={item.computer} view="home" width={metrics.cardWidth} />
             );
             return (
               <MachineHomeCard
@@ -384,7 +384,7 @@ export function HomeGridView({
   const {
     home,
     homeState,
-    personalHostsLoading,
+    personalComputersLoading,
     machineRows,
     machinesLoading,
     catalogSettled,
@@ -480,7 +480,7 @@ export function HomeGridView({
       >
         <DirectoryRetry />
         <HomeGridEmptyOrRows
-          machinesLoading={machinesLoading || personalHostsLoading}
+          machinesLoading={machinesLoading || personalComputersLoading}
           machinesError={machinesError}
           catalogSettled={catalogSettled}
           machineRows={machineRows}

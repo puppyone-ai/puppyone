@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Link2 } from 'lucide-react';
-import { workspaceResourceUrl } from '@puppyone/cloud-core';
+import { workspaceResourceUrl } from '@/client/application/repository/links';
 import { DesktopChromeAction } from '@/components/chrome/DesktopChrome';
 
 export function CopyResourceLink({ projectId, path, directory }: {

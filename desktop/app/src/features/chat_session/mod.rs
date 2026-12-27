@@ -4,8 +4,8 @@
 //! billing/compute dock, status/diagnostic cards, collaboration header,
 //! read-only takeover dock, history browser, markdown, transcript, and
 //! composer primitives) shared across ALL execution hosts:
-//! Local (`po-agent`), Remote Host (`russh`), Cloud Hosted (`cloud-pi`), and
-//! a cloud computer's own CLIs (through its Host).
+//! Local (`po-agent`), Remote computer (`russh`), Cloud Hosted (`cloud-pi`), and
+//! a cloud computer's own CLIs (through its Server).
 //!
 //! Layout tokens live here so every chat surface and launcher stay pixel-locked.
 mod compute_dock;
@@ -22,7 +22,7 @@ mod ui;
 
 // The chat's logic (domain, session controller) lives in po-client; the
 // views here render it.
-use po_client::features::chat_session::{domain, session};
+use po_client::application::chat::{domain, session};
 
 use gpui::{App, KeyBinding, actions};
 

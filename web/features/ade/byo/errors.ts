@@ -6,7 +6,7 @@
 import { translateAde, type AdeMessageKey, type ResolvedAdeLanguage } from '../i18n';
 
 const ERROR_KEYS: Record<string, AdeMessageKey> = {
-  host_unreachable: 'byo.error.hostUnreachable',
+  host_unreachable: 'byo.error.computerUnreachable',
   host_engine_not_ready: 'byo.error.engineNotReady',
   auth_url_missing: 'byo.error.authUrlMissing',
   auth_timed_out: 'byo.error.authTimedOut',

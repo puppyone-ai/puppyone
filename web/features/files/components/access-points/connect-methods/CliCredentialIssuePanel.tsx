@@ -1,9 +1,9 @@
 'use client';
 
 import { CommandBlock } from '@/features/files/components/access-points/connect-methods/CommandBlock';
-import { regenerateAccessSurfaceKey } from '@/lib/repoApi';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
-import { repositoryTargetKey, sameRepositoryTarget, type RepositoryTarget } from '@puppyone/cloud-core';
+import { regenerateAccessSurfaceKey } from '@/client/application/access/repository';
+import { useAuth } from '@/contexts/AccountProvider';
+import { repositoryTargetKey, sameRepositoryTarget, type RepositoryTarget } from '@/client/application/access/targets';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 const CLI_CREDENTIAL_PATTERN = /^cli_[A-Za-z0-9_-]{32,128}$/;
@@ -37,7 +37,7 @@ export function CliCredentialIssuePanel({
     ++generation.current;
     setView({ contextKey, credential: null, issuing: false, error: null });
     return () => { ++generation.current; };
-  }, [contextKey, session?.access_token, isAuthReady]);
+  }, [contextKey, session?.revision, isAuthReady]);
 
   const issue = useCallback(async () => {
     if (!connectorId || issuing || !userId || !isAuthReady) return;

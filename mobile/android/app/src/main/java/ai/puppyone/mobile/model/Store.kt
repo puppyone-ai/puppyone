@@ -292,7 +292,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     }
 
     /** Scoped to the visible Chats tab. Never let a late read replace a newer page or an open chat. */
-    suspend fun loadHostChats(c: Computer, folder: String) {
+    suspend fun loadServerChats(c: Computer, folder: String) {
         fun valid(): Boolean {
             val current = computer(c.id) ?: return false
             return signedIn && !signingOut && current.personal && current.registration == c.registration && current.canSend(folder)
@@ -316,17 +316,17 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         val projects = buildMap {
             page.projects.forEachIndexed { rank, project ->
                 project.sessions.forEachIndexed { position, id ->
-                    put(id, HostProject(project.id, project.name, rank, position))
+                    put(id, ServerProject(project.id, project.name, rank, position))
                 }
             }
         }
         val old = chats.filter { it.c == c.id && it.f == folder && it.sessionId != null }.associateBy { it.sessionId }
         val next = rows.filter { it.computerId == c.id }.distinctBy { it.id }.map { row ->
             val prior = old[row.id]
-            if (prior != null && prior.id in open) prior.copy(hostProject = projects[row.id])
+            if (prior != null && prior.id in open) prior.copy(serverProject = projects[row.id])
             else Chat.of(row).copy(
                 id = prior?.id ?: "${c.id}:$folder:${row.id}", f = folder, a = row.agentId, sessionId = row.id,
-                hostProject = projects[row.id],
+                serverProject = projects[row.id],
             )
         }
         val seen = next.mapNotNull { it.sessionId }.toSet()
@@ -424,7 +424,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         runCatching {
             val events = ChatListener(id, ::refreshChat)
             if (ch.c.startsWith("device:")) personal.grant(ch.c, ch.f, true).openChat(
-                session, uniffi.po_mobile.HostAgentChoice(ch.a, ch.model, ch.effort, ch.hostMode), events,
+                session, uniffi.po_mobile.ServerAgentChoice(ch.a, ch.model, ch.effort, ch.serverMode), events,
             )
             else core.openChat(ch.c, session, cliId, ch.model, ch.effort, events)
         }
@@ -567,7 +567,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
 
     fun newChat(cid: String, folder: String?, agent: Agent, model: String?, text: String, effort: String? = null, mode: String? = null): String {
         val id = if (isSample) nextId("n") else "new-${java.util.UUID.randomUUID()}"
-        chats.add(0, Chat(id, cid, folder, agent.key, model, if (text.isEmpty()) "New chat" else text.take(28), "Now", ChatState.DRAFT, emptyList(), effort = effort, hostMode = mode))
+        chats.add(0, Chat(id, cid, folder, agent.key, model, if (text.isEmpty()) "New chat" else text.take(28), "Now", ChatState.DRAFT, emptyList(), effort = effort, serverMode = mode))
         if (text.isNotEmpty() && !send(id, text)) {
             closeChat(id)
             chats.removeAll { it.id == id }

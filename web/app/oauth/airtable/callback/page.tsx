@@ -2,7 +2,7 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { airtableCallback } from '@/lib/oauthApi';
+import { airtableCallback } from '@/client/application/imports/oauth';
 import { PageLoading } from '@/components/loading';
 
 function AirtableCallbackContent() {

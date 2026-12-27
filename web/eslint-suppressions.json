@@ -531,11 +531,6 @@
       "count": 6
     }
   },
-  "web/features/auth/auth-errors.ts": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "web/features/files/FileWorkspaceQueriesProvider.tsx": {
     "complexity": {
       "count": 1
@@ -778,24 +773,9 @@
       "count": 1
     }
   },
-  "web/lib/contentTreeApi.ts": {
-    "max-params": {
-      "count": 1
-    }
-  },
   "web/lib/fileIcons.tsx": {
     "no-nested-ternary": {
       "count": 3
-    }
-  },
-  "web/lib/importApi.ts": {
-    "no-nested-ternary": {
-      "count": 2
-    }
-  },
-  "web/lib/uploadApi.ts": {
-    "complexity": {
-      "count": 1
     }
   },
   "web/packages/cloud-core/src/endpoints/activity.ts": {

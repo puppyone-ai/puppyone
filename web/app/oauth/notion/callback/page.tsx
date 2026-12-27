@@ -2,7 +2,7 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { notionCallback } from '@/lib/oauthApi';
+import { notionCallback } from '@/client/application/imports/oauth';
 import { PageLoading } from '@/components/loading';
 
 function NotionCallbackContent() {

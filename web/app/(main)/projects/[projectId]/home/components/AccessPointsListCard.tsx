@@ -1,4 +1,5 @@
 'use client';
+import { getApiBase, mcpProxyUrl } from '@/client/application/access/links';
 import { useProjectSession } from '@/features/workspace/session';
 
 import React, { useState } from 'react';
@@ -6,12 +7,12 @@ import type { useWorkspaceRouter as useRouter } from '@/features/workspace/navig
 import { ArrowRight, ArrowLeft, ArrowLeftRight } from 'lucide-react';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { CountBadge } from '@/components/ui/CountBadge';
-import { getAccessProviderLabel, isGitRemoteProvider } from '@/lib/accessProviderRegistry';
+import { getAccessProviderLabel, isGitRemoteProvider } from '@/client/application/access/providers';
 import { T } from '../lib/tokens';
 import { getApDirection } from '../lib/constants';
 import { dashboardResourceKey, type DashboardEntrypoint } from '../lib/types';
 import { ProviderAvatar } from './ProviderAvatar';
-import { canonicalProjectGitUrl, canonicalScopeGitUrl } from '@/lib/gitRemote';
+import { canonicalProjectGitUrl, canonicalScopeGitUrl } from '@/client/application/repository/gitRemote';
 
 // Normalize the three known legacy Project-root path representations the
 // backend may emit ('/' or '' for root, null for incomplete rows) into a single
@@ -76,19 +77,15 @@ function DirectionGlyph({ direction }: { direction: 'inbound' | 'outbound' | 'bi
 // SyncDetailView / GetStartedPanel.
 function buildEndpointUrl(conn: DashboardEntrypoint, projectId: string): string | null {
   if (conn.resource_kind !== 'access' || conn.target.project_id !== projectId) return null;
-  const apiBase =
-    typeof window !== 'undefined'
-      ? process.env.NEXT_PUBLIC_API_URL || window.location.origin
-      : '';
 
   switch (conn.kind) {
     case 'git_remote':
       return conn.target.kind === 'project_root'
-        ? canonicalProjectGitUrl(apiBase, projectId)
-        : canonicalScopeGitUrl(apiBase, projectId, conn.target.scope_id);
+        ? canonicalProjectGitUrl(getApiBase(), projectId)
+        : canonicalScopeGitUrl(getApiBase(), projectId, conn.target.scope_id);
     case 'mcp':
     case 'agent':
-      return `${apiBase}/api/v1/mcp/proxy`;
+      return mcpProxyUrl();
     case 'sandbox':
       // Runtime configuration belongs to Access detail, not this summary.
       return null;

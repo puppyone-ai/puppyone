@@ -40,7 +40,7 @@ extension ChatDirectory {
 
     private func computePresence(for c: Computer, chats mine: [ChatModel], canDecide: (String) -> Bool) -> Presence {
         let hasWorking = mine.contains { $0.st == .working }
-        if c.isPersonalHost {
+        if c.isPersonalComputer {
             if c.paused { return Presence(tone: .off, text: "Access paused", short: "Paused") }
             if c.status == .offline { return Presence(tone: .off, text: c.statusText, short: "Offline") }
             if c.noPaths { return Presence(tone: .on, text: "Online · No folders shared", short: "Online") }

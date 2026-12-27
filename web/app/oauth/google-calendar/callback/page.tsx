@@ -2,7 +2,7 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { googleCalendarCallback } from '@/lib/oauthApi';
+import { googleCalendarCallback } from '@/client/application/imports/oauth';
 import { PageLoading } from '@/components/loading';
 
 function GoogleCalendarCallbackContent() {

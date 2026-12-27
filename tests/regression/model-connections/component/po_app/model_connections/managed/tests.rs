@@ -2,10 +2,16 @@
 //! answers a test can hold back, fail or let through.
 use super::{
     test_support::{calls, hold, refresh, session, session_calls, wallet, world},
-    wallet::UsageStatus,
     *,
 };
 use core::prelude::v1::test;
+use po_client::cloud_access::model_connections::{
+    managed::{DEADLINE, Failed},
+    wallet::{
+        Usage, UsageStatus, ErrorCode, checkout_url, parse_balance, parse_catalog, parse_usage,
+    },
+};
+use std::time::Duration;
 
 #[test]
 fn the_wallet_reads_like_the_product() {
@@ -45,8 +51,8 @@ fn a_browser_handoff_that_cannot_start_is_a_sign_in_error(cx: &mut TestAppContex
     compute.update(cx, |c, cx| c.sign_in(cx));
     compute.read_with(cx, |c, _| {
         assert!(c.sign_in_failed);
-        assert_eq!(c.reason(), Reason::SignInRequired);
-        assert_eq!(c.error_code(), None, "not a billing error");
+        assert_eq!(c.snapshot.reason, Reason::SignInRequired);
+        assert_eq!(c.snapshot.error_code, None, "not a billing error");
     });
     world.lock().unwrap().sign_in_starts = true;
     compute.update(cx, |c, cx| c.sign_in(cx));
@@ -61,21 +67,24 @@ fn loading_lasts_through_sign_in_and_retries_until_a_request_fails(cx: &mut Test
     let compute = wallet(&world, cx);
     refresh(&compute, false, cx);
     assert_eq!(
-        compute.read_with(cx, |c, _| c.reason()),
+        compute.read_with(cx, |c, _| c.snapshot.reason),
         Reason::SignInRequired
     );
     let balance = hold(&world, "/ai/balance");
     world.lock().unwrap().session = Some(session("user-one"));
     refresh(&compute, false, cx);
     compute.read_with(cx, |c, _| {
-        assert!(c.signed_in());
-        assert_eq!((c.reason(), c.error_code()), (Reason::Loading, None));
+        assert!(c.snapshot.signed_in);
+        assert_eq!(
+            (c.snapshot.reason, c.snapshot.error_code),
+            (Reason::Loading, None)
+        );
     });
     balance.try_send(Err(Failed)).unwrap();
     cx.run_until_parked();
     compute.read_with(cx, |c, _| {
         assert_eq!(
-            (c.reason(), c.error_code()),
+            (c.snapshot.reason, c.snapshot.error_code),
             (
                 Reason::GatewayUnavailable,
                 Some(ErrorCode::GatewayUnavailable)
@@ -85,7 +94,10 @@ fn loading_lasts_through_sign_in_and_retries_until_a_request_fails(cx: &mut Test
     let balance = hold(&world, "/ai/balance");
     refresh(&compute, true, cx);
     compute.read_with(cx, |c, _| {
-        assert_eq!((c.reason(), c.error_code()), (Reason::Loading, None))
+        assert_eq!(
+            (c.snapshot.reason, c.snapshot.error_code),
+            (Reason::Loading, None)
+        )
     });
     balance
         .try_send(Ok(serde_json::json!({
@@ -94,7 +106,10 @@ fn loading_lasts_through_sign_in_and_retries_until_a_request_fails(cx: &mut Test
         .unwrap();
     cx.run_until_parked();
     compute.read_with(cx, |c, _| {
-        assert_eq!((c.reason(), c.error_code()), (Reason::Ready, None))
+        assert_eq!(
+            (c.snapshot.reason, c.snapshot.error_code),
+            (Reason::Ready, None)
+        )
     });
 }
 
@@ -106,11 +121,14 @@ fn a_directory_read_that_fails_at_once_is_unavailable_until_a_retry(cx: &mut Tes
     hold(&world, "/ai/catalog").close();
     refresh(&compute, false, cx);
     assert_eq!(
-        compute.read_with(cx, |c, _| c.reason()),
+        compute.read_with(cx, |c, _| c.snapshot.reason),
         Reason::GatewayUnavailable
     );
     refresh(&compute, true, cx);
-    assert_eq!(compute.read_with(cx, |c, _| c.reason()), Reason::Ready);
+    assert_eq!(
+        compute.read_with(cx, |c, _| c.snapshot.reason),
+        Reason::Ready
+    );
 }
 
 /// #8 `reads directory and wallet concurrently, then reuses the directory
@@ -129,7 +147,10 @@ fn the_directory_and_wallet_are_read_at_once_and_the_directory_reused(cx: &mut T
     let catalog = world.lock().unwrap().reply("/ai/catalog");
     directory.try_send(catalog).unwrap();
     cx.run_until_parked();
-    assert_eq!(compute.read_with(cx, |c, _| c.reason()), Reason::Ready);
+    assert_eq!(
+        compute.read_with(cx, |c, _| c.snapshot.reason),
+        Reason::Ready
+    );
     refresh(&compute, true, cx);
     assert_eq!(
         calls(&world),
@@ -149,21 +170,21 @@ fn a_stuck_refresh_ends_at_its_deadline_and_its_late_answer_is_dropped(cx: &mut 
     cx.run_until_parked();
     compute.read_with(cx, |c, _| {
         assert_eq!(
-            (c.reason(), c.error_code()),
+            (c.snapshot.reason, c.snapshot.error_code),
             (Reason::GatewayUnavailable, Some(ErrorCode::Timeout))
         )
     });
     refresh(&compute, true, cx);
     compute.read_with(cx, |c, _| {
-        assert_eq!(c.reason(), Reason::Ready);
-        assert_eq!(c.balance.unwrap().available_micro_usd, 5_000_000);
+        assert_eq!(c.snapshot.reason, Reason::Ready);
+        assert_eq!(c.snapshot.balance.unwrap().available_micro_usd, 5_000_000);
     });
     let _ = stuck.try_send(Ok(serde_json::json!({
         "balance_micro_usd": 0, "available_micro_usd": 0, "reserved_micro_usd": 0
     })));
     cx.run_until_parked();
     assert_eq!(
-        compute.read_with(cx, |c, _| c.balance.unwrap().available_micro_usd),
+        compute.read_with(cx, |c, _| c.snapshot.balance.unwrap().available_micro_usd),
         5_000_000
     );
 }
@@ -176,7 +197,10 @@ fn the_directory_is_read_again_after_a_minute(cx: &mut TestAppContext) {
     refresh(&compute, false, cx);
     compute.update(cx, |c, _| c.age(Duration::from_millis(60_001)));
     refresh(&compute, true, cx);
-    assert_eq!(compute.read_with(cx, |c, _| c.reason()), Reason::Ready);
+    assert_eq!(
+        compute.read_with(cx, |c, _| c.snapshot.reason),
+        Reason::Ready
+    );
     let directory = calls(&world)
         .iter()
         .filter(|c| *c == "public /ai/catalog")
@@ -193,7 +217,7 @@ fn an_empty_directory_leaves_no_funded_account_waiting(cx: &mut TestAppContext) 
     let compute = wallet(&world, cx);
     refresh(&compute, false, cx);
     assert_eq!(
-        compute.read_with(cx, |c, _| c.reason()),
+        compute.read_with(cx, |c, _| c.snapshot.reason),
         Reason::GatewayUnavailable
     );
 }
@@ -211,12 +235,14 @@ fn a_checkout_opens_only_at_the_payment_provider(cx: &mut TestAppContext) {
         world.lock().unwrap().opened,
         ["https://sandbox.polar.sh/checkout/test"]
     );
-    assert!(!compute.read_with(cx, |c, _| c.checkout_failed));
+    assert!(!compute.read_with(cx, |c, _| c.snapshot.checkout_failed));
     world.lock().unwrap().checkout_url = "https://attacker.example/checkout".into();
     compute.update(cx, |c, cx| c.checkout("test-credit".into(), cx));
     cx.run_until_parked();
     assert_eq!(world.lock().unwrap().opened.len(), 1, "never opened");
-    compute.read_with(cx, |c, _| assert!(c.checkout_failed && c.failed()));
+    compute.read_with(cx, |c, _| {
+        assert!(c.snapshot.checkout_failed && c.snapshot.failed())
+    });
 }
 
 /// #21 `refreshes the new account immediately when sign-in finishes during
@@ -237,8 +263,8 @@ fn signing_in_during_a_directory_read_reads_the_new_account_at_once(cx: &mut Tes
         .unwrap();
     cx.run_until_parked();
     compute.read_with(cx, |c, _| {
-        assert_eq!(c.reason(), Reason::Ready);
-        assert_eq!(c.trial_credit_micro_usd(), 1_000_000);
+        assert_eq!(c.snapshot.reason, Reason::Ready);
+        assert_eq!(c.snapshot.trial_credit_micro_usd, 1_000_000);
     });
     let claims = calls(&world)
         .iter()
@@ -257,7 +283,7 @@ fn the_trial_is_claimed_once_after_sign_in_from_its_own_answer(cx: &mut TestAppC
     refresh(&compute, false, cx);
     assert!(session_calls(&signed_out).is_empty());
     assert_eq!(
-        compute.read_with(cx, |c, _| c.trial_credit_micro_usd()),
+        compute.read_with(cx, |c, _| c.snapshot.trial_credit_micro_usd),
         1_000_000
     );
 
@@ -271,7 +297,11 @@ fn the_trial_is_claimed_once_after_sign_in_from_its_own_answer(cx: &mut TestAppC
         ["GET /ai/balance", "POST /ai/trial", "GET /ai/balance"]
     );
     assert_eq!(
-        compute.read_with(cx, |c, _| c.balance.unwrap().trial_granted_micro_usd),
+        compute.read_with(cx, |c, _| c
+            .snapshot
+            .balance
+            .unwrap()
+            .trial_granted_micro_usd),
         1_000_000
     );
 }
@@ -288,7 +318,10 @@ fn an_account_that_has_its_grant_is_not_claimed_again(cx: &mut TestAppContext) {
     }
     let compute = wallet(&world, cx);
     refresh(&compute, false, cx);
-    assert_eq!(compute.read_with(cx, |c, _| c.reason()), Reason::Ready);
+    assert_eq!(
+        compute.read_with(cx, |c, _| c.snapshot.reason),
+        Reason::Ready
+    );
     assert_eq!(session_calls(&world), ["GET /ai/balance"]);
 }
 
@@ -304,12 +337,15 @@ fn a_receipt_still_loading_never_holds_the_wallet(cx: &mut TestAppContext) {
     let compute = wallet(&world, cx);
     refresh(&compute, false, cx);
     let key = world.lock().unwrap().session.clone().unwrap().key;
-    crate::cloud::auth::reservation::note_for(&key, RESERVATION, "test/model");
+    po_client::cloud_access::account::reservation::note_for(&key, RESERVATION, "test/model");
     let receipt = hold(&world, &format!("/ai/usage/{RESERVATION}"));
     refresh(&compute, true, cx);
     compute.read_with(cx, |c, _| {
-        assert_eq!(c.reason(), Reason::Ready);
-        assert_eq!(c.last_usage.as_ref().unwrap().status, UsageStatus::Pending);
+        assert_eq!(c.snapshot.reason, Reason::Ready);
+        assert_eq!(
+            c.snapshot.last_usage.as_ref().unwrap().status,
+            UsageStatus::Pending
+        );
     });
     assert!(calls(&world).contains(&format!("GET /ai/usage/{RESERVATION}")));
     receipt
@@ -318,7 +354,10 @@ fn a_receipt_still_loading_never_holds_the_wallet(cx: &mut TestAppContext) {
         })))
         .unwrap();
     cx.run_until_parked();
-    assert_eq!(compute.read_with(cx, |c, _| c.reason()), Reason::Ready);
+    assert_eq!(
+        compute.read_with(cx, |c, _| c.snapshot.reason),
+        Reason::Ready
+    );
 }
 
 /// #25 and #26 `reads the settled charge after streaming and clears it on
@@ -337,9 +376,11 @@ fn the_settled_charge_is_read_after_a_call_and_cleared_with_its_account(cx: &mut
         let compute = wallet(&world, cx);
         refresh(&compute, false, cx);
         let key = world.lock().unwrap().session.clone().unwrap().key;
-        crate::cloud::auth::reservation::note_for(&key, RESERVATION, "test/model");
+        po_client::cloud_access::account::reservation::note_for(&key, RESERVATION, "test/model");
         refresh(&compute, true, cx);
-        let usage = compute.read_with(cx, |c, _| c.last_usage.clone()).unwrap();
+        let usage = compute
+            .read_with(cx, |c, _| c.snapshot.last_usage.clone())
+            .unwrap();
         assert_eq!(
             usage,
             Usage {
@@ -357,7 +398,7 @@ fn the_settled_charge_is_read_after_a_call_and_cleared_with_its_account(cx: &mut
         world.lock().unwrap().session = replace.then(|| session("user-two"));
         refresh(&compute, false, cx);
         assert_eq!(
-            compute.read_with(cx, |c, _| c.last_usage.clone()),
+            compute.read_with(cx, |c, _| c.snapshot.last_usage.clone()),
             None,
             "{replace}"
         );

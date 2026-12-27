@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useEntrypointRequestContext } from '../lib/hooks/useEntrypointRequestContext';
-import { createImportDatabaseSource, type ImportDatabaseErrorDetail, type ImportDatabaseKeyType } from '../lib/importDatabaseApi';
+import { useEntrypointRequestContext } from '../hooks/useEntrypointRequestContext';
+import { createImportDatabaseSource, type ImportDatabaseErrorDetail, type ImportDatabaseKeyType } from '../client/application/imports/database';
 import { Dots } from './loading';
 import { ActivityIconButton } from './ActivityIconButton';
 import { ActionButton } from './ui/ActionButton';

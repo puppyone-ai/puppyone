@@ -1,5 +1,5 @@
-import type { AccessSurface } from '@/lib/repoApi';
-import { getAccessProviderCardTitle, isCliProvider, isGitRemoteProvider, isMcpProvider } from '@/lib/accessProviderRegistry';
+import type { AccessSurface } from '@/client/application/access/repository';
+import { getAccessProviderCardTitle, isCliProvider, isGitRemoteProvider, isMcpProvider } from '@/client/application/access/providers';
 import { T } from '@/features/access/lib/tokens';
 
 export function getConnectorDisplayName(connector: AccessSurface): string {

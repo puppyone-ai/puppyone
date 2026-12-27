@@ -33,7 +33,9 @@ android {
 
     sourceSets {
         getByName("test").kotlin.srcDir("../../../tests/regression/workbench/unit/android")
+        getByName("test").kotlin.srcDir("../../../tests/regression/screen/unit/android")
         getByName("androidTest").kotlin.srcDir("../../../tests/smoke/chat/android")
+        getByName("androidTest").kotlin.srcDir("../../../tests/smoke/screen/android")
     }
 
     testOptions {

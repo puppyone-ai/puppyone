@@ -17,7 +17,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: mocks.push }),
 }));
 
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({
+vi.mock('@/contexts/AccountProvider', () => ({
   useAuth: () => ({
     session: mocks.auth.session,
     isAuthReady: mocks.auth.isAuthReady,

@@ -32,7 +32,7 @@ fn sessions(library: &Library, card: &str) -> Vec<String> {
 }
 
 #[test]
-fn applying_host_groups_preserves_layout_and_fold_and_publishes_only_user_edits() {
+fn applying_server_groups_preserves_layout_and_fold_and_publishes_only_user_edits() {
     use crate::app::sessions::projects::ProjectView;
     use po_contracts::agent::contract::chat_directory::{
         ChatProject, ProjectDirectory, ProjectEdit, ProjectKind,
@@ -90,7 +90,8 @@ fn applying_host_groups_preserves_layout_and_fold_and_publishes_only_user_edits(
 #[test]
 fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path() {
     use crate::agent::contract::session_port::SessionSummary;
-    use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};
+    use po_client::application::computers::session_status::RemoteSessionEntry;
+    use po_client::application::computers::session_status::RemoteSessionState;
     let mut library = Library::default();
     let status = RemoteSessionEntry {
         device_id: "studio".into(),
@@ -102,7 +103,7 @@ fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path(
         occurred_at: String::new(),
         title: None,
     };
-    library.reconcile_remote_host_sessions("studio", &[status], |_| false);
+    library.reconcile_remote_server_sessions("studio", &[status], |_| false);
     let id = library.cards[0].id.clone();
     assert!(library.cards[0].is_remote_placeholder());
     let history = [SessionSummary {
@@ -119,7 +120,7 @@ fn history_confirms_a_status_card_without_moving_it_or_overwriting_another_path(
     assert!(!library.merge_remote_history("studio", "notes", &[]));
     assert!(
         !library
-            .reconcile_remote_host_sessions("studio", &[], |_| false)
+            .reconcile_remote_server_sessions("studio", &[], |_| false)
             .0
     );
     assert_eq!(library.cards.len(), 1);
@@ -170,14 +171,15 @@ fn history_ignores_invalid_and_archived_entries_and_leaves_drafts_alone() {
     assert!(!library.cards[1].is_remote_placeholder());
     assert!(
         !library
-            .reconcile_remote_host_sessions("pc", &[], |_| false)
+            .reconcile_remote_server_sessions("pc", &[], |_| false)
             .0
     );
 }
 
 #[test]
 fn status_updates_cannot_retarget_an_existing_conversation() {
-    use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};
+    use po_client::application::computers::session_status::RemoteSessionEntry;
+    use po_client::application::computers::session_status::RemoteSessionState;
     let mut library = Library::default();
     let mut entry = RemoteSessionEntry {
         device_id: "studio".into(),
@@ -191,7 +193,7 @@ fn status_updates_cannot_retarget_an_existing_conversation() {
     };
     assert!(
         library
-            .reconcile_remote_host_sessions("studio", &[entry.clone()], |_| false)
+            .reconcile_remote_server_sessions("studio", &[entry.clone()], |_| false)
             .0
     );
     assert!(!library.cards[0].is_remote_placeholder());
@@ -199,7 +201,7 @@ fn status_updates_cannot_retarget_an_existing_conversation() {
     entry.title = Some("Unrelated".into());
     assert!(
         !library
-            .reconcile_remote_host_sessions("studio", &[entry], |_| false)
+            .reconcile_remote_server_sessions("studio", &[entry], |_| false)
             .0
     );
     let session = &library.cards[0].sessions[0];
@@ -208,10 +210,10 @@ fn status_updates_cannot_retarget_an_existing_conversation() {
     let id = session.id.clone();
     assert!(
         !library
-            .reconcile_remote_host_sessions("studio", &[], |s| s == id)
+            .reconcile_remote_server_sessions("studio", &[], |s| s == id)
             .0
     );
-    let (changed, removed) = library.reconcile_remote_host_sessions("studio", &[], |_| false);
+    let (changed, removed) = library.reconcile_remote_server_sessions("studio", &[], |_| false);
     assert!(changed);
     assert_eq!(removed, vec![id]);
     assert!(library.cards.is_empty());
@@ -528,7 +530,7 @@ fn reconcile_cloud_sessions_preserves_spaces_splits_and_removals() {
     let mut l = Library::default();
     let machine = Machine::cloud("project-a");
     let server_sessions = vec![
-        crate::workspace::cloud::agent::Session {
+        po_client::cloud_access::chat_metadata::Session {
             id: "srv-team".into(),
             agent_id: "agent-1".into(),
             title: Some("Team Channel".into()),
@@ -538,7 +540,7 @@ fn reconcile_cloud_sessions_preserves_spaces_splits_and_removals() {
             owner_name: None,
             updated_at: "2026-12-03T02:00:00Z".into(),
         },
-        crate::workspace::cloud::agent::Session {
+        po_client::cloud_access::chat_metadata::Session {
             id: "srv-priv".into(),
             agent_id: "agent-1".into(),
             title: Some("Private Review".into()),
@@ -627,7 +629,7 @@ fn rehome_card_moves_unsent_draft_to_target_machine_and_space() {
 fn cloud_reconcile_tracks_owners_and_prunes_locked_teammate_tasks() {
     let mut l = Library::default();
     let sessions = vec![
-        crate::workspace::cloud::agent::Session {
+        po_client::cloud_access::chat_metadata::Session {
             id: "alice-task".into(),
             agent_id: "agent-1".into(),
             title: Some("Alice's report".into()),
@@ -637,7 +639,7 @@ fn cloud_reconcile_tracks_owners_and_prunes_locked_teammate_tasks() {
             owner_name: Some("Alice".into()),
             updated_at: "2026-12-04T02:00:00Z".into(),
         },
-        crate::workspace::cloud::agent::Session {
+        po_client::cloud_access::chat_metadata::Session {
             id: "bob-task".into(),
             agent_id: "agent-1".into(),
             title: Some("Bob's draft".into()),
@@ -695,7 +697,7 @@ fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respect
         },
         SessionSummary {
             id: "host-session-builtin".into(),
-            title: Some("Built-in on Host".into()),
+            title: Some("Built-in on Server".into()),
             provider_id: Some("puppyone-agent".into()),
             updated_at: "2026-12-07T01:00:01Z".into(),
             ..SessionSummary::default()
@@ -728,8 +730,8 @@ fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respect
         Some("host-session-builtin")
     );
 
-    // Hosted server reconciliation never overwrites or removes the Host's cards.
-    let hosted = vec![crate::workspace::cloud::agent::Session {
+    // Hosted server reconciliation never overwrites or removes the Server's cards.
+    let hosted = vec![po_client::cloud_access::chat_metadata::Session {
         id: "hosted-1".into(),
         agent_id: "agent-1".into(),
         title: Some("Hosted task".into()),
@@ -823,8 +825,8 @@ fn deduplicate_threads_and_ownership_guard_enforce_one_card_per_local_thread() {
 
 #[test]
 fn cloud_identities_are_order_independent_and_converge_on_cloud_appearance() {
-    use crate::workspace::cloud::services::{ProjectAppearance, ProjectAppearanceBanner};
-    use crate::workspace::computer_identity::{COMPUTER_COLORS, ComputerBanner, ComputerShape};
+    use po_client::application::computers::identity::{COMPUTER_COLORS, ComputerBanner, ComputerShape};
+    use po_client::cloud_access::projects::{ProjectAppearance, ProjectAppearanceBanner};
 
     let mut lib = Library::default();
     let order_ab = lib.resolve_computer_identities(&["proj-alpha", "proj-beta"]);
@@ -859,7 +861,7 @@ fn cloud_identities_are_order_independent_and_converge_on_cloud_appearance() {
 }
 
 fn cloud_entry(id: &str, manage: bool, color: Option<u32>) -> CloudEntry {
-    use crate::workspace::cloud::services::ProjectAppearance;
+    use po_client::cloud_access::projects::ProjectAppearance;
     CloudEntry {
         id: id.into(),
         name: id.into(),
@@ -883,7 +885,7 @@ fn identity_colored(id: &str, color: u32) -> ComputerIdentity {
 
 #[test]
 fn a_look_chosen_here_is_kept_until_the_cloud_has_it() {
-    use crate::workspace::computer_identity::COMPUTER_COLORS;
+    use po_client::application::computers::identity::COMPUTER_COLORS;
     let (rose, sage) = (COMPUTER_COLORS[5], COMPUTER_COLORS[3]);
     let mut lib = Library::default();
     lib.set_computer_identity("proj-a".into(), identity_colored("proj-a", rose));
@@ -915,7 +917,7 @@ fn a_look_chosen_here_is_kept_until_the_cloud_has_it() {
 
 #[test]
 fn a_look_only_on_this_computer_is_queued_for_the_cloud() {
-    use crate::workspace::computer_identity::COMPUTER_COLORS;
+    use po_client::application::computers::identity::COMPUTER_COLORS;
     let mut lib = Library::default();
     lib.set_computer_identity("mine".into(), identity_colored("mine", COMPUTER_COLORS[5]));
     lib.set_computer_identity("team".into(), identity_colored("team", COMPUTER_COLORS[2]));
@@ -941,7 +943,7 @@ fn a_look_only_on_this_computer_is_queued_for_the_cloud() {
 
 #[test]
 fn uncustomised_cloud_machines_never_share_a_color() {
-    use crate::workspace::computer_identity::COMPUTER_COLORS;
+    use po_client::application::computers::identity::COMPUTER_COLORS;
     let ids: Vec<String> = (0..7).map(|n| format!("01a2-proj-{n}")).collect();
     let entries: Vec<CloudEntry> = ids.iter().map(|id| cloud_entry(id, true, None)).collect();
     let hashed: HashSet<u32> = ids
@@ -994,7 +996,7 @@ fn presence_refresh_does_not_delete_a_chat_started_on_this_client() {
     let card = Card::of(Machine::remote("cnm"), None, chat);
     let id = card.id.clone();
     library.insert_first(card);
-    let (changed, removed) = library.reconcile_remote_host_sessions("cnm", &[], |_| false);
+    let (changed, removed) = library.reconcile_remote_server_sessions("cnm", &[], |_| false);
     assert!(!changed && removed.is_empty());
     assert_eq!(
         library.card(&id).unwrap().sessions[0].thread_id(),

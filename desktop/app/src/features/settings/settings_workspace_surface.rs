@@ -44,7 +44,7 @@ pub enum SettingsEvent {
     /// `CloudComputerSettings`: updated sandbox choices for an open Cloud project.
     CloudSandboxChanged {
         project: String,
-        sandbox: crate::workspace::cloud::sandbox::CloudSandbox,
+        sandbox: po_client::cloud_access::computers::sandbox::CloudSandbox,
     },
     /// `CloudComputerSettings`: updated the composer banner for a Cloud Computer.
     CloudComputerBannerChanged {
@@ -78,11 +78,11 @@ pub struct SettingsWorkspaceSurface {
     /// The New-menu page's open row context menu.
     pub(super) create_new_menu: Option<super::main::CreateNewMenu>,
     /// Computer access: the computer whose actions are open (id, name,
-    /// this computer, where), and the catalog and host it follows.
+    /// this computer, where), and the catalog and Server it follows.
     pub(super) access_page: super::main::AccessPage,
     pub(super) access_dialog: Option<super::main::AccessDialog>,
     pub(super) computers: Vec<Subscription>,
-    /// Host Server draft of `.puppyone/config.json`, the saved document it
+    /// Cloud hosting draft of `.puppyone/config.json`, the saved document it
     /// was derived from, and its branch fields.
     pub(super) hosting_draft: super::workspace_config::WorkspaceConfig,
     pub(super) hosting_base: Option<super::workspace_config::WorkspaceConfig>,
@@ -132,7 +132,7 @@ impl SettingsWorkspaceSurface {
             self.style_tools_expanded = false;
         }
         self.page = page;
-        if matches!(page, Page::Git | Page::Host) {
+        if matches!(page, Page::Git | Page::CloudHosting) {
             self.repository.update(cx, |r, cx| r.refresh(cx));
         }
         if page == Page::Account {
@@ -141,12 +141,13 @@ impl SettingsWorkspaceSurface {
         if page == Page::Plan {
             self.load_plan(false, cx);
         }
-        if matches!(page, Page::Space | Page::SpaceSettings) && self.settings_machine(cx).is_some()
+        if matches!(page, Page::Space | Page::SpaceSettings)
+            && self.settings_organization(cx).is_some()
         {
             self.load_space(cx);
         }
         if page == Page::OtherComputers
-            || (page == Page::Account && crate::features::flags::host_devices_available(cx))
+            || (page == Page::Account && crate::features::flags::personal_computers_available(cx))
         {
             self.read_computers(cx);
         }
@@ -236,10 +237,10 @@ impl SettingsWorkspaceSurface {
         self.follow_space(cx);
     }
     /// Keeps `OrganizationMembership`, `Plan` and `Account` aligned with the active account,
-    /// flags, and resolved `settings_machine`, clearing stale org data when
+    /// flags, and resolved `settings_organization`, clearing stale org data when
     /// signed out or when Cloud / Payments turns off.
     pub(super) fn follow_space(&mut self, cx: &mut Context<Self>) {
-        let expected_space = self.settings_machine(cx).and_then(|space| {
+        let expected_space = self.settings_organization(cx).and_then(|space| {
             let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
             Some((
                 crate::features::cloud::billing_namespace(&binding),
@@ -274,10 +275,10 @@ impl SettingsWorkspaceSurface {
     }
     /// `resolveSettingsSpace`: the one space Settings manages, while the
     /// account is signed in and its spaces are known.
-    pub fn settings_machine(
+    pub fn settings_organization(
         &self,
         cx: &App,
-    ) -> Option<crate::workspace::cloud::machines::OrganizationMembership> {
+    ) -> Option<po_client::cloud_access::organizations::OrganizationMembership> {
         // The OrganizationMembership group follows Cloud (`requiresCloud`).
         if !crate::features::flags::cloud_enabled(&self.preferences, cx) {
             return None;
@@ -465,7 +466,7 @@ impl SettingsWorkspaceSurface {
                 ide_view: true,
                 local_workspace: true,
                 other_app_imports: true,
-                host_devices: crate::workspace::hosts::AVAILABLE,
+                personal_computers: po_client::server_access::AVAILABLE,
                 cloud_enabled: true,
                 payments_enabled: true,
                 account_available: true,
@@ -569,11 +570,11 @@ impl SettingsWorkspaceSurface {
             ide_view: state.workspace_view == super::preference_types::WorkspaceView::Files,
             local_workspace: self.root.is_some(),
             other_app_imports: state.experimental.other_app_imports,
-            host_devices: crate::workspace::hosts::AVAILABLE,
+            personal_computers: po_client::server_access::AVAILABLE,
             cloud_enabled: crate::features::flags::cloud_enabled(&self.preferences, cx),
             payments_enabled: crate::features::flags::payments_enabled(&self.preferences, cx),
             account_available: crate::features::flags::account_available(cx),
-            scope: self.settings_machine(cx).map(|space| Scope {
+            scope: self.settings_organization(cx).map(|space| Scope {
                 owner: space.role.as_deref() == Some("owner") || space.can_manage_space,
             }),
             cloud_computer_available: crate::features::flags::cloud_computer_settings_enabled(

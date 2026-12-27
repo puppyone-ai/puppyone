@@ -16,11 +16,23 @@ class CheckTestLayoutTests(unittest.TestCase):
     def setUp(self) -> None:
         self.contract = MOD.load_contract()
 
+    def test_native_ui_checks_use_only_production_spans_and_narrow_server_entry_points(self):
+        refs = [{"name": "ApiRequest", "line": 11}, {"name": "po_server_runtime", "line": 22}]
+        source = {"path": "desktop/app/src/main.rs", "clientReferences": refs}
+        def names(**overrides):
+            return [key.rsplit(":", 1)[1] for key, _ in MOD.native_client_violations({**source, **overrides})]
+        self.assertEqual(names(), ["ApiRequest", "po_server_runtime"])
+        self.assertEqual(names(path="desktop/app/src/startup.rs"), ["ApiRequest"])
+        self.assertEqual(names(path="mobile/bridge/src/places.rs", excluded=[{"start": 10, "end": 11}]),
+                         ["po_server_runtime"])
+        self.assertEqual(names(verificationOnly=True), [])
+        self.assertEqual(names(path="client/src/cloud_access/account/mod.rs"), [])
+
     def test_accepts_properly_layered_tests_across_all_layers(self) -> None:
         index = {
             "files": [
                 {
-                    "path": "core/contracts/src/formats/markdown.rs",
+                    "path": "shared/rust/contracts/src/formats/markdown.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -52,7 +64,7 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "core/workspace/src/workspace/local.rs",
+                    "path": "client/src/application/workspace/local.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -68,7 +80,7 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "core/platform/src/platform/pdf.rs",
+                    "path": "shared/rust/platform/src/platform/pdf.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -96,7 +108,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/workspace/src/workspace/local.rs",
+                    "path": "client/src/application/workspace/local.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -123,7 +135,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/contracts/src/formats/markdown.rs",
+                    "path": "shared/rust/contracts/src/formats/markdown.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -156,7 +168,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/platform/src/platform/pdf.rs",
+                    "path": "shared/rust/platform/src/platform/pdf.rs",
                     "verificationOnly": False,
                     "modules": [],
                     "fileSignals": [],
@@ -181,7 +193,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/workspace/src/workspace/acceptance.rs",
+                    "path": "client/src/application/workspace/acceptance.rs",
                     "verificationOnly": True,
                     "modules": [],
                     "fileSignals": ["network"],
@@ -197,11 +209,11 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "core/workspace/src/workspace/mod.rs",
+                    "path": "client/src/application/workspace/mod.rs",
                     "verificationOnly": False,
                     "modules": [
                         {
-                            "path": "core/workspace/src/workspace/acceptance.rs",
+                            "path": "client/src/application/workspace/acceptance.rs",
                             "excluded": True,
                             "modName": "e2e_live_tests",
                             "features": ["live-tests"],
@@ -220,7 +232,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/platform/src/platform/git/status_tests.rs",
+                    "path": "shared/rust/platform/src/platform/git/status_tests.rs",
                     "verificationOnly": True,
                     "modules": [],
                     "fileSignals": ["fs_io"],
@@ -236,11 +248,11 @@ class CheckTestLayoutTests(unittest.TestCase):
                     ],
                 },
                 {
-                    "path": "core/platform/src/platform/git.rs",
+                    "path": "shared/rust/platform/src/platform/git.rs",
                     "verificationOnly": False,
                     "modules": [
                         {
-                            "path": "core/platform/src/platform/git/status_tests.rs",
+                            "path": "shared/rust/platform/src/platform/git/status_tests.rs",
                             "excluded": True,
                             "modName": "status_tests",
                             "modNames": ["integration_tests", "status_tests"],
@@ -260,7 +272,7 @@ class CheckTestLayoutTests(unittest.TestCase):
         index = {
             "files": [
                 {
-                    "path": "core/workspace/src/workspace/forgotten_tests.rs",
+                    "path": "client/src/application/workspace/forgotten_tests.rs",
                     "verificationOnly": True,
                     "modules": [],
                     "fileSignals": [],
@@ -270,14 +282,14 @@ class CheckTestLayoutTests(unittest.TestCase):
         }
         res = MOD.validate_layout(index, self.contract)
         self.assertFalse(res["passed"])
-        self.assertEqual(res["new_violations"][0][0], "orphan:core/workspace/src/workspace/forgotten_tests.rs")
+        self.assertEqual(res["new_violations"][0][0], "orphan:client/src/application/workspace/forgotten_tests.rs")
 
 
 
     def test_central_case_requires_a_complete_mount_chain_and_correct_feature(self):
         path = 'tests/regression/editor/native/po_platform/test.rs'
         module = dict(path=path, modNames=['e2e_native_tests'], features=[])
-        root = dict(path='core/platform/src/lib.rs', modules=[module])
+        root = dict(path='shared/rust/platform/src/lib.rs', modules=[module])
         suite = dict(path=path, verificationOnly=True, tests=[dict(name='case')])
         files = [root, suite]
         def check():
@@ -285,9 +297,9 @@ class CheckTestLayoutTests(unittest.TestCase):
         self.assertIn('feature:' + path + '::case', check()['all_violation_keys'])
         module['features'].append('native-probes')
         self.assertTrue(check()['passed'])
-        root['path'] = 'core/platform/src/disconnected.rs'
+        root['path'] = 'shared/rust/platform/src/disconnected.rs'
         self.assertIn('orphan:' + path, check()['all_violation_keys'])
-        root['path'] = 'core/platform/src/lib.rs'
+        root['path'] = 'shared/rust/platform/src/lib.rs'
         module['path'] = suite['path'] = path.replace('/native/', '/unit/')
         self.assertFalse(check()['passed'])
 

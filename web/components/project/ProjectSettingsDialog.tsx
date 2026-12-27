@@ -6,7 +6,7 @@ import { useState, useEffect, useMemo } from 'react';
 import type { CSSProperties } from 'react';
 
 import useSWR from 'swr';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { useProject, useProjects, refreshProjects } from '@/lib/hooks/useData';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { PROJECT_CONTENT_RAIL_WIDTH } from '@/lib/layout';
@@ -24,7 +24,7 @@ import {
   rotateProjectShareToken,
   projectAllows,
   type ProjectMember,
-} from '@/lib/projectsApi';
+} from '@/client/application/projects/catalog';
 import { useTranslations } from 'next-intl';
 import { PageLoading, SkeletonBlock } from '@/components/loading';
 import { DialogRoot, DialogSurface } from '@/components/ui/Dialog';

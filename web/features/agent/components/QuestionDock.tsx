@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import type { AgentQuestion, QuestionResolution } from '../runtime/types';
+import type { AgentQuestion, QuestionResolution } from '@/client/application/agent/types';
 
 /** Channel 1 uses the zero-based prompt index, not the outer request ID, for each answer. */
 export function QuestionDock({ question, busy, onResolve, labels, className }: {

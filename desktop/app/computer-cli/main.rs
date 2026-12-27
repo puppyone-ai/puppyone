@@ -1,9 +1,9 @@
-//! Terminal client shipped beside Desktop. No Host bootstrap or incoming Host requests.
+//! Terminal client shipped beside Desktop. No Server bootstrap or incoming Server requests.
 mod account;
 mod commands;
 
 use commands::Action;
-use po_workspace::workspace::hosts::{AVAILABLE, computer::cli, remote::runtime};
+use po_client::server_access::{AVAILABLE, connections::runtime, execute::cli};
 use std::io::{self, Write};
 
 const HELP: &str = "PuppyOne Computer CLI
@@ -79,12 +79,12 @@ fn run(action: Action<'_>) -> Result<u32, String> {
     runtime().block_on(async {
         let mut session = account::Session::open().await?;
         let result = match session.authorize(action).await {
-            Ok(Some(hosts)) => {
+            Ok(Some(servers)) => {
                 let (mut out, mut err) = (io::stdout(), io::stderr());
                 tokio::select! {
                     biased;
                     _ = session.revoked() => Err("Computer login ended. Any running command has an unknown outcome. Do not retry automatically.".into()),
-                    result = commands::execute(&hosts, action, &mut out, &mut err, |details| {
+                    result = commands::execute(&servers, action, &mut out, &mut err, |details| {
                         session.current() && po_platform::platform::desktop::confirm_computer_command(details) && session.current()
                     }) => result,
                 }
@@ -98,5 +98,5 @@ fn run(action: Action<'_>) -> Result<u32, String> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_app/computer.rs"]
+#[path = "../../../tests/regression/computers/integration/po_app/computer.rs"]
 mod integration_tests;

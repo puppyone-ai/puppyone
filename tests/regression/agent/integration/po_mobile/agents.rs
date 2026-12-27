@@ -3,15 +3,16 @@ use po_contracts::agent::contract::session_port::{
     AgentSessionPort, InputPart, ProviderCapability, SessionPortError, SessionPortErrorCode,
     SubmitTurn,
 };
-use po_workspace::cloud::auth::model::ApiRequest;
-use po_workspace::workspace::cloud::services::{Error as ServiceError, Transport};
-use po_workspace::workspace::hosts::testing::DEVICE;
-use po_workspace::workspace::hosts::testing::agent_peer::{Agent as TestAgent, fake_with_agent};
+use po_client::cloud_access::account::model::ApiRequest;
+use po_client::server_access::connections::ServerConnections;
+use po_client::cloud_access::services::{Error as ServiceError, Transport};
+use po_server_runtime::testing::DEVICE;
+use po_server_runtime::testing::agent_peer::{Agent as TestAgent, fake_with_agent};
 use serde_json::{Value, json};
 use std::sync::Condvar;
 use std::time::Instant;
 
-/// The Cloud: the computer runs, its Host enrolled.
+/// The Cloud: the computer runs, its Server enrolled.
 struct Cloud;
 impl Transport for Cloud {
     fn request(&self, request: ApiRequest) -> Result<Value, ServiceError> {
@@ -27,8 +28,8 @@ impl Transport for Cloud {
 }
 
 /// The computer's Host: Codex signed in there, the others not.
-struct CloudHost;
-impl TestAgent for CloudHost {
+struct TestCloudServer;
+impl TestAgent for TestCloudServer {
     fn providers(&self) -> Vec<ProviderCapability> {
         vec![ProviderCapability {
             id: "codex".into(),
@@ -41,7 +42,7 @@ impl TestAgent for CloudHost {
     fn reply(&self, turn: SubmitTurn) -> Result<String, SessionPortError> {
         let provider = turn.provider_id.as_deref().unwrap_or_default();
         if provider != "codex"
-            && !po_client::features::session_ports::cloud_computer::is_built_in_agent(provider)
+            && !po_client::application::computers::cloud::is_built_in_agent(provider)
         {
             return Err(SessionPortError::new(
                 SessionPortErrorCode::Unauthorized,
@@ -98,8 +99,8 @@ fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile:
     let root_dir = tempfile::tempdir().unwrap();
     let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
     let access = Access {
-        client: agent_compute_api::Client::new(Arc::new(Cloud)),
-        hosts: Hosts::new(fake_with_agent(root, Arc::new(CloudHost))),
+        client: computers::Client::new(Arc::new(Cloud)),
+        servers: ServerConnections::new(fake_with_agent(root, Arc::new(TestCloudServer))),
     };
     let core = AgentsCore::new(Pace::FAST);
     core.set_access_provider(Arc::new(move || Some(access.clone())));
@@ -109,7 +110,7 @@ fn agents_on_a_computer() -> (Arc<MobileAgents>, Arc<RecordingEvents>, tempfile:
 }
 
 #[test]
-fn choosing_a_cli_reaches_its_computer_and_lists_the_hosts_models() {
+fn choosing_a_cli_reaches_its_computer_and_lists_the_servers_models() {
     let (agents, events, _root) = agents_on_a_computer();
     agents.select_agent("proj-1".into(), Some("codex".into()), None, None);
     let ready = events.wait_until(Duration::from_secs(20), || {
@@ -178,7 +179,7 @@ fn a_cli_not_signed_in_there_says_to_sign_in_from_a_computer() {
     assert_eq!(status.code, None);
     assert_eq!(status.auth_url, None);
 
-    // Retry asks the computer's Host again: still not signed in there.
+    // Retry asks the computer's Server again: still not signed in there.
     agents.retry("proj-1".into(), "copilot".into());
     let asked = events.wait_until(Duration::from_secs(20), || {
         let info = agents.computer_info("proj-1".into(), "Studio".into());
@@ -189,7 +190,7 @@ fn a_cli_not_signed_in_there_says_to_sign_in_from_a_computer() {
 }
 
 #[test]
-fn a_chat_runs_on_the_computers_host_and_a_refused_turn_asks_for_the_sign_in() {
+fn a_chat_runs_on_the_computers_server_and_a_refused_turn_asks_for_the_sign_in() {
     let (agents, events, _root) = agents_on_a_computer();
     let choice = |agent: &str| AgentChoice {
         agent: agent.into(),
@@ -261,7 +262,7 @@ fn a_chat_says_how_reaching_its_computer_goes() {
     let phases = phases.lock().unwrap().clone();
     assert!(
         phases.contains(&Some(
-            po_client::features::session_ports::cloud_computer::HOST_PHASE.to_owned()
+            po_client::application::computers::cloud::SERVER_PHASE.to_owned()
         )),
         "got {phases:?}"
     );
@@ -309,8 +310,8 @@ fn debug_demo_agents_shows_menu_waking_and_sign_in_states() {
 }
 
 #[test]
-fn built_in_agent_chat_runs_on_host_and_lists_sessions_without_hub() {
-    use po_client::features::session_ports::cloud_computer::built_in_agent;
+fn built_in_agent_chat_runs_on_server_and_lists_sessions_without_hub() {
+    use po_client::application::computers::cloud::built_in_agent;
 
     let (agents, events, _root) = agents_on_a_computer();
     let built_in = built_in_agent();
@@ -333,11 +334,11 @@ fn built_in_agent_chat_runs_on_host_and_lists_sessions_without_hub() {
             }],
             ..SubmitTurn::default()
         })
-        .expect("built-in Agent runs on the cloud computer Host");
+        .expect("built-in Agent runs on the cloud computer Server");
     assert_eq!(run.provider_id.as_deref(), Some(built_in.as_str()));
     assert!(run.assistant_text.contains("check workspace"));
 
-    // Probe refreshes chats from Host and projects built-in + CLI chats alike.
+    // Probe refreshes chats from Server and projects built-in + CLI chats alike.
     agents.probe_status("proj-1".into());
     assert!(events.wait_until(Duration::from_secs(20), || {
         !agents.core.chats("proj-1").is_empty()
@@ -346,7 +347,7 @@ fn built_in_agent_chat_runs_on_host_and_lists_sessions_without_hub() {
         .core
         .chats("proj-1")
         .iter()
-        .filter_map(|chat| crate::places::host_session_info("proj-1", chat))
+        .filter_map(|chat| crate::places::server_session_info("proj-1", chat))
         .collect();
     assert!(
         infos
@@ -438,8 +439,8 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_transcript_without_waking() 
     let root_dir = tempfile::tempdir().unwrap();
     let root = po_platform::platform::paths::canonical_user_path(root_dir.path()).unwrap();
     let access = Access {
-        client: agent_compute_api::Client::new(cloud.clone()),
-        hosts: Hosts::new(fake_with_agent(root, Arc::new(CloudHost))),
+        client: computers::Client::new(cloud.clone()),
+        servers: ServerConnections::new(fake_with_agent(root, Arc::new(TestCloudServer))),
     };
     let core = AgentsCore::new(Pace::FAST);
     core.set_access_provider(Arc::new(move || Some(access.clone())));
@@ -525,7 +526,7 @@ fn mobile_agents_sign_in_lifecycle_helpers_notify_listener_and_select_hosted_age
     agents.cancel_sign_in("proj-1".into());
     assert!(wait_for_change(&events, before));
 
-    // request_sign_in for a known CLI re-checks the computer's Host.
+    // request_sign_in for a known CLI re-checks the computer's Server.
     agents.select_agent("proj-1".into(), Some("claude".into()), None, None);
     assert!(events.wait_until(Duration::from_secs(10), || {
         let info = agents.computer_info("proj-1".into(), "Studio".into());

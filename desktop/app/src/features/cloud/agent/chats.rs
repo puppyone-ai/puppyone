@@ -1,7 +1,7 @@
 //! Multi-machine Cloud Computer chat registry (`CloudComputerChats`): tracks
 //! connected Cloud Projects, Channel 2 media sources, and opens every Cloud
 //! Computer chat (both the built-in PuppyOne Agent and pinned CLIs) over the
-//! computer's PuppyOne Host (`CloudComputerSessionPort`).
+//! computer's PuppyOne Server (`CloudComputerSessionPort`).
 use super::picker::attach_cloud_picker;
 use crate::agent::contract::local_installation::Installation;
 use crate::agent::contract::runtime::Runtime;
@@ -19,7 +19,7 @@ use crate::features::cloud::agent_compute::{
 };
 use crate::wake::Wake;
 use crate::workspace::Workspace;
-use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment};
+use po_client::cloud_access::chat_metadata::{AgentTarget, CloudAttachment};
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -56,7 +56,7 @@ struct CloudProjectSlot {
 ///
 /// Tracks per-project metadata (isolated IDE workbench root, signed-in user,
 /// team-machine flag, attached workbench id) and Channel 2 media sources while
-/// every conversation runs over the computer's PuppyOne Host
+/// every conversation runs over the computer's PuppyOne Server
 /// (`CloudComputerSessionPort`).
 #[derive(Default)]
 pub struct CloudComputerChats {
@@ -228,10 +228,10 @@ impl CloudComputerChats {
 
     /// Opens a fresh or restored chat on `project_id`'s cloud computer (either
     /// the built-in PuppyOne Agent or one of the computer's pinned CLIs)
-    /// through the computer's PuppyOne Host ([`CloudComputerSessionPort`]).
+    /// through the computer's PuppyOne Server ([`CloudComputerSessionPort`]).
     ///
     /// Opening an empty draft wakes nothing; its first turn (or restoring a
-    /// saved session) reaches the computer's Host over SSH Channel 1.
+    /// saved session) reaches the computer's Server over SSH Channel 1.
     #[allow(clippy::too_many_arguments)]
     pub fn computer_chat_for_project(
         &self,
@@ -321,7 +321,7 @@ impl CloudComputerChats {
         Ok(UnifiedChatItem::new(conversation, tab_root.to_path_buf()))
     }
 
-    /// Cached recent sessions reported by `project_id`'s Host, newest first
+    /// Cached recent sessions reported by `project_id`'s Server, newest first
     /// (pure memory read, no network calls).
     pub fn cached_recent_sessions_for_project(
         &self,
@@ -363,7 +363,7 @@ impl CloudComputerChats {
     }
 
     /// History browser for `project_id`, listing conversations directly from
-    /// the computer's PuppyOne Host over Channel 1 ([`PortHistory`]).
+    /// the computer's PuppyOne Server over Channel 1 ([`PortHistory`]).
     pub fn history_browser_for_project(
         &self,
         project_id: &str,

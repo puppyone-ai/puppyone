@@ -41,7 +41,7 @@ import {
   countLeaves,
   leafNode,
 } from '@/features/ade/store/paneTree';
-import type { AgentRun, AgentSession, AgentTool } from '@/features/agent/runtime/types';
+import type { AgentRun, AgentSession, AgentTool } from '@/client/application/agent/types';
 
 function makeRemoteSession(
   id: string,

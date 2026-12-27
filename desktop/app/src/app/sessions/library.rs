@@ -6,15 +6,17 @@
 //!
 //! Boundary note (desktop-only): machine ownership classification
 //! (`ConnectionTarget::{from_session_target, classify, classify_session}`) and
-//! computer-identity / appearance resolution (`workspace::computer_identity`)
-//! live in `po-workspace`. The remainder of this file stays in `desktop/app`
+//! computer-identity / appearance resolution (`po_client::application::computers::identity`)
+//! live in `po-client`. The remainder of this file stays in `desktop/app`
 //! because `Card`, `SessionGroup`, `Place`, `CardPlacement`, multi-pane `Arrangement`
 //! splits (`Edge`), `RetainedItem`, and sidebar drag/drop reconciliation are
 //! desktop ADE workbench layout persistence concepts not used by mobile.
 use super::arrangement::Arrangement;
 use crate::features::agent_bench::{Edge, MAX_PANES, RetainedItem};
-use crate::workspace::cloud::catalog::CloudEntry;
-use crate::workspace::computer_identity::{self, ComputerIdentity};
+use po_client::application::computers::{
+    identity as computer_identity, identity::ComputerIdentity,
+};
+use po_client::cloud_access::catalog::CloudEntry;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -34,7 +36,7 @@ pub const CARD_SESSIONS: usize = MAX_PANES;
 
 /// The computer a session runs on (`This Mac`, `Personal Machine`,
 /// `<Team> Machine`, or `Other Machine`), shared directly with IDE View.
-pub type Machine = crate::workspace::machine::ConnectionTarget;
+pub type Machine = po_client::application::computers::ConnectionTarget;
 
 /// A group of cards on one computer. Keep the saved `spaces` and `space` keys.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -59,7 +61,7 @@ pub struct Session {
     /// The Cloud project ID it works in when hosted on a Cloud Machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_project: Option<String>,
-    /// Another physical computer's device ID when backed by Channel 1 (`RemoteHost`).
+    /// Another physical computer's device ID when backed by Channel 1 (`RemoteComputer`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_device: Option<String>,
     /// Shared folder ID on `remote_device` for this remote session.
@@ -76,7 +78,7 @@ pub struct Session {
     pub owner_name: Option<String>,
     #[serde(default)]
     pub title: String,
-    /// A legacy sidebar rename waiting for its first successful Host write.
+    /// A legacy sidebar rename waiting for its first successful Server write.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) import_name: bool,
     /// Last activity timestamp (Unix epoch milliseconds), populated from Cloud
@@ -159,7 +161,7 @@ impl Session {
         crate::agent::contract::display_state::sanitize_session_title(&self.title)
     }
 
-    /// Layout cache of the Host record. Never save a second copy on the tab.
+    /// Layout cache of the Server record. Never save a second copy on the tab.
     pub(super) fn set_record_title(&mut self, title: &str) -> bool {
         if self.title == title || self.import_name {
             return false;
@@ -331,7 +333,7 @@ impl Card {
         })
     }
     /// Only a bare status row is a placeholder. Never mask a named card,
-    /// a split workspace, or a Host-confirmed chat with no display metadata.
+    /// a split workspace, or a Server-confirmed chat with no display metadata.
     pub(super) fn is_remote_placeholder(&self) -> bool {
         self.machine.is_remote()
             && matches!(self.sessions.as_slice(), [session] if session.status_only())
@@ -740,7 +742,7 @@ impl Library {
     pub fn reconcile_cloud_sessions(
         &mut self,
         project_id: &str,
-        sessions: &[crate::workspace::cloud::agent::Session],
+        sessions: &[po_client::cloud_access::chat_metadata::Session],
     ) -> bool {
         use crate::agent::contract::runtime::Runtime;
         let machine = Machine::cloud(project_id);
@@ -828,7 +830,7 @@ impl Library {
         folder_id: &str,
         history: &[crate::agent::contract::session_port::SessionSummary],
     ) -> bool {
-        use crate::workspace::hosts::status_client::is_safe_opaque_session_id;
+        use po_client::cloud_access::devices::status::is_safe_opaque_session_id;
 
         let machine = Machine::remote(device_id);
         let hidden: std::collections::HashSet<_> = history
@@ -902,17 +904,17 @@ impl Library {
         changed
     }
 
-    /// Reconciles remote physical computer sessions from P3 (`HostStatusFeed`)
+    /// Reconciles remote physical computer sessions from P3 (`ServerStatusFeed`)
     /// into `Library` under `Machine::Remote(device_id)`.
     ///
     /// - Offline devices keep their entries in `sessions` as `Unknown`, so
     ///   they are NEVER deleted here.
     /// - The feed owns only its sleeping placeholders. It does not own the
     ///   user's retained threads, open panes or drafts.
-    pub fn reconcile_remote_host_sessions(
+    pub fn reconcile_remote_server_sessions(
         &mut self,
         device_id: &str,
-        sessions: &[crate::workspace::hosts::status_client::RemoteSessionEntry],
+        sessions: &[po_client::application::computers::session_status::RemoteSessionEntry],
         keep_missing: impl Fn(&str) -> bool,
     ) -> (bool, Vec<String>) {
         let dev_lower = device_id.to_lowercase();
@@ -1012,13 +1014,15 @@ impl Library {
 
     /// A peer can reveal a chat before the directory refresh. Its transport
     /// doesn't change which computer runs the chat or which card owns it.
-    pub fn reconcile_local_host_sessions(
+    pub fn reconcile_local_server_sessions(
         &mut self,
-        sessions: &[crate::features::hosts::LocalRemoteSessionInfo],
+        sessions: &[crate::features::computers::LocalRemoteSessionInfo],
     ) -> bool {
         let mut changed = false;
         for info in sessions {
-            if info.state == crate::workspace::hosts::status_client::RemoteSessionState::Closed {
+            if info.state
+                == po_client::application::computers::session_status::RemoteSessionState::Closed
+            {
                 continue;
             }
             let updated_ms = (!info.occurred_at.is_empty())
@@ -1040,7 +1044,7 @@ impl Library {
             let mut session = Session::draft(Some(info.workspace_root.clone()));
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
-                // Status only tells us the workspace and ID. The local Host
+                // Status only tells us the workspace and ID. The local Server
                 // will identify the Agent when the card is opened.
                 runtime: Default::default(),
                 thread: Some(info.session_id.clone()),
@@ -1084,7 +1088,7 @@ impl Library {
         (card_id, local_id, true)
     }
 
-    /// Reconciles the chats a cloud computer's Host keeps for `project_id`
+    /// Reconciles the chats a cloud computer's Server keeps for `project_id`
     /// (both the built-in PuppyOne Agent and pinned CLIs) into `Library`,
     /// keeping each chat's Agent, user-arranged Cards/Spaces, and deletion
     /// tombstones (`dismissed_cloud`).

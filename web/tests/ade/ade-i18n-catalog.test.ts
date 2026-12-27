@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADE_EN, ADE_ZH } from '@/features/ade/i18nCatalog';
+import { ADE_EN, ADE_ZH } from '@/client/application/localization/catalog';
 
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
 

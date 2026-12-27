@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { runActive, runStopping } from '@/features/agent/runtime/types';
+import { runActive, runStopping } from '@/client/application/agent/types';
 import { projectRunMessages, runStatus } from '@/features/agent/runtime/projection';
 import { makeRun } from './fixtures';
 it('uses stable run/request identities and retains published replies without a second message store', () => {

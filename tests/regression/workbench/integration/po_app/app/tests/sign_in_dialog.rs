@@ -4,7 +4,7 @@
 //! (`devices`, `control`, `team`) before browser OAuth, while dismissals leave
 //! OAuth untouched and completion closes the dialog or runs its continuation.
 use super::*;
-use crate::cloud::auth::{Error as AuthError, SignInControl, sign_in_fixture};
+use po_client::cloud_access::account::{Error as AuthError, SignInControl, sign_in_fixture};
 use crate::features::cloud::account::{self, Status};
 use core::prelude::v1::test;
 use std::{sync::Arc, time::Duration};
@@ -307,7 +307,7 @@ fn computer_access_opens_account_then_the_shared_sign_in_dialog(cx: &mut TestApp
     let (view, cx, control) = signed_out_shell(cx);
     cx.update(|_, cx| {
         cx.set_reduce_motion(true);
-        crate::features::flags::open_host_devices_rollout(cx);
+        crate::features::flags::open_personal_computers_rollout(cx);
     });
     // The shell fixture installs its broker after constructing Settings.
     let settings = view.read_with(cx, |s, cx| s.dialogs.read(cx).settings.clone());

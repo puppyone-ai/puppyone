@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import { createFolder } from '../lib/contentTreeApi';
+import { createFolder } from '../client/application/repository/published';
 import { Dots } from './loading';
 import { ActionButton } from './ui/ActionButton';
 import { DangerNotice } from './ui/DangerNotice';

@@ -10,9 +10,9 @@ import { PanelShell } from '@/features/files/components/PanelShell';
 import { GithubIntegrationPanel } from '@/features/files/components/github-integration/GithubIntegrationPanel';
 import { useProjectSession } from '@/features/workspace/session';
 import { useConnectorSpecs } from '@/lib/hooks/useData';
-import type { SaasType } from '@/lib/oauthApi';
+import type { SaasType } from '@/client/application/imports/oauth';
 import { resolveProviderIconUrl } from '@/lib/providerIcons';
-import { createSynchronizeBinding } from '@/lib/synchronizeApi';
+import { createSynchronizeBinding } from '@/client/application/imports/synchronize';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 /* ================================================================

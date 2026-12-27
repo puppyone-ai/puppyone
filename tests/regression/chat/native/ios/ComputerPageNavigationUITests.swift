@@ -597,7 +597,10 @@ final class ComputerPageNavigationUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout: 15), "Home never appeared")
         let tile = app.buttons["computer-\(id)"]
         XCTAssertTrue(tile.waitForExistence(timeout: 5), "No tile for \(name) on Home")
-        tile.tap()
+        XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 5), "\(name) cannot be tapped")
+        // A single short press spans a few frames even on a busy simulator.
+        // Keep it well below the context menu threshold and verify the destination.
+        tile.press(forDuration: 0.12)
         XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5), "\(name)'s page did not open")
         settle()
     }

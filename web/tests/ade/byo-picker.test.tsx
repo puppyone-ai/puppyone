@@ -6,7 +6,7 @@ import { byoStore } from '@/features/ade/byo/byoStore';
 import { resetWorkspacePreferencesForTests, setAdeLanguage } from '@/lib/workspacePreferences';
 
 const api = vi.hoisted(() => ({ raw: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: api.raw }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: api.raw }));
 
 function serveCapabilities(providers: unknown[]) {
   api.raw.mockImplementation(async (path: string) => {

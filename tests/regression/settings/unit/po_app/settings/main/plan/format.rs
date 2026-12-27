@@ -1,6 +1,6 @@
 use super::*;
-use crate::workspace::cloud::pricing::Scheduled;
 use core::prelude::v1::test;
+use po_client::cloud_access::pricing::Scheduled;
 use std::collections::BTreeMap;
 
 fn holding(plan: &str, seats: u64, scheduled: Option<Scheduled>) -> PlanHolding {

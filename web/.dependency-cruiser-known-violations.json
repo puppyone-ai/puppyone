@@ -682,40 +682,6 @@
   },
   {
     "type": "dependency",
-    "from": "web/lib/hooks/useActivity.ts",
-    "to": "web/contexts/SupabaseAuthProvider.tsx",
-    "unresolvedTo": "@/contexts/SupabaseAuthProvider",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "lib-no-application"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "web/lib/hooks/useEntrypointRequestContext.ts",
-    "to": "web/contexts/SupabaseAuthProvider.tsx",
-    "unresolvedTo": "@/contexts/SupabaseAuthProvider",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "lib-no-application"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "web/lib/hooks/useManualSave.ts",
     "to": "web/features/files/useManualSave.ts",
     "unresolvedTo": "@/features/files/useManualSave",

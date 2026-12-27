@@ -1,4 +1,4 @@
-import type { ProjectInfo } from './projectsApi';
+import type { ProjectInfo } from '../client/application/projects/catalog';
 
 const DEFAULT_PROJECT_NAME = 'Untitled Project';
 const DEFAULT_PROJECT_NAME_RE = /^Untitled Project(?: (?:(\d+)|\((\d+)\)))?$/i;

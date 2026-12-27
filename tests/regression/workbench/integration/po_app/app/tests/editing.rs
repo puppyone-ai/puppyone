@@ -21,7 +21,7 @@ fn native_keyboard_autosaves_and_closes_without_prompt_and_adopts_disk(cx: &mut 
             .docs
             .update(cx, |d, _| d.document = Some(document.clone()));
         s.session.docs.update(cx, |d, _| {
-            d.outgoing.push(crate::documents::HostMessage::Open {
+            d.outgoing.push(crate::documents::ServerMessage::Open {
                 id: document.id.clone(),
                 name: "native.md".into(),
                 text: document.text.clone(),

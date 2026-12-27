@@ -201,7 +201,7 @@ fn render_single_image(
     let max_w = cx.width.clamp(120., 460.);
 
     // Prefer unified Channel 2 (`WorkspaceMediaSource`) whenever available so
-    // Local, Remote Host (`russh`), and Cloud render identically off-thread.
+    // Local, Remote computer (`russh`), and Cloud render identically off-thread.
     if let Some(media_source) = cx.media_source.as_ref()
         && let Some(rel_path) = normalize_workspace_media_path(src, cx.workspace_root.as_deref())
     {

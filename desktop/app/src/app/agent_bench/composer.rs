@@ -14,13 +14,13 @@ use crate::ui::components::{Icon, IconButton, Menu, PopoverMenu};
 use crate::ui::resource_drag::ResourceDrag;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::Sizable as _;
-use po_client::features::session_ports::cloud_computer::{CloudComputerHost, ComputerState};
+use po_client::application::computers::cloud::{CloudComputerEndpoint, ComputerState};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct DraftAgent {
     pub runtime: String,
     // Unlike a personal computer draft, a cloud slot does not own a bound port yet.
-    cloud: Option<(String, CloudComputerHost)>,
+    cloud: Option<(String, CloudComputerEndpoint)>,
 }
 
 impl AgentBenchLauncher {
@@ -35,7 +35,7 @@ impl AgentBenchLauncher {
             use crate::agent::contract::session_port::MachineCapabilities;
             use crate::features::cloud::agent_compute::store::GlobalComputerAgents;
             use crate::features::session_ports::inspection_from_capabilities;
-            // Read an already reached Host. Rendering never wakes a computer or
+            // Read an already reached Server. Rendering never wakes a computer or
             // borrows the local Agent's permissions for an offline catalog row.
             let computer = cx
                 .try_global::<GlobalComputerAgents>()?

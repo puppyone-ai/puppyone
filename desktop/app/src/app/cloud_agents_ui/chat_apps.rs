@@ -9,7 +9,7 @@ use super::*;
 use crate::features::cloud::{AddFlow, CHAT_NAME_MAX, ChatStage, FlowError, SlackInstallFailure};
 use crate::ui::components::{IconButton, QrCode, Select, SelectOption, SettingRow, Switch};
 use crate::ui::form_input::TextInput;
-use crate::workspace::cloud::chat_apps::{Change, Chat, Platform, Stopped, WhoCanAsk};
+use po_client::cloud_access::chat_apps::{Change, Chat, Platform, Stopped, WhoCanAsk};
 
 /// Copy as owned text; the glob import's `tr` lends it.
 fn tr(key: &str) -> String {

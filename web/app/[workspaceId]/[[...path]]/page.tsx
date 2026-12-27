@@ -1,6 +1,6 @@
 import '@/app/responsive-workspace.css';
 import { notFound } from 'next/navigation';
-import { isWorkspaceId, workspaceResourcePath, decodeWorkspacePath } from '@puppyone/cloud-core';
+import { isWorkspaceId, workspaceResourcePath, decodeWorkspacePath } from '@/client/application/repository/links';
 import { ResourcePreview } from '@/features/resource-preview/ResourcePreview';
 import { WorkspaceNavigationProvider } from '@/features/workspace/navigation';
 

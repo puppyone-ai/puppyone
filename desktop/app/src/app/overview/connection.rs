@@ -2,14 +2,9 @@
 //! Re-entering Home validates each bookmark independently; no transport or
 //! permission is stored in a bookmark.
 use super::*;
-use crate::{
-    cloud::auth::Cancellation,
-    features::{
-        cloud::{CloudScreen, account},
-        flags,
-        settings::PreferencesStore,
-    },
-    workspace::cloud::{Target, opening, sandbox::SandboxTarget},
+use crate::features::{cloud::account, screen::MachineScreen, flags, settings::PreferencesStore};
+use po_client::cloud_access::{
+    Target, account::Cancellation, opening, computers::sandbox::SandboxTarget,
 };
 
 pub(super) struct Lookup {
@@ -66,7 +61,7 @@ impl AgentCore {
 impl Overview {
     pub(in crate::app) fn bind_monitor(
         &mut self,
-        screen: &Entity<CloudScreen>,
+        screen: &Entity<MachineScreen>,
         preferences: &Entity<PreferencesStore>,
         workspace: Option<SandboxTarget>,
         cx: &mut Context<Shell>,

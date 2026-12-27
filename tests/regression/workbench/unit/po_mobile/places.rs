@@ -25,9 +25,10 @@ fn directory_hints_follow_the_history_fold_without_granting_approval() {
 
 #[test]
 fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
-    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
-    use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
-    let mut dir = MachineDirectory::default();
+    use po_client::application::computers::directory::{DirectoryFailure, ComputerDirectory};
+    use po_client::application::computers::parse_catalog;
+    use po_server_runtime::testing::DEVICE;
+    let mut dir = ComputerDirectory::default();
     let load = dir.begin().unwrap();
     assert!(dir.begin().is_none());
     let rows = parse_catalog(&serde_json::json!({"devices":[
@@ -40,7 +41,13 @@ fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
     assert_eq!(dir.peers().count(), 2);
     let peer = dir.peer(DEVICE).unwrap();
     assert!(peer.reachable() && peer.paths.is_empty());
-    assert_eq!(dir.finish(load, Err(DirectoryFailure::Unavailable)), Some(false));
+    let retry = dir.begin().unwrap();
+    assert_eq!(dir.finish(load, Ok(vec![])), None);
+    assert_eq!(
+        dir.finish(retry, Err(DirectoryFailure::Unavailable)),
+        Some(false)
+    );
+    assert!(dir.peers().all(|peer| !peer.reachable()));
     assert!(dir.failure.is_some() && dir.peer(DEVICE).is_none());
     assert_eq!(dir.peers().count(), 2);
     assert!(dir.link("project", Some(DEVICE.to_owned())));
@@ -50,9 +57,10 @@ fn machine_discovery_is_independent_of_folder_access_and_alias_order() {
 
 #[test]
 fn retiring_a_login_clears_personal_routes_and_stops_pending_retries() {
-    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
-    use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
-    let mut dir = MachineDirectory::default();
+    use po_client::application::computers::directory::{DirectoryFailure, ComputerDirectory};
+    use po_client::application::computers::parse_catalog;
+    use po_server_runtime::testing::DEVICE;
+    let mut dir = ComputerDirectory::default();
     let load = dir.begin().unwrap();
     let rows = parse_catalog(&serde_json::json!({"devices":[{"id":DEVICE,"name":"PC"}]})).unwrap();
     assert_eq!(dir.finish(load, Ok(rows)), Some(false));
@@ -67,14 +75,15 @@ fn retiring_a_login_clears_personal_routes_and_stops_pending_retries() {
     assert_eq!(DirectoryFailure::from_catalog("device_revoked", 403), DirectoryFailure::DeviceRevoked);
     let hint = crate::PersonalIssue::from(error);
     assert!(!hint.retryable && hint.message.contains("Sign out"));
-    assert!(MachineDirectory::default().begin().is_some());
+    assert!(ComputerDirectory::default().begin().is_some());
 }
 
 #[test]
 fn screen_route_uses_current_registration_not_the_stable_computer_id() {
-    use po_client::features::machine_directory::{DirectoryFailure, MachineDirectory};
-    use po_workspace::workspace::hosts::{remote::parse_catalog, testing::DEVICE};
-    let mut dir = MachineDirectory::default();
+    use po_client::application::computers::directory::{DirectoryFailure, ComputerDirectory};
+    use po_client::application::computers::parse_catalog;
+    use po_server_runtime::testing::DEVICE;
+    let mut dir = ComputerDirectory::default();
     let stable = "43124816-c549-4a0d-9608-88ae1778aad8";
     let rows = parse_catalog(&serde_json::json!({"devices":[{"id":DEVICE,"registration_id":DEVICE,
         "device_id":stable,"name":"PC","online":true,"state":"active"}]})).unwrap();
@@ -131,7 +140,7 @@ fn creation_errors_read_like_desktops() {
 
 #[test]
 fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
-    let machines = vec![machines::OrganizationMembership {
+    let machines = vec![organizations::OrganizationMembership {
         id: "org-1".into(),
         name: "Personal".into(),
         is_default: true,
@@ -173,8 +182,8 @@ fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
 }
 
 #[test]
-fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider() {
-    use po_client::features::session_ports::cloud_computer::built_in_agent;
+fn server_session_info_maps_agents_falls_back_title_and_filters_unknown_provider() {
+    use po_client::application::computers::cloud::built_in_agent;
     // This test calls the mapper without constructing the mobile client.
     po_provider_catalog::install();
     assert!(!built_in_agent().is_empty());
@@ -190,8 +199,8 @@ fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider()
         provider_id: None,
         ..built_in_chat.clone()
     };
-    assert!(host_session_info("comp-1", &unknown).is_none());
-    let info = host_session_info("comp-1", &built_in_chat).expect("built-in session");
+    assert!(server_session_info("comp-1", &unknown).is_none());
+    let info = server_session_info("comp-1", &built_in_chat).expect("built-in session");
     assert_eq!(info.title, "New chat");
     assert_eq!(info.agent_id, built_in_agent());
     assert_eq!(info.computer_id, "comp-1");
@@ -203,7 +212,7 @@ fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider()
         updated_at: "2026-12-11T02:00:00Z".into(),
         ..Default::default()
     };
-    let cli_info = host_session_info("comp-1", &cli_chat).expect("codex session");
+    let cli_info = server_session_info("comp-1", &cli_chat).expect("codex session");
     assert_eq!(cli_info.title, "Fix tests");
     assert_eq!(cli_info.agent_id, "codex");
 
@@ -214,7 +223,7 @@ fn host_session_info_maps_agents_falls_back_title_and_filters_unknown_provider()
         updated_at: "2026-12-11T03:00:00Z".into(),
         ..Default::default()
     };
-    assert!(host_session_info("comp-1", &unknown_chat).is_none());
+    assert!(server_session_info("comp-1", &unknown_chat).is_none());
 }
 
 #[test]
@@ -222,8 +231,10 @@ fn a_named_owner_requires_current_membership_and_cannot_be_replaced_by_the_defau
     let entry = catalog::CloudEntry {
         id: "pc".into(), org: Some("revoked".into()), ..Default::default()
     };
-    let current = machines::OrganizationMembership {
-        id: "active".into(), is_default: true, ..Default::default()
+    let current = organizations::OrganizationMembership {
+        id: "active".into(),
+        is_default: true,
+        ..Default::default()
     };
     assert!(build_computers(vec![entry], &[current]).is_empty());
 }

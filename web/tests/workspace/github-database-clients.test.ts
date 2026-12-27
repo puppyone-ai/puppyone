@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { transport } from './cloudTransport';
 import { createSynchronizeGithubApi, synchronizeGithubWebhookUrl, type SynchronizeGithubBinding } from '../../packages/cloud-core/src/endpoints/synchronizeGithub';
 import { createImportDatabaseApi, type ImportDatabaseSource } from '../../packages/cloud-core/src/endpoints/importDatabase';
 
-function transport() { return { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), del: vi.fn() }; }
 const binding: SynchronizeGithubBinding = {
   id: 'github-binding-1', project_id: 'project/1', oauth_connection_id: 1,
   github_repo_owner: 'owner', github_repo_name: 'repo', default_branch: 'main',

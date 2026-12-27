@@ -9,7 +9,10 @@ fn public_account_projection_observes_restore_and_logout_without_a_native_vault(
         install(false, cx);
         assert!(cx.try_global::<CloudAccountService>().is_none());
     });
-    let (broker, browser) = crate::cloud::auth::account_fixture();
+    let (broker, browser) = po_client::cloud_access::account::account_fixture();
+    // Explicit renewal exercises the same asynchronous startup path even
+    // though the fixture already owns an authenticated in-memory login.
+    broker.restore();
     let account = cx.new(|cx| CloudAccount::attach(broker, browser, cx));
     cx.update(|cx| cx.set_global(CloudAccountService(account.clone())));
     for expected in [Status::Authenticated, Status::SignedOut] {
@@ -75,4 +78,29 @@ fn localized_cloud_auth_error_messages_give_actionable_os_guidance() {
     let mac_en = error_message_for_os(Error::SecureStorage, Some(Status::SignedOut), Os::Macos);
     assert!(mac_en.contains("Keychain Access"), "{mac_en}");
     crate::localization::set_current(&prev);
+}
+
+#[gpui::test]
+fn displayed_account_does_not_mean_the_directory_or_picker_is_ready(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        install_signed_in_fixture(cx);
+        let service = account(cx).unwrap();
+        for (phase, ready) in [
+            (Status::Restoring, false),
+            (Status::SigningIn, false),
+            (Status::Authenticated, true),
+            (Status::Refreshing, true),
+            (Status::Offline, true),
+            (Status::SigningOut, false),
+            (Status::StorageBlocked, false),
+            (Status::SignedOut, false),
+        ] {
+            service.update(cx, |account, _| {
+                account.snapshot.as_mut().unwrap().status = phase
+            });
+            assert!(snapshot(cx).unwrap().account.is_some());
+            assert_eq!(has_account(cx), ready, "{phase:?}");
+            assert_eq!(broker_and_binding(cx).is_some(), ready, "{phase:?}");
+        }
+    });
 }

@@ -1,46 +1,59 @@
 use super::*;
-use po_client::features::session_ports::cloud_computer::Access;
-use po_workspace::cloud::auth::model::ApiRequest;
-use po_workspace::cloud::auth::{responding_account_fixture, sign_in_fixture};
-use po_workspace::workspace::cloud::{agent_compute_api, services};
-use po_workspace::workspace::hosts::remote::Hosts;
-use po_workspace::workspace::hosts::testing::{DEVICE, fake};
+use po_client::application::computers::cloud::Access;
+use po_client::cloud_access::account::model::ApiRequest;
+use po_client::cloud_access::account::{responding_account_fixture, sign_in_fixture};
+use po_client::cloud_access::{computers, services};
+use po_client::server_access::connections::ServerConnections;
+use po_server_runtime::testing::{DEVICE, fake};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Condvar, OnceLock};
 use std::time::{Duration, Instant};
 
 #[test]
-fn only_a_fresh_unambiguous_host_draft_takes_a_default() {
+fn only_a_fresh_unambiguous_server_draft_takes_a_default() {
     use po_contracts::agent::contract::session_port::{
         AgentAvailability, AgentListing, MachineCapabilities, ProviderCapability,
     };
-    let mut caps = MachineCapabilities::remote_host(vec![]);
-    caps.agent_list = Some([("hermes", AgentAvailability::Detected),
-        ("claude-code", AgentAvailability::SignInRequired),
-        ("gemini", AgentAvailability::NotInstalled),
-        ("legacy", AgentAvailability::Unavailable)]
-        .into_iter().map(|(id, availability)| AgentListing {
-            id: id.into(), display_name: id.into(), icon_key: None, availability, can_sign_in: false,
-        }).collect());
-    let summary = HostAgentCatalog { capabilities: caps.clone(), checking_logins: false };
+    let mut caps = MachineCapabilities::remote_computer(vec![]);
+    caps.agent_list = Some(
+        [
+            ("hermes", AgentAvailability::Detected),
+            ("claude-code", AgentAvailability::SignInRequired),
+            ("gemini", AgentAvailability::NotInstalled),
+            ("legacy", AgentAvailability::Unavailable),
+        ]
+        .into_iter()
+        .map(|(id, availability)| AgentListing {
+            id: id.into(),
+            display_name: id.into(),
+            icon_key: None,
+            availability,
+            can_sign_in: false,
+        })
+        .collect(),
+    );
+    let summary = ServerAgentCatalog {
+        capabilities: caps.clone(),
+        checking_logins: false,
+    };
     assert!(summary.selection(None, true).is_none());
     assert!(summary.draft_default().is_none());
     assert_eq!(summary.rows().iter().map(|r| r.state).collect::<Vec<_>>(), [
-        HostAgentState::Detected, HostAgentState::SignInRequired,
-        HostAgentState::NotInstalled, HostAgentState::Unavailable,
+        ServerAgentState::Detected, ServerAgentState::SignInRequired,
+        ServerAgentState::NotInstalled, ServerAgentState::Unavailable,
     ]);
     caps.agent_list.as_mut().unwrap()[0].availability = AgentAvailability::Ready;
     caps.providers.push(ProviderCapability {
         id: "hermes".into(), display_name: "Custom Agent".into(), models: vec!["my-model".into()],
         ..Default::default()
     });
-    let preview = HostAgentCatalog { capabilities: caps.clone(), checking_logins: true };
+    let preview = ServerAgentCatalog { capabilities: caps.clone(), checking_logins: true };
     assert_eq!(preview.rows().len(), 1);
     assert_eq!(preview.rows()[0].id, "hermes");
     assert!(preview.selection(None, true).is_none());
     assert!(preview.draft_default().is_none());
-    let live = HostAgentCatalog { capabilities: caps, checking_logins: false };
+    let live = ServerAgentCatalog { capabilities: caps, checking_logins: false };
     let mut pick = live.selection(None, true).unwrap();
     assert!(preview.selection(Some(pick.clone()), false).is_some());
     assert_eq!(pick.provider, "hermes");
@@ -145,7 +158,7 @@ fn mobile_from_broker(
     let events = RecordingMobileEvents::new();
     let shared = Arc::new(Shared {
         deployment: std::sync::Mutex::new(
-            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
         events: events.clone(),
@@ -307,7 +320,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     );
     assert!(
         out_mobile
-            .open_screen("p1".into(), true, Arc::new(NoopScreenEvents))
+            .open_screen("p1".into(), true, Arc::new(NoopScreenEvents), None)
             .is_err()
     );
     out_mobile.open_files("p1".into(), false);
@@ -456,13 +469,18 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     live_chat.leave();
 
     let live_screen = mobile
-        .open_screen("proj-existing".into(), true, Arc::new(NoopScreenEvents))
+        .open_screen(
+            "proj-existing".into(),
+            true,
+            Arc::new(NoopScreenEvents),
+            None,
+        )
         .expect("open_screen");
     live_screen.leave();
 }
 
 #[test]
-fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
+fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     #[derive(Default)]
     struct StaticCloud(std::sync::atomic::AtomicUsize);
     impl services::Transport for StaticCloud {
@@ -493,7 +511,7 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
                         {
                             "id": "sess-newer",
                             "workspace_root": "/workspace",
-                            "provider_id": po_client::features::session_ports::cloud_computer::built_in_agent(),
+                            "provider_id": po_client::application::computers::cloud::built_in_agent(),
                             "title": "Newer",
                             "last_state": "needs_approval",
                             "last_sequence": 1,
@@ -520,11 +538,11 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
     assert!(events.wait_until(Duration::from_secs(5), |_| {
         mobile.load_state() == LoadState::Ready && mobile.computers().len() == 1
     }));
-    // Reading history for a paused computer must not open a Host tunnel.
+    // Reading history for a paused computer must not open a Server tunnel.
     let host = fake("/workspace".into());
     let access = Access {
-        client: agent_compute_api::Client::new(Arc::new(StaticCloud::default())),
-        hosts: Hosts::new(host.clone()),
+        client: computers::Client::new(Arc::new(StaticCloud::default())),
+        servers: ServerConnections::new(host.clone()),
     };
     mobile
         .shared

@@ -4,7 +4,7 @@ import { CountBadge } from '@/components/ui/CountBadge';
 import { AccessPointRow } from '@/features/files/components/access-points/AccessPointRow';
 import { ACCESS_PANEL_TYPOGRAPHY, COLOR_FG, COLOR_FG_DIM } from '@/features/files/components/access-points/tokens';
 import type { ProviderIconLookup } from '@/features/files/components/access-points/types';
-import { repositoryViewKey, type AccessSurface, type RepositoryView } from '@/lib/repoApi';
+import { repositoryViewKey, type AccessSurface, type RepositoryView } from '@/client/application/access/repository';
 
 const EMPTY_CONNECTORS: readonly AccessSurface[] = Object.freeze([]);
 

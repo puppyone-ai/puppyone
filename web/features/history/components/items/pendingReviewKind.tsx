@@ -7,7 +7,7 @@ import {
   listPendingConflicts,
   resolveConflict,
   type PendingConflictDetail,
-} from '@/lib/conflictApi';
+} from '@/client/application/repository/conflicts';
 import {
   registerKind,
   type NeedsActionRenderContext,

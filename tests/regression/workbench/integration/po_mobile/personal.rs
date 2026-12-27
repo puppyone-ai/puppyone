@@ -1,13 +1,13 @@
 use super::*;
-use po_client::features::session_ports::cloud_computer::Access;
+use po_client::application::computers::cloud::Access;
 use po_contracts::agent::contract::session_port::{
     ProviderCapability, ProviderModelInfo, SessionPortError, SubmitTurn,
 };
-use po_workspace::workspace::hosts::remote::Hosts;
-use po_workspace::workspace::hosts::testing::{ACCOUNT, FOLDER, Fake, agent_peer, fake};
+use po_client::server_access::connections::ServerConnections;
+use po_server_runtime::testing::{ACCOUNT, FOLDER, Fake, agent_peer, fake};
 
-fn choice(provider: &str) -> HostAgentChoice {
-    HostAgentChoice {
+fn choice(provider: &str) -> ServerAgentChoice {
+    ServerAgentChoice {
         provider: provider.into(),
         model: None,
         effort: None,
@@ -30,7 +30,7 @@ fn phone(host: Arc<Fake>) -> Mobile {
     auth::sign_in_again(&broker, ACCOUNT);
     let shared = Arc::new(Shared {
         deployment: std::sync::Mutex::new(
-            po_workspace::cloud::auth::deployment::DeploymentCapabilities::LEGACY,
+            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
         events: Arc::new(Listener),
@@ -40,7 +40,7 @@ fn phone(host: Arc<Fake>) -> Mobile {
     });
     let access = Access {
         client: agents::capture_access(&shared).unwrap().client,
-        hosts: Hosts::new(host),
+        servers: ServerConnections::new(host),
     };
     shared
         .agents
@@ -88,7 +88,7 @@ fn personal_folder_is_scoped_to_the_login_and_does_not_implicitly_grant_agent_ac
 
 #[test]
 fn personal_folder_reports_unsupported_and_denial_without_requesting_flat_history() {
-    use po_workspace::workspace::hosts::agent_session::{
+    use po_client::server_access::agent_session::{
         Channel1Handler,
         protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
     };
@@ -111,7 +111,7 @@ fn personal_folder_reports_unsupported_and_denial_without_requesting_flat_histor
     let dir = tempfile::tempdir().unwrap();
     let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
     let peer = Arc::new(Peer(AtomicUsize::new(0)));
-    let mobile = phone(po_workspace::workspace::hosts::testing::fake_with_handler(
+    let mobile = phone(po_server_runtime::testing::fake_with_handler(
         root, Some(peer.clone()),
     ));
     let computers = runtime::get().block_on(mobile.personal_computers()).unwrap();
@@ -164,7 +164,7 @@ impl agent_peer::Agent for Echo {
 }
 
 #[test]
-fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
+fn personal_chat_reaches_the_granted_server_and_is_listed_by_that_folder() {
     let dir = tempfile::tempdir().unwrap();
     let root = po_platform::platform::paths::canonical_user_path(dir.path()).unwrap();
     let host = agent_peer::fake_with_agent(root, Arc::new(Echo));
@@ -184,7 +184,7 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     let default = catalog.draft_default().unwrap();
     assert_eq!(default.provider, "antigravity");
     assert_eq!(default.model.as_deref(), Some("model-b"));
-    let selected = HostAgentChoice {
+    let selected = ServerAgentChoice {
         provider: agents[1].id.clone(),
         model: Some("model-b".into()),
         effort: Some("high".into()),
@@ -193,15 +193,15 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
     assert!(catalog.selection(Some(selected.clone()), false).is_some());
     for invalid in [
         choice("gone"),
-        HostAgentChoice {
+        ServerAgentChoice {
             model: Some("gone".into()),
             ..selected.clone()
         },
-        HostAgentChoice {
+        ServerAgentChoice {
             effort: Some("gone".into()),
             ..selected.clone()
         },
-        HostAgentChoice {
+        ServerAgentChoice {
             mode: Some("gone".into()),
             ..selected.clone()
         },
@@ -303,10 +303,10 @@ fn personal_chat_reaches_the_granted_host_and_is_listed_by_that_folder() {
 }
 
 #[test]
-fn phone_edits_the_granted_host_file_and_rechecks_write_independently_of_agent() {
-    use po_workspace::workspace::hosts::{
-        protocol::Capability,
-        remote::{Cloud, parse_catalog},
+fn phone_edits_the_granted_server_file_and_rechecks_write_independently_of_agent() {
+    use po_client::{
+        server_access::protocol::Capability, cloud_access::gateway::AccessGateway,
+        application::computers::parse_catalog,
     };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("note.md");
@@ -331,7 +331,7 @@ fn phone_edits_the_granted_host_file_and_rechecks_write_independently_of_agent()
     let mut devices = parse_catalog(&host.catalog().unwrap()).unwrap();
     devices[0].folders[0].capabilities.retain(|c| *c != Capability::Write);
     {
-        let mut places = mobile.shared.places.lock().unwrap();
+        let mut places = mobile.shared.places();
         let run = places.peers.begin().unwrap();
         places.peers.finish(run, Ok(devices)).unwrap();
     }
@@ -361,7 +361,7 @@ fn open_phone_file_observes_desktop_replacement_then_writes_the_new_revision() {
         tokio::time::timeout(Duration::from_secs(5), watch.next_change(8)).await.unwrap().unwrap()
     });
     assert!(next()); // local subscription registered
-    // A real Host may request a full rescan on registration or when the
+    // A real Server may request a full rescan on registration or when the
     // directory changes. Even then a sibling write must leave this file
     // untouched. The path-specific notification contract is tested with
     // explicit events in file_watch_filters_named_changes_but_honors_rescans.
@@ -388,4 +388,49 @@ fn open_phone_file_observes_desktop_replacement_then_writes_the_new_revision() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), "desktop + phone");
     watch.stop();
     assert!(!next());
+}
+
+#[test]
+fn a_snapshot_between_login_and_the_async_reset_never_reuses_the_previous_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let mobile = phone(fake(dir.path().to_owned()));
+    let rt = runtime::get();
+    assert_eq!(rt.block_on(mobile.personal_computers()).unwrap().len(), 1);
+    assert_eq!(mobile.machine_snapshot().personal.len(), 1);
+    // No listener in this fixture. Exercise precisely the gap before AccountReset.
+    auth::sign_in_again(&mobile.shared.broker, ACCOUNT);
+    let current = mobile.machine_snapshot();
+    assert!(current.personal.is_empty());
+    assert!(!current.personal_loaded);
+    assert_eq!(rt.block_on(mobile.personal_computers()).unwrap().len(), 1);
+}
+
+#[test]
+fn a_new_folder_revision_cannot_reuse_a_previous_mobile_handle() {
+    use po_client::server_access::protocol::Capability;
+    use po_client::application::computers::parse_catalog;
+    use po_client::cloud_access::gateway::AccessGateway;
+    let dir = tempfile::tempdir().unwrap();
+    let cloud = fake(dir.path().to_owned());
+    let mobile = phone(cloud.clone());
+    let rows = runtime::get()
+        .block_on(mobile.personal_computers())
+        .unwrap();
+    let previous = &rows[0].folders[0].handle;
+    let mut devices = parse_catalog(&cloud.catalog().unwrap()).unwrap();
+    devices[0].folders[0].revision += 1;
+    {
+        let mut places = mobile.shared.places();
+        let run = places.peers.begin().unwrap();
+        places.peers.finish(run, Ok(devices)).unwrap();
+    }
+    assert!(previous.current(Capability::Read).is_err());
+    let next = mobile.machine_snapshot();
+    assert!(
+        next.personal[0].folders[0]
+            .handle
+            .current(Capability::Read)
+            .is_ok()
+    );
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
 }

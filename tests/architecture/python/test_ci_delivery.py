@@ -21,8 +21,8 @@ with patch.object(sys, 'path', [str(ci_plan.ROOT / 'tests/smoke/installation/win
 class Delivery(unittest.TestCase):
     def test_desktop_matrix_retains_every_required_check_and_records_only_light(self):
         path = 'desktop/app/src/features/settings/main/view.rs'
-        for files in ([path], [path, 'host/src/lib.rs'], ['unowned'], [], None,
-                      [path.replace('view', 'updater')], ['tests/regression/chat/host.rs']):
+        for files in ([path], [path, 'server/app/src/lib.rs'], ['unowned'], [], None,
+                      [path.replace('view', 'updater')], ['tests/regression/chat/server.rs']):
             plan = ci_plan.plan('push', 'qubits', files, full=True)
             self.assertEqual(plan['installer'], 'light')
             for key in ci_sections.MATRIX:
@@ -38,7 +38,7 @@ class Delivery(unittest.TestCase):
                               ('workflow_dispatch', 'qubits')]:
             plan = ci_plan.plan(event, branch, [path], full=True)
             self.assertEqual(plan['installer'], 'light')
-            self.assertTrue(plan['host'])
+            self.assertTrue(plan['server'])
             self.assertEqual(plan['diagnostics'], event in ('schedule', 'workflow_dispatch'))
             self.assertFalse(plan['quick'])
             if event == 'pull_request':
@@ -46,7 +46,7 @@ class Delivery(unittest.TestCase):
 
     def test_conditional_platform_cannot_disappear_at_promotion(self):
         proof = ci_sections.matrix_evidence(ci_plan.plan('push', 'qubits', ['README.md'], full=True))
-        for files in (['core/contracts/foo.rs'], ['tools/release/targets/linux.py'], None):
+        for files in (['shared/rust/contracts/foo.rs'], ['tools/release/targets/linux.py'], None):
             with patch('ci_plan.changed_files', return_value=files), self.assertRaises(ValueError):
                 ci_sections.verify_scope(proof, 'a'*40, 'b'*40)
 
@@ -287,7 +287,7 @@ class Delivery(unittest.TestCase):
         self.assertEqual(ci_audit.summarize({}, [job], 'now', 'url')['status'], 'BLOCKED')
 
     def test_snapshot_reaches_every_child_checkout(self):
-        for name in ('mobile-tests', 'mobile-ios', 'mobile-android', 'host-tests', 'rust-editor-gates',
+        for name in ('mobile-tests', 'mobile-ios', 'mobile-android', 'server-tests', 'rust-editor-gates',
                      'rust-cross-platform'):
             workflow = (ci_plan.ROOT / '.github/workflows' / (name + '.yml')).read_text()
             self.assertNotIn('  schedule:', workflow)

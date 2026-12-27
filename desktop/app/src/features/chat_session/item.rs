@@ -1,5 +1,5 @@
 //! Unified workbench item (`UnifiedChatItem`) implementing [`AgentBenchItem`]
-//! for any [`UnifiedChatConversation`] — Local host (`po-agent`), Remote Host
+//! for any [`UnifiedChatConversation`] — Local (`po-agent`), Remote computer
 //! (`russh`), Cloud Hosted (`cloud-pi`), and a cloud computer's own CLIs.
 //!
 //! All four chat backends mount inside `AgentBench` through this single item type.

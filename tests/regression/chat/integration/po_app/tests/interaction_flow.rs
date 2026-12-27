@@ -519,7 +519,7 @@ fn edit_while_sending(cx: &mut TestAppContext, refused: bool) {
 
 #[gpui::test]
 fn queue_button_sends_a_new_turn_and_a_full_queue_keeps_the_draft(cx: &mut TestAppContext) {
-    let mut caps = MachineCapabilities::remote_host(vec![]);
+    let mut caps = MachineCapabilities::remote_computer(vec![]);
     caps.supports_queue = true;
     let (chat, cx) = setup_on(cx, caps, Some(running()));
     cx.simulate_input("next");
@@ -545,7 +545,7 @@ fn queue_button_sends_a_new_turn_and_a_full_queue_keeps_the_draft(cx: &mut TestA
 
 #[gpui::test]
 fn steer_alone_does_not_enable_ordinary_sends_during_a_turn(cx: &mut TestAppContext) {
-    let mut caps = MachineCapabilities::remote_host(vec![]);
+    let mut caps = MachineCapabilities::remote_computer(vec![]);
     caps.supports_steer = true;
     let (chat, cx) = setup_on(cx, caps, Some(running()));
     cx.simulate_input("not a steer");

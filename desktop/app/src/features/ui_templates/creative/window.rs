@@ -210,8 +210,8 @@ impl Creative {
                     std::env::var_os("PUPPYONE_SCREENSHOT"),
                     std::env::var("PUPPYONE_CAPTURE_CREATIVE"),
                 ) {
-                    crate::capture::send_to_back(window);
-                    crate::capture::pump_frames(window, cx);
+                    crate::platform::views::capture::send_to_back(window);
+                    crate::platform::views::capture::pump_frames(window, cx);
                     let item = UnifiedChatItem::visual_fixture(panel == "chat", window, cx);
                     item.conversation()
                         .update(cx, |chat, cx| chat.present_creative(window, cx));
@@ -224,7 +224,8 @@ impl Creative {
                     };
                     s.styles.expanded = panel == "color" || panel == "palette";
                     s.show(state, window, cx);
-                    let _ = crate::capture::schedule(window, cx, path.into(), &panel);
+                    let _ =
+                        crate::platform::views::capture::schedule(window, cx, path.into(), &panel);
                 } else {
                     s.start_chat(window, cx);
                 }

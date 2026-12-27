@@ -30,10 +30,10 @@ BASELINE_PATH = ROOT / "tests/config/legacy-layout-baseline.json"
 CARGO = shutil.which("cargo") or str(Path.home() / (".cargo/bin/cargo.exe" if os.name == "nt" else ".cargo/bin/cargo"))
 
 # Crate root entry points that are never referenced by a parent `mod` item:
-# each crate's src/main.rs or src/lib.rs (crates live in core/, desktop/, host/,
+# each crate's src/main.rs or src/lib.rs (crates live under client/, shared/rust/, agent/, desktop/, server/,
 # and mobile/; a bare src/ is the old one-tree layout).
-CRATE_SOURCE = re.compile(r"^(?:(?:core|desktop|host(?:/modules)?|mobile)/[^/]+/)?src/")
-ROOT_ENTRY = re.compile(r"^(?:(?:core|desktop|host(?:/modules)?|mobile)/[^/]+/)?src/(?:main|lib)\.rs$")
+CRATE_SOURCE = re.compile(r"^(?:(?:(?:desktop|shared/rust|agent|server(?:/modules)?|mobile)/[^/]+|server/modules/screen/stream|server/runtime/ports|client)/)?src/")
+ROOT_ENTRY = re.compile(r"^(?:(?:(?:desktop|shared/rust|agent|server(?:/modules)?|mobile)/[^/]+|server/modules/screen/stream|server/runtime/ports|client)/)?src/(?:main|lib)\.rs$")
 
 
 def load_contract(path: Path = CONTRACT_PATH) -> dict:
@@ -125,8 +125,9 @@ def inherited_context(
 def cargo_targets(root: Path = ROOT, *, kind="test") -> dict[str, set[str]]:
     """Collect actual manifest entries. A binary root still needs a test module."""
     targets = {}
-    for directory in ("core", "desktop", "host", "host/modules", "mobile"):
-        for manifest in (root / directory).glob("*/Cargo.toml"):
+    for pattern in ("client/Cargo.toml", "server/runtime/ports/Cargo.toml", "server/modules/screen/stream/Cargo.toml", "agent/*/Cargo.toml", "shared/rust/*/Cargo.toml",
+                    "desktop/*/Cargo.toml", "server/*/Cargo.toml", "server/modules/*/Cargo.toml", "mobile/*/Cargo.toml"):
+        for manifest in root.glob(pattern):
             for target in tomllib.loads(manifest.read_text(encoding="utf-8")).get(kind, []):
                 if "path" in target:
                     path = (manifest.parent / target["path"]).resolve().relative_to(root).as_posix()
@@ -154,9 +155,9 @@ def detect_layer(
     }
 
     matched: list[str] = []
-    # 1. Check Cargo integration test target files: <core|desktop|crates>/*/tests/<prefix>*.rs or tests/<prefix>*.rs
+    # 1. Check Cargo integration test target files: <client|agent|desktop|server|crates>/*/tests/<prefix>*.rs or tests/<prefix>*.rs
     parts = rel_path.split("/")
-    in_crate = len(parts) >= 4 and parts[0] in ("core", "desktop", "host", "mobile", "crates") and parts[2] == "tests"
+    in_crate = len(parts) >= 4 and parts[0] in ("client", "agent", "shared", "desktop", "server", "mobile", "crates") and parts[2] == "tests"
     if in_crate or (parts[0] == "tests" and not ancestor_mods):
         stem = Path(parts[-1]).stem
         target_name = parts[3] if (in_crate and len(parts) > 4) else stem
@@ -175,6 +176,30 @@ def detect_layer(
     if len(matched) == 1:
         return matched[0], matched
     return None, matched
+
+
+# Desktop ships the Server binary. Only the process entry points and its
+# platform adapter compose that runtime. Business requests belong to Client.
+SERVER_ENTRY_POINTS = {
+    "desktop/app/src/main.rs": {"po_server_screen"},
+    "desktop/app/src/startup.rs": {"po_server_runtime"},
+    "desktop/app/src/features/computers/server_process.rs": {
+        "puppyone_server", "po_server_runtime", "po_server_screen",
+    },
+}
+
+
+def native_client_violations(file: dict):
+    path = file["path"]
+    if not path.startswith(("desktop/app/", "mobile/bridge/")) or file.get("verificationOnly"):
+        return
+    allowed = SERVER_ENTRY_POINTS.get(path, set())
+    for usage in file.get("clientReferences", []):
+        line, name = usage["line"], usage["name"]
+        if name in allowed or any(span["start"] <= line <= span["end"] for span in file.get("excluded", [])):
+            continue
+        yield (f"client:{path}:{line}:{name}",
+               f"{path}:{line}: use po-client Application or Access instead of {name} in the UI")
 
 
 def validate_layout(
@@ -218,6 +243,8 @@ def validate_layout(
         parts = rel_path.split("/")
         tests = f.get("tests", [])
 
+        for key, message in native_client_violations(f):
+            record(key, message)
         central = parts[0] == "tests" and len(parts) >= 5
         if central and policy.get("require_reachable_test_files", True) and rel_path not in mounted:
             record(f"orphan:{rel_path}", f"{rel_path}: no path from a crate root or Cargo test target")
@@ -298,7 +325,7 @@ def validate_layout(
             req_feat = lcfg.get("required_feature", "")
             active_feats = set(t.get("features", [])) | inherited_feats
             is_cargo_test_target = (
-                (len(parts) >= 4 and parts[0] in ("core", "desktop", "host", "mobile", "crates") and parts[2] == "tests")
+                (len(parts) >= 4 and parts[0] in ("client", "agent", "shared", "desktop", "server", "mobile", "crates") and parts[2] == "tests")
                 or (len(parts) >= 2 and parts[0] == "tests")
             )
             if central:

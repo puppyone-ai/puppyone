@@ -107,7 +107,7 @@ fn a_real_blocking_shell_profile_is_bounded_and_a_fixed_profile_is_read_again() 
 fn refreshed_shell_discovery_terminal_launch_and_runtime_readiness_use_the_same_fresh_environment()
 {
     crate::install();
-    use crate::agent::host::TerminalLaunchResolver;
+    use crate::agent::bootstrap::TerminalLaunchResolver;
     use crate::agent::runtime::tasks::CancelSignal;
     use crate::agent::runtimes::codex::codex_discovery::{
         CodexDiscoveryOptions, discover_codex_executable,

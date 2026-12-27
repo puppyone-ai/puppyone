@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 fn setup_ade_with_local_and_cloud(
     cx: &mut TestAppContext,
-    responder: crate::cloud::auth::Responder,
+    responder: po_client::cloud_access::account::Responder,
 ) -> (
     Entity<Shell>,
     &mut VisualTestContext,
@@ -42,7 +42,7 @@ fn setup_ade_with_local_and_cloud(
     std::fs::write(root.join("reports/local-only.md"), "local").unwrap();
 
     let (broker, browser, live_stream) =
-        crate::cloud::auth::responding_live_account_fixture(with_catalog(responder));
+        po_client::cloud_access::account::responding_live_account_fixture(with_catalog(responder));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(|p| p.experimental.cloud_workspace = true, cx)
@@ -79,7 +79,7 @@ fn cold_cloud_card_switch_locks_selection_shows_pending_skeleton_syncs_right_dra
     let hold_workbench = Arc::new(AtomicBool::new(false));
     let runs_fetched = Arc::new(AtomicUsize::new(0));
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new({
+    let responder: po_client::cloud_access::account::Responder = Arc::new({
         let hold = hold_workbench.clone();
         let runs_fetched = runs_fetched.clone();
         move |request| {
@@ -259,7 +259,7 @@ fn cold_cloud_card_switch_locks_selection_shows_pending_skeleton_syncs_right_dra
 fn warm_roundtrip_reuses_workspace_pool_and_retained_tree_at_zero_ms(cx: &mut TestAppContext) {
     let prepare_calls = Arc::new(AtomicUsize::new(0));
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new({
+    let responder: po_client::cloud_access::account::Responder = Arc::new({
         let prepare_calls = prepare_calls.clone();
         move |request| {
             if request.path.ends_with("/repository-context") {
@@ -372,7 +372,7 @@ fn speculative_prewarm_warms_cloud_machine_silently_without_disrupting_active_co
 ) {
     let prepare_calls = Arc::new(AtomicUsize::new(0));
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new({
+    let responder: po_client::cloud_access::account::Responder = Arc::new({
         let prepare_calls = prepare_calls.clone();
         move |request| {
             if request.path.ends_with("/repository-context") {
@@ -447,13 +447,13 @@ fn exhausted_prewarm_only_prompts_for_foreground_creation_and_keeps_manual_retry
     cx: &mut TestAppContext,
 ) {
     use crate::app::agent_bench::CloudConnectionState;
-    use crate::cloud::auth::Error;
+    use po_client::cloud_access::account::Error;
     use crate::features::cloud::CreatingCloudMachine;
     use crate::ui::components::ComputerShape;
     let calls = Arc::new(AtomicUsize::new(0));
     let starts = calls.clone();
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+    let responder: po_client::cloud_access::account::Responder = Arc::new(move |request| {
         if request.path.ends_with("/workbench") {
             starts.fetch_add(1, Ordering::SeqCst);
             return Err(Error::Response(
@@ -529,10 +529,10 @@ fn a_submit_can_join_a_typing_wake_but_only_its_current_card_can_request_hours(
     let calls = Arc::new(AtomicUsize::new(0));
     let starts = calls.clone();
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+    let responder: po_client::cloud_access::account::Responder = Arc::new(move |request| {
         if request.path.ends_with("/workbench") {
             starts.fetch_add(1, Ordering::SeqCst);
-            return Err(crate::cloud::auth::Error::Response(
+            return Err(po_client::cloud_access::account::Error::Response(
                 402,
                 Some("workbench_hours_exhausted"),
                 Default::default(),
@@ -574,7 +574,7 @@ fn a_submit_can_join_a_typing_wake_but_only_its_current_card_can_request_hours(
             } {
                 s.agent_bench_event(
                     &AgentBenchEvent::CloudComputeIntent {
-                        root: crate::workspace::machine::ConnectionTarget::cloud_tab_root(
+                        root: po_client::application::computers::ConnectionTarget::cloud_tab_root(
                             "project-a",
                         ),
                         submit,
@@ -631,7 +631,7 @@ fn check_history_compute_demand(cx: &mut TestAppContext, home: bool) {
 
     let workbench_calls = Arc::new(AtomicUsize::new(0));
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new({
+    let responder: po_client::cloud_access::account::Responder = Arc::new({
         let workbench_calls = workbench_calls.clone();
         move |request| {
             if request.path.ends_with("/workbench") {
@@ -765,7 +765,7 @@ fn check_history_compute_demand(cx: &mut TestAppContext, home: bool) {
 fn typing_intent_wakes_sleeping_cloud_compute_silently_in_background(cx: &mut TestAppContext) {
     let workbench_calls = Arc::new(AtomicUsize::new(0));
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new({
+    let responder: po_client::cloud_access::account::Responder = Arc::new({
         let workbench_calls = workbench_calls.clone();
         move |request| {
             if request.path.ends_with("/workbench") {
@@ -808,7 +808,8 @@ fn typing_intent_wakes_sleeping_cloud_compute_silently_in_background(cx: &mut Te
     assert_eq!(workbench_calls.load(Ordering::SeqCst), 0);
 
     // Simulate debounced TypingIntent emitted by UnifiedChatConversation.
-    let cloud_root = crate::workspace::machine::ConnectionTarget::cloud_tab_root("project-a");
+    let cloud_root =
+        po_client::application::computers::ConnectionTarget::cloud_tab_root("project-a");
     view.update_in(cx, |s, w, cx| {
         s.agent_bench_event(
             &crate::features::agent_bench::AgentBenchEvent::CloudComputeIntent {
@@ -844,7 +845,7 @@ fn stale_ide_home_request_cannot_cover_ade_or_wake_a_saved_cloud_chat(cx: &mut T
     let workbench_calls = Arc::new(AtomicUsize::new(0));
     let runs_fetched = Arc::new(AtomicUsize::new(0));
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new({
+    let responder: po_client::cloud_access::account::Responder = Arc::new({
         let workbench_calls = workbench_calls.clone();
         let runs_fetched = runs_fetched.clone();
         move |request| {

@@ -9,10 +9,10 @@ publish = false
 doctest = false
 
 [dependencies]
-po-contracts = { path = "../../core/contracts" }
-po-platform = { path = "../../core/platform" }
-po-theme = { path = "../../core/theme" }
-po-workspace = { path = "../../core/workspace" }
+po-contracts = { path = "../../shared/rust/contracts" }
+po-platform = { path = "../../shared/rust/platform" }
+po-theme = { path = "../../shared/rust/theme" }
+po-client = { path = "../../client" }
 po-ui = { path = "../ui" }
 async-channel = "2"
 base64 = "0.22"
@@ -69,9 +69,10 @@ objc2-web-kit = { version = "=0.3.2", default-features = false, features = ["std
 gpui-pre-apple = { version = "=0.3.9", features = ["font-kit"] }
 
 [dev-dependencies]
+po-server-runtime = { path = "../../server/runtime", features = ["test-support"] }
 # Its tests open fixture workspaces and PDFs.
-po-platform = { path = "../../core/platform", features = ["test-support"] }
-po-workspace = { path = "../../core/workspace", features = ["test-support"] }
+po-platform = { path = "../../shared/rust/platform", features = ["test-support"] }
+po-client = { path = "../../client", features = ["test-support"] }
 # Tests read which script cascade the editor's text asked for.
 po-ui = { path = "../ui", features = ["test-support"] }
 gpui-kit = { version = "=0.8.0", features = ["test-support"] }
@@ -80,10 +81,10 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [features]
-dev-capture = ["gpui-kit/test-support", "po-platform/dev-capture", "po-workspace/dev-capture", "po-ui/dev-capture"]
+dev-capture = ["gpui-kit/test-support", "po-platform/dev-capture", "po-client/dev-capture", "po-ui/dev-capture"]
 # The window's tests reach into the editors.
-test-support = ["po-ui/test-support", "po-workspace/test-support"]
-native-probes = ["dev-capture", "po-platform/native-probes", "po-workspace/native-probes", "po-ui/native-probes"]
+test-support = ["po-ui/test-support", "po-client/test-support"]
+native-probes = ["dev-capture", "po-platform/native-probes", "po-client/native-probes", "po-ui/native-probes"]
 perf-bench = ["po-contracts/perf-bench"]
 
 [[test]]

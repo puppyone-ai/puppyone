@@ -431,7 +431,7 @@ impl WindowChrome {
         let mut project = vec![];
         let screen = cloud.screen.read(cx);
         if screen.entry_available(cx) {
-            use crate::features::cloud::ScreenState;
+            use crate::features::screen::ScreenState;
             let dot = match screen.state(cx) {
                 ScreenState::Running => Some(t.success),
                 ScreenState::Provisioning => Some(t.warning),
@@ -630,7 +630,7 @@ impl WindowChrome {
     fn project_item(
         &self,
         index: usize,
-        item: crate::workspace::cloud::catalog::Item,
+        item: po_client::cloud_access::catalog::Item,
         current: bool,
         copied: Option<&(String, std::time::Instant)>,
         t: Theme,
@@ -700,7 +700,7 @@ impl WindowChrome {
 #[derive(Clone, Debug, PartialEq)]
 enum GroupKind {
     Local,
-    Organization(crate::workspace::cloud::machines::OrganizationMembership),
+    Organization(po_client::cloud_access::organizations::OrganizationMembership),
     Cloud,
 }
 struct Group {
@@ -718,7 +718,7 @@ enum MenuPlace {
 /// orders them, then Cloud projects whose space is not known yet.
 fn groups_by_place(
     items: &[Item],
-    spaces: &[crate::workspace::cloud::machines::OrganizationMembership],
+    spaces: &[po_client::cloud_access::organizations::OrganizationMembership],
 ) -> Vec<Group> {
     let (local, cloud): (Vec<Item>, Vec<Item>) =
         items.iter().cloned().partition(|i| i.local_path.is_some());

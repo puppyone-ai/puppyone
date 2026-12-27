@@ -1,7 +1,7 @@
 //! What the window's owners ask of it: their events routed to the window
 //! and to each other.
 use super::super::*;
-pub(in crate::app) use po_client::features::cloud::wake_policy::{
+pub(in crate::app) use po_client::application::account::wake_policy::{
     ComputePlaneSnapshot, ComputeSurface, WakeDecision, WakeReason, decide_wake,
 };
 
@@ -230,10 +230,10 @@ impl Shell {
             ChromeEvent::OpenItem(item) => self.open_item(item, window, cx),
             ChromeEvent::OpenProject(path) => self.open_project(path.clone(), window, cx),
             ChromeEvent::RefreshCatalog => self.refresh_cloud_catalog(true, cx),
-            ChromeEvent::HostTool(tool) => {
+            ChromeEvent::ComputerTool(tool) => {
                 let tool = *tool;
                 self.sidebar
-                    .update(cx, |s, cx| s.toggle_host_tool(tool, window, cx));
+                    .update(cx, |s, cx| s.toggle_computer_tool(tool, window, cx));
             }
             ChromeEvent::Navigate(navigate) => self.navigate(navigate.clone(), window, cx),
             // The project rail takes room from the panes.
@@ -255,13 +255,11 @@ impl Shell {
             .update(cx, |s, cx| s.open_billing(intent, None, cx));
     }
     fn open_screen_billing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::{
-            features::{
-                hosts,
-                settings::{BillingIntent, Page},
-            },
-            workspace::machine::ConnectionTarget,
+        use crate::features::{
+            computers,
+            settings::{BillingIntent, Page},
         };
+        use po_client::application::computers::ConnectionTarget;
         if !crate::features::flags::payments_enabled(&self.prefs.store, cx) {
             self.open_settings(Page::Account, window, cx);
             return;
@@ -272,7 +270,7 @@ impl Shell {
         };
         let name = match &target {
             ConnectionTarget::Local => return,
-            ConnectionTarget::Remote(device) => hosts::current(cx)
+            ConnectionTarget::Remote(device) => computers::current(cx)
                 .and_then(|h| h.other_device(device).map(|d| h.device_label(d)))
                 .unwrap_or_else(|| crate::localization::t("hosts.settings.others").to_owned()),
             ConnectionTarget::Cloud(project) => self.resolve_cloud_computer_identity(project, cx).0,
@@ -400,7 +398,7 @@ impl Shell {
             sessions::Machine::Remote(_)
         );
         let enabled = if device {
-            crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
+            crate::features::flags::personal_computers_available(cx)
         } else {
             crate::features::flags::cloud_enabled(&self.prefs.store, cx)
         };
@@ -581,7 +579,7 @@ impl Shell {
     /// folder, or a Cloud project (`selectCloudProject`).
     pub(in crate::app) fn open_item(
         &mut self,
-        item: &crate::workspace::cloud::catalog::Item,
+        item: &po_client::cloud_access::catalog::Item,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -816,7 +814,7 @@ impl Shell {
                     return;
                 };
                 let target = crate::app::cloud_agents_ui::AddTarget::Chat(
-                    crate::workspace::cloud::chat_apps::Platform::Slack,
+                    po_client::cloud_access::chat_apps::Platform::Slack,
                 );
                 self.cloud.update(cx, |c, cx| {
                     c.open_agents_add_for_project(id.clone(), name, Some(target), window, cx)
@@ -830,7 +828,7 @@ impl Shell {
                 .update(cx, |c, cx| c.open_create_space(window, cx)),
             DialogEvent::RequestSignIn => self.cloud.update(cx, |c, cx| {
                 if crate::features::cloud::account::has_account(cx)
-                    && crate::features::hosts::read(cx).is_some_and(|catalog| catalog.reauth)
+                    && crate::features::computers::read(cx).is_some_and(|catalog| catalog.reauth)
                 {
                     c.open_ade_sign_in(window_cloud::sign_in::Reason::VerifyAccess, window, cx);
                 } else {
@@ -838,18 +836,18 @@ impl Shell {
                 }
             }),
             DialogEvent::AddSharedFolder => {
-                if crate::features::flags::host_devices_enabled(&self.prefs.store, cx) {
+                if crate::features::flags::personal_computers_available(cx) {
                     self.cloud
                         .update(cx, |c, cx| c.choose_shared_folder(window, cx));
                 }
             }
             DialogEvent::FolderSharing { folder, name } => {
-                let target = super::super::host_sharing::Target::Settings {
+                let target = super::super::computer_sharing::Target::Settings {
                     folder: folder.clone(),
                     name: name.clone(),
                 };
                 self.cloud
-                    .update(cx, |c, cx| c.open_host_sharing(target, false, window, cx));
+                    .update(cx, |c, cx| c.open_computer_sharing(target, false, window, cx));
             }
             DialogEvent::Closed => self.frame.focus.focus(window, cx),
             DialogEvent::Error(error) => {
@@ -1194,15 +1192,15 @@ impl Shell {
         if self.file_mode() {
             return;
         }
-        let resolved = crate::features::hosts::current(cx)
+        let resolved = crate::features::computers::current(cx)
             .and_then(|c| c.remote_folder_for(&device_id, folder_id.as_deref()));
         let Some((remote, name)) = resolved else {
             self.session
                 .project
                 .update(cx, |p, _| p.record.pending_create = None);
             // Ensure catalog refreshes in case the remote folder list was not yet loaded.
-            let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
-            crate::features::hosts::global(cx)
+            let enabled = crate::features::flags::personal_computers_available(cx);
+            crate::features::computers::global(cx)
                 .update(cx, |c, cx| c.ensure(enabled, true, true, cx));
             return;
         };
@@ -1244,26 +1242,24 @@ impl Shell {
     /// Reconciles remote computer session statuses from the Cloud status table
     /// when the user expands a remote computer in the sidebar. Opens ZERO SSH
     /// tunnels so computers with >16 shared folders never hit `MAX_TUNNELS_PER_DEVICE`.
-    /// Only the active path loads its history over the Host connection.
+    /// Only the active path loads its history over the Server connection.
     fn sync_remote_sessions(&mut self, _device_id: String, cx: &mut Context<Self>) {
-        if self.file_mode() || !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
-        {
+        if self.file_mode() || !crate::features::flags::personal_computers_available(cx) {
             return;
         }
-        crate::features::hosts::host_status_feed(cx).update(cx, |f, cx| {
-            f.reconcile_now(cx);
-        });
+        crate::features::computers::server_status_feed(cx).update(cx, |f, _| f.reconcile_now());
     }
 
-    /// Keeps `HostCatalog` and `HostStatusFeed` (P3/P5 SSE + reconcile) running
-    /// whenever `host_devices_enabled` is on and the user is signed in.
-    fn ensure_host_status_feed(&mut self, cx: &mut Context<Self>) {
-        let enabled = crate::features::flags::host_devices_enabled(&self.prefs.store, cx);
-        crate::features::hosts::discover(enabled, false, cx);
-        crate::features::hosts::host_status_feed(cx).update(cx, |f, cx| f.ensure(enabled, cx));
+    /// Keeps `DesktopComputerDirectory` and `ServerStatusFeed` (P3/P5 SSE + reconcile) running
+    /// whenever `personal_computers_available` is on and the user is signed in.
+    fn ensure_server_status_feed(&mut self, cx: &mut Context<Self>) {
+        let enabled = crate::features::flags::personal_computers_available(cx);
+        crate::features::computers::discover(&self.prefs.store, false, cx);
+        crate::features::computers::server_status_feed(cx)
+            .update(cx, |f, cx| f.ensure(enabled, cx));
     }
 
-    /// Attaches the zero-latency Chat Plane and probes Cloud Computer Host
+    /// Attaches the zero-latency Chat Plane and probes Cloud Computer Server
     /// sessions for `project_id` with ZERO sandbox/compute wake.
     pub(in crate::app) fn sync_cloud_sessions(
         &mut self,
@@ -1607,15 +1603,15 @@ impl Shell {
             }
         })
         .detach();
-        self.ensure_host_status_feed(cx);
+        self.ensure_server_status_feed(cx);
         let prefs = self.prefs.store.clone();
-        cx.observe(&prefs, |s, _, cx| s.ensure_host_status_feed(cx))
+        cx.observe(&prefs, |s, _, cx| s.ensure_server_status_feed(cx))
             .detach();
-        let host_link = crate::features::hosts::host_link(cx);
-        cx.observe(&host_link, |s, _, cx| s.ensure_host_status_feed(cx))
+        let local_server = crate::features::computers::local_server(cx);
+        cx.observe(&local_server, |s, _, cx| s.ensure_server_status_feed(cx))
             .detach();
         crate::features::cloud::account::observe(window, cx, |s, _, cx| {
-            s.ensure_host_status_feed(cx);
+            s.ensure_server_status_feed(cx);
         })
         .detach();
     }
@@ -1730,14 +1726,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::workspace::hosts::protocol::Capability;
+        use po_client::server_access::protocol::Capability;
         let need = if new_chat {
             Capability::Agent
         } else {
             Capability::Read
         };
-        if !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
-            || crate::features::hosts::current(cx)
+        if !crate::features::flags::personal_computers_available(cx)
+            || crate::features::computers::current(cx)
                 .and_then(|c| {
                     let host = c.other_device(device)?;
                     c.reachable(host, cx).then_some(())?;
@@ -1851,8 +1847,8 @@ impl Shell {
             } => {
                 if self.active_context(cx).is_current(*generation)
                     && super::super::cloud_authority::account_key(cx).as_ref() == Some(authority)
-                    && crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
-                    && crate::features::hosts::current(cx)
+                    && crate::features::flags::personal_computers_available(cx)
+                    && crate::features::computers::current(cx)
                         .and_then(|c| c.other_device(device))
                         .is_some()
                 {
@@ -1922,7 +1918,7 @@ impl Shell {
                         });
                     }
                     sessions::Machine::Remote(device_id) => {
-                        let Some(host) = crate::features::hosts::current(cx)
+                        let Some(host) = crate::features::computers::current(cx)
                             .and_then(|catalog| catalog.other_device(device_id))
                         else {
                             return;
@@ -2120,7 +2116,9 @@ impl Shell {
                     return;
                 }
                 if let Some(project_id) =
-                    crate::workspace::machine::ConnectionTarget::cloud_project_from_tab_root(root)
+                    po_client::application::computers::ConnectionTarget::cloud_project_from_tab_root(
+                        root,
+                    )
                 {
                     let rows = &self.explorer.session.read(cx).tree().rows;
                     if let Some(rel_path) = resolve_cloud_agent_file_relative(&clean, rows) {
@@ -2230,7 +2228,7 @@ impl Shell {
                 }
                 if self.is_agent_view(cx) && !self.agent.sessions.read(cx).has_pending_card() {
                     if let Some(project_id) =
-                        crate::workspace::machine::ConnectionTarget::cloud_project_from_tab_root(
+                        po_client::application::computers::ConnectionTarget::cloud_project_from_tab_root(
                             root,
                         )
                     {
@@ -2278,7 +2276,9 @@ impl Shell {
                     return;
                 }
                 if let Some(project_id) =
-                    crate::workspace::machine::ConnectionTarget::cloud_project_from_tab_root(root)
+                    po_client::application::computers::ConnectionTarget::cloud_project_from_tab_root(
+                        root,
+                    )
                 {
                     let reason = if *submit {
                         WakeReason::Submit
@@ -2582,7 +2582,7 @@ impl Shell {
                 .read(cx)
                 .machine_visible(&sessions::Machine::cloud(&project))
         {
-            use crate::workspace::cloud::opening::{Failure, Recovery};
+            use po_client::cloud_access::opening::{Failure, Recovery};
             let failure = Failure::new("project-access-denied", Recovery::None);
             self.cloud
                 .update(cx, |c, cx| c.show_recovery(project, failure, cx));
@@ -2753,15 +2753,15 @@ impl Shell {
         let sessions::Machine::Remote(device_id) = self.active_context(cx).machine().clone() else {
             return;
         };
-        let catalog = crate::features::hosts::current(cx);
+        let catalog = crate::features::computers::current(cx);
         let Some((catalog, device)) = catalog.and_then(|c| Some((c, c.other_device(&device_id)?)))
         else {
             // A failed refresh keeps all previous rows. Once a loaded catalog
             // no longer has this peer, an earlier network error cannot keep
             // the window bound to it.
             if catalog.is_some()
-                || crate::features::hosts::read(cx).is_some_and(|c| c.reauth)
-                || !crate::features::flags::host_devices_enabled(&self.prefs.store, cx)
+                || crate::features::computers::read(cx).is_some_and(|c| c.reauth)
+                || !crate::features::flags::personal_computers_available(cx)
             {
                 self.show_remote_machine(&device_id, window, cx);
                 let root = self
@@ -2783,7 +2783,7 @@ impl Shell {
             .workspace()
             .and_then(|ws| ws.remote_target())
         else {
-            // A tile opened before its Host finished signing in can now
+            // A tile opened before its Server finished signing in can now
             // enter home. Never substitute it for a revoked/remembered Path.
             let selected = self
                 .agent
@@ -2913,7 +2913,7 @@ impl Shell {
             Err(error) => self.show_error(error, cx),
         }
         // What the folder allows can change on its computer at any time.
-        crate::features::hosts::global(cx).update(cx, |h, cx| h.ensure(true, true, true, cx));
+        crate::features::computers::global(cx).update(cx, |h, cx| h.ensure(true, true, true, cx));
         cx.notify();
     }
     /// Switch to a remembered project (`onSelectProject`).
@@ -2947,7 +2947,7 @@ impl Shell {
     }
     /// `useHomepageCloudProjects`: load or revalidate the account catalog.
     pub(in crate::app) fn refresh_cloud_catalog(&mut self, retry: bool, cx: &mut Context<Self>) {
-        self.cloud.update(cx, |c, cx| c.refresh_catalog(retry, cx));
+        self.cloud.update(cx, |c, cx| c.refresh_computers(retry, cx));
     }
 }
 
@@ -3389,10 +3389,10 @@ impl Shell {
         // the PuppyOne compute wallet (throttled at 15 s).
         self.cloud.update(cx, |c, cx| c.probe(cx));
         crate::features::model_connections::refresh_managed(false, cx);
-        if crate::features::flags::host_devices_enabled(&self.prefs.store, cx) {
-            self.ensure_host_status_feed(cx);
-            crate::features::hosts::host_status_feed(cx).update(cx, |f, cx| f.reconcile_now(cx));
-            crate::features::hosts::request_status_snapshot(cx);
+        if crate::features::flags::personal_computers_available(cx) {
+            self.ensure_server_status_feed(cx);
+            crate::features::computers::server_status_feed(cx).update(cx, |f, _| f.reconcile_now());
+            crate::features::computers::request_status_snapshot(cx);
         }
         // Focus revalidation complements the bound file's subscription.
         if self.file_mode() {

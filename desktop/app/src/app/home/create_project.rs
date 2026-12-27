@@ -18,8 +18,8 @@ use crate::{
         components::{Dialog, Icon, Switch},
         form_input::{InputEvent, TextInput},
     },
-    workspace::cloud::sandbox::SandboxSettings,
 };
+use po_client::cloud_access::computers::sandbox::SandboxSettings;
 use std::path::Path;
 
 /// `PROJECT_NAME_MAX_LENGTH`.
@@ -103,7 +103,7 @@ pub(in crate::app) fn audiences(devices: bool, teams: usize) -> Vec<Audience> {
 }
 /// The team spaces a project can start in, `(id, name)`.
 pub(in crate::app) fn creatable_teams(
-    spaces: &[crate::workspace::cloud::machines::OrganizationMembership],
+    spaces: &[po_client::cloud_access::organizations::OrganizationMembership],
 ) -> Vec<(String, String)> {
     spaces
         .iter()
@@ -126,13 +126,13 @@ fn operation(current: &mut Option<(String, String)>, space: &str, name: &str) ->
 /// What stopped a Cloud project's creation.
 enum CloudCreateError {
     /// The project was not made.
-    Project(crate::workspace::cloud::services::Error),
+    Project(po_client::cloud_access::services::Error),
     /// The project was made; its Cloud Computer choice was not saved.
     Computer,
 }
 /// What the server's answer means to the person creating it.
-fn create_error(error: &crate::workspace::cloud::services::Error) -> String {
-    use crate::workspace::cloud::services::Error;
+fn create_error(error: &po_client::cloud_access::services::Error) -> String {
+    use po_client::cloud_access::services::Error;
     match error {
         Error::Status(401) => tr("cloud.auth.signInRequired").into(),
         Error::ProjectLimitReached => tr("cloud.catalog.projectLimitReached").into(),
@@ -599,7 +599,7 @@ impl Homepage {
                             create.error = Some(create_error(&error));
                             if matches!(
                                 error,
-                                crate::workspace::cloud::services::Error::ProjectLimitReached
+                                po_client::cloud_access::services::Error::ProjectLimitReached
                             ) {
                                 cx.emit(HomeEvent::ProjectLimit(selected));
                             }

@@ -172,7 +172,7 @@ impl UnifiedChatConversation {
     }
 
     /// Creates a unified chat conversation backed by [`UnifiedSessionController`]
-    /// over any [`AgentSessionPort`] (Cloud Hosted, cloud computer, Remote Host).
+    /// over any [`AgentSessionPort`] (Cloud Hosted, cloud computer, Remote computer).
     pub fn new(
         controller: UnifiedSessionController,
         changes: async_channel::Receiver<()>,

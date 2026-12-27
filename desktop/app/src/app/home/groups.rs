@@ -10,7 +10,7 @@
 //! spaces lead, then the computers on this computer, then the other
 //! computers, and the plain folders last, quietly.
 use crate::localization::t as tr;
-use crate::workspace::cloud::{catalog::Item, machines::OrganizationMembership};
+use po_client::cloud_access::{catalog::Item, organizations::OrganizationMembership};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::app) enum GroupId {
@@ -49,7 +49,7 @@ impl GroupId {
 /// no drop: files reach a Cloud computer only by uploading them there.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) enum DropAction {
-    /// Open it to my other computers (the confirmed Host sharing).
+    /// Open it to my other computers (the confirmed Server sharing).
     ShareDevices,
 }
 /// `dropTarget`: present only for a trusted in-page drag.

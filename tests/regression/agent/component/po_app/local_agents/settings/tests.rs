@@ -39,53 +39,54 @@ fn native_settings_share_initial_work_and_reopened_windows_reuse_cache_while_ref
     let cancelled = Arc::new(AtomicBool::new(false));
     let observed_cancel = cancelled.clone();
     let (release, gates) = async_channel::unbounded::<()>();
-    let (host, events) = crate::features::hosts::adapt_installation_host_factory(move || {
-        let count = count.clone();
-        InstallationService::new(
-            DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
-            Rc::new(move |signal| {
-                let n = count.fetch_add(1, Ordering::SeqCst) + 1;
-                let gate = gates.clone();
-                let observed = observed_cancel.clone();
-                signal.on_cancel(move || observed.store(true, Ordering::SeqCst));
-                Box::pin(async move {
-                    gate.recv().await.unwrap();
-                    Ok(ResolutionContext {
-                        environment: Default::default(),
-                        environment_source: n.to_string(),
-                        environment_complete: true,
-                        environment_reason_code: None,
-                        executable_search: SearchContext::default(),
-                        signal: Some(signal),
+    let (host, events) =
+        crate::features::computers::adapt_installation_discovery_factory(move || {
+            let count = count.clone();
+            InstallationService::new(
+                DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
+                Rc::new(move |signal| {
+                    let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+                    let gate = gates.clone();
+                    let observed = observed_cancel.clone();
+                    signal.on_cancel(move || observed.store(true, Ordering::SeqCst));
+                    Box::pin(async move {
+                        gate.recv().await.unwrap();
+                        Ok(ResolutionContext {
+                            environment: Default::default(),
+                            environment_source: n.to_string(),
+                            environment_complete: true,
+                            environment_reason_code: None,
+                            executable_search: SearchContext::default(),
+                            signal: Some(signal),
+                        })
                     })
-                })
-            }),
-            Rc::new(|definition, context| {
-                Box::pin(async move {
-                    Ok(
-                        if definition.id == "claude"
-                            || (context.environment_source != "1" && definition.id == "codex")
-                        {
-                            Observation::Found {
-                                candidate: Box::new(ResolvedCandidate {
-                                    executable_path: format!("/fixture/{}", definition.id),
-                                    source: "fixture".into(),
-                                    ..Default::default()
-                                }),
-                                reason_code: None,
-                            }
-                        } else {
-                            Observation::NotFound {
-                                reason_code: "not-found".into(),
-                            }
-                        },
-                    )
-                })
-            }),
-            Rc::new(crate::clock::now_ms),
-            None,
-        )
-    });
+                }),
+                Rc::new(|definition, context| {
+                    Box::pin(async move {
+                        Ok(
+                            if definition.id == "claude"
+                                || (context.environment_source != "1" && definition.id == "codex")
+                            {
+                                Observation::Found {
+                                    candidate: Box::new(ResolvedCandidate {
+                                        executable_path: format!("/fixture/{}", definition.id),
+                                        source: "fixture".into(),
+                                        ..Default::default()
+                                    }),
+                                    reason_code: None,
+                                }
+                            } else {
+                                Observation::NotFound {
+                                    reason_code: "not-found".into(),
+                                }
+                            },
+                        )
+                    })
+                }),
+                Rc::new(crate::clock::now_ms),
+                None,
+            )
+        });
     let store = cx.update(|cx| discovery::install(host, events, cx));
     let prefs = cx.new(|_| PreferencesStore::memory());
     let first = cx.add_window(|window, cx| AgentSettings::new(prefs.clone(), window, cx));
@@ -158,46 +159,47 @@ fn native_settings_show_fast_evidence_while_siblings_wait_and_view_closure_does_
     }
     let calls = Arc::new(AtomicUsize::new(0));
     let count = calls.clone();
-    let (host, events) = crate::features::hosts::adapt_installation_host_factory(move || {
-        InstallationService::new(
-            DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
-            Rc::new(|signal| {
-                Box::pin(async {
-                    Ok(ResolutionContext {
-                        environment: Default::default(),
-                        environment_source: "test".into(),
-                        environment_complete: true,
-                        environment_reason_code: None,
-                        executable_search: SearchContext::default(),
-                        signal: Some(signal),
+    let (host, events) =
+        crate::features::computers::adapt_installation_discovery_factory(move || {
+            InstallationService::new(
+                DEFAULT_LOCAL_AGENT_INSTALLATION_REGISTRY.clone(),
+                Rc::new(|signal| {
+                    Box::pin(async {
+                        Ok(ResolutionContext {
+                            environment: Default::default(),
+                            environment_source: "test".into(),
+                            environment_complete: true,
+                            environment_reason_code: None,
+                            executable_search: SearchContext::default(),
+                            signal: Some(signal),
+                        })
                     })
-                })
-            }),
-            Rc::new(move |definition, _| {
-                count.fetch_add(1, Ordering::SeqCst);
-                let gate = gates[&definition.id].clone();
-                Box::pin(async move {
-                    gate.recv().await.unwrap();
-                    Ok(if definition.id == "hermes" {
-                        Observation::Found {
-                            candidate: Box::new(ResolvedCandidate {
-                                executable_path: "/fixture/hermes".into(),
-                                source: "fixture".into(),
-                                ..Default::default()
-                            }),
-                            reason_code: None,
-                        }
-                    } else {
-                        Observation::NotFound {
-                            reason_code: "not-found".into(),
-                        }
+                }),
+                Rc::new(move |definition, _| {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let gate = gates[&definition.id].clone();
+                    Box::pin(async move {
+                        gate.recv().await.unwrap();
+                        Ok(if definition.id == "hermes" {
+                            Observation::Found {
+                                candidate: Box::new(ResolvedCandidate {
+                                    executable_path: "/fixture/hermes".into(),
+                                    source: "fixture".into(),
+                                    ..Default::default()
+                                }),
+                                reason_code: None,
+                            }
+                        } else {
+                            Observation::NotFound {
+                                reason_code: "not-found".into(),
+                            }
+                        })
                     })
-                })
-            }),
-            Rc::new(crate::clock::now_ms),
-            None,
-        )
-    });
+                }),
+                Rc::new(crate::clock::now_ms),
+                None,
+            )
+        });
     let store = cx.update(|cx| discovery::install(host, events, cx));
     let prefs = cx.new(|_| PreferencesStore::memory());
     let first = cx.add_window(|window, cx| AgentSettings::new(prefs.clone(), window, cx));
@@ -262,10 +264,11 @@ fn native_windows_settle_a_panicking_discovery_factory_without_inventing_absence
     cx.executor().allow_parking();
     cx.update(gpui_kit::init);
     let (release, wait) = std::sync::mpsc::channel();
-    let (host, events) = crate::features::hosts::adapt_installation_host_factory(move || {
-        wait.recv().unwrap();
-        panic!("injected factory failure");
-    });
+    let (host, events) =
+        crate::features::computers::adapt_installation_discovery_factory(move || {
+            wait.recv().unwrap();
+            panic!("injected factory failure");
+        });
     let store = cx.update(|cx| discovery::install(host, events, cx));
     let prefs = cx.new(|_| PreferencesStore::memory());
     let first = cx.add_window(|window, cx| AgentSettings::new(prefs.clone(), window, cx));

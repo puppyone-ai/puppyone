@@ -8,9 +8,9 @@ import ChatInputArea, {
   type AccessOption,
 } from '@/components/chat/ChatInputArea';
 import { useAgentWorkspace } from '@/features/agent/runtime/useAgentWorkspace';
-import type { WebAgentController, AgentWorkspaceState } from '../runtime/controller';
+import type { WebAgentController, AgentWorkspaceState } from '@/client/application/agent/controller';
 import { projectRunMessages } from '@/features/agent/runtime/projection';
-import { runActive, runStopping } from '@/features/agent/runtime/types';
+import { runActive, runStopping } from '@/client/application/agent/types';
 import { AgentRunNotice } from '@/features/agent/components/AgentRunNotice';
 import { refreshAllContentNodes, refreshProjectHistory } from '@/lib/hooks/useData';
 import { useMention } from '@/lib/hooks/useMention';
@@ -22,7 +22,7 @@ import { AgentRuntimeHeader } from './AgentRuntimeHeader';
 import { AgentSettingsPanel } from './AgentSettingsPanel';
 import { useConversationScroll } from './useConversationScroll';
 
-import { type Tool as DbTool } from '@/lib/mcpApi';
+import { type Tool as DbTool } from '@/client/application/access/mcp';
 
 interface ChatRuntimeViewProps {
   availableTools: AccessOption[];

@@ -8,7 +8,7 @@
  *   members who may manage the machine; keys newer clients added survive.
  */
 import { useEffect, useRef } from 'react';
-import { projectAllows, updateProject, type ProjectAppearance, type ProjectInfo } from '@/lib/projectsApi';
+import { projectAllows, updateProject, type ProjectAppearance, type ProjectInfo } from '@/client/application/projects/catalog';
 import { identityFromAppearance, identityToAppearance, sameLook } from '../computer/cloudAppearance';
 import type { AdeLibraryStore } from './libraryStore';
 

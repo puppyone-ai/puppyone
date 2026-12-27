@@ -99,7 +99,7 @@ fn a_failed_cloud_import_offers_storage_only_on_a_fresh_owner_read_without_auto_
     let reads = Arc::new(AtomicUsize::new(0));
     let usage = reads.clone();
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+    let responder: po_client::cloud_access::account::Responder = Arc::new(move |request| {
         let path = request.path.as_str();
         if path.ends_with("/projects/") {
             return Ok(serde_json::json!({"code":0,"data":[{
@@ -124,7 +124,8 @@ fn a_failed_cloud_import_offers_storage_only_on_a_fresh_owner_read_without_auto_
         assert!(!path.contains("/checkout"));
         base(request)
     });
-    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(responder);
+    let (broker, browser, _live) =
+        po_client::cloud_access::account::responding_live_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store

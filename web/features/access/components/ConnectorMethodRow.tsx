@@ -2,8 +2,8 @@
 
 import { useState, type ReactNode } from 'react';
 import { StatusIndicator } from '@/components/ui/StatusDot';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
-import { getAccessProviderMethodMeta, isCliProvider, isMcpProvider, normalizeConnectorProvider } from '@/lib/accessProviderRegistry';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
+import { getAccessProviderMethodMeta, isCliProvider, isMcpProvider, normalizeConnectorProvider } from '@/client/application/access/providers';
 import { T } from '@/features/access/lib/tokens';
 import { STATUS_COLORS, STATUS_LABEL } from '@/features/access/lib/constants';
 import { isGitBuiltinProvider } from '@/features/access/lib/format';

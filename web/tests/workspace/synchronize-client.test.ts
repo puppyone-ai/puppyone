@@ -1,11 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createSynchronizeApi, type CloudTransport } from '../../packages/cloud-core/src';
+import { describe, expect, it } from 'vitest';
+import { transport } from './cloudTransport';
+import { createSynchronizeApi } from '../../packages/cloud-core/src';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-function transport() {
-  return { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() };
-}
 
 describe('canonical Synchronize client', () => {
   it('uses one canonical binding identity for create/list/edit/run/pause/delete', async () => {
@@ -14,7 +12,7 @@ describe('canonical Synchronize client', () => {
     t.post.mockResolvedValue({ binding, execution_result: { synchronize_binding_id: binding.id, synchronize_run_id: 'run' } });
     t.get.mockResolvedValue([binding]);
     t.patch.mockResolvedValue(binding);
-    const api = createSynchronizeApi(t as CloudTransport);
+    const api = createSynchronizeApi(t);
     const body = { project_id: 'project/1', provider: 'url', config: { source: { metadata: { connection_id: 'unchanged' } } } };
     await api.createSynchronizeBinding(body);
     expect(t.post).toHaveBeenCalledWith('/api/v1/synchronize/bindings', body);
@@ -39,7 +37,7 @@ describe('canonical Synchronize client', () => {
 
   it('rejects old, foreign or missing identities without legacy fallback', async () => {
     const t = transport();
-    const api = createSynchronizeApi(t as CloudTransport);
+    const api = createSynchronizeApi(t);
     t.get.mockResolvedValueOnce([{ id: 'binding', project_id: 'foreign' }])
       .mockResolvedValueOnce([{ id: 'run', synchronize_binding_id: 'other-binding' }])
       .mockResolvedValueOnce({ id: 'run', access_point_id: 'legacy-id' });
@@ -72,7 +70,7 @@ describe('canonical Synchronize client', () => {
 
   it('uses canonical provider, status, bootstrap, pull and push contracts', async () => {
     const t = transport();
-    const api = createSynchronizeApi(t as CloudTransport);
+    const api = createSynchronizeApi(t);
     await api.listSynchronizeProviders();
     await api.listSynchronizeProviderResources('google_docs', { q: 'a b', cursor: 'c/2' });
     await api.getSynchronizeStatus('p/1');
@@ -94,7 +92,7 @@ describe('canonical Synchronize client', () => {
 
   it('never drops an invalid pull selector into a broader project operation', () => {
     const t = transport();
-    const api = createSynchronizeApi(t as CloudTransport);
+    const api = createSynchronizeApi(t);
     expect(() => api.pullSynchronizeBindings({ project_id: 'p', synchronize_binding_id: '' })).toThrow('must not be empty');
     expect(() => api.pullSynchronizeBindings({ project_id: 'p', synchronize_binding_id: ' ' })).toThrow('must not be empty');
     expect(() => api.pullSynchronizeBindings({ project_id: 'p', connection_id: 'old-id' } as never)).toThrow('Unknown');

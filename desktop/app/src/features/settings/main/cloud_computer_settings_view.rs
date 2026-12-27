@@ -3,15 +3,17 @@
 //! `PUT /projects/{id}/workbench/sandbox`.
 use super::super::settings_workspace_surface::{SettingsEvent, SettingsWorkspaceSurface};
 use super::Page;
+use po_client::cloud_access::{
+    account::Cancellation,
+    computers::sandbox::{
+        CloudSandbox, SandboxError, SandboxSettings, fetch_project_sandbox, update_project_sandbox,
+    },
+};
 use crate::{
-    cloud::auth::Cancellation,
     features::cloud::account,
     localization::t as tr,
     theme::{self, Theme, metric},
     ui::components::{ComputerIdentity, Icon, MutedRow, SettingsSection},
-    workspace::cloud::sandbox::{
-        CloudSandbox, SandboxError, SandboxSettings, fetch_project_sandbox, update_project_sandbox,
-    },
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -160,7 +162,7 @@ impl SettingsWorkspaceSurface {
         let intent = match error {
             SandboxError::HoursExhausted => BillingIntent::Hours(project),
             SandboxError::PlanRequired => BillingIntent::Screen {
-                target: crate::workspace::machine::ConnectionTarget::Cloud(project),
+                target: po_client::application::computers::ConnectionTarget::Cloud(project),
                 name: self
                     .computer_page
                     .label

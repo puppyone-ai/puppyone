@@ -76,19 +76,19 @@ impl Picker {
                     });
                 }
                 Machine::Remote(device_id) => {
-                    let Some(catalog) = hosts::current(cx) else {
+                    let Some(catalog) = computers::current(cx) else {
                         continue;
                     };
-                    let Some(host) = catalog.other_device(&device_id) else {
+                    let Some(computer) = catalog.other_device(&device_id) else {
                         continue;
                     };
-                    for folder in host.shared_paths().filter(|f| f.access().write) {
+                    for folder in computer.shared_paths().filter(|f| f.access().write) {
                         let target = Some(WorkspaceTarget::Remote {
-                            device_id: host.id.clone(),
+                            device_id: computer.id.clone(),
                             folder_id: folder.id.clone(),
                         });
                         places.push(Place {
-                            title: format!("{} · {}", title, host.path_label(folder)),
+                            title: format!("{} · {}", title, computer.path_label(folder)),
                             identity: identity.clone(),
                             target,
                         });
@@ -151,22 +151,22 @@ fn open_destination(target: WorkspaceTarget, cancel: Cancellation, cx: &App) -> 
             device_id,
             folder_id,
         } => {
-            let catalog = hosts::current(cx)?;
+            let catalog = computers::current(cx)?;
             let (remote, name) = catalog.remote_folder_for(&device_id, Some(&folder_id))?;
             if !remote.writable {
                 return None;
             }
-            let hosts = catalog.hosts()?;
+            let servers = catalog.servers()?;
             let opened = device::Opened {
                 api: binding.environment.api().to_owned(),
                 account: binding.user.clone(),
                 device: remote.device,
                 folder: remote.folder,
                 name,
-                host: remote.host,
+                computer_name: remote.computer_name,
                 writable: remote.writable,
             };
-            Some(Box::new(move || device::open(hosts, opened)))
+            Some(Box::new(move || device::open(servers, opened)))
         }
         WorkspaceTarget::Cloud(project_id) => Some(Box::new(move || {
             opening::prepare(

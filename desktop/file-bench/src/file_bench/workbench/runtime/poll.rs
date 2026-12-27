@@ -105,7 +105,7 @@ impl Runtime {
                 if let Some((authority, docs)) = self.prewarming.get_mut(&project) {
                     docs.poll(wake);
                     if docs.error.take().is_some() {
-                        use crate::workspace::cloud::opening::{Failure, Recovery};
+                        use po_client::cloud_access::opening::{Failure, Recovery};
                         let failure =
                             docs.cloud_failure
                                 .lock()

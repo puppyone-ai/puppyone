@@ -2801,6 +2801,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "four-cc"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "795cbfc56d419a7ce47ccbb7504dd9a5b7c484c083c356e797de08bd988d9629"
+
+[[package]]
 name = "freetype-sys"
 version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4429,6 +4435,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "h264-reader"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5751aa7ed9a9246d15660a4d9dfae71963c015b8abebbb3ea92294e23047c19c"
+dependencies = [
+ "bitstream-io",
+ "hex-slice",
+ "log",
+ "memchr",
+ "rfc6381-codec",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4545,6 +4564,12 @@ name = "hex-literal"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e712f64ec3850b98572bffac52e2c6f282b29fe6c5fa6d42334b30be438d95c1"
+
+[[package]]
+name = "hex-slice"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5491a308e0214554f07a81d8944abe45f552871c12e3c3c6e7e5d354039a6c4c"
 
 [[package]]
 name = "hexf-parse"
@@ -5776,6 +5801,21 @@ dependencies = [
  "num-traits",
  "pxfm",
 ]
+
+[[package]]
+name = "mp4ra-rust"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50e73e22289737589d1575517eefead53c7bbd7e11546437f97b3859694c1a08"
+dependencies = [
+ "four-cc",
+]
+
+[[package]]
+name = "mpeg4-audio-const"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3720a0d1569be60cd7b0ff00d31c8e1397f6928957a5d9ad0724592f3e78f24c"
 
 [[package]]
 name = "multi-stash"
@@ -7150,7 +7190,6 @@ dependencies = [
  "libc",
  "po-contracts",
  "po-platform",
- "po-workspace",
  "regex",
  "serde",
  "serde_json",
@@ -7184,36 +7223,33 @@ dependencies = [
  "gpui-component",
  "gpui-kit",
  "gpui-pre-apple",
+ "h264-reader",
  "hmac 0.12.1",
+ "http",
  "httparse",
  "icu_collator",
  "icu_normalizer",
  "image",
  "notify",
- "objc2 0.6.4",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-core-video",
  "openh264",
  "pdfium-render",
  "po-agent",
  "po-client",
  "po-contracts",
  "po-file-bench",
- "po-host-screen",
  "po-platform",
  "po-provider-catalog",
  "po-providers",
+ "po-server-runtime",
+ "po-server-screen",
  "po-theme",
  "po-ui",
  "po-ui-templates",
- "po-workspace",
  "portable-pty",
  "pulldown-cmark",
- "puppyone-host",
+ "puppyone-server",
  "puppyone-stream",
  "puppyone-ui",
- "raw-window-handle",
  "regex",
  "rusqlite",
  "rusty-leveldb",
@@ -7236,7 +7272,7 @@ dependencies = [
  "vt100",
  "vte",
  "webrtc",
- "zed-reqwest",
+ "yuv",
  "zeroize",
 ]
 
@@ -7247,20 +7283,44 @@ dependencies = [
  "async-channel",
  "base64",
  "blake3",
+ "cap-std",
+ "chrono",
+ "encoding_rs",
+ "flate2",
  "futures-util",
  "getrandom 0.3.4",
+ "http",
+ "httparse",
+ "hyper-rustls",
+ "hyper-util",
+ "image",
+ "libc",
+ "notify",
  "po-contracts",
  "po-platform",
- "po-workspace",
+ "po-server-files",
+ "po-server-runtime",
+ "po-transport",
+ "portable-pty",
  "pulldown-cmark",
+ "rcgen",
  "regex",
+ "russh",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tower-service",
  "url",
  "uuid",
+ "webpki-roots 1.0.10",
+ "webrtc",
  "zed-reqwest",
+ "zeroize",
 ]
 
 [[package]]
@@ -7270,13 +7330,16 @@ dependencies = [
  "async-channel",
  "base64",
  "chrono",
+ "http",
  "icu_collator",
  "po-theme",
  "regex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -7298,11 +7361,12 @@ dependencies = [
  "objc2 0.6.4",
  "objc2-foundation 0.3.2",
  "objc2-web-kit",
+ "po-client",
  "po-contracts",
  "po-platform",
+ "po-server-runtime",
  "po-theme",
  "po-ui",
- "po-workspace",
  "pulldown-cmark",
  "raw-window-handle",
  "regex",
@@ -7324,94 +7388,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "po-host-agent-runtime"
-version = "0.1.0"
-dependencies = [
- "base64",
- "blake3",
- "chrono",
- "futures-util",
- "po-client",
- "po-contracts",
- "po-host-core",
- "po-host-execute",
- "po-host-files",
- "po-host-git",
- "po-host-screen",
- "po-host-terminal",
- "po-platform",
- "po-providers",
- "po-workspace",
- "russh",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "url",
- "uuid",
- "zed-reqwest",
-]
-
-[[package]]
-name = "po-host-core"
-version = "0.1.0"
-dependencies = [
- "po-platform",
- "po-workspace",
- "serde_json",
- "tempfile",
- "url",
- "uuid",
- "zed-reqwest",
-]
-
-[[package]]
-name = "po-host-execute"
-version = "0.1.0"
-dependencies = [
- "po-platform",
- "po-workspace",
-]
-
-[[package]]
-name = "po-host-files"
-version = "0.1.0"
-dependencies = [
- "po-platform",
- "po-workspace",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "po-host-git"
-version = "0.1.0"
-dependencies = [
- "po-workspace",
-]
-
-[[package]]
-name = "po-host-screen"
-version = "0.1.0"
-dependencies = [
- "po-platform",
- "po-workspace",
- "puppyone-stream",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "po-host-terminal"
-version = "0.1.0"
-dependencies = [
- "po-workspace",
-]
-
-[[package]]
 name = "po-mobile"
 version = "0.1.0"
 dependencies = [
@@ -7423,7 +7399,7 @@ dependencies = [
  "po-contracts",
  "po-platform",
  "po-provider-catalog",
- "po-workspace",
+ "po-server-runtime",
  "pulldown-cmark",
  "serde_json",
  "sha2 0.10.9",
@@ -7462,6 +7438,8 @@ dependencies = [
  "notify",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-video",
  "objc2-foundation 0.3.2",
  "oo7",
  "pdfium-render",
@@ -7517,7 +7495,7 @@ dependencies = [
  "po-contracts",
  "po-platform",
  "po-provider-catalog",
- "po-workspace",
+ "po-transport",
  "regex",
  "serde",
  "serde_json",
@@ -7533,10 +7511,160 @@ dependencies = [
 ]
 
 [[package]]
+name = "po-server-agent-runtime"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "blake3",
+ "chrono",
+ "futures-util",
+ "po-client",
+ "po-contracts",
+ "po-platform",
+ "po-providers",
+ "po-server-execute",
+ "po-server-files",
+ "po-server-git",
+ "po-server-runtime",
+ "po-server-screen",
+ "po-server-terminal",
+ "po-transport",
+ "russh",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "url",
+ "uuid",
+ "zed-reqwest",
+]
+
+[[package]]
+name = "po-server-execute"
+version = "0.1.0"
+dependencies = [
+ "po-platform",
+]
+
+[[package]]
+name = "po-server-files"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "cap-std",
+ "notify",
+ "po-platform",
+ "po-server-ports",
+ "po-transport",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "po-server-git"
+version = "0.1.0"
+dependencies = [
+ "po-platform",
+ "po-server-ports",
+ "po-transport",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "po-server-ports"
+version = "0.1.0"
+dependencies = [
+ "po-transport",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "po-server-runtime"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "futures-util",
+ "getrandom 0.3.4",
+ "po-client",
+ "po-contracts",
+ "po-platform",
+ "po-server-files",
+ "po-server-git",
+ "po-server-ports",
+ "po-transport",
+ "portable-pty",
+ "russh",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "url",
+ "uuid",
+ "zed-reqwest",
+]
+
+[[package]]
+name = "po-server-screen"
+version = "0.1.0"
+dependencies = [
+ "po-platform",
+ "po-server-ports",
+ "po-transport",
+ "puppyone-stream",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "po-server-terminal"
+version = "0.1.0"
+dependencies = [
+ "po-platform",
+]
+
+[[package]]
 name = "po-theme"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "po-transport"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "base64",
+ "blake3",
+ "chrono",
+ "futures-util",
+ "getrandom 0.3.4",
+ "httparse",
+ "po-contracts",
+ "po-platform",
+ "regex",
+ "russh",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "url",
+ "uuid",
+ "zed-reqwest",
+ "zeroize",
 ]
 
 [[package]]
@@ -7547,11 +7675,11 @@ dependencies = [
  "gpui-kit",
  "gpui-pre-apple",
  "image",
+ "po-client",
  "po-contracts",
  "po-platform",
  "po-provider-catalog",
  "po-theme",
- "po-workspace",
  "qrcodegen",
  "serde",
  "serde_json",
@@ -7574,48 +7702,6 @@ dependencies = [
  "url",
  "wasmi",
  "wat",
-]
-
-[[package]]
-name = "po-workspace"
-version = "0.1.0"
-dependencies = [
- "async-channel",
- "base64",
- "blake3",
- "cap-std",
- "chrono",
- "encoding_rs",
- "flate2",
- "futures-util",
- "getrandom 0.3.4",
- "httparse",
- "hyper-rustls",
- "hyper-util",
- "image",
- "libc",
- "notify",
- "po-contracts",
- "po-platform",
- "portable-pty",
- "rcgen",
- "regex",
- "russh",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "tokio-util",
- "tower-service",
- "url",
- "uuid",
- "webpki-roots 1.0.10",
- "webrtc",
- "zed-reqwest",
- "zeroize",
 ]
 
 [[package]]
@@ -8024,18 +8110,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d8f70e07b9c3962945a74e59ca1c511bba65b6419468acc217c457d93f3c740"
 
 [[package]]
-name = "puppyone-host"
+name = "puppyone-server"
 version = "0.2.0"
 dependencies = [
- "po-host-agent-runtime",
- "po-host-core",
- "po-host-execute",
- "po-host-files",
- "po-host-git",
- "po-host-screen",
- "po-host-terminal",
  "po-platform",
- "po-workspace",
+ "po-server-agent-runtime",
+ "po-server-execute",
+ "po-server-files",
+ "po-server-git",
+ "po-server-runtime",
+ "po-server-screen",
+ "po-server-terminal",
+ "po-transport",
  "serde_json",
  "tempfile",
  "tokio",
@@ -8053,6 +8139,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "webrtc",
+ "yuv",
 ]
 
 [[package]]
@@ -8568,6 +8655,16 @@ dependencies = [
  "tiny-skia",
  "usvg 0.46.0",
  "zune-jpeg 0.5.15",
+]
+
+[[package]]
+name = "rfc6381-codec"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b15c8fb4f251c208093b36c763c5b455303c9297033b1c3e4d7e92c6aba3c579"
+dependencies = [
+ "mp4ra-rust",
+ "mpeg4-audio-const",
 ]
 
 [[package]]
@@ -13383,6 +13480,15 @@ dependencies = [
  "quote",
  "syn 3.0.6",
  "synstructure 0.14.0",
+]
+
+[[package]]
+name = "yuv"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "617aa725cf8a3c24f6d1664de9f8f778335e82c07f3e6ecf5630cb7bf2df8810"
+dependencies = [
+ "num-traits",
 ]
 
 [[package]]

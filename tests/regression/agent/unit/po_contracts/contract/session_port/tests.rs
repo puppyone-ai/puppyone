@@ -26,7 +26,7 @@ fn capabilities_presets_accurately_describe_local_remote_and_cloud() {
     assert!(local.attachments.files);
     assert!(!local.collaboration.team_visibility);
 
-    let remote = MachineCapabilities::remote_host(vec![
+    let remote = MachineCapabilities::remote_computer(vec![
         ProviderCapability {
             id: "pi".into(),
             display_name: "Pi".into(),
@@ -38,7 +38,15 @@ fn capabilities_presets_accurately_describe_local_remote_and_cloud() {
             ..Default::default()
         },
     ]);
-    assert_eq!(remote.machine_kind, MachineKind::RemoteHost);
+    assert_eq!(remote.machine_kind, MachineKind::RemoteComputer);
+    assert_eq!(
+        serde_json::to_value(remote.machine_kind).unwrap(),
+        "remote_host"
+    );
+    assert_eq!(
+        serde_json::from_str::<MachineKind>(r#""remote_host""#).unwrap(),
+        remote.machine_kind
+    );
     assert!(remote.supports_provider_picker());
     assert!(remote.supports_durable_cursor);
     assert!(remote.attachments.images);
@@ -259,7 +267,7 @@ fn project_durable_runs_produces_transcript_parts_and_preserves_tool_media() {
 }
 
 #[test]
-fn host_history_preserves_submission_for_chat_attribution() {
+fn server_history_preserves_submission_for_chat_attribution() {
     let runs = [DurableRun {
         id: "agent-turn".into(),
         request_id: "host-run-42".into(),
@@ -2112,7 +2120,7 @@ fn computer_is_local_only_and_never_part_of_the_display_prompt() {
     assert!(shared.validate_for(&local).is_err());
     assert!(
         decoded
-            .validate_for(&MachineCapabilities::remote_host(vec![]))
+            .validate_for(&MachineCapabilities::remote_computer(vec![]))
             .is_err()
     );
     assert!(
@@ -2152,7 +2160,7 @@ fn computer_is_local_only_and_never_part_of_the_display_prompt() {
 fn a_turn_never_forwards_the_submitting_clients_lease_to_another_runtime() {
     for machine in [
         MachineKind::Local,
-        MachineKind::RemoteHost,
+        MachineKind::RemoteComputer,
         MachineKind::Cloud,
     ] {
         assert!(!machine.accepts_client_lease(true));

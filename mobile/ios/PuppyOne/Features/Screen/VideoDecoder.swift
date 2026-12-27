@@ -54,6 +54,7 @@ final class VideoDecoder {
     }
 
     func image(_ data: Data, generation: UInt64) -> CGImage? {
+        guard generation >= run else { return nil }
         if generation != run {
             reset()
             sps = Data()

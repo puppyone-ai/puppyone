@@ -319,12 +319,12 @@ fn coalesces_streaming_deltas_to_one_row_per_item_and_bounds_oversized_payloads(
 }
 
 #[test]
-fn live_display_matches_reopened_display_from_sqlite_across_host_restart() {
+fn live_display_matches_reopened_display_from_sqlite_across_engine_restart() {
     run(async {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("agent-runtime/chats.sqlite");
 
-        // Host 1: run a rich conversation with reasoning, command output, file change, and answer.
+        // Server 1: run a rich conversation with reasoning, command output, file change, and answer.
         let store1 = ChatRecordStore::open(db_path.clone());
         let host1 = create_service_harness(HarnessOptions {
             chat_records: Some(Rc::new(store1)),
@@ -418,7 +418,7 @@ fn live_display_matches_reopened_display_from_sqlite_across_host_restart() {
             "payload": { "status": "completed" },
         }));
 
-        // Capture live display snapshot before closing Host 1.
+        // Capture live display snapshot before closing Server 1.
         let live_snapshot = host1
             .service
             .open_session(
@@ -433,7 +433,7 @@ fn live_display_matches_reopened_display_from_sqlite_across_host_restart() {
 
         host1.service.close_all().await.unwrap();
 
-        // Host 2: brand new host reading only from chats.sqlite; zero CLI adapters may start.
+        // Server 2 reads only chats.sqlite. No CLI adapter may start.
         let store2 = ChatRecordStore::open(db_path);
         let host2 = create_service_harness(HarnessOptions {
             chat_records: Some(Rc::new(store2.clone())),
@@ -500,7 +500,7 @@ fn opens_recorded_conversation_without_starting_cli_even_when_runtime_fails() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("agent-runtime/chats.sqlite");
 
-        // Record a completed conversation in Host 1.
+        // Record a completed conversation in Server 1.
         let store1 = ChatRecordStore::open(db_path.clone());
         let host1 = create_service_harness(HarnessOptions {
             chat_records: Some(Rc::new(store1)),
@@ -525,7 +525,7 @@ fn opens_recorded_conversation_without_starting_cli_even_when_runtime_fails() {
             .unwrap();
         host1.service.close_all().await.unwrap();
 
-        // Host 2 has a completely broken CLI runtime whose discovery errors and
+        // Server 2 has a completely broken CLI runtime whose discovery errors and
         // whose adapter factory panics if ever invoked.
         let broken_registry = AgentRuntimeRegistry::new(
             vec![RuntimeDefinition {
@@ -590,7 +590,7 @@ fn resumes_reopened_record_backed_session_on_follow_up_turn_without_duplicating_
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("agent-runtime/chats.sqlite");
 
-        // Host 1: Turn 1.
+        // Server 1: Turn 1.
         let store1 = ChatRecordStore::open(db_path.clone());
         let host1 = create_service_harness(HarnessOptions {
             chat_records: Some(Rc::new(store1)),
@@ -615,7 +615,7 @@ fn resumes_reopened_record_backed_session_on_follow_up_turn_without_duplicating_
             .unwrap();
         host1.service.close_all().await.unwrap();
 
-        // Host 2: open without CLI, then resume to send Turn 2.
+        // Server 2: open without CLI, then resume to send Turn 2.
         let store2 = ChatRecordStore::open(db_path.clone());
         let host2 = create_service_harness(HarnessOptions {
             chat_records: Some(Rc::new(store2)),
@@ -671,7 +671,7 @@ fn resumes_reopened_record_backed_session_on_follow_up_turn_without_duplicating_
             .unwrap();
         host2.service.close_all().await.unwrap();
 
-        // Host 3: verify both turns are cleanly persisted without duplicates.
+        // Server 3: verify both turns are cleanly persisted without duplicates.
         let store3 = ChatRecordStore::open(db_path);
         let loaded = store3
             .load_session_with_events(session_id, Some("/workspace".into()))

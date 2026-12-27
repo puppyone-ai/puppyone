@@ -7,7 +7,7 @@ import {
   isImportJobTerminal,
   type ImportJob,
   type ImportJobListResponse,
-} from '@/lib/importApi';
+} from '@/client/application/imports/jobs';
 
 const DEFAULT_IMPORT_JOB_POLL_MS = 3000;
 const EMPTY_JOBS: ImportJob[] = [];

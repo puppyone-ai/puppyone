@@ -16,7 +16,7 @@ import { useWorkspaceRouter } from '@/features/workspace/navigation';
 
 import type { BreadcrumbSegment } from '@/components/ProjectsHeader';
 import { useOrganization } from '@/contexts/OrganizationContext';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { useTaskActions } from '@/contexts/TaskProvider';
 import { useDataLayout } from '@/features/files/DataLayoutContext';
 import {
@@ -28,7 +28,7 @@ import {
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { type McpToolPermissions } from '@/lib/mcpApi';
+import { type McpToolPermissions } from '@/client/application/access/mcp';
 
 import { type AgentResource } from '@/features/files/components/views';
 import { refreshProjects } from '@/lib/hooks/useData';
@@ -69,7 +69,7 @@ import type { EditorTarget } from '@/features/files/components/right-panel';
 import { useAccessPointEntries } from '@/features/files/hooks/useAccessPointEntries';
 import { useDataCreateFlow } from '@/features/files/hooks/useDataCreateFlow';
 import { isTextLikeCategory, resolveFormat } from '@/lib/fileFormats';
-import { projectAllows } from '@/lib/projectsApi';
+import { projectAllows } from '@/client/application/projects/catalog';
 
 export function FilesWorkspace({ projectId }: { projectId: string }) {
   const {files} = useWorkspaceFiles();
@@ -225,7 +225,7 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
   });
 
   const nodeActions = useNodeActions(projectId, currentFolderId);
-  const fileImport = useFileImport(projectId, session?.access_token, {
+  const fileImport = useFileImport(projectId, Boolean(session), {
     showToast: nodeActions.showToast,
     orgId: currentOrg?.id,
   });

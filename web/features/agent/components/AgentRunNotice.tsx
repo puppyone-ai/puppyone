@@ -1,8 +1,8 @@
 'use client';
 
-import type { WebAgentController, AgentWorkspaceState } from '../runtime/controller';
+import type { WebAgentController, AgentWorkspaceState } from '@/client/application/agent/controller';
 import { runStatus } from '../runtime/projection';
-import { pendingQuestion, runActive, runCanApprove } from '../runtime/types';
+import { pendingQuestion, runActive, runCanApprove } from '@/client/application/agent/types';
 import { QuestionDock } from './QuestionDock';
 import styles from '@/components/chat/AgentChatSurface.module.css';
 

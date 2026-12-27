@@ -4,11 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
 import { TaskProvider, useTaskActions } from '@/contexts/TaskProvider';
 import { useProjectImportJobs } from '@/lib/hooks/useImportJobs';
-import { getProjectImportJobs, type ImportJob, type ImportJobListResponse } from '@/lib/importApi';
+import { getProjectImportJobs, type ImportJob, type ImportJobListResponse } from '@/client/application/imports/jobs';
 
 const identity = vi.hoisted(() => ({ userId: 'account-a' as string | null }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => ({ userId: identity.userId }) }));
-vi.mock('@/lib/importApi', async original => ({ ...await original<object>(), getProjectImportJobs: vi.fn() }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: identity.userId }) }));
+vi.mock('@/client/application/imports/jobs', async original => ({ ...await original<object>(), getProjectImportJobs: vi.fn() }));
 
 const empty = { jobs: [], total: 0 };
 const job = (id: string, projectId = 'p') => ({ id, project_id: projectId, status: 'running' }) as ImportJob;

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { AgentRunNotice } from '@/features/agent/components/AgentRunNotice';
-import { EMPTY_STATE, type WebAgentController } from '@/features/agent/runtime/controller';
+import { EMPTY_STATE, type WebAgentController } from '@/client/application/agent/controller';
 import { makeRun } from './fixtures';
 it('shows explicit per-tool approval actions instead of granting automatically', () => {
   const approve = vi.fn();

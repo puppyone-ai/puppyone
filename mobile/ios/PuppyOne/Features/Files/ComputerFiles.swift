@@ -77,7 +77,7 @@ struct ComputerFiles: View {
                     if let path, files.ready {
                         FolderLocation(parts: c.displayPath(path)) { depth in go(Array(path.prefix(depth))) }
                     }
-                    if c.status != .creating && !c.isPersonalHost {
+                    if c.status != .creating && !c.isPersonalComputer {
                         NavigationLink(value: Route.history(c.id)) {
                             ViewThatFits(in: .horizontal) {
                                 Label(c.isCloud ? "History" : "Changes", systemImage: "clock.arrow.circlepath")
@@ -107,7 +107,7 @@ struct ComputerFiles: View {
             } else if let path {
                 FolderContents(cid: c.id, path: path, query: query, refreshID: refreshID) { name in go(path + [name]) }
                     .id(ObjectIdentifier(files.cache))
-                    .id(c.isPersonalHost ? [c.id] + c.folderLabels.keys.sorted() + path : path)
+                    .id(c.isPersonalComputer ? [c.id] + c.folderLabels.keys.sorted() + path : path)
                     .transition(.opacity)
             } else if let rootError {
                 Notice(title: "Couldn’t read files", text: rootError, retry: { Task { await start() } })
@@ -136,7 +136,7 @@ struct ComputerFiles: View {
 
     /// Into the first folder, as desktop opens a computer's first folder.
     private func start() async {
-        if c.isPersonalHost {
+        if c.isPersonalComputer {
             guard c.status.isUp, !c.paused, !Task.isCancelled else { return }
             store.navigator.filesPath[c.id] = c.entryFolder.map { [$0] } ?? []
             return

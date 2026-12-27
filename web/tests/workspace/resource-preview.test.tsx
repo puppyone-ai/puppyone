@@ -3,13 +3,13 @@ import { SWRConfig } from 'swr';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ResourcePreview } from '@/features/resource-preview/ResourcePreview';
-import type { WorkspaceResource } from '@/features/resource-preview/resourceApi';
+import type { WorkspaceResource } from '@/client/application/repository/preview';
 
 const mocks = vi.hoisted(() => ({ read: vi.fn(), project: vi.fn(), replace: vi.fn(), auth: { isAuthReady: true, session: { user: { id: 'user' } } as any, authError: null } }));
-vi.mock('@/features/resource-preview/resourceApi', () => ({ readWorkspaceResource: mocks.read }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => mocks.auth }));
+vi.mock('@/client/application/repository/preview', () => ({ readWorkspaceResource: mocks.read }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => mocks.auth }));
 vi.mock('@/features/workspace/navigation', async () => ({ WorkspaceLink: (await import('next/link')).default, useWorkspaceRouter: () => ({ replace: mocks.replace }) }));
-vi.mock('@/lib/projectsApi', () => ({ getProject: mocks.project }));
+vi.mock('@/client/application/projects/catalog', () => ({ getProject: mocks.project }));
 const id = '019a1111-2222-7333-8444-555555555555';
 const entry = { name: 'note.md', path: 'note.md', type: 'markdown', mime_type: 'text/markdown', size_bytes: 10, git_mode: '100644', path_bytes_b64: null };
 const resource: WorkspaceResource = { kind: 'file', path: 'note.md', entry, entries: [],

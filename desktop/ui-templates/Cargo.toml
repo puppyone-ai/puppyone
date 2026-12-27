@@ -18,7 +18,7 @@ legacy-packages = ["dep:wasmi"]
 puppyone-ui = { path = "../puppyone-ui" }
 wasmi = { optional = true, version = "0.46", default-features = false, features = ["std"] }
 syn = { version = "2", features = ["full", "parsing"] }
-po-theme = { path = "../../core/theme" }
+po-theme = { path = "../../shared/rust/theme" }
 blake3 = "1.8"
 # Keep Styled and gpui_kit::base::StyledExt, without UI components and bundled assets.
 gpui-kit = { version = "=0.8.0", default-features = false }

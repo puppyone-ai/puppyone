@@ -1,0 +1,20 @@
+[package]
+name = "po-server-screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Personal desktop capture and input"
+
+[lib]
+doctest = false
+
+[dependencies]
+po-server-ports = { path = "../../runtime/ports" }
+po-transport = { path = "../../../shared/rust/transport" }
+po-platform = { path = "../../../shared/rust/platform" }
+serde = { version = "1", features = ["derive"] }
+uuid = "1"
+puppyone-stream = { path = "stream" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util"] }

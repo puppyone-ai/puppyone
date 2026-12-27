@@ -10,7 +10,7 @@
 
 import React, { use, useState, useMemo } from 'react';
 import { StatusDot } from '@/components/ui/StatusDot';
-import { get } from '@/lib/apiClient';
+import { getProjectAuditLogs } from '@/client/application/repository/published';
 import { PageLoading } from '@/components/loading';
 import { CHROME_LABEL_TYPOGRAPHY } from '@/lib/uiTypography';
 import useSWR from 'swr';
@@ -199,8 +199,8 @@ export default function ProjectLogsPage({ params }: { params: Promise<{ projectI
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const { data: auditData } = useSWR<{ logs: AuditLogEntry[]; total: number }>(
-    projectId ? `/api/v1/nodes/project-audit-logs?project_id=${projectId}&limit=200` : null,
-    (url: string) => get(url),
+    projectId ? ['project-logs', projectId] : null,
+    () => getProjectAuditLogs(projectId, 200),
     { refreshInterval: 15000 },
   );
 

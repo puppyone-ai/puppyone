@@ -42,7 +42,7 @@ function PlacePickerMenu({
   return (
     <div className="ade-place-menu" role="menu" aria-label={t('place.where')} onKeyDown={walkAdeMenu}>
       {machineRows.map(row => {
-        if (row.kind === 'personal') return <PersonalComputer key={row.key} host={row.host} view="place" />;
+        if (row.kind === 'personal') return <PersonalComputer key={row.key} computer={row.computer} view="place" />;
         if (row.kind === 'creation') {
           const { shape, color, name, error } = row.creation;
           return (

@@ -73,7 +73,7 @@ fn every_binary_preview_watches_its_own_path_and_unknown_changes_without_text_or
         assert_eq!(
             d.outgoing
                 .iter()
-                .filter(|m| matches!(m, HostMessage::Rebind { .. }))
+                .filter(|m| matches!(m, ServerMessage::Rebind { .. }))
                 .count(),
             1
         );
@@ -237,7 +237,7 @@ fn a_newer_resource_change_fences_an_inflight_snapshot_and_hidden_previews_resum
     assert_eq!(
         d.outgoing
             .iter()
-            .filter(|m| matches!(m, HostMessage::Rebind { .. }))
+            .filter(|m| matches!(m, ServerMessage::Rebind { .. }))
             .count(),
         1
     );

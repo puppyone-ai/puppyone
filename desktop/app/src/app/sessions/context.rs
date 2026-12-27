@@ -72,7 +72,7 @@ impl Sessions {
                 self.context().workspace().cloned()
         {
             self.navigation.active.browse_workspace(target);
-            crate::features::hosts::host_status_feed(cx)
+            crate::features::computers::server_status_feed(cx)
                 .update(cx, |f, cx| f.set_active_session(None, cx));
             cx.notify();
         }
@@ -129,7 +129,7 @@ impl Sessions {
                 .update(cx, |b, cx| b.set_pending_card(None, cx));
         }
         if self.shown().is_none() {
-            crate::features::hosts::host_status_feed(cx)
+            crate::features::computers::server_status_feed(cx)
                 .update(cx, |feed, cx| feed.set_active_session(None, cx));
         }
         cx.notify();
@@ -212,7 +212,7 @@ impl Sessions {
         }
         let key = match self.context().machine() {
             Machine::Remote(id) if self.remote_chat_folder(id, cx).is_none() => {
-                if let Some(catalog) = crate::features::hosts::current(cx)
+                if let Some(catalog) = crate::features::computers::current(cx)
                     && let Some(device) = catalog.other_device(id)
                     && !catalog.reachable(device, cx)
                 {
@@ -223,11 +223,11 @@ impl Sessions {
                 }
                 if self.context().workspace().is_none() {
                     return Some(ChatNotice::Status(crate::localization::t(
-                        crate::features::hosts::machine_notice(id, cx),
+                        crate::features::computers::machine_notice(id, cx),
                     )));
                 }
                 let folder = self.selected_remote_folder(id);
-                if crate::features::hosts::current(cx)
+                if crate::features::computers::current(cx)
                     .and_then(|c| c.remote_folder_for(id, folder.as_deref()))
                     .is_some()
                 {

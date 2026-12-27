@@ -1,7 +1,7 @@
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-// Host content is untrusted. Never fetch embedded URLs or render raw HTML.
+// Server content is untrusted. Never fetch embedded URLs or render raw HTML.
 export function PersonalMarkdown({ text }: { text: string }) {
   return <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{
         img: ({ alt }) => <span>{alt}</span>,

@@ -3,11 +3,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, FileText, LockKeyhole, Plus, Users, X } from 'lucide-react';
 import { AdeSpinner } from '../loading/AdeLoadingMark';
-import type { ImageAttachmentMime, SessionVisibility } from '@/features/agent/runtime/types';
+import type { ImageAttachmentMime, SessionVisibility } from '@/client/application/agent/types';
 import type { StagedImageAttachment } from '../types';
 import { useAdeI18n, adeT } from '../i18n';
-import { cliEntry, type CliProviderId } from '../byo/api';
-import { listProjectAgentConfigs, type ProjectAgentConfig } from './hostedAgents';
+import { cliEntry, type CliProviderId } from '@/client/application/cloudComputers/cli';
+import { listProjectAgentConfigs, type ProjectAgentConfig } from '@/client/application/agent/managed';
 import { ByoStatusStrip, ComposerSessionMenu } from './AdeAgentPicker';
 import { deleteMention, extractFileMentions, insertMention, removeMention } from './fileMentions';
 import { isComposingKey } from '../keys';

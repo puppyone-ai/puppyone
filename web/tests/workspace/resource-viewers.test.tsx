@@ -1,18 +1,19 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ResourceContent, resourceViewerId } from '@/features/resource-preview/ResourceContent';
+import { readLocalPreview } from '@/shared-ui/src/editor/localPreview';
 import { FileViewer } from '@/lib/viewers/FileViewer';
 import { resolveViewer } from '@/lib/viewers/resolveViewer';
 import { FileViewerModePicker } from '@/features/files/components/FileViewerHeaderActions';
-import type { WorkspaceResource } from '@/features/resource-preview/resourceApi';
+import type { WorkspaceResource } from '@/client/application/repository/preview';
 
 // Keep real adapters/editors; only replace Monaco's browser/worker boundary in jsdom.
 vi.mock('@monaco-editor/react', () => ({ default: (props: any) => <textarea aria-label="Code source"
   data-language={props.language ?? props.defaultLanguage} readOnly={props.options.readOnly} value={props.value}
   onChange={event => props.onChange?.(event.target.value)} /> }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => ({ userId: null }) }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: null }) }));
 const files = vi.hoisted(() => ({ raw: vi.fn(), inline: vi.fn() }));
-vi.mock('@/lib/contentTreeApi', () => ({ fetchRawBlob: files.raw, getInlinePreviewUrl: files.inline }));
+vi.mock('@/client/application/repository/published', () => ({ fetchRawBlob: files.raw, getInlinePreviewUrl: files.inline }));
 vi.mock('next/navigation', () => ({ useParams: () => ({}) }));
 
 function file(name: string, text: string, extra: Partial<WorkspaceResource> = {}): WorkspaceResource {
@@ -193,4 +194,17 @@ it('uses identical HTML resource policies on both surfaces and prevents document
   expect(document.querySelector('meta[http-equiv="refresh"], base[href]')).toBeNull();
   expect(workspaceFrame.getAttribute('sandbox')).toBe('allow-popups');
   expect(workspaceFrame.getAttribute('referrerpolicy')).toBe('no-referrer');
+});
+
+it('receives Office preview bytes through the file service and rejects arbitrary remote URLs', async () => {
+  const arrayBuffer = vi.fn().mockRejectedValue(new Error('Malformed office preview'));
+  files.raw.mockResolvedValueOnce({ arrayBuffer });
+  render(<FileViewer projectId="p" filePath="notes.docx" nodeName="notes.docx" />);
+  await screen.findByText(/Malformed office preview/);
+  expect(arrayBuffer).toHaveBeenCalledOnce();
+  expect(files.raw).toHaveBeenCalledWith('p', 'notes.docx', expect.objectContaining({ signal: expect.anything() }));
+  expect(files.inline).not.toHaveBeenCalled();
+  for (const url of ['https://example.invalid', '/api/v1/files', '//example.invalid']) {
+    await expect(readLocalPreview(url)).rejects.toThrow('Local preview data required');
+  }
 });

@@ -214,7 +214,7 @@ def stop_stale_gui_processes() -> list[int]:
         if len(parts) != 2:
             continue
         pid_str, cmd = parts
-        if "puppy-one-rust" not in cmd or "--puppyone-host" in cmd:
+        if "puppy-one-rust" not in cmd or "--puppyone-server" in cmd or "--puppyone-host" in cmd:
             continue
         try:
             pid = int(pid_str)

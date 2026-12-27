@@ -1,4 +1,4 @@
-import type { AgentSession, SessionVisibility } from '@/features/agent/runtime/types';
+import type { AgentSession, SessionVisibility } from '@/client/application/agent/types';
 import type { AdeCard, AdeSessionRef } from '../types';
 import { leafNode } from './paneTree';
 import {

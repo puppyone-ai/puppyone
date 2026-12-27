@@ -3,22 +3,28 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { fadeAppends } from './streamFade';
 
-// Match ParagraphUnfold in core/client/.../chat_session/domain/stream_presentation.rs.
+// Match ParagraphUnfold in client/.../chat_session/domain/stream_presentation.rs.
 // Only the outer clip animates. Markdown, selection and intrinsic line wrapping
 // stay intact. The existing scroll observer follows the changing visible height.
 function unfold(box: HTMLElement, content: HTMLElement) {
   let shown = 0, target = 0, velocity = 0, width = 0;
   let previous = 0, frame = 0, ended = 0;
   const stopFade = fadeAppends(content);
-  function settle() {
+  function settle(dispose = false) {
     cancelAnimationFrame(frame);
     frame = velocity = 0;
     shown = target;
+    // Keep the last measured boundary until the next size notification. A
+    // new line must not first expand the transcript and then shrink it inside
+    // ResizeObserver. That feeds a second layout back into the scroll observer.
+    if (dispose || ended || document.hidden) box.style.removeProperty('max-height');
+    else box.style.maxHeight = target + 'px';
     box.style.removeProperty('height');
     box.style.removeProperty('overflow');
     box.style.removeProperty('mask-image');
   }
   function clip() {
+    box.style.removeProperty('max-height');
     box.style.height = shown + 'px';
     box.style.overflow = 'clip';
     const edge = Math.max(0, 1 - (target - shown) / 18);
@@ -60,7 +66,7 @@ function unfold(box: HTMLElement, content: HTMLElement) {
   return {
     resume() { ended = 0; },
     end() { ended = performance.now(); },
-    dispose() { observer.disconnect(); stopFade(); settle(); },
+    dispose() { observer.disconnect(); stopFade(); settle(true); },
   };
 }
 

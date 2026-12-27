@@ -4,7 +4,7 @@
  * `ChatSessionIndex::platforms`). Unknown until read once.
  */
 import { useEffect, useState } from 'react';
-import { chatAppsApi, type ChatPlatform } from './api';
+import { chatAppsApi, type ChatPlatform } from '@/client/application/agent/chatApps';
 
 const known = new Map<string, ChatPlatform[]>();
 const reading = new Map<string, Promise<ChatPlatform[]>>();

@@ -80,7 +80,7 @@ jobs:
             libxcb-xfixes0-dev \
             libvulkan-dev \
             libfontconfig1-dev \
-            libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libasound2-dev \
+            libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libxrandr-dev xvfb xauth x11-xserver-utils xdotool libasound2-dev \
             libssl-dev
       - uses: ./.github/actions/rust-cache
         with:
@@ -92,6 +92,7 @@ jobs:
           rustup override set 1.97.1
           cargo fetch --locked
           cargo fetch --locked --manifest-path tools/source-index/Cargo.toml
+          cargo fetch --locked --manifest-path server/modules/screen/stream/Cargo.toml
       - name: Check test layout and architecture boundaries on standalone runs
         if: github.workflow == 'Rust cross-platform CI'
         run: |
@@ -133,9 +134,9 @@ jobs:
           options=()
           if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then options+=(--no-fail-fast); fi
           cargo test --locked --offline --workspace "${options[@]}"
-          # Keep the dedicated, non-unified Host configuration from the Windows gate.
+          # Keep the dedicated, non-unified Server configuration from the Windows gate.
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            python tools/test-host.py --offline
+            python tools/test-server.py --offline
           fi
 
   windows-webview-probes:
@@ -371,7 +372,7 @@ jobs:
             libxcb-xfixes0-dev \
             libvulkan-dev \
             libfontconfig1-dev \
-            libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libasound2-dev \
+            libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libxrandr-dev xvfb xauth x11-xserver-utils xdotool libasound2-dev \
             libssl-dev \
             xvfb \
             xauth \

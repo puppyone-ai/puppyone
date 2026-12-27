@@ -32,7 +32,7 @@ pub(super) struct ViewFrame<'a> {
     pub panes: &'a panes::PaneFrames,
 }
 
-/// Live / flying `CloudScreen` overlays computed for the current frame.
+/// Live / flying `MachineScreen` overlays computed for the current frame.
 pub(super) struct ScreenLayers {
     pub live: Option<AnyElement>,
     pub flying: Option<AnyElement>,
@@ -145,7 +145,7 @@ pub(super) fn install_agent_bench_top_chrome(
 }
 
 /// Complete **IDE Shell** (`WorkspaceView::Files`):
-/// - Body: `ExplorerColumn` + `EditorArea`/`CloudScreen` + `FilesRightShell`
+/// - Body: `ExplorerColumn` + `EditorArea`/`MachineScreen` + `FilesRightShell`
 /// - Chrome: IDE `Header` (or headerless seam bars), `ProjectSwitcherRail`,
 ///   `ProjectActions`, `HeaderCoachmarks`
 /// - Overlays: Homepage, IDE opening preparation overlay, editor-body notices
@@ -354,7 +354,7 @@ pub(super) fn render_ade_shell(
 
 /// Puppy One's Context-first (`Files`) three-pane body:
 /// - Start: `ExplorerColumn` (`Explorer` + `SidebarFooter`)
-/// - Main: `EditorArea` (or `CloudScreen`) with floating scrim bar
+/// - Main: `EditorArea` (or `MachineScreen`) with floating scrim bar
 /// - End: `RightSidebar` rendering `FilesRightShell` (`AgentBench` / `Git` / `CloudHistory`)
 #[allow(clippy::too_many_arguments)]
 fn render_files_body(

@@ -4,7 +4,7 @@ use super::*;
 use crate::agent::contract::session_port::{SessionPortError, SessionPortErrorCode};
 use crate::app::cloud_authority::account_key;
 use crate::features::session_ports::AgentClient;
-use crate::workspace::hosts::remote::Hosts;
+use po_client::server_access::connections::ServerConnections;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,17 +38,17 @@ struct Target {
     folder: String,
     authority: String,
     is_home: bool,
-    hosts: Arc<Hosts>,
+    servers: Arc<ServerConnections>,
 }
 
 impl Target {
     fn current(&self, s: &Sessions, cx: &App) -> bool {
         s.context().matches_remote(&self.device, &self.folder)
             && account_key(cx).as_ref() == Some(&self.authority)
-            && crate::features::hosts::current(cx).is_some_and(|catalog| {
+            && crate::features::computers::current(cx).is_some_and(|catalog| {
                 catalog
-                    .hosts()
-                    .is_some_and(|h| Arc::ptr_eq(&h, &self.hosts))
+                    .servers()
+                    .is_some_and(|h| Arc::ptr_eq(&h, &self.servers))
                     && catalog
                         .remote_agent_for(&self.device, Some(&self.folder))
                         .is_some_and(|(host, grant)| {
@@ -171,7 +171,7 @@ impl Sessions {
         if !self.context().matches_remote(device, folder) {
             return;
         }
-        let Some((host, grant)) = crate::features::hosts::current(cx)
+        let Some((host, grant)) = crate::features::computers::current(cx)
             .and_then(|c| c.remote_agent_for(device, Some(folder)))
         else {
             return;
@@ -188,12 +188,12 @@ impl Sessions {
         let Some(authority) = account_key(cx) else {
             return;
         };
-        let Ok((hosts, name, _)) = AgentBenchLauncher::remote_host(device, folder, cx) else {
+        let Ok((servers, name, _)) = AgentBenchLauncher::remote_computer(device, folder, cx) else {
             return;
         };
         self.import_titles(&Machine::remote(device), cx);
         let machine = Machine::remote(device);
-        let port = AgentClient::remote_ssh(hosts.clone(), folder.to_owned(), name);
+        let port = AgentClient::remote_ssh(servers.clone(), folder.to_owned(), name);
         let (wake, rx) = async_channel::bounded(1);
         let view = self.projects.entry(machine.clone()).or_default();
         if view.folder.as_deref() != Some(folder) || self.remote_history.is_some() {
@@ -207,7 +207,7 @@ impl Sessions {
             folder: folder.to_owned(),
             authority,
             is_home,
-            hosts,
+            servers,
         });
         let target = reader.clone();
         let task = cx.spawn(async move |this, cx| {
@@ -276,7 +276,7 @@ impl Sessions {
                                 if let Some(view) = s.projects.get_mut(&machine) {
                                     view.clear_snapshot();
                                     if is_home {
-                                        // Remove cached Host space labels from all layouts.
+                                        // Remove cached Server space labels from all layouts.
                                         view.install(&machine, &mut s.library, Default::default());
                                         s.persist();
                                     }

@@ -3,7 +3,7 @@
 import { useDeployment } from '@/contexts/Deployment';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import {
   getGithubStatus,
   disconnectGithub,
@@ -21,9 +21,9 @@ import {
   disconnectGoogleDocs,
   openOAuthPopup,
   type SaasType,
-} from '../lib/oauthApi';
+} from '../client/application/imports/oauth';
 import { refreshProjects } from '../lib/hooks/useData';
-import { instantiateTemplate } from '../lib/templatesApi';
+import { instantiateTemplate } from '../client/application/projects/templates';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { PageLoading, SkeletonBlock } from './loading';
 import { ThemeToggle } from './theme/ThemeToggle';

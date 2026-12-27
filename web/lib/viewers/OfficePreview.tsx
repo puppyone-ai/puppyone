@@ -3,7 +3,6 @@
 // Legacy editor styles; removed with the legacy editors (the Desktop editor ships its own).
 import '@/shared-ui/src/styles/editor.css';
 import React, { useEffect, useMemo, useState } from 'react';
-import { getInlinePreviewUrl } from '@/lib/contentTreeApi';
 import { resolveFormat } from '@/lib/fileFormats';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 import { OfficeViewer } from '@/shared-ui/src/editor/viewers/OfficeViewer';
@@ -27,24 +26,18 @@ export function OfficePreview({
   pathBytes,
   nodeName,
 }: OfficePreviewProps) {
-  const { files, identity, revision, workspace, ready } = useWorkspaceFiles();
-  const live = Boolean(workspace);
+  const { files, identity, revision, ready } = useWorkspaceFiles();
   const key = JSON.stringify([projectId, pathBytes ?? filePath, identity, revision]);
-  const [urlState, setUrlState] = useState<{ key: string; url?: string; error?: string }>();
+  const [urlState, setUrlState] = useState<{ key: string; bytes?: Blob; error?: string }>();
 
   useEffect(() => {
     const controller = new AbortController();
-    let objectUrl: string | undefined;
     const options = { pathBytes, signal: controller.signal };
     const load = async () => {
       try {
         if (!ready) return;
-        const value = live
-          ? await files.fetchRawBlob(projectId, filePath, options)
-          : await getInlinePreviewUrl(projectId, filePath, options);
-        if (controller.signal.aborted) return;
-        const url = typeof value === 'string' ? value : (objectUrl = URL.createObjectURL(value));
-        setUrlState({ key, url });
+        const bytes = await files.fetchRawBlob(projectId, filePath, options);
+        if (!controller.signal.aborted) setUrlState({ key, bytes });
       } catch (error) {
         if (!controller.signal.aborted) {
           setUrlState({
@@ -55,14 +48,11 @@ export function OfficePreview({
       }
     };
     void load();
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [key, projectId, filePath, pathBytes, files, live, ready]);
+    return () => controller.abort();
+  }, [key, projectId, filePath, pathBytes, files, ready]);
 
   const current = urlState?.key === key ? urlState : undefined;
-  const fileUrl = current?.url ?? null;
+  const fileBlob = current?.bytes;
   const fileUrlError = current?.error ?? null;
 
   const context = useMemo<EditorViewerContext>(() => {
@@ -73,12 +63,11 @@ export function OfficePreview({
         name: nodeName,
         type: 'document',
         content: '',
-        url: fileUrl,
       },
       format,
       content: '',
-      fileUrl,
-      fileUrlLoading: !fileUrl && !fileUrlError,
+      fileBlob,
+      fileUrlLoading: !fileBlob && !fileUrlError,
       fileUrlError,
       loading: false,
       error: fileUrlError,
@@ -88,7 +77,7 @@ export function OfficePreview({
       saveMode: 'manual',
       htmlTrustMode: 'safe',
     };
-  }, [filePath, fileUrl, fileUrlError, nodeName]);
+  }, [filePath, fileBlob, fileUrlError, nodeName]);
 
   return (
     <div
@@ -101,7 +90,7 @@ export function OfficePreview({
         background: 'var(--po-editor-bg)',
       }}
     >
-      <OfficeViewer {...context} />
+      <OfficeViewer key={key} {...context} />
     </div>
   );
 }

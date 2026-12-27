@@ -11,10 +11,10 @@ import {
   normalizeTreePath,
   sortNodes,
   type NodeInfo,
-} from '@/lib/contentTreeApi';
+} from '@/client/application/repository/published';
 import { useContentNodes } from '@/lib/hooks/useData';
 import { FileGlyphIcon } from '@/lib/fileIcons';
-import { updateSynchronizeBinding as updateWorkflowConnection } from '@/lib/synchronizeApi';
+import { updateSynchronizeBinding as updateWorkflowConnection } from '@/client/application/imports/synchronize';
 import {
   configDraftFrom,
   configPatchFrom,

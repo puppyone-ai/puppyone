@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { useCopyFeedback } from './useCopyFeedback';
-import { slackMessage, type SlackOrigin } from '../chatApps/api';
+import { slackMessage, type SlackOrigin } from '@/client/application/agent/chatApps';
 import { useTranscriptScroll } from './useTranscriptScroll';
 import { ReplyMarkdown } from './ReplyMarkdown';
 import {
@@ -24,15 +24,15 @@ import {
   type AgentRun,
   type AgentTool,
   type SessionVisibility,
-} from '@/features/agent/runtime/types';
+} from '@/client/application/agent/types';
 import { memberAvatarColor, memberAvatarInitial } from '../livery/liveryEngine';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { ToolActivity } from './ToolActivity';
 import { transcriptSteps } from './toolSteps';
 import { useToolProgress } from './useToolProgress';
-import { replyParts } from '@/features/agent/runtime/replyParts';
+import { replyParts } from '@/client/application/agent/replyParts';
 import { QuestionDock } from '@/features/agent/components/QuestionDock';
-import { HostArtifact } from './HostArtifact';
+import { AgentArtifact } from './AgentArtifact';
 import { wakeProgress } from '../computer/power';
 import { AdeFileChipCard } from './AdeArtifactCard';
 import {
@@ -131,7 +131,7 @@ function AssistantRunBlock({
       )}
       {!!run.artifacts?.length && (
         <div className="ade-artifact-strip">
-          {run.artifacts.map(artifact => <HostArtifact key={`${artifact.id}:${artifact.contentRevision ?? ''}`}
+          {run.artifacts.map(artifact => <AgentArtifact key={`${artifact.id}:${artifact.contentRevision ?? ''}`}
             artifact={artifact} dark={dark} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl} onOpenHtmlArtifact={onOpenHtmlArtifact} />)}
         </div>
       )}

@@ -5,10 +5,10 @@
 //! snapshot), [`snapshot`], [`observe`], [`broker_and_binding`] (for Cloud
 //! requests made on the account's behalf) and the sign-in commands. No
 //! other module names the global.
-pub use crate::cloud::auth::Status;
-use crate::cloud::auth::deployment::DeploymentCapabilities;
-use crate::cloud::auth::{Broker, Environment, Error, Snapshot};
 use gpui::*;
+pub use po_client::cloud_access::account::Status;
+use po_client::cloud_access::account::deployment::DeploymentCapabilities;
+use po_client::cloud_access::account::{Broker, Environment, Error, Snapshot};
 use std::sync::Arc;
 
 struct CloudAccountService(Entity<CloudAccount>);
@@ -75,17 +75,21 @@ impl CloudAccount {
     }
     fn attach(
         broker: Arc<Broker>,
-        browser: async_channel::Receiver<crate::cloud::auth::BrowserEvent>,
+        browser: async_channel::Receiver<po_client::cloud_access::account::BrowserEvent>,
         cx: &mut Context<Self>,
     ) -> Self {
         let updates = broker.subscribe();
-        broker.restore();
+        // Only a fresh broker needs to load the saved login. Reattaching
+        // to a signed-in broker must not momentarily withdraw its binding.
+        if updates.borrow().status == Status::SignedOut {
+            broker.restore();
+        }
         Self::observe_broker(broker, browser, updates, cx)
     }
 
     fn observe_broker(
         broker: Arc<Broker>,
-        browser: async_channel::Receiver<crate::cloud::auth::BrowserEvent>,
+        browser: async_channel::Receiver<po_client::cloud_access::account::BrowserEvent>,
         mut updates: tokio::sync::watch::Receiver<Snapshot>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -124,7 +128,7 @@ impl CloudAccount {
         .detach();
         // "Return to PuppyOne Desktop": the app and its key window come
         // forward.
-        let reveal = crate::cloud::auth::reveal_requests();
+        let reveal = po_client::cloud_access::account::reveal_requests();
         cx.spawn(async move |_, cx| {
             while reveal.recv().await.is_ok() {
                 cx.update(|cx| {
@@ -271,32 +275,32 @@ pub fn broker(cx: &App) -> Option<Arc<Broker>> {
 }
 /// The broker and the signed-in binding, for Cloud requests made on the
 /// account's behalf (catalog, opening). `None` while signed out.
-pub fn broker_and_binding(cx: &App) -> Option<(Arc<Broker>, crate::cloud::auth::model::Binding)> {
+pub fn broker_and_binding(
+    cx: &App,
+) -> Option<(
+    Arc<Broker>,
+    po_client::cloud_access::account::model::Binding,
+)> {
     let account = cx.try_global::<CloudAccountService>()?.0.read(cx);
-    let binding = account.snapshot.as_ref()?.account.as_ref()?.binding.clone();
-    Some((account.broker.clone()?, binding))
+    let displayed = account.snapshot.as_ref()?.signed_in_binding()?;
+    let broker = account.broker.as_ref()?;
+    let current = broker.signed_in_binding()?;
+    (displayed == &current).then(|| (broker.clone(), current))
 }
-/// Picker tests start with a fully authenticated account. The fixture signs
-/// in synchronously. Starting a second restore here could wake the GPUI test
-/// scheduler from a broker worker while it is publishing the new snapshot.
+/// Picker tests start with a fully authenticated account.
 #[cfg(test)]
 pub(crate) fn install_signed_in_fixture(cx: &mut App) {
-    let (broker, browser) = crate::cloud::auth::account_fixture();
-    let updates = broker.subscribe();
-    {
-        let state = updates.borrow();
-        assert_eq!(state.status, crate::cloud::auth::Status::Authenticated);
-        assert!(state.account.is_some());
-    }
-    let account = cx.new(|cx| CloudAccount::observe_broker(broker, browser, updates, cx));
-    cx.set_global(CloudAccountService(account));
+    let (broker, browser) = po_client::cloud_access::account::account_fixture();
+    install_fixture(broker, browser, cx);
+    assert_eq!(status(cx), Some(Status::Authenticated));
+    assert!(has_account(cx));
 }
 
 /// Tests and dev captures: sign this app in through a fixture broker.
 #[cfg(any(test, feature = "dev-capture"))]
 pub fn install_fixture(
     broker: Arc<Broker>,
-    browser: async_channel::Receiver<crate::cloud::auth::BrowserEvent>,
+    browser: async_channel::Receiver<po_client::cloud_access::account::BrowserEvent>,
     cx: &mut App,
 ) -> Entity<CloudAccount> {
     let account = cx.new(|cx| CloudAccount::attach(broker, browser, cx));
@@ -331,7 +335,7 @@ pub(crate) fn error_message_for_os(
     status: Option<Status>,
     os: crate::platform::os::Os,
 ) -> &'static str {
-    crate::cloud::auth::error_message(error, status, os)
+    po_client::cloud_access::account::error_message(error, status, os)
 }
 /// Starts the browser sign-in (`CloudSignedOutRoute`).
 pub fn sign_in(cx: &App) {
@@ -395,14 +399,16 @@ fn request_sign_in(cx: &App, intent: LoginIntent) -> bool {
 
 /// A callback may arrive before the UI observes an account change. Check
 /// the broker generation as well as the account shown by this window.
-pub fn binding_is_current(cx: &App, expected: &crate::cloud::auth::model::Binding) -> bool {
-    broker_and_binding(cx).is_some_and(|(broker, binding)| {
-        binding == *expected && broker.current(binding.epoch) && !signing_in(cx)
-    })
+pub fn binding_is_current(
+    cx: &App,
+    expected: &po_client::cloud_access::account::model::Binding,
+) -> bool {
+    broker_and_binding(cx)
+        .is_some_and(|(broker, binding)| binding == *expected && broker.current(binding.epoch))
 }
 
 /// The account's sign-in status, once the Broker has reported one.
-pub fn status(cx: &App) -> Option<crate::cloud::auth::Status> {
+pub fn status(cx: &App) -> Option<po_client::cloud_access::account::Status> {
     let account = cx.try_global::<CloudAccountService>()?.0.read(cx);
     account.snapshot.as_ref().map(|s| s.status)
 }
@@ -412,13 +418,16 @@ pub fn sign_out(cx: &App) {
         service.0.read(cx).sign_out();
     }
 }
+/// The account is ready for computer discovery and authenticated UI.
+/// An email retained for display while login changes is insufficient.
 pub fn has_account(cx: &App) -> bool {
-    cx.try_global::<CloudAccountService>().is_some_and(|s| {
-        s.0.read(cx)
-            .snapshot
-            .as_ref()
-            .is_some_and(|v| v.account.is_some())
-    })
+    broker_and_binding(cx).is_some()
+}
+
+/// Retain the current view until the broker resolves the login transition.
+/// All requests still check the live broker through `broker_and_binding`.
+pub(crate) fn establishing_login(cx: &App) -> bool {
+    status(cx).is_some_and(Status::establishing_login)
 }
 pub fn close_ready(cx: &App) -> bool {
     cx.try_global::<CloudAccountService>()

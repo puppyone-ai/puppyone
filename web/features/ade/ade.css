@@ -2491,6 +2491,12 @@ button[aria-expanded='true'] > .ade-space-chevron {
   transition: opacity 120ms ease, background-color 120ms ease;
 }
 
+/* A historical reply can arrive in the same frame as the first render.
+   The disabled send arrow must not retain the loading fill. */
+.ade-composer-primary-btn[data-active='false'] {
+  transition-property: opacity;
+}
+
 .ade-composer-primary-btn[data-busy='true'] {
   background: var(--po-ade-disabled-surface);
   color: var(--po-ade-disabled-text);

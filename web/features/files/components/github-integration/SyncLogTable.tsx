@@ -13,7 +13,7 @@ import {
   type SynchronizeGithubLog,
   type SynchronizeGithubDirection,
   type SynchronizeGithubStatus,
-} from '@/lib/synchronizeGithubApi';
+} from '@/client/application/imports/github';
 import { useFormatter, useTranslations } from 'next-intl';
 import { useEffect, useMemo, useState } from 'react';
 

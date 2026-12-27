@@ -13,8 +13,8 @@ import {
   Upload,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { ProjectInfo } from '@/lib/projectsApi';
-import type { ImportJob } from '@/lib/importApi';
+import type { ProjectInfo } from '@/client/application/projects/catalog';
+import type { ImportJob } from '@/client/application/imports/jobs';
 import { DialogBody, DialogHeader, DialogRoot, DialogSurface } from '@/components/ui/Dialog';
 import { AiHandoffButton } from '@/components/ui/AiHandoffButton';
 import {

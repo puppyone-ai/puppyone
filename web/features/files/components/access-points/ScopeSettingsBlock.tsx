@@ -18,7 +18,7 @@ import {
   deleteScope,
   updateScope,
   type RepositoryView,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import { useCallback, useEffect, useState } from 'react';
 
 /**

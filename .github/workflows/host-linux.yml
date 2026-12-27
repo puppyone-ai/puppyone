@@ -1,6 +1,8 @@
-name: PuppyOne Host (Linux)
+name: PuppyOne Server (Linux)
 
-# The headless PuppyOne Host every new cloud computer carries (ADR-025
+# Keep the public workflow filename, host-v tag and puppyone-host artifact
+# compatible with deployed image builders.
+# The headless PuppyOne Server every new cloud computer carries (ADR-025
 # decision A). Built on Debian 12 (the cloud image's glibc) for x86_64 and
 # aarch64. The cloud image pins a published build by version and sha256
 # (puppyone-cloud backend/agent-worker/Dockerfile, stage `host-fetcher`);
@@ -10,22 +12,26 @@ on:
   push:
     branches: [qubits]
     paths:
-      - 'host/**'
-      - 'tools/test-host.py'
-      - 'tests/regression/**/puppyone_host/**'
+      - 'server/**'
+      - 'tools/test-server.py'
+      - 'tests/regression/**/puppyone_server/**'
       - 'tests/regression/**/po_agent/**'
       - 'tests/regression/**/po_contracts/**'
       - 'tests/regression/**/po_platform/**'
       - 'tests/regression/**/po_providers/**'
-      - 'tests/regression/**/po_workspace/**'
-      - 'tests/smoke/hosts/**'
+      - 'tests/regression/**/po_client/**'
+      - 'tests/regression/**/po_server_*/**'
+      - 'tests/regression/**/po_transport/**'
+      - 'tests/regression/**/puppyone_stream/**'
       - 'tests/config/**'
-      - 'core/**'
+      - 'client/**'
+      - 'agent/**'
+      - 'shared/rust/**'
       - 'vendor/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/host-linux.yml'
-      - '.github/workflows/host-tests.yml'
+      - '.github/workflows/server-tests.yml'
   workflow_dispatch:
     inputs:
       publish:
@@ -44,7 +50,7 @@ jobs:
   build:
     # Release candidates and main run this reusable gate through rust-tests.
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[full-ci]')
-    uses: ./.github/workflows/host-tests.yml
+    uses: ./.github/workflows/server-tests.yml
 
   publish:
     name: Draft release
@@ -64,8 +70,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="$(cargo metadata --no-deps --format-version 1 \
-            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "puppyone-host"))')"
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "puppyone-server"))')"
           gh release create "host-v${version}" --draft --target "${GITHUB_SHA}" \
-            --title "PuppyOne Host ${version} (Linux)" \
-            --notes "Headless PuppyOne Host for cloud computers. Pin each build in the cloud image by its sha256." \
+            --title "PuppyOne Server ${version} (Linux)" \
+            --notes "Headless PuppyOne Server for cloud computers. Pin each build in the cloud image by its sha256." \
             puppyone-host-linux-*.tar.gz puppyone-host-linux-*.tar.gz.sha256

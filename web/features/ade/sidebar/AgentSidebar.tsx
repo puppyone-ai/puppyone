@@ -20,7 +20,7 @@ import {
   SidebarMachineHeading,
 } from './SidebarMachineGroup';
 import {
-  HostSection,
+  PersonalSection,
   SidebarComputerGridLayout,
   SidebarComputerRailLayout,
   SidebarSectionsLayout,
@@ -171,7 +171,7 @@ function useSessionSearch(target: ComputerTarget | null, singleComputer: boolean
   }, [target, normalizedQuery, singleComputer, machines, libraryState.spaces, libraryState.cards, openChatCard]);
 
   const hasAnySearchMatch = !normalizedQuery || !!firstMatch ||
-    machineRows.some(row => row.kind === 'personal' && row.host.name.toLowerCase().includes(normalizedQuery)) ||
+    machineRows.some(row => row.kind === 'personal' && row.computer.name.toLowerCase().includes(normalizedQuery)) ||
     libraryState.spaces.some(sp => sp.name.toLowerCase().includes(normalizedQuery));
   const searchRow = query !== null && <SidebarSearchRow query={query} inputRef={inputRef}
     onQueryChange={setQuery} onSelectFirst={firstMatch} onClose={closeSearch} />;
@@ -196,7 +196,7 @@ function SidebarEmptyNotices({
   onNewMachine: () => void;
 }) {
   const { t } = useAdeI18n();
-  const { personalHostsLoading, personalHostsFailed } = useAdeRuntime();
+  const { personalComputersLoading, personalComputersFailed } = useAdeRuntime();
   if (machinesLoading && machinesCount === 0) {
     return <AdeSidebarSkeleton />;
   }
@@ -213,7 +213,7 @@ function SidebarEmptyNotices({
   if (!machinesLoading && !machinesError && machinesCount === 0) {
     return (
       <div className="ade-sidebar-empty">
-        {!personalHostsLoading && !personalHostsFailed && <span>{t('sb.noMachines')}</span>}
+        {!personalComputersLoading && !personalComputersFailed && <span>{t('sb.noMachines')}</span>}
         <DeploymentFeature name="cloudComputers">
           <button type="button" className="ade-inline-link" onClick={onNewMachine}>
             {t('sb.newMachinePlus')}
@@ -401,7 +401,7 @@ function SidebarScrollBody({
         {tree &&
           machineRows.map((row, mIdx) => {
             if (row.kind === 'creation') return <CreatingMachineRow key={row.key} creating={row.creation} />;
-            if (row.kind === 'personal') return <HostSection key={row.key} host={row.host} options={sharedLayoutProps} />;
+            if (row.kind === 'personal') return <PersonalSection key={row.key} computer={row.computer} options={sharedLayoutProps} />;
             return (
               <SidebarMachineGroup
                 key={row.key}

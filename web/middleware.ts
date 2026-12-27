@@ -1,6 +1,6 @@
-import { hostUpgrade } from '@/lib/hostUpgrade';
+import { relayUpgrade } from '@/lib/relayUpgrade';
 import { NextResponse, type NextRequest } from 'next/server';
-import { createAuthServerClient } from '@/features/auth/supabase/server-client';
+import { createAuthServerClient } from '@/app/auth/_shared/serverClient';
 import { safeNext } from '@/lib/safeNext';
 import { isWorkspaceResourcePath } from '@puppyone/cloud-core';
 
@@ -27,7 +27,7 @@ function detectLocale(request: NextRequest): string {
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (pathname.startsWith('/api/host-socket/')) return hostUpgrade(request);
+  if (pathname.startsWith('/api/host-socket/')) return relayUpgrade(request);
   const client = request.nextUrl.searchParams.get('client');
   const delegated = pathname === '/login' && (client === 'desktop' || client === 'website');
   const publicBillingReturn =

@@ -82,11 +82,11 @@ fn late_revision_during_drain(intent: Intent, latest: &str, dirty: bool) {
         ),
     };
     assert!(request > first_request);
-    assert!(d.outgoing.contains(&HostMessage::Snapshot {
+    assert!(d.outgoing.contains(&ServerMessage::Snapshot {
         request,
         freeze: true
     }));
-    assert!(!d.outgoing.contains(&HostMessage::Thaw));
+    assert!(!d.outgoing.contains(&ServerMessage::Thaw));
     reply(&mut d, &wake, request, 2, latest);
     wait(&mut d, &wake);
     assert!(d.error.is_none() && !d.dirty && !d.saving());
@@ -105,7 +105,7 @@ fn late_revision_during_drain(intent: Intent, latest: &str, dirty: bool) {
         }
         Intent::Quit => assert!(d.allow_quit),
         Intent::Save => {
-            assert!(d.outgoing.contains(&HostMessage::Thaw));
+            assert!(d.outgoing.contains(&ServerMessage::Thaw));
             *provider.text.lock().unwrap() = "later disk change".into();
             d.revalidate();
             wait_for_adoption(&mut d, &wake, "later disk change");
@@ -158,7 +158,7 @@ fn clean_initialization_and_projection_changes_never_schedule_persistence() {
     assert!(
         !d.outgoing
             .iter()
-            .any(|m| matches!(m, HostMessage::Snapshot { .. }))
+            .any(|m| matches!(m, ServerMessage::Snapshot { .. }))
     );
     assert_eq!(provider.calls.load(Ordering::SeqCst), calls_before);
     assert_eq!(*provider.text.lock().unwrap(), "original");
@@ -369,8 +369,8 @@ fn panicking_storage_settles_close_retains_the_draft_and_retries_unknown_outcome
             d.session.as_ref().unwrap().latest_draft_buffer(),
             Buffer::new("closing draft")
         );
-        assert!(d.outgoing.contains(&HostMessage::Thaw));
-        assert!(!d.outgoing.contains(&HostMessage::Clear));
+        assert!(d.outgoing.contains(&ServerMessage::Thaw));
+        assert!(!d.outgoing.contains(&ServerMessage::Clear));
         assert_eq!(
             *provider.inner.text.lock().unwrap(),
             if after_commit {
