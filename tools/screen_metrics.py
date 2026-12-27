@@ -4,6 +4,8 @@
 Use one file per capture, from a single Desktop run or browser page. The
 output identifies files by position and streams by local ordinal only.
 Quantiles are over measurement windows, not individual packets or frames.
+video_payload_bytes is the last available track count. It can omit the tail
+after the last sample and does not include input, feedback or TURN overhead.
 """
 from __future__ import annotations
 
@@ -33,11 +35,13 @@ VIEWER = {
 }
 # The WebRTC API returns cumulative counters. Preserve the last observation
 # per connection rather than summing samples or treating totals as rates.
-TOTALS = {"freeze_count": "freezeCount", "total_freezes_ms": "totalFreezesMs"}
+VIDEO_BYTES = "video_payload_bytes"
+TOTALS = {"freeze_count": "freezeCount", "total_freezes_ms": "totalFreezesMs",
+          VIDEO_BYTES: "videoPayloadBytes"}
 # Native loss accounts for the higher of sender feedback and local gaps.
 NATIVE = (set(BROWSER) | set(VIEWER)) - {
     "sender_loss_permille", "ice_rtt_ms", "first_frame_ms", "input_rtt_ms",
-} | {"loss_permille", "first_decode_ms", "first_paint_ms"}
+} | {"loss_permille", "first_decode_ms", "first_paint_ms", VIDEO_BYTES}
 
 
 def sample(line):
@@ -114,6 +118,12 @@ def summarize(lines):
             if pixels(pair):
                 sizes[stream][stage][f"{pair[0]}x{pair[1]}"] += 1
         for key, value in metrics.items():
+            if key == VIDEO_BYTES:
+                # Long sessions can exceed 4 GiB. Match safe browser integers
+                # without relaxing the limits on timings and other metrics.
+                if type(value) is int and 0 <= value <= (1 << 53) - 1:
+                    totals[stream][key] = value
+                continue
             if not valid(value) or (key.endswith("_us") and value == 0):
                 continue
             if key in TOTALS:

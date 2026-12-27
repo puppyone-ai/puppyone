@@ -20,6 +20,8 @@ export interface ScreenDiagnostics {
   paintWidth?: number;
   paintHeight?: number;
   receivedKbps?: number;
+  /** Latest cumulative inbound video RTP payload counter, excluding TURN overhead. */
+  videoPayloadBytes?: number;
   decodedFps?: number;
   decodeUs?: number;
 }

@@ -27,6 +27,20 @@ describe('screen measurements shared by Cloud and personal displays', () => {
     sessionStorage.removeItem('puppyone.screen.diagnostics');
   });
 
+  it('keeps cumulative video bytes without decoder timing and ignores invalid reports', async () => {
+    const { measurements, peer, sink } = setup();
+    measurements.frame();
+    for (const bytesReceived of [0, 5_000_000_123, undefined, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+      peer.getStats.mockResolvedValueOnce([{ type: 'inbound-rtp', kind: 'video', bytesReceived }]);
+      await vi.advanceTimersByTimeAsync(1000);
+      const view = sink.mock.calls.at(-1)?.[0];
+      const expected = bytesReceived === 0 || bytesReceived === 5_000_000_123 ? bytesReceived : undefined;
+      expect(view.videoPayloadBytes).toBe(expected);
+      expect(view.receivedKbps).toBeUndefined();
+    }
+    measurements.close();
+  });
+
   it('separates channel timing, ICE, decoder counters and actual video frames', async () => {
     const { measurements, send, peer, dc, sink } = setup();
     let step = 0;
@@ -50,7 +64,7 @@ describe('screen measurements shared by Cloud and personal displays', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({
       firstFrameMs: 350, maxPaintGapMs: 1000, freezeCount: 2, totalFreezesMs: 793, inputRttMs: 30, rttMs: 25, fps: 1, decodedFps: 20, decodeUs: 5000,
-      receivedKbps: 2400, videoWidth: 1920, videoHeight: 1246,
+      receivedKbps: 2400, videoPayloadBytes: 600_000, videoWidth: 1920, videoHeight: 1246,
       sender: expect.objectContaining({ budgetKbps: 1870, coalesced: 7, encoderFps: 22, fpsLimit: 30, width: 1920, height: 1246, skipped: 3 }),
     }));
     await vi.advanceTimersByTimeAsync(2000);

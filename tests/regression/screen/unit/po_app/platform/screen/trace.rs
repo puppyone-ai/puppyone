@@ -37,6 +37,7 @@ fn draw_counts_frames_once_and_keeps_pixels_separate_from_points() {
     assert_eq!(first["stream"], report["stream"]);
     assert_ne!(switched["stream"], first["stream"]);
     for unavailable in [
+        "video_payload_bytes",
         "loss_permille",
         "encode_us",
         "decoded_fps",
@@ -55,6 +56,7 @@ fn zero_loss_and_zero_frames_have_meaning_in_a_measured_window() {
     let stats = StreamStats {
         first_decode_ms: Some(3),
         bitrate_kbps: 600,
+        video_payload_bytes: Some(5_000_000_123),
         encode_us: 1200,
         ..Default::default()
     };
@@ -62,6 +64,7 @@ fn zero_loss_and_zero_frames_have_meaning_in_a_measured_window() {
         .sample(stats, (512, 384))
         .measure(now, 512., 384., 1.)
         .unwrap();
+    assert_eq!(sample["video_payload_bytes"], 5_000_000_123u64);
     assert_eq!(sample["loss_permille"], 0);
     assert_eq!(sample["encoder_fps"], 0);
     assert_eq!(sample["decoded_fps"], 0);
