@@ -42,8 +42,7 @@ pub const AGENTS_FOCUS_STALE_MS: i64 = 30 * 1000;
 /// Error backoff (e.g. 403 viewer project or transient timeout): preserve
 /// last-known cached data and avoid hammering failing endpoints on every focus.
 pub const ERROR_BACKOFF_MS: i64 = 30 * 1000;
-/// Bounded worker concurrency for Home detail revalidation (matches
-/// `CloudCatalog::ACTIVITY_CONCURRENCY`).
+/// Bounded worker concurrency for Home detail revalidation.
 pub const DETAILS_CONCURRENCY: usize = 4;
 
 const CLOUD_FILE: &str = "home-details.v1.json";

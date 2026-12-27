@@ -5,7 +5,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::{last_activity, read_projects};
+pub(crate) use native::read_projects;
 
 use super::services::segment;
 use serde_json::Value;
@@ -233,11 +233,10 @@ pub fn latest(values: impl IntoIterator<Item = Option<i64>>) -> Option<i64> {
     values.into_iter().flatten().max()
 }
 
-/// `buildHomepageProjects`; `activity` is the bounded commit-time enrichment.
+/// `buildHomepageProjects` uses the timestamps already present on directory rows.
 pub fn build(
     local: &[LocalEntry],
     cloud: &[CloudEntry],
-    activity: &std::collections::HashMap<String, i64>,
 ) -> Vec<Item> {
     let mut items: Vec<Item> = local
         .iter()
@@ -277,7 +276,7 @@ pub fn build(
                 rename: project.can_rename,
                 delete: project.can_delete,
             }),
-            modified: latest([project.updated, activity.get(&project.id).copied()]),
+            modified: project.updated,
             cloud_organization: project.org.clone(),
             shared_folder_id: None,
             remote: None,
@@ -311,9 +310,6 @@ fn label_order(a: &str, b: &str) -> std::cmp::Ordering {
         .cmp(&b.to_lowercase())
         .then_with(|| swapped(a).cmp(&swapped(b)))
 }
-
-/// At most four concurrent single-commit history reads per catalog load.
-pub const ACTIVITY_CONCURRENCY: usize = 4;
 
 #[cfg(test)]
 #[path = "../../../tests/regression/cloud/unit/po_client/cloud_access/catalog.rs"]

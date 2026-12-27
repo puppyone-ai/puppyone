@@ -221,7 +221,6 @@
       "method": "GET",
       "path": "/api/v1/content/{param}/commits",
       "sources": [
-        "client/src/cloud_access/catalog/native.rs:18",
         "client/src/cloud_access/history/mod.rs:138"
       ]
     },

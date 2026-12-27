@@ -1,12 +1,8 @@
 //! `useHomepageCloudProjects`: the shared account catalog for the Homepage
 //! and Header project menu. Loads automatically when Cloud is enabled and an
 //! account is signed in; account/session changes revalidate it; failures
-//! keep local rows usable and offer Retry. Activity dates enrich the rows
-//! with at most four concurrent single-commit history reads.
-//!
-//! `homepageCloudCatalogCache` / `homepageCloudActivity`: the list (and the
-//! dates) an account last saw stand in until its fresh catalog answers, so a
-//! Homepage can appear whole at once. They prove nothing (every Cloud open is
+//! keep local rows usable and offer Retry. Use project metadata for ordering.
+//! Cached rows are display-only until this login's listing arrives (every Cloud open is
 //! still authorized). Never read them on an offline launch. A transient
 //! refresh failure keeps the visible rows until a definitive answer arrives.
 use po_client::cloud_access::{
@@ -15,7 +11,6 @@ use po_client::cloud_access::{
 };
 use crate::ui::components::ComputerShape;
 use gpui::*;
-use std::collections::HashMap;
 
 /// A Cloud Computer currently being created / provisioned in the background
 /// (from clicking "Turn on" until its VM reaches `Live`). Views render this
@@ -41,13 +36,11 @@ pub enum State {
 }
 pub struct CloudCatalog {
     pub state: State,
-    pub activity: HashMap<String, i64>,
     /// Cloud Computer currently being created & provisioned (shared across
     /// Sidebar Grid/Rail/Tree views, Composer Place menu, and Homepage Grid).
     pub creating: Option<CreatingCloudMachine>,
     creating_org: Option<String>,
-    /// This session's own listing and history have arrived, so the order is
-    /// the real one (`fresh`).
+    /// This session's authorized listing has arrived.
     pub fresh: bool,
     /// A refresh failed, possibly with a previous, display-only list still visible.
     pub refresh_failed: bool,
@@ -56,8 +49,6 @@ pub struct CloudCatalog {
     loaded_for: Option<po_client::cloud_access::account::model::Binding>,
     /// Where the account's last list is kept; none in tests unless given.
     pub cache_dir: Option<std::path::PathBuf>,
-    /// History reads still on their way for this listing.
-    enriching: usize,
 }
 
 use po_client::application::computers::cloud::{
@@ -75,7 +66,6 @@ pub fn global(cx: &mut App) -> Entity<CloudCatalog> {
     }
     let catalog = cx.new(|_| CloudCatalog {
         state: State::Idle,
-        activity: HashMap::new(),
         creating: None,
         creating_org: None,
         fresh: false,
@@ -84,7 +74,6 @@ pub fn global(cx: &mut App) -> Entity<CloudCatalog> {
         permissions: ProjectPermissions::default(),
         loaded_for: None,
         cache_dir: (!cfg!(test)).then(|| crate::platform::data_dir().join("cloud")),
-        enriching: 0,
     });
     cx.set_global(Service(catalog.clone()));
     catalog
@@ -185,13 +174,8 @@ pub(super) fn memberships_changed(refresh: bool, cx: &mut App) {
         {
             c.permissions.retain(entries);
             let kept = entries.iter().map(|p| p.id.as_str()).collect();
-            c.activity
-                .retain(|id, _| entries.iter().any(|p| p.id == *id));
             super::global_home_details(cx).update(cx, |d, cx| d.prune_to_catalog(&kept, cx));
             c.cache_change(cx);
-            if let (Some(dir), Some(scope)) = (&c.cache_dir, CloudCatalog::scope(cx)) {
-                cache::write_activity(dir, &scope, &c.activity);
-            }
             cx.notify();
         }
         if revoked_creation {
@@ -208,7 +192,6 @@ pub(super) fn memberships_changed(refresh: bool, cx: &mut App) {
 impl CloudCatalog {
     fn forget_cloud(&mut self, cx: &mut Context<Self>) {
         self.permissions.clear();
-        self.activity.clear();
         self.creating = None;
         self.creating_org = None;
         if let Some(dir) = &self.cache_dir {
@@ -221,7 +204,6 @@ impl CloudCatalog {
     fn withdraw_memberships(&mut self, cx: &mut Context<Self>) {
         self.epoch += 1;
         self.forget_cloud(cx);
-        self.enriching = 0;
         self.fresh = false;
         self.state = State::Failed;
         self.refresh_failed = true;
@@ -253,9 +235,7 @@ impl CloudCatalog {
         };
         let mut entries = self.permissions.visible(self.projects(), memberships);
         entries.sort_by(|a, b| {
-            let at = self.activity.get(&a.id).copied().or(a.updated);
-            let bt = self.activity.get(&b.id).copied().or(b.updated);
-            bt.cmp(&at).then_with(|| a.name.cmp(&b.name))
+            b.updated.cmp(&a.updated).then_with(|| a.name.cmp(&b.name)).then_with(|| a.id.cmp(&b.id))
         });
         entries
     }
@@ -320,7 +300,6 @@ impl CloudCatalog {
     pub fn forget(&mut self) {
         self.permissions.clear();
         self.state = State::Idle;
-        self.activity.clear();
         self.creating = None;
         self.loaded_for = None;
         self.fresh = false;
@@ -377,7 +356,6 @@ impl CloudCatalog {
             entries.retain(|e| e.id != id);
             self.permissions.retain(entries);
         }
-        self.activity.remove(id);
         self.cache_change(cx);
         self.reload(cx);
     }
@@ -420,7 +398,6 @@ impl CloudCatalog {
                 self.epoch += 1;
                 self.permissions.clear();
                 self.state = State::Idle;
-                self.activity.clear();
                 self.creating = None;
                 self.loaded_for = None;
                 self.fresh = false;
@@ -451,7 +428,6 @@ impl CloudCatalog {
             last.environment == binding.environment && last.user == binding.user
         });
         if !own && self.loaded_for.is_some() {
-            self.activity.clear();
             self.creating = None;
         }
         self.loaded_for = Some(binding.clone());
@@ -468,36 +444,25 @@ impl CloudCatalog {
         let cached = (!own && !offline)
             .then(|| self.cache_dir.as_deref().zip(scope.as_deref()))
             .flatten()
-            .and_then(|(dir, scope)| {
-                Some((
-                    cache::catalog(dir, scope)?,
-                    cache::activity(dir, scope).unwrap_or_default(),
-                ))
-            });
+            .and_then(|(dir, scope)| cache::catalog(dir, scope));
         if !(own && matches!(self.state, State::Ready(_))) {
             match cached {
-                Some((mut entries, mut activity)) => {
+                Some(mut entries) => {
                     if apply_scope(&mut entries, cx) {
-                        activity.retain(|id, _| entries.iter().any(|p| p.id == *id));
                         if let (Some(dir), Some(scope)) = (&self.cache_dir, &scope) {
                             cache::write_catalog(dir, scope, &entries);
-                            cache::write_activity(dir, scope, &activity);
                         }
                     }
                     self.state = State::Ready(entries);
-                    self.activity = activity;
                 }
                 None => self.state = State::Loading,
             }
         }
         cx.notify();
         let listing = ProjectList::new(broker, binding.clone());
-        let task = cx.background_executor().spawn(async move {
-            let result = listing.read_for_management();
-            (listing, result)
-        });
+        let task = cx.background_executor().spawn(async move { listing.read_for_management() });
         cx.spawn(async move |this, cx| {
-            let (listing, result) = task.await;
+            let result = task.await;
             let _ = this.update(cx, |c, cx| {
                 if c.epoch != epoch
                     || !super::account::capabilities(cx).cloud_computers
@@ -514,11 +479,7 @@ impl CloudCatalog {
                         if let (Some(dir), Some(scope)) = (&c.cache_dir, Self::scope(cx)) {
                             cache::write_catalog(dir, &scope, &projects);
                         }
-                        // A project the fresh list no longer has loses its
-                        // cached date with it.
-                        c.activity
-                            .retain(|id, _| projects.iter().any(|p| &p.id == id));
-                        c.enrich(&projects, listing, binding, epoch, cx);
+                        c.fresh = true;
                         c.state = State::Ready(projects);
                     }
                     Err(error) => {
@@ -574,54 +535,7 @@ impl CloudCatalog {
         .detach();
     }
 
-    /// `loadCloudProjectActivity`: newest commit time, bounded concurrency;
-    /// failures keep the Project metadata time.
-    fn enrich(
-        &mut self,
-        projects: &[CloudEntry],
-        listing: ProjectList,
-        binding: po_client::cloud_access::account::model::Binding,
-        epoch: u64,
-        cx: &mut Context<Self>,
-    ) {
-        let jobs = listing.activity(projects);
-        self.enriching = jobs.len();
-        if jobs.is_empty() {
-            self.fresh = true;
-        }
-        for job in jobs {
-            let expected = binding.clone();
-            let task = cx.background_executor().spawn(async move { job.run() });
-            cx.spawn(async move |this, cx| {
-                let found = task.await;
-                let _ = this.update(cx, |c, cx| {
-                    if c.epoch == epoch
-                        && super::account::capabilities(cx).cloud_computers
-                        && crate::features::cloud::account::binding_is_current(cx, &expected)
-                    {
-                        // A failed history read keeps the project's last
-                        // known date, so it does not move.
-                        if let State::Ready(entries) = &c.state {
-                            c.activity.extend(
-                                found
-                                    .into_iter()
-                                    .filter(|(id, _)| entries.iter().any(|p| &p.id == id)),
-                            );
-                        }
-                        c.enriching = c.enriching.saturating_sub(1);
-                        if c.enriching == 0 {
-                            c.fresh = true;
-                            if let (Some(dir), Some(scope)) = (&c.cache_dir, Self::scope(cx)) {
-                                cache::write_activity(dir, &scope, &c.activity);
-                            }
-                        }
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-        }
-    }
+
 }
 
 #[cfg(test)]

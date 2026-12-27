@@ -10,7 +10,7 @@ export interface LiveWorkspace {
 interface NativeEntry { name: string; kind: string; size: number; modified_ns: string }
 interface NativeFile extends NativeEntry { content_base64: string; revision: string }
 export const workspaceStatus = (project: string, signal?: AbortSignal) =>
-  cloudRequest<{workspace: LiveWorkspace | null}>(['computers.status', project], {signal});
+  cloudRequest<{workspace: LiveWorkspace | null}>(['computers.status', project], {signal}, 'status_only=true');
 
 const decode = (data: string) => Uint8Array.from(atob(data), c => c.charCodeAt(0));
 const encode = (data: Uint8Array) => {

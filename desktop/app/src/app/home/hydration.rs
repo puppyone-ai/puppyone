@@ -527,7 +527,6 @@ impl Homepage {
         } else {
             &[]
         };
-        let activity = &catalog.activity;
         let api = account.as_ref().map(|b| b.environment.api().to_owned());
         let hosted_git_origin = account
             .as_ref()
@@ -557,6 +556,6 @@ impl Homepage {
                 shared_folder_id: p.shared_folder_id.clone(),
             })
             .collect();
-        catalog::build(&local, cloud, activity)
+        catalog::build(&local, cloud)
     }
 }
