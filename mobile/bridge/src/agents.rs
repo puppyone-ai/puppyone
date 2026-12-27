@@ -580,7 +580,7 @@ pub(crate) fn open(shared: &Arc<Shared>, events: Arc<dyn AgentsEvents>) -> Arc<M
 impl MobileAgents {
     /// Asks the computer's Server again whether `agent` is signed in there.
     fn check_again(&self, computer_id: &str, agent: &str) {
-        let access = self.core.current_access(Some(&computer_id));
+        let access = self.core.current_access(Some(computer_id));
         let step = self
             .core
             .agents

@@ -490,11 +490,9 @@ impl WindowCloud {
         cx.spawn(async move |this, cx| {
             let next = task.await;
             let _ = this.update(cx, |s, cx| {
-                if s.root().as_ref() == Some(&root) {
-                    if s.cloud_remote != next {
-                        s.cloud_remote = next;
-                        cx.notify();
-                    }
+                if s.root().as_ref() == Some(&root) && s.cloud_remote != next {
+                    s.cloud_remote = next;
+                    cx.notify();
                 }
             });
         })

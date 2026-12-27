@@ -341,12 +341,13 @@ impl Autostart {
     /// entries launch the tray, which starts or attaches to the same Server.
     pub fn desktop(home: &Path, program: &Path) -> Self {
         let mut entry = Self::new(home, program);
-        if crate::platform::conventions::SUPPORTS_BACKGROUND_TRAY && !entry.enabled() {
-            if let Some(at) = entry.contents.rfind(SERVER_ARGUMENT) {
-                entry.contents.replace_range(at..at + SERVER_ARGUMENT.len(), BACKGROUND_ARGUMENT);
-                if entry.windows && entry.contents.encode_utf16().count() >= 260 {
-                    return Self::unsupported();
-                }
+        if crate::platform::conventions::SUPPORTS_BACKGROUND_TRAY
+            && !entry.enabled()
+            && let Some(at) = entry.contents.rfind(SERVER_ARGUMENT)
+        {
+            entry.contents.replace_range(at..at + SERVER_ARGUMENT.len(), BACKGROUND_ARGUMENT);
+            if entry.windows && entry.contents.encode_utf16().count() >= 260 {
+                return Self::unsupported();
             }
         }
         entry
