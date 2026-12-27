@@ -1,6 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
+import { SWRGlobalProvider } from '@/app/SWRProvider';
 import { GET } from '@/app/api/deployment/route';
 import { DeploymentFeature, DeploymentProvider } from '@/contexts/Deployment';
 import { getServerDeployment } from '@/lib/server-deployment';
@@ -108,4 +109,25 @@ it('rechecks the initial legacy snapshot without waiting for a tab switch, then 
   expect(screen.queryByText('cloud desktop')).toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('recovers on a still-open page after an outage outlasting the global retry limit', async () => {
+  vi.useFakeTimers();
+  const request = backend(api, 200, config);
+  for (let i = 0; i < 4; i++) request.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  render(<SWRConfig value={{ provider: () => new Map() }}>
+    <SWRGlobalProvider>
+      <DeploymentProvider initial={null}>
+        <DeploymentFeature name="personalComputers">personal directory</DeploymentFeature>
+      </DeploymentProvider>
+    </SWRGlobalProvider>
+  </SWRConfig>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('personal directory')).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+  expect(request).toHaveBeenCalledTimes(5);
+  expect(screen.queryByText('personal directory')).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+  expect(request).toHaveBeenCalledTimes(5);
 });

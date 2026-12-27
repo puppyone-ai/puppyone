@@ -52,7 +52,10 @@ export function DeploymentProvider({ initial, children }: {
     revalidateOnReconnect: true,
     focusThrottleInterval: 10_000,
     refreshInterval,
-    errorRetryCount: 3,
+    // A long outage must not strand an open workspace. Override the global
+    // retry limit and let SWR back off with jitter while visible and online.
+    errorRetryCount: undefined,
+    errorRetryInterval: 2_000,
     onSuccess: snapshot => { if (snapshot.source === 'published') published.current = true; },
   });
   const value = {

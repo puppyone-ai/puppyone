@@ -19,10 +19,12 @@ async function listen(server) {
 
 const flags = { cloudComputers: false, personalComputers: true, screenRelay: false, billing: false, inference: 'native' };
 let status = 200;
-const backend = createServer((request, response) => {
+let latency = 0;
+const backend = createServer(async (request, response) => {
   assert.equal(request.url, '/.well-known/puppyone');
   assert.equal(request.headers.authorization, undefined);
   assert.equal(request.headers.cookie, undefined);
+  if (latency) await delay(latency);
   response.writeHead(status, { 'Content-Type': 'application/json' });
   response.end(JSON.stringify({ schemaVersion: 1, capabilities: { ...flags, extra: 'private' } }));
 });
@@ -40,7 +42,7 @@ const endpoint = 'http://127.0.0.1:' + port + '/api/deployment';
 async function probe() {
   for (let attempt = 0; attempt < 100 && server.exitCode === null; attempt++) {
     try {
-      return await fetch(endpoint, { signal: AbortSignal.timeout(5000), headers: { Cookie: 'test=1' } });
+      return await fetch(endpoint, { signal: AbortSignal.timeout(12_000), headers: { Cookie: 'test=1' } });
     } catch (error) {
       if (error.cause?.code !== 'ECONNREFUSED') throw error;
       await delay(100);
@@ -59,8 +61,12 @@ try {
   status = 404;
   assert.equal((await probe()).status, 503, 'A local deployment cannot inherit hosted capabilities');
   status = 200;
+  // A healthy service may consistently take longer than the first paint budget.
+  latency = 3450;
   flags.personalComputers = false;
-  assert.equal((await (await probe()).json()).directories, 'disabled');
+  const recovered = await probe();
+  assert.equal(recovered.status, 200, 'A slow but healthy service must be reachable on retry');
+  assert.equal((await recovered.json()).directories, 'disabled');
   console.log('Standalone deployment discovery, isolation and recovery passed.');
 } finally {
   if (server.exitCode === null && server.signalCode === null) {
