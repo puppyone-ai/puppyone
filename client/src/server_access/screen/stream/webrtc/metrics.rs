@@ -129,6 +129,8 @@ impl SenderReports {
 
 #[derive(Default)]
 pub(super) struct ReceiveWindow {
+    /// Retained across one-second snapshots, reset for every new track.
+    completed_bytes: u64,
     bytes: u64,
     packets: u64,
     missing: u64,
@@ -155,9 +157,11 @@ impl ReceiveWindow {
         elapsed: Duration,
     ) -> StreamStats {
         let window = std::mem::take(self);
+        self.completed_bytes = window.completed_bytes.saturating_add(window.bytes);
         let secs = elapsed.as_secs_f64().max(0.001);
         let total = window.packets + window.missing;
         let mut snapshot = StreamStats {
+            video_payload_bytes: Some(self.completed_bytes),
             received_kbps: (window.bytes as f64 * 8.0 / (1000.0 * secs)).round() as u32,
             decoded_fps: (window.frames as f64 / secs).round() as u32,
             loss_permille: (window.missing * 1000).checked_div(total).unwrap_or(0) as u32,

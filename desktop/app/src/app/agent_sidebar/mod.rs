@@ -74,11 +74,10 @@ mod renderer;
 mod strategies;
 mod template_labels;
 
-/// Which computer resource surface to open when inspecting a computer from the left sidebar.
+/// Selecting a computer never requests a drawer. Settings is an explicit visit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum InspectComputerSurface {
-    Files,
-    Screen,
+    Switch,
     Settings,
 }
 
@@ -107,7 +106,7 @@ pub(in crate::app) enum AgentSidebarEvent {
         authority: String,
         generation: u64,
     },
-    /// Restore the chosen computer and open the requested drawer surface.
+    /// Select a computer, optionally visiting its settings.
     InspectComputer {
         machine: Machine,
         surface: InspectComputerSurface,

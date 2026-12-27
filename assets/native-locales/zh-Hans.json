@@ -1100,6 +1100,7 @@
   "native.workspace.readOnly": "文件是只读的，你的编辑没有被丢弃。",
   "native.workspace.regularOnly": "只能编辑普通文件，不支持符号链接和设备文件。",
   "native.workspace.relativeOnly": "只允许使用已打开文件夹内的相对路径。",
+  "native.workspace.remoteFileUnsupported": "远程电脑仅支持访问不超过 {limit} MiB 的普通文件，不支持有多个硬链接的文件。",
   "native.workspace.singleFilename": "需要单个文件名。",
   "native.workspace.symlinkCopy": "不能复制符号链接。",
   "native.workspace.symlinkImport": "不能导入符号链接。",

@@ -21,6 +21,9 @@ pub struct StreamStats {
     /// Sender target, distinct from payload received in the last window.
     pub bitrate_kbps: u32,
     pub received_kbps: u32,
+    /// Cumulative RTP video payload through the last receive window on this
+    /// track. Excludes transport headers, input and TURN encapsulation.
+    pub video_payload_bytes: Option<u64>,
     pub loss_permille: u32,
     pub encoder_fps: u32,
     pub decoded_fps: u32,

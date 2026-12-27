@@ -79,7 +79,7 @@ pub enum ConnectionTarget {
 
 /// Navigation identity shared by the Agent and file channels. Account,
 /// deployment and operation grants stay on the admitted provider lease.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum WorkspaceTarget {
     Local(PathBuf),
     Cloud(String),

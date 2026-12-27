@@ -429,6 +429,17 @@ fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppCon
         "overview computers",
         &|s, cx| matches!(s.cloud.read(cx).catalog.read(cx).state, CatalogState::Ready(ref entries) if !entries.is_empty()),
     );
+    // Entering a computer from Home preserves the shared pane state.
+    command(&view, cx, Command::ToggleOverview);
+    let cloud = cx.debug_bounds("agent-sidebar-grid-machine-project-a").unwrap();
+    cx.simulate_click(cloud.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| assert!(!s.panes.read(cx).right().open));
+    view.update(cx, |s, cx| s.sidebar.update(cx, |sb, cx| sb.open_screen(cx)));
+    let local = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    cx.simulate_click(local.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Files, cx)));
     cx.update(|_, cx| cx.set_reduce_motion(false));
     command(&view, cx, Command::ToggleOverview);
     let tile = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
@@ -5975,7 +5986,7 @@ fn ade_composer_banner_shows_computer_color_and_updates_from_computer_settings(
 }
 
 #[gpui::test]
-fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
+fn ade_sidebar_click_computer_restores_chat_preserving_drawer_while_chevron_folds(
     cx: &mut TestAppContext,
 ) {
     use crate::features::cloud::{CatalogState, account};
@@ -6048,8 +6059,7 @@ fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
         );
     });
 
-    // 2. Clicking the Cloud Computer row itself jumps BOTH center (to a fresh
-    //    blank New Chat on `project-a`, same as `+`) AND right drawer (`Files`).
+    // 2. The heading changes computer without requesting its files.
     let cloud_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-a")
         .expect("project-a heading");
@@ -6059,11 +6069,8 @@ fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
     );
     draw(cx);
     view.read_with(cx, |s, cx| {
-        assert!(
-            s.sidebar.read(cx).open(cx),
-            "clicking a computer row opens the right Context Drawer"
-        );
-        assert!(s.right_shows(Surface::Files, cx));
+        assert!(!s.sidebar.read(cx).open(cx));
+        assert!(s.sidebar.read(cx).is(Surface::Files));
         assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
         assert!(
             s.agent.bench.read(cx).active_blank_launcher().is_some(),
@@ -6075,6 +6082,7 @@ fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
             "new chat composer targets the clicked Cloud Computer"
         );
     });
+    command(&view, cx, Command::ToggleFiles);
     settle_cloud(&view, cx, "project-a workspace synced for drawer", &|s, cx| {
         s.hosted_project(cx).as_deref() == Some("project-a")
     });
@@ -7708,7 +7716,7 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
     );
 
     // Highlight does not activate a workspace. Release, not the key press,
-    // commits the switch and opens its drawer instead of changing the draft.
+    // commits the switch without opening the drawer.
     cx.simulate_modifiers_change(Modifiers::alt());
     cx.simulate_keystrokes("alt-s");
     draw(cx);
@@ -7727,7 +7735,7 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
             Machine::cloud("project-a")
         );
         assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
-        assert!(s.panes.read(cx).right().open);
+        assert!(!s.panes.read(cx).right().open);
     });
 }
 

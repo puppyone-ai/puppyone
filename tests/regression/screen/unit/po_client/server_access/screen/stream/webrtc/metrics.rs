@@ -18,6 +18,7 @@ fn receive_rate_is_measured_and_loss_recovers_without_a_ui_writeback() {
     let result = stats.finish(&reports, t + second, second);
     assert_eq!(result.bitrate_kbps, 4000);
     assert_eq!(result.received_kbps, 792);
+    assert_eq!(result.video_payload_bytes, Some(99_000));
     assert_eq!((result.loss_permille, result.encoder_fps), (10, 20));
     assert_eq!(
         (result.decoded_fps, result.decode_us, result.encode_us),
@@ -32,9 +33,14 @@ fn receive_rate_is_measured_and_loss_recovers_without_a_ui_writeback() {
         (3000, 4, 0)
     );
     assert_eq!((next.decode_us, next.encode_us), (0, 0));
+    assert_eq!(next.video_payload_bytes, Some(99_500));
+    // Expiring sender metrics must not reset the local track's running total.
     assert_eq!(
         stats.finish(&reports, t + second * 5, second),
-        StreamStats::default()
+        StreamStats {
+            video_payload_bytes: Some(99_500),
+            ..StreamStats::default()
+        }
     );
 }
 
@@ -122,4 +128,22 @@ fn only_a_coherent_explicit_pause_provides_bounded_preview_grace() {
         Some(240)
     );
     assert_eq!(reports.preview_grace(t + second * 15), None);
+}
+
+#[test]
+fn payload_total_keeps_sub_kilobit_windows_across_four_gib_and_resets_per_track() {
+    let t = Instant::now();
+    let second = Duration::from_secs(1);
+    let reports = SenderReports::new(t);
+    let mut stats = ReceiveWindow::default();
+    stats.packet(u32::MAX as usize, 0);
+    let large = stats.finish(&reports, t + second, second);
+    assert_eq!(large.video_payload_bytes, Some(u64::from(u32::MAX)));
+    stats.packet(13, 1);
+    let idle = stats.finish(&reports, t + second * 2, second);
+    assert_eq!(idle.received_kbps, 0);
+    assert_eq!(idle.video_payload_bytes, Some(u64::from(u32::MAX) + 13));
+    let fresh = ReceiveWindow::default().finish(&reports, t + second * 3, second);
+    assert_eq!(fresh.video_payload_bytes, Some(0));
+    assert_eq!(StreamStats::default().video_payload_bytes, None);
 }

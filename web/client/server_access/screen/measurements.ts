@@ -95,7 +95,11 @@ export class ScreenMeasurements {
     if (totalFreezesDuration != null && Number.isFinite(totalFreezesDuration) && totalFreezesDuration >= 0) {
       stats.totalFreezesMs = Math.round(totalFreezesDuration * 1000);
     }
-    if (bytesReceived == null || framesDecoded == null || totalDecodeTime == null) return;
+    // A browser can omit timing counters on the first report or while idle.
+    // Preserve the byte count independently, even when the rate rounds to zero.
+    if (bytesReceived == null || !Number.isSafeInteger(bytesReceived) || bytesReceived < 0) return;
+    stats.videoPayloadBytes = bytesReceived;
+    if (framesDecoded == null || totalDecodeTime == null) return;
     const previous = this.previous;
     this.previous = { at: timestamp, bytes: bytesReceived, frames: framesDecoded, seconds: totalDecodeTime };
     if (!previous || timestamp <= previous.at || bytesReceived < previous.bytes

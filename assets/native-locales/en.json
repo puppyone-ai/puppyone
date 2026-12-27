@@ -1100,6 +1100,7 @@
   "native.workspace.readOnly": "The file is read-only. Your edits have not been discarded.",
   "native.workspace.regularOnly": "Only regular files can be edited; symlinks and devices are not supported.",
   "native.workspace.relativeOnly": "Only a relative path inside the opened folder is permitted.",
+  "native.workspace.remoteFileUnsupported": "The other computer can only share regular files up to {limit} MiB. Files with multiple hard links are excluded.",
   "native.workspace.singleFilename": "A single filename is required.",
   "native.workspace.symlinkCopy": "Symbolic links cannot be copied.",
   "native.workspace.symlinkImport": "Symbolic links cannot be imported.",

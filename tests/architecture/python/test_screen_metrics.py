@@ -73,6 +73,23 @@ class ScreenMetrics(unittest.TestCase):
         self.assertEqual(b["measurements"]["coalesced"]["p95"], 0)
         self.assertEqual(b["measurements"]["max_paint_gap_ms"]["median"], 212)
 
+    def test_video_bytes_use_the_latest_valid_counter_per_stream_not_a_sum(self):
+        a, b, c = metrics.summarize([
+            desktop(video_payload_bytes=1_000_000),
+            desktop(video_payload_bytes=5_000_000_123),
+            desktop(video_payload_bytes=True),
+            desktop(video_payload_bytes=-1),
+            desktop(stream=2, video_payload_bytes=0),
+            browser(videoPayloadBytes=15), browser(videoPayloadBytes=21),
+            browser(videoPayloadBytes=21), browser(videoPayloadBytes=0.5),
+            browser(videoPayloadBytes=2**53), browser(videoPayloadBytes=None),
+        ])
+        self.assertEqual(a["totals"], {"video_payload_bytes": 5_000_000_123})
+        self.assertEqual(b["totals"], {"video_payload_bytes": 0})
+        self.assertEqual(c["totals"], {"video_payload_bytes": 21})
+        for sample in (a, b, c):
+            self.assertNotIn("video_payload_bytes", sample["measurements"])
+
     def test_unrelated_or_malformed_fields_cannot_escape_the_report(self):
         lines = ["junk", "screen.webrtc.sample null", "screen.webrtc.sample {",
                  desktop(stream=True), desktop(stream="machine"), desktop(decoded_px=[1]),

@@ -325,6 +325,18 @@ impl DeviceFolder {
             };
             return Error::new(kind, availability.message(&self.opened.computer_name));
         }
+        // The host rejected this entry, not the stat capability. Unsupported
+        // would retry the same read, while InvalidInput would raise a modal.
+        if error.code == "unsupported_file" {
+            let limit = super::protocol::MAX_FILE_BYTES / (1024 * 1024);
+            return Error::new(
+                ErrorKind::InvalidData,
+                crate::localization::tf(
+                    "native.workspace.remoteFileUnsupported",
+                    &[("limit", limit.to_string().into())],
+                ),
+            );
+        }
         let kind = match error.status {
             404 => ErrorKind::NotFound,
             409 => ErrorKind::AlreadyExists,

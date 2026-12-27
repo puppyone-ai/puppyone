@@ -1,0 +1,28 @@
+diff --git a/src/shared-ui/primitives/usePaneResizeDrag.ts b/src/shared-ui/primitives/usePaneResizeDrag.ts
+index 93e31e4a4..25df56f7a 100644
+--- a/src/shared-ui/primitives/usePaneResizeDrag.ts
++++ b/src/shared-ui/primitives/usePaneResizeDrag.ts
+@@ -43,3 +43,3 @@ export function usePaneResizeDrag({
+   return useCallback((event: ReactPointerEvent<HTMLElement>) => {
+-    if (!enabled || event.button !== 0) return;
++    if (!enabled || event.button !== 0 || event.isPrimary === false) return;
+
+@@ -95,5 +95,5 @@ export function usePaneResizeDrag({
+       window.removeEventListener("pointercancel", handlePointerCancel, true);
+-      window.removeEventListener("blur", cancel, true);
++      window.removeEventListener("blur", cancel);
+       document.removeEventListener("visibilitychange", handleVisibilityChange, true);
+-      handle.removeEventListener("lostpointercapture", cancel);
++      handle.removeEventListener("lostpointercapture", handlePointerCancel);
+       window.removeEventListener("pagehide", cancel, true);
+@@ -152,3 +152,3 @@ export function usePaneResizeDrag({
+
+-    handle.addEventListener("lostpointercapture", cancel);
++    handle.addEventListener("lostpointercapture", handlePointerCancel);
+     window.addEventListener("pagehide", cancel, true);
+@@ -158,3 +158,4 @@ export function usePaneResizeDrag({
+     window.addEventListener("pointercancel", handlePointerCancel, true);
+-    window.addEventListener("blur", cancel, true);
++    // Capturing blur also catches focus changes inside the page and rolls back a live drag.
++    window.addEventListener("blur", cancel);
+     document.addEventListener("visibilitychange", handleVisibilityChange, true);

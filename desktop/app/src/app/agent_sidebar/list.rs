@@ -1171,7 +1171,7 @@ impl AgentSidebar {
             s.customizing = None;
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: Machine::Local,
-                surface: InspectComputerSurface::Files,
+                surface: InspectComputerSurface::Switch,
             });
         }))
     }
@@ -1311,7 +1311,7 @@ impl AgentSidebar {
             s.customizing = None;
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: Machine::Cloud(inspect_id.clone()),
-                surface: InspectComputerSurface::Files,
+                surface: InspectComputerSurface::Switch,
             });
         }))
     }
@@ -1819,7 +1819,7 @@ impl AgentSidebar {
             }
             cx.emit(AgentSidebarEvent::InspectComputer {
                 machine: inspect_machine.clone(),
-                surface: InspectComputerSurface::Files,
+                surface: InspectComputerSurface::Switch,
             });
         }))
     }

@@ -1100,6 +1100,7 @@
   "native.workspace.readOnly": "Le fichier est en lecture seule. Vos modifications n’ont pas été perdues.",
   "native.workspace.regularOnly": "Seuls les fichiers ordinaires sont modifiables ; les liens symboliques et périphériques ne sont pas pris en charge.",
   "native.workspace.relativeOnly": "Seul un chemin relatif dans le dossier ouvert est autorisé.",
+  "native.workspace.remoteFileUnsupported": "Seuls les fichiers ordinaires de {limit} Mio maximum sont accessibles sur l’autre ordinateur. Les fichiers avec plusieurs liens physiques sont exclus.",
   "native.workspace.singleFilename": "Un seul nom de fichier est requis.",
   "native.workspace.symlinkCopy": "Les liens symboliques ne peuvent pas être copiés.",
   "native.workspace.symlinkImport": "Les liens symboliques ne peuvent pas être importés.",
