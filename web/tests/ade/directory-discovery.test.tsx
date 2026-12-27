@@ -5,7 +5,7 @@ import { mockPersonalComputers, mocks } from './shellFixtures';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import { SWRGlobalProvider } from '@/app/SWRProvider';
 import { AccountQueries } from '@/contexts/AccountQueries';
-import { DeploymentProvider } from '@/contexts/Deployment';
+import { DeploymentProvider, useDirectoryStatus } from '@/contexts/Deployment';
 import { GET } from '@/app/api/deployment/route';
 import { getServerDeployment } from '@/lib/server-deployment';
 import * as data from '@/lib/hooks/useData';
@@ -23,11 +23,11 @@ const cloud = () => projects.mock.calls.filter(([url]) => url.startsWith('/api/v
 const sidebar = () => within(screen.getByLabelText('Agent sidebar'));
 
 let refreshCloud: () => Promise<unknown>;
-let revalidate: () => Promise<unknown>;
+let revalidate: () => void;
 function Workspace() {
   const { mutate } = useSWRConfig();
   refreshCloud = () => mutate(['projects', 'org-1', 'user-1']);
-  revalidate = () => mutate('deployment-capabilities');
+  revalidate = useDirectoryStatus().retry;
   return <AdeWorkspaceShell />;
 }
 
@@ -55,7 +55,7 @@ async function launch(status: number, document?: unknown) {
   });
   const initial = await getServerDeployment();
   render(<SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, dedupingInterval: 0 }}>
-    <AccountQueries owner="user-1"><DeploymentProvider initial={initial}><Workspace /></DeploymentProvider></AccountQueries>
+    <DeploymentProvider initial={initial}><AccountQueries><Workspace /></AccountQueries></DeploymentProvider>
   </SWRConfig>);
   return upstream;
 }
@@ -89,7 +89,7 @@ it('keeps explicit restrictions when a later refresh returns 404', async () => {
   await screen.findByText(/turned off for this service/);
   expect(sidebar().queryByText('No computers here yet.')).toBeNull();
   upstream.mockImplementation(async () => Response.json({}, { status: 404 }));
-  await act(async () => { await revalidate(); });
+  await act(async () => { revalidate(); });
   await screen.findByText(/last known settings/);
   expect(hosts()).toHaveLength(0);
   expect(cloud()).toHaveLength(0);
@@ -101,12 +101,12 @@ it('keeps a valid catalog on an outage and stops the personal subscription on ex
   const signal: AbortSignal = hosts()[0][1].signal;
   expect(cloud()).toHaveLength(0);
   upstream.mockImplementation(async () => Response.json({}, { status: 503 }));
-  await act(async () => { await revalidate(); });
+  await act(async () => { revalidate(); });
   await screen.findByText(/last known settings/);
   expect(sidebar().getByRole('tab', { name: /Mac.*Offline/ })).toBeTruthy();
   expect(signal.aborted).toBe(false);
   upstream.mockImplementation(async () => Response.json(config(false, true)));
-  await act(async () => { await revalidate(); });
+  await act(async () => { revalidate(); });
   await waitFor(() => expect(signal.aborted).toBe(true));
   await screen.findByRole('tab', { name: 'Alpha Machine' });
   expect(sidebar().queryByRole('tab', { name: /Ding/ })).toBeNull();
@@ -119,7 +119,7 @@ it('closes both directories on deployment denial and reopens only a freshly enab
   const signal: AbortSignal = hosts()[0][1].signal;
   for (const status of [403, 503, 404]) {
     upstream.mockImplementation(async () => Response.json({}, { status }));
-    await act(async () => { await revalidate(); });
+    await act(async () => { revalidate(); });
     await screen.findByText(/check which computers/);
     expect(signal.aborted).toBe(true);
     expect(sidebar().queryByRole('tab', { name: /Ding|Mac|Alpha Machine/ })).toBeNull();
@@ -127,7 +127,7 @@ it('closes both directories on deployment denial and reopens only a freshly enab
     expect(cloud()).toHaveLength(1);
   }
   upstream.mockImplementation(async () => Response.json(config(true, false)));
-  await act(async () => { await revalidate(); });
+  await act(async () => { revalidate(); });
   await screen.findByRole('tab', { name: /Ding.*Online/ });
   expect(hosts()).toHaveLength(2);
   expect(cloud()).toHaveLength(1);
@@ -167,7 +167,7 @@ it('adopts a published restriction after a rolling upgrade, even when a snapshot
   const upstream = await launch(404);
   await screen.findByRole('tab', { name: /Ding.*Online/ });
   upstream.mockImplementation(async () => Response.json({ ...config(false, false), directories: 'both' }));
-  await act(async () => { await revalidate(); });
+  await act(async () => { revalidate(); });
   await screen.findByText(/turned off for this service/);
   expect(sidebar().queryByRole('tab')).toBeNull();
   expect(hosts()[0][1].signal.aborted).toBe(true);
@@ -210,7 +210,7 @@ it('recovers the Cloud list after a prolonged outage and reconnect without a man
   vi.useFakeTimers();
   try {
     render(<SWRConfig value={{ provider: () => new Map() }}><SWRGlobalProvider>
-      <AccountQueries owner="user-1"><DeploymentProvider initial={initial}><Workspace /></DeploymentProvider></AccountQueries>
+      <DeploymentProvider initial={initial}><AccountQueries><Workspace /></AccountQueries></DeploymentProvider>
     </SWRGlobalProvider></SWRConfig>);
     await act(async () => { await vi.advanceTimersByTimeAsync(100_000); });
     const before = cloud().length;

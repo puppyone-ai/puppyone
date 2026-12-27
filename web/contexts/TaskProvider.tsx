@@ -2,36 +2,17 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import useSWR, { useSWRConfig } from 'swr';
-import { AccountQueries } from './AccountQueries';
-import { useAuth } from '@/contexts/AccountProvider';
+import { useQueryOwner } from '@/lib/hooks/queryOwner';
 import { createTaskActions } from '@/lib/tasks/actions';
-import { EMPTY_PROGRESS, EMPTY_TASKS, readStoredTasks, taskStorageKey, type PendingTask } from '@/lib/tasks/model';
+import { EMPTY_PROGRESS, EMPTY_TASKS, readStoredTasks, type PendingTask } from '@/lib/tasks/model';
 
 import { etlTaskKeys } from '@/lib/queryKeys';
 
 const TaskContext = createContext<ReturnType<typeof createTaskActions> | null>(null);
 
-// Task actions and their consumers must always use the very same provider.
-// Keep cleanup outside the keyed subtree so it observes both login identities.
+// Task actions follow the same login and cache as the rest of the workspace.
 export function TaskProvider({ children }: { children: ReactNode }) {
-  const { userId } = useAuth();
-  const previous = useRef(userId);
-  useEffect(() => {
-    const old = previous.current;
-    previous.current = userId;
-    try {
-      sessionStorage.removeItem('etl_pending_tasks');
-      if (old && old !== userId) sessionStorage.removeItem(taskStorageKey(old));
-    } catch { /* Storage may be disabled. */ }
-  }, [userId]);
-  return <AccountQueries owner={userId}>
-    <TaskSession>{children}</TaskSession>
-  </AccountQueries>;
-}
-
-/** Only command lifetime belongs here; task data is owned by the SWR provider. */
-function TaskSession({ children }: { children: ReactNode }) {
-  const { userId } = useAuth();
+  const userId = useQueryOwner();
   const { cache, mutate } = useSWRConfig();
   const generation = useMemo(() => ({ userId }), [userId]);
   const identity = useRef(generation);
@@ -69,7 +50,7 @@ export function useTaskActions(projectId?: string | null, orgId?: string) {
 const localQueryConfig = { revalidateOnFocus: false, revalidateOnReconnect: false };
 
 export function usePendingTasks(projectId?: string | null) {
-  const { userId } = useAuth();
+  const userId = useQueryOwner();
   const { data } = useSWR(userId ? etlTaskKeys.list(userId) : null,
     () => readStoredTasks(userId!), localQueryConfig);
   const tasks = userId ? data ?? EMPTY_TASKS : EMPTY_TASKS;
@@ -77,7 +58,7 @@ export function usePendingTasks(projectId?: string | null) {
 }
 
 export function useTaskProgress() {
-  const { userId } = useAuth();
+  const userId = useQueryOwner();
   const { data } = useSWR<Record<string, number>>(userId ? etlTaskKeys.progress(userId) : null, null, localQueryConfig);
   return userId ? data ?? EMPTY_PROGRESS : EMPTY_PROGRESS;
 }

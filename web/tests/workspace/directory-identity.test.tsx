@@ -1,3 +1,4 @@
+import { AccountQueries } from '@/contexts/AccountQueries';
 import { QueryOwner } from '@/lib/hooks/queryOwner';
 import { useProjects } from '@/lib/hooks/useData';
 import { SWRGlobalProvider } from '@/app/SWRProvider';
@@ -6,9 +7,9 @@ import { SWRConfig } from 'swr';
 import { vi, it, expect } from 'vitest';
 import { render, waitFor, screen } from '@testing-library/react';
 
-const state = vi.hoisted(() => ({ id: 'alpha', load: vi.fn(), orgs: vi.fn() }));
+const state = vi.hoisted(() => ({ id: 'alpha', intent: 'web', load: vi.fn(), orgs: vi.fn() }));
 vi.mock('@/contexts/AccountProvider', () => ({
-  useAuth: () => ({ userId: state.id, isAuthReady: true, session: { user: { id: state.id } } }),
+  useAuth: () => ({ userId: state.id, loginIntent: { kind: state.intent }, isAuthReady: true, session: { user: { id: state.id } } }),
 }));
 vi.mock('@/client/application/projects/organizations', () => ({ getOrganizations: state.orgs }));
 vi.mock('@/client/application/projects/catalog', () => ({ getProjects: state.load }));
@@ -55,4 +56,34 @@ it('keeps the catalog closed when the selected account is missing or belongs to 
   render(<QueryOwner.Provider value={state.id}><Disabled /></QueryOwner.Provider>);
   expect(screen.getByText('idle/idle')).toBeTruthy();
   expect(state.load).not.toHaveBeenCalled();
+});
+
+it('binds queries at the account root independently of the task UI and isolates delegated logins', async () => {
+  state.id = 'one';
+  state.load.mockReset().mockResolvedValueOnce([{ id: 'first' }]).mockResolvedValueOnce([{ id: 'second' }]);
+  function Consumer() {
+    const { projects } = useProjects('org');
+    return <span data-testid="rows">{projects.map(row => row.id).join(',')}</span>;
+  }
+  const tree = () => <AccountQueries><Consumer /></AccountQueries>;
+  const rows = () => screen.getByTestId('rows').textContent;
+  const view = render(tree());
+  try {
+    await waitFor(() => expect(rows()).toBe('first'));
+    for (const intent of ['desktop', 'website']) {
+      state.intent = intent;
+      state.id = 'temporary';
+      view.rerender(tree());
+      expect(rows()).toBe('');
+      expect(state.load).toHaveBeenCalledTimes(1);
+    }
+    state.intent = 'web';
+    state.id = 'two';
+    view.rerender(tree());
+    expect(rows()).toBe('');
+    await waitFor(() => expect(rows()).toBe('second'));
+    expect(state.load).toHaveBeenCalledTimes(2);
+  } finally {
+    state.intent = 'web';
+  }
 });

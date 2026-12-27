@@ -9,6 +9,7 @@ import { GeistMono } from 'geist/font/mono';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getMessages } from 'next-intl/server';
 import { AccountProvider } from '@/contexts/AccountProvider';
+import { AccountQueries } from '@/contexts/AccountQueries';
 import { TaskProvider } from '@/contexts/TaskProvider';
 import { BackgroundTaskNotifier } from '../components/BackgroundTaskNotifier';
 import { SWRGlobalProvider } from './SWRProvider';
@@ -43,11 +44,13 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
             <SWRGlobalProvider>
               <DeploymentProvider initial={deployment}>
                 <AccountProvider>
-                  <TaskProvider>
-                    <ScrollbarActivity />
-                    {children}
-                    <BackgroundTaskNotifier />
-                  </TaskProvider>
+                  <AccountQueries>
+                    <TaskProvider>
+                      <ScrollbarActivity />
+                      {children}
+                      <BackgroundTaskNotifier />
+                    </TaskProvider>
+                  </AccountQueries>
                 </AccountProvider>
               </DeploymentProvider>
             </SWRGlobalProvider>

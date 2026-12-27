@@ -1,7 +1,9 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SWRConfig } from 'swr';
+import { useAuth } from './AccountProvider';
+import { taskStorageKey } from '@/lib/tasks/model';
 import { QueryOwner } from '@/lib/hooks/queryOwner';
 import { loginCacheKey } from '@/client/application/projects/directory';
 
@@ -16,7 +18,20 @@ function QuerySession({ children }: { children: ReactNode }) {
 
 // A guest's login form must survive credential initialization. Once signed in,
 // the lifetime covers the whole workspace, including task actions and queries.
-export function AccountQueries({ owner, children }: { owner: string | null; children: ReactNode }) {
+export function AccountQueries({ children }: { children: ReactNode }) {
+  const { userId, loginIntent } = useAuth();
+  // An isolated Desktop or website login never owns Web data.
+  const owner = loginIntent && loginIntent.kind !== 'web' ? null : userId;
+  // Observe both identities outside the keyed subtree.
+  const previous = useRef(owner);
+  useEffect(() => {
+    const old = previous.current;
+    previous.current = owner;
+    try {
+      sessionStorage.removeItem('etl_pending_tasks');
+      if (old && old !== owner) sessionStorage.removeItem(taskStorageKey(old));
+    } catch { /* Storage may be disabled. */ }
+  }, [owner]);
   return (
     <QuerySession key={owner ? loginCacheKey(owner) : 'guest'}>
       <QueryOwner.Provider value={owner}>{children}</QueryOwner.Provider>
