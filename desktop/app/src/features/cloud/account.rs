@@ -316,6 +316,14 @@ pub fn install_fixture(
     cx.set_global(CloudAccountService(account.clone()));
     account
 }
+#[cfg(test)]
+pub(crate) fn fixture_deployment(status: DeploymentStatus, cx: &mut App) {
+    account(cx).unwrap().update(cx, |account, cx| {
+        account.deployment.as_ref().unwrap().set_fixture_status(status);
+        cx.notify();
+    });
+}
+
 /// The configured Cloud environment, signed in or not.
 pub fn environment(cx: &App) -> Option<Environment> {
     let account = cx.try_global::<CloudAccountService>()?.0.read(cx);

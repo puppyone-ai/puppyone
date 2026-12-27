@@ -4,6 +4,7 @@
 //! dialog in [`super`]. This module retains only:
 //! - [`Reason`]: what happens in this window after sign-in succeeds,
 //! - the post-sign-in `AddComputer` pairing instructions (`computer_guide`),
+//! - the pending deployment check after a new-computer login,
 //! - the already-signed-in `VerifyAccess` session re-verification sheet.
 use super::*;
 use crate::{features::billing_ui::*, ui::components::Icon};
@@ -86,6 +87,20 @@ impl WindowCloud {
         .on_close(move |w, cx| {
             let _ = close.update(cx, |s, cx| s.close_sign_in(w, cx));
         });
+        if state.waiting_for.is_some() {
+            let label = tr("common.status.loading");
+            return d
+                .child(h_flex().debug_selector(|| "cloud-deployment-check".into())
+                    .gap(px(8.))
+                    .child(LoadingMark::new("check-deployment")
+                        .size(LoaderSize::Xs)
+                        .tone(Tone::Neutral)
+                        .beside(label))
+                    .child(label))
+                .footer(secondary("close-deployment-check", "common.action.cancel")
+                    .on_click(cx.listener(|s, _, w, cx| s.close_sign_in(w, cx))))
+                .into_any_element();
+        }
         if showing {
             let email = super::super::super::user_account::email(cx).unwrap_or_default();
             #[cfg(feature = "dev-capture")]

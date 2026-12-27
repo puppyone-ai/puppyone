@@ -1637,7 +1637,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !crate::features::flags::cloud_compute_offered(cx) {
+        if !crate::features::flags::cloud_setup_visible(cx) {
             return;
         }
         self.set_popover(None, cx);

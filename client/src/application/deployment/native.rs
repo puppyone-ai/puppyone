@@ -38,6 +38,18 @@ impl DeploymentStatus {
             .map_or(DeploymentCapabilities::LOCAL, |s| s.capabilities)
     }
 
+    /// Signing in is an entry point, never a grant. Native deployment
+    /// discovery starts only after login, so a missing answer cannot gate
+    /// the sign-in button. Once signed in, wait for a positive answer.
+    pub fn cloud_setup_visible(self, signed_in: bool) -> bool {
+        self.snapshot
+            .map_or(!signed_in && !self.stale, |s| s.directories.cloud())
+    }
+
+    pub fn pending(self) -> bool {
+        self.snapshot.is_none() && !self.stale
+    }
+
     pub fn unavailable(self) -> bool {
         self.snapshot
             .map_or(self.stale, |s| s.source == Source::Denied)
@@ -131,13 +143,18 @@ impl DeploymentMonitor {
 
     #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
     pub fn set_fixture(&self, flags: DeploymentCapabilities) {
-        self.fixture.as_ref().expect("fixture only").send_replace((
-            None,
-            DeploymentStatus {
-                snapshot: Some(Deployment::new(Source::Published, flags)),
-                stale: false,
-            },
-        ));
+        self.set_fixture_status(DeploymentStatus {
+            snapshot: Some(Deployment::new(Source::Published, flags)),
+            stale: false,
+        });
+    }
+
+    #[cfg(any(test, feature = "test-support", feature = "dev-capture"))]
+    pub fn set_fixture_status(&self, status: DeploymentStatus) {
+        self.fixture
+            .as_ref()
+            .expect("fixture only")
+            .send_replace((None, status));
     }
 }
 

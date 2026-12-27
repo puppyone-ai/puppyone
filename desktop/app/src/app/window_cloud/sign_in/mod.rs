@@ -98,6 +98,7 @@ pub(in crate::app) struct SignInDialog {
     focused_initial: bool,
     submitted: bool,
     submitted_epoch: Option<u64>,
+    waiting_for: Option<po_client::cloud_access::account::model::Binding>,
 }
 
 impl SignInDialog {
@@ -114,6 +115,7 @@ impl SignInDialog {
             focused_initial: false,
             submitted: false,
             submitted_epoch: None,
+            waiting_for: None,
         }
     }
 
@@ -197,7 +199,17 @@ impl WindowCloud {
         {
             return;
         }
-        if account::has_account(cx) {
+        let login = account::broker_and_binding(cx).map(|(_, binding)| binding);
+        if state.waiting_for.is_some() && state.waiting_for != login {
+            self.sign_in = None;
+            self.close_dialog(DialogKey::SignIn, cx);
+            return;
+        }
+        if let Some(login) = login {
+            if state.reason == Some(Reason::NewCloud) && account::deployment(cx).pending() {
+                state.waiting_for = Some(login);
+                return;
+            }
             if state.reason == Some(Reason::AddComputer) {
                 state.instructions = true;
                 cx.notify();
@@ -207,7 +219,11 @@ impl WindowCloud {
             self.sign_in = None;
             self.close_dialog(DialogKey::SignIn, cx);
             if next == Some(Reason::NewCloud) {
-                cx.emit(super::CloudEvent::NewCloudMachine);
+                if crate::features::flags::cloud_setup_visible(cx) {
+                    cx.emit(super::CloudEvent::NewCloudMachine);
+                } else {
+                    cx.emit(super::CloudEvent::Error(tr("onboarding.error.cloudCreationUnavailable").into()));
+                }
             }
             if next == Some(Reason::Account) {
                 cx.emit(super::CloudEvent::OpenSettings(
@@ -268,7 +284,7 @@ impl WindowCloud {
         // VerifyAccess re-auth) stay on their dedicated sheets. Every signed-out
         // pre-sign-in entry point renders the single unified Scheme A dialog.
         if let Some(state) = self.sign_in.as_ref()
-            && (state.instructions || state.reason == Some(Reason::VerifyAccess))
+            && (state.instructions || state.waiting_for.is_some() || state.reason == Some(Reason::VerifyAccess))
         {
             return self.ade_post_sign_in(cx);
         }

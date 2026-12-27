@@ -150,3 +150,33 @@ async fn native_monitor_recovers_keeps_restrictions_and_stops_on_sign_out() {
     drop(wake);
     task.await.unwrap();
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn setup_precedes_login_but_access_waits_for_an_offer() {
+    let pending = DeploymentStatus::default();
+    assert!(pending.pending() && pending.cloud_setup_visible(false));
+    assert!(!pending.cloud_setup_visible(true));
+    assert_eq!(pending.capabilities(), DeploymentCapabilities::LOCAL);
+    for status in [
+        DeploymentStatus {
+            stale: true,
+            ..pending
+        },
+        DeploymentStatus {
+            snapshot: Deployment::discover(API, 403, &Value::Null),
+            ..pending
+        },
+        DeploymentStatus {
+            snapshot: Some(Deployment::new(
+                Source::Published,
+                DeploymentCapabilities::LOCAL,
+            )),
+            ..pending
+        },
+    ] {
+        assert!(!status.pending());
+        assert!(!status.cloud_setup_visible(false));
+        assert!(!status.cloud_setup_visible(true));
+    }
+}

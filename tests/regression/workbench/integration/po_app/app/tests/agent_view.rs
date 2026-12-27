@@ -737,13 +737,16 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
         draw(cx);
     };
     let (broker, browser, _control) = po_client::cloud_access::account::sign_in_fixture();
-    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    cx.update(|_, cx| {
+        account::install_fixture(broker, browser, cx);
+        account::fixture_deployment(Default::default(), cx);
+    });
     settle_cloud(&view, cx, "signed out", &|_, cx| {
         account::status(cx) == Some(account::Status::SignedOut)
     });
     add(cx);
     assert!(cx.debug_bounds("cloud-sign-in-dialog").is_some());
-    command(&view, cx, Command::Escape);
+    view.read_with(cx, |s, cx| assert!(!crate::features::flags::cloud_enabled(&s.prefs.store, cx)));
 
     let creates = Arc::new(AtomicUsize::new(0));
     let seen = creates.clone();
@@ -761,9 +764,27 @@ fn default_cloud_access_goes_from_sign_in_to_the_personal_machine_sheet(cx: &mut
             }
             responder(request)
         }));
-    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    cx.update(|_, cx| {
+        account::install_fixture(broker, browser, cx);
+        account::fixture_deployment(Default::default(), cx);
+    });
     settle_cloud(&view, cx, "signed in", &|_, cx| account::has_account(cx));
-    add(cx);
+    // Login completion can precede the public deployment response. Remember
+    // the user's click without starting creation or dropping the dialog.
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("cloud-deployment-check").is_some());
+    assert!(cx.debug_bounds("ade-new-cloud-machine").is_none());
+    assert_eq!(creates.load(Ordering::SeqCst), 0);
+    cx.update(|_, cx| {
+        use po_client::application::deployment::{Deployment, DeploymentStatus};
+        account::fixture_deployment(DeploymentStatus {
+            snapshot: Deployment::discover("https://qubits-api.puppyone.ai/api/v1", 404, &serde_json::Value::Null),
+            stale: false,
+        }, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
     assert!(cx.debug_bounds("agent-sidebar-add-personal").is_none());
     assert!(cx.debug_bounds("agent-sidebar-add-cloud").is_none());
     assert!(cx.debug_bounds("ade-new-cloud-machine").is_some());
