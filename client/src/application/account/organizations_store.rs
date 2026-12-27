@@ -191,6 +191,9 @@ pub struct OrganizationStore {
     /// A cache hit, or an initial transient failure, cannot establish a scope.
     confirmed: bool,
     creation: HashMap<String, Arc<()>>,
+    // A selection is a separate lifetime from permission to create projects.
+    // Switching away and back cannot re-activate an old confirmation.
+    active_scope: Option<(String, Arc<()>)>,
     /// What that authority answered, and whether the last read failed.
     own: Option<(String, Vec<OrganizationMembership>, bool)>,
     /// `[api, user]`'s Cloud Machines as the account last saw them.
@@ -211,6 +214,7 @@ impl OrganizationStore {
             authority: None,
             confirmed: false,
             creation: HashMap::new(),
+            active_scope: None,
             own: None,
             cached: None,
             epoch: 0,
@@ -230,6 +234,7 @@ impl OrganizationStore {
     ) -> Self {
         let mut store = Self {
             creation: HashMap::new(),
+            active_scope: None,
             confirmed: own.as_ref().is_some_and(|(_, _, failed)| !failed),
             authority,
             own,
@@ -239,7 +244,7 @@ impl OrganizationStore {
             reading: None,
             cache_dir,
         };
-        store.reconcile_creation();
+        store.reconcile_memberships();
         store
     }
 
@@ -303,6 +308,7 @@ impl OrganizationStore {
             }
             self.confirmed = false;
             self.creation.clear();
+            self.active_scope = None;
             self.selection = None;
             if self.authority.take().is_some() {
                 self.own = None;
@@ -330,6 +336,7 @@ impl OrganizationStore {
         if !same {
             self.confirmed = false;
             self.creation.clear();
+            self.active_scope = None;
             self.reading = None;
             self.own = None;
         }
@@ -422,11 +429,11 @@ impl OrganizationStore {
                 self.own = Some((done.authority, kept, true));
             }
         }
-        self.reconcile_creation();
+        self.reconcile_memberships();
         true
     }
 
-    fn reconcile_creation(&mut self) {
+    fn reconcile_memberships(&mut self) {
         let mut prior = std::mem::take(&mut self.creation);
         if self.verified() {
             let mut seen = std::collections::HashSet::new();
@@ -440,6 +447,28 @@ impl OrganizationStore {
             }
             self.creation = current;
         }
+        self.reconcile_selection();
+    }
+
+    fn reconcile_selection(&mut self) {
+        let selected = self.active_organization().filter(|o| {
+            self.verified()
+                && !o.id.is_empty()
+                && self
+                    .organizations()
+                    .iter()
+                    .filter(|other| other.id == o.id)
+                    .count()
+                    == 1
+        });
+        if self.active_scope.as_ref().map(|(id, _)| id) != selected.map(|o| &o.id) {
+            self.active_scope = selected.map(|o| (o.id.clone(), Arc::new(())));
+        }
+    }
+
+    pub(crate) fn active_scope(&self, id: &str) -> Option<Weak<()>> {
+        let (active, token) = self.active_scope.as_ref()?;
+        (active == id).then(|| Arc::downgrade(token))
     }
 
     pub(crate) fn creation_scope(&self, id: &str) -> Option<CreationScope> {
@@ -491,6 +520,7 @@ impl OrganizationStore {
             return false;
         }
         self.save_selection(Some(id.to_owned()));
+        self.reconcile_selection();
         true
     }
 

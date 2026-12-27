@@ -229,7 +229,7 @@
       "method": "GET",
       "path": "/api/v1/content/{param}/ls",
       "sources": [
-        "client/src/cloud_access/projects/mod.rs:319"
+        "client/src/cloud_access/projects/mod.rs:326"
       ]
     },
     {
@@ -528,8 +528,8 @@
       "method": "POST",
       "path": "/api/v1/projects/",
       "sources": [
-        "client/src/cloud_access/projects/mod.rs:219",
-        "client/src/cloud_access/projects/mod.rs:228",
+        "client/src/cloud_access/projects/mod.rs:221",
+        "client/src/cloud_access/projects/mod.rs:230",
         "client/src/cloud_access/projects/publication/api.rs:208"
       ]
     },
@@ -537,21 +537,21 @@
       "method": "DELETE",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "client/src/cloud_access/projects/mod.rs:312"
+        "client/src/cloud_access/projects/mod.rs:319"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "client/src/cloud_access/projects/mod.rs:175"
+        "client/src/cloud_access/projects/mod.rs:177"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "client/src/cloud_access/projects/mod.rs:268"
+        "client/src/cloud_access/projects/mod.rs:270"
       ]
     },
     {
@@ -700,21 +700,21 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/members",
       "sources": [
-        "client/src/cloud_access/projects/mod.rs:276"
+        "client/src/cloud_access/projects/mod.rs:278"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/members",
       "sources": [
-        "client/src/cloud_access/projects/mod.rs:300"
+        "client/src/cloud_access/projects/mod.rs:307"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/projects/{param}/members/{param}",
       "sources": [
-        "client/src/cloud_access/projects/mod.rs:292"
+        "client/src/cloud_access/projects/mod.rs:294"
       ]
     },
     {
@@ -799,7 +799,7 @@
       "path": "/api/v1/projects/{param}/workbench/sandbox",
       "sources": [
         "client/src/cloud_access/computers/sandbox.rs:329",
-        "client/src/cloud_access/projects/mod.rs:260"
+        "client/src/cloud_access/projects/mod.rs:262"
       ]
     },
     {

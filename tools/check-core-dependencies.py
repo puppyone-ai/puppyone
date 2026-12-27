@@ -254,7 +254,11 @@ ACCESS_CONTRACTS = frozenset("""
 # operations, including through renamed imports. Keep the API crate-private.
 INTERNAL_CLOUD_OPERATIONS = {
     "catalog/native.rs": ("read_projects", "last_activity"),
-    "projects/mod.rs": ("list_root_entries", "create_project", "create_project_with_appearance"),
+    "projects/mod.rs": (
+        "list_root_entries", "create_project", "create_project_with_appearance",
+        "update_project", "delete_project", "project_members",
+        "add_project_member", "remove_project_member",
+    ),
     "projects/publication/git.rs": ("reviewed_remotes", "detach"),
     "computers/mod.rs": ("server_chat_page", "list_server_chat_sessions"),
     "workspace_agents.rs": ("links", "sessions"),

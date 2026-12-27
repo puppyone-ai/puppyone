@@ -57,6 +57,7 @@ pub use organizations::{
     mark as machine_mark, name as machine_name, read as global_machines_read,
     switch as switch_organization,
 };
+pub use po_client::application::computers::cloud::management::Management;
 pub use repository::RepositoryCloud;
 #[cfg(test)]
 pub use workspace_agents::Invite;
@@ -66,4 +67,4 @@ pub use workspace_agents::{CloudAgents, CopyStatus, InvitePhase, Opener, status 
 pub use workspace_presence::CloudPresence;
 
 #[cfg(test)]
-pub(crate) use catalog::projects_in;
+pub(crate) use po_client::application::computers::cloud::projects::projects_in;

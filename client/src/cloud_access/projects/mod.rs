@@ -134,6 +134,8 @@ impl ProjectUpdate {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Project {
     pub id: String,
+    #[serde(default)]
+    pub org_id: Option<String>,
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -262,7 +264,7 @@ impl Client {
     }
     /// `updateCloudProject`: `PUT /projects/{id}` with the fields given and
     /// nothing else. A name or branch is trimmed and may not be empty.
-    pub fn update_project(&self, id: &str, update: ProjectUpdate) -> Result<Project> {
+    pub(crate) fn update_project(&self, id: &str, update: ProjectUpdate) -> Result<Project> {
         let path = format!("/projects/{}", segment(id)?);
         let body = update.payload()?;
         let project: Project = decode(self.send(Method::PUT, path, Some(body), None)?, "project")?;
@@ -271,7 +273,7 @@ impl Client {
         }
         Ok(project)
     }
-    pub fn project_members(&self, project_id: &str) -> Result<Vec<Member>> {
+    pub(crate) fn project_members(&self, project_id: &str) -> Result<Vec<Member>> {
         decode(
             self.send(
                 Method::GET,
@@ -283,7 +285,7 @@ impl Client {
         )
     }
 
-    pub fn remove_project_member(&self, project_id: &str, user_id: &str) -> Result<()> {
+    pub(crate) fn remove_project_member(&self, project_id: &str, user_id: &str) -> Result<()> {
         let path = format!(
             "/projects/{}/members/{}",
             segment(project_id)?,
@@ -295,7 +297,12 @@ impl Client {
 
     /// `addCloudProjectMember`: `POST /projects/{id}/members` adds an existing
     /// teammate to a private Cloud Computer (`role`: `"admin" | "editor" | "viewer"`).
-    pub fn add_project_member(&self, project_id: &str, user_id: &str, role: &str) -> Result<()> {
+    pub(crate) fn add_project_member(
+        &self,
+        project_id: &str,
+        user_id: &str,
+        role: &str,
+    ) -> Result<()> {
         let path = format!("/projects/{}/members", segment(project_id)?);
         self.send(
             Method::POST,
@@ -307,7 +314,7 @@ impl Client {
     }
     /// `deleteCloudProject`: access ends when the server accepts this; it
     /// removes the stored objects afterwards.
-    pub fn delete_project(&self, id: &str) -> Result<()> {
+    pub(crate) fn delete_project(&self, id: &str) -> Result<()> {
         let path = format!("/projects/{}", segment(id)?);
         self.send(Method::DELETE, path, None, None).map(|_| ())
     }

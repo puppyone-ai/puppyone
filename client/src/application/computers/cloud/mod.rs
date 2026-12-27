@@ -25,6 +25,7 @@ mod history;
 #[cfg(test)]
 #[path = "../../../../../tests/regression/chat/integration/po_client/application/computers/cloud/tests.rs"]
 mod integration_tests;
+pub mod management;
 mod port;
 pub mod projects;
 mod reach;

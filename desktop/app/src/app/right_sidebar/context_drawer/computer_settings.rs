@@ -452,8 +452,14 @@ impl ContextDrawer {
             ));
         }
 
-        if computer.hosted && computer.can_delete {
-            let delete_id = computer.key.clone();
+        if computer.hosted
+            && computer.can_delete
+            && let Some(management) = self
+                .cloud_catalog
+                .as_ref()
+                .and_then(|catalog| catalog.read(cx).management(&computer.key, cx))
+                .filter(|permission| permission.can_delete())
+        {
             let delete_name = computer.label.clone();
             let danger_hover = colors.danger_hover;
             sections.push((
@@ -482,7 +488,7 @@ impl ContextDrawer {
                             .hover(move |s| s.bg(danger_hover))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.emit(ContextDrawerEvent::DeleteCloudComputer {
-                                    project_id: delete_id.clone(),
+                                    management: management.clone(),
                                     name: delete_name.clone(),
                                 });
                             }))

@@ -2437,9 +2437,9 @@ impl Shell {
             SidebarEvent::FocusChatScreen => self.focus_overview_active_computer(window, cx),
             SidebarEvent::Closed => self.frame.focus.focus(window, cx),
             SidebarEvent::GitFailure => return self.git_failure(cx),
-            SidebarEvent::DeleteCloudComputer { project_id, name } => {
+            SidebarEvent::DeleteCloudComputer { management, name } => {
                 return self.confirm_delete_cloud_computer(
-                    project_id.clone(),
+                    management.clone(),
                     name.clone(),
                     window,
                     cx,
@@ -2466,7 +2466,7 @@ impl Shell {
     /// Opens the shared permanent-delete confirmation dialog for a Cloud Computer.
     pub(in crate::app) fn confirm_delete_cloud_computer(
         &mut self,
-        project_id: String,
+        management: crate::features::cloud::Management,
         name: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -2475,14 +2475,14 @@ impl Shell {
             .agent
             .sessions
             .read(cx)
-            .machine_visible(&sessions::Machine::cloud(&project_id))
+            .machine_visible(&sessions::Machine::cloud(management.project()))
         {
             return;
         }
         self.set_popover(None, cx);
         let actions = self.chrome.read(cx).project_actions.clone();
         actions.update(cx, |a, cx| {
-            a.ask_confirm_cloud_computer(project_id, name, window, cx)
+            a.ask_confirm_cloud_computer(management, name, window, cx)
         });
         cx.notify();
     }

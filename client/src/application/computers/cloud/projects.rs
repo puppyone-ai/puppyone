@@ -98,8 +98,8 @@ pub fn retry_delay(attempt: usize) -> Duration {
 
 #[derive(Clone)]
 pub struct ProjectList {
-    broker: Arc<Broker>,
-    binding: Binding,
+    pub(super) broker: Arc<Broker>,
+    pub(super) binding: Binding,
 }
 
 impl ProjectList {
