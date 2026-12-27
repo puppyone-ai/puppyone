@@ -277,6 +277,12 @@ pub(crate) fn run() {
                 features::computers::start_server(cx);
             }
         }
+        #[cfg(any(target_os = "macos", windows))]
+        let login_launch = !cfg!(test) && !isolated && !background && !launched_by_cli
+            && app::background::install(cx)
+            && std::env::args_os().skip(1).any(|arg| arg == po_server_runtime::process::BACKGROUND_ARGUMENT);
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let login_launch = false;
         // Captures paint a development build's analytics state without files.
         #[cfg(feature = "dev-capture")]
         if background {
@@ -323,6 +329,7 @@ pub(crate) fn run() {
             .flatten()
             .collect();
         let mut launched = !pending.is_empty() && app::windows::open_launch_urls(pending, cx);
+        launched |= login_launch;
         // A file named on the command line opens in a file window of its
         // own instead, as `pendingOpenPaths` does (folders stay the first
         // window's, `findLaunchTargetArg`).
@@ -475,8 +482,8 @@ pub(crate) fn run() {
         cx.on_action(|_: &features::ui_templates::QuitAfterAppearance, cx| {
             app::windows::quit_all(cx)
         });
-        // `window-all-closed`: on macOS the app stays until it is quit (a
-        // capture ends with its window).
+        // The tray and its shared server connection outlive project windows.
+        // Captures and the template developer still exit on their last close.
         cx.on_window_closed(move |cx, _| {
             if cx.windows().is_empty()
                 && (background || developer || app::windows::last_close_quits(cx))
@@ -488,7 +495,7 @@ pub(crate) fn run() {
             }
         })
         .detach();
-        if !background {
+        if !background && !login_launch {
             cx.activate(true);
         }
     });

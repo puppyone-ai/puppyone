@@ -46,6 +46,7 @@ impl Connection {
             folder,
             allow,
             once,
+            server.file_activity.clone(),
         ));
         Ok(())
     }

@@ -30,6 +30,9 @@ pub struct LocalServerStatus {
     pub device_exec: Option<bool>,
     #[serde(default)]
     pub screen_viewing: bool,
+    /// Live inbound tunnels. A connection alone does not imply file activity.
+    #[serde(default)]
+    pub tunnels: usize,
     #[serde(default)]
     pub state: String,
     pub device_id: Option<String>,

@@ -41,6 +41,9 @@ const FILE_ERRORS: [&str; 15] = [
 use crate::CapabilityCheck;
 use po_transport::lines::{next_line, writer};
 
+/// Only the direction of a successful remote file operation reaches the UI.
+pub(crate) type FileActivity = Arc<dyn Fn(bool) + Send + Sync>;
+
 /// Serves the files protocol on `stream` for `folder` until it closes.
 pub async fn serve<S>(
     stream: S,
@@ -51,7 +54,7 @@ pub async fn serve<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    serve_files(stream, files, git, folder, allow, false).await
+    serve_files(stream, files, git, folder, allow, false, None).await
 }
 
 /// A delegated channel serves exactly one list or read, never a watch, Git or a mutation.
@@ -62,6 +65,7 @@ pub(crate) async fn serve_files<S>(
     folder: String,
     allow: CapabilityCheck,
     read_once: bool,
+    activity: Option<FileActivity>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -129,6 +133,7 @@ pub(crate) async fn serve_files<S>(
                     send.clone(),
                     inflight.clone(),
                 );
+                let activity = activity.clone();
                 tokio::spawn(async move {
                     let outcome = tokio::task::spawn_blocking(move || {
                         // This computer's consent, read again for each request.
@@ -154,7 +159,15 @@ pub(crate) async fn serve_files<S>(
                         if request.mutating() && !allow(Capability::Write) {
                             return Err("folder_unavailable");
                         }
-                        files.run(&folder, &request)
+                        let result = files.run(&folder, &request)?;
+                        if let Some(notify) = activity {
+                            match request {
+                                Request::Read { .. } => notify(false),
+                                Request::Write { .. } => notify(true),
+                                _ => {}
+                            }
+                        }
+                        Ok(result)
                     })
                     .await
                     .unwrap_or(Err("file_operation_failed"));

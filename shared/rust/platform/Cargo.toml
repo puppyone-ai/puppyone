@@ -109,6 +109,12 @@ windows = { version = "=0.61.3", features = [
 ] }
 
 [features]
+desktop-tray = [
+    "objc2-app-kit/objc2-core-foundation", "objc2-foundation/NSData",
+    "objc2-app-kit/NSButton", "objc2-app-kit/NSCell", "objc2-app-kit/NSControl",
+    "objc2-app-kit/NSMenu", "objc2-app-kit/NSMenuItem", "objc2-app-kit/NSStatusBar",
+    "objc2-app-kit/NSStatusBarButton", "objc2-app-kit/NSStatusItem",
+]
 desktop-video = ["dep:objc2-core-foundation", "dep:objc2-core-video"]
 test-support = ["po-contracts/test-support"]
 dev-capture = ["objc2-app-kit/NSRunningApplication"]

@@ -483,6 +483,8 @@ pub struct Preferences {
     pub experimental: Experimental,
     /// Connect this computer after sign-in. Never gates viewing the owner's directory.
     pub automatic_computer_access: bool,
+    /// Keep the native menu active after the last desktop window closes.
+    pub run_in_background: bool,
     /// Every remembered project, most recent first; the list is never cut.
     pub recent_projects: Vec<RecentProject>,
     /// `puppyone.desktop.homepageProjectLayout`.
@@ -609,6 +611,7 @@ impl Default for Preferences {
             header_coachmarks: HeaderCoachmarks::default(),
             experimental: Experimental::default(),
             automatic_computer_access: crate::server_access::AVAILABLE,
+            run_in_background: true,
             recent_projects: vec![],
             homepage_project_layout: HomepageLayout::Grid,
             homepage_project_sort: HomepageSort::Modified,

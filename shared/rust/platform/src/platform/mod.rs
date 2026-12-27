@@ -2,6 +2,8 @@ pub mod accessibility;
 pub mod agent_activity;
 pub mod app_folders;
 pub mod app_icon;
+#[cfg(all(feature = "desktop-tray", any(target_os = "macos", windows)))]
+pub mod tray;
 pub mod app_link;
 pub mod app_preview;
 pub mod application_identity;

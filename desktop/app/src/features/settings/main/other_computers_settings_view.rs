@@ -408,6 +408,8 @@ impl SettingsWorkspaceSurface {
                                 cx.notify();
                             });
                         }
+                        #[cfg(any(target_os = "macos", windows))]
+                        crate::app::background::login_changed(cx);
                         let _ = surface.update(cx, |_, cx| cx.notify());
                     }),
             ));

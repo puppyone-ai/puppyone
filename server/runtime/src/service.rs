@@ -135,6 +135,7 @@ struct Services {
     connector: Connector,
     authorities: Arc<CachedAuthorities>,
     ssh: Mutex<Option<ServerSsh>>,
+    file_activity: super::files::channel::FileActivity,
 }
 
 pub type Notify = Arc<dyn Fn(&str, Value) + Send + Sync>;
@@ -465,7 +466,23 @@ impl ServerService {
             }),
         )
         .with_instance(self.instance_id);
+        // Coalesce bursts before IPC. Never forward a file path or its contents.
+        let weak = Arc::downgrade(self);
+        let last = Mutex::new([None::<std::time::Instant>; 2]);
+        let file_activity = Arc::new(move |write: bool| {
+            let mut times = last.lock().unwrap();
+            let slot = &mut times[usize::from(write)];
+            if slot.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(700)) {
+                return;
+            }
+            *slot = Some(std::time::Instant::now());
+            drop(times);
+            if let Some(server) = weak.upgrade() {
+                server.emit("remoteFileActivity", Value::Bool(write));
+            }
+        });
         Arc::new(Services {
+            file_activity,
             deployment: deployment.to_owned(),
             identity,
             registry,
@@ -592,6 +609,7 @@ impl ServerService {
                 ssh.set_device_grant(Some(id));
             }
         }
+        ssh.file_activity = Some(services.file_activity.clone());
         ssh.git = self.git.clone();
         if let Some(endpoint) = self.channel1.lock().unwrap().clone() {
             ssh.agent_sessions = Some(endpoint);

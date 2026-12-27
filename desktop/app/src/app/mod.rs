@@ -14,6 +14,8 @@ pub(crate) mod agent_bench;
 mod agent_sidebar;
 mod appearance;
 mod audience;
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) mod background;
 mod chrome;
 mod dev;
 pub use chrome::Popover;
@@ -320,6 +322,8 @@ impl Shell {
         let bench = s.agent.bench.clone();
         views::install_agent_bench_top_chrome(&bench, &s.chrome, &s.agent.bench_top_state, is_agent, cx);
         cx.observe_in(&bench, window, |s, bench, w, cx| {
+            #[cfg(any(target_os = "macos", windows))]
+            background::tasks_changed(cx);
             s.gate_editors(w, cx);
             if s.is_agent_view(cx) {
                 let has_header = bench.read(cx).has_top_header();

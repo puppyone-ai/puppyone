@@ -544,6 +544,16 @@ impl Shell {
             windows::quit_all(cx);
             return;
         }
+        // A live agent or terminal still needs its window-owned session.
+        #[cfg(any(target_os = "macos", windows))]
+        if command == Command::Quit
+            && !windows::quitting(cx)
+            && crate::app::background::enabled(cx) == Some(true)
+            && self.agent.bench.read(cx).has_running(cx)
+        {
+            window.minimize_window();
+            return;
+        }
         // Menu commands also arrive without a focused view. Never pass them
         // through the opening scene to the workspace being restored.
         if self.intro.active() {

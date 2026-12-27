@@ -30,6 +30,8 @@ pub struct LocalServerConnection {
     /// The account the Server may borrow, as the App last saw it.
     account: Account,
     pub status: Option<LocalServerStatus>,
+    /// Direction (true = written here) and time, transient and local only.
+    pub(crate) recent_file: Option<(bool, std::time::Instant)>,
     /// Status events seen; a read answered after a newer event never
     /// overwrites it.
     status_events: u64,
@@ -68,6 +70,7 @@ pub fn global(cx: &mut App) -> Entity<LocalServerConnection> {
         automatic_presence: crate::platform::paths::automatic_server_presence(),
         account: Arc::default(),
         status: None,
+        recent_file: None,
         status_events: 0,
         marks: Vec::new(),
         last_user: None,
@@ -125,7 +128,7 @@ impl LocalServerConnection {
     }
     /// Check again at the action boundary (a native dialog can outlive its
     /// login). A local stop or pause never requires a Cloud credential.
-    fn may_share(&self, cx: &App) -> bool {
+    pub(crate) fn may_share(&self, cx: &App) -> bool {
         if !crate::features::flags::personal_computers_available(cx) {
             return false;
         }
@@ -350,9 +353,17 @@ impl LocalServerConnection {
         cx.spawn(async move |this, cx| {
             while let Ok((event, data)) = received.recv().await {
                 if this.update(cx, |s, cx| s.event(&event, data, cx)).is_err() {
-                    break;
+                    return;
                 }
             }
+            // The peer reader drops its event sink on disconnect. Invalidate
+            // stale indicators even with no window polling the connection.
+            let _ = this.update(cx, |link, cx| {
+                if link.peer.as_ref().is_some_and(LocalServer::is_closed) {
+                    link.recent_file = None;
+                    cx.notify();
+                }
+            });
         })
         .detach();
         let task = cx.background_executor().spawn(async move {
@@ -458,6 +469,21 @@ impl LocalServerConnection {
     }
     fn event(&mut self, event: &str, data: Value, cx: &mut Context<Self>) {
         match event {
+            "remoteFileActivity" => {
+                if let Some(write) = data.as_bool() {
+                    let at = std::time::Instant::now();
+                    self.recent_file = Some((write, at));
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_secs(3)).await;
+                        let _ = this.update(cx, |link, cx| {
+                            if link.recent_file == Some((write, at)) {
+                                link.recent_file = None;
+                                cx.notify();
+                            }
+                        });
+                    }).detach();
+                }
+            }
             "status" => {
                 self.status_events += 1;
                 // A status event carries no folder list; keep the last one.
@@ -968,7 +994,31 @@ impl LocalServerConnection {
         // the disposable runner. No real identity or Cloud is involved.
         self.automatic_presence = true;
     }
+    /// Bind an explicit stop to the current peer. A replacement Server
+    /// must never inherit a previous process's shutdown request.
+    #[cfg(any(target_os = "macos", windows))]
+    pub(crate) fn shutdown_on_quit(cx: &App) -> Option<Subscription> {
+        let peer = read(cx)?.peer.clone().filter(|p| !p.is_closed())?;
+        Some(cx.on_app_quit(move |_| {
+            // GPUI gives returned futures just 200 ms. Send the request in
+            // the synchronous phase, bounded like the existing update path.
+            runtime().block_on(async {
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    peer.send(LocalCommand::Shutdown),
+                )
+                .await;
+            });
+            async {}
+        }))
+    }
+
     /// Do not display a dead peer's last online status or its old grants.
+    pub(crate) fn live_status(&self) -> Option<&LocalServerStatus> {
+        self.peer.as_ref().filter(|p| !p.is_closed())?;
+        self.status.as_ref()
+    }
+
     pub fn sharing(&self) -> Option<LocalServerStatus> {
         let disconnected = self.peer.as_ref().is_some_and(LocalServer::is_closed);
         if !disconnected && self.status.is_some() {
