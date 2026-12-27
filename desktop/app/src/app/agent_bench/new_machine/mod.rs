@@ -627,17 +627,15 @@ impl NewCloudMachine {
         if self.team_members.contains_key(&org_id) || self.loading_members.contains(&org_id) {
             return;
         }
-        let Some(client) = crate::features::cloud::services_client(cx) else {
+        let Some(space) = cloud::selected_space(&org_id, cx) else {
             return;
         };
         let Some((_, binding)) = cloud::account::broker_and_binding(cx) else {
             return;
         };
         self.loading_members.insert(org_id.clone());
-        let id = org_id.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { client.members(&id) });
+        let worker = space.clone();
+        let task = cx.background_spawn(async move { worker.members() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
@@ -645,7 +643,8 @@ impl NewCloudMachine {
                     return;
                 }
                 s.loading_members.remove(&org_id);
-                if cloud::creation_organization(cx).is_some_and(|org| org.id == org_id)
+                if space.current()
+                    && cloud::creation_organization(cx).is_some_and(|org| org.id == org_id)
                     && let Ok(members) = result
                 {
                     s.team_members.insert(org_id, members);

@@ -169,16 +169,10 @@ fn open_destination(target: WorkspaceTarget, cancel: Cancellation, cx: &App) -> 
             Some(Box::new(move || device::open(servers, opened)))
         }
         WorkspaceTarget::Cloud(project_id) => Some(Box::new(move || {
-            opening::prepare(
-                broker,
-                binding,
-                Target::ProjectRoot { project_id },
-                &cancel,
-                false,
-                |_| {},
-            )
-            .map_err(|_| Error::unsupported())?
-            .into_parts()
+            CloudProject::new(broker, binding, project_id, cancel)
+                .open(|_| {})
+                .map_err(|_| Error::unsupported())?
+                .into_parts()
         })),
         WorkspaceTarget::Local(_) => None,
     }

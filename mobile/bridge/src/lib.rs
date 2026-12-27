@@ -321,12 +321,14 @@ impl Mobile {
     /// Saved versions, newest first: the first page, or one more when `more`.
     pub async fn versions(&self, computer_id: String, more: bool) -> Result<VersionList, MobileError> {
         let s = self.shared.clone();
-        blocking(move || files::versions(&s, &computer_id, more)).await
+        let project = files::history_project(&s, &computer_id)?;
+        blocking(move || files::versions_for(&s, &computer_id, more, project)).await
     }
     /// One saved version with the files it changed.
     pub async fn version(&self, computer_id: String, version_id: String) -> Result<VersionInfo, MobileError> {
         let s = self.shared.clone();
-        blocking(move || files::version(&s, &computer_id, &version_id)).await
+        let project = files::history_project(&s, &computer_id)?;
+        blocking(move || files::version_for(&s, &computer_id, &version_id, project)).await
     }
 
     // MARK: screen

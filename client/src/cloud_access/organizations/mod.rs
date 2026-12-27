@@ -79,7 +79,7 @@ impl MemberRole {
 
 impl Client {
     /// `createCloudTeam`: a new space named `name`, starting on Free.
-    pub fn create_space(&self, name: &str) -> Result<Organization> {
+    pub(crate) fn create_space(&self, name: &str) -> Result<Organization> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > SPACE_NAME_MAX {
             return Err(Error::Invalid("name"));
@@ -95,7 +95,7 @@ impl Client {
         )
     }
     /// `updateCloudSpace`: the space's name, by its owner.
-    pub fn rename_space(&self, org: &str, name: &str) -> Result<()> {
+    pub(crate) fn rename_space(&self, org: &str, name: &str) -> Result<()> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > SPACE_NAME_MAX {
             return Err(Error::Invalid("name"));
@@ -125,7 +125,7 @@ impl Client {
         .map(|_| ())
     }
     /// `listCloudOrganizationMembers`.
-    pub fn members(&self, org: &str) -> Result<Vec<Member>> {
+    pub(crate) fn members(&self, org: &str) -> Result<Vec<Member>> {
         decode(
             self.send(
                 Method::GET,
@@ -137,7 +137,12 @@ impl Client {
         )
     }
     /// `inviteCloudSpaceMember`: the invitation link, when the server made one.
-    pub fn invite(&self, org: &str, email: &str, role: MemberRole) -> Result<Option<String>> {
+    pub(crate) fn invite(
+        &self,
+        org: &str,
+        email: &str,
+        role: MemberRole,
+    ) -> Result<Option<String>> {
         let email = email.trim();
         if email.is_empty() {
             return Err(Error::Invalid("email"));
@@ -152,7 +157,7 @@ impl Client {
         Ok(value["invite_url"].as_str().map(str::to_owned))
     }
     /// `updateCloudSpaceMemberRole`.
-    pub fn set_member_role(&self, org: &str, user: &str, role: MemberRole) -> Result<()> {
+    pub(crate) fn set_member_role(&self, org: &str, user: &str, role: MemberRole) -> Result<()> {
         let path = format!(
             "/organizations/{}/members/{}/role",
             segment(org)?,
@@ -162,7 +167,7 @@ impl Client {
             .map(|_| ())
     }
     /// `removeCloudSpaceMember`.
-    pub fn remove_member(&self, org: &str, user: &str) -> Result<()> {
+    pub(crate) fn remove_member(&self, org: &str, user: &str) -> Result<()> {
         let path = format!(
             "/organizations/{}/members/{}",
             segment(org)?,
@@ -171,7 +176,7 @@ impl Client {
         self.send(Method::DELETE, path, None, None).map(|_| ())
     }
     /// `transferCloudSpaceOwnership`.
-    pub fn transfer_ownership(&self, org: &str, user: &str) -> Result<()> {
+    pub(crate) fn transfer_ownership(&self, org: &str, user: &str) -> Result<()> {
         let path = format!("/organizations/{}/ownership/transfer", segment(org)?);
         self.send(
             Method::POST,

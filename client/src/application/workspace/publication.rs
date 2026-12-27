@@ -4,7 +4,14 @@ use crate::cloud_access::projects::publication::{
     Code, PublishError,
     git::{self, Cli, GitOps as _, Remote},
 };
-use std::path::{Path, PathBuf};
+use crate::cloud_access::{
+    account::{Broker, Cancellation, Error, model::Binding},
+    repository::{self, Context, Precheck},
+};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct ReviewedLink {
@@ -54,6 +61,32 @@ impl ReviewedLink {
             ));
         }
         git::detach(&self.root, &self.url, &self.remotes)
+    }
+}
+
+/// Identify one remote against the active deployment before asking Cloud for
+/// authority. Ambiguous, unrelated and signed-out repositories stay local.
+#[allow(clippy::result_large_err)]
+pub fn resolve_repository(
+    urls: &[String],
+    api: Option<&str>,
+    hosted_git_origin: Option<&str>,
+    account: Option<(Arc<Broker>, Binding)>,
+    cancel: &Cancellation,
+) -> Result<Context, (Context, Option<Error>)> {
+    match repository::precheck(
+        urls.iter().map(String::as_str),
+        api,
+        hosted_git_origin,
+        account.is_some(),
+    ) {
+        Precheck::Decided(context) => Ok(context),
+        Precheck::Authorize(target) => {
+            let Some((broker, binding)) = account else {
+                return Ok(Context::WrongAccount);
+            };
+            repository::authorize(&broker, &binding, &target, cancel)
+        }
     }
 }
 

@@ -54,7 +54,7 @@ pub use home_details_cache::{
 pub use organizations::{
     CloudOrganizations, Status as MachinesStatus, active as active_organization,
     creation_organization, current as current_memberships, global as global_machines,
-    mark as machine_mark, name as machine_name, read as global_machines_read,
+    mark as machine_mark, name as machine_name, read as global_machines_read, selected_space,
     switch as switch_organization,
 };
 pub use po_client::application::computers::cloud::management::Management;

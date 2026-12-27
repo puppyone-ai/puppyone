@@ -15,7 +15,7 @@ impl Failure {
     }
 }
 
-pub fn read_page(
+pub(crate) fn read_page(
     broker: &Broker,
     binding: &Binding,
     cancel: &Cancellation,
@@ -29,7 +29,7 @@ pub fn read_page(
     parse_page(&value, project, cursor.is_some()).map_err(Failure::Invalid)
 }
 
-pub fn read_detail(
+pub(crate) fn read_detail(
     broker: &Broker,
     binding: &Binding,
     cancel: &Cancellation,

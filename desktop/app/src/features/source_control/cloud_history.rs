@@ -13,6 +13,7 @@
 //! opened in: another Project, account, session or API closes it, and late
 //! results of an older request are dropped.
 use super::{diff, history, view_action, view_header, view_title};
+use po_client::application::computers::cloud::project::CloudProject;
 use po_client::cloud_access::{
     account::{Broker, Cancellation, model::Binding},
     graph, history as model,
@@ -436,7 +437,7 @@ impl CloudHistory {
             .pages
             .acquire(&scope.namespace, key, next, move |cancel| {
                 executor.spawn(async move {
-                    model::read_page(&broker, &binding, &cancel, &project, cursor.as_deref())
+                    CloudProject::new(broker, binding, project, cancel).history_page(cursor.as_deref())
                 })
             })
     }
@@ -601,7 +602,7 @@ impl CloudHistory {
             .details
             .acquire(&scope.namespace, key, next, move |cancel| {
                 executor.spawn(async move {
-                    model::read_detail(&broker, &binding, &cancel, &project, &id)
+                    CloudProject::new(broker, binding, project, cancel).version(&id)
                 })
             });
         self.detail_state = Some(match subscription.cached {

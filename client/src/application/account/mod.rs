@@ -4,7 +4,10 @@ pub mod chat_apps_store;
 pub mod home_details;
 pub mod home_details_store;
 pub mod home_previews;
+pub mod installations;
 pub mod organizations_store;
+pub mod presence;
+pub mod spaces;
 pub mod wake_policy;
 pub mod workspace_agents_store;
 

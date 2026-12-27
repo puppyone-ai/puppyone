@@ -193,7 +193,7 @@ pub struct OrganizationStore {
     creation: HashMap<String, Arc<()>>,
     // A selection is a separate lifetime from permission to create projects.
     // Switching away and back cannot re-activate an old confirmation.
-    active_scope: Option<(String, Arc<()>)>,
+    active_scope: Option<ActiveSpace>,
     /// What that authority answered, and whether the last read failed.
     own: Option<(String, Vec<OrganizationMembership>, bool)>,
     /// `[api, user]`'s Cloud Machines as the account last saw them.
@@ -206,6 +206,13 @@ pub struct OrganizationStore {
     reading: Option<String>,
     /// Where the account's last Cloud Machines are kept; none in tests unless given.
     pub cache_dir: Option<PathBuf>,
+}
+
+struct ActiveSpace {
+    id: String,
+    role: Option<String>,
+    manage: bool,
+    token: Arc<()>,
 }
 
 impl OrganizationStore {
@@ -461,14 +468,28 @@ impl OrganizationStore {
                     .count()
                     == 1
         });
-        if self.active_scope.as_ref().map(|(id, _)| id) != selected.map(|o| &o.id) {
-            self.active_scope = selected.map(|o| (o.id.clone(), Arc::new(())));
+        if let Some(space) = selected {
+            if self.active_scope.as_ref().is_some_and(|active| {
+                active.id == space.id
+                    && active.role == space.role
+                    && active.manage == space.can_manage_space
+            }) {
+                return;
+            }
+            self.active_scope = Some(ActiveSpace {
+                id: space.id.clone(),
+                role: space.role.clone(),
+                manage: space.can_manage_space,
+                token: Arc::new(()),
+            });
+        } else {
+            self.active_scope = None;
         }
     }
 
     pub(crate) fn active_scope(&self, id: &str) -> Option<Weak<()>> {
-        let (active, token) = self.active_scope.as_ref()?;
-        (active == id).then(|| Arc::downgrade(token))
+        let active = self.active_scope.as_ref()?;
+        (active.id == id).then(|| Arc::downgrade(&active.token))
     }
 
     pub(crate) fn creation_scope(&self, id: &str) -> Option<CreationScope> {

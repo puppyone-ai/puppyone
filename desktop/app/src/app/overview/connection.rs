@@ -3,9 +3,8 @@
 //! permission is stored in a bookmark.
 use super::*;
 use crate::features::{cloud::account, screen::MachineScreen, flags, settings::PreferencesStore};
-use po_client::cloud_access::{
-    Target, account::Cancellation, opening, computers::sandbox::SandboxTarget,
-};
+use po_client::application::computers::cloud::project::{CloudProject, ScreenLookup};
+use po_client::cloud_access::{account::Cancellation, computers::sandbox::SandboxTarget};
 
 pub(super) struct Lookup {
     cancel: Cancellation,
@@ -107,7 +106,7 @@ impl Overview {
         }
     }
 
-    /// Merely selecting a screen must never call `opening::prepare`.
+    /// Merely selecting a screen must never wake the workspace.
     pub(in crate::app) fn lookup_screen(
         &mut self,
         project: String,
@@ -131,20 +130,14 @@ impl Overview {
             let worker = request.clone();
             let target = cx
                 .background_spawn(async move {
-                    if wake {
-                        opening::prepare(
-                            broker.clone(),
-                            binding.clone(),
-                            Target::ProjectRoot {
-                                project_id: project.clone(),
-                            },
-                            &worker,
-                            false,
-                            |_| {},
-                        )
-                        .ok()?;
-                    }
-                    SandboxTarget::fetch(broker, binding, project, &worker).ok()
+                    let mode = if wake {
+                        ScreenLookup::Wake
+                    } else {
+                        ScreenLookup::Inspect
+                    };
+                    CloudProject::new(broker, binding, project, worker)
+                        .screen(mode)
+                        .ok()
                 })
                 .await;
             let _ = this.update(cx, |shell, cx| {

@@ -72,6 +72,14 @@ pub fn current(cx: &App) -> Option<&CloudOrganizations> {
     (store.authority()? == OrganizationStore::authority_key(&binding)).then_some(store)
 }
 
+pub fn selected_space(
+    id: &str,
+    cx: &App,
+) -> Option<po_client::application::account::spaces::Space> {
+    let (broker, login) = super::account::broker_and_binding(cx)?;
+    po_client::application::account::spaces::Space::selected(current(cx)?, broker, login, id)
+}
+
 pub fn active(cx: &App) -> Option<&OrganizationMembership> {
     current(cx)?.active_organization()
 }

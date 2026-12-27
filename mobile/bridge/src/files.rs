@@ -2,7 +2,7 @@
 //!
 //! - Files come live from the computer's Cloud Workspace. Opening them is an
 //!   explicit open, like opening the project on desktop: it may wake the
-//!   computer (`opening::prepare`), and the stages it reports are desktop's
+//!   computer (`CloudProject::open`), and the stages it reports are desktop's
 //!   ("Starting workspace…", "Preparing files…"). Listings hide what the
 //!   desktop Explorer hides; a file's kind comes from the shared format registry.
 //! - Saved versions come from the Control Plane's history (`history.rs`), as the
@@ -16,7 +16,8 @@ use po_client::application::account::wake_policy::{ComputePlaneSnapshot, WakeRea
 use po_client::application::workspace::Workspace;
 use po_client::application::workspace::files_browser;
 use po_client::cloud_access::account::{Cancellation, model::Binding};
-use po_client::cloud_access::{Target, history, opening};
+use po_client::application::computers::cloud::project::CloudProject;
+use po_client::cloud_access::{history, opening};
 use po_contracts::formats;
 use po_contracts::model::{DEFAULT_EXCLUDE_PATTERNS, Visibility};
 use po_platform::localization::t;
@@ -270,16 +271,9 @@ pub(crate) fn open_for(
                 }
             }
         };
-        let result = opening::prepare(
-            s.broker.clone(),
-            binding.clone(),
-            Target::ProjectRoot {
-                project_id: id.clone(),
-            },
-            &cancel,
-            false,
-            progress,
-        );
+        let result = CloudProject::new(
+            s.broker.clone(), binding.clone(), id.clone(), cancel.clone(),
+        ).open(progress);
         if cancel.check().is_err() {
             return;
         }
@@ -514,72 +508,70 @@ fn history_failure(error: history::Failure, label: &str, invalid: &str) -> Mobil
     MobileError::Failed { reason }
 }
 
-/// The first page of saved versions, or the next one when `more`.
-pub(crate) fn versions(shared: &Shared, id: &str, more: bool) -> Result<VersionList, MobileError> {
-    let (binding, current) = {
+/// Capture both identities before dispatching the worker. A directory
+/// withdrawal ends this read even if the same project immediately returns.
+pub(crate) fn history_project(shared: &Shared, id: &str) -> Result<CloudProject, MobileError> {
+    let binding = sessions(shared).login.clone().ok_or_else(|| MobileError::Failed {
+        reason: "Signed out.".into(),
+    })?;
+    let lease = shared.project_lease_for(&binding, id).ok_or_else(history_expired)?;
+    Ok(CloudProject::new(shared.broker.clone(), binding, id.to_owned(), lease))
+}
+
+fn history_expired() -> MobileError {
+    MobileError::Failed { reason: "Computer access changed.".into() }
+}
+
+fn check_history(all: &Sessions, project: &CloudProject, id: &str) -> Result<(), MobileError> {
+    if all.login.as_ref().is_some_and(|login| project.matches(login, id)) {
+        Ok(())
+    } else {
+        Err(history_expired())
+    }
+}
+
+#[cfg(test)]
+fn versions(shared: &Shared, id: &str, more: bool) -> Result<VersionList, MobileError> {
+    versions_for(shared, id, more, history_project(shared, id)?)
+}
+
+/// The first page of saved versions, or the next one when requested.
+pub(crate) fn versions_for(
+    shared: &Shared, id: &str, more: bool, project: CloudProject,
+) -> Result<VersionList, MobileError> {
+    let current = {
         let all = sessions(shared);
-        let binding = all.login.clone().ok_or_else(|| MobileError::Failed {
-            reason: "Signed out.".into(),
-        })?;
-        let current = all
+        check_history(&all, &project, id)?;
+        all
             .slots
             .get(id)
             .and_then(|s| s.history.as_ref())
             .filter(|h| more && h.more())
-            .cloned();
-        (binding, current)
+            .cloned()
     };
-    let cursor = current.as_ref().and_then(|h| h.next_cursor.clone());
-    let page = history::read_page(
-        &shared.broker,
-        &binding,
-        &Cancellation::default(),
-        id,
-        cursor.as_deref(),
-    )
-    .map_err(|e| history_failure(e, "History", "Invalid computer."))?;
-    // A page from another snapshot starts the list again.
-    let merged = match current {
-        Some(current) => history::merge(&current, page.clone()).unwrap_or(page),
-        None => page,
-    };
+    let merged = project.history(current.as_ref())
+        .map_err(|e| history_failure(e, "History", "Invalid computer."))?;
     let list = version_list(&merged);
     let mut all = sessions(shared);
-    if all.login.as_ref() != Some(&binding) {
-        return Err(MobileError::Failed {
-            reason: "Account changed.".into(),
-        });
-    }
+    check_history(&all, &project, id)?;
     all.slots.entry(id.to_owned()).or_default().history = Some(merged);
     Ok(list)
 }
 
+#[cfg(test)]
+fn version(shared: &Shared, id: &str, version_id: &str) -> Result<VersionInfo, MobileError> {
+    version_for(shared, id, version_id, history_project(shared, id)?)
+}
+
 /// One saved version with the files it changed.
-pub(crate) fn version(
-    shared: &Shared,
-    id: &str,
-    version_id: &str,
+pub(crate) fn version_for(
+    shared: &Shared, id: &str, version_id: &str, project: CloudProject,
 ) -> Result<VersionInfo, MobileError> {
-    let binding = shared
-        .broker
-        .signed_in_binding()
-        .ok_or_else(|| MobileError::Failed {
-            reason: "Signed out.".into(),
-        })?;
-    let commit = history::read_detail(
-        &shared.broker,
-        &binding,
-        &Cancellation::default(),
-        id,
-        version_id,
-    )
-    .map_err(|e| history_failure(e, "Version", "Invalid version."))?;
+    check_history(&sessions(shared), &project, id)?;
+    let commit = project.version(version_id)
+        .map_err(|e| history_failure(e, "Version", "Invalid version."))?;
     let mut all = sessions(shared);
-    if all.login.as_ref() != Some(&binding) {
-        return Err(MobileError::Failed {
-            reason: "Account changed.".into(),
-        });
-    }
+    check_history(&all, &project, id)?;
     let history = all.slots.get_mut(id).and_then(|s| s.history.as_mut());
     let (labels, head) = match history {
         Some(h) => {

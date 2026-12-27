@@ -27,6 +27,7 @@ mod history;
 mod integration_tests;
 pub mod management;
 mod port;
+pub mod project;
 pub mod projects;
 mod reach;
 mod status;

@@ -252,7 +252,7 @@ impl Client {
     /// Profile of the next computer, so a new project sends it before it
     /// first opens.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn update_project_sandbox(
+    pub(crate) fn update_project_sandbox(
         &self,
         id: &str,
         patch: &SandboxSettings,

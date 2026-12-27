@@ -558,12 +558,14 @@ fn cloud_player_tries_video_first_and_falls_back_with_new_admission_only_if_supp
             }),
         );
         let cancel = Cancellation::default();
-        let target = SandboxTarget::fetch(
+        use po_client::application::computers::cloud::project::{CloudProject, ScreenLookup};
+        let target = CloudProject::new(
             broker.clone(),
             broker.signed_in_binding().unwrap(),
             "proj-1".into(),
-            &cancel,
+            cancel.clone(),
         )
+        .screen(ScreenLookup::Inspect)
         .unwrap();
         let (mut screen, changed, _rx) = make_screen(broker, true);
         if decoder {

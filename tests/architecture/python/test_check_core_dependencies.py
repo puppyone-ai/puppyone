@@ -90,6 +90,21 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         self.assertEqual(len(found), 3, found)
         self.assertTrue(all("must stay crate-private" in issue for issue in found))
 
+    def test_native_settings_history_and_membership_writes_require_application(self):
+        found = self.scan({
+            "client/src/cloud_access/organizations/mod.rs":
+                "pub fn transfer_ownership() {} pub(crate) fn members() {}",
+            "client/src/cloud_access/computers/sandbox.rs":
+                "pub fn update_project_sandbox() {}",
+            "client/src/cloud_access/history/native.rs": "pub async fn read_page() {}",
+            "client/src/cloud_access/devices/clients.rs": "pub fn revoke() {}",
+            "client/src/cloud_access/presence.rs": "pub fn heartbeat() {}",
+            "client/src/cloud_access/workbench/opening.rs": "pub fn prepare() {}",
+            "client/src/application/account/spaces.rs": "pub fn members() {}",
+        })
+        self.assertEqual(len(found), 6, found)
+        self.assertTrue(all("must stay crate-private" in issue for issue in found))
+
     def test_neither_access_module_can_import_its_sibling(self):
         found = self.scan({
             "client/src/server_access/screen/mod.rs":

@@ -256,11 +256,22 @@ INTERNAL_CLOUD_OPERATIONS = {
     "catalog/native.rs": ("read_projects", "last_activity"),
     "projects/mod.rs": (
         "list_root_entries", "create_project", "create_project_with_appearance",
+        "update_project_sandbox",
         "update_project", "delete_project", "project_members",
         "add_project_member", "remove_project_member",
     ),
     "projects/publication/git.rs": ("reviewed_remotes", "detach"),
     "computers/mod.rs": ("server_chat_page", "list_server_chat_sessions"),
+    "computers/sandbox.rs": ("fetch_project_sandbox", "update_project_sandbox", "fetch"),
+    "devices/clients.rs": ("list", "revoke"),
+    "history/native.rs": ("read_page", "read_detail"),
+    "organizations/mod.rs": (
+        "create_space", "rename_space", "members", "invite",
+        "set_member_role", "remove_member", "transfer_ownership",
+    ),
+    "presence.rs": ("heartbeat",),
+    "repository.rs": ("authorize",),
+    "workbench/opening.rs": ("prepare",),
     "workspace_agents.rs": ("links", "sessions"),
 }
 
