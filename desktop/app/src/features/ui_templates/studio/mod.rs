@@ -15,7 +15,7 @@ mod integration_tests;
 pub(crate) use developer::capture as capture_native;
 pub(super) mod workspace;
 use super::{Catalog, Preferences, TemplateStore, distribution};
-use crate::platform::{desktop, template_tools};
+use crate::platform::{desktop, template_tools::sdk::Sdk};
 use gpui::{AppContext as _, Context, Task};
 use std::{
     sync::{
@@ -221,11 +221,7 @@ impl TemplateStore {
         let job = cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    template_tools::install(
-                        &Workspace::current("default").cache,
-                        &developer::compiler()?,
-                        &flag,
-                    )
+                    Sdk::current()?.prepare(&Workspace::current("default").cache, &flag, |_| {})
                 })
                 .await;
             let _ = this.update(cx, |store, cx| {
@@ -265,11 +261,7 @@ impl TemplateStore {
             let ready = cx
                 .background_spawn(async move {
                     init.prepare()?;
-                    Ok::<_, String>(template_tools::available(
-                        &init.cache,
-                        developer::compiler()?.as_bytes(),
-                        &probe,
-                    ))
+                    Ok::<_, String>(!Sdk::current()?.needs(&init.cache, &probe)?.missing())
                 })
                 .await;
             if !matches!(ready, Ok(true)) {

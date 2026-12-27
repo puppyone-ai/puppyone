@@ -2,54 +2,20 @@
 //! frame. The signed app never dlopens this code, even on a second launch.
 use super::workspace::{self, Workspace, bounded_read};
 use crate::platform::template_tools;
-use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::{
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
+use template_tools::sdk::Sdk;
 #[path = "../../../../build/style_source.rs"]
 mod style_source;
 
-pub(super) fn compiler() -> Result<String, String> {
-    fs::read_to_string(template_tools::native_resources()?.join("native-ui-rustc.txt"))
-        .map_err(|_| "This app build does not include the native UI SDK".into())
-}
-
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
-}
-
-pub(super) fn unpack(resources: &Path, cache: &Path) -> Result<PathBuf, String> {
-    let hash = fs::read_to_string(resources.join("native-ui-sdk.sha256"))
-        .map_err(|_| "Native UI SDK missing from this build".to_string())?;
-    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("Invalid native UI SDK version".into());
-    }
-    let dir = cache.join(format!("native-{hash}"));
-    if dir.join("externs.txt").is_file() {
-        return Ok(dir);
-    }
-    let temp = tempfile::tempdir_in(cache).map_err(err)?;
-    let mut input = fs::File::open(resources.join("native-ui-sdk.tar.gz")).map_err(err)?;
-    let mut hasher = Sha256::new();
-    io::copy(&mut input, &mut hasher).map_err(err)?;
-    if format!("{:x}", hasher.finalize()) != hash {
-        return Err("Incomplete native UI SDK".into());
-    }
-    io::Seek::rewind(&mut input).map_err(err)?;
-    tar::Archive::new(flate2::read::GzDecoder::new(input))
-        .unpack(temp.path())
-        .map_err(err)?;
-    if let Err(e) = fs::rename(temp.path(), &dir)
-        && !dir.join("externs.txt").is_file()
-    {
-        return Err(err(e));
-    }
-    Ok(dir)
 }
 
 pub(in crate::features::ui_templates) struct Window {
@@ -144,7 +110,7 @@ pub(super) fn build(
     before: blake3::Hash,
     cancel: &AtomicBool,
 ) -> Result<Option<Window>, String> {
-    let kit = unpack(&template_tools::native_resources()?, &folder.cache)?;
+    let kit = Sdk::current()?.local(&folder.cache, cancel)?;
     start(folder, before, cancel, &kit)
 }
 
@@ -252,7 +218,7 @@ pub(crate) fn capture(id: &str) -> Result<(), String> {
                 .ok_or("Missing saved style")?;
             match Release::new(id, &item.generation)?.launch(None, &flag)? {
                 Launch::Ready(window) => *window,
-                Launch::Confirm(_) => return Err("Saved build requires approval".into()),
+                Launch::Confirm(..) => return Err("Saved build requires approval".into()),
             }
         }
         mode => {

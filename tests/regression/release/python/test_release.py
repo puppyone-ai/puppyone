@@ -563,6 +563,8 @@ class PackagedBuildTest(unittest.TestCase):
         resources.mkdir(parents=True)
         executable.parent.mkdir(parents=True)
         (resources / 'build-info.json').write_bytes(identity.build_info(build))
+        for name in ('native-ui-sdk.parts', 'native-ui-sdk.sha256', 'native-ui-rustc.txt'):
+            (resources / name).write_text('test')
         cloud_api = 'https://api.puppyone.ai/api/v1' if channel == 'stable' else 'https://qubits-api.puppyone.ai/api/v1'
         cloud_web = 'https://try.puppyone.ai' if channel == 'stable' else 'https://qubits-try.puppyone.ai'
         (resources / 'desktop-cloud.json').write_text(
@@ -586,6 +588,19 @@ class PackagedBuildTest(unittest.TestCase):
         archive.write_bytes(b'zip')
         feed.write(out, channel, build['version'], [archive], released=build['builtAt'])
         return app, build
+
+    def test_no_sdk_payload_in_published_app(self):
+        with tempfile.TemporaryDirectory() as out:
+            app, _ = self.release(out)
+            resources = app / 'Contents/Resources'
+            archive = resources / 'native-ui-sdk.tar.gz'
+            archive.write_bytes(b'stale')
+            with self.assertRaisesRegex(ValueError, 'SDK pins'):
+                packaged.verify_macos(out, 'internal', verify_icon=lambda *_: None)
+            archive.unlink()
+            (resources / 'native-ui-sdk.parts').unlink()
+            with self.assertRaisesRegex(ValueError, 'SDK pins'):
+                packaged.verify_macos(out, 'internal', verify_icon=lambda *_: None)
 
     def test_reject_mismatched_and_missing_computer(self):
         with tempfile.TemporaryDirectory() as out:

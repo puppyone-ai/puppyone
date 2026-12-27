@@ -9,6 +9,8 @@ use std::{
     time::Duration,
 };
 
+pub mod sdk;
+
 const MAX_DOWNLOAD: usize = 32 * 1024 * 1024;
 fn binary(name: &str) -> String {
     format!("{name}{}", env::consts::EXE_SUFFIX)
@@ -234,7 +236,7 @@ fn verify(bytes: &[u8], expected: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Called only by the distinct Install Rust action, never by the watcher.
+/// Only after explicit tool installation consent. The watcher never installs Rust.
 pub fn install(cache: &Path, compiler: &str, cancel: &AtomicBool) -> Result<(), String> {
     let version = compiler
         .lines()

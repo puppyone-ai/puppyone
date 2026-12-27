@@ -1,8 +1,9 @@
 //! A saved native appearance is an immutable source generation plus an
 //! application-local approval for one specific build. A copied style directory
 //! or an edited session record cannot grant execution. Never run from the cache.
-use super::{Workspace, developer, distribution, template_tools, workspace};
+use super::{Workspace, developer, distribution, workspace};
 use crate::platform::paths;
+use crate::platform::template_tools;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -112,7 +113,7 @@ pub(in crate::features::ui_templates) struct Release {
     generation: String,
 }
 pub(in crate::features::ui_templates) enum Launch {
-    Confirm(blake3::Hash),
+    Confirm(blake3::Hash, Option<template_tools::sdk::Needs>),
     Ready(Box<developer::Window>),
 }
 impl Release {
@@ -200,14 +201,23 @@ impl Release {
         if cancel.load(Ordering::Acquire) || approval.is_some_and(|a| a != inputs) {
             return Err("The saved appearance changed".into());
         }
-        let kit = developer::unpack(&template_tools::native_resources()?, &self.folder.cache)?;
+        let sdk = template_tools::sdk::Sdk::current()?;
+        let needs = sdk.needs(&self.folder.cache, cancel)?;
+        let kit = if needs.missing() {
+            if approval.is_none() {
+                return Ok(Launch::Confirm(inputs, Some(needs)));
+            }
+            sdk.prepare(&self.folder.cache, cancel, |_| {})?
+        } else {
+            sdk.local(&self.folder.cache, cancel)?
+        };
         let program = if approval.is_some() {
             let exe = developer::compile(&self.folder, &kit, stage, cancel)?;
             Program::read(&exe, &kit, inputs)?
         } else if let Some(program) = self.cached_program(stage, &kit, inputs) {
             program
         } else {
-            return Ok(Launch::Confirm(inputs));
+            return Ok(Launch::Confirm(inputs, None));
         };
         let window = developer::run(temp, &source, program, cancel, true)?
             .ok_or("Appearance launch cancelled or source changed")?;

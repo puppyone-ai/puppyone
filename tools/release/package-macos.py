@@ -145,6 +145,9 @@ def main():
         if signing['release']:
             native_ui.sign_macos_sdk(app / 'Contents/Resources',
                                      lambda library: sign.sign(library, signer, keychain))
+        if args.channel in identity.PUBLISHED_CHANNELS:
+            import creative_sdk
+            creative_sdk.detach(app / 'Contents/Resources', out)
         sign.sign(app, signer, keychain)
         if signing['release']:
             sign.notarize(app, signing['notarization'], os.environ)
