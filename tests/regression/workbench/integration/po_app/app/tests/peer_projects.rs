@@ -830,7 +830,12 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         click(cx, TILE[2]);
         verify(2, PROJECTS[2], cx);
         assert!(cx.debug_bounds("inspector-tab-screen").is_some());
+        view.read_with(cx, |s, cx| assert!(s.sidebar.read(cx).viewing_screen(cx)));
         assert_eq!(check_history(cx, "machine switch"), saved);
+        view.update(cx, |s, cx| s.sidebar.update(cx, |sb, cx| sb.collapse(cx)));
+        update(cx, &reconnecting);
+        update(cx, &ready);
+        view.read_with(cx, |s, cx| assert!(!s.panes.read(cx).right().open));
         return;
     }
     if here == 0 {
@@ -917,6 +922,10 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
             click(cx, "agent-sidebar-inspect-settings");
             assert!(cx.debug_bounds("inspector-settings-appearance").is_none());
             click(cx, "inspector-settings-back");
+            if !view.read_with(cx, |s, cx| s.sidebar.read(cx).open(cx)) {
+                command(&view, cx, Command::ToggleRightSidebar);
+                draw(cx);
+            }
             click(cx, "inspector-tab-files");
             click(cx, NOTES_CHOICE);
             verify(i, NOTES, cx);

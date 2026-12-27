@@ -270,9 +270,6 @@ impl Shell {
                 };
                 d.set_cloud_computer_identity(label, identity, cx);
             });
-            if !self.file_mode() && self.is_agent_view(cx) && self.files(cx).opened().is_some() {
-                self.sidebar.update(cx, |s, cx| s.open_preview(cx));
-            }
             if let Some((kind, parent)) = self
                 .session
                 .project

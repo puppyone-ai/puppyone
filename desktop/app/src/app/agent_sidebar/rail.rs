@@ -1193,7 +1193,7 @@ impl AgentSidebar {
                         }
                         cx.emit(AgentSidebarEvent::InspectComputer {
                             machine: inspect_machine.clone(),
-                            surface: InspectComputerSurface::Screen,
+                            surface: InspectComputerSurface::Switch,
                         });
                     }))
                     .child(

@@ -358,6 +358,7 @@ impl Shell {
             CloudEvent::ScreenVisibilityChanged => {
                 if self.is_agent_view(cx)
                     && !self.agent.overview.open()
+                    && self.sidebar.read(cx).open(cx)
                     && self.cloud.read(cx).screen_shown(cx)
                     && !self.right_shows(Surface::Screen, cx)
                 {
@@ -1109,14 +1110,6 @@ impl Shell {
         if !self.is_agent_view(cx) {
             return;
         }
-        let changed = self
-            .explorer
-            .session
-            .read(cx)
-            .workspace()
-            .and_then(|w| w.target())
-            .as_ref()
-            != Some(&target);
         let cloud = target.cloud_project().map(str::to_owned);
         let pending = match target {
             WorkspaceTarget::Local(path) => explorer::SwitchingTarget::Local(path),
@@ -1136,7 +1129,7 @@ impl Shell {
             .session
             .update(cx, |e, cx| e.begin_switch(pending, cx));
         self.sidebar
-            .update(cx, |s, cx| s.begin_context_switch(cloud, changed, cx));
+            .update(cx, |s, cx| s.begin_context_switch(cloud, cx));
     }
 
     /// Quietly syncs the file workspace without blocking the Agent view.
@@ -1721,7 +1714,6 @@ impl Shell {
         &mut self,
         device: &str,
         folder: &str,
-        surface: agent_sidebar::InspectComputerSurface,
         new_chat: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1748,7 +1740,6 @@ impl Shell {
             return;
         }
         self.set_popover(None, cx);
-        let keep_screen = self.sidebar.read(cx).viewing_screen(cx);
         self.prepare_workspace_screen(&sessions::Machine::remote(device), cx);
         self.browse_workspace(
             super::super::active_context::WorkspaceTarget::Remote {
@@ -1780,12 +1771,6 @@ impl Shell {
         if !sessions.read(cx).chat_visible(cx) {
             self.frame.focus.focus(window, cx);
         }
-        self.sidebar.update(cx, |s, cx| match surface {
-            agent_sidebar::InspectComputerSurface::Settings => s.open_switched_computer_settings(cx),
-            agent_sidebar::InspectComputerSurface::Screen => s.open_screen(cx),
-            _ if keep_screen => s.reveal_screen(cx),
-            _ => s.open_files(cx),
-        });
         self.sync_remote_sessions(device.to_owned(), cx);
     }
 
@@ -1864,14 +1849,7 @@ impl Shell {
                 if self.active_context(cx).is_current(*generation)
                     && super::super::cloud_authority::account_key(cx).as_ref() == Some(authority)
                 {
-                    self.enter_remote_path(
-                        device,
-                        folder,
-                        InspectComputerSurface::Files,
-                        false,
-                        window,
-                        cx,
-                    );
+                    self.enter_remote_path(device, folder, false, window, cx);
                 }
             }
             AgentSidebarEvent::InspectComputer { machine, surface } => {
@@ -1900,22 +1878,7 @@ impl Shell {
                 }
                 match machine {
                     sessions::Machine::Cloud(project_id) => {
-                        let surface_kind = match surface {
-                            InspectComputerSurface::Files => ComputeSurface::Files,
-                            InspectComputerSurface::Screen => ComputeSurface::Screen,
-                            InspectComputerSurface::Settings => ComputeSurface::Settings,
-                        };
-                        self.sync_cloud_workspace_silently(
-                            project_id.clone(),
-                            surface_kind.wake_reason(),
-                            window,
-                            cx,
-                        );
-                        self.sidebar.update(cx, |s, cx| match surface {
-                            InspectComputerSurface::Files => s.open_files(cx),
-                            InspectComputerSurface::Screen => s.open_screen(cx),
-                            InspectComputerSurface::Settings => s.open_switched_computer_settings(cx),
-                        });
+                        self.sync_cloud_workspace_silently(project_id.clone(), None, window, cx);
                     }
                     sessions::Machine::Remote(device_id) => {
                         let Some(host) = crate::features::computers::current(cx)
@@ -1927,35 +1890,16 @@ impl Shell {
                             self.select_remote_machine(device_id, true, window, cx);
                             return;
                         }
-                        if matches!(surface, InspectComputerSurface::Screen) {
-                            if sessions.read(cx).active_machine() != *machine
-                                && let Some(folder) = host
-                                    .entry_project(
-                                        sessions
-                                            .read(cx)
-                                            .selected_remote_folder(device_id)
-                                            .as_deref(),
-                                    )
-                                    .map(|p| p.id.clone())
-                            {
-                                self.enter_remote_path(
-                                    device_id, &folder, *surface, false, window, cx,
-                                );
-                                return;
-                            }
-                            if sessions.read(cx).active_machine() != *machine {
-                                self.show_remote_machine(device_id, window, cx);
-                            }
-                            self.sidebar.update(cx, |s, cx| s.open_screen(cx));
-                            return;
-                        }
                         let selected = sessions.read(cx).selected_remote_folder(device_id);
                         if let Some(folder) = host
                             .entry_project(selected.as_deref())
                             .map(|project| project.id.clone())
                         {
-                            self.enter_remote_path(device_id, &folder, *surface, false, window, cx);
+                            self.enter_remote_path(device_id, &folder, false, window, cx);
+                        } else {
+                            self.show_remote_machine(device_id, window, cx);
                         }
+                        return;
                     }
                     sessions::Machine::Local => {
                         let local_root = sessions
@@ -1963,13 +1907,11 @@ impl Shell {
                             .last_local_root()
                             .unwrap_or_else(|| self.inspect_local_root(cx));
                         self.sync_local_workspace_silently(local_root, window, cx);
-                        self.sidebar.update(cx, |s, cx| match surface {
-                            InspectComputerSurface::Files | InspectComputerSurface::Screen => {
-                                s.open_files(cx)
-                            }
-                            InspectComputerSurface::Settings => s.open_switched_computer_settings(cx),
-                        });
                     }
+                }
+                if *surface == InspectComputerSurface::Settings {
+                    self.sidebar
+                        .update(cx, |s, cx| s.open_switched_computer_settings(cx));
                 }
             }
             AgentSidebarEvent::OpenCloudProject {
@@ -2333,14 +2275,7 @@ impl Shell {
                 {
                     return;
                 }
-                self.enter_remote_path(
-                    device,
-                    folder,
-                    agent_sidebar::InspectComputerSurface::Files,
-                    true,
-                    window,
-                    cx,
-                );
+                self.enter_remote_path(device, folder, true, window, cx);
             }
             LauncherEvent::OpenCloudProject { project_id } => {
                 if self.cloud.read(cx).catalog.read(cx).is_creating(project_id) {
@@ -2717,7 +2652,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.set_popover(None, cx);
-        let keep_screen = self.sidebar.read(cx).viewing_screen(cx);
         self.prepare_workspace_screen(&sessions::Machine::remote(device), cx);
         self.agent
             .sessions
@@ -2730,13 +2664,9 @@ impl Shell {
             .session
             .update(cx, |e, cx| e.clear_workspace(cx));
         self.sidebar.update(cx, |s, cx| {
-            s.begin_context_switch(None, true, cx);
+            s.begin_context_switch(None, cx);
             if settings {
                 s.open_switched_computer_settings(cx)
-            } else if keep_screen {
-                s.open_screen(cx)
-            } else {
-                s.open_files(cx)
             }
         });
         self.frame.focus.focus(window, cx);
@@ -2796,14 +2726,7 @@ impl Shell {
                     .filter(|p| p.is_home)
             {
                 let folder = home.id.clone();
-                self.enter_remote_path(
-                    &device_id,
-                    &folder,
-                    agent_sidebar::InspectComputerSurface::Files,
-                    false,
-                    window,
-                    cx,
-                );
+                self.enter_remote_path(&device_id, &folder, false, window, cx);
                 return;
             }
             cx.notify();

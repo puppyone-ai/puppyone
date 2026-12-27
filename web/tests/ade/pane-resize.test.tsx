@@ -5,20 +5,21 @@ import { CollapsiblePaneFrame } from '@/features/ade/motion/motionPrimitives';
 import { useAdePanes } from '@/features/ade/motion/useAdePanes';
 import { AdeLibraryStore } from '@/features/ade/store/libraryStore';
 
-function Harness({ library }: { library: AdeLibraryStore }) {
+function Harness({ library, right = false }: { library: AdeLibraryStore; right?: boolean }) {
   const state = useSyncExternalStore(library.subscribe, library.getSnapshot);
   const panes = useAdePanes(library, state, true);
+  const pane = right ? panes.drawer : panes.sidebar;
   return (
     <CollapsiblePaneFrame
-      side="left"
-      open={panes.sidebar.open}
-      width={panes.sidebar.width}
-      resizing={panes.sidebar.tracking}
-      keepResizeHandle={panes.sidebar.dragging}
+      side={right ? 'right' : 'left'}
+      open={pane.open}
+      width={pane.width}
+      resizing={pane.tracking}
+      keepResizeHandle={pane.dragging}
       data-testid="sidebar"
-      resizeHandle={<div data-testid="gutter" onPointerDown={panes.sidebar.onPointerDown} />}
+      resizeHandle={<div data-testid="gutter" onPointerDown={pane.onPointerDown} />}
     >
-      <nav />
+      <input data-testid="field" />
     </CollapsiblePaneFrame>
   );
 }
@@ -44,6 +45,47 @@ describe('ADE pane resize', () => {
     vi.stubGlobal('cancelAnimationFrame', () => {});
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps a right drawer drag active when an input in the page blurs', () => {
+    const library = new AdeLibraryStore('drawer-test');
+    library.setDrawerOpen(true);
+    library.setDrawerWidth(350);
+    vi.stubGlobal('innerWidth', 1440);
+    const view = render(<Harness library={library} right />);
+    const field = view.getByTestId('field');
+    field.focus();
+    let frame: FrameRequestCallback | undefined;
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { frame = fn; return 1; });
+    fireEvent(view.getByTestId('gutter'), pointer('pointerdown', 1090));
+    act(() => {
+      window.dispatchEvent(pointer('pointermove', 940));
+      frame?.(0);
+    });
+    const width = () => view.getByTestId('sidebar').style.getPropertyValue('--ade-pane-frame-width');
+    expect(width()).toBe('500px');
+    act(() => field.blur());
+    act(() => { window.dispatchEvent(pointer('pointerup', 920)); });
+    expect(width()).toBe('520px');
+    expect(library.getSnapshot().drawer.width).toBe(520);
+    expect(new AdeLibraryStore('drawer-test').getSnapshot().drawer.width).toBe(520);
+  });
+
+  it('still cancels the right drawer drag on actual window blur and Escape', () => {
+    const library = new AdeLibraryStore('drawer-cancel');
+    library.setDrawerOpen(true);
+    library.setDrawerWidth(350);
+    const view = render(<Harness library={library} right />);
+    for (const cancel of [new Event('blur'), new KeyboardEvent('keydown', { key: 'Escape' })]) {
+      fireEvent(view.getByTestId('gutter'), pointer('pointerdown', 674));
+      act(() => {
+        window.dispatchEvent(pointer('pointermove', 620));
+        window.dispatchEvent(cancel);
+        window.dispatchEvent(pointer('pointerup', 600));
+      });
+      expect(library.getSnapshot().drawer.width).toBe(350);
+      expect(document.body.classList.contains('ade-pane-resizing')).toBe(false);
+    }
+  });
 
   it('reopens at the stored width after a drag collapsed the sidebar', () => {
     const library = new AdeLibraryStore('pane-test');
