@@ -41,7 +41,7 @@ export function usePaneResizeDrag({
   }, [cancelKey, enabled]);
 
   return useCallback((event: ReactPointerEvent<HTMLElement>) => {
-    if (!enabled || event.button !== 0) return;
+    if (!enabled || event.button !== 0 || event.isPrimary === false) return;
 
     cleanupRef.current?.();
     cleanupRef.current = null;
@@ -93,9 +93,9 @@ export function usePaneResizeDrag({
       window.removeEventListener("pointermove", handlePointerMove, true);
       window.removeEventListener("pointerup", handlePointerEnd, true);
       window.removeEventListener("pointercancel", handlePointerCancel, true);
-      window.removeEventListener("blur", cancel, true);
+      window.removeEventListener("blur", cancel);
       document.removeEventListener("visibilitychange", handleVisibilityChange, true);
-      handle.removeEventListener("lostpointercapture", cancel);
+      handle.removeEventListener("lostpointercapture", handlePointerCancel);
       window.removeEventListener("pagehide", cancel, true);
       window.removeEventListener("keydown", handleKeyDown, true);
       document.body.classList.remove(bodyClassName);
@@ -150,13 +150,14 @@ export function usePaneResizeDrag({
       // Older or interrupted pointer sessions may not allow capture.
     }
 
-    handle.addEventListener("lostpointercapture", cancel);
+    handle.addEventListener("lostpointercapture", handlePointerCancel);
     window.addEventListener("pagehide", cancel, true);
     window.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("pointermove", handlePointerMove, true);
     window.addEventListener("pointerup", handlePointerEnd, true);
     window.addEventListener("pointercancel", handlePointerCancel, true);
-    window.addEventListener("blur", cancel, true);
+    // Capturing blur also catches focus changes inside the page and rolls back a live drag.
+    window.addEventListener("blur", cancel);
     document.addEventListener("visibilitychange", handleVisibilityChange, true);
 
     cleanupRef.current = cancel;

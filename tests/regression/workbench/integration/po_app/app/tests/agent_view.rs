@@ -429,6 +429,17 @@ fn overview_moves_one_screen_between_the_grid_and_the_drawer(cx: &mut TestAppCon
         "overview computers",
         &|s, cx| matches!(s.cloud.read(cx).catalog.read(cx).state, CatalogState::Ready(ref entries) if !entries.is_empty()),
     );
+    // Entering a computer from Home preserves the shared pane state.
+    command(&view, cx, Command::ToggleOverview);
+    let cloud = cx.debug_bounds("agent-sidebar-grid-machine-project-a").unwrap();
+    cx.simulate_click(cloud.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| assert!(!s.panes.read(cx).right().open));
+    view.update(cx, |s, cx| s.sidebar.update(cx, |sb, cx| sb.open_screen(cx)));
+    let local = cx.debug_bounds("agent-sidebar-grid-machine-local").unwrap();
+    cx.simulate_click(local.center(), Modifiers::none());
+    draw(cx);
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Files, cx)));
     cx.update(|_, cx| cx.set_reduce_motion(false));
     command(&view, cx, Command::ToggleOverview);
     let tile = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
@@ -3484,6 +3495,7 @@ fn agent_sidebar_settings_reaches_appearance_without_an_account(cx: &mut TestApp
         let settings = cx.debug_bounds("agent-sidebar-settings").unwrap();
         let login = cx.debug_bounds("agent-sidebar-sign-in").unwrap();
         assert!(login.right() <= settings.left(), "{layout:?}");
+        assert!(settings.left() - login.right() <= px(6.), "{layout:?}");
         assert!(settings.bottom() <= cx.update(|w, _| w.viewport_size().height));
         assert!(login.bottom() <= cx.update(|w, _| w.viewport_size().height));
     }
@@ -3632,12 +3644,13 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
         .debug_bounds("agent-sidebar-rail-header-os-local")
         .unwrap();
     assert_eq!(avatar.center().x, os.center().x);
-    let account_name = cx.debug_bounds("agent-sidebar-account-name").unwrap();
-    let machine_name = cx.debug_bounds("agent-sidebar-rail-header-title").unwrap();
-    assert_eq!(account_name.left(), machine_name.left());
+    assert_eq!(avatar.center(), account_row.center());
+    assert!(cx.debug_bounds("agent-sidebar-account-name").is_none());
     let settings_btn = cx
         .debug_bounds("agent-sidebar-settings")
         .expect("Settings button sits directly beside the account trigger in the footer");
+    assert_eq!(account_row.size, settings_btn.size);
+    assert!(settings_btn.left() - account_row.right() <= px(6.));
     assert!(
         account_row.right() <= settings_btn.left(),
         "Settings sits to the right of the account trigger: account={account_row:?}, settings={settings_btn:?}"
@@ -5973,7 +5986,7 @@ fn ade_composer_banner_shows_computer_color_and_updates_from_computer_settings(
 }
 
 #[gpui::test]
-fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
+fn ade_sidebar_click_computer_restores_chat_preserving_drawer_while_chevron_folds(
     cx: &mut TestAppContext,
 ) {
     use crate::features::cloud::{CatalogState, account};
@@ -6046,8 +6059,7 @@ fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
         );
     });
 
-    // 2. Clicking the Cloud Computer row itself jumps BOTH center (to a fresh
-    //    blank New Chat on `project-a`, same as `+`) AND right drawer (`Files`).
+    // 2. The heading changes computer without requesting its files.
     let cloud_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-a")
         .expect("project-a heading");
@@ -6057,11 +6069,8 @@ fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
     );
     draw(cx);
     view.read_with(cx, |s, cx| {
-        assert!(
-            s.sidebar.read(cx).open(cx),
-            "clicking a computer row opens the right Context Drawer"
-        );
-        assert!(s.right_shows(Surface::Files, cx));
+        assert!(!s.sidebar.read(cx).open(cx));
+        assert!(s.sidebar.read(cx).is(Surface::Files));
         assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
         assert!(
             s.agent.bench.read(cx).active_blank_launcher().is_some(),
@@ -6073,6 +6082,7 @@ fn ade_sidebar_click_computer_restores_chat_and_opens_files_while_chevron_folds(
             "new chat composer targets the clicked Cloud Computer"
         );
     });
+    command(&view, cx, Command::ToggleFiles);
     settle_cloud(&view, cx, "project-a workspace synced for drawer", &|s, cx| {
         s.hosted_project(cx).as_deref() == Some("project-a")
     });
@@ -7134,7 +7144,7 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     assert_eq!(add.center().x, pencil.center().x);
     assert_eq!(
         cx.debug_bounds("agent-sidebar-settings").unwrap().center().x,
-        pencil.center().x
+        cx.debug_bounds("agent-sidebar-rail-header-os-local").unwrap().center().x
     );
     let count = cx.debug_bounds("agent-sidebar-group-count-home").unwrap();
     assert!(count.left() >= label.right() && count.left() - label.right() <= px(8.));
@@ -7706,7 +7716,7 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
     );
 
     // Highlight does not activate a workspace. Release, not the key press,
-    // commits the switch and opens its drawer instead of changing the draft.
+    // commits the switch without opening the drawer.
     cx.simulate_modifiers_change(Modifiers::alt());
     cx.simulate_keystrokes("alt-s");
     draw(cx);
@@ -7725,7 +7735,7 @@ fn computer_grid_tile_click_switches_chat_and_right_computer_atomically(
             Machine::cloud("project-a")
         );
         assert_eq!(s.sidebar.read(cx).hosted_project(cx), Some("project-a"));
-        assert!(s.panes.read(cx).right().open);
+        assert!(!s.panes.read(cx).right().open);
     });
 }
 
@@ -9329,9 +9339,24 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     assert!(cx.debug_bounds(key("location")).is_none());
     let chat_bar = cx.debug_bounds(key("bar")).unwrap();
     assert_eq!(chat_bar.size.height, px(48.));
-    let menu = cx.debug_bounds(key("menu")).unwrap();
-    assert_eq!(menu.center().y, chat_bar.center().y);
-    cx.simulate_click(menu.center(), Modifiers::none());
+    assert!(cx.debug_bounds(key("menu")).is_none());
+    let name = cx.debug_bounds(key("name")).unwrap();
+    let title = point(name.left() + px(16.), name.center().y);
+    // The empty middle of the header reveals Copy along with split and close.
+    cx.simulate_mouse_move(chat_bar.center(), None, Modifiers::none());
+    draw(cx);
+    let copy = cx.debug_bounds(key("copy-chat-id")).expect("hovering the header offers the chat ID");
+    assert_eq!(copy.center().y, chat_bar.center().y);
+    cx.simulate_click(copy.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("thread-Region view".to_owned())
+    );
+    assert!(cx.debug_bounds("workbench-menu-close-tab").is_none());
+    cx.simulate_mouse_down(title, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(title, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
     draw(cx);
     assert!(cx.debug_bounds("workbench-menu-close-tab").is_some());

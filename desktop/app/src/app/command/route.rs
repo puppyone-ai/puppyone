@@ -375,14 +375,14 @@ impl Shell {
             return;
         }
         let screen = self.cloud.read(cx).screen.read(cx);
-        let handoff =
-            screen.home_monitor_ready(cx) && screen.bound_machine().as_ref() == Some(machine);
+        let handoff = self.sidebar.read(cx).will_show_screen(machine, cx)
+            && screen.home_monitor_ready(cx)
+            && screen.bound_machine().as_ref() == Some(machine);
         if handoff {
             // Do not bind the old chat's workspace between Home and the
             // destination drawer, even if Chat A was beside Screen B.
             self.agent.overview.leave();
             self.sync_home_visibility(cx);
-            self.sidebar.update(cx, |s, cx| s.accept_home_screen(cx));
         } else {
             self.dismiss_overview(cx);
         }
@@ -390,16 +390,13 @@ impl Shell {
             self.agent_sidebar_event(
                 &AgentSidebarEvent::InspectComputer {
                     machine: machine.clone(),
-                    surface: InspectComputerSurface::Screen,
+                    surface: InspectComputerSurface::Switch,
                 },
                 window,
                 cx,
             );
         } else {
             // Keep this exact draft, workspace and stream when returning.
-            if !self.right_shows(Surface::Screen, cx) {
-                self.sidebar.update(cx, |s, cx| s.open_screen(cx));
-            }
             if self.agent.sessions.read(cx).shown().is_some() {
                 self.agent
                     .bench
@@ -528,7 +525,7 @@ impl Shell {
                     self.agent_sidebar_event(
                         &agent_sidebar::AgentSidebarEvent::InspectComputer {
                             machine: m,
-                            surface: agent_sidebar::InspectComputerSurface::Screen,
+                            surface: agent_sidebar::InspectComputerSurface::Switch,
                         },
                         window,
                         cx,

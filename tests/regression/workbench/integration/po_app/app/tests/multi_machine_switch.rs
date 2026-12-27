@@ -256,6 +256,52 @@ fn cold_cloud_card_switch_locks_selection_shows_pending_skeleton_syncs_right_dra
 }
 
 #[gpui::test]
+fn returning_to_a_preview_restores_only_its_workspace_without_reopening_the_pane(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx, _dir, root, _live) =
+        setup_ade_with_local_and_cloud(cx, cloud_project_responder());
+    let (local, cloud) = view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, _| {
+            (
+                sessions.add_saved_session_for_test("Local", Some(root.clone())),
+                sessions.insert_saved_cloud_for_test("project-a", "cloud-preview", "Cloud"),
+            )
+        })
+    });
+    view.update_in(cx, |s, w, cx| {
+        s.explorer_event(&ExplorerEvent::Open(PathBuf::from("local.md")), w, cx);
+    });
+    settle_cloud(&view, cx, "local preview", &|s, cx| {
+        s.right_shows(Surface::Preview, cx) && s.files(cx).opened().is_some()
+    });
+    let width = view.read_with(cx, |s, cx| s.panes.read(cx).right().width);
+    view.update_in(cx, |s, w, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            sessions.show_for_test(&cloud, w, cx);
+        })
+    });
+    settle_cloud(&view, cx, "cloud files", &|s, cx| {
+        s.hosted_project(cx).as_deref() == Some("project-a") && s.right_shows(Surface::Files, cx)
+    });
+    command(&view, cx, Command::ToggleRightSidebar);
+    view.update_in(cx, |s, w, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            sessions.show_for_test(&local, w, cx);
+        })
+    });
+    settle_cloud(&view, cx, "local document restored", &|s, cx| {
+        s.workspace_root(cx).as_deref() == Some(root.as_path()) && s.files(cx).opened().is_some()
+    });
+    view.read_with(cx, |s, cx| {
+        assert!(!s.panes.read(cx).right().open);
+        assert_eq!(s.panes.read(cx).right().width, width);
+    });
+    command(&view, cx, Command::ToggleRightSidebar);
+    view.read_with(cx, |s, cx| assert!(s.right_shows(Surface::Preview, cx)));
+}
+
+#[gpui::test]
 fn warm_roundtrip_reuses_workspace_pool_and_retained_tree_at_zero_ms(cx: &mut TestAppContext) {
     let prepare_calls = Arc::new(AtomicUsize::new(0));
     let base = cloud_project_responder();

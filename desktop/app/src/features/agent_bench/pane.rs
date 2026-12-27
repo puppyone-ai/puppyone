@@ -159,15 +159,21 @@ fn pane_action(
     }))
 }
 
+struct PaneIdentity {
+    icon: Option<String>,
+    title: SharedString,
+    session_id: Option<String>,
+}
+
 impl AgentBench {
     #[cfg(test)]
     pub(crate) fn pane_title_for_test(&self, tab: Id, cx: &App) -> SharedString {
-        self.pane_identity(tab, cx).1
+        self.pane_identity(tab, cx).title
     }
 
     /// A pane's mark and name: its item's, or for a new chat the Agent its
     /// prompt starts on.
-    fn pane_identity(&self, tab: Id, cx: &App) -> (Option<String>, SharedString) {
+    fn pane_identity(&self, tab: Id, cx: &App) -> PaneIdentity {
         let new_chat = || SharedString::from(crate::localization::t("puppytwo.sidebar.newChat"));
         match self.project().and_then(|p| p.content.get(&tab)) {
             Some(content @ Content::Item { item, .. }) => {
@@ -178,17 +184,25 @@ impl AgentBench {
                     && matches!(snapshot.status, ItemStatus::Starting | ItemStatus::Error)
                     && !snapshot.own_title
                     && snapshot.icon_key.is_none();
-                let icon = snapshot.icon_key.or_else(|| match item.retained(cx) {
-                    retained @ RetainedItem::Terminal { .. } => Some(
-                        retained
+                let session_id = if item.kind() == ItemKind::Chat {
+                    snapshot.resource_id.or_else(|| match item.retained(cx) {
+                        RetainedItem::Chat { thread, .. } => thread,
+                        _ => None,
+                    })
+                } else {
+                    None
+                };
+                let icon = snapshot.icon_key.or_else(|| {
+                    (item.kind() == ItemKind::Terminal).then(|| {
+                        item.retained(cx)
                             .provider_icon_key()
-                            .unwrap_or_else(|| SHELL_MARK.to_owned()),
-                    ),
-                    _ => None,
+                            .unwrap_or_else(|| SHELL_MARK.to_owned())
+                    })
                 });
-                (
+                PaneIdentity {
                     icon,
-                    self.chat_title(tab, content, cx)
+                    title: self
+                        .chat_title(tab, content, cx)
                         .unwrap_or_else(|| {
                             if pending_identity {
                                 String::new()
@@ -197,7 +211,8 @@ impl AgentBench {
                             }
                         })
                         .into(),
-                )
+                    session_id,
+                }
             }
             Some(content @ Content::Retained(item)) => {
                 let icon = match item {
@@ -208,13 +223,40 @@ impl AgentBench {
                     ),
                     RetainedItem::Launcher | RetainedItem::Panel { .. } => None,
                 };
-                (icon, self.tab_title(tab, content, cx).into())
+                PaneIdentity {
+                    icon,
+                    title: self.tab_title(tab, content, cx).into(),
+                    session_id: match item {
+                        RetainedItem::Chat { thread, .. } => thread.clone(),
+                        _ => None,
+                    },
+                }
             }
-            _ => (
-                self.host.as_ref().and_then(|h| h.draft_icon_key(tab, cx)),
-                new_chat(),
-            ),
+            _ => PaneIdentity {
+                icon: self.host.as_ref().and_then(|h| h.draft_icon_key(tab, cx)),
+                title: new_chat(),
+                session_id: None,
+            },
         }
+    }
+
+    fn copy_chat_id(&mut self, tab: Id, id: &str, cx: &mut Context<Self>) {
+        // A tab may have been replaced between the last frame and the click.
+        if self.pane_identity(tab, cx).session_id.as_deref() != Some(id) {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(id.to_owned()));
+        let reset = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(1600))
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.copied_chat = None;
+                cx.notify();
+            });
+        });
+        self.copied_chat = Some((id.to_owned(), reset));
+        cx.notify();
     }
 
     /// Whether pane `group` has room for a new chat on `edge`: the card is
@@ -334,7 +376,11 @@ impl AgentBench {
                 );
             let mut native_header = None;
             if started {
-                let (icon, title) = self.pane_identity(tab, cx);
+                let PaneIdentity {
+                    icon,
+                    title,
+                    session_id,
+                } = self.pane_identity(tab, cx);
                 let show_mark =
                     icon.is_some() || content.and_then(Content::kind) != Some(ItemKind::Chat);
                 let header_color = if let Some(ink) = ink {
@@ -441,32 +487,32 @@ impl AgentBench {
                 }
                 .text_color(header_color)
                 .when(chat_header, |d| d.font_weight(FontWeight::MEDIUM));
-                let name = if chat_header {
-                    let menu = IconButton::new(
-                        ("pane-menu", group),
-                        Icon::new("chevron-down")
-                            .with_size(px(visuals::sidebar().mark_size))
-                            .stroke(visuals::sidebar().detail_stroke),
+                let name = if let Some(id) =
+                    session_id.filter(|id| chat_header && !id.trim().is_empty())
+                {
+                    let copied = self
+                        .copied_chat
+                        .as_ref()
+                        .is_some_and(|(last, _)| *last == id);
+                    let copy = IconButton::new(
+                        ("pane-copy-chat-id", group),
+                        Icon::new(if copied { "check" } else { "copy" })
+                            .with_size(px(PANE_ACTION_ICON))
+                            .stroke(PANE_ACTION_STROKE),
                     )
                     .xsmall()
-                    .color(t.muted)
-                    .debug_selector(move || format!("workbench-pane-menu-{group}"))
-                    .label(crate::localization::t("puppytwo.sidebar.more"))
-                    .on_click(cx.listener(
-                        move |s, event: &ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            s.open_context_menu(
-                                super::menus::ContextMenu::Tab {
-                                    tab,
-                                    at: event.position(),
-                                    previous_focus: window.focused(cx),
-                                },
-                                cx,
-                            );
-                        },
-                    ));
-                    // Keep the ink on the actual SDK title_view. A nested
-                    // colour would silently defeat the author's text_color.
+                    .color(action_color)
+                    .debug_selector(move || format!("workbench-pane-copy-chat-id-{group}"))
+                    .label(crate::localization::t(if copied {
+                        "agent.message.copied"
+                    } else {
+                        "puppytwo.pane.copyChatId"
+                    }))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        cx.stop_propagation();
+                        s.copy_chat_id(tab, &id, cx);
+                    }));
+                    // Reserve the button so hovering never changes where the title truncates.
                     name.flex()
                         .flex_row()
                         .items_center()
@@ -475,8 +521,11 @@ impl AgentBench {
                         .child(
                             div()
                                 .flex_none()
+                                .when(!copied, |d| {
+                                    d.invisible().group_hover(hover_group.clone(), |d| d.visible())
+                                })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(menu),
+                                .child(copy),
                         )
                 } else {
                     name.child(name_text.clone())

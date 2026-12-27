@@ -1205,6 +1205,7 @@
   "puppytwo.machine.thisMac": "这台 Mac",
   "puppytwo.pane.close": "关闭",
   "puppytwo.pane.closeTerminal": "关闭终端",
+  "puppytwo.pane.copyChatId": "复制对话 ID",
   "puppytwo.pane.dragToMove": "拖动来移动",
   "puppytwo.pane.restartTerminal": "重新开始",
   "puppytwo.pane.splitDown": "上下分屏",

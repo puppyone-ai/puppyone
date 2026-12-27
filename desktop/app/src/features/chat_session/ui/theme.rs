@@ -78,6 +78,14 @@ pub struct AgentTheme {
 }
 
 impl AgentTheme {
+    pub(crate) fn composer_edge(&self, focused: bool) -> Rgba {
+        if focused {
+            self.composer_border_focus
+        } else {
+            self.composer_border
+        }
+    }
+
     /// Primary conversation ink opacity (`0.86`: `#464541` on `#fafafa`,
     /// `#dadada` on `#161616`), shared across assistant prose, bold runs,
     /// headings, and default user messages so bold never reads as harsh black.

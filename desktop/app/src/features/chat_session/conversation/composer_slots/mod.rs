@@ -8,10 +8,9 @@ pub use visibility_toggle::VisibilityToggle;
 
 use crate::features::chat_session::AgentTheme;
 use crate::features::chat_session::session_menu::{
-    COMPOSER_ACTION, REPLY_PICKER_HEIGHT, composer_action_well,
+    COMPOSER_ACTION, REPLY_PICKER_HEIGHT, composer_action_well, composer_mark,
 };
 use crate::theme::{self, metric};
-use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon_at};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::Icon;
 use gpui::{prelude::*, *};
@@ -19,14 +18,14 @@ use gpui_kit::base::h_flex;
 use gpui_kit::component::Sizable as _;
 
 /// Visual & interaction state of the composer's square primary action button.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PrimaryActionState {
     pub label: String,
     pub running: bool,
     pub stopping: bool,
     pub submitting: bool,
     pub submittable: bool,
-    pub inline_reply: bool,
+    pub reply_edge: Option<Rgba>,
 }
 
 impl PrimaryActionState {
@@ -57,9 +56,10 @@ pub fn composer_primary_button(
 ) -> gpui_kit::base::Button {
     let disabled = state.disabled();
     let busy = state.busy();
-    let idle_reply = state.inline_reply && disabled && !state.running && !busy;
-    let (surface, glyph_color) = if idle_reply {
-        (theme::alpha(a.composer_surface, 0.), a.text_meta)
+    let send_edge = state.reply_edge.filter(|_| !state.running && !busy);
+    let can_send_reply = send_edge.is_some() && !disabled;
+    let (surface, glyph_color) = if let Some(edge) = send_edge {
+        (theme::alpha(a.composer_surface, 0.), edge)
     } else if state.running || !disabled {
         (a.text, a.canvas)
     } else {
@@ -85,12 +85,19 @@ pub fn composer_primary_button(
     } else {
         Icon::new("arrow-up")
             .with_size(px(14.))
-            .stroke(2.)
+            .stroke(if can_send_reply { 2.5 } else { 2. })
             .color(glyph_color)
+            .when(can_send_reply, |i| {
+                i.group_hover_color("reply-send", a.text)
+            })
             .into_any_element()
     };
 
     let mut well = composer_action_well(surface);
+    if can_send_reply {
+        let hover = a.row_hover;
+        well = well.group("reply-send").hover(move |s| s.bg(hover));
+    }
     let (mut width, mut height) = (COMPOSER_ACTION, COMPOSER_ACTION);
     if let Some(node) = style {
         width = node.paint.width_px().map(f32::from).unwrap_or(width);
@@ -136,7 +143,7 @@ pub fn composer_runtime_badge(
 ) -> AnyElement {
     let t = cx.palette();
     let m = theme::ty();
-    let ink = t.muted;
+    let ink = if reply { t.ink_tertiary() } else { t.muted };
     h_flex()
         .debug_selector(|| "agent-runtime-badge".into())
         .h(px(COMPOSER_ACTION))
@@ -153,13 +160,7 @@ pub fn composer_runtime_badge(
             row.h(px(REPLY_PICKER_HEIGHT)).text_size(px(m.left.meta))
         })
         .when_some(icon_key, |row, key| {
-            row.child(launcher_icon_at(
-                LauncherIdentity::brand(key),
-                if reply { m.left.meta } else { 14. },
-                t.dark,
-                ink,
-                false,
-            ))
+            row.child(composer_mark(key, reply, &t, ink))
         })
         .child(div().min_w_0().truncate().child(label.to_owned()))
         .into_any_element()

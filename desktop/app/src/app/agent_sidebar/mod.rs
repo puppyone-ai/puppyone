@@ -74,11 +74,10 @@ mod renderer;
 mod strategies;
 mod template_labels;
 
-/// Which computer resource surface to open when inspecting a computer from the left sidebar.
+/// Selecting a computer never requests a drawer. Settings is an explicit visit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum InspectComputerSurface {
-    Files,
-    Screen,
+    Switch,
     Settings,
 }
 
@@ -107,7 +106,7 @@ pub(in crate::app) enum AgentSidebarEvent {
         authority: String,
         generation: u64,
     },
-    /// Restore the chosen computer and open the requested drawer surface.
+    /// Select a computer, optionally visiting its settings.
     InspectComputer {
         machine: Machine,
         surface: InspectComputerSurface,
@@ -1011,9 +1010,7 @@ impl AgentSidebar {
         self.mark_dirty(cx);
     }
 
-    /// The required footer slot always keeps a top-level Settings button on the
-    /// right — directly clickable whether signed in, signed out, or restoring —
-    /// beside the account trigger (or Sign in row) on the left.
+    /// Keep Settings beside the avatar and available throughout sign-in.
     fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let account = user_account::state(cx);
         #[cfg(feature = "dev-capture")]
@@ -1060,7 +1057,7 @@ impl AgentSidebar {
                 Icon::new("settings")
                     .with_size(px(visuals::sidebar().rail_icon))
                     .stroke(visuals::sidebar().footer_stroke)
-                    .color(t.sidebar_text)
+                    .color(t.ink_tertiary())
                     .group_hover_color(settings_group, t.text),
             );
         let inset = if compact && !sharing {
@@ -1068,16 +1065,14 @@ impl AgentSidebar {
         } else {
             metric::SIDEBAR_ROW_LEFT_GAP
         };
-        let left = match self.render_account_control(account, inset, t, cx) {
-            Some(control) => div().flex_1().min_w_0().child(control),
-            None => div().flex_1().min_w_0(),
-        };
+        // Align the avatar with the machine marks above it.
+        let pad = (self.machine_mark_left() + (ROW_MARK - theme::control()) / 2. - inset).max(0.);
         let footer_row = h_flex()
             .w_full()
-            .min_w_0()
+            .pl(px(pad))
             .items_center()
             .gap(px(visuals::spacing().tight))
-            .child(left)
+            .children(self.render_account_control(account, t, cx))
             .child(settings_btn);
         v_flex()
             .id("agent-sidebar-account-footer")
@@ -1106,34 +1101,40 @@ impl AgentSidebar {
     fn render_account_control(
         &self,
         account: UserAccountState,
-        inset: f32,
         t: &Theme,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let compact = self.card_skin.visuals.components.sidebar.compact_account;
+        let hover = theme::visuals::in_mode(t.dark, |v| theme::alpha(t.hover, v.tints.tree_hover));
+        let button = |id: &'static str, label: SharedString| {
+            gpui_kit::base::Button::new(id)
+                .debug_selector(move || id.into())
+                .accessibility_label(label.clone())
+                .tooltip(tooltip(label))
+                .size(px(theme::control()))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(hover))
+        };
         let content: AnyElement = match account {
             UserAccountState::Unavailable => return None,
-            UserAccountState::SignedOut => SidebarRow::new("agent-sidebar-sign-in")
-                .debug_selector(|| "agent-sidebar-sign-in".into())
-                .variant(RowVariant::Launcher)
-                .when(compact, |button| {
-                    button
-                        .pl(px(visuals::spacing().normal))
-                        .gap(px(visuals::spacing().normal))
-                        .text_size(px(theme::ty().left.content - 0.5))
-                        .text_color(t.sidebar_text)
-                })
-                .icon(
-                    Icon::new("log-in")
-                        .small()
-                        .stroke(visuals::sidebar().footer_stroke),
-                )
-                .label(tr("cloud.auth.signIn"))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.menu = None;
-                    cx.emit(AgentSidebarEvent::SignIn);
-                }))
-                .into_any_element(),
+            UserAccountState::SignedOut => {
+                button("agent-sidebar-sign-in", tr("cloud.auth.signIn").into())
+                    .child(
+                        Icon::new("log-in")
+                            .small()
+                            .color(t.sidebar_text)
+                            .stroke(visuals::sidebar().footer_stroke),
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.menu = None;
+                        cx.emit(AgentSidebarEvent::SignIn);
+                    }))
+                    .into_any_element()
+            }
             UserAccountState::SignedIn { email } => {
                 let display_label = crate::features::cloud::active_organization(cx)
                     .map(crate::features::cloud::machine_name)
@@ -1158,53 +1159,14 @@ impl AgentSidebar {
                     .items_center()
                     .justify_center()
                     .child(user_account::avatar(&email, 20.));
-                let trigger = SidebarRow::new("agent-sidebar-account")
-                    .debug_selector(|| "agent-sidebar-account".into())
-                    .variant(RowVariant::Launcher)
-                    .open(self.account_menu_open)
-                    .when(compact, |button| {
-                        button
-                            .pl(px(self.machine_mark_left() - inset
-                                + (ROW_MARK - metric::SIDEBAR_ICON_SLOT) / 2.))
-                            .gap(px(
-                                self.identity_gap() + (ROW_MARK - metric::SIDEBAR_ICON_SLOT) / 2.
-                            ))
-                            .text_size(px(visuals::conversation()
-                                .map_or_else(|| theme::ty().left.content - 0.5, |ty| ty.content)))
-                            .text_color(t.sidebar_text)
-                    })
-                    .leading(avatar)
-                    .map(|row| {
-                        if compact {
-                            row.child(
-                                h_flex()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap(px(visuals::spacing().tight))
-                                    .child(
-                                        div()
-                                            .debug_selector(|| "agent-sidebar-account-name".into())
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(display_label),
-                                    )
-                                    .child(
-                                        Icon::new("chevron-down")
-                                            .with_size(px(visuals::sidebar().rail_icon))
-                                            .stroke(visuals::sidebar().disclosure_stroke)
-                                            .color(t.ink_tertiary()),
-                                    ),
-                            )
-                        } else {
-                            row.label(display_label)
-                        }
-                    });
+                let trigger = button("agent-sidebar-account", display_label.into())
+                    .when(self.account_menu_open, |b| b.bg(hover))
+                    .child(avatar);
                 let host = cx.weak_entity();
                 let open = self.account_menu_open;
                 #[cfg(feature = "dev-capture")]
                 let open = open || crate::lab::billing_frame("account");
                 let mut popover = PopoverMenu::new("agent-sidebar-account-menu")
-                    .w_full()
                     .anchor(Anchor::BottomLeft)
                     .offset(px(4.))
                     .open(open)

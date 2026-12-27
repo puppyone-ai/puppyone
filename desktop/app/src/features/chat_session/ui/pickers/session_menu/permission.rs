@@ -57,19 +57,19 @@ pub(crate) fn permission_picker(
         "shield-check"
     };
     let palette = cx.palette();
-    let ink = if warning {
-        palette.warning
+    let normal = if reply {
+        palette.ink_tertiary()
     } else {
         palette.ink_secondary()
     };
+    let ink = if warning { palette.warning } else { normal };
     let popover = PopoverMenu::new(id).anchor(if reply {
         Anchor::BottomLeft
     } else {
         Anchor::TopLeft
     });
     let popover = if reply {
-        let (button, _) = trigger_button(selector, selector.into(), hint, false, disabled, cx);
-        let trigger = button
+        let trigger = trigger_button(selector, selector.into(), hint, normal, false, disabled, cx)
             .h(px(REPLY_PICKER_HEIGHT))
             .gap(px(visuals::spacing().tight))
             .text_size(px(theme::ty().left.meta))

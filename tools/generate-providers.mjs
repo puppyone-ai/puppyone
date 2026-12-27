@@ -80,8 +80,10 @@ publish('public/assets/icons/agents/lobe-icons-license.txt', license);
 const json = value => JSON.stringify(value, null, 2) + '\n';
 publish('generated/provider-marks.json', json(catalog));
 mobileCatalog(catalog, png, mobile);
+// The app notification icon keeps its own artwork when the built-in Agent changes.
+const notification = new URL('./provider-marks/android-notification.svg', import.meta.url);
 mobile('mobile/android/app/src/main/res/drawable-nodpi/ic_stat_puppy.png',
-  png(catalog.marks[catalog.keys.hosted].navigation.light));
+  raster(notification.pathname, readFileSync(notification)));
 
 const webFiles = {};
 for (const [file, bytes] of outputs) {

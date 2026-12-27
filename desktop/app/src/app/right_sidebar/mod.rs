@@ -16,6 +16,7 @@ mod browser;
 mod context_drawer;
 mod files_browser;
 mod files_shell;
+mod navigation;
 
 pub(in crate::app) use context_drawer::{ActiveComputerBadge, inspector_header_height};
 pub(in crate::app) use files_browser::{FilesBrowser, file_control, grid_row};
@@ -181,6 +182,7 @@ pub(super) struct RightSidebar {
     files_surface: Surface,
     agent_right_open: bool,
     agent_surface: Surface,
+    navigation: navigation::DrawerNavigation,
     settings: Option<SettingsVisit>,
     /// Whether the window is currently showing Homepage.
     home_visible: bool,
@@ -373,6 +375,7 @@ impl RightSidebar {
             files_surface: Surface::Agent,
             agent_right_open: if is_agent { initial_open } else { false },
             agent_surface: Surface::Files,
+            navigation: Default::default(),
             // A capture can start directly in Settings, before Sessions attaches.
             settings: (initial_surface == Surface::ComputerSettings).then_some(SettingsVisit {
                 machine: None,
@@ -406,14 +409,8 @@ impl RightSidebar {
         if let Some(visit) = &mut self.settings {
             visit.machine = Some(sessions.read(cx).active_machine());
         }
-        cx.observe(&sessions, |s, sessions, cx| {
-            if s.settings.as_ref().is_some_and(|visit| {
-                visit.machine.as_ref() != Some(sessions.read(cx).context().machine())
-            }) {
-                // Local and peer workspaces can both have no hosted project.
-                s.set_surface(Surface::Files, cx);
-                cx.notify();
-            }
+        cx.observe(&sessions, |s, _, cx| {
+            s.sync_destination(cx);
             s.notify_if_badge_changed(cx);
             // A peer and This Mac can both have no hosted workspace.
             if s.guard_screen_surface(cx) {
@@ -427,6 +424,7 @@ impl RightSidebar {
             .detach();
         self.context_drawer
             .update(cx, |d, cx| d.set_sessions(sessions, cloud_catalog, cx));
+        self.sync_destination(cx);
         self.last_badge = Some(self.active_computer_badge(None, false, cx));
     }
 
@@ -557,6 +555,7 @@ impl RightSidebar {
                 Surface::Agent | Surface::ComputerTools => Surface::Files,
                 other => other,
             };
+            self.sync_destination(cx);
             self.guard_screen_surface(cx);
             self.set_open(self.agent_right_open, cx);
         } else {
@@ -643,6 +642,7 @@ impl RightSidebar {
             .machine_screen
             .update(cx, |s, cx| s.present_in_home(open, cx));
         if !open {
+            self.sync_destination(cx);
             let fell_back = self.guard_screen_surface(cx);
             self.sync_shells(cx);
             // The existing sidebar observer reconciles visibility after the
@@ -803,6 +803,7 @@ impl RightSidebar {
     /// Updates right-column metadata when a local or hosted workspace is entered.
     pub fn enter(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
         self.set_host(hosted_project, cx);
+        self.sync_destination(cx);
         self.guard_screen_surface(cx);
         self.sync_shells(cx);
         self.sync_bench_visibility(cx);
@@ -815,30 +816,12 @@ impl RightSidebar {
     /// Files skeleton reflect the target Machine, and exits any stale file
     /// `Preview` (or `Screen` when leaving a screen-capable Cloud Computer) back
     /// to `Surface::Files`.
-    pub fn begin_context_switch(
-        &mut self,
-        hosted_project: Option<String>,
-        workspace_changed: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn begin_context_switch(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
         if !self.is_agent_shell() {
             return;
         }
-        let machine_changed = self.set_host(hosted_project, cx);
-        if let Some(visit) = &mut self.settings
-            && (machine_changed || (workspace_changed && visit.source == Surface::Preview))
-        {
-            visit.source = Surface::Files;
-        }
-        // The file tree may still be cold when the user first opens a chat
-        // resource. Its attachment is not navigation away from that chat.
-        if !self.home_detail()
-            && (machine_changed || workspace_changed)
-            && self.surface == Surface::Preview
-        {
-            self.surface = Surface::Files;
-            self.agent_surface = Surface::Files;
-        }
+        self.set_host(hosted_project, cx);
+        self.sync_destination(cx);
         self.guard_screen_surface(cx);
         self.sync_shells(cx);
         self.sync_screen_visibility(cx);
@@ -875,6 +858,7 @@ impl RightSidebar {
 
     /// Opens the Agent-view right Context Drawer on Files (`Explorer`).
     pub fn open_files(&mut self, cx: &mut Context<Self>) {
+        self.remember_resource(Surface::Files, cx);
         self.set_surface(Surface::Files, cx);
         self.set_open(true, cx);
         if self.is_agent_shell() && self.context_drawer.read(cx).remote_device(cx).is_none() {
@@ -894,6 +878,7 @@ impl RightSidebar {
     /// Opens the Agent-view right Context Drawer on Preview (`EditorArea`),
     /// nested inside the `Files` resource tab.
     pub fn open_preview(&mut self, cx: &mut Context<Self>) {
+        self.remember_resource(Surface::Preview, cx);
         self.set_surface(Surface::Preview, cx);
         self.set_open(true, cx);
         if self.is_agent_shell() && self.context_drawer.read(cx).remote_device(cx).is_none() {
@@ -929,17 +914,11 @@ impl RightSidebar {
         }
     }
 
-    /// Keep the borrowed monitor mounted while the computer entry changes
-    /// the active chat. Do not resolve the previous chat's device here.
-    pub(in crate::app) fn accept_home_screen(&mut self, cx: &mut Context<Self>) {
-        self.set_surface(Surface::Screen, cx);
-        self.set_open(true, cx);
-    }
-
     pub(in crate::app) fn reveal_screen(&mut self, cx: &mut Context<Self>) {
         if !self.screen_tab_available(cx) {
             return self.open_files(cx);
         }
+        self.remember_resource(Surface::Screen, cx);
         self.set_surface(Surface::Screen, cx);
         self.set_open(true, cx);
         self.sync_screen_visibility(cx);
@@ -955,8 +934,7 @@ impl RightSidebar {
 
     /// A resource from the previous machine is never a valid return target.
     pub(in crate::app) fn open_switched_computer_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings = None;
-        self.surface = Surface::Files;
+        self.sync_destination(cx);
         self.open_computer_settings(cx);
     }
 
@@ -1189,8 +1167,10 @@ impl RightSidebar {
 
     /// The keyboard, computer button and edge gesture reopen the same resource.
     fn reopen_drawer(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.surface, Surface::Preview | Surface::Browser) {
-            return self.open_screen(cx);
+        match self.surface {
+            Surface::Files | Surface::Preview | Surface::Browser => {}
+            Surface::Screen => return self.open_screen(cx),
+            _ => return self.open_files(cx),
         }
         self.set_open(true, cx);
         if self.needs_cloud_compute(cx) {
