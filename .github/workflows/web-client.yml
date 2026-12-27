@@ -48,6 +48,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Verify shipped bindings and rebuild from shared Rust
+        id: bindings
         run: |
           set -euo pipefail
           npm run wasm:check
@@ -61,6 +62,13 @@ jobs:
           # ring includes C code. The module can differ between LLVM versions.
           RUSTUP_TOOLCHAIN=1.97.1 WASM_BINDGEN="$RUNNER_TEMP/$name/wasm-bindgen" npm run ssh-wasm:build
           npm run wasm:check
+      - name: Retain the Linux build for diagnosing platform differences
+        if: failure() && steps.bindings.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-client-bindings
+          path: web/packages/client-wasm/
+          retention-days: 2
       - run: npm ci
       - name: Check Web readability against the PuppyOne base
         env:
