@@ -8,7 +8,7 @@ import {
   type OrganizationInfo,
   type OrgMember,
 } from '@/client/application/projects/organizations';
-import { useDirectory } from '@/lib/hooks/useDirectory';
+import { useDirectory, useWithdrawDirectories } from '@/lib/hooks/useDirectory';
 import { useAuth } from '@/contexts/AccountProvider';
 
 interface OrganizationContextValue {
@@ -34,7 +34,7 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
   const [selection, setSelection] = useState<{ userId: string; orgId: string } | null>(null);
 
   const {
-    data: orgs = EMPTY_ORGS,
+    data: published, rejected,
     isLoading: isOrgsLoading,
     error: orgsError,
     mutate: mutateOrgs,
@@ -42,6 +42,14 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
     session && userId ? ['organizations', userId] : null,
     () => getOrganizations(),
   );
+
+  const orgs = published ?? EMPTY_ORGS;
+  const withdraw = useWithdrawDirectories();
+  useEffect(() => {
+    // Only a complete membership result or a definitive rejection revokes
+    // a catalog. A transient failure keeps the last confirmed memberships.
+    if (userId && (published || rejected)) withdraw(userId, new Set(orgs.map(org => org.id)));
+  }, [orgs, published, rejected, userId, withdraw]);
 
   // Select in the render that receives the list, not one effect/render later.
   // Stored preferences are hints only and must belong to the authorized list.

@@ -2,10 +2,23 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SWRConfig } from 'swr';
+import { useComputerDirectory } from './Deployment';
+import { useWithdrawDirectories } from '@/lib/hooks/useDirectory';
 import { useAuth } from './AccountProvider';
 import { taskStorageKey } from '@/lib/tasks/model';
 import { QueryOwner } from '@/lib/hooks/queryOwner';
 import { loginCacheKey } from '@/client/application/projects/directory';
+
+function CatalogScope({ owner, children }: { owner: string | null; children: ReactNode }) {
+  const { cloud } = useComputerDirectory(owner);
+  const previous = useRef(cloud);
+  const withdraw = useWithdrawDirectories();
+  useEffect(() => {
+    if (previous.current && !cloud) withdraw(previous.current);
+    previous.current = cloud;
+  }, [cloud, withdraw]);
+  return <QueryOwner.Provider value={owner}>{children}</QueryOwner.Provider>;
+}
 
 function QuerySession({ children }: { children: ReactNode }) {
   // The same provider may be initialized twice during React Strict Mode replay.
@@ -34,7 +47,7 @@ export function AccountQueries({ children }: { children: ReactNode }) {
   }, [owner]);
   return (
     <QuerySession key={owner ? loginCacheKey(owner) : 'guest'}>
-      <QueryOwner.Provider value={owner}>{children}</QueryOwner.Provider>
+      <CatalogScope owner={owner}>{children}</CatalogScope>
     </QuerySession>
   );
 }

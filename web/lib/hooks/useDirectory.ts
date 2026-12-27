@@ -1,8 +1,8 @@
 import useSWR, { useSWRConfig } from 'swr';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useQueryOwner } from './queryOwner';
 import {
-  bindDirectory, includeProject, projectListKey, RejectedDirectory,
+  bindDirectory, includeProject, obsoleteDirectoryKey, projectListKey, RejectedDirectory,
 } from '@/client/application/projects/directory';
 import type { ProjectInfo } from '@/client/application/projects/catalog';
 
@@ -13,8 +13,10 @@ export function useDirectory<T>(key: readonly string[] | null, read: () => Promi
     keepPreviousData: false,
     revalidateOnFocus: true,
     revalidateOnReconnect: true,
+    // Share the in-flight read, but never satisfy a reconnect with a completed
+    // response from before the outage. Focus events have their own throttle.
+    dedupingInterval: 0,
     focusThrottleInterval: 10_000,
-    dedupingInterval: 5_000,
     errorRetryInterval: 2_000,
     errorRetryCount: undefined,
   });
@@ -22,10 +24,21 @@ export function useDirectory<T>(key: readonly string[] | null, read: () => Promi
   const rejected = value instanceof RejectedDirectory;
   return {
     data: rejected ? undefined : value,
-    error: rejected ? value.error : query.error,
+    error: rejected ? value.error ?? query.error : query.error,
+    rejected,
     isLoading: query.isLoading,
     mutate: query.mutate,
   };
+}
+
+// Atomically replace cached decisions and fence pending reads. The marker
+// also rejects a late optimistic creation until the next successful list.
+export function useWithdrawDirectories() {
+  const { mutate } = useSWRConfig();
+  return useCallback((owner: string, memberships?: ReadonlySet<string>) => {
+    void mutate(key => obsoleteDirectoryKey(key, owner, memberships),
+      new RejectedDirectory(), { revalidate: false }).catch(() => {});
+  }, [mutate]);
 }
 
 export function useProjectMutations() {

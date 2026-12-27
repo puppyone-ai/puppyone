@@ -5,7 +5,7 @@ import { SWRGlobalProvider } from '@/app/SWRProvider';
 import { OrganizationProvider, useOrganization } from '@/contexts/OrganizationContext';
 import { SWRConfig } from 'swr';
 import { vi, it, expect } from 'vitest';
-import { render, waitFor, screen } from '@testing-library/react';
+import { act, render, waitFor, screen } from '@testing-library/react';
 
 const state = vi.hoisted(() => ({ id: 'alpha', intent: 'web', load: vi.fn(), orgs: vi.fn() }));
 vi.mock('@/contexts/AccountProvider', () => ({
@@ -86,4 +86,33 @@ it('binds queries at the account root independently of the task UI and isolates 
   } finally {
     state.intent = 'web';
   }
+});
+
+it.each(['removed', 'denied'])('requires a fresh catalog after membership was %s and restored', async reason => {
+  const allowed = [{ id: 'team', name: 'Team' }];
+  state.id = 'member';
+  state.orgs.mockReset().mockResolvedValue(allowed);
+  state.load.mockReset().mockResolvedValueOnce([{ id: 'old', org_id: 'team' }])
+    .mockRejectedValueOnce(Object.assign(new Error('Unavailable'), { status: 503 }))
+    .mockResolvedValueOnce([{ id: 'new', org_id: 'team' }]);
+  let retry!: () => Promise<void>;
+  let refresh!: () => Promise<unknown>;
+  function Catalog() {
+    const { currentOrg, refreshOrgs } = useOrganization();
+    const { projects, status, refresh: refreshProjects } = useProjects(currentOrg?.id);
+    retry = refreshOrgs;
+    refresh = refreshProjects;
+    return <span data-testid="result">{currentOrg?.id}:{status}:{projects.map(p => p.id).join(',')}</span>;
+  }
+  render(<AccountQueries><OrganizationProvider><Catalog /></OrganizationProvider></AccountQueries>);
+  const result = () => screen.getByTestId('result').textContent;
+  await waitFor(() => expect(result()).toBe('team:ready:old'));
+  if (reason === 'denied') state.orgs.mockRejectedValueOnce(Object.assign(new Error('Denied'), { status: 403 }));
+  else state.orgs.mockResolvedValueOnce([]);
+  await act(async () => { await retry(); });
+  expect(result()).toBe(':idle:');
+  await act(async () => { await retry(); });
+  await waitFor(() => expect(result()).toBe('team:error:'));
+  await act(async () => { await refresh(); });
+  expect(result()).toBe('team:ready:new');
 });

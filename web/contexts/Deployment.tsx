@@ -49,6 +49,9 @@ export function DeploymentProvider({ initial, children }: {
     revalidateOnMount: !initial,
     revalidateOnFocus: true,
     revalidateOnReconnect: true,
+    // Share the in-flight read, but never satisfy a reconnect with a completed
+    // response from before the outage. Focus events have their own throttle.
+    dedupingInterval: 0,
     focusThrottleInterval: 10_000,
     refreshInterval,
     errorRetryCount: undefined,

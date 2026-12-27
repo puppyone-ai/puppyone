@@ -20,7 +20,17 @@ export function projectKey(project: string | null | undefined, owner: string | n
 // Supersede the last authorized snapshot on a definitive rejection. Keeping
 // only a separate error flag would resurrect the list on a subsequent timeout.
 export class RejectedDirectory {
-  constructor(readonly error: Error) {}
+  // A parent scope can be withdrawn without an error from this endpoint.
+  constructor(readonly error?: Error) {}
+}
+
+// The SWR provider belongs to one login. A narrow invalidation additionally
+// checks the owner and affects only removed memberships, never a normal switch.
+export function obsoleteDirectoryKey(key: unknown, owner: string, memberships?: ReadonlySet<string>) {
+  if (!Array.isArray(key)) return false;
+  const [kind, first, second] = key;
+  if (kind === 'projects' && second === owner) return !memberships?.has(first);
+  return kind === 'org-members' && first === owner && memberships !== undefined && !memberships.has(second);
 }
 
 export function bindDirectory<T>(read: () => Promise<T>) {
