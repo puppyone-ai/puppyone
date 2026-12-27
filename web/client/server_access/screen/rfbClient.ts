@@ -144,15 +144,18 @@ function buildInitBatch(width: number, height: number): Uint8Array {
   return combined;
 }
 
+class RfbAdmissionError extends Error {}
+
 export interface RfbClientCallbacks {
   onConnected: (width: number, height: number) => void;
   onFrame: (fb: RfbFramebuffer) => void;
   onStats?: (stats: ScreenDiagnostics) => void;
-  onDisconnected: (reason?: string) => void;
+  onDisconnected: (reason?: string, denied?: boolean) => void;
 }
 
 export class RfbWebSocketClient {
   private ws: WebSocket;
+  private firstPicture: ReturnType<typeof setTimeout> | undefined;
   private reader = new SocketByteReader();
   private zlib = new PersistentZlibReader();
   private zrle = new PersistentZlibReader();
@@ -185,23 +188,15 @@ export class RfbWebSocketClient {
       ticket.protocol,
       `${ticket.ticket_protocol_prefix}${ticket.ticket}`,
     ]);
+    this.firstPicture = setTimeout(() => this.end('RFB timeout'), 12_000);
     this.ws.binaryType = 'arraybuffer';
     this.ws.onmessage = event => {
       if (event.data instanceof ArrayBuffer) {
         this.reader.push(new Uint8Array(event.data));
       }
     };
-    this.ws.onclose = () => {
-      this.reader.markClosed();
-      this.stopPingTimer();
-      if (!this.closed) {
-        this.closed = true;
-        this.callbacks.onDisconnected('Stream closed');
-      }
-    };
-    this.ws.onerror = () => {
-      this.reader.markClosed();
-    };
+    this.ws.onclose = event => this.end('Stream closed', event.code === 1008);
+    this.ws.onerror = () => this.end('Stream failed');
     this.ws.onopen = () => {
       void this.runLoop();
     };
@@ -275,8 +270,15 @@ export class RfbWebSocketClient {
     }
   }
 
+  private end(message: string, denied = false) {
+    if (this.closed) return;
+    this.close();
+    this.callbacks.onDisconnected(message, denied);
+  }
+
   close(): void {
     if (this.closed) return;
+    clearTimeout(this.firstPicture);
     this.closed = true;
     this.stopPingTimer();
     this.reader.markClosed();
@@ -318,18 +320,18 @@ export class RfbWebSocketClient {
       if (count === 0) {
         const len = await this.reader.u32be();
         await this.reader.skip(len);
-        throw new Error('RFB authentication rejected');
+        throw new RfbAdmissionError('RFB authentication rejected');
       }
       const types = await this.reader.readExact(count);
-      if (!types.includes(1)) throw new Error('RFB security type None unsupported');
+      if (!types.includes(1)) throw new RfbAdmissionError('RFB security type None unsupported');
       this.sendRaw(new Uint8Array([1]));
       if (minorVer === 8 && (await this.reader.u32be()) !== 0) {
         const len = await this.reader.u32be();
         await this.reader.skip(len);
-        throw new Error('RFB security handshake failed');
+        throw new RfbAdmissionError('RFB security handshake failed');
       }
     } else if ((await this.reader.u32be()) !== 1) {
-      throw new Error('RFB 3.3 auth unsupported');
+      throw new RfbAdmissionError('RFB 3.3 auth unsupported');
     }
 
     // ClientInit (shared = 1)
@@ -494,6 +496,9 @@ export class RfbWebSocketClient {
     this.fb = current;
     if (painted) {
       this.frameTimestamps.push(Date.now());
+      if (this.closed) return current;
+      clearTimeout(this.firstPicture);
+      this.firstPicture = undefined;
       this.callbacks.onFrame(current);
       this.emitStats();
     }
@@ -548,11 +553,7 @@ export class RfbWebSocketClient {
         }
       }
     } catch (error) {
-      if (!this.closed) {
-        this.closed = true;
-        this.stopPingTimer();
-        this.callbacks.onDisconnected(error instanceof Error ? error.message : 'Screen disconnected');
-      }
+      this.end(error instanceof Error ? error.message : 'Screen disconnected', error instanceof RfbAdmissionError);
     }
   }
 }

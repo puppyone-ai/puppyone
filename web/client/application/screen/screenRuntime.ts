@@ -22,10 +22,10 @@ import type { ScreenComputers, PoolSlice } from './types';
 import { ScreenInputState, type RfbCommand } from '@/client/server_access/screen/keys';
 import { requestScreenSession } from '../../cloud_access/screen';
 import type { ScreenTransportClient } from '@/client/server_access/screen/webrtcClient';
+import { newRecovery, type ScreenRecovery } from './playback';
 import type { StreamPhase } from './types';
 import {
   DEFAULT_DESKTOP_RES,
-  MAX_RECONNECT_ATTEMPTS,
   captureStillDataUrl,
   createBackingCanvas,
   createInitialScreenSnapshot,
@@ -55,8 +55,7 @@ export class AdeScreenRuntime {
   private ticketAbort: AbortController | null = null;
   private inspectAbort = new Map<string, AbortController>();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
-  private retryCount = 0;
-  private preferWebRtc = true;
+  private recovery?: ScreenRecovery;
   private connectionGen = 0;
   private allowReconnect = false;
   private activeViewerCount = 0;
@@ -200,6 +199,11 @@ export class AdeScreenRuntime {
     this.client?.sendCommand({ kind: 'resize', width: w, height: h });
   }
 
+  private resetRecovery() {
+    this.recovery?.free();
+    this.recovery = undefined;
+  }
+
   private clearRetryTimer() {
     if (this.retryTimer !== null) {
       clearTimeout(this.retryTimer);
@@ -258,8 +262,7 @@ export class AdeScreenRuntime {
     }
     this.connectionGen += 1;
     this.abortTransport({ retainPicture: false });
-    this.retryCount = 0;
-    this.preferWebRtc = true;
+    this.resetRecovery();
     const compute = this.getPoolSnapshot().agentCompute?.[projectId];
     this.emit({
       targetProjectId: projectId,
@@ -312,8 +315,7 @@ export class AdeScreenRuntime {
       this.forgetFrame(projectId);
       this.connectionGen += 1;
       this.abortTransport({ retainPicture: false });
-      this.retryCount = 0;
-      this.preferWebRtc = true;
+      this.resetRecovery();
       this.emit({
         targetMachineKey: machineKey,
         hasLiveFrame: false,
@@ -407,7 +409,6 @@ export class AdeScreenRuntime {
     }
     const dimsChanged = this.snapshot.frameDims[0] !== w || this.snapshot.frameDims[1] !== h;
     if (!this.snapshot.hasLiveFrame || this.snapshot.phase !== 'connected' || dimsChanged) {
-      this.retryCount = 0;
       this.emit({ phase: 'connected', hasLiveFrame: true, hasRetainedPicture: false, frameDims: [w, h] });
     }
   }
@@ -477,13 +478,17 @@ export class AdeScreenRuntime {
 
     const scheduleRetry = (reason: string) => {
       if (!isCurrent()) return;
-      if (!this.allowReconnect || this.retryCount >= MAX_RECONNECT_ATTEMPTS) {
+      const attempt = (this.recovery ??= newRecovery())?.after_loss(this.snapshot.hasLiveFrame);
+      if (!this.allowReconnect || attempt === undefined) {
         this.clearBacking();
         this.emit({ phase: 'failed', hasLiveFrame: false, hasRetainedPicture: false, statusError: reason });
         return;
       }
-      this.retryCount += 1;
-      const waitMs = this.retryCount * 800;
+      if (attempt === 0) {
+        this.startStream(projectId, machineKey, Boolean(this.backingCanvas));
+        return;
+      }
+      const waitMs = attempt * 800;
       this.emit({ phase: 'connecting', hasLiveFrame: false, statusError: null });
       this.retryTimer = setTimeout(() => {
         this.retryTimer = null;
@@ -496,13 +501,14 @@ export class AdeScreenRuntime {
         if (!isCurrent()) return;
         this.ticketAbort = null;
         let disconnected = false;
+        const recovery = this.recovery ??= newRecovery();
+        if (!recovery) throw new Error('client_unavailable');
         const opened = openTransportClient({
           projectId,
           ticket,
-          preferWebRtc: this.preferWebRtc,
+          recovery,
           onConnected: (w, h) => {
             if (!isCurrent() || disconnected) return;
-            this.retryCount = 0;
             if (w > 0 && h > 0) this.emit({ frameDims: [w, h] });
           },
           paintFrame: fb => {
@@ -520,19 +526,19 @@ export class AdeScreenRuntime {
           onStats: stats => {
             if (isCurrent() && !disconnected) this.emit({ stats });
           },
-          onDisconnected: ({ reason, webrtcNeverShowed }) => {
+          onDisconnected: ({ reason, denied }) => {
             if (!isCurrent() || disconnected) return;
             disconnected = true;
             this.releaseControl();
             const old = this.client;
             this.client = null;
             old?.close();
-            if (webrtcNeverShowed) {
-              this.preferWebRtc = false;
-              this.startStream(projectId, machineKey, Boolean(this.backingCanvas));
+            if (denied) {
+              this.forgetFrame(projectId);
+              this.clearBacking();
+              this.emit({ phase: 'failed', hasLiveFrame: false, hasRetainedPicture: false, statusError: adeT('run.denied') });
               return;
             }
-            this.preferWebRtc = true;
             scheduleRetry(reason);
           },
         });
@@ -587,7 +593,7 @@ export class AdeScreenRuntime {
       if (this.disposed || this.snapshot.ownerUserId !== owner) return;
       await this.pool.wakeForScreen(projectId);
       if (this.disposed || this.snapshot.ownerUserId !== owner) return;
-      this.retryCount = 0;
+      this.resetRecovery();
       this.emit({
         planLocked: { ...this.snapshot.planLocked, [projectId]: false },
         entitlementUnavailable: { ...this.snapshot.entitlementUnavailable, [projectId]: false },
@@ -624,7 +630,7 @@ export class AdeScreenRuntime {
   async wakeComputer(projectId: string) {
     if (this.disposed) return;
     const owner = this.snapshot.ownerUserId;
-    this.retryCount = 0;
+    this.resetRecovery();
     this.triggerWakePulse();
     const wasLive = this.getPoolSnapshot().agentCompute?.[projectId]?.status === 'live';
     const wbId = await this.pool.wakeForScreen(projectId);
@@ -656,7 +662,7 @@ export class AdeScreenRuntime {
   }
 
   wakeDisplay() {
-    this.retryCount = 0;
+    this.resetRecovery();
     this.emit({ displaySleeping: false });
     this.triggerWakePulse();
     this.reconcileTarget();
@@ -670,7 +676,7 @@ export class AdeScreenRuntime {
       void this.wakeComputer(projectId);
       return;
     }
-    this.retryCount = 0;
+    this.resetRecovery();
     this.allowReconnect = true;
     this.startStream(projectId, liveMachineKey(compute), Boolean(this.backingCanvas));
   }
@@ -741,6 +747,7 @@ export class AdeScreenRuntime {
     for (const ctrl of this.inspectAbort.values()) ctrl.abort();
     this.inspectAbort.clear();
     this.abortTransport({ retainPicture: false });
+    this.resetRecovery();
     this.attachedCanvases.clear();
     this.listeners.clear();
   }

@@ -11,7 +11,7 @@ type MockEvents = {
   onConnected: (w: number, h: number) => void;
   onFrame?: (fb: { width: number; height: number; pixels: Uint8ClampedArray }) => void;
   onVideoFrame?: (video: HTMLVideoElement) => void;
-  onDisconnected: (reason: string, beforeFrame: boolean) => void;
+  onDisconnected: (reason: string, beforeFrame: boolean, denied?: true) => void;
 };
 
 const mocks = vi.hoisted(() => ({
@@ -38,7 +38,7 @@ vi.mock('@/client/server_access/screen/rfbClient', () => ({
   },
 }));
 vi.mock('@/client/server_access/screen/webrtcClient', () => ({
-  offersWebRtc: (t: { transports?: string[] }) => Boolean(t?.transports?.includes('webrtc')),
+  supportsWebRtc: (t: { transports?: string[] }) => Boolean(t?.transports?.includes('webrtc')),
   get WebRtcScreenClient() {
     return MockTransport;
   },
@@ -71,6 +71,11 @@ const poolMock = {
   getSnapshot: () => poolState,
 };
 
+const dual = {
+  protocol: 'puppyone.screen.v1', signal_protocol: 'puppyone.screen.signal.v1',
+  ticket_protocol_prefix: 'puppyone.screen.ticket.', ticket: 'test',
+  transport: 'vnc', transports: ['webrtc', 'vnc'], ice_servers: [{ urls: 'turn:example.test' }],
+};
 let sharedScreen: AdeScreenRuntime;
 
 const runtimeMock = {
@@ -94,7 +99,7 @@ beforeEach(() => {
   mocks.clients.length = 0;
   poolState.agentCompute = {};
   poolState.sandbox = {};
-  mocks.ticket.mockResolvedValue({ transports: ['vnc'] });
+  mocks.ticket.mockResolvedValue({ ...dual, transports: ['vnc'] });
   sharedScreen = new AdeScreenRuntime(poolMock as unknown as AdeMachinePool, 'u1');
 });
 
@@ -337,4 +342,65 @@ it('clears active control and retained pictures when the account lease ends', as
   });
   act(() => rfb.events.onFrame?.(validFrame()));
   expect(sharedScreen.getSnapshot().hasLiveFrame).toBe(false);
+});
+
+describe('Cloud screen recovery across transports', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    poolState.agentCompute.B = liveG1;
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('ends after three reconnects when the server opens RFB but never sends a picture', async () => {
+    sharedScreen.bindViewer('B');
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i <= 3; i += 1) {
+      const client = mocks.clients[i]!;
+      client.events.onConnected(1024, 768);
+      client.events.onDisconnected('no pixels', false);
+      await vi.advanceTimersByTimeAsync(5000);
+    }
+    expect(mocks.ticket).toHaveBeenCalledTimes(4);
+    expect(sharedScreen.getSnapshot()).toMatchObject({ phase: 'failed', hasLiveFrame: false });
+  });
+
+  it('opens one fresh RFB ticket on WebRTC startup failure and re-probes only after a valid RFB frame', async () => {
+    mocks.ticket.mockResolvedValue(dual);
+    sharedScreen.bindViewer('B');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sharedScreen.getSnapshot().transportKind).toBe('webrtc');
+    mocks.clients[0]!.events.onDisconnected('timeout', true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.ticket).toHaveBeenCalledTimes(2);
+    expect(sharedScreen.getSnapshot().transportKind).toBe('rfb');
+    mocks.clients[1]!.events.onDisconnected('no pixels', false);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(sharedScreen.getSnapshot().transportKind).toBe('rfb');
+    mocks.clients[2]!.events.onFrame?.(validFrame());
+    mocks.clients[2]!.events.onDisconnected('lost', false);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(sharedScreen.getSnapshot().transportKind).toBe('webrtc');
+    expect(sharedScreen.getSnapshot().interactive).toBe(false);
+  });
+
+  it('does not attempt fallback or renew after an explicit policy refusal', async () => {
+    mocks.ticket.mockResolvedValue(dual);
+    sharedScreen.bindViewer('B');
+    await vi.advanceTimersByTimeAsync(0);
+    mocks.clients[0]!.events.onDisconnected('denied', true, true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.ticket).toHaveBeenCalledTimes(1);
+    expect(sharedScreen.getSnapshot()).toMatchObject({ phase: 'failed', hasLiveFrame: false, interactive: false });
+  });
+
+  it('never requests RFB on a WebRTC-only admission', async () => {
+    mocks.ticket.mockResolvedValue({ ...dual, transport: 'webrtc', transports: ['webrtc'] });
+    sharedScreen.bindViewer('B');
+    await vi.advanceTimersByTimeAsync(0);
+    mocks.clients[0]!.events.onDisconnected('lost', true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.ticket).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(sharedScreen.getSnapshot().transportKind).toBe('webrtc');
+  });
 });

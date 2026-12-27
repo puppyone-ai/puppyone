@@ -322,26 +322,16 @@ impl Mobile {
 
     // MARK: screen
 
-    /// Opens the computer's live screen (opening its files first, as
-    /// desktop does). `rgba`: hand pictures over as RGBA instead of BGRA.
-    pub fn open_personal_screen(&self, computer_id: String, events: Arc<dyn ScreenEvents>, output: Arc<dyn VideoOutput>) -> Result<Arc<LiveScreen>, MobileError> {
-        let flags = self.shared.capabilities();
-        if !flags.personal_computers || !flags.screen_relay {
-            return Err(MobileError::Failed { reason: "Personal screen relay is disabled.".into() });
-        }
-        screen::open_personal(&self.shared, computer_id, events, output)
-    }
-
+    /// Open one admitted screen. Native video is preferred for both personal
+    /// displays and Cloud Computers. Only a Cloud ticket can authorize raw frames.
     pub fn open_screen(
         &self,
         computer_id: String,
         rgba: bool,
         events: Arc<dyn ScreenEvents>,
+        output: Option<Arc<dyn VideoOutput>>,
     ) -> Result<Arc<LiveScreen>, MobileError> {
-        if !self.shared.capabilities().cloud_screen {
-            return Err(MobileError::Failed { reason: "Cloud screens are disabled.".into() });
-        }
-        screen::open(&self.shared, computer_id, rgba, events)
+        screen::open(&self.shared, computer_id, rgba, events, output)
     }
 }
 

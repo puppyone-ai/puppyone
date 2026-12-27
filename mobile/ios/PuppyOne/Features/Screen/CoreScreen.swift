@@ -66,6 +66,13 @@ final class ScreenFeed {
                 self.displays = self.live?.displayChoices() ?? []
                 self.canControl = self.live?.canControl() == true
                 if !ScreenStatus(self.state).live || !self.canControl { self.releaseInput() }
+                switch self.state {
+                case .opening, .live: break
+                default:
+                    self.image = nil
+                    self.poster = nil
+                    self.size = .zero
+                }
             },
             onFrame: { [weak self] image, size in
                 guard let self, token == self.generation else { return }
@@ -151,8 +158,13 @@ final class ScreenListener: ScreenEvents, VideoOutput, Sendable {
 
     func decode(data: Data, generation: UInt64) -> VideoSize? {
         guard let image = decoder.withLockUnchecked({ $0.image(data, generation: generation) }) else { return nil }
-        // Decode every reference frame and present only the latest one when
-        // the main thread catches up. A queued frame belongs to a single run.
+        present(image, generation: generation)
+        return VideoSize(width: UInt32(image.width), height: UInt32(image.height))
+    }
+
+    /// H.264 and raw frames share the same latest-picture slot. A slow main
+    /// actor never queues an entire desktop's worth of images.
+    private func present(_ image: CGImage, generation: UInt64) {
         let schedule = pending.withLockUnchecked { current in
             let idle = current == nil
             if let current, current.0 > generation { return false }
@@ -171,8 +183,8 @@ final class ScreenListener: ScreenEvents, VideoOutput, Sendable {
                 self.onFrame(frame, CGSize(width: frame.width, height: frame.height))
             }
         }
-        return VideoSize(width: UInt32(image.width), height: UInt32(image.height))
     }
+
     private let liveBox = OSAllocatedUnfairLock<LiveScreen?>(initialState: nil)
     private let onState: @MainActor @Sendable (ScreenState) -> Void
     private let onFrame: @MainActor @Sendable (CGImage, CGSize) -> Void
@@ -207,9 +219,7 @@ final class ScreenListener: ScreenEvents, VideoOutput, Sendable {
                   let image = Self.image(frame) else {
                 return
             }
-            let size = CGSize(width: Int(frame.width), height: Int(frame.height))
-            let onFrame = self.onFrame
-            Task { @MainActor in onFrame(image, size) }
+            self.present(image, generation: frame.generation)
         }
     }
 

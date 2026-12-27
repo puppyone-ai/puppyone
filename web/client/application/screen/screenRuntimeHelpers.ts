@@ -5,15 +5,14 @@ import type { ScreenDiagnostics } from '@/client/server_access/screen/diagnostic
 import type { RfbFramebuffer } from '@/client/server_access/screen/rfbDecoder';
 import {
   WebRtcScreenClient,
-  offersWebRtc,
   type ScreenTransportClient,
   type WebRtcScreenTicket,
 } from '@/client/server_access/screen/webrtcClient';
+import { screenTransport, type ScreenRecovery } from './playback';
 import type { StreamPhase } from './types';
 
 export const DEFAULT_DESKTOP_RES: [number, number] = [1024, 768];
 export const MAX_STILL_WIDTH = 480;
-export const MAX_RECONNECT_ATTEMPTS = 3;
 
 export interface SeenScreenFrame {
   dataUrl: string;
@@ -147,22 +146,22 @@ export function captureStillDataUrl(source: HTMLCanvasElement | null): string | 
 export function openTransportClient(opts: {
   projectId: string;
   ticket: WebRtcScreenTicket;
-  preferWebRtc: boolean;
+  recovery: ScreenRecovery;
   onConnected: (w: number, h: number) => void;
   paintFrame: (fb: RfbFramebuffer) => void;
   paintVideo: (video: HTMLVideoElement) => void;
   onStats: (stats: ScreenDiagnostics) => void;
-  onDisconnected: (info: { reason: string; webrtcNeverShowed: boolean }) => void;
+  onDisconnected: (info: { reason: string; denied?: boolean }) => void;
 }): { client: ScreenTransportClient; kind: 'webrtc' | 'rfb' } {
-  if (opts.preferWebRtc && offersWebRtc(opts.ticket)) {
+  if (screenTransport(opts.recovery, opts.ticket) === 'webrtc') {
     return {
       kind: 'webrtc',
       client: new WebRtcScreenClient(opts.projectId, opts.ticket, {
         onConnected: opts.onConnected,
         onVideoFrame: opts.paintVideo,
         onStats: opts.onStats,
-        onDisconnected: (reason, beforeFirstFrame) =>
-          opts.onDisconnected({ reason, webrtcNeverShowed: beforeFirstFrame }),
+        onDisconnected: (reason, _beforeFirstFrame, denied) =>
+          opts.onDisconnected({ reason, denied }),
       }),
     };
   }
@@ -172,8 +171,8 @@ export function openTransportClient(opts: {
       onConnected: opts.onConnected,
       onFrame: opts.paintFrame,
       onStats: opts.onStats,
-      onDisconnected: reason =>
-        opts.onDisconnected({ reason: reason || adeT('dr.streamDisconnected'), webrtcNeverShowed: false }),
+      onDisconnected: (reason, denied) =>
+        opts.onDisconnected({ reason: reason || adeT('dr.streamDisconnected'), denied }),
     }),
   };
 }

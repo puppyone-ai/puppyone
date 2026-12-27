@@ -38,7 +38,7 @@ export interface WebRtcClientCallbacks {
   onVideoFrame: (video: HTMLVideoElement) => void;
   onStats?: (stats: ScreenDiagnostics) => void;
   /** `beforeFirstFrame` = never showed a picture: fall back to RFB. */
-  onDisconnected: (reason: string, beforeFirstFrame: boolean) => void;
+  onDisconnected: (reason: string, beforeFirstFrame: boolean, denied?: true) => void;
 }
 
 export interface WebRtcDeps {
@@ -47,14 +47,9 @@ export interface WebRtcDeps {
   video?: () => HTMLVideoElement;
 }
 
-export function offersWebRtc(ticket: WebRtcScreenTicket): boolean {
-  return (
-    peerSupported() &&
-    Array.isArray(ticket.transports) &&
-    ticket.transports.includes('webrtc') &&
-    relaysForScreen(ticket.ice_servers).length > 0 &&
-    ticket.signal_protocol === SIGNAL_PROTOCOL
-  );
+/** Availability of this browser's WebRTC adapter. Admission belongs to Application. */
+export function supportsWebRtc(ticket: WebRtcScreenTicket): boolean {
+  return peerSupported() && relaysForScreen(ticket.ice_servers).length > 0;
 }
 
 /** Desktop `encode_input_command`: compact DataChannel JSON. */
@@ -181,7 +176,11 @@ export class WebRtcScreenClient implements ScreenTransportClient {
         }
       }
     };
-    this.ws.onclose = () => {
+    this.ws.onclose = event => {
+      if (event.code === 1008) {
+        this.end('Screen access denied', true);
+        return;
+      }
       // Signaling may close once media flows; only fatal before the answer.
       if (!this.remoteSet) this.end('Signal closed');
     };
@@ -320,11 +319,12 @@ export class WebRtcScreenClient implements ScreenTransportClient {
     if (cmd.kind === 'resize') this.pendingResize = sent ? null : cmd;
   }
 
-  private end(reason: string) {
+  private end(reason: string, denied = false) {
     if (this.closed) return;
     const beforeFirstFrame = !this.firstFrame;
     this.close();
-    this.callbacks.onDisconnected(reason, beforeFirstFrame);
+    if (denied) this.callbacks.onDisconnected(reason, beforeFirstFrame, true);
+    else this.callbacks.onDisconnected(reason, beforeFirstFrame);
   }
 
   close(): void {

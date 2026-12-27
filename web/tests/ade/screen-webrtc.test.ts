@@ -3,9 +3,19 @@ import {
   FIRST_FRAME_TIMEOUT_MS,
   WebRtcScreenClient,
   encodeInputCommand,
-  offersWebRtc,
   type WebRtcScreenTicket,
 } from '@/client/server_access/screen/webrtcClient';
+
+import { newRecovery, screenTransport } from '@/client/application/screen/playback';
+
+function offersWebRtc(ticket: WebRtcScreenTicket) {
+  const state = newRecovery()!;
+  try {
+    return screenTransport(state, ticket) === 'webrtc';
+  } finally {
+    state.free();
+  }
+}
 
 type Listener = ((event: any) => void) | null;
 
@@ -198,6 +208,13 @@ describe('Cloud Screen over WebRTC (desktop screen/transport/webrtc)', () => {
     socket.deliver({ type: 'error', code: 'streamer_unavailable', message: 'no streamer' });
     await flush();
     expect(callbacks.onDisconnected).toHaveBeenCalledWith('no streamer', true);
+  });
+
+  it('classifies a signaling policy close as denied and releases the peer', () => {
+    const { callbacks, socket, peer } = connect();
+    socket.onclose?.({ code: 1008 });
+    expect(callbacks.onDisconnected).toHaveBeenCalledExactlyOnceWith('Screen access denied', true, true);
+    expect(peer.closed).toBe(true);
   });
 
   it('gives up after 12 s without a picture', () => {

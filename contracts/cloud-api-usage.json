@@ -728,7 +728,7 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench",
       "sources": [
-        "client/src/cloud_access/computers/sandbox.rs:265",
+        "client/src/cloud_access/computers/sandbox.rs:267",
         "client/src/cloud_access/workbench/mod.rs:72",
         "client/src/cloud_access/workbench/opening.rs:508",
         "client/src/cloud_access/workbench/opening.rs:531",
@@ -798,7 +798,7 @@
       "method": "PUT",
       "path": "/api/v1/projects/{param}/workbench/sandbox",
       "sources": [
-        "client/src/cloud_access/computers/sandbox.rs:327",
+        "client/src/cloud_access/computers/sandbox.rs:329",
         "client/src/cloud_access/projects/mod.rs:257"
       ]
     },
@@ -806,8 +806,7 @@
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/screen/session",
       "sources": [
-        "client/src/cloud_access/computers/sandbox.rs:434",
-        "client/src/cloud_access/computers/sandbox.rs:482"
+        "client/src/cloud_access/computers/sandbox.rs:432"
       ]
     }
   ],
@@ -851,13 +850,13 @@
     {
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
-        "shared/rust/transport/src/relay.rs:101"
+        "shared/rust/transport/src/relay.rs:104"
       ]
     },
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "shared/rust/transport/src/relay.rs:97"
+        "shared/rust/transport/src/relay.rs:100"
       ]
     },
     {

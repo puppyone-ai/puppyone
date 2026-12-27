@@ -119,7 +119,7 @@ vi.mock('@/client/server_access/screen/rfbClient', async original => {
   };
 });
 vi.mock('@/client/server_access/screen/webrtcClient', () => ({
-  offersWebRtc: () => false,
+  supportsWebRtc: () => false,
   get WebRtcScreenClient() {
     return FakeScreenTransport;
   },
@@ -228,7 +228,7 @@ function installStandardApiMock() {
       return { personal_agent: { id: 'vm-c', generation: 'g1', project_id: 'proj-c', state: 'paused' } };
     }
     if (endpoint.endsWith('/workbench/screen/session') && method === 'POST') {
-      return { ticket: 't-1', protocol: 'rfb', ticket_protocol_prefix: 't.', transport: 'vnc', expires_at: 9999999999 };
+      return { ticket: 't-1', protocol: 'puppyone.screen.v1', ticket_protocol_prefix: 'puppyone.screen.ticket.', transport: 'vnc', expires_at: 9999999999 };
     }
     if (endpoint.includes('/host/turns') && method === 'POST') {
       return {

@@ -1,7 +1,7 @@
 //! Resolve a screen route, obtain admission through Cloud Access, then let
 //! Server Access negotiate a display. Each preview belongs to the login
 //! and the exact registration that received the primary grant.
-use super::{ConnectedScreen, DisplayInfo, ScreenCapabilities, SelectionError};
+use super::{CloudScreenPlan, ConnectedScreen, DisplayInfo, ScreenCapabilities, SelectionError};
 use crate::cloud_access::{
     account::{Broker, Cancellation, LoginScope, ScreenSocket, ServerTunnel, model::Binding},
     computers::sandbox::{SandboxTarget, ScreenConnectError},
@@ -73,6 +73,8 @@ impl ScreenTarget {
 }
 pub struct ScreenSession {
     pub transport: ConnectedScreen,
+    /// Only a Cloud Computer ticket can authorize an RFB fallback.
+    pub cloud_plan: Option<CloudScreenPlan>,
     pub capabilities: Option<ScreenCapabilities>,
     pub selected_display: Option<String>,
     /// Authenticated, bounded read-only invitations. No ticket or primary
@@ -275,15 +277,20 @@ impl ScreenTarget {
     ) -> Result<ScreenSession, ScreenFailure> {
         use ScreenFailure::*;
         cancel.check().map_err(|_| Failed)?;
-        let transport = match &self.0 {
-            Route::Cloud(target) if prefer_webrtc => target.connect_screen_auto(cancel)?,
-            Route::Cloud(target) => ConnectedScreen::Vnc(target.connect_screen(cancel)?),
+        let (transport, cloud_plan) = match &self.0 {
+            Route::Cloud(target) => {
+                let (transport, plan) = target.connect_screen(prefer_webrtc, cancel)?;
+                (transport, Some(plan))
+            }
             Route::Local(port) => {
                 let address = std::net::SocketAddr::from(([127, 0, 0, 1], *port));
                 let stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(3))
                     .map_err(|_| Failed)?;
                 let _ = stream.set_nodelay(true);
-                ConnectedScreen::Vnc(ScreenSocket::tcp(stream).map_err(|_| Failed)?)
+                (
+                    ConnectedScreen::Vnc(ScreenSocket::tcp(stream).map_err(|_| Failed)?),
+                    None,
+                )
             }
             Route::Personal {
                 broker,
@@ -305,6 +312,7 @@ impl ScreenTarget {
         };
         Ok(ScreenSession {
             transport,
+            cloud_plan,
             capabilities: None,
             selected_display: None,
             previews: Vec::new(),
@@ -361,6 +369,7 @@ async fn admit(
         .unwrap_or_default();
     Ok(ScreenSession {
         transport: admitted.transport,
+        cloud_plan: None,
         capabilities: Some(admitted.capabilities),
         selected_display: Some(admitted.display),
         previews,

@@ -1,6 +1,6 @@
 use super::*;
 use crate::cloud_access::account::{
-    ServiceCode, responding_account_fixture, responding_screen_account_fixture,
+    ScreenSocket, ServiceCode, responding_account_fixture, responding_screen_account_fixture,
 };
 use serde_json::json;
 
@@ -100,7 +100,7 @@ fn availability_covers_preview_install_stream_off_and_unavailable() {
     assert_eq!(stream_off.availability(), ScreenAvailability::StreamOff);
 
     let unsupported_transport = read_sandbox(&json!({
-        "features": [{ "id": "screen_stream", "installed": true, "enabled": true, "transport": "webrtc" }]
+        "features": [{ "id": "screen_stream", "installed": true, "enabled": true, "transport": "rdp" }]
     }));
     assert_eq!(
         unsupported_transport.availability(),
@@ -212,7 +212,7 @@ fn connect_screen_maps_409_to_asleep_and_opens_ticketed_stream() {
         sandbox: Arc::new(Mutex::new(CloudSandbox::default())),
     };
     assert_eq!(
-        target.connect_screen(&cancel).err(),
+        target.connect_screen(true, &cancel).err(),
         Some(ScreenConnectError::Asleep)
     );
 
@@ -268,7 +268,11 @@ fn connect_screen_maps_409_to_asleep_and_opens_ticketed_stream() {
         updated.availability(),
         ScreenAvailability::Install { pending: true }
     );
-    let socket = live_target.connect_screen(&cancel).unwrap();
+    let (ConnectedScreen::Vnc(socket), CloudScreenPlan::Rfb) =
+        live_target.connect_screen(true, &cancel).unwrap()
+    else {
+        panic!("legacy Cloud Computers use RFB")
+    };
     let greeting = poll_recv(&socket).unwrap();
     assert_eq!(greeting, b"RFB 003.008\n");
 }
@@ -285,4 +289,75 @@ fn poll_recv(socket: &ScreenSocket) -> Option<Vec<u8>> {
         .build()
         .unwrap();
     rt.block_on(socket.recv())
+}
+
+#[test]
+fn signaling_failure_redeems_a_fresh_ticket_only_on_transport_failure_and_an_rfb_offer() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for (failure, fallback_allowed, expected) in [
+        (auth::Error::Unavailable, true, 2),
+        (auth::Error::Unavailable, false, 1),
+        (auth::Error::Http(403), true, 1),
+        (auth::Error::InvalidCredentials, true, 1),
+        (auth::Error::SessionChanged, true, 1),
+    ] {
+        let issued = Arc::new(AtomicUsize::new(0));
+        let count = issued.clone();
+        let (broker, _events) = responding_screen_account_fixture(
+            Arc::new(move |req| {
+                assert_eq!(req.path, "/projects/proj-1/workbench/screen/session");
+                let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(json!({
+                    "ticket": format!("single-use-{n}"),
+                    "protocol": "puppyone.screen.v1",
+                    "ticket_protocol_prefix": "puppyone.screen.ticket.",
+                    "transport": "vnc",
+                    "transports": if fallback_allowed {vec!["webrtc", "vnc"]} else {vec!["webrtc"]},
+                    "signal_protocol": "puppyone.screen.signal.v1",
+                    "ice_servers": [{"urls": "turn:relay.example.test"}]
+                }))
+            }),
+            Arc::new(move |url, protocols| {
+                if url.path().ends_with("/signal") {
+                    assert_eq!(protocols.1, "puppyone.screen.ticket.single-use-1");
+                    return Err(failure);
+                }
+                assert!(url.path().ends_with("/stream"));
+                assert_eq!(protocols.1, "puppyone.screen.ticket.single-use-2");
+                Ok(ScreenSocket::pair().0)
+            }),
+        );
+        let target = SandboxTarget {
+            binding: broker.signed_in_binding().unwrap(),
+            broker,
+            project: "proj-1".into(),
+            storage: "puppyone-cloud://test/".into(),
+            sandbox: Arc::new(Mutex::new(CloudSandbox::default())),
+        };
+        use crate::application::screen::{ScreenPort, ScreenTarget};
+        let result = ScreenTarget::cloud(target).connect(true, &Cancellation::default());
+        assert_eq!(
+            issued.load(Ordering::SeqCst),
+            expected,
+            "{failure:?} allowed={fallback_allowed}"
+        );
+        assert_eq!(result.is_ok(), expected == 2);
+        if let Ok(session) = result {
+            assert!(matches!(session.transport, ConnectedScreen::Vnc(_)));
+        }
+    }
+}
+
+#[test]
+fn video_only_cloud_computers_are_available_to_native_decoders() {
+    let sandbox = read_sandbox(&json!({
+        "profile": "desktop",
+        "features": [{ "id": "screen_stream", "installed": true, "enabled": true, "transport": "webrtc" }]
+    }));
+    assert_eq!(
+        sandbox.availability(),
+        ScreenAvailability::Stream {
+            transport: "webrtc".to_owned()
+        }
+    );
 }

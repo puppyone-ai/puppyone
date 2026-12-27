@@ -3,6 +3,7 @@
 export const memory: WebAssembly.Memory;
 export const __wbg_computerlist_free: (a: number, b: number) => void;
 export const __wbg_displayselection_free: (a: number, b: number) => void;
+export const __wbg_screenrecovery_free: (a: number, b: number) => void;
 export const computerlist_begin: (a: number, b: number) => void;
 export const computerlist_cancel: (a: number) => void;
 export const computerlist_failed: (a: number, b: number, c: bigint, d: number, e: number, f: number) => void;
@@ -23,6 +24,9 @@ export const history_state: (a: number, b: number, c: number) => void;
 export const personal_action: (a: number, b: number, c: number) => void;
 export const plan_operation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
 export const screen_inventory: (a: number, b: number, c: number) => void;
+export const screenrecovery_after_loss: (a: number, b: number) => number;
+export const screenrecovery_new: () => number;
+export const screenrecovery_transport: (a: number, b: number, c: number, d: number, e: number) => void;
 export const stream_plan: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
 export const tool_cuts: (a: number, b: number, c: number, d: number, e: number) => void;
 export const transient_inventory_failure: (a: number) => number;

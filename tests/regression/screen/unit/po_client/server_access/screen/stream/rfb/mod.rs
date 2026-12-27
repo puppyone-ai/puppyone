@@ -208,3 +208,49 @@ fn rfb_session_handles_continuous_updates_fence_tight_cursor_zrle_copyrect_resiz
         let _ = session_task.join().unwrap();
     });
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_first_picture_deadline_includes_handshake_but_excludes_static_desktops() {
+    use std::time::Duration;
+    for state in 0..=2 {
+        let (client, server) = ScreenSocket::pair();
+        let (frames, wake) = TestSlot::pair();
+        let (_keep, rx) = async_channel::bounded(1);
+        let (connected, ready) = tokio::sync::oneshot::channel();
+        let player = tokio::spawn(run_session(
+            client,
+            rx,
+            move || {
+                let _ = connected.send(());
+            },
+            frames,
+        ));
+        tokio::task::yield_now().await;
+        if state > 0 {
+            let mut greeting = b"RFB 003.008\n".to_vec();
+            greeting.extend([1, 1, 0, 0, 0, 0, 0, 1, 0, 1]);
+            greeting.extend([0; 20]);
+            server.send(greeting).await.unwrap();
+            ready.await.unwrap();
+            if state == 2 {
+                server
+                    .send(vec![
+                        0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 78, 80, 88, 0,
+                    ])
+                    .await
+                    .unwrap();
+                wake.recv().await.unwrap();
+            }
+        }
+        tokio::time::advance(Duration::from_secs(13)).await;
+        tokio::task::yield_now().await;
+        if state == 2 {
+            assert!(!player.is_finished());
+            player.abort();
+            assert!(player.await.unwrap_err().is_cancelled());
+        } else {
+            assert!(player.is_finished(), "blank state {state}");
+            assert_eq!(player.await.unwrap(), Err(TransportError::Protocol));
+        }
+    }
+}

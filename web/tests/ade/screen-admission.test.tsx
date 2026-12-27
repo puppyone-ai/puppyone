@@ -26,7 +26,7 @@ vi.mock('@/client/cloud_access/screen', () => ({ requestScreenSession: ticket })
 vi.mock('@/client/server_access/screen/rfbClient', () => ({
   get RfbWebSocketClient() { return Transport; },
 }));
-vi.mock('@/client/server_access/screen/webrtcClient', () => ({ offersWebRtc: () => true, get WebRtcScreenClient() { return Transport; } }));
+vi.mock('@/client/server_access/screen/webrtcClient', () => ({ supportsWebRtc: () => true, get WebRtcScreenClient() { return Transport; } }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -34,7 +34,10 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   clients.length = 0;
   for (const id of Object.keys(agentCompute)) delete agentCompute[id];
-  ticket.mockResolvedValue({});
+  ticket.mockResolvedValue({
+    protocol: 'puppyone.screen.v1', ticket_protocol_prefix: 'puppyone.screen.ticket.', ticket: 'test',
+    transport: 'vnc', transports: ['webrtc', 'vnc'], signal_protocol: 'puppyone.screen.signal.v1',
+  });
   pool.wakeForScreen.mockResolvedValue(null);
 });
 afterEach(() => {

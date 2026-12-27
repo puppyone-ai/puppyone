@@ -9,12 +9,12 @@ use po_client::server_access::screen::stream::{TransportError, rfb, webrtc};
 use po_client::{
     cloud_access::{
         account::Cancellation,
-        computers::sandbox::{CLOUD_SCREEN_RECONNECTS, SandboxSettings},
+        computers::sandbox::SandboxSettings,
     },
     server_access::screen::ScreenClient,
     application::screen::{
         ConnectedScreen, ScreenFailure as ScreenConnectError, ScreenPort, ScreenRejection,
-        ScreenTarget,
+        ScreenRecovery, ScreenTarget,
     },
 };
 use gpui::{
@@ -131,8 +131,7 @@ impl MachineScreen {
         let delay = self.reconnect_delay;
 
         self.session_task = Some(cx.spawn(async move |this, cx| {
-            let mut drops: u32 = 0;
-            let mut prefer_webrtc = true;
+            let mut recovery = ScreenRecovery::default();
             loop {
                 let stream_cancel = Cancellation::default();
                 let current = this
@@ -151,12 +150,12 @@ impl MachineScreen {
                 }
                 let connect_target = target.clone();
                 let connect_cancel = stream_cancel.clone();
-                let try_webrtc = prefer_webrtc;
+                let try_webrtc = recovery.prefer_webrtc();
                 let opened = cx
                     .background_executor()
                     .spawn(async move { connect_target.connect_with_inventory(try_webrtc, &connect_cancel) })
                     .await;
-                let connected_screen = match opened {
+                let (connected_screen, cloud_plan) = match opened {
                     Ok(session) => {
                         target.pin_display(&session);
                         let active = this
@@ -177,7 +176,7 @@ impl MachineScreen {
                             stream_cancel.cancel();
                             return;
                         }
-                        session.transport
+                        (session.transport, session.cloud_plan)
                     }
                     Err(ScreenRejection { reason: ScreenConnectError::PlanRequired, .. }) if !personal => {
                         let _ = this.update(cx, |s, cx| {
@@ -386,14 +385,14 @@ impl MachineScreen {
                         ("result", &format!("{outcome:?}")),
                     ],
                 );
-                if !personal && is_webrtc && !presented {
+                let retry = recovery.after_loss(presented, cloud_plan);
+                if retry == Some(0) {
                     // WebRTC failed before first frame (e.g. legacy image or blocked UDP
                     // without TURN): seamlessly fall back to accelerated RFB immediately.
                     crate::platform::diagnostics::note(
                         "[cloud-screen] webrtc fallback to rfb",
                         &[("reason", "no_first_frame")],
                     );
-                    prefer_webrtc = false;
                     let _ = this.update(cx, |s, cx| {
                         if s.generation == generation {
                             s.fallback_note = Some("WebRTC timeout → RFB");
@@ -402,17 +401,7 @@ impl MachineScreen {
                     });
                     continue;
                 }
-                if presented {
-                    drops = 0;
-                    // If an RFB session disconnects (e.g. background lifecycle worker
-                    // upgraded a legacy VM in place), re-probe WebRTC on reconnect so
-                    // the live viewer automatically upgrades to WebRTC H.264.
-                    if !is_webrtc {
-                        prefer_webrtc = true;
-                    }
-                }
-                if drops < CLOUD_SCREEN_RECONNECTS {
-                    drops += 1;
+                if retry.is_some() {
                     cx.background_executor().timer(delay).await;
                     let alive = this
                         .update(cx, |s, _| s.generation == generation)

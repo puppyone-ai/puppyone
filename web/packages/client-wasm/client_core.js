@@ -245,6 +245,69 @@ export const FrameAction = Object.freeze({
 });
 
 /**
+ * Retain only the last transport decision between calls. Credentials stay in
+ * the browser adapter, and every new attempt must request its own admission.
+ */
+export class ScreenRecovery {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ScreenRecoveryFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_screenrecovery_free(ptr, 0);
+    }
+    /**
+     * @param {boolean} presented
+     * @returns {number | undefined}
+     */
+    after_loss(presented) {
+        const ret = wasm.screenrecovery_after_loss(this.__wbg_ptr, presented);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+    }
+    constructor() {
+        const ret = wasm.screenrecovery_new();
+        this.__wbg_ptr = ret;
+        ScreenRecoveryFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * @param {string} offer
+     * @param {boolean} webrtc_ready
+     * @returns {string}
+     */
+    transport(offer, webrtc_ready) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(offer, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.screenrecovery_transport(retptr, this.__wbg_ptr, ptr0, len0, webrtc_ready);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            var ptr2 = r0;
+            var len2 = r1;
+            if (r3) {
+                ptr2 = 0; len2 = 0;
+                throw takeObject(r2);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export3(deferred3_0, deferred3_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) ScreenRecovery.prototype[Symbol.dispose] = ScreenRecovery.prototype.free;
+
+/**
  * A zero delay means the user must explicitly try again.
  * @param {boolean} pinned
  * @param {number} attempt
@@ -483,6 +546,9 @@ const ComputerListFinalization = (typeof FinalizationRegistry === 'undefined')
 const DisplaySelectionFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_displayselection_free(ptr, 1));
+const ScreenRecoveryFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_screenrecovery_free(ptr, 1));
 
 function addHeapObject(obj) {
     if (heap_next === heap.length) heap.push(heap.length + 1);

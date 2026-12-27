@@ -41,6 +41,18 @@ export enum FrameAction {
 }
 
 /**
+ * Retain only the last transport decision between calls. Credentials stay in
+ * the browser adapter, and every new attempt must request its own admission.
+ */
+export class ScreenRecovery {
+    free(): void;
+    [Symbol.dispose](): void;
+    after_loss(presented: boolean): number | undefined;
+    constructor();
+    transport(offer: string, webrtc_ready: boolean): string;
+}
+
+/**
  * A zero delay means the user must explicitly try again.
  */
 export function display_retry_delay_ms(pinned: boolean, attempt: number): number;
@@ -85,6 +97,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_computerlist_free: (a: number, b: number) => void;
     readonly __wbg_displayselection_free: (a: number, b: number) => void;
+    readonly __wbg_screenrecovery_free: (a: number, b: number) => void;
     readonly computerlist_begin: (a: number, b: number) => void;
     readonly computerlist_cancel: (a: number) => void;
     readonly computerlist_failed: (a: number, b: number, c: bigint, d: number, e: number, f: number) => void;
@@ -105,6 +118,9 @@ export interface InitOutput {
     readonly personal_action: (a: number, b: number, c: number) => void;
     readonly plan_operation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly screen_inventory: (a: number, b: number, c: number) => void;
+    readonly screenrecovery_after_loss: (a: number, b: number) => number;
+    readonly screenrecovery_new: () => number;
+    readonly screenrecovery_transport: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly stream_plan: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly tool_cuts: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly transient_inventory_failure: (a: number) => number;

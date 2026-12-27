@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
 
+mod playback;
+pub use playback::{CloudScreenPlan, ScreenRecovery};
+
 #[derive(Clone, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct DisplayInfo {
     pub id: String,

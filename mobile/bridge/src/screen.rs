@@ -1,6 +1,6 @@
-//! Live screens. Cloud computers use a sandbox ticket and RFB. Personal
-//! computers use an admitted WebRTC display. Both replace the presentation
-//! generation on reconnect and end their input lease when the viewer leaves.
+//! Personal and Cloud Computer screens enter one playback loop. The shared
+//! client chooses the transport. Reconnects retire both the old frame generation
+//! and the input lease before binding the next connection.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,16 +11,18 @@ use po_client::application::account::wake_policy::{
 };
 use po_client::cloud_access::account::{Cancellation, LoginScope};
 use po_client::cloud_access::computers::sandbox::{
-    CLOUD_SCREEN_RECONNECTS, SandboxError, SandboxTarget, ScreenAvailability,
+    SandboxError, SandboxTarget, ScreenAvailability,
 };
-use po_client::server_access::screen::stream::{FrameSink, ScreenCommand, ScreenFrame, keys, rfb};
+use po_client::server_access::screen::stream::{FrameSink, ScreenCommand, ScreenFrame, keys};
 
 use po_client::application::screen::{ConnectedScreen, ScreenFailure, ScreenPort, ScreenTarget};
 
 mod personal;
-pub use personal::{VideoOutput, VideoSize};
+mod playback;
+mod video;
 use crate::files::{self, FilesState};
 use crate::{MobileError, Shared};
+pub use video::{VideoOutput, VideoSize};
 
 /// The display size desktop asks for (`motion::DESKTOP`).
 const DESKTOP: (u16, u16) = (1024, 768);
@@ -30,21 +32,31 @@ const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 pub enum ScreenState {
     /// The computer's files are opening (`stage`: desktop's line), or the
     /// stream is connecting (`stage` empty).
-    Opening { stage: String },
-    Live { width: u32, height: u32 },
+    Opening {
+        stage: String,
+    },
+    Live {
+        width: u32,
+        height: u32,
+    },
     Asleep,
     /// The plan does not include a screen.
     PlanRequired,
     /// The computer has no desktop installed (`pending`: it is being added).
-    NoDesktop { pending: bool },
+    NoDesktop {
+        pending: bool,
+    },
     /// Its owner turned the screen off.
     Off,
     Unavailable,
-    Failed { message: String },
+    Failed {
+        message: String,
+    },
 }
 
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct ScreenImage {
+    pub generation: u64,
     pub width: u32,
     pub height: u32,
     /// Four bytes per pixel, rows top to bottom: `[R, G, B, 0xff]` when the
@@ -71,8 +83,8 @@ struct Inner {
     rgba: bool,
     events: Arc<dyn ScreenEvents>,
     state: Mutex<ScreenState>,
-    latest: Mutex<Option<ScreenFrame>>,
-    pending: AtomicBool,
+    output: Option<Arc<dyn VideoOutput>>,
+    latest: Mutex<Option<(u64, ScreenFrame)>>,
     commands: Mutex<Option<async_channel::Sender<ScreenCommand>>>,
     cancel: Mutex<Cancellation>,
     run: Mutex<u64>,
@@ -91,9 +103,40 @@ impl Inner {
         }
     }
     fn clear_frame(&self) {
-        let mut latest = self.latest.lock().unwrap();
-        *latest = None;
-        self.pending.store(false, Ordering::Release);
+        *self.latest.lock().unwrap() = None;
+    }
+
+    fn accepts_frame(&self, run: u64) -> bool {
+        let commands = self.commands.lock().unwrap();
+        commands.as_ref().is_some_and(|tx| !tx.is_closed())
+            && self.current(run)
+            && self
+                .personal
+                .as_ref()
+                .is_none_or(|p| p.current(&self.shared))
+    }
+
+    /// Invalidate delayed decoder callbacks and anything queued on the UI
+    /// before waiting for a new ticket. A manual restart wins every race.
+    fn retire(&self, run: u64) -> Option<(u64, bool)> {
+        let mut commands = self.commands.lock().unwrap();
+        let state = self.state.lock().unwrap();
+        let mut generation = self.run.lock().unwrap();
+        if *generation != run || !self.active() {
+            return None;
+        }
+        let presented = matches!(*state, ScreenState::Live { .. });
+        self.input_enabled.store(false, Ordering::Release);
+        if let Some(peer) = &self.personal {
+            peer.allowed.store(false, Ordering::Release);
+        }
+        *commands = None;
+        *generation = generation.wrapping_add(1);
+        let next = *generation;
+        drop(generation);
+        drop(state);
+        self.clear_frame();
+        Some((next, presented))
     }
 
     fn active(&self) -> bool {
@@ -133,9 +176,10 @@ impl FrameSink for Sink {
         let (width, height) = (frame.width, frame.height);
         let notify = {
             let mut latest = self.0.latest.lock().unwrap();
-            if !self.0.current(self.1) { return; }
-            *latest = Some(frame);
-            !self.0.pending.swap(true, Ordering::AcqRel)
+            if !self.0.current(self.1) {
+                return;
+            }
+            latest.replace((self.1, frame)).is_none()
         };
         self.0.set(self.1, ScreenState::Live { width, height });
         if notify && self.0.current(self.1) {
@@ -149,23 +193,32 @@ pub struct LiveScreen {
     inner: Arc<Inner>,
 }
 
-pub(crate) fn open(shared: &Arc<Shared>, computer_id: String, rgba: bool, events: Arc<dyn ScreenEvents>) -> Result<Arc<LiveScreen>, MobileError> {
-    if computer_id.starts_with("device:") { return Err(MobileError::Configuration); }
-    create(shared, computer_id, rgba, events, None)
-}
-
-pub(crate) fn open_personal(shared: &Arc<Shared>, computer_id: String, events: Arc<dyn ScreenEvents>, output: Arc<dyn VideoOutput>) -> Result<Arc<LiveScreen>, MobileError> {
-    let peer = personal::Personal::new(shared, &computer_id, output)?;
-    create(shared, computer_id, false, events, Some(peer))
-}
-
-fn create(
+pub(crate) fn open(
     shared: &Arc<Shared>,
     computer_id: String,
     rgba: bool,
     events: Arc<dyn ScreenEvents>,
-    personal: Option<personal::Personal>,
+    output: Option<Arc<dyn VideoOutput>>,
 ) -> Result<Arc<LiveScreen>, MobileError> {
+    let flags = shared.capabilities();
+    let personal = if computer_id.starts_with("device:") {
+        if !flags.personal_computers || !flags.screen_relay {
+            return Err(MobileError::Failed {
+                reason: "Personal screen relay is disabled.".into(),
+            });
+        }
+        if output.is_none() {
+            return Err(MobileError::Configuration);
+        }
+        Some(personal::Personal::new(shared, &computer_id)?)
+    } else {
+        if !flags.cloud_screen {
+            return Err(MobileError::Failed {
+                reason: "Cloud screens are disabled.".into(),
+            });
+        }
+        None
+    };
     let login = LoginScope::capture(&shared.broker)
         .filter(|_| personal.as_ref().is_none_or(|peer| peer.current(shared)))
         .ok_or_else(|| MobileError::Failed {
@@ -179,9 +232,11 @@ fn create(
         computer_id,
         rgba,
         events,
-        state: Mutex::new(ScreenState::Opening { stage: String::new() }),
+        state: Mutex::new(ScreenState::Opening {
+            stage: String::new(),
+        }),
         latest: Mutex::new(None),
-        pending: AtomicBool::new(false),
+        output,
         commands: Mutex::new(None),
         cancel: Mutex::new(Cancellation::default()),
         run: Mutex::new(0),
@@ -211,16 +266,27 @@ fn start(inner: &Arc<Inner>, reason: Option<WakeReason>, reopen: bool) {
     if let Some(peer) = &inner.personal {
         peer.allowed.store(false, Ordering::Release);
     }
-    inner.set(run, ScreenState::Opening { stage: String::new() });
+    inner.set(
+        run,
+        ScreenState::Opening {
+            stage: String::new(),
+        },
+    );
     let inner = inner.clone();
     crate::runtime::get().spawn(async move {
         let playback = async {
-            if inner.personal.is_some() {
-                return personal::stream(inner.clone(), run, cancel.clone()).await;
-            }
-            if let Some(target) = workspace_target(&inner, run, reason, reopen).await {
-                stream(&inner, run, target, cancel.clone()).await;
-            }
+            let target = if let Some(peer) = &inner.personal {
+                peer.target(&inner.shared)
+            } else {
+                let Some(target) = workspace_target(&inner, run, reason, reopen).await else {
+                    return;
+                };
+                match cloud_target(target, cancel.clone()).await {
+                    Ok(target) => target,
+                    Err(state) => return inner.set(run, state),
+                }
+            };
+            playback::stream(&inner, run, target, cancel.clone()).await;
         };
         tokio::select! {
             biased;
@@ -276,97 +342,41 @@ async fn workspace_target(
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let target = files::workspace_handle(&inner.shared, &id).and_then(|w| w.sandbox_target());
+    let target = files::workspace_handle(&inner.shared, &id)
+        .and_then(|w| w.sandbox_target())
+        .filter(|target| target.binding() == inner.login.binding());
     if target.is_none() {
         inner.set(run, ScreenState::Unavailable);
     }
     target
 }
 
-async fn stream(inner: &Arc<Inner>, run: u64, target: SandboxTarget, cancel: Cancellation) {
-    // What the computer offers, read fresh as desktop does on open.
+async fn cloud_target(
+    target: SandboxTarget,
+    cancel: Cancellation,
+) -> Result<ScreenTarget, ScreenState> {
     let check = target.clone();
-    let check_cancel = cancel.clone();
-    let sandbox = match blocking(move || check.refresh(&check_cancel)).await {
+    let sandbox = match blocking(move || check.refresh(&cancel)).await {
         Ok(sandbox) => sandbox,
-        Err(SandboxError::PlanRequired) => return inner.set(run, ScreenState::PlanRequired),
+        Err(SandboxError::PlanRequired) => return Err(ScreenState::PlanRequired),
         Err(_) => target.sandbox(),
     };
     match sandbox.availability() {
-        ScreenAvailability::Stream { .. } | ScreenAvailability::Preview => {}
-        ScreenAvailability::PlanRequired => return inner.set(run, ScreenState::PlanRequired),
-        ScreenAvailability::Install { pending } => return inner.set(run, ScreenState::NoDesktop { pending }),
-        ScreenAvailability::StreamOff => return inner.set(run, ScreenState::Off),
-        ScreenAvailability::Unavailable => return inner.set(run, ScreenState::Unavailable),
-    }
-    let mut drops = 0;
-    loop {
-        if !inner.current(run) {
-            return;
+        ScreenAvailability::Stream { .. } | ScreenAvailability::Preview => {
+            Ok(ScreenTarget::cloud(target))
         }
-        inner.set(
-            run,
-            ScreenState::Opening {
-                stage: String::new(),
-            },
-        );
-        let connect = ScreenTarget::cloud(target.clone());
-        let connect_cancel = cancel.clone();
-        // The mobile project renderer consumes raw frames. Negotiate RFB via
-        // the common port until that surface supplies a video decoder.
-        let socket = match blocking(move || connect.connect(false, &connect_cancel)).await {
-            Ok(session) => match session.transport {
-                ConnectedScreen::Vnc(socket) => socket,
-                _ => return inner.set(run, ScreenState::Unavailable),
-            },
-            Err(ScreenFailure::Asleep) => return inner.set(run, ScreenState::Asleep),
-            Err(ScreenFailure::PlanRequired) => return inner.set(run, ScreenState::PlanRequired),
-            Err(ScreenFailure::HoursExhausted) => {
-                return inner.set(run, ScreenState::Failed { message: "No cloud computer hours left for this organization.".into() });
-            }
-            Err(_) => {
-                return inner.set(run, ScreenState::Failed { message: "The screen couldn’t connect.".into() });
-            }
-        };
-        if !inner.current(run) {
-            return;
-        }
-        let (tx, rx) = async_channel::bounded::<ScreenCommand>(256);
-        let _ = tx.try_send(ScreenCommand::Resize { width: DESKTOP.0, height: DESKTOP.1 });
-        {
-            let mut commands = inner.commands.lock().unwrap();
-            if !inner.current(run) { return; }
-            *commands = Some(tx);
-        }
-        let connected = Arc::new(AtomicBool::new(false));
-        let mark = connected.clone();
-        let _ = rfb::run_session(socket, rx, move || mark.store(true, Ordering::Release), Sink(inner.clone(), run)).await;
-        {
-            let mut commands = inner.commands.lock().unwrap();
-            if !inner.current(run) {
-                return;
-            }
-            inner.input_enabled.store(false, Ordering::Release);
-            *commands = None;
-        }
-        if !inner.current(run) {
-            return;
-        }
-        if connected.load(Ordering::Acquire) {
-            drops = 0;
-        }
-        if drops < CLOUD_SCREEN_RECONNECTS {
-            drops += 1;
-            inner.set(run, ScreenState::Opening { stage: String::new() });
-            tokio::time::sleep(RECONNECT_DELAY).await;
-            continue;
-        }
-        return inner.set(run, ScreenState::Failed { message: "The screen stopped.".into() });
+        ScreenAvailability::PlanRequired => Err(ScreenState::PlanRequired),
+        ScreenAvailability::Install { pending } => Err(ScreenState::NoDesktop { pending }),
+        ScreenAvailability::StreamOff => Err(ScreenState::Off),
+        ScreenAvailability::Unavailable => Err(ScreenState::Unavailable),
     }
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    crate::runtime::get().spawn_blocking(work).await.expect("screen worker")
+    crate::runtime::get()
+        .spawn_blocking(work)
+        .await
+        .expect("screen worker")
 }
 
 #[derive(uniffi::Record, Debug, PartialEq, Eq)]
@@ -427,14 +437,7 @@ impl LiveScreen {
     /// A decoded frame may still be queued on the UI thread after a display
     /// switch. Check the generation again immediately before presentation.
     pub fn accepts_frame(&self, generation: u64) -> bool {
-        let active = self.inner.commands.lock().unwrap();
-        active.is_some()
-            && self.inner.current(generation)
-            && self
-                .inner
-                .personal
-                .as_ref()
-                .is_none_or(|p| p.current(&self.inner.shared))
+        self.inner.accepts_frame(generation)
     }
 
     pub fn can_control(&self) -> bool {
@@ -456,8 +459,8 @@ impl LiveScreen {
         if tx.is_closed() || (enabled && !self.inner.may_control()) {
             return false;
         }
-        // Cloud RFB has no takeover command. Both transports still require
-        // an explicit live takeover here, and both release it on reconnect.
+        // Personal displays use an explicit Server takeover command. Virtual
+        // desktops gate input locally and release it on every reconnect.
         if self.inner.personal.is_some() && tx.try_send(ScreenCommand::Control(enabled)).is_err() {
             if !enabled {
                 tx.close();
@@ -477,9 +480,8 @@ impl LiveScreen {
 
     /// The newest picture since the last one taken.
     pub fn take_frame(&self) -> Option<ScreenImage> {
-        self.inner.pending.store(false, Ordering::Release);
-        let frame = self.inner.latest.lock().unwrap().take()?;
-        if !self.inner.active() {
+        let (generation, frame) = self.inner.latest.lock().unwrap().take()?;
+        if !self.inner.accepts_frame(generation) {
             return None;
         }
         let mut pixels = frame.bgra;
@@ -488,13 +490,22 @@ impl LiveScreen {
                 px.swap(0, 2);
             }
         }
-        Some(ScreenImage { width: frame.width, height: frame.height, pixels })
+        Some(ScreenImage {
+            generation,
+            width: frame.width,
+            height: frame.height,
+            pixels,
+        })
     }
 
     /// Pointer at `(x, y)` in the screen's pixels; `buttons`: bit 0 left,
     /// bit 1 middle, bit 2 right, bits 3/4 wheel up/down (RFB button mask).
     pub fn pointer(&self, x: u16, y: u16, buttons: u8) {
-        self.inner.send(ScreenCommand::Pointer { mask: buttons, x, y });
+        self.inner.send(ScreenCommand::Pointer {
+            mask: buttons,
+            x,
+            y,
+        });
     }
 
     /// A raw X11 keysym going down or up.

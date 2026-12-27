@@ -320,7 +320,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     );
     assert!(
         out_mobile
-            .open_screen("p1".into(), true, Arc::new(NoopScreenEvents))
+            .open_screen("p1".into(), true, Arc::new(NoopScreenEvents), None)
             .is_err()
     );
     out_mobile.open_files("p1".into(), false);
@@ -469,7 +469,12 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     live_chat.leave();
 
     let live_screen = mobile
-        .open_screen("proj-existing".into(), true, Arc::new(NoopScreenEvents))
+        .open_screen(
+            "proj-existing".into(),
+            true,
+            Arc::new(NoopScreenEvents),
+            None,
+        )
         .expect("open_screen");
     live_screen.leave();
 }

@@ -64,7 +64,7 @@ fn make_screen(
             stage: String::new(),
         }),
         latest: Mutex::new(None),
-        pending: AtomicBool::new(false),
+        output: None,
         commands: Mutex::new(Some(tx)),
         cancel: Mutex::new(Cancellation::default()),
         run: Mutex::new(1),
@@ -75,11 +75,14 @@ fn make_screen(
 
 #[test]
 fn only_an_explicit_target_denial_reports_screen_off() {
-    use po_client::cloud_access::account::Error;
-    use po_client::application::screen::ScreenFailure;
     use super::personal::connection_failure;
+    use po_client::application::screen::ScreenFailure;
+    use po_client::cloud_access::account::Error;
 
-    assert_eq!(connection_failure(ScreenFailure::Disabled), ScreenState::Off);
+    assert_eq!(
+        connection_failure(ScreenFailure::Disabled),
+        ScreenState::Off
+    );
     for (error, detail) in [
         (ScreenFailure::Caller(Error::SecureStorage), "identity"),
         (ScreenFailure::Caller(Error::Http(403)), "register"),
@@ -107,7 +110,13 @@ fn open_requires_signed_in_account() {
         files: Mutex::default(),
         agents: crate::agents::AgentsCore::new(Pace::FAST),
     });
-    let err = match open(&shared, "comp-1".into(), true, RecordingScreenEvents::new()) {
+    let err = match open(
+        &shared,
+        "comp-1".into(),
+        true,
+        RecordingScreenEvents::new(),
+        None,
+    ) {
         Ok(_) => panic!("expected signed-out error"),
         Err(err) => err,
     };
@@ -291,7 +300,9 @@ fn superseded_renderer_cannot_publish_into_a_new_screen_run() {
     screen.inner.set(1, ScreenState::Unavailable);
     assert!(matches!(screen.state(), ScreenState::Opening { .. }));
     Sink(screen.inner.clone(), 2).publish(ScreenFrame {
-        width: 1, height: 1, bgra: vec![1, 2, 3, 255],
+        width: 1,
+        height: 1,
+        bgra: vec![1, 2, 3, 255],
     });
     assert!(matches!(screen.state(), ScreenState::Live { .. }));
     screen.leave();
@@ -362,4 +373,208 @@ fn cloud_input_requires_an_explicit_live_takeover_and_stops_on_release() {
     assert!(screen.enable_input(false));
     screen.key(true, 66);
     assert!(rx.try_recv().is_err());
+}
+
+struct RecordingVideo(Mutex<Vec<u64>>);
+impl VideoOutput for RecordingVideo {
+    fn decode(&self, _data: Vec<u8>, generation: u64) -> Option<VideoSize> {
+        self.0.lock().unwrap().push(generation);
+        Some(VideoSize {
+            width: 1024,
+            height: 768,
+        })
+    }
+}
+
+#[test]
+fn cloud_video_and_rfb_share_one_generation_and_reauthorize_input_after_fallback() {
+    use po_client::server_access::screen::stream::H264Decoder;
+    let (broker, _browser) = account_fixture();
+    let (mut screen, events, rx) = make_screen(broker, true);
+    let output = Arc::new(RecordingVideo(Mutex::new(Vec::new())));
+    Arc::get_mut(&mut screen.inner).unwrap().output = Some(output.clone());
+    let mut video = video::Video(screen.inner.clone(), 1);
+    assert!(!screen.enable_input(true));
+    assert!(video.decode_annex_b(&[0, 0, 0, 1, 0x65]));
+    assert_eq!(
+        screen.state(),
+        ScreenState::Live {
+            width: 1024,
+            height: 768
+        }
+    );
+    assert_eq!(
+        events.frames.load(Ordering::SeqCst),
+        0,
+        "no duplicate raw callback"
+    );
+    assert!(screen.enable_input(true));
+    screen.key(true, 65);
+    assert!(matches!(rx.try_recv(), Ok(ScreenCommand::Key { .. })));
+    assert_eq!(screen.inner.retire(1), Some((2, true)));
+    assert!(!screen.accepts_frame(1));
+    assert!(!screen.can_control());
+    assert!(rx.is_closed());
+
+    let (tx, next) = async_channel::bounded(4);
+    screen.inner.set(
+        2,
+        ScreenState::Opening {
+            stage: String::new(),
+        },
+    );
+    *screen.inner.commands.lock().unwrap() = Some(tx);
+    assert!(!video.decode_annex_b(&[0, 0, 0, 1, 0x41]));
+    assert_eq!(&*output.0.lock().unwrap(), &[1]);
+    assert!(
+        screen.inner.retire(1).is_none(),
+        "late failure cannot retire the new run"
+    );
+    Sink(screen.inner.clone(), 2).publish(ScreenFrame {
+        width: 1,
+        height: 1,
+        bgra: vec![1, 2, 3, 255],
+    });
+    let frame = screen.take_frame().unwrap();
+    assert_eq!(frame.generation, 2);
+    assert_eq!(frame.pixels, [3, 2, 1, 255]);
+    assert!(screen.accepts_frame(frame.generation));
+    screen.key(true, 66);
+    assert!(
+        next.try_recv().is_err(),
+        "retired input cannot cross the transport switch"
+    );
+    assert!(screen.enable_input(true));
+    screen.key(true, 67);
+    assert_eq!(
+        next.try_recv().unwrap(),
+        ScreenCommand::Key {
+            down: true,
+            keysym: 67
+        }
+    );
+    assert_eq!(screen.inner.retire(2), Some((3, true)));
+    assert!(!screen.accepts_frame(frame.generation));
+}
+
+#[test]
+fn no_decoder_cannot_make_a_personal_screen_use_a_cloud_ticket() {
+    let (broker, _browser) = account_fixture();
+    let (screen, events, _rx) = make_screen(broker, true);
+    let shared = &screen.inner.shared;
+    assert!(matches!(
+        open(
+            shared,
+            "device:registered".into(),
+            true,
+            events.clone(),
+            None
+        ),
+        Err(MobileError::Configuration)
+    ));
+    let mut flags = shared.deployment.lock().unwrap();
+    flags.cloud_screen = false;
+    flags.screen_relay = false;
+    drop(flags);
+    for id in ["project", "device:registered"] {
+        let result = open(
+            shared,
+            id.into(),
+            true,
+            events.clone(),
+            Some(Arc::new(RecordingVideo(Mutex::default()))),
+        );
+        assert!(
+            matches!(result, Err(MobileError::Failed { reason }) if reason.contains("disabled"))
+        );
+    }
+}
+
+#[test]
+fn cloud_player_tries_video_first_and_falls_back_with_new_admission_only_if_supported() {
+    use po_client::cloud_access::account::{self, ScreenSocket, responding_screen_account_fixture};
+    use serde_json::json;
+
+    for decoder in [true, false] {
+        let issued = Arc::new(AtomicUsize::new(0));
+        let issued_in_api = issued.clone();
+        let (relay, remote) = async_channel::bounded(1);
+        let (broker, _events) = responding_screen_account_fixture(
+            Arc::new(move |req| {
+                if req.path.ends_with("/workbench") {
+                    return Ok(json!({"workspace":{"sandbox":{}}}));
+                }
+                assert_eq!(req.path, "/projects/proj-1/workbench/screen/session");
+                let ticket = issued_in_api.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(json!({
+                    "ticket": format!("admission-{ticket}"),
+                    "protocol": "puppyone.screen.v1",
+                    "ticket_protocol_prefix": "puppyone.screen.ticket.",
+                    "transport": "vnc",
+                    "transports": ["webrtc", "vnc"],
+                    "signal_protocol": "puppyone.screen.signal.v1",
+                    "ice_servers": [{"urls":"turn:relay.example.test"}],
+                }))
+            }),
+            Arc::new(move |url, protocols| {
+                if url.path().ends_with("/signal") {
+                    assert!(decoder);
+                    assert_eq!(protocols.1, "puppyone.screen.ticket.admission-1");
+                    return Err(account::Error::Unavailable);
+                }
+                assert!(url.path().ends_with("/stream"));
+                let expected = if decoder { 2 } else { 1 };
+                assert_eq!(
+                    protocols.1,
+                    format!("puppyone.screen.ticket.admission-{expected}")
+                );
+                let (client, server) = ScreenSocket::pair();
+                assert!(relay.try_send(server).is_ok());
+                Ok(client)
+            }),
+        );
+        let cancel = Cancellation::default();
+        let target = SandboxTarget::fetch(
+            broker.clone(),
+            broker.signed_in_binding().unwrap(),
+            "proj-1".into(),
+            &cancel,
+        )
+        .unwrap();
+        let (mut screen, changed, _rx) = make_screen(broker, true);
+        if decoder {
+            Arc::get_mut(&mut screen.inner).unwrap().output =
+                Some(Arc::new(RecordingVideo(Mutex::default())));
+        }
+        let active = screen.inner.clone();
+        crate::runtime::get().block_on(async {
+            let stop = cancel.clone();
+            let player = tokio::spawn(async move {
+                playback::stream(&active, 1, ScreenTarget::cloud(target), stop).await;
+            });
+            tokio::time::timeout(Duration::from_secs(5), async {
+                let server = remote.recv().await.unwrap();
+                let mut wire = b"RFB 003.008\n".to_vec();
+                wire.extend([1, 1, 0, 0, 0, 0, 0, 1, 0, 1]);
+                wire.extend([0; 20]);
+                wire.extend([
+                    0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 78, 80, 88, 0,
+                ]);
+                server.send(wire).await.unwrap();
+                while changed.frames.load(Ordering::SeqCst) == 0 {
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                }
+                let frame = screen.take_frame().unwrap();
+                assert_eq!(frame.pixels, [88, 80, 78, 255]);
+                assert_eq!(issued.load(Ordering::SeqCst), if decoder { 2 } else { 1 });
+                assert!(screen.accepts_frame(frame.generation));
+                screen.leave();
+                cancel.cancel();
+                player.await.unwrap();
+                assert!(!screen.accepts_frame(frame.generation));
+            })
+            .await
+            .expect("the admitted raw desktop should send one pixel");
+        });
+    }
 }

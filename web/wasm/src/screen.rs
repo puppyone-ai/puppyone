@@ -70,3 +70,37 @@ pub fn screen_inventory(hello: &str) -> Result<String, JsError> {
 pub fn display_retry_delay_ms(pinned: bool, attempt: u32) -> u32 {
     po_client::application::screen::display_retry_delay_ms(pinned, attempt).unwrap_or(0)
 }
+
+/// Retain only the last transport decision between calls. Credentials stay in
+/// the browser adapter, and every new attempt must request its own admission.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct ScreenRecovery {
+    state: po_client::application::screen::ScreenRecovery,
+    plan: Option<po_client::application::screen::CloudScreenPlan>,
+}
+
+#[wasm_bindgen]
+impl ScreenRecovery {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn transport(&mut self, offer: &str, webrtc_ready: bool) -> Result<String, JsError> {
+        use po_client::application::screen::CloudScreenPlan;
+        self.plan = CloudScreenPlan::choose(
+            &serde_json::from_str(offer)?,
+            webrtc_ready && self.state.prefer_webrtc(),
+        );
+        match self.plan {
+            Some(CloudScreenPlan::WebRtc { .. }) => Ok("webrtc".to_owned()),
+            Some(CloudScreenPlan::Rfb) => Ok("rfb".to_owned()),
+            None => Err(JsError::new("unsupported_screen_transport")),
+        }
+    }
+
+    pub fn after_loss(&mut self, presented: bool) -> Option<u32> {
+        self.state.after_loss(presented, self.plan.take())
+    }
+}

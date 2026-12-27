@@ -352,10 +352,9 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     // MARK: ScreenService
 
     func openScreen(computerId: String, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen? {
-        if computerId.hasPrefix("device:"), let output = events as? any VideoOutput {
-            return try core?.openPersonalScreen(computerId: computerId, events: events, output: output)
-        }
-        return try core?.openScreen(computerId: computerId, rgba: rgba, events: events)
+        try core?.openScreen(
+            computerId: computerId, rgba: rgba, events: events, output: events as? any VideoOutput
+        )
     }
 
     // MARK: PersonalAgents

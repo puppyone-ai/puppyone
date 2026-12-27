@@ -8,13 +8,13 @@ mod tight;
 mod zrle;
 
 use super::{FrameSink, ScreenCommand, TransportError};
-use po_transport::auth::{ScreenReceiver, ScreenSender, ScreenSocket};
 use flate2::Decompress;
 use framebuffer::Framebuffer;
 use futures_util::{
     future::{Either, select},
     pin_mut,
 };
+use po_transport::auth::{ScreenReceiver, ScreenSender, ScreenSocket};
 use std::sync::{Arc, Mutex};
 use tight::TightDecoder;
 use zrle::{decode_zrle, inflate_stream};
@@ -139,13 +139,48 @@ pub async fn run_session(
     on_connected: impl FnOnce(),
     frames: impl FrameSink,
 ) -> Result<(), TransportError> {
+    // Bound both the handshake and the first pixel update. A connected
+    // socket or a resize alone cannot keep a blank viewer alive indefinitely.
+    // GPUI polls this future outside Tokio. Construct only the timer under
+    // the transport runtime in that case, never hold an enter guard across await.
+    let deadline = {
+        let _runtime = tokio::runtime::Handle::try_current()
+            .is_err()
+            .then(|| po_transport::relay::runtime().enter());
+        tokio::time::sleep(std::time::Duration::from_secs(12))
+    };
+    let (first, picture) = tokio::sync::oneshot::channel();
+    let playback = play(socket, commands, on_connected, frames, first);
+    tokio::pin!(playback);
+    tokio::select! {
+        biased;
+        result = &mut playback => result,
+        _ = picture => playback.await,
+        _ = deadline => Err(TransportError::Protocol),
+    }
+}
+
+async fn play(
+    socket: ScreenSocket,
+    commands: async_channel::Receiver<ScreenCommand>,
+    on_connected: impl FnOnce(),
+    frames: impl FrameSink,
+    first: tokio::sync::oneshot::Sender<()>,
+) -> Result<(), TransportError> {
     let (tx, rx) = socket.into_split();
     let mut reader = ByteReader::new(rx);
     let mut fb = negotiate(&tx, &mut reader).await?;
     on_connected();
 
     let resize_state = Arc::new(Mutex::new(DesktopResizeState::default()));
-    let read_fut = read_loop(tx.clone(), reader, &mut fb, frames, resize_state.clone());
+    let read_fut = read_loop(
+        tx.clone(),
+        reader,
+        &mut fb,
+        frames,
+        resize_state.clone(),
+        Some(first),
+    );
     let send_fut = command_loop(tx, commands, resize_state);
     pin_mut!(read_fut, send_fut);
     match select(read_fut, send_fut).await {
@@ -339,6 +374,7 @@ async fn read_loop(
     fb: &mut Framebuffer,
     frames: impl FrameSink,
     resize_state: Arc<Mutex<DesktopResizeState>>,
+    mut first: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> Result<(), TransportError> {
     let mut zlib = Decompress::new(true);
     let mut zrle = Decompress::new(true);
@@ -456,6 +492,9 @@ async fn read_loop(
                 }
                 if painted {
                     frames.publish(fb.snapshot());
+                    if let Some(ready) = first.take() {
+                        let _ = ready.send(());
+                    }
                 }
                 if let Some(msg) = deferred_resize {
                     tx.send(msg).await.map_err(|_| TransportError::Closed)?;

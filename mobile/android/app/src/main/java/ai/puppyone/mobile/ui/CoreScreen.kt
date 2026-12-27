@@ -1,6 +1,6 @@
 package ai.puppyone.mobile.ui
 
-// A computer's live screen through the shared core: desktop's RFB stream, drawn natively.
+// The shared client negotiates a video or raw stream. Android renders the resulting frames.
 
 import ai.puppyone.mobile.R
 import ai.puppyone.mobile.model.Store
@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import uniffi.po_mobile.DisplayChoice
 import uniffi.po_mobile.LiveScreen
 import uniffi.po_mobile.Mobile
@@ -76,7 +77,7 @@ class ScreenFeed(val cid: String) {
     var height by mutableIntStateOf(0)
     @Volatile private var live: LiveScreen? = null
     private var users = 0
-    private var video: VideoDecoder? = null
+    private var pictures: Pictures? = null
     var canControl by mutableStateOf(false)
     var displays by mutableStateOf(emptyList<DisplayChoice>())
     fun enableInput(enabled: Boolean) = live?.enableInput(enabled) == true
@@ -94,38 +95,17 @@ class ScreenFeed(val cid: String) {
     fun attach(core: Mobile) {
         users += 1
         if (live != null) return
-        val events = object : ScreenEvents {
-            override fun changed() { main.post { live?.let {
-                state = it.state()
-                canControl = it.canControl()
-                displays = it.displayChoices()
-            } } }
-            override fun frame() { pull() }
+        val next = Pictures()
+        pictures = next
+        live = runCatching { core.openScreen(cid, true, next, next.decoder) }.getOrNull()
+        if (live == null) {
+            next.close()
+            pictures = null
         }
-        live = runCatching {
-            if (cid.startsWith("device:")) {
-                lateinit var output: VideoDecoder
-                // One pending decoded picture. Do not retain a backlog on the
-                // main thread or show a picture from a superseded display.
-                val pending = java.util.concurrent.atomic.AtomicReference<Pair<ULong, android.graphics.Bitmap>?>()
-                output = VideoDecoder { generation, frame ->
-                    if (pending.getAndSet(generation to frame) == null) main.post {
-                        val (run, bitmap) = pending.getAndSet(null) ?: return@post
-                        if (video === output && live?.acceptsFrame(run) == true) {
-                            image = bitmap.asImageBitmap()
-                            width = bitmap.width
-                            height = bitmap.height
-                        }
-                    }
-                }
-                video = output
-                core.openPersonalScreen(cid, events, output)
-            } else core.openScreen(cid, true, events)
-        }.getOrNull()
         state = live?.state() ?: ScreenState.Failed("The screen couldn’t open.")
         displays = live?.displayChoices().orEmpty()
         canControl = live?.canControl() == true
-        pull()
+        next.frame()
     }
 
     fun detach() {
@@ -136,24 +116,60 @@ class ScreenFeed(val cid: String) {
     fun close() {
         live?.leave(); live = null; image = null; users = 0
         width = 0; height = 0
-        video?.close(); video = null; canControl = false; displays = emptyList()
+        pictures?.close(); pictures = null; canControl = false; displays = emptyList()
         state = ScreenState.Opening("")
     }
 
-    private fun pull() {
-        decode.execute {
-            val l = live ?: return@execute
-            val f = l.takeFrame() ?: return@execute
-            val w = f.width.toInt(); val h = f.height.toInt()
-            if (w <= 0 || h <= 0 || f.pixels.size < w * h * 4) return@execute
-            // RGBA, as `ARGB_8888` lays its bytes out.
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(ByteBuffer.wrap(f.pixels)) }
-            val img = bmp.asImageBitmap()
+    /** One bounded presentation slot per attachment, shared by both transports. */
+    private inner class Pictures : ScreenEvents, AutoCloseable {
+        private val pending = AtomicReference<Pair<ULong, Bitmap>?>()
+        val decoder = VideoDecoder(::present)
+
+        override fun close() {
+            decoder.close()
+            pending.set(null)
+        }
+
+        override fun changed() {
             main.post {
-                if (live !== l) return@post
-                image = img
-                if (width != w) width = w
-                if (height != h) height = h
+                if (pictures !== this) return@post
+                val screen = live ?: return@post
+                state = screen.state()
+                canControl = screen.canControl()
+                displays = screen.displayChoices()
+                if (state !is ScreenState.Live && state !is ScreenState.Opening) {
+                    image = null
+                    width = 0
+                    height = 0
+                }
+            }
+        }
+
+        override fun frame() {
+            val screen = live ?: return
+            decode.execute {
+                val frame = screen.takeFrame() ?: return@execute
+                val w = frame.width.toInt()
+                val h = frame.height.toInt()
+                if (w <= 0 || h <= 0 || frame.pixels.size.toLong() != w.toLong() * h * 4) return@execute
+                val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(frame.pixels))
+                present(frame.generation, bitmap)
+            }
+        }
+
+        private fun present(generation: ULong, bitmap: Bitmap) {
+            val frame = generation to bitmap
+            val previous = pending.getAndUpdate { queued ->
+                if (queued != null && queued.first > generation) queued else frame
+            }
+            if (previous != null) return
+            main.post {
+                val (run, latest) = pending.getAndSet(null) ?: return@post
+                if (pictures !== this || live?.acceptsFrame(run) != true) return@post
+                image = latest.asImageBitmap()
+                width = latest.width
+                height = latest.height
             }
         }
     }

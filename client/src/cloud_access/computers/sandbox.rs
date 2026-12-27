@@ -1,11 +1,12 @@
 //! Cloud Computer sandbox features, settings, and screen session admission
 //! (`cloudSandboxFeatures.ts`, `cloudScreenState.ts`, `CloudComputerScreen.tsx`,
 //! `CloudComputerSettings.tsx`).
+use crate::application::screen::CloudScreenPlan;
 use crate::cloud_access::model;
 use crate::{
     cloud_access::account as auth,
     cloud_access::account::{
-        Broker, Cancellation, ScreenSocket,
+        Broker, Cancellation,
         model::{ApiRequest, Binding},
     },
 };
@@ -17,7 +18,6 @@ use std::sync::{Arc, Mutex};
 pub const SCREEN_STREAM_FEATURE: &str = "screen_stream";
 pub const VNC_TRANSPORT: &str = "vnc";
 pub const WEBRTC_TRANSPORT: &str = "webrtc";
-pub const CLOUD_SCREEN_RECONNECTS: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SandboxSlot {
@@ -118,7 +118,7 @@ impl CloudSandbox {
         }
     }
 
-    /// `cloudScreenAvailability` + `cloudScreenViewer` (`vnc`).
+    /// Whether a Cloud Computer can issue a screen ticket. Each ticket selects its own transport.
     pub fn availability(&self) -> ScreenAvailability {
         let feature = self.screen_feature();
         if let Some(f) = feature
@@ -143,11 +143,13 @@ impl CloudSandbox {
         if f.reason.as_deref() == Some("user_disabled") {
             return ScreenAvailability::StreamOff;
         }
-        if !f.enabled || f.transport.as_deref() != Some(VNC_TRANSPORT) {
-            return ScreenAvailability::Unavailable;
-        }
-        ScreenAvailability::Stream {
-            transport: VNC_TRANSPORT.to_owned(),
+        match f.transport.as_deref() {
+            Some(transport @ (VNC_TRANSPORT | WEBRTC_TRANSPORT)) if f.enabled => {
+                ScreenAvailability::Stream {
+                    transport: transport.to_owned(),
+                }
+            }
+            _ => ScreenAvailability::Unavailable,
         }
     }
 
@@ -420,13 +422,9 @@ impl SandboxTarget {
         Ok(next)
     }
 
-    /// Mints a single-use screen ticket (`POST /workbench/screen/session`) and opens
-    /// the ticketed WebSocket (`/workbench/screen/stream`). Does not retire the
-    /// workspace lease if the computer went to sleep (`409`).
-    pub fn connect_screen(
-        &self,
-        cancel: &Cancellation,
-    ) -> std::result::Result<ScreenSocket, ScreenConnectError> {
+    /// Mint one ticket for each upgrade attempt. A signal failure may consume it.
+    /// A sleeping desktop (`409`) keeps the workspace lease intact.
+    fn screen_ticket(&self, cancel: &Cancellation) -> Result<Value, ScreenConnectError> {
         cancel.check().map_err(|_| ScreenConnectError::Failed)?;
         self.broker
             .check_binding(&self.binding)
@@ -438,111 +436,76 @@ impl SandboxTarget {
             query: Vec::new(),
             body: None,
         };
-        let response = self
-            .broker
-            .request_scoped(&self.binding, &req, cancel)
-            .map_err(map_connect_error)?;
-        let session = unwrap_envelope(response);
-        let ticket = session["ticket"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or(ScreenConnectError::Failed)?;
-        let protocol = session["protocol"]
-            .as_str()
-            .filter(|&p| p == "puppyone.screen.v1")
-            .ok_or(ScreenConnectError::Failed)?;
-        let prefix = session["ticket_protocol_prefix"]
-            .as_str()
-            .filter(|&p| p == "puppyone.screen.ticket.")
-            .ok_or(ScreenConnectError::Failed)?;
-        if session["transport"].as_str() != Some(VNC_TRANSPORT) {
-            return Err(ScreenConnectError::Failed);
-        }
-        let ticket_protocol = format!("{prefix}{ticket}");
         self.broker
-            .screen_stream(
-                &self.binding,
-                &self.project,
-                (protocol, &ticket_protocol),
-                cancel,
-            )
+            .request_scoped(&self.binding, &req, cancel)
+            .map(unwrap_envelope)
             .map_err(map_connect_error)
     }
 
-    /// Negotiates the best available screen transport (`webrtc` when advertised
-    /// by the backend and signaling opens cleanly, otherwise `vnc` RFB).
-    pub fn connect_screen_auto(
+    pub(crate) fn connect_screen(
         &self,
+        mut prefer_webrtc: bool,
         cancel: &Cancellation,
-    ) -> std::result::Result<ConnectedScreen, ScreenConnectError> {
-        cancel.check().map_err(|_| ScreenConnectError::Failed)?;
-        self.broker
-            .check_binding(&self.binding)
-            .map_err(|_| ScreenConnectError::Failed)?;
-        let req = ApiRequest {
-            idempotency_key: None,
-            method: Method::POST,
-            path: format!("/projects/{}/workbench/screen/session", self.project),
-            query: Vec::new(),
-            body: None,
-        };
-        let response = self
-            .broker
-            .request_scoped(&self.binding, &req, cancel)
-            .map_err(map_connect_error)?;
-        let session = unwrap_envelope(response);
-        let ticket = session["ticket"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or(ScreenConnectError::Failed)?;
-        let prefix = session["ticket_protocol_prefix"]
-            .as_str()
-            .filter(|&p| p == "puppyone.screen.ticket.")
-            .ok_or(ScreenConnectError::Failed)?;
-        let ticket_protocol = format!("{prefix}{ticket}");
-
-        let offers_webrtc = session["transports"]
-            .as_array()
-            .is_some_and(|list| list.iter().any(|v| v.as_str() == Some(WEBRTC_TRANSPORT)));
-        let signal_protocol = session["signal_protocol"]
-            .as_str()
-            .filter(|&p| p == "puppyone.screen.signal.v1");
-
-        if offers_webrtc && let Some(sig_proto) = signal_protocol {
+    ) -> Result<(ConnectedScreen, CloudScreenPlan), ScreenConnectError> {
+        loop {
+            let session = self.screen_ticket(cancel)?;
+            let ticket = session["ticket"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or(ScreenConnectError::Failed)?;
+            let ticket_protocol = format!("puppyone.screen.ticket.{ticket}");
             let ice_servers = parse_ice_servers(&session["ice_servers"]);
-            let region = session["region"].as_str().map(str::to_owned);
-            if let Ok(signal) = self.broker.screen_signal(
-                &self.binding,
-                &self.project,
-                (sig_proto, &ticket_protocol),
-                cancel,
-            ) {
-                return Ok(ConnectedScreen::WebRtc {
-                    signal,
-                    ice_servers,
-                    region,
-                });
+            let relay = ice_servers.iter().flat_map(|s| &s.urls).any(|u| {
+                u.starts_with("turns:") || (u.starts_with("turn:") && !u.contains("transport=tcp"))
+            });
+            let plan = CloudScreenPlan::choose(&session, prefer_webrtc && relay)
+                .ok_or(ScreenConnectError::Failed)?;
+            match plan {
+                CloudScreenPlan::WebRtc { allow_rfb } => {
+                    let signal = match self.broker.screen_signal(
+                        &self.binding,
+                        &self.project,
+                        ("puppyone.screen.signal.v1", &ticket_protocol),
+                        cancel,
+                    ) {
+                        Ok(socket) => socket,
+                        // Only a temporary network failure or an unavailable signaling
+                        // endpoint can fall back. Never retry refusals or changed logins.
+                        Err(
+                            auth::Error::Timeout
+                            | auth::Error::Unavailable
+                            | auth::Error::Http(404 | 405 | 502 | 504)
+                            | auth::Error::Response(404 | 405 | 502 | 504, ..),
+                        ) if allow_rfb && !cancel.is_cancelled() => {
+                            prefer_webrtc = false;
+                            continue;
+                        }
+                        Err(error) => return Err(map_connect_error(error)),
+                    };
+                    let region = session["region"].as_str().map(str::to_owned);
+                    return Ok((
+                        ConnectedScreen::WebRtc {
+                            signal,
+                            ice_servers,
+                            region,
+                        },
+                        plan,
+                    ));
+                }
+                CloudScreenPlan::Rfb => {
+                    let socket = self
+                        .broker
+                        .screen_stream(
+                            &self.binding,
+                            &self.project,
+                            ("puppyone.screen.v1", &ticket_protocol),
+                            cancel,
+                        )
+                        .map_err(map_connect_error)?;
+                    return Ok((ConnectedScreen::Vnc(socket), plan));
+                }
             }
-            // Ticket may have been consumed on signal failure; mint a fresh VNC ticket.
-            return self.connect_screen(cancel).map(ConnectedScreen::Vnc);
         }
-
-        let protocol = session["protocol"]
-            .as_str()
-            .filter(|&p| p == "puppyone.screen.v1")
-            .ok_or(ScreenConnectError::Failed)?;
-        if session["transport"].as_str() != Some(VNC_TRANSPORT) {
-            return Err(ScreenConnectError::Failed);
-        }
-        self.broker
-            .screen_stream(
-                &self.binding,
-                &self.project,
-                (protocol, &ticket_protocol),
-                cancel,
-            )
-            .map(ConnectedScreen::Vnc)
-            .map_err(map_connect_error)
     }
 
     /// Account generation owning this screen, including after a window signs out.

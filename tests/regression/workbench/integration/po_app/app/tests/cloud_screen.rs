@@ -610,7 +610,7 @@ fn live_rfb_stream_auto_reconnects_three_times_recovers_on_retry_and_closes_on_f
     assert_eq!(tickets_minted.load(Ordering::Acquire), 1);
 
     // Force disconnect and make subsequent attempts fail: MachineScreen must auto-reconnect
-    // CLOUD_SCREEN_RECONNECTS (3) times with a fresh single-use ticket each time before Failed.
+    // three times with a fresh single-use ticket each time before Failed.
     click_selector(cx, "cloud-screen-toolbar-control");
     view.read_with(cx, |s, cx| assert!(s.cloud.read(cx).screen_interactive(cx)));
     healthy.store(false, Ordering::Release);
