@@ -9,7 +9,7 @@
   "packages/client-wasm/requests.json": "5a41a4f14fed6a15e726bc38274c339887ee58fceabd86eb3e397d4cc6d77d28",
   "packages/client-wasm/client_core.js": "04ebb06115da9ec83160ecaa6fbe3016bdf1773c1bbbc59a3f7116946a80662d",
   "packages/client-wasm/client_core.d.ts": "e41119bda9935964e9933f32408c03c36f16d3b99f37a1031f30243ee417b299",
-  "packages/client-wasm/client_core_bg.wasm": "5f42b4d6dfc21c4c82979d4faabd1c45adb193a2f723845d5e06d0ad361ac9b9",
+  "packages/client-wasm/client_core_bg.wasm": "3bf6bcb90d482495c12daa3f221dd1358afacc555bf1c15175b54d289647382d",
   "packages/client-wasm/client_core_bg.wasm.d.ts": "ab6c670fdd8c0d045bc80d8fdb0890b00c554e3e5d2db33e9f797b804e041d01",
   "../Cargo.toml": "a44cb019465d4803103fbc4476ddb64ff3be090d047895adf95800357dc7bbaf",
   "../assets/agents/acp": "05847e02a00358c4ea1b6ff475c7a0675533bab3b1abb708daeaa0a18ccacadc",
