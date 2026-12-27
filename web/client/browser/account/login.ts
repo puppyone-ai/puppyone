@@ -2,12 +2,9 @@ import { createDelegatedContext } from './delegatedContext';
 import type { Session } from '@supabase/supabase-js';
 import { attachWebAccount, initialAccount, watchAccount } from '../credentials';
 import { accountActions } from './actions';
-import { admitAccount } from '../../bindings/account';
-import { signInMethods } from '../../cloud_access/api';
-import { getOAuthCallbackUrl } from '@/lib/auth-urls';
-import { authEvent } from '@/client/application/account/auth-errors';
+import { admitAccount, type AccountTarget, type InitializeSignIn } from '../../bindings/account';
+import { authEvent } from './events';
 import { createLoginCoordinator } from './completion';
-import { isDelegatedIntent, oauthCallbackUrl, readLoginIntent, type SignInProvider } from '@/client/application/account/login-intent';
 
 let viewRevision = 0;
 
@@ -23,25 +20,14 @@ function profile(session: Session | null) {
 
 export type AccountSession = NonNullable<ReturnType<typeof profile>>;
 
-export function createBrowserLogin(location: URL, storage: Storage) {
+export function createBrowserLogin(storage: Storage, target: AccountTarget, initialize: InitializeSignIn) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) throw new Error('Supabase is not configured');
-  const intent = readLoginIntent(location);
-  const temporary = isDelegatedIntent(intent)
-    ? createDelegatedContext({ client: intent.kind, url, key, state: intent.state, storage })
-    : null;
+  const temporary = target.kind === 'web' ? null : createDelegatedContext({ target, url, key, storage });
   const client = temporary?.client ?? attachWebAccount(url, key);
-  const coordinator = createLoginCoordinator({
-    client,
-    intent,
-    clear: temporary?.clear,
-  });
-  let enabled: SignInProvider[] = ['email'];
-  let initialization: Promise<SignInProvider[]> | null = null;
-  let providerDiscovery: Promise<SignInProvider[]> | null = null;
+  const coordinator = createLoginCoordinator({ client, target, initialize, clear: temporary?.clear });
   return {
-    intent,
     ...accountActions(client, !temporary),
     watch(listener: (session: AccountSession | null) => void) {
       if (!temporary) return watchAccount(value => listener(profile(value)));
@@ -57,56 +43,24 @@ export function createBrowserLogin(location: URL, storage: Storage) {
       return profile(data.session);
     },
     finish: coordinator.finish,
-    initialize(): Promise<SignInProvider[]> {
-      initialization ??= initialize();
-      return initialization;
-    },
-    discoverProviders(): Promise<SignInProvider[]> {
-      providerDiscovery ??= discoverProviders();
-      return providerDiscovery;
-    },
-    async signInWithProvider(provider: 'google' | 'github') {
-      if (!enabled.includes(provider))
-        throw new Error('This sign-in method is unavailable in this environment.');
+    async beginOAuth(provider: 'google' | 'github', redirectTo: string) {
       admitAccount('account.beginOAuth');
-      authEvent('login_started', intent.kind, provider);
-      if (isDelegatedIntent(intent)) {
+      authEvent('login_started', target.kind, provider);
+      if (target.kind !== 'web') {
         // The delegated client owns the verifier; authorize with its challenge.
         const authorize = new URL('/auth/v1/authorize', url);
         authorize.search = new URLSearchParams({ provider,
-          redirect_to: oauthCallbackUrl(getOAuthCallbackUrl(), intent),
-          code_challenge: intent.challenge, code_challenge_method: 's256',
+          redirect_to: redirectTo,
+          code_challenge: target.challenge, code_challenge_method: 's256',
         }).toString();
         window.location.assign(authorize.toString());
         return;
       }
       const { error } = await client.auth.signInWithOAuth({
         provider,
-        options: { redirectTo: oauthCallbackUrl(getOAuthCallbackUrl(), intent) },
+        options: { redirectTo },
       });
       if (error) throw error;
     },
   };
-  async function initialize(): Promise<SignInProvider[]> {
-    // Email is the baseline sign-in path and never waits on the network.
-    return enabled;
-  }
-
-  async function discoverProviders(): Promise<SignInProvider[]> {
-    // Optional OAuth buttons are discovered after the form is usable, so a slow
-    // or failing capability probe cannot block email sign-in.
-    if (location.pathname !== '/login' || process.env.NEXT_PUBLIC_AUTH_EMAIL_ONLY === 'true')
-      return enabled;
-    try {
-      const response = await signInMethods();
-      if (response.ok) {
-        const providers = (await response.json())?.data?.providers;
-        if (Array.isArray(providers))
-          enabled = ['email', ...(['google', 'github'] as const).filter(name => providers.includes(name))];
-      }
-    } catch {
-      // Advisory only: the actual sign-in request reports real failures.
-    }
-    return enabled;
-  }
 }

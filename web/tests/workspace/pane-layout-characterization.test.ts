@@ -5,7 +5,7 @@ import {
   resolveWorkspaceLayout,
   type WorkspaceLayoutInput,
   type WorkspaceSegments,
-} from '@/features/workspace/paneLayout';
+} from '@/contexts/workspace/paneLayout';
 
 function workspace(patch: Partial<WorkspaceLayoutInput> = {}): WorkspaceLayoutInput {
   return {

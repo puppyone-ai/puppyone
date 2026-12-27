@@ -195,6 +195,7 @@ enum MenuTarget {
 }
 struct SidebarMenu {
     target: MenuTarget,
+    management: Option<crate::features::cloud::Management>,
     at: Point<Pixels>,
 }
 
@@ -276,7 +277,22 @@ impl AgentSidebar {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&sessions, |s, _, cx| s.mark_dirty(cx)).detach();
-        cx.observe(&catalog, |s, _, cx| s.mark_dirty(cx)).detach();
+        cx.observe(&catalog, |s, _, cx| {
+            if s.access.is_some() && !s.access_current(cx) {
+                s.access = None;
+            }
+            if let Some(SidebarMenu {
+                target: MenuTarget::CloudMachine(id),
+                management,
+                ..
+            }) = &s.menu
+                && s.catalog.read(cx).management(id, cx) != *management
+            {
+                s.menu = None;
+            }
+            s.mark_dirty(cx);
+        })
+        .detach();
         cx.observe(&preferences, |s, _, cx| {
             s.ensure_cloud_loaded(cx);
             s.mark_dirty(cx);
@@ -806,7 +822,15 @@ impl AgentSidebar {
         self.customizing = None;
         self.access = None;
         let same = self.menu.as_ref().is_some_and(|m| m.target == target);
-        self.menu = (!same).then_some(SidebarMenu { target, at });
+        let management = match &target {
+            MenuTarget::CloudMachine(id) => self.catalog.read(cx).management(id, cx),
+            _ => None,
+        };
+        self.menu = (!same).then_some(SidebarMenu {
+            target,
+            at,
+            management,
+        });
         cx.notify();
     }
 
@@ -1438,7 +1462,12 @@ impl AgentSidebar {
                             });
                         }),
                 );
-                if let Some(entry) = entry.filter(|e| e.can_manage_members) {
+                if let Some(entry) = entry
+                    && let Some(management) = open
+                        .management
+                        .clone()
+                        .filter(|access| access.can_manage_members())
+                {
                     let access = this.clone();
                     let entry = entry.clone();
                     menu = menu
@@ -1448,7 +1477,7 @@ impl AgentSidebar {
                                 .icon("users")
                                 .on_click(move |window, cx| {
                                     let _ = access.update(cx, |s, cx| {
-                                        s.open_access(&entry, at, window, cx);
+                                        s.open_access(&entry, management.clone(), at, window, cx);
                                     });
                                 }),
                         )

@@ -1,6 +1,6 @@
 'use client';
 
-import { useWorkspaceRouter, usePendingNavigation, parseWorkspaceLocation } from '@/features/workspace/navigation';
+import { useWorkspaceRouter, usePendingNavigation, parseWorkspaceLocation } from '@/contexts/workspace/navigation';
 
 import clsx from 'clsx';
 import { Cloud, LoaderCircle, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
@@ -9,7 +9,7 @@ import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { ProjectInfo } from '@/client/application/projects/catalog';
 import UserMenuPanel from '@/components/UserMenuPanel';
 import { SkeletonBlock } from '@/components/loading';
-import { useWorkspaceActions } from '@/features/workspace/responsive';
+import { useWorkspaceActions } from '@/contexts/workspace/responsive';
 import { useWorkspaceShell } from '@/contexts/WorkspaceShellContext';
 
 type WorkspaceProjectRailProps = {

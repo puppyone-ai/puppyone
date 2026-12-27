@@ -69,7 +69,7 @@ mod hydration;
 mod import_repository;
 pub(in crate::app) mod import_sources;
 mod intro;
-pub(in crate::app) mod previews;
+pub(in crate::app) use po_client::application::account::home_previews as previews;
 pub(in crate::app) mod project_entry;
 mod projects;
 #[cfg(test)]

@@ -110,7 +110,7 @@ impl Client {
         services::decode(value, "workbench presence")
     }
 
-    pub fn heartbeat(
+    pub(crate) fn heartbeat(
         &self,
         project_id: &str,
         active_path: Option<&str>,

@@ -2,11 +2,11 @@
 
 import { useMemo, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { useWorkspaceLayout } from '@/features/workspace/layoutStore';
-import { useWorkspaceRegions } from '@/features/workspace/regions';
-import { useSidebarOverlay } from '@/features/workspace/useSidebarOverlay';
-import { useSidebarSwipe } from '@/features/workspace/useSidebarSwipe';
-import { usePaneMotion } from '@/features/workspace/usePaneMotion';
+import { useWorkspaceLayout } from '@/contexts/workspace/layoutStore';
+import { useWorkspaceRegions } from '@/contexts/workspace/regions';
+import { useSidebarOverlay } from '@/contexts/workspace/useSidebarOverlay';
+import { useSidebarSwipe } from '@/contexts/workspace/useSidebarSwipe';
+import { usePaneMotion } from '@/contexts/workspace/usePaneMotion';
 
 /** The same navigation tree remains in its region in every layout. */
 export function ResponsiveDrawer({ open, onClose, label, id, children, belowHeader = false, collapsed = false }: {

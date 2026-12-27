@@ -144,6 +144,7 @@ pub struct ServerChatSessionRecord {
     pub archived_at: Option<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 struct ServerChatSessionsEnvelope {
     #[serde(default)]
@@ -198,7 +199,7 @@ impl Client {
     }
 
     /// Best-effort hint channel. Never carries command text or authorization.
-    pub fn mobile_push(&self, signed_registration: serde_json::Value) -> Result<()> {
+    pub(crate) fn mobile_push(&self, signed_registration: serde_json::Value) -> Result<()> {
         self.transport.request(ApiRequest {
             method: Method::PUT,
             path: "/hosts/mobile-push".into(),
@@ -306,7 +307,8 @@ impl Client {
     /// Lists non-deleted chat sessions persisted by `device_id`'s Server
     /// (`GET /hosts/devices/{device_id}/chat-history/sessions`) without waking
     /// a sleeping cloud computer.
-    pub fn list_server_chat_sessions(
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn list_server_chat_sessions(
         &self,
         device_id: &str,
         limit: usize,
@@ -314,7 +316,8 @@ impl Client {
         self.server_chat_page(device_id, limit, 0)
     }
 
-    pub fn server_chat_page(
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn server_chat_page(
         &self,
         device_id: &str,
         limit: usize,

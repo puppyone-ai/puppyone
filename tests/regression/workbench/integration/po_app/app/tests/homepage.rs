@@ -321,6 +321,84 @@ fn a_cloud_entry_renames_and_deletes_its_project(cx: &mut TestAppContext) {
     assert!(requests.iter().any(|r| r == "DELETE /projects/project-a"));
 }
 #[gpui::test]
+fn deleting_a_computer_cannot_follow_a_different_login_into_the_same_organization(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud::account;
+    use po_client::cloud_access::account::{model::ApiRequest, responding_account_fixture};
+    use std::sync::{Arc, Mutex};
+
+    let (view, cx) = setup(cx);
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let login = |label: &'static str| {
+        let writes = writes.clone();
+        responding_account_fixture(Arc::new(move |request: &ApiRequest| {
+            if request.method.as_str() == "DELETE" {
+                writes.lock().unwrap().push(label);
+            }
+            Ok(match request.path.as_str() {
+                "/organizations/" => serde_json::json!({"data":[{
+                    "id":"org-personal", "name":"Organization", "is_default":true,
+                    "can_create_projects":false
+                }]}),
+                "/projects/" => serde_json::json!({"data":[{
+                    "id":"project-a","name":label,"org_id":"org-personal",
+                    "capabilities":["project.delete","project.settings.manage"]
+                }]}),
+                _ => serde_json::json!({}),
+            })
+        }))
+    };
+    view.update(cx, |s, cx| {
+        s.prefs
+            .store
+            .update(cx, |p, _| p.state.experimental.cloud_workspace = true);
+    });
+    let actions = view.read_with(cx, |s, cx| s.chrome.read(cx).project_actions.clone());
+    for label in ["First", "Second"] {
+        let (broker, browser) = login(label);
+        cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+        settle_cloud(&view, cx, "account login", &|_, cx| {
+            account::has_account(cx)
+        });
+        view.update(cx, |s, cx| s.refresh_cloud_catalog(true, cx));
+        settle_cloud(&view, cx, "verified project", &|s, cx| {
+            s.cloud
+                .read(cx)
+                .catalog
+                .read(cx)
+                .visible_projects(cx)
+                .iter()
+                .any(|row| row.name == label && row.can_delete)
+        });
+        if label == "First" {
+            view.update_in(cx, |s, window, cx| {
+                let access = s
+                    .cloud
+                    .read(cx)
+                    .catalog
+                    .read(cx)
+                    .management("project-a", cx)
+                    .unwrap();
+                actions.update(cx, |a, cx| {
+                    a.ask_confirm_cloud_computer(access, label.into(), window, cx)
+                });
+                assert!(actions.read(cx).confirm.is_some());
+            });
+        }
+    }
+    view.update_in(cx, |_, window, cx| {
+        assert!(
+            actions.read(cx).confirm.is_none(),
+            "the old dialog was retired"
+        );
+        actions.update(cx, |a, cx| a.confirm_project_change(window, cx));
+    });
+    draw(cx);
+    assert!(writes.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
 fn first_run_offers_sign_in_once_on_an_empty_launch(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     // A signed-out account (a restored session would complete the first

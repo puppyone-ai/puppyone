@@ -249,21 +249,31 @@ async fn personal_session(access: Access, expected: (u32, u32)) {
         }
     }
     let first = start.elapsed();
-    let dims = match slot.take().unwrap() {
+    let dimensions = |payload| match payload {
         FramePayload::Cpu(frame) => (frame.width, frame.height),
         #[cfg(target_os = "macos")]
         FramePayload::Hardware(pixel) => pixel.dims(),
     };
+    let dims = dimensions(slot.take().unwrap());
     assert_eq!(dims, expected);
     eprintln!("first personal frame {dims:?} in {first:?}");
     // A view-only peer refuses control without tearing down the picture.
     for enabled in [true, false] {
         cmd.send(ScreenCommand::Control(enabled)).await.unwrap();
-        timeout(Duration::from_secs(3), wake.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(slot.take().is_some());
+        // A publish can replace the frame after recv but before take. Its
+        // queued wake then has no payload. As in the view, wait for a real
+        // frame, keeping a single deadline over all coalesced notifications.
+        let next = timeout(Duration::from_secs(3), async {
+            loop {
+                wake.recv().await.expect("frame channel closed");
+                if let Some(frame) = slot.take() {
+                    break dimensions(frame);
+                }
+            }
+        })
+        .await
+        .expect("no frame after the control request");
+        assert_eq!(next, expected);
         assert!(!client.is_finished());
     }
     // The sender and receiver measure separate parts of the pipeline.
@@ -273,7 +283,12 @@ async fn personal_session(access: Access, expected: (u32, u32)) {
         loop {
             wake.recv().await.unwrap();
             let r = slot.stats();
-            if r.received_kbps > 0 && r.bitrate_kbps > 0 && r.decoded_fps > 0 && r.encoder_fps > 0 {
+            if r.received_kbps > 0
+                && r.bitrate_kbps > 0
+                && r.decoded_fps > 0
+                && r.encoder_fps > 0
+                && r.input_rtt_us.is_some()
+            {
                 break r;
             }
         }
@@ -286,6 +301,15 @@ async fn personal_session(access: Access, expected: (u32, u32)) {
         // The first one-second window can straddle a frame boundary.
         assert!(report.encoder_fps <= 7);
     }
+    assert_eq!(report.encoded_size, Some(expected));
+    assert!(report.first_decode_ms.is_some());
+    assert!(report.input_rtt_us.unwrap() < 3_000_000);
+    assert!(report.skipped_frames.is_some());
+    assert!(
+        report
+            .fps_limit
+            .is_some_and(|limit| limit <= if access == Access::Preview { 6 } else { 60 })
+    );
     assert!(report.encode_us > 0);
     assert!(report.write_us > 0);
     assert!(report.decode_us > 0);
@@ -303,3 +327,7 @@ async fn personal_session(access: Access, expected: (u32, u32)) {
     bridge.abort();
     relay.close().await.unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[path = "codecs.rs"]
+mod codecs;

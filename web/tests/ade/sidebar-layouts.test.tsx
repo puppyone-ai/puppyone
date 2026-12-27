@@ -1,5 +1,6 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { render } from './renderWithDeployment';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import {

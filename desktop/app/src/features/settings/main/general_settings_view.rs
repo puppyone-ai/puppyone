@@ -53,7 +53,6 @@ impl SettingsWorkspaceSurface {
             options
         });
         let build = crate::features::build_info::current();
-        let diagnostics = build.diagnostics;
         let channel = tr(build.channel_key);
         let version = build.version;
         let copied = self.is_copied("build-version");
@@ -80,7 +79,7 @@ impl SettingsWorkspaceSurface {
                     .w(px(28.))
                     .px(px(0.))
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        s.copy("build-version".into(), diagnostics.clone(), cx)
+                        s.copy("build-version".into(), crate::features::build_info::diagnostics(cx), cx)
                     })),
             );
         // `AutomaticUpdateDownloadSettingRow` and `DesktopUpdateSettingsRow`.

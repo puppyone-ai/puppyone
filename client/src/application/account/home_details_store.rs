@@ -254,7 +254,7 @@ pub struct HomeDetailsCore {
     scope: Option<String>,
     epoch: u64,
     projects: HashMap<String, CachedCloudProjectDetails>,
-    in_flight: HashSet<String>,
+    in_flight: HashMap<String, u64>,
     local_previews: HashMap<PathBuf, Vec<CachedFilePreview>>,
     local_loaded: bool,
     /// `<data_dir>/cloud`; `None` in tests unless explicitly injected.
@@ -269,7 +269,7 @@ impl HomeDetailsCore {
             scope: None,
             epoch: 0,
             projects: HashMap::new(),
-            in_flight: HashSet::new(),
+            in_flight: HashMap::new(),
             local_previews: HashMap::new(),
             local_loaded: false,
             cloud_cache_dir,
@@ -282,6 +282,10 @@ impl HomeDetailsCore {
     /// Account scope string matching `[api, user]`.
     pub fn scope_key(api: &str, user: &str) -> String {
         format!("{api}:{user}")
+    }
+
+    pub(super) fn matches_scope(&self, scope: &str) -> bool {
+        self.scope.as_deref() == Some(scope)
     }
 
     pub fn epoch(&self) -> u64 {
@@ -359,6 +363,14 @@ impl HomeDetailsCore {
 
     /// Removes cached projects that no longer exist in a fresh `CloudCatalog`.
     pub fn prune_to_catalog(&mut self, known_ids: &HashSet<&str>) -> bool {
+        let pending = self.in_flight.len();
+        self.in_flight
+            .retain(|id, _| known_ids.contains(id.as_str()));
+        if pending != self.in_flight.len() {
+            // A removed project can return with the same id. New claims need
+            // a fresh ticket, but unaffected projects keep their own tickets.
+            self.epoch += 1;
+        }
         let before = self.projects.len();
         self.projects
             .retain(|id, _| known_ids.contains(id.as_str()));
@@ -380,12 +392,12 @@ impl HomeDetailsCore {
     ) -> Vec<(String, Option<i64>, ProjectFetchPlan)> {
         let mut work = Vec::new();
         for (id, modified) in targets {
-            if self.in_flight.contains(id) {
+            if self.in_flight.contains_key(id) {
                 continue;
             }
             let plan = fetch_plan(self.projects.get(id), *modified, now_ms, on_focus);
             if plan.any() {
-                self.in_flight.insert(id.clone());
+                self.in_flight.insert(id.clone(), self.epoch);
                 work.push((id.clone(), *modified, plan));
             }
         }
@@ -404,10 +416,10 @@ impl HomeDetailsCore {
         agents: Option<Vec<CachedProjectAgent>>,
         now_ms: i64,
     ) -> bool {
-        self.in_flight.remove(project_id);
-        if epoch != self.epoch {
+        if self.in_flight.get(project_id) != Some(&epoch) {
             return false;
         }
+        self.in_flight.remove(project_id);
         let mut changed = false;
         let mut updated = false;
         let entry = self.projects.entry(project_id.to_owned()).or_default();

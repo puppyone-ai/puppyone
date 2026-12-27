@@ -3,11 +3,11 @@ import { ProjectsHeader } from '@/components/ProjectsHeader';
 import { EditorArea } from '@/features/files/components/EditorArea';
 import { DataExplorerPane } from '@/features/files/components/explorer/DataExplorerPane';
 import { ExplorerSessionProvider } from '@/features/files/explorerSession';
-import { ProjectSessionProvider } from '@/features/workspace/session';
-import { ResponsiveWorkspaceProvider } from '@/features/workspace/responsive';
+import { ProjectSessionProvider } from '@/contexts/workspace/session';
+import { ResponsiveWorkspaceProvider } from '@/contexts/workspace/responsive';
 import { WorkspaceLayoutFrame } from '@/features/workspace/WorkspaceLayoutFrame';
-import { createWorkspaceLayoutStore } from '@/features/workspace/layoutStore';
-import { DEFAULT_WORKSPACE_INPUT } from '@/features/workspace/paneLayout';
+import { createWorkspaceLayoutStore } from '@/contexts/workspace/layoutStore';
+import { DEFAULT_WORKSPACE_INPUT } from '@/contexts/workspace/paneLayout';
 import { projectId, readWorkspaceResource } from './resource-preview.ports';
 
 /** Real Workspace header/explorer/editor with fake transport, used as the visual reference. */

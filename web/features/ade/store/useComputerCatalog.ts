@@ -1,9 +1,10 @@
+import { useProjectMutations } from '@/lib/hooks/useDirectory';
 import { useCallback, useMemo } from 'react';
 import { useComputerDirectory } from '@/contexts/Deployment';
 import type { useOrganization } from '@/contexts/OrganizationContext';
 import type { ProjectInfo } from '@/client/application/projects/catalog';
 import type { OrganizationInfo } from '@/client/application/projects/organizations';
-import { upsertProjectCache, useProjects } from '@/lib/hooks/useData';
+import { useProjects } from '@/lib/hooks/useData';
 import { useAdeI18n } from '../i18n';
 import type { AdeCreatingMachine } from '../types';
 import { authorizedComputers, buildMachineCatalog, type MachineRow } from './machineCatalog';
@@ -12,6 +13,7 @@ import { overviewEnabled } from './overview';
 import { usePersonalComputers } from './usePersonalComputers';
 
 function useOrganizationProjects(org: OrganizationInfo | null, accountId: string | null) {
+  const { upsertProjectCache } = useProjectMutations();
   const { projects, isLoading, error, refresh } = useProjects(org?.id ?? null, accountId);
   const visible = useMemo(
     () => org && accountId ? authorizedComputers(projects, [org]) : [],
@@ -21,8 +23,8 @@ function useOrganizationProjects(org: OrganizationInfo | null, accountId: string
   // user switched while the computer was booting.
   const publishProject = useCallback((project: ProjectInfo) => {
     if (!accountId || !org || project.org_id !== org.id) return;
-    void upsertProjectCache(org.id, project, accountId).catch(() => {});
-  }, [accountId, org]);
+    void upsertProjectCache(org.id, project).catch(() => {});
+  }, [accountId, org, upsertProjectCache]);
 
   return { projects: visible, publishProject, isLoading, error, refresh };
 }

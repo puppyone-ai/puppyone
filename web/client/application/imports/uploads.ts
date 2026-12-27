@@ -35,7 +35,7 @@
  *   sync daemon instead.
  */
 
-import { currentLogin } from '@/client/application/login';
+import { currentLogin } from '@/client/bindings/loginLease';
 import { transfer, uploadPart } from '@/client/cloud_access/api';
 
 // ----- Tunables --------------------------------------------------

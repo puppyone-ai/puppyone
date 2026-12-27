@@ -5,8 +5,8 @@ import {
   AgentEntryIcon,
   DesktopChromeAction,
 } from '@/components/chrome/DesktopChrome';
-import { useProjectSession } from '@/features/workspace/session';
-import { useWorkspaceActions } from '@/features/workspace/responsive';
+import { useProjectSession } from '@/contexts/workspace/session';
+import { useWorkspaceActions } from '@/contexts/workspace/responsive';
 
 /** Project utilities live on the right edge; they never replace the main view. */
 export function ProjectAuxiliaryActions() {

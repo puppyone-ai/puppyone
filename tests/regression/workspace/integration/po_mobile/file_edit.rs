@@ -13,7 +13,8 @@ fn fixture() -> (tempfile::TempDir, Arc<Shared>, Arc<Workspace>) {
     let temp = tempfile::tempdir().unwrap();
     let ws = Workspace::open(temp.path()).unwrap();
     let shared = Arc::new(Shared {
-        deployment: std::sync::Mutex::new(
+        personal_connections: std::sync::Mutex::default(),
+        deployment: po_client::application::deployment::DeploymentMonitor::fixture(
             po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker: account_fixture().0,

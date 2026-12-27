@@ -1,4 +1,5 @@
-import { currentLogin } from './login';
+import { accountEnvironment } from './preferences';
+import { currentLogin } from '../bindings/loginLease';
 import { loadClient, loadedClient, type Client } from '../bindings/runtime';
 import { raw } from '../cloud_access/api';
 
@@ -65,7 +66,9 @@ export interface Inventory {
 export const empty: PersonalComputerRow[] = [];
 
 // Tab-local paint hints only. Never deserialize connection status or grants.
-const hintKey = (owner: string) => 'puppyone.ade.devices.v1.' + owner;
+const hintKey = (owner: string) => 'puppyone.ade.devices.v2.' + JSON.stringify([accountEnvironment(), owner]);
+export const projectIconKey = (owner: string, org: string) =>
+  'puppyone.ade.icons.v2.' + JSON.stringify([accountEnvironment(), owner, org]);
 const hintLifetime = 15 * 60_000;
 
 export function rememberIcons(owner: string, personalComputers: PersonalComputerRow[]) {

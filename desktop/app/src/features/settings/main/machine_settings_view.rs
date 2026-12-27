@@ -17,10 +17,8 @@ use crate::ui::form_input::TextInput;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
 use po_client::cloud_access::organizations::{OrganizationMembership, mark_initial, mark_tone};
-use po_client::cloud_access::{
-    services,
-    organizations::{Member, MemberRole, SPACE_NAME_MAX},
-};
+use po_client::application::account::spaces::{Change as SpaceChange, Roster, Space};
+use po_client::cloud_access::organizations::{Member, MemberRole, SPACE_NAME_MAX};
 
 /// The role picker's width in a member's row.
 const ROLE_WIDTH: f32 = 168.;
@@ -28,6 +26,8 @@ const ROLE_WIDTH: f32 = 168.;
 pub(in crate::features::settings) struct SpacePage {
     /// The session namespace and the space read.
     context: Option<(String, String)>,
+    selected: Option<Space>,
+    roster: Option<Roster>,
     pub(super) members: Vec<Member>,
     owner: bool,
     loading: bool,
@@ -60,6 +60,8 @@ impl SpacePage {
         });
         Self {
             context: None,
+            selected: None,
+            roster: None,
             members: vec![],
             owner: false,
             loading: false,
@@ -77,7 +79,9 @@ impl SpacePage {
     }
     /// The session namespace and space read.
     pub(in crate::features::settings) fn context(&self) -> Option<&(String, String)> {
-        self.context.as_ref()
+        self.context
+            .as_ref()
+            .filter(|_| self.selected.as_ref().is_some_and(Space::current))
     }
     /// The space the page read.
     pub(in crate::features::settings) fn org(&self) -> Option<&str> {
@@ -101,6 +105,8 @@ impl SpacePage {
     pub(in crate::features::settings) fn reset(&mut self, cx: &mut App) {
         self.epoch += 1;
         self.context = None;
+        self.selected = None;
+        self.roster = None;
         self.members.clear();
         self.owner = false;
         self.loading = false;
@@ -130,10 +136,9 @@ impl SettingsWorkspaceSurface {
             self.space_page.reset(cx);
             return;
         };
-        let (Some((_, binding)), Some(services), Some(billing)) = (
+        let (Some((_, binding)), Some(selected)) = (
             crate::features::cloud::account::broker_and_binding(cx),
-            crate::features::cloud::services_client(cx),
-            crate::features::cloud::billing_client(cx),
+            crate::features::cloud::selected_space(&space.id, cx),
         ) else {
             self.space_page.reset(cx);
             return;
@@ -143,7 +148,8 @@ impl SettingsWorkspaceSurface {
             space.id.clone(),
         );
         let page = &mut self.space_page;
-        if page.context.as_ref() != Some(&context) {
+        if page.context() != Some(&context) {
+            page.busy = false;
             page.context = Some(context);
             page.members.clear();
             page.owner = false;
@@ -156,14 +162,13 @@ impl SettingsWorkspaceSurface {
             page.email.update(cx, |input, cx| input.set_text("", cx));
         }
         page.epoch += 1;
+        page.selected = Some(selected.clone());
+        page.roster = None;
         page.loading = true;
         page.sync_disabled(cx);
         let epoch = page.epoch;
-        let org = space.id;
-        let loaded_org = org.clone();
-        let task = cx.background_spawn(async move {
-            Ok::<_, services::Error>((services.members(&org)?, billing.access(&org)?))
-        });
+        let loaded_org = space.id;
+        let task = cx.background_spawn(async move { selected.read() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |s, cx| {
@@ -172,15 +177,16 @@ impl SettingsWorkspaceSurface {
                     .as_deref()
                     .is_none_or(|requested| requested == loaded_org);
                 let page = &mut s.space_page;
-                if page.epoch != epoch {
+                if page.epoch != epoch || page.context().is_none() {
                     return;
                 }
                 page.loading = false;
                 page.sync_disabled(cx);
                 match result {
-                    Ok((members, access)) => {
-                        page.members = members;
-                        page.owner = access.role == "owner";
+                    Ok(roster) => {
+                        page.members = roster.members().to_vec();
+                        page.owner = roster.owner();
+                        page.roster = Some(roster);
                         page.failed = false;
                         // The field draws with this read; the keyboard
                         // reaches it on the next frame. Keep `focus_invite`
@@ -198,6 +204,10 @@ impl SettingsWorkspaceSurface {
                         }
                     }
                     Err(_) => {
+                        page.members.clear();
+                        page.invite_url = None;
+                        page.removing = None;
+                        page.transfer_to = None;
                         page.owner = false;
                         page.failed = true;
                     }
@@ -211,32 +221,23 @@ impl SettingsWorkspaceSurface {
     }
     /// `run`: one change at a time; the page rereads after it, and the
     /// window's spaces after a rename or a transfer (`onChanged`).
-    fn change_space(
-        &mut self,
-        change: impl FnOnce(&services::Client, &str) -> Result<Option<String>, services::Error>
-        + Send
-        + 'static,
-        cx: &mut Context<Self>,
-    ) {
+    fn change_space(&mut self, change: SpaceChange, cx: &mut Context<Self>) {
         let page = &mut self.space_page;
-        let (Some((_, org)), Some(client)) = (
-            page.context.clone(),
-            crate::features::cloud::services_client(cx),
-        ) else {
+        let Some(roster) = page.roster.clone().filter(Roster::owner) else {
             return;
         };
-        if page.busy {
+        if page.busy || page.loading {
             return;
         }
         page.busy = true;
         page.failed = false;
         page.sync_disabled(cx);
         let epoch = page.epoch;
-        let task = cx.background_spawn(async move { change(&client, &org) });
+        let task = cx.background_spawn(async move { roster.apply(change) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |s, cx| {
-                if s.space_page.epoch != epoch {
+                if s.space_page.epoch != epoch || s.space_page.context().is_none() {
                     return;
                 }
                 s.space_page.busy = false;
@@ -288,10 +289,7 @@ impl SettingsWorkspaceSurface {
         if typed.is_empty() || typed == current {
             return;
         }
-        self.change_space(
-            move |client, org| client.rename_space(org, &typed).map(|_| None),
-            cx,
-        );
+        self.change_space(SpaceChange::Rename(typed), cx);
     }
     /// Submits an email invitation when the reader owns the space and typed
     /// an email address.
@@ -305,14 +303,7 @@ impl SettingsWorkspaceSurface {
             return;
         }
         let role = page.role;
-        self.change_space(
-            move |client, org| {
-                client
-                    .invite(org, &email, role)
-                    .map(|url| Some(url.unwrap_or_default()))
-            },
-            cx,
-        );
+        self.change_space(SpaceChange::Invite(email, role), cx);
     }
 
     /// How many members the page lists, and whether the reader owns it.
@@ -607,14 +598,7 @@ impl SettingsWorkspaceSurface {
                                         move |_, cx| {
                                             let user = user.clone();
                                             entity.update(cx, |s, cx| {
-                                                s.change_space(
-                                                    move |client, org| {
-                                                        client
-                                                            .set_member_role(org, &user, choice)
-                                                            .map(|_| None)
-                                                    },
-                                                    cx,
-                                                )
+                                                s.change_space(SpaceChange::Role(user, choice), cx)
                                             })
                                         },
                                     )
@@ -724,12 +708,7 @@ impl SettingsWorkspaceSurface {
                                     .on_click(cx.listener(move |s, _, _, cx| {
                                         let user = removed.clone();
                                         s.space_page.removing = None;
-                                        s.change_space(
-                                            move |client, org| {
-                                                client.remove_member(org, &user).map(|_| None)
-                                            },
-                                            cx,
-                                        )
+                                        s.change_space(SpaceChange::Remove(user), cx)
                                     })),
                             ),
                     ),
@@ -819,10 +798,7 @@ impl SettingsWorkspaceSurface {
             .on_click(cx.listener(move |s, _, _, cx| {
                 let Some(user) = chosen.clone() else { return };
                 s.space_page.transfer_to = None;
-                s.change_space(
-                    move |client, org| client.transfer_ownership(org, &user).map(|_| None),
-                    cx,
-                )
+                s.change_space(SpaceChange::Transfer(user), cx)
             }));
         SettingsSection::new(tr("native.organization.settings"))
             .child(

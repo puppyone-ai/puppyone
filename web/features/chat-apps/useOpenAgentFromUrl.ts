@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useProjectSession } from '@/features/workspace/session';
+import { useProjectSession } from '@/contexts/workspace/session';
 
 /** `?agent=open` (from the chat-app landing page) opens the project's Agent side panel once, on `session` when given. */
 export function useOpenAgentFromUrl() {

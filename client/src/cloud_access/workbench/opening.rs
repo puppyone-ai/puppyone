@@ -74,7 +74,7 @@ impl Failure {
         (code.is_some() || request.is_some()).then_some((code, request))
     }
     /// `describeCloudOpeningFailure(cause, "workspace")`.
-    fn auth(error: AuthError) -> Self {
+    pub(crate) fn auth(error: AuthError) -> Self {
         Self::staged(error, super::failure::Stage::Workspace)
     }
     /// The exact-target authorization (`getCloudRepositoryContext`) fails at
@@ -426,7 +426,7 @@ pub(super) fn wake(
 /// it must still validate that intent before consuming the one-use handoff.
 /// A workspace that moved while it was opening is opened again once before
 /// the user hears about it; a second move is reported, never looped.
-pub fn prepare(
+pub(crate) fn prepare(
     broker: Arc<Broker>,
     binding: Binding,
     target: Target,

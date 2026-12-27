@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ResourceContent, resourceViewerId } from '@/features/resource-preview/ResourceContent';
 import { readLocalPreview } from '@/shared-ui/src/editor/localPreview';
-import { FileViewer } from '@/lib/viewers/FileViewer';
+import { FileViewer } from '@/components/viewers/FileViewer';
 import { resolveViewer } from '@/lib/viewers/resolveViewer';
 import { FileViewerModePicker } from '@/features/files/components/FileViewerHeaderActions';
 import type { WorkspaceResource } from '@/client/application/repository/preview';

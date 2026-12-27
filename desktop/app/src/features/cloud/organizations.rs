@@ -72,8 +72,24 @@ pub fn current(cx: &App) -> Option<&CloudOrganizations> {
     (store.authority()? == OrganizationStore::authority_key(&binding)).then_some(store)
 }
 
+pub fn selected_space(
+    id: &str,
+    cx: &App,
+) -> Option<po_client::application::account::spaces::Space> {
+    let (broker, login) = super::account::broker_and_binding(cx)?;
+    po_client::application::account::spaces::Space::selected(current(cx)?, broker, login, id)
+}
+
 pub fn active(cx: &App) -> Option<&OrganizationMembership> {
     current(cx)?.active_organization()
+}
+
+/// The selector may show a cached label while creation is unavailable.
+pub fn creation_organization(cx: &App) -> Option<&OrganizationMembership> {
+    if !super::account::capabilities(cx).cloud_computers {
+        return None;
+    }
+    current(cx)?.active_for_creation()
 }
 
 pub fn switch(authority: &str, id: &str, cx: &mut App) -> bool {
@@ -99,30 +115,75 @@ impl CloudOrganizations {
     /// Reads the spaces for the signed-in account once per authority while
     /// `enabled` and `visible`; `retry` reads again.
     pub fn ensure(&mut self, enabled: bool, visible: bool, retry: bool, cx: &mut Context<Self>) {
-        if enabled && crate::features::cloud::account::establishing_login(cx) {
+        self.load(enabled, visible, retry, 0, cx);
+    }
+
+    fn load(
+        &mut self,
+        enabled: bool,
+        visible: bool,
+        retry: bool,
+        attempt: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let deployment = super::account::deployment(cx);
+        let enabled = enabled && deployment.capabilities().cloud_computers;
+        if enabled && super::account::establishing_login(cx) {
             return;
         }
-        let account = crate::features::cloud::account::broker_and_binding(cx);
-        let signed_out = crate::features::cloud::account::status(cx)
-            == Some(po_client::cloud_access::account::Status::SignedOut);
+        let withdraw = deployment.cloud_withdrawn()
+            || super::account::status(cx)
+                == Some(po_client::cloud_access::account::Status::SignedOut);
+        if !enabled || withdraw {
+            self.created = None;
+        }
+        let account = super::account::broker_and_binding(cx).filter(|_| enabled && !withdraw);
         let expected = account.as_ref().map(|(_, binding)| binding.clone());
         let step = self
             .core
-            .ensure_for_binding(enabled, visible, retry, signed_out, account);
+            .ensure_for_binding(true, visible, retry, withdraw, account);
         if let Some(job) = step.job {
             let task = cx.background_executor().spawn(async move { job.run() });
             cx.spawn(async move |this, cx| {
                 let done = task.await;
                 let _ = this.update(cx, |s, cx| {
-                    if expected.as_ref().is_some_and(|binding| {
-                        crate::features::cloud::account::binding_is_current(cx, binding)
-                    }) && s.core.finish(done)
-                    {
-                        if let Some((key, id)) = s.created.take() {
-                            s.core.select_organization(&key, &id);
-                        }
-                        cx.notify();
+                    let Some(binding) =
+                        expected.filter(|binding| super::account::binding_is_current(cx, binding))
+                    else {
+                        return;
+                    };
+                    if !super::account::capabilities(cx).cloud_computers {
+                        return;
                     }
+                    let Some(update) = s.core.apply(done) else {
+                        return;
+                    };
+                    if let Some((key, id)) = s.created.take() {
+                        s.core.select_organization(&key, &id);
+                    }
+                    if let Some(ticket) = update.retry {
+                        let delay = po_client::application::computers::cloud::projects::retry_delay(
+                            attempt,
+                        );
+                        let timer = cx.background_executor().timer(delay);
+                        cx.spawn(async move |this, cx| {
+                            timer.await;
+                            let _ = this.update(cx, |store, cx| {
+                                if store.core.retry_current(ticket)
+                                    && super::account::binding_is_current(cx, &binding)
+                                {
+                                    store.load(true, true, true, attempt.saturating_add(1), cx);
+                                }
+                            });
+                        })
+                        .detach();
+                    } else if s.core.project_memberships().is_some() {
+                        // Read the resulting projection after releasing this entity.
+                        cx.defer(move |cx| {
+                            super::catalog::memberships_changed(update.refresh_projects, cx)
+                        });
+                    }
+                    cx.notify();
                 });
             })
             .detach();

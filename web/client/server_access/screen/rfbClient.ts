@@ -1,7 +1,7 @@
 'use client';
 
 import { ticketSocket } from '../api';
-import type { ScreenSessionTicket } from '../../application/screen/ticket';
+import type { ScreenSessionTicket } from '../../bindings/screenTicket';
 import type { RfbCommand } from './keys';
 import type { ScreenDiagnostics } from './diagnostics';
 import {

@@ -5,10 +5,24 @@
 use crate::platform::videotoolbox;
 
 use crate::geometry::Rect;
+use crate::platform::screen::trace::PaintSample;
 use crate::platform::screen::{FramePayload, ScreenFrame};
 use gpui::{App, Bounds, Canvas, Corners, Pixels, RenderImage, canvas, point, px, size};
 use image::{Frame as ImageFrame, RgbaImage};
 use std::sync::Arc;
+
+impl PaintSample {
+    /// A successful GPUI draw submission, not a claim about display scanout.
+    fn painted(self, w: f32, h: f32, scale: f32, cx: &gpui::App) {
+        if let Some(fields) = self.measure(std::time::Instant::now(), w, h, scale) {
+            cx.background_executor()
+                .spawn(async move {
+                    crate::platform::diagnostics::info("screen.webrtc.sample", fields);
+                })
+                .detach();
+        }
+    }
+}
 
 /// A painted video surface ready for GPUI rendering and PNG snapshot capture.
 #[derive(Clone)]
@@ -144,7 +158,13 @@ impl ScreenSurface {
     }
 
     /// Paints the surface into `picture` (window coordinates) inside the element at `rect`.
-    pub fn paint(&self, rect: Rect, picture: Rect, radius: f32) -> Canvas<()> {
+    pub fn paint(
+        &self,
+        rect: Rect,
+        picture: Rect,
+        radius: f32,
+        sample: Option<PaintSample>,
+    ) -> Canvas<()> {
         let offset = point(px(picture.x - rect.x), px(picture.y - rect.y));
         let extent = size(px(picture.w), px(picture.h));
         match self {
@@ -152,19 +172,23 @@ impl ScreenSurface {
                 let image = image.clone();
                 canvas(
                     |_, _, _| {},
-                    move |bounds, _, window, _| {
+                    move |bounds, _, window, cx| {
                         let picture = Bounds {
                             origin: bounds.origin + offset,
                             size: extent,
                         };
-                        let _ = window.paint_image(
-                            bounds,
-                            picture,
-                            Corners::all(px(radius)),
-                            image,
-                            0,
-                            false,
-                        );
+                        if window
+                            .paint_image(bounds, picture, Corners::all(px(radius)), image, 0, false)
+                            .is_ok()
+                            && let Some(sample) = sample
+                        {
+                            sample.painted(
+                                f32::from(extent.width),
+                                f32::from(extent.height),
+                                window.scale_factor(),
+                                cx,
+                            );
+                        }
                     },
                 )
             }
@@ -173,12 +197,20 @@ impl ScreenSurface {
                 let pixel_buffer = buf.pixel_buffer();
                 canvas(
                     |_, _, _| {},
-                    move |bounds, _, window, _| {
+                    move |bounds, _, window, cx| {
                         let picture = Bounds {
                             origin: bounds.origin + offset,
                             size: extent,
                         };
                         window.paint_surface(picture, pixel_buffer.clone());
+                        if let Some(sample) = sample {
+                            sample.painted(
+                                f32::from(extent.width),
+                                f32::from(extent.height),
+                                window.scale_factor(),
+                                cx,
+                            );
+                        }
                     },
                 )
             }

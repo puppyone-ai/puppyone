@@ -2,7 +2,7 @@
 
 import { useDeployment } from '@/contexts/Deployment';
 import { overviewEnabled } from './overview';
-import type { WorkspaceLocation } from '@/features/workspace/navigation/routes';
+import type { WorkspaceLocation } from '@/contexts/workspace/navigation/routes';
 
 import React, {
   createContext,
@@ -34,7 +34,6 @@ import { useAdeNavigation } from './useAdeNavigation';
 import { useAuth } from '@/contexts/AccountProvider';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { useCloudAppearanceSync } from './appearanceSync';
-import { refreshProjects } from '@/lib/hooks/useData';
 import { deleteProject } from '@/client/application/projects/catalog';
 import type { OrgMember, OrganizationInfo } from '@/client/application/projects/organizations';
 import type { AdeLibraryStore, AdeLibraryState } from './libraryStore';
@@ -613,10 +612,9 @@ export function AdeRuntimeProvider({
       const leaving = home.getSnapshot().view === 'computer' && library.getSnapshot().active.projectId === projectId;
       library.removeMachine(projectId);
       if (leaving) goHome();
-      await refreshProjects(targetOrgId, userId);
       await refreshProjectList();
     },
-    [goHome, home, library, machines, refreshProjectList, userId],
+    [goHome, home, library, machines, refreshProjectList],
   );
 
   const value = useMemo<AdeRuntimeContextValue>(

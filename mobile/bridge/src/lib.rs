@@ -108,7 +108,9 @@ impl std::fmt::Display for MobileError {
 impl std::error::Error for MobileError {}
 
 pub(crate) struct Shared {
-    deployment: Mutex<auth::deployment::DeploymentCapabilities>,
+    deployment: po_client::application::deployment::DeploymentMonitor,
+    // Revoking either directory must leave the other transport running.
+    personal_connections: Mutex<po_client::application::computers::access::ComputerAccess>,
     pub broker: Arc<Broker>,
     pub events: Arc<dyn MobileEvents>,
     pub places: Mutex<places::State>,
@@ -125,7 +127,7 @@ impl Shared {
     }
 
     fn capabilities(&self) -> auth::deployment::DeploymentCapabilities {
-        *self.deployment.lock().unwrap()
+        self.deployment.current().capabilities()
     }
 }
 
@@ -167,13 +169,16 @@ impl Mobile {
             }
         }
         let environment = auth::Environment::from_packaged(cloud_config.as_bytes()).map_err(|_| MobileError::Configuration)?;
-        let deployment = Mutex::new(environment.initial_capabilities());
         let (broker, browser) = Broker::native(environment).map_err(|e| match e {
             auth::Error::Unsupported => MobileError::SecureStorage,
             other => MobileError::Failed { reason: format!("{other:?}") },
         })?;
+        let deployment = po_client::application::deployment::DeploymentMonitor::start_on(
+            &broker, runtime::get().handle(),
+        );
         let shared = Arc::new(Shared {
             deployment,
+            personal_connections: Mutex::default(),
             broker,
             events,
             places: Mutex::new(places::State::default()),
@@ -181,9 +186,9 @@ impl Mobile {
             agents: agents::AgentsCore::new(Pace::REAL),
         });
         let weak_shared = Arc::downgrade(&shared);
-        shared.agents.set_access_provider(Arc::new(move || {
+        shared.agents.set_access_provider(Arc::new(move |project| {
             let s = weak_shared.upgrade()?;
-            agents::capture_access(&s)
+            agents::capture_access(&s, project)
         }));
         account::start(&shared, browser);
         Ok(Arc::new(Self { shared }))
@@ -214,7 +219,7 @@ impl Mobile {
         self.shared.places().load.clone()
     }
     pub fn spaces(&self) -> Vec<SpaceInfo> {
-        self.shared.places().spaces.clone()
+        if self.shared.directories().cloud() { self.shared.places().spaces.clone() } else { Vec::new() }
     }
     pub fn machine_snapshot(&self) -> MachineSnapshot {
         personal::snapshot(&self.shared)
@@ -224,7 +229,7 @@ impl Mobile {
         personal::catalog(self.shared.clone()).await
     }
     pub fn computers(&self) -> Vec<ComputerInfo> {
-        self.shared.places().computers.clone()
+        if self.shared.directories().cloud() { self.shared.places().computers.clone() } else { Vec::new() }
     }
     /// Older clients create in the default organization only.
     pub async fn create_computer(
@@ -316,12 +321,14 @@ impl Mobile {
     /// Saved versions, newest first: the first page, or one more when `more`.
     pub async fn versions(&self, computer_id: String, more: bool) -> Result<VersionList, MobileError> {
         let s = self.shared.clone();
-        blocking(move || files::versions(&s, &computer_id, more)).await
+        let project = files::history_project(&s, &computer_id)?;
+        blocking(move || files::versions_for(&s, &computer_id, more, project)).await
     }
     /// One saved version with the files it changed.
     pub async fn version(&self, computer_id: String, version_id: String) -> Result<VersionInfo, MobileError> {
         let s = self.shared.clone();
-        blocking(move || files::version(&s, &computer_id, &version_id)).await
+        let project = files::history_project(&s, &computer_id)?;
+        blocking(move || files::version_for(&s, &computer_id, &version_id, project)).await
     }
 
     // MARK: screen

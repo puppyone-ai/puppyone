@@ -109,9 +109,15 @@ struct FolderSlot {
     open: tokio::sync::Mutex<Option<SlotEntry>>,
 }
 type Slot = Arc<FolderSlot>;
+
+/// The owner supplies the inventory reader for this account. The pool can
+/// revalidate before a dial without knowing how the Cloud lists computers.
+pub(crate) type InventoryReader = fn(&dyn AccessGateway) -> Result<Vec<Device>, ServerError>;
+
 /// The access side's connections, one per folder.
 pub struct ServerConnections {
     cloud: Arc<dyn AccessGateway>,
+    inventory: InventoryReader,
     lifetime: Cancellation,
     slots: Mutex<HashMap<String, Slot>>,
     // Folder UUIDs are immutable within a deployment and account. Keep the
@@ -122,12 +128,14 @@ pub struct ServerConnections {
     retry_delays: Vec<Duration>,
 }
 impl ServerConnections {
-    pub fn new(cloud: Arc<dyn AccessGateway>) -> Arc<Self> {
-        Self::scoped(cloud, Cancellation::default())
-    }
-    pub(crate) fn scoped(cloud: Arc<dyn AccessGateway>, lifetime: Cancellation) -> Arc<Self> {
+    pub(crate) fn scoped(
+        cloud: Arc<dyn AccessGateway>,
+        lifetime: Cancellation,
+        inventory: InventoryReader,
+    ) -> Arc<Self> {
         let servers = Arc::new(Self {
             cloud,
+            inventory,
             lifetime,
             slots: Mutex::default(),
             devices_by_folder: Mutex::default(),
@@ -188,7 +196,7 @@ impl ServerConnections {
 
     /// Dropping a blocked network operation alone does not stop a thread
     /// in a platform adapter. Ignore its result as soon as the owner leaves.
-    pub(crate) async fn while_active<T>(
+    async fn while_active<T>(
         &self,
         work: impl Future<Output = Result<T, ServerError>>,
     ) -> Result<T, ServerError> {
@@ -220,14 +228,15 @@ impl ServerConnections {
         })
         .await
     }
-    pub(crate) fn gateway(&self) -> Arc<dyn AccessGateway> {
-        self.cloud.clone()
+    /// A passive read cannot change existing routes. Its owner must first
+    /// check the directory ticket and sign-in binding.
+    pub(crate) async fn inventory(&self) -> Result<Vec<Device>, ServerError> {
+        self.blocking(self.inventory).await
     }
 
-    /// Recheck the owner catalog during connection setup. Passive discovery
-    /// uses the Application read and accepts the ticket before touching the pool.
+    /// Recheck the owner's inventory during connection setup.
     pub async fn catalog(&self) -> Result<Vec<Device>, ServerError> {
-        let devices = crate::application::computers::directory::read_inventory(self).await?;
+        let devices = self.inventory().await?;
         self.observe_catalog(&devices);
         Ok(devices)
     }

@@ -67,8 +67,8 @@ pub(super) async fn video(
     let mut connected = Some(connected);
     let media_ssrc = track.ssrc();
     let mut requests = KeyframeRequests::default();
-    requests.request(&peer, media_ssrc).await;
-
+    // A new track can already be delivering an intact IDR. Ask for
+    // recovery only on actual damage or a decode failure.
     // Keep the pending read alive across the reordering deadline.
     let incoming =
         futures_util::stream::unfold((track, vec![0u8; 2048]), |(track, mut buf)| async {
@@ -95,6 +95,7 @@ pub(super) async fn video(
                 if decode(&mut decoder, &data) {
                     window.decoded(start.elapsed());
                     if let Some(cb) = connected.take() {
+                        reports.first_decode(Instant::now());
                         cb();
                     }
                 } else {

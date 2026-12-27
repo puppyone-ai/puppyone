@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { memo, useEffect, useState, type ComponentProps } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ResponsiveWorkspaceProvider, useWorkspaceActions } from '@/features/workspace/responsive';
-import { createWorkspaceLayoutStore } from '@/features/workspace/layoutStore';
-import { DEFAULT_WORKSPACE_INPUT } from '@/features/workspace/paneLayout';
+import { ResponsiveWorkspaceProvider, useWorkspaceActions } from '@/contexts/workspace/responsive';
+import { createWorkspaceLayoutStore } from '@/contexts/workspace/layoutStore';
+import { DEFAULT_WORKSPACE_INPUT } from '@/contexts/workspace/paneLayout';
 import { DataWorkspaceSurface } from '@/features/files/components/DataWorkspaceSurface';
 
 const measurements = vi.hoisted(() => ({ editorRenders: 0, editorMounts: 0, editorUnmounts: 0, actionConsumerRenders: 0 }));

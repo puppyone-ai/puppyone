@@ -6,6 +6,20 @@ use crate::cloud_access::{
 };
 use serde_json::json;
 
+#[tokio::test]
+async fn passive_reads_and_dials_use_the_injected_inventory_and_obey_retirement() {
+    fn refuse(_: &dyn AccessGateway) -> Result<Vec<Device>, ServerError> {
+        Err(ServerError::new("access_denied"))
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let servers = ServerConnections::scoped(fake(dir.path().to_owned()), Cancellation::default(), refuse);
+    assert_eq!(servers.inventory().await.unwrap_err().code, "access_denied");
+    assert_eq!(servers.catalog().await.unwrap_err().code, "access_denied");
+    assert_eq!(servers.access(FOLDER).await.err().unwrap().code, "access_denied");
+    servers.retire();
+    assert_eq!(servers.catalog().await.unwrap_err().code, "cancelled");
+}
+
 #[test]
 fn old_and_new_catalogs_keep_same_name_paths_separate_without_implicit_home_access() {
     use super::super::testing::DEVICE;

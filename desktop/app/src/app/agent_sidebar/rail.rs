@@ -291,7 +291,7 @@ impl AgentSidebar {
         t: &Theme,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        if !crate::features::flags::cloud_compute_offered(cx) {
+        if !crate::features::flags::cloud_setup_visible(cx) {
             return div().id(id).hidden();
         }
         let group = SharedString::from(id);

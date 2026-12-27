@@ -1036,8 +1036,8 @@ pub(super) fn repository_ownership(
 
 /// The remotes as a person reviewed them: each name with its fetch and
 /// push URLs, in order.
-pub type Reviewed = Vec<(String, String, String)>;
-pub fn reviewed_remotes(root: &Path) -> Reviewed {
+pub(crate) type Reviewed = Vec<(String, String, String)>;
+pub(crate) fn reviewed_remotes(root: &Path) -> Reviewed {
     let mut remotes: Reviewed = Vec::new();
     for line in local(root, &["remote", "-v"]).unwrap_or_default().lines() {
         let mut parts = line.split_whitespace();
@@ -1064,7 +1064,7 @@ pub fn reviewed_remotes(root: &Path) -> Reviewed {
 /// every remote is still as it was reviewed — `puppyone` at the reviewed
 /// URL, the same push URLs, no other remote changed — checked again after
 /// the credential is forgotten, before the remote goes.
-pub fn detach(root: &Path, reviewed_url: &str, reviewed: &Reviewed) -> Result<(), PublishError> {
+pub(crate) fn detach(root: &Path, reviewed_url: &str, reviewed: &Reviewed) -> Result<(), PublishError> {
     let cli = Cli { helper: None };
     let _ownership = repository_ownership(&cli.identity(root)?.common_dir)?;
     let changed = || {

@@ -255,7 +255,7 @@ fn unwrap_envelope(mut value: Value) -> Value {
 }
 
 /// Reads `workspace.sandbox` from `GET /projects/{project_id}/workbench`.
-pub fn fetch_project_sandbox(
+pub(crate) fn fetch_project_sandbox(
     broker: &Broker,
     binding: &Binding,
     project_id: &str,
@@ -315,7 +315,7 @@ fn map_sandbox_error(error: auth::Error) -> SandboxError {
 }
 
 /// Sends `PUT /projects/{project_id}/workbench/sandbox` and parses the updated sandbox.
-pub fn update_project_sandbox(
+pub(crate) fn update_project_sandbox(
     broker: &Broker,
     binding: &Binding,
     project_id: &str,
@@ -366,7 +366,7 @@ pub struct SandboxTarget {
 impl SandboxTarget {
     /// Fetches a Cloud Computer's sandbox descriptor without opening or waking
     /// its workspace lease, so Home can inspect and connect its screen in place.
-    pub fn fetch(
+    pub(crate) fn fetch(
         broker: Arc<Broker>,
         binding: Binding,
         project: String,

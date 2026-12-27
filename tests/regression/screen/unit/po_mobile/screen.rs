@@ -41,7 +41,8 @@ fn make_screen(
     async_channel::Receiver<ScreenCommand>,
 ) {
     let shared = Arc::new(Shared {
-        deployment: std::sync::Mutex::new(
+        personal_connections: std::sync::Mutex::default(),
+        deployment: po_client::application::deployment::DeploymentMonitor::fixture(
             po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
@@ -52,7 +53,9 @@ fn make_screen(
     });
     let events = RecordingScreenEvents::new();
     let (tx, rx) = async_channel::bounded::<ScreenCommand>(64);
+    let project = shared.places().project_lease("comp-1").unwrap();
     let inner = Arc::new(Inner {
+        project,
         login: LoginScope::capture(&shared.broker).unwrap(),
         input_enabled: AtomicBool::new(false),
         personal: None,
@@ -101,7 +104,8 @@ fn only_an_explicit_target_denial_reports_screen_off() {
 fn open_requires_signed_in_account() {
     let (broker, _browser, _control) = sign_in_fixture();
     let shared = Arc::new(Shared {
-        deployment: std::sync::Mutex::new(
+        personal_connections: std::sync::Mutex::default(),
+        deployment: po_client::application::deployment::DeploymentMonitor::fixture(
             po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
@@ -323,6 +327,26 @@ fn mobile_picker_keeps_a_single_alternative_after_unplug_and_numbers_the_active_
 }
 
 #[test]
+fn withdrawing_one_project_retires_queued_frames_and_stops_input_until_a_new_takeover() {
+    let (broker, _browser) = account_fixture();
+    let (screen, _, rx) = make_screen(broker, false);
+    let sink = Sink(screen.inner.clone(), 1);
+    let frame = ScreenFrame { width: 1, height: 1, bgra: vec![0, 0, 0, 255] };
+    sink.publish(frame.clone());
+    assert!(screen.enable_input(true));
+    crate::places::clear(&screen.inner.shared);
+    screen.key(true, 65);
+    assert!(rx.try_recv().is_err());
+    assert!(!screen.accepts_frame(1));
+    assert!(screen.take_frame().is_none());
+    sink.publish(frame);
+    assert!(screen.take_frame().is_none());
+    assert!(!screen.can_control());
+    assert_eq!(screen.state(), ScreenState::Unavailable);
+    assert!(!screen.enable_input(true));
+}
+
+#[test]
 fn same_user_relogin_invalidates_the_cloud_screen_before_the_ui_notification() {
     let (broker, _browser) = account_fixture();
     let (screen, _, rx) = make_screen(broker.clone(), false);
@@ -472,10 +496,10 @@ fn no_decoder_cannot_make_a_personal_screen_use_a_cloud_ticket() {
         ),
         Err(MobileError::Configuration)
     ));
-    let mut flags = shared.deployment.lock().unwrap();
+    let mut flags = shared.capabilities();
     flags.cloud_screen = false;
     flags.screen_relay = false;
-    drop(flags);
+    shared.deployment.set_fixture(flags);
     for id in ["project", "device:registered"] {
         let result = open(
             shared,
@@ -534,12 +558,14 @@ fn cloud_player_tries_video_first_and_falls_back_with_new_admission_only_if_supp
             }),
         );
         let cancel = Cancellation::default();
-        let target = SandboxTarget::fetch(
+        use po_client::application::computers::cloud::project::{CloudProject, ScreenLookup};
+        let target = CloudProject::new(
             broker.clone(),
             broker.signed_in_binding().unwrap(),
             "proj-1".into(),
-            &cancel,
+            cancel.clone(),
         )
+        .screen(ScreenLookup::Inspect)
         .unwrap();
         let (mut screen, changed, _rx) = make_screen(broker, true);
         if decoder {

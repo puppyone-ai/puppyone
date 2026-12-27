@@ -15,7 +15,7 @@ const server = new Set([
   'app/auth/callback/route', 'app/auth/confirm/route',
 ]);
 const internal = new Set([
-  'client/application/login', 'client/application/files/session',
+  'client/application/files/session',
   'client/application/files/workspace', 'client/application/personal/admission',
 ]);
 const auth = new Set([
@@ -33,7 +33,7 @@ const network = new Set([
   'fetch', 'XMLHttpRequest', 'WebSocket', 'WebSocketStream', 'RTCPeerConnection',
   'webkitRTCPeerConnection', 'EventSource', 'WebTransport', 'sendBeacon',
 ]);
-const sensitive = /^(?:client\/(?:browser|bindings)\/|client\/(?:server_access|cloud_access)\/(?:api|shared)$|packages\/.*-wasm\/)/;
+const sensitive = /^(?:client\/(?:browser|bindings)\/|client\/cloud_access\/account$|client\/(?:server_access|cloud_access)\/(?:api|shared)$|packages\/.*-wasm\/)/;
 const sdk = /^(?:@supabase\/|supabase(?:\/|$))/;
 const transports = /^(?:(?:node:)?(?:https?|net|tls|dgram|http2)|undici|axios|ky|got|ws|isomorphic-ws|socket\.io-client|cross-fetch|node-fetch|whatwg-fetch|isomorphic-fetch|eventsource|graphql-request)(?:\/|$)/;
 const product = /^(?:client(?:\/|$)|packages\/(?:client-wasm|ssh-wasm|cloud-core)(?:\/|$)|@puppyone\/cloud-core(?:\/|$)|config\/api$)/;
@@ -57,6 +57,10 @@ function importsValue(node, name) {
 }
 
 function directoryImport(from, target, node) {
+  if (target === 'swr' && !(node.importClause?.name && !node.importClause.namedBindings)
+      && importsValue(node, 'mutate')) return 'use the current login’s SWR provider';
+  if (target === 'client/application/projects/catalog' && from !== 'lib/hooks/useData'
+      && importsValue(node, 'getProjects')) return 'use the shared project directory';
   const catalog = 'features/ade/store/useComputerCatalog';
   const personal = 'features/ade/store/usePersonalComputers';
   if (['lib/deployment', 'client/application/deployment'].includes(target) && from !== 'contexts/Deployment') {
@@ -89,11 +93,48 @@ function peerAdapter(from, target, node) {
     && selection.elements.every(item => ['createPeer', 'peerSupported'].includes((item.propertyName ?? item.name).text));
 }
 
-function clientImport(from, target, node) {
+function clientDirection(from, target) {
   if (ui.test(target) || server.has(target)) return 'Client must not depend on views or Next server routes';
+  const adapter = /^client\/(?:browser|bindings)\//.test(from);
+  const access = /^client\/(?:server_access|cloud_access)(?:\/|$)/;
+  if ((adapter || access.test(from)) && (target === 'client/application' || target.startsWith(application))) {
+    return 'Application owns orchestration, pass the data or a scoped operation down';
+  }
+  if (adapter && access.test(target)) return 'adapters must not import Access';
+  if (access.test(from) && access.test(target) && target.split('/')[1] !== from.split('/')[1]) {
+    return 'Application coordinates services';
+  }
+}
+
+function accountImport(from, target, node) {
+  if (target === 'client/cloud_access/account' && from !== 'client/application/account/index') {
+    return 'account setup belongs to Application';
+  }
+  if (target === 'client/bindings/account' && from !== 'client/cloud_access/account'
+      && from !== 'client/browser/credentials' && !from.startsWith('client/browser/account/')) {
+    return 'only account adapters admit SDK operations';
+  }
+  if (target === 'client/bindings/api' && from !== 'client/cloud_access/account'
+      && (importsValue(node, 'initializeSignIn') || importsValue(node, 'signInMethods'))) {
+    return 'login operations belong to the account adapter';
+  }
+}
+
+function credentialImport(from, target, node) {
+  if (target === 'client/bindings/loginLease' && from !== 'client/browser/credentials'
+      && (importsValue(node, 'observeLogin') || importsValue(node, 'retireLogin'))) {
+    return 'only the credential adapter may replace a login';
+  }
+  if (target.startsWith('client/browser/account/') && !from.startsWith('client/browser/account/')
+      && !(from === 'client/cloud_access/account' && target === 'client/browser/account/login')) {
+    return 'account SDK calls belong to Cloud Access';
+  }
   if (target === 'client/browser/credentials' && !from.startsWith('client/browser/')) {
     return 'credentials stay in browser adapters';
   }
+}
+
+function transportImport(from, target, node) {
   if (/^client\/browser\/(?:http|transfers|realtime)$/.test(target)
       && !/^client\/(?:browser|bindings)\//.test(from)
       && !peerAdapter(from, target, node)) {
@@ -102,10 +143,13 @@ function clientImport(from, target, node) {
   if (from.startsWith(application) && /^client\/bindings\/(?:api|realtime|transfers|operations)$/.test(target)) {
     return 'select Cloud Access or Server Access first';
   }
-  if (/^client\/(?:server_access|cloud_access)\//.test(from) && target.startsWith('client/')
-      && target.split('/')[1] === (from.startsWith('client/server_access/') ? 'cloud_access' : 'server_access')) {
-    return 'Application coordinates services';
-  }
+}
+
+function clientImport(from, target, node) {
+  return clientDirection(from, target)
+    ?? accountImport(from, target, node)
+    ?? credentialImport(from, target, node)
+    ?? transportImport(from, target, node);
 }
 
 function checkImport(from, target, node) {

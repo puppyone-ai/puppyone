@@ -2,9 +2,9 @@
 
 import { use, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { returnToFiles } from '@/features/workspace/navigation/routes';
+import { returnToFiles } from '@/contexts/workspace/navigation/routes';
 import { PageLoading } from '@/components/loading';
-import { useProjectSession, useSessionValue } from '@/features/workspace/session';
+import { useProjectSession, useSessionValue } from '@/contexts/workspace/session';
 
 /**
  * Compatibility adapter for bookmarks and older in-product links.

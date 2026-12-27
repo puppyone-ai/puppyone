@@ -8,7 +8,7 @@ function files(directory: string): string[] {
     ? files(resolve(directory, entry.name)) : /\.tsx?$/.test(entry.name) ? [resolve(directory, entry.name)] : []);
 }
 it('extracted business domains cannot depend on Next route entry modules', () => {
-  for (const path of files(resolve('features'))) {
+  for (const path of [...files(resolve('features')), ...files(resolve('contexts/workspace'))]) {
     const source = readFileSync(path, 'utf8');
     expect(source, path).not.toMatch(/(?:from|import\s*\()\s*['"][^'"]*(?:@\/app\/|\/app\/|page\.tsx|layout\.tsx)/);
   }
@@ -31,7 +31,7 @@ it('the project layout is the single persistent auxiliary-sidebar owner', () => 
   for (const view of ['history', 'access']) expect(readFileSync(resolve(project, view, 'page.tsx'), 'utf8')).not.toContain('<ProjectChatSidebar');
   expect(readFileSync(resolve(project, 'access/page.tsx'), 'utf8')).not.toContain('<ProjectsHeader');
   expect(readFileSync(resolve('components/ProjectsHeader.tsx'), 'utf8')).not.toContain("['access', 'Access'");
-  expect(readFileSync(resolve('features/workspace/session.tsx'), 'utf8')).not.toContain('create<ProjectSession>');
+  expect(readFileSync(resolve('contexts/workspace/session.tsx'), 'utf8')).not.toContain('create<ProjectSession>');
 });
 
 it('the avatar opens global settings without a duplicate rail settings button', () => {
@@ -47,7 +47,7 @@ it('the avatar opens global settings without a duplicate rail settings button', 
 });
 
 it('workspace features delegate navigation instead of maintaining a second history router', () => {
-  for (const path of files(resolve('features'))) {
+  for (const path of [...files(resolve('features')), ...files(resolve('contexts/workspace'))]) {
     const source = readFileSync(path, 'utf8');
     expect(source, path).not.toMatch(/history\.(?:pushState|replaceState)|addEventListener\(['"]popstate/);
     if (!path.includes('/workspace/navigation/')) {

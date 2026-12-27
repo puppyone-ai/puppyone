@@ -15,12 +15,7 @@ mod previews;
 mod session;
 mod ui;
 
-use po_client::cloud_access::{
-    account::{Cancellation, model::Binding},
-    computers::sandbox::{
-        CloudSandbox, SandboxError, SandboxSettings, SandboxTarget, ScreenAvailability,
-    },
-};
+use crate::platform::{screen::WEBRTC_LABEL, views::screen::ScreenSurface};
 use crate::{
     features::{
         computer_mode, flags,
@@ -35,17 +30,22 @@ use crate::{
 use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
 use input::{InputState, map_pointer};
+use po_client::cloud_access::{
+    account::{Cancellation, model::Binding},
+    computers::sandbox::{
+        CloudSandbox, SandboxError, SandboxSettings, SandboxTarget, ScreenAvailability,
+    },
+};
+use po_client::server_access::screen::stream::{ScreenCommand, StreamStats};
 use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
 };
-use po_client::server_access::screen::stream::{ScreenCommand, StreamStats};
 pub use ui::ScreenState;
 use ui::{
     glyph,
     motion::{self, Place, Pose, ScreenMotion, Shown},
 };
-use crate::platform::{screen::WEBRTC_LABEL, views::screen::ScreenSurface};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenEvent {
@@ -134,6 +134,7 @@ pub struct MachineScreen {
     transport: Option<ActiveTransport>,
     fallback_note: Option<&'static str>,
     stream_stats: StreamStats,
+    screen_trace: Option<crate::platform::screen::trace::Trace>,
     fps_window_start: Instant,
     fps_frames: u32,
     fps: u32,
@@ -260,6 +261,7 @@ impl MachineScreen {
             transport: None,
             fallback_note: None,
             stream_stats: StreamStats::default(),
+            screen_trace: None,
             fps_window_start: Instant::now(),
             fps_frames: 0,
             fps: 0,
@@ -732,6 +734,9 @@ impl MachineScreen {
                     "{:.1} Mbps",
                     f64::from(self.stream_stats.received_kbps) / 1000.0
                 ));
+            }
+            if let Some(rtt) = self.stream_stats.input_rtt_us {
+                parts.push(format!("{:.1} ms RTT", f64::from(rtt) / 1000.));
             }
             if self.stream_stats.loss_permille > 0 {
                 parts.push(format!(

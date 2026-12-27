@@ -5,6 +5,7 @@ use crate::{application::computers as machine, cloud_access as cloud};
 #[path = "../../../../tests/regression/workspace/live/po_client/application/workspace/acceptance.rs"]
 mod e2e_live_tests;
 pub mod files_browser;
+pub mod publication;
 pub use po_contracts::workspace::contracts;
 mod file_window;
 pub(crate) mod local;

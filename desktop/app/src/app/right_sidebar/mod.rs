@@ -104,7 +104,10 @@ pub(super) enum SidebarEvent {
     /// A Changes operation failed, or its failure was dismissed.
     GitFailure,
     /// Permanent delete confirmation requested from a Cloud Computer's inline Settings.
-    DeleteCloudComputer { project_id: String, name: String },
+    DeleteCloudComputer {
+        management: crate::features::cloud::Management,
+        name: String,
+    },
     /// The Screen tab on Home's temporary file view points to the chat machine.
     FocusChatScreen,
     /// Drawer or History closed itself: the window takes the focus back.
@@ -278,9 +281,9 @@ impl RightSidebar {
             ContextDrawerEvent::OpenProjectSettings => {
                 cx.emit(SidebarEvent::OpenSettings(Page::Project))
             }
-            ContextDrawerEvent::DeleteCloudComputer { project_id, name } => {
+            ContextDrawerEvent::DeleteCloudComputer { management, name } => {
                 cx.emit(SidebarEvent::DeleteCloudComputer {
-                    project_id: project_id.clone(),
+                    management: management.clone(),
                     name: name.clone(),
                 });
             }

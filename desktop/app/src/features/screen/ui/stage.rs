@@ -8,16 +8,16 @@ use crate::geometry::Rect;
 use crate::theme::visuals;
 use crate::{
     features::{
-        screen::{MachineScreen, ScreenLayout, StreamPhase},
         computer_mode,
+        screen::{MachineScreen, ScreenLayout, StreamPhase},
     },
     localization::{t as tr, tf},
     theme::{self, metric},
     ui::components::Icon,
 };
-use po_client::cloud_access::computers::sandbox::{SandboxSettings, ScreenAvailability};
 use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
+use po_client::cloud_access::computers::sandbox::{SandboxSettings, ScreenAvailability};
 use std::time::Instant;
 
 /// A stage button: label key, icon, primary, and what it does.
@@ -189,7 +189,19 @@ impl MachineScreen {
             && let Some(shot) = pose.picture(fw, fh)
         {
             live_viewport = live_viewport
-                .child(surface.paint(rect, shot, radius).absolute().inset_0())
+                .child(
+                    surface
+                        .paint(
+                            rect,
+                            shot,
+                            radius,
+                            self.screen_trace
+                                .as_ref()
+                                .map(|t| t.sample(self.stream_stats, (fw, fh))),
+                        )
+                        .absolute()
+                        .inset_0(),
+                )
                 .when(shutter_alpha > 0.005, |d| {
                     d.child(
                         div()
@@ -316,8 +328,8 @@ impl MachineScreen {
                     }
                     Some(po_client::application::screen::ScreenFailure::Caller(error)) => {
                         use po_client::{
-                            server_access::files::Availability,
                             cloud_access::authorization::caller_failure,
+                            server_access::files::Availability,
                         };
                         Availability::of(&caller_failure(error))
                             .access_key()
@@ -325,8 +337,8 @@ impl MachineScreen {
                     }
                     Some(po_client::application::screen::ScreenFailure::Signaling(error)) => {
                         use po_client::{
-                            server_access::files::Availability,
                             cloud_access::authorization::auth_failure,
+                            server_access::files::Availability,
                         };
                         let failure = auth_failure(&error);
                         Availability::of(&failure)

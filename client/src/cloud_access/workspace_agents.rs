@@ -252,11 +252,13 @@ impl Client {
             .map(str::to_owned)
             .ok_or(Error::Invalid("agent link"))
     }
-    pub fn links(&self, project: &str) -> Result<Inventory> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn links(&self, project: &str) -> Result<Inventory> {
         let path = format!("/projects/{}/agent-links", segment(project)?);
         decode(self.send(Method::GET, path, None)?, "agent links")
     }
-    pub fn sessions(&self, project: &str) -> Result<Vec<Session>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn sessions(&self, project: &str) -> Result<Vec<Session>> {
         let path = format!("/projects/{}/access/sessions", segment(project)?);
         decode(self.send(Method::GET, path, None)?, "agent sessions")
     }

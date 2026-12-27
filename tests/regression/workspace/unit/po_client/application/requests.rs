@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn retired_services_are_unreachable_even_under_new_operation_names() {
+    let registry = catalog();
+    for (name, Spec(_, path, _)) in registry.cloud.iter().chain(registry.server.iter()) {
+        assert!(
+            !path.split('/').any(|segment| matches!(
+                segment,
+                "synchronize" | "sandbox-endpoints" | "conflicts"
+            )),
+            "retired service in {name}: {path}"
+        );
+    }
+    assert_eq!(
+        plan("imports.providers", &[], "").unwrap().endpoint,
+        "/api/v1/imports/providers"
+    );
+}
+
+#[test]
 fn every_operation_has_one_owner_a_known_adapter_and_a_fixed_destination() {
     let registry = catalog();
     let mut seen = std::collections::HashSet::new();

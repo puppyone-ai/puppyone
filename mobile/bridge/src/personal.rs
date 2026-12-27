@@ -78,11 +78,9 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
         return Ok(Vec::new());
     }
     let account = shared.broker.signed_in_binding().ok_or_else(unavailable)?;
-    let servers = shared
-        .agents
-        .current_access()
-        .ok_or_else(unavailable)?
-        .servers;
+    let servers = shared.personal_connections.lock().unwrap()
+        .connections(&shared.broker, &account)
+        .ok_or_else(unavailable)?;
     // UniFFI's executor need not have a Tokio runtime.
     let pool = servers.clone();
     let revision = {
@@ -104,7 +102,7 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
                 .and_then(|r| r.map_err(DirectoryFailure::from));
             let next = {
                 let mut state = shared.places();
-                if shared.broker.signed_in_binding().as_ref() != Some(&account) {
+                if !shared.directories().personal() || shared.broker.signed_in_binding().as_ref() != Some(&account) {
                     return Err(unavailable());
                 }
                 let again = state
@@ -119,13 +117,19 @@ pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerI
         }
     }
     let state = shared.places();
-    if !state.belongs_to(&account) || state.peers.failure.is_some() {
+    if !shared.directories().personal() || !state.belongs_to(&account) || state.peers.failure.is_some() {
         return Err(unavailable());
     }
     Ok(project(&shared, &account, &servers, &state))
 }
 
 pub(crate) fn refresh(shared: &Arc<Shared>) {
+    if !shared.directories().personal() {
+        shared.places().peers.reset();
+        shared.personal_connections.lock().unwrap().clear();
+        shared.events.changed(crate::Change::Computers);
+        return;
+    }
     let s = shared.clone();
     crate::runtime::get().spawn(async move {
         let _ = catalog(s).await;
@@ -169,20 +173,23 @@ pub struct MachineSnapshot {
 
 pub(crate) fn snapshot(shared: &Arc<Shared>) -> MachineSnapshot {
     let binding = shared.broker.signed_in_binding();
-    let access = shared.agents.current_access();
+    let directories = shared.directories();
+    let enabled = directories.personal();
+    let servers = binding.as_ref().filter(|_| enabled).and_then(|account| {
+        shared.personal_connections.lock().unwrap().connections(&shared.broker, account)
+    });
     let state = shared.places();
-    let enabled = shared.directories().personal();
-    let personal = match (binding, access) {
-        (Some(account), Some(access)) if enabled && state.belongs_to(&account) => {
-            project(shared, &account, &access.servers, &state)
+    let personal = match (binding, servers) {
+        (Some(account), Some(servers)) if state.belongs_to(&account) => {
+            project(shared, &account, &servers, &state)
         }
         _ => vec![],
     };
     MachineSnapshot {
-        cloud: state.computers.clone(),
+        cloud: if directories.cloud() { state.computers.clone() } else { Vec::new() },
         personal,
         personal_issue: state.peers.failure.filter(|_| enabled).map(Into::into),
-        personal_loaded: !enabled || state.peers.loaded,
+        personal_loaded: if enabled { state.peers.loaded } else { shared.deployment.current().snapshot.is_some() },
     }
 }
 
@@ -250,7 +257,7 @@ impl SharedFolder {
         let shared = self
             .owner
             .upgrade()
-            .filter(|s| s.broker.signed_in_binding().as_ref() == Some(&self.account))
+            .filter(|s| s.directories().personal() && s.broker.signed_in_binding().as_ref() == Some(&self.account))
             .ok_or_else(unavailable)?;
         shared
             .places()
@@ -354,9 +361,12 @@ impl SharedFolder {
     pub async fn sessions(self: Arc<Self>) -> Result<PersonalHistoryPage, MobileError> {
         blocking(move || {
             let client = self.agent_client()?;
-            let result = client.projects_for_grant(self.is_home, Vec::new());
+            let grant = po_client::application::chat::directory::DirectoryGrant::for_share(
+                self.is_home, self.name.clone(),
+            );
+            let result = grant.subscribe(&client, Vec::new());
             self.current(Capability::Agent)?;
-            let (mut snapshot, _) = result.map_err(|e| {
+            let (snapshot, _) = result.map_err(|e| {
                 use po_contracts::agent::contract::session_port::SessionPortErrorCode::*;
                 match e.code {
                     Unauthorized | PermissionDenied => {
@@ -365,9 +375,6 @@ impl SharedFolder {
                     _ => MobileError::Failed { reason: e.message },
                 }
             })?;
-            if snapshot.is_single_folder() {
-                snapshot.projects[0].name = self.name.clone();
-            }
             Ok(project_page(&format!("device:{}", self.device), snapshot))
         })
         .await

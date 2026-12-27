@@ -13,6 +13,7 @@ use po_client::cloud_access::organizations::SPACE_NAME_MAX;
 
 /// The dialog's name field and what it is doing.
 pub(super) struct CreateSpace {
+    login: po_client::cloud_access::account::model::Binding,
     pub name: Entity<TextInput>,
     pub busy: bool,
     pub failed: bool,
@@ -23,11 +24,15 @@ impl WindowCloud {
         if self.create_space.is_some() {
             return;
         }
+        let Some((_, login)) = crate::features::cloud::account::broker_and_binding(cx) else {
+            return;
+        };
         let name = cx.new(|cx| TextInput::new("", false, SPACE_NAME_MAX, window, cx));
         cx.observe(&name, |_, _, cx| cx.notify()).detach();
         // `data-desktop-dialog-initial-focus`: the name.
         name.read(cx).focus_handle(cx).focus(window, cx);
         self.create_space = Some(CreateSpace {
+            login,
             name,
             busy: false,
             failed: false,
@@ -49,30 +54,40 @@ impl WindowCloud {
             return;
         };
         let name = state.name.read(cx).text().trim().to_owned();
-        let Some(client) = crate::features::cloud::services_client(cx) else {
-            return;
-        };
         if name.is_empty() || state.busy {
             return;
         }
-        state.busy = true;
-        state.failed = false;
-        let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
+        let Some((broker, binding)) = crate::features::cloud::account::broker_and_binding(cx)
+            .filter(|(_, login)| login == &state.login)
+        else {
+            self.close_create_space(cx);
             return;
         };
-        let task = cx.background_spawn(async move { client.create_space(&name) });
+        state.busy = true;
+        state.failed = false;
+        let login = binding.clone();
+        let task = cx.background_spawn(async move {
+            po_client::application::account::spaces::Space::create(&broker, &login, &name)
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
+                if s.create_space
+                    .as_ref()
+                    .is_none_or(|current| current.login != binding)
+                {
+                    return;
+                }
                 if !crate::features::cloud::account::binding_is_current(cx, &binding) {
-                    s.close_create_space(cx);
+                    s.create_space = None;
+                    s.close_dialog(DialogKey::CreateSpace, cx);
                     return;
                 }
                 match result {
                     Ok(space) => {
                         s.create_space = None;
                         s.close_dialog(DialogKey::CreateSpace, cx);
-                        cx.emit(CloudEvent::SpaceCreated(space.id));
+                        cx.emit(CloudEvent::SpaceCreated(space));
                     }
                     Err(_) => {
                         if let Some(state) = s.create_space.as_mut() {

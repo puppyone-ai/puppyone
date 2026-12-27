@@ -1,4 +1,4 @@
-import { currentLogin } from '../application/login';
+import { currentLogin } from './loginLease';
 import { execute, readyPlan, type Plan } from './operations';
 import type { CloudOperation, ServerOperation } from '@/packages/client-wasm/operations';
 import {

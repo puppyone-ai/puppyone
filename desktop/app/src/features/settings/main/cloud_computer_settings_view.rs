@@ -3,12 +3,10 @@
 //! `PUT /projects/{id}/workbench/sandbox`.
 use super::super::settings_workspace_surface::{SettingsEvent, SettingsWorkspaceSurface};
 use super::Page;
-use po_client::cloud_access::{
-    account::Cancellation,
-    computers::sandbox::{
-        CloudSandbox, SandboxError, SandboxSettings, fetch_project_sandbox, update_project_sandbox,
-    },
+use po_client::application::computers::cloud::project::{
+    CloudProject, ComputerSetting as SavingKey, ComputerSettings,
 };
+use po_client::cloud_access::computers::sandbox::{CloudSandbox, SandboxError};
 use crate::{
     features::cloud::account,
     localization::t as tr,
@@ -21,16 +19,10 @@ use gpui_kit::{
     component::Sizable as _,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SavingKey {
-    Stream,
-    IsolatedAgents,
-}
-
 #[derive(Default)]
 pub(in crate::features::settings) struct ComputerPage {
-    project: Option<String>,
-    sandbox: Option<CloudSandbox>,
+    scope: Option<CloudProject>,
+    loaded: Option<ComputerSettings>,
     saving: Option<SavingKey>,
     error: Option<SandboxError>,
     task: Option<Task<()>>,
@@ -39,46 +31,67 @@ pub(in crate::features::settings) struct ComputerPage {
     pub(super) banner_expanded: bool,
 }
 
-impl SettingsWorkspaceSurface {
-    pub(in crate::features::settings) fn load_cloud_computer(&mut self, cx: &mut Context<Self>) {
-        let Some(project) = self.cloud_project.clone() else {
-            self.computer_page = ComputerPage::default();
-            return;
-        };
-        let Some((broker, binding)) = account::broker_and_binding(cx) else {
-            self.computer_page = ComputerPage::default();
-            return;
-        };
-        if self.computer_page.project.as_deref() != Some(project.as_str()) {
-            self.computer_page.sandbox = None;
-            self.computer_page.banner_expanded = false;
+impl ComputerPage {
+    fn clear(&mut self) {
+        if let Some(scope) = self.scope.take() {
+            scope.retire();
         }
-        self.computer_page.project = Some(project.clone());
-        self.computer_page.saving = None;
-        self.computer_page.error = None;
+        self.task = None;
+        self.loaded = None;
+        self.saving = None;
+        self.error = None;
+    }
+}
 
-        let cancel = Cancellation::default();
+impl Drop for ComputerPage {
+    fn drop(&mut self) {
+        if let Some(scope) = &self.scope {
+            scope.retire();
+        }
+    }
+}
+
+impl SettingsWorkspaceSurface {
+    fn computer_active(&self, scope: &CloudProject, cx: &App) -> bool {
+        crate::features::flags::cloud_computer_settings_enabled(&self.preferences, cx)
+            && self.cloud_project.as_ref().is_some_and(|project| {
+                account::broker_and_binding(cx)
+                    .is_some_and(|(_, login)| scope.matches(&login, project))
+            })
+    }
+
+    pub(in crate::features::settings) fn follow_computer_account(&mut self, cx: &mut Context<Self>) {
+        if self.computer_page.scope.as_ref().is_some_and(|scope| self.computer_active(scope, cx)) {
+            return;
+        }
+        if self.page == Page::CloudComputer {
+            self.load_cloud_computer(cx);
+        } else {
+            self.computer_page.clear();
+        }
+        cx.notify();
+    }
+
+    pub(in crate::features::settings) fn load_cloud_computer(&mut self, cx: &mut Context<Self>) {
+        self.computer_page.clear();
+        self.computer_page.banner_expanded = false;
+        if !crate::features::flags::cloud_computer_settings_enabled(&self.preferences, cx) {
+            return;
+        }
+        let Some(project) = self.cloud_project.clone() else { return };
+        let Some((broker, binding)) = account::broker_and_binding(cx) else { return };
+        let scope = CloudProject::new(broker, binding, project, Default::default());
+        self.computer_page.scope = Some(scope.clone());
         self.computer_page.task = Some(cx.spawn(async move |this, cx| {
-            let fetched = cx
-                .background_executor()
-                .spawn({
-                    let project = project.clone();
-                    async move { fetch_project_sandbox(&broker, &binding, &project, &cancel) }
-                })
-                .await;
+            let worker = scope.clone();
+            let fetched = cx.background_spawn(async move { worker.settings() }).await;
             let _ = this.update(cx, |s, cx| {
-                if s.computer_page.project.as_deref() != Some(project.as_str()) {
+                if !s.computer_active(&scope, cx) {
                     return;
                 }
                 match fetched {
-                    Ok(sandbox) => {
-                        s.computer_page.sandbox = Some(sandbox);
-                        s.computer_page.error = None;
-                    }
-                    Err(_) => {
-                        s.computer_page.sandbox = Some(CloudSandbox::default());
-                        s.computer_page.error = Some(SandboxError::Failed);
-                    }
+                    Ok(settings) => s.computer_page.loaded = Some(settings),
+                    Err(err) => s.computer_page.error = Some(err),
                 }
                 cx.notify();
             });
@@ -86,63 +99,31 @@ impl SettingsWorkspaceSurface {
     }
 
     fn save_cloud_computer(&mut self, key: SavingKey, value: bool, cx: &mut Context<Self>) {
-        if self.computer_page.saving.is_some() || self.computer_page.sandbox.is_none() {
+        let Some(scope) = self.computer_page.scope.clone() else { return };
+        if self.computer_page.saving.is_some() || !self.computer_active(&scope, cx) {
             return;
         }
-        let Some(project) = self.cloud_project.clone() else {
-            return;
-        };
-        let Some((broker, binding)) = account::broker_and_binding(cx) else {
-            return;
-        };
-        let submitted = binding.clone();
+        let Some(project) = self.cloud_project.clone() else { return };
+        let Some(loaded) = self.computer_page.loaded.clone() else { return };
         self.computer_page.saving = Some(key);
         self.computer_page.error = None;
         cx.notify();
-
-        let patch = match key {
-            SavingKey::Stream => SandboxSettings {
-                screen_stream: Some(value),
-                ..Default::default()
-            },
-            SavingKey::IsolatedAgents => SandboxSettings {
-                isolated_agent_sandboxes: Some(value),
-                ..Default::default()
-            },
-        };
-        let cancel = Cancellation::default();
         self.computer_page.task = Some(cx.spawn(async move |this, cx| {
-            let result =
-                cx.background_executor()
-                    .spawn({
-                        let project = project.clone();
-                        async move {
-                            update_project_sandbox(&broker, &binding, &project, patch, &cancel)
-                        }
-                    })
-                    .await;
+            let result = cx.background_spawn(async move { loaded.update(key, value) }).await;
             let _ = this.update(cx, |s, cx| {
-                if s.computer_page.project.as_deref() != Some(project.as_str()) {
+                if !s.computer_active(&scope, cx) {
                     return;
                 }
                 s.computer_page.saving = None;
                 match result {
                     Ok(updated) => {
-                        s.computer_page.sandbox = Some(updated.clone());
-                        s.computer_page.error = None;
-                        cx.emit(SettingsEvent::CloudSandboxChanged {
-                            project,
-                            sandbox: updated,
-                        });
+                        let sandbox = updated.value().clone();
+                        s.computer_page.loaded = Some(updated);
+                        cx.emit(SettingsEvent::CloudSandboxChanged { project, sandbox });
                     }
                     Err(err) => {
                         s.computer_page.error = Some(err);
-                        if value
-                            && key == SavingKey::Stream
-                            && s.page == Page::CloudComputer
-                            && s.cloud_project.as_ref() == Some(&project)
-                            && account::broker_and_binding(cx).is_some_and(|(_, b)| b == submitted)
-                        {
+                        if value && key == SavingKey::Stream && s.page == Page::CloudComputer {
                             s.review_computer_billing(err, project, cx);
                         }
                     }
@@ -175,7 +156,7 @@ impl SettingsWorkspaceSurface {
     }
 
     pub(super) fn cloud_computer(&self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let sandbox = self.computer_page.sandbox.as_ref();
+        let sandbox = self.computer_page.loaded.as_ref().map(ComputerSettings::value);
         let show_screen = crate::features::flags::cloud_screen_enabled(&self.preferences, cx);
         let show_isolated_agents =
             crate::features::flags::isolated_agent_sandboxes_enabled(&self.preferences, cx);
@@ -342,7 +323,7 @@ impl SettingsWorkspaceSurface {
 
     #[cfg(test)]
     pub fn cloud_computer_state(&self) -> Option<(bool, bool, bool, bool)> {
-        let sandbox = self.computer_page.sandbox.as_ref()?;
+        let sandbox = self.computer_page.loaded.as_ref()?.value();
         Some((
             sandbox.desktop_enabled(),
             sandbox.stream_enabled(),

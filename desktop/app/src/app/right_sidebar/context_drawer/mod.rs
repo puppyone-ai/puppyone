@@ -50,7 +50,10 @@ pub(super) enum ContextDrawerEvent {
     OpenCloudComputerSettings,
     OpenPlanSettings,
     OpenProjectSettings,
-    DeleteCloudComputer { project_id: String, name: String },
+    DeleteCloudComputer {
+        management: crate::features::cloud::Management,
+        name: String,
+    },
     Collapse,
 }
 

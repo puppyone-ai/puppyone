@@ -108,7 +108,7 @@ pub(crate) fn run() {
         return;
     }
     if std::env::args().nth(1).as_deref() == Some(platform::build_identity::FLAG) {
-        po_platform::outputln!("{}", platform::build_identity::current().json());
+        po_platform::outputln!("{}", features::build_info::executable_identity());
         return;
     }
     // PuppyOne Server: no windows, its own state and lock. It owns this

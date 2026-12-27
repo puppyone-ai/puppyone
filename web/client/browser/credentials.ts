@@ -1,7 +1,7 @@
 import { createBrowserClient } from '@supabase/ssr';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { safeNext } from '@/lib/safeNext';
-import { currentLogin, observeLogin, retireLogin } from '../application/login';
+import { currentLogin, observeLogin, retireLogin } from '../bindings/loginLease';
 import { admitAccount } from '../bindings/account';
 
 let client: SupabaseClient | undefined;

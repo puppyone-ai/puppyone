@@ -68,6 +68,10 @@ def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.v
             raise ValueError(f'Info.plist {key} is {info.get(key)!r}, not {value!r}')
 
     embedded = report(app)
+    if ('personalComputersEnabled' in build_info
+            and (not isinstance(build_info['personalComputersEnabled'], bool)
+                 or embedded.get('personalComputersEnabled') is not build_info['personalComputersEnabled'])):
+        raise ValueError('Executable personal computer availability differs from build-info.json')
     for key in SHARED:
         if embedded.get(key) != build_info.get(key):
             raise ValueError(f'The packaged executable reports {key} {embedded.get(key)!r}, '

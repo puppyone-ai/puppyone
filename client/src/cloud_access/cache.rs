@@ -30,13 +30,16 @@ impl<V: Clone> Cache<V> {
             ttl,
         }
     }
-    /// `activateSession`: a different namespace clears the cache.
-    pub fn activate(&mut self, namespace: &str) {
-        if self.namespace.as_deref() != Some(namespace) {
-            self.namespace = Some(namespace.to_owned());
-            self.entries.clear();
-            self.order.clear();
+    /// Returns whether the login changed. Consumers with in-flight work
+    /// can invalidate it in the same step, without parsing resource keys.
+    pub fn activate(&mut self, namespace: &str) -> bool {
+        if self.namespace.as_deref() == Some(namespace) {
+            return false;
         }
+        self.namespace = Some(namespace.to_owned());
+        self.entries.clear();
+        self.order.clear();
+        true
     }
     fn touch(&mut self, key: &str) {
         if let Some(i) = self.order.iter().position(|k| k == key) {

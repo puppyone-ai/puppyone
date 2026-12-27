@@ -53,8 +53,10 @@ fn project(
         .collect()
 }
 
-pub fn list(broker: &Arc<Broker>) -> Result<Vec<AccessClient>, Error> {
-    let binding = broker.signed_in_binding().ok_or(Error::SessionChanged)?;
+pub(crate) fn list(broker: &Arc<Broker>, binding: &Binding) -> Result<Vec<AccessClient>, Error> {
+    if broker.signed_in_binding().as_ref() != Some(binding) {
+        return Err(Error::SessionChanged);
+    }
     let request = ApiRequest {
         idempotency_key: None,
         method: reqwest::Method::GET,
@@ -62,16 +64,16 @@ pub fn list(broker: &Arc<Broker>) -> Result<Vec<AccessClient>, Error> {
         query: vec![],
         body: None,
     };
-    let value = broker.request_scoped(&binding, &request, &Cancellation::default())?;
-    let own = client_identity(broker, &binding).existing_for(&binding.user);
-    if broker.signed_in_binding().as_ref() != Some(&binding) {
+    let value = broker.request_scoped(binding, &request, &Cancellation::default())?;
+    let own = client_identity(broker, binding).existing_for(&binding.user);
+    if broker.signed_in_binding().as_ref() != Some(binding) {
         return Err(Error::SessionChanged);
     }
-    project(value, &binding, own.as_ref().map(|o| o.device_id.as_str()))
+    project(value, binding, own.as_ref().map(|o| o.device_id.as_str()))
 }
 
 impl AccessClient {
-    pub fn revoke(&self, broker: &Arc<Broker>) -> Result<(), Error> {
+    pub(crate) fn revoke(&self, broker: &Arc<Broker>) -> Result<(), Error> {
         let binding = &self.binding;
         if self.current || broker.signed_in_binding().as_ref() != Some(binding) {
             return Err(Error::SessionChanged);

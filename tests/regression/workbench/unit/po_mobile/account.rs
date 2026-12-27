@@ -43,7 +43,8 @@ impl crate::MobileEvents for NoopEvents {
 
 fn shared_with(broker: Arc<po_client::cloud_access::account::Broker>) -> Shared {
     Shared {
-        deployment: std::sync::Mutex::new(
+        personal_connections: std::sync::Mutex::default(),
+        deployment: po_client::application::deployment::DeploymentMonitor::fixture(
             po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,

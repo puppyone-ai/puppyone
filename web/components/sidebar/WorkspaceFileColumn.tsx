@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
-import { useWorkspaceLayout, useWorkspacePane } from '@/features/workspace/layoutStore';
+import { useWorkspaceLayout, useWorkspacePane } from '@/contexts/workspace/layoutStore';
 import { ResizableSidebarColumn } from './ResizableSidebarColumn';
 
 const STORAGE_KEY = 'sidebar-width:explorer-sidebar:data';

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { WorkspaceLink as Link } from '@/features/workspace/navigation';
+import { WorkspaceLink as Link } from '@/contexts/workspace/navigation';
 import { Settings } from 'lucide-react';
 import { CHROME_LABEL_TYPOGRAPHY } from '@/lib/uiTypography';
 import styles from './ProjectHeaderBreadcrumbs.module.css';

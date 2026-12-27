@@ -14,6 +14,8 @@ use std::{
 #[derive(Default)]
 struct Script {
     answers: Mutex<HashMap<String, Value>>,
+    denied: std::sync::atomic::AtomicBool,
+    org_denied: std::sync::atomic::AtomicBool,
 }
 impl Script {
     fn answer(&self, path: &str, value: Option<Value>) {
@@ -26,6 +28,12 @@ impl Script {
     fn responder(self: &Arc<Self>) -> po_client::cloud_access::account::Responder {
         let script = self.clone();
         Arc::new(move |request| {
+            if (request.path == LISTING && script.denied.load(std::sync::atomic::Ordering::Relaxed))
+                || (request.path == "/organizations/"
+                    && script.org_denied.load(std::sync::atomic::Ordering::Relaxed))
+            {
+                return Err(po_client::cloud_access::account::Error::Http(403));
+            }
             script
                 .answers
                 .lock()
@@ -266,9 +274,31 @@ fn malformed_listing_keeps_rows_but_a_real_empty_list_removes_them(cx: &mut Test
         .advance_clock(std::time::Duration::from_secs(5));
     cx.run_until_parked();
     assert_eq!(ids(&f, cx), Some(vec![]));
-    assert!(!retryable_listing(
-        po_client::cloud_access::account::Error::Http(403)
-    ));
+    assert_eq!(ListingFailure::from(po_client::cloud_access::account::Error::Http(403)),
+        ListingFailure::Denied);
+}
+
+#[gpui::test]
+fn revoked_projects_leave_the_display_cache_and_a_later_outage_cannot_restore_them(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering;
+    let f = fixture(cx);
+    f.script.answer(LISTING, Some(listing(&["private"])));
+    ensure(&f, cx);
+    settle(cx, |cx| f.catalog.read(cx).fresh);
+    assert!(f.dir.path().join("cloud-project-catalog.v1.json").is_file());
+    f.script.denied.store(true, Ordering::Relaxed);
+    f.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+    settle(cx, |cx| f.catalog.read(cx).refresh_failed);
+    f.catalog.read_with(cx, |c, _| assert!(c.projects().is_empty()));
+    assert!(!f.dir.path().join("cloud-project-catalog.v1.json").exists());
+    f.script.denied.store(false, Ordering::Relaxed);
+    f.script.answer(LISTING, None);
+    f.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+    settle(cx, |cx| f.catalog.read(cx).refresh_failed);
+    f.catalog.read_with(cx, |c, _| assert!(c.projects().is_empty()));
+    f.script.answer(LISTING, Some(listing(&["current"])));
+    cx.executor().advance_clock(std::time::Duration::from_secs(3));
+    settle(cx, |cx| f.catalog.read(cx).projects().first().is_some_and(|entry| entry.id == "current"));
 }
 
 #[gpui::test]
@@ -465,4 +495,155 @@ fn revalidating_a_saved_session_keeps_the_directory_without_starting_a_request(
     assert!(cx.update(|cx| account::has_account(cx)));
     ensure(&f, cx);
     assert_eq!(ids(&f, cx).unwrap(), ["first"]);
+}
+
+#[gpui::test]
+fn deployment_withdrawal_clears_disk_and_ignores_late_refresh_intent(cx: &mut TestAppContext) {
+    use po_client::application::deployment::{Deployment, DeploymentStatus};
+    let f = fixture(cx);
+    let scope = cx.update(|cx| CloudCatalog::scope(cx)).unwrap();
+    let change = |code, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            crate::features::cloud::account::fixture_deployment(
+                DeploymentStatus {
+                    snapshot: Deployment::discover("https://api.puppyone.ai", code, &json!({
+                        "schemaVersion": 1,
+                        "capabilities": po_client::application::deployment::DeploymentCapabilities::LEGACY
+                    })),
+                    stale:false
+                }, cx);
+        });
+    };
+    f.script.answer(LISTING, Some(listing(&["prior"])));
+    ensure(&f, cx);
+    settle(cx, |cx| f.catalog.read(cx).fresh);
+    assert!(cache::catalog(f.dir.path(), &scope).is_some());
+    change(403, cx);
+    f.catalog.update(cx, |c, cx| c.ensure(false, false, cx));
+    assert!(cache::catalog(f.dir.path(), &scope).is_none());
+    f.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+    cx.run_until_parked();
+    assert_eq!(ids(&f, cx), None);
+    f.script.answer(LISTING, None);
+    change(200, cx);
+    ensure(&f, cx);
+    settle(cx, |cx| f.catalog.read(cx).refresh_failed);
+    assert_eq!(ids(&f, cx), None);
+}
+
+fn memberships(team: bool) -> Value {
+    let mut list = vec![
+        json!({"id":"home","name":"Home","is_default":true,"role":"owner","can_create_projects":true}),
+    ];
+    if team {
+        list.push(json!({"id":"org","name":"Group","is_default":false,"role":"member","can_create_projects":false}));
+    }
+    json!(list)
+}
+
+#[gpui::test]
+fn membership_change_retires_only_the_missing_organization_even_during_an_outage(
+    cx: &mut TestAppContext,
+) {
+    let f = fixture(cx);
+    let organizations = cx.update(crate::features::cloud::global_machines);
+    let refresh = |team: bool, cx: &mut TestAppContext| {
+        f.script.answer("/organizations/", Some(memberships(team)));
+        organizations.update(cx, |o, cx| o.ensure(true, true, true, cx));
+        settle(cx, |cx| {
+            organizations.read(cx).organizations().len() == if team { 2 } else { 1 }
+        });
+    };
+    refresh(true, cx);
+    let mut answer = listing(&["prior", "safe"]);
+    answer["data"][1]["org_id"] = json!("home");
+    f.script.answer(LISTING, Some(answer));
+    ensure(&f, cx);
+    settle(cx, |cx| f.catalog.read(cx).fresh);
+    assert_eq!(f.catalog.read_with(cx, |c, _| c.projects().len()), 2);
+    f.script.answer(LISTING, None);
+    refresh(false, cx);
+    assert_eq!(ids(&f, cx), Some(vec!["safe".into()]));
+    let scope = cx.update(|cx| CloudCatalog::scope(cx)).unwrap();
+    assert_eq!(cache::catalog(f.dir.path(), &scope).unwrap().len(), 1);
+    refresh(true, cx);
+    f.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+    settle(cx, |cx| f.catalog.read(cx).refresh_failed);
+    assert_eq!(ids(&f, cx), Some(vec!["safe".into()]));
+}
+
+#[gpui::test]
+fn organization_failure_recovers_without_another_ui_action(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    let orgs = cx.update(crate::features::cloud::global_machines);
+    orgs.update(cx, |o, cx| o.ensure(true, true, false, cx));
+    settle(cx, |cx| {
+        orgs.read(cx).status() == crate::features::cloud::MachinesStatus::Error
+    });
+    f.script.answer("/organizations/", Some(memberships(true)));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(4));
+    cx.run_until_parked();
+    assert_eq!(orgs.read_with(cx, |o, _| o.organizations().len()), 2);
+}
+
+#[gpui::test]
+fn an_organization_refusal_before_first_render_also_revokes_disk_rows(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering;
+    let f = fixture(cx);
+    let scope = cx.update(|cx| CloudCatalog::scope(cx)).unwrap();
+    cache::write_catalog(f.dir.path(), &scope, &parse_projects(&listing(&["old"])));
+    let orgs = cx.update(crate::features::cloud::global_machines);
+    let refresh = |cx: &mut TestAppContext| {
+        orgs.update(cx, |o, cx| o.ensure(true, true, true, cx));
+        cx.run_until_parked();
+    };
+    // The organization request can finish while the project list is still idle.
+    f.script.org_denied.store(true, Ordering::Relaxed);
+    refresh(cx);
+    assert!(cache::catalog(f.dir.path(), &scope).is_none());
+    f.script.answer(LISTING, Some(listing(&["old"])));
+    ensure(&f, cx);
+    cx.run_until_parked();
+    assert_eq!(ids(&f, cx), None);
+    // Rejoining an organization cannot restore a revoked row during an outage.
+    f.script.org_denied.store(false, Ordering::Relaxed);
+    f.script.answer("/organizations/", Some(memberships(true)));
+    f.script.answer(LISTING, None);
+    refresh(cx);
+    assert!(f.catalog.read_with(cx, |c, _| c.refresh_failed));
+    assert_eq!(ids(&f, cx), None);
+    f.script.answer(LISTING, Some(listing(&["new"])));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(4));
+    cx.run_until_parked();
+    assert_eq!(ids(&f, cx).unwrap(), ["new"]);
+    // A later refusal must also win against a successful project response.
+    f.script.org_denied.store(true, Ordering::Relaxed);
+    f.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+    refresh(cx);
+    assert_eq!(ids(&f, cx), None);
+    assert!(cache::catalog(f.dir.path(), &scope).is_none());
+}
+
+#[gpui::test]
+fn transient_membership_failure_keeps_the_label_but_forbids_new_computers(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    let orgs = cx.update(crate::features::cloud::global_machines);
+    for available in [true, false, true] {
+        f.script
+            .answer("/organizations/", available.then(|| memberships(false)));
+        orgs.update(cx, |o, cx| o.ensure(true, true, true, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(
+                crate::features::cloud::active_organization(cx).unwrap().id,
+                "home"
+            );
+            assert_eq!(
+                crate::features::cloud::creation_organization(cx).is_some(),
+                available
+            );
+        });
+    }
 }

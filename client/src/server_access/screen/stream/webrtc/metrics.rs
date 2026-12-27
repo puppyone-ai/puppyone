@@ -7,8 +7,12 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Deserialize)]
 struct Sender {
-    #[serde(rename = "t")]
-    _kind: ReportKind,
+    w: Option<u32>,
+    h: Option<u32>,
+    fps_limit: Option<u32>,
+    skipped: Option<u32>,
+    #[serde(default)]
+    probe: bool,
     br: u32,
     fps: u32,
     loss: u32,
@@ -21,22 +25,88 @@ struct Sender {
 }
 
 #[derive(Clone, Copy, Deserialize)]
-enum ReportKind {
+#[serde(tag = "t")]
+enum Report {
     #[serde(rename = "s")]
-    Stats,
+    Stats(Sender),
+    #[serde(rename = "pong")]
+    Pong { n: u32 },
 }
 
-#[derive(Clone, Default)]
-pub(super) struct SenderReports(Arc<Mutex<Option<(Instant, Sender)>>>);
+const MAX_AGE: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct ReportState {
+    sender: Option<(Instant, Sender)>,
+    next: u32,
+    pending: Option<(u32, Instant)>,
+    round_trip: Option<(Instant, u32)>,
+    first_decode_ms: Option<u32>,
+}
+
+#[derive(Clone)]
+pub(super) struct SenderReports {
+    started: Instant,
+    state: Arc<Mutex<ReportState>>,
+}
 
 impl SenderReports {
-    pub(super) fn receive(&self, payload: &[u8], now: Instant) {
-        if payload.len() <= 1024
-            && let Ok(sender) = serde_json::from_slice::<Sender>(payload)
-            && sender.loss <= 1000
-        {
-            *self.0.lock().unwrap() = Some((now, sender));
+    pub(super) fn new(started: Instant) -> Self {
+        Self {
+            started,
+            state: Default::default(),
         }
+    }
+
+    pub(super) fn first_decode(&self, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.started);
+        self.state
+            .lock()
+            .unwrap()
+            .first_decode_ms
+            .get_or_insert(elapsed.as_millis().min(u128::from(u32::MAX)) as u32);
+    }
+
+    /// At most one small outstanding probe. No clock synchronization, input
+    /// events or external server are necessary. Older senders do not opt in.
+    pub(super) fn receive(&self, payload: &[u8], now: Instant) -> Option<String> {
+        if payload.len() > 1024 {
+            return None;
+        }
+        let report = serde_json::from_slice::<Report>(payload).ok()?;
+        let mut state = self.state.lock().unwrap();
+        match report {
+            Report::Stats(sender) => {
+                if sender.loss > 1000 || sender.fps > 240 {
+                    return None;
+                }
+                state.sender = Some((now, sender));
+                if sender.probe
+                    && state
+                        .pending
+                        .is_none_or(|(_, at)| now.saturating_duration_since(at) >= MAX_AGE)
+                    && state.round_trip.is_none_or(|(at, _)| {
+                        now.saturating_duration_since(at) >= Duration::from_secs(1)
+                    })
+                {
+                    state.next = state.next.wrapping_add(1);
+                    state.pending = Some((state.next, now));
+                    return Some(serde_json::json!({"t":"ping","n":state.next}).to_string());
+                }
+            }
+            Report::Pong { n } => {
+                if let Some((id, at)) = state.pending
+                    && n == id
+                {
+                    state.pending = None;
+                    let elapsed = now.checked_duration_since(at)?;
+                    if elapsed < MAX_AGE {
+                        state.round_trip = Some((now, elapsed.as_micros() as u32));
+                    }
+                }
+            }
+        }
+        None
     }
 }
 
@@ -77,12 +147,24 @@ impl ReceiveWindow {
             decode_us: window.decode_us.checked_div(window.frames).unwrap_or(0) as u32,
             ..Default::default()
         };
-        if let Some((at, sender)) = *reports.0.lock().unwrap()
-            && now.saturating_duration_since(at) <= Duration::from_secs(3)
+        let state = reports.state.lock().unwrap();
+        snapshot.first_decode_ms = state.first_decode_ms;
+        snapshot.input_rtt_us = state
+            .round_trip
+            .filter(|(at, _)| now.saturating_duration_since(*at) <= MAX_AGE)
+            .map(|(_, us)| us);
+        if let Some((at, sender)) = state.sender
+            && now.saturating_duration_since(at) <= MAX_AGE
         {
             snapshot.bitrate_kbps = sender.br;
             snapshot.loss_permille = snapshot.loss_permille.max(sender.loss);
             snapshot.encoder_fps = sender.fps;
+            snapshot.encoded_size = sender
+                .w
+                .zip(sender.h)
+                .filter(|(w, h)| (1..=65_535).contains(w) && (1..=65_535).contains(h));
+            snapshot.fps_limit = sender.fps_limit.filter(|fps| (1..=60).contains(fps));
+            snapshot.skipped_frames = sender.skipped;
             snapshot.capture_us = sender.capture_us;
             snapshot.encode_us = sender.encode_us;
             snapshot.write_us = sender.write_us;

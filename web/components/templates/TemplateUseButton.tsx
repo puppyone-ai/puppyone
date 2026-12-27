@@ -1,9 +1,9 @@
 'use client';
 
+import { useProjectMutations } from '@/lib/hooks/useDirectory';
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { refreshProjects } from '@/lib/hooks/useData';
 import { instantiateTemplate } from '@/client/application/projects/templates';
 import { useOrganization } from '@/contexts/OrganizationContext';
 
@@ -22,6 +22,7 @@ export function TemplateUseButton({
 }: TemplateUseButtonProps) {
   const router = useRouter();
   const t = useTranslations('templates');
+  const { refreshProjects } = useProjectMutations();
   const { currentOrg } = useOrganization();
   const [creating, setCreating] = useState(false);
   const inFlight = useRef(false);

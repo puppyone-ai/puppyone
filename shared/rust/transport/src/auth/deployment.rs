@@ -4,9 +4,11 @@ pub use po_contracts::cloud::deployment::{DeploymentCapabilities, Inference};
 use serde_json::Value;
 
 impl Environment {
-    pub fn initial_capabilities(&self) -> DeploymentCapabilities {
+    /// No network inference at startup. Only a paired operator file can
+    /// supply features while discovery is unavailable.
+    pub fn offline_capabilities(&self) -> Option<DeploymentCapabilities> {
         if !self.self_hosted {
-            return DeploymentCapabilities::LEGACY;
+            return None;
         }
         // Use the operator's offline snapshot only for this exact endpoint pair.
         std::env::var_os("PUPPYONE_DEPLOYMENT_FILE")
@@ -16,16 +18,14 @@ impl Environment {
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .filter(|doc| doc["apiBase"] == self.api && doc["webOrigin"] == self.web)
             .and_then(|doc| DeploymentCapabilities::parse(&doc).ok())
-            .unwrap_or(DeploymentCapabilities::LOCAL)
     }
 
     /// Off the UI thread. The response cannot redirect login or select another API.
-    pub fn discover_capabilities(&self) -> Result<DeploymentCapabilities> {
+    pub fn deployment_response(&self) -> Result<(u16, Value)> {
         let url = url::Url::parse(&self.api)
             .and_then(|base| base.join("/.well-known/puppyone"))
             .map_err(|_| Error::Configuration)?;
-        let value = super::http::Http::new()?.public_deployment(url, &Control::new().fence())?;
-        DeploymentCapabilities::parse(&value).map_err(|_| Error::Configuration)
+        super::http::Http::new()?.public_deployment(url, &Control::new().fence())
     }
 }
 

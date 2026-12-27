@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { transport } from './cloudTransport';
 import { createResourceDashboardApi, validateResourceDashboard, dashboardResourceKey, type ResourceDashboard } from '../../packages/cloud-core/src/endpoints/resourceDashboard';
 import { createActivityApi } from '../../packages/cloud-core/src/endpoints/activity';
-import { createProjectSession } from '@/features/workspace/session';
+import { createProjectSession } from '@/contexts/workspace/session';
 
 const summary = { resource_id: 'same', project_id: 'project/1', name: 'Same', path: '', status: 'active', direction: null, trigger: null, last_activity_at: null, created_at: null, error_message: null, usage_buckets: [] };
 const data: ResourceDashboard = {
@@ -52,12 +52,12 @@ describe('domain-qualified aggregate resource contracts', () => {
     expect(t.get).toHaveBeenCalledTimes(3);
   });
 
-  it('switches between bindings on the same path rather than toggling the previous binding closed', () => {
+  it('switches between MCP endpoints on the same path', () => {
     const session = createProjectSession();
-    session.getState().openPanel({ type: 'sync_config', nodeId: '', synchronizeBindingId: 'binding-1' });
-    session.getState().togglePanel({ type: 'sync_config', nodeId: '', synchronizeBindingId: 'binding-2' });
-    expect(session.getState().panel.synchronizeBindingId).toBe('binding-2');
-    session.getState().togglePanel({ type: 'sync_config', nodeId: '', synchronizeBindingId: 'binding-2' });
+    session.getState().openPanel({ type: 'mcp_config', nodeId: '', mcpEndpointId: 'endpoint-1' });
+    session.getState().togglePanel({ type: 'mcp_config', nodeId: '', mcpEndpointId: 'endpoint-2' });
+    expect(session.getState().panel.mcpEndpointId).toBe('endpoint-2');
+    session.getState().togglePanel({ type: 'mcp_config', nodeId: '', mcpEndpointId: 'endpoint-2' });
     expect(session.getState().panel.type).toBe('none');
   });
 });

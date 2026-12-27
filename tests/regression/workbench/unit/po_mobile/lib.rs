@@ -157,7 +157,8 @@ fn mobile_from_broker(
     po_provider_catalog::install();
     let events = RecordingMobileEvents::new();
     let shared = Arc::new(Shared {
-        deployment: std::sync::Mutex::new(
+        personal_connections: std::sync::Mutex::default(),
+        deployment: po_client::application::deployment::DeploymentMonitor::fixture(
             po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
@@ -167,9 +168,9 @@ fn mobile_from_broker(
         agents: agents::AgentsCore::new(Pace::FAST),
     });
     let weak_shared = Arc::downgrade(&shared);
-    shared.agents.set_access_provider(Arc::new(move || {
+    shared.agents.set_access_provider(Arc::new(move |project| {
         let s = weak_shared.upgrade()?;
-        agents::capture_access(&s)
+        agents::capture_access(&s, project)
     }));
     account::start(&shared, browser);
     (Arc::new(Mobile { shared }), events)
@@ -492,8 +493,9 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
             }
             if request.path == format!("/hosts/devices/{DEVICE}/chat-history/sessions") {
                 match self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-                    0 => {}
+                    0 | 3 => {}
                     1 => return Err(services::Error::Unavailable),
+                    2 => return Err(services::Error::Status(403)),
                     _ => return Ok(json!({"sessions": []})),
                 }
                 return Ok(json!({
@@ -547,7 +549,7 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     mobile
         .shared
         .agents
-        .set_access_provider(Arc::new(move || Some(access.clone())));
+        .set_access_provider(Arc::new(move |_| Some(access.clone())));
 
     let draft = mobile
         .open_chat(
@@ -562,6 +564,20 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     assert!(draft.choose(Some("codex".into()), Some("selected".into()), None));
     assert!(!draft.choose(Some("unknown".into()), None, None));
     assert!(draft.choose(None, None, None));
+    // Revocation must invalidate the open handle, including after a new list
+    // admits the same id. A fresh handle can choose its own provider.
+    let stale = mobile.open_chat("proj-1".into(), None, None, None, None, Arc::new(NoopChatEvents)).unwrap();
+    crate::places::clear(&mobile.shared);
+    assert!(stale.send("stale".into()).is_err());
+    assert!(!stale.choose(None, None, None));
+    let reset = stale.read_update(1);
+    assert!(reset.reset && reset.order.is_empty() && reset.info.approval.is_none());
+    mobile.refresh();
+    assert!(events.wait_until(Duration::from_secs(5), |_| {
+        mobile.load_state() == LoadState::Ready && mobile.computers().len() == 1
+    }));
+    assert!(!stale.choose(Some("codex".into()), None, None));
+    assert!(stale.send("do not resume".into()).is_err());
     draft.leave();
     assert!(!draft.choose(Some("codex".into()), None, None));
     assert!(draft.send("closed".into()).is_err());
@@ -596,6 +612,12 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     mobile.load_sessions("proj-1".into());
     assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 4));
     assert!(!mobile.sessions_loading("proj-1".into()));
+    assert_eq!(mobile.sessions("proj-1".into()).len(), 2);
+    mobile.load_sessions("proj-1".into());
+    assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 6));
+    assert!(mobile.sessions("proj-1".into()).is_empty(), "a refusal withdraws the old rows");
+    mobile.load_sessions("proj-1".into());
+    assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 8));
     assert_eq!(mobile.sessions("proj-1".into()).len(), 2);
     mobile.load_sessions("proj-1".into());
     assert!(

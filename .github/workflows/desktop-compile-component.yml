@@ -11,6 +11,9 @@ on:
       component:
         type: string
         required: true
+      personal_computers:
+        type: boolean
+        required: true
       built_at:
         type: string
         required: true
@@ -30,6 +33,7 @@ jobs:
     outputs:
       digest: ${{ steps.component.outputs.digest }}
     env:
+      PUPPYONE_HOST_DEVICES_ENABLED: ${{ inputs.personal_computers && '1' || '0' }}
       COMPONENT_TIMESTAMP: ${{ inputs.built_at }}
       VITE_DESKTOP_CLOUD_API_URL: ${{ inputs.channel == 'stable' && 'https://api.puppyone.ai/api/v1' || 'https://qubits-api.puppyone.ai/api/v1' }}
       VITE_DESKTOP_CLOUD_WEB_URL: ${{ inputs.channel == 'stable' && 'https://try.puppyone.ai' || 'https://qubits-try.puppyone.ai' }}

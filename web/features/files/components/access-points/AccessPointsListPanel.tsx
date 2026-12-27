@@ -38,10 +38,8 @@ function getSetupSnippets(ep: EntrypointBadge, displayName: string, scopeName: s
     }).prompt;
     return { primary: { title: 'Git Remote', description: 'Clone this target with standard Git commands.', body: gitPrompt } };
   }
-  const title = ep.resourceKind === 'synchronize' ? 'Synchronize binding' : 'Access surface';
-  const description = ep.resourceKind === 'synchronize'
-    ? 'Manage this binding in its detail view.'
-    : 'Configure this surface in Access settings. Credentials are shown only on explicit issuance.';
+  const title = 'Access surface';
+  const description = 'Configure this surface in Access settings. Credentials are shown only on explicit issuance.';
   return { primary: { title, description, body: `${title}: ${displayName}\nPath: ${scopeName}\nID: ${ep.id}\n${description}` } };
 }
 
@@ -280,7 +278,7 @@ export function AccessPointsListPanel({
                           <InfoPill label="Status" value={formatStatus(ep.status)} />
                           <InfoPill label="Scope" value={scopeName} />
                           <InfoPill label="Mode" value={formatDirection(ep.direction)} />
-                          <InfoPill label="Resource" value={ep.resourceKind === 'synchronize' ? 'Synchronize binding' : 'Access surface'} />
+                          <InfoPill label="Resource" value="Access surface" />
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                           <div style={{ color: 'var(--po-text-subtle)', fontSize: 10, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>

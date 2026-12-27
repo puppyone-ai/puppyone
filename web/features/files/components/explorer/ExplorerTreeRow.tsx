@@ -20,7 +20,7 @@ import {
   resolveDataTransferSnapshot,
   snapshotDataTransfer,
 } from '@/lib/dropFiles';
-import { FileGlyphIcon } from '@/lib/fileIcons';
+import { FileGlyphIcon } from '@/components/files/FileIcons';
 import { useExplorerTreeDir } from '@/lib/hooks/useData';
 import { useNodeDrop } from '@/lib/hooks/useNodeDrop';
 import {

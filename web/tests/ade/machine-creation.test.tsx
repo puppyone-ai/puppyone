@@ -1,6 +1,8 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { render } from './renderWithDeployment';
 import { mutate } from 'swr';
+import { QueryOwner } from '@/lib/hooks/queryOwner';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import { AdeMachinePool } from '@/features/ade/store/machinePool';
@@ -31,6 +33,12 @@ const org = { id: 'personal', type: 'personal', name: 'Personal' };
 const team = { id: 'team', type: 'team', name: 'Team' };
 let orgs = [org];
 let userId = 'owner';
+
+// Keep one cache even when the identity changes to exercise key partitioning
+// independently of the additional per-login remount in production.
+function Workspace(props: React.ComponentProps<typeof AdeWorkspaceShell>) {
+  return <QueryOwner.Provider value={userId}><AdeWorkspaceShell {...props} /></QueryOwner.Provider>;
+}
 const existing = { id: 'alpha', org_id: org.id, name: 'Alpha' };
 const bondi = { id: 'new', org_id: org.id, name: 'Bondi', updated_at: '2026-12-15T00:00:00Z' };
 const catalogKey = ['projects', org.id, 'owner'];
@@ -62,7 +70,7 @@ afterEach(() => vi.unstubAllGlobals());
 async function create(projects: ProjectInfo[] = []) {
   api.list.mockResolvedValue(projects);
   await mutate(['projects', orgs[0]!.id, userId], projects, { revalidate: false });
-  const view = render(<AdeWorkspaceShell initialView={projects.length > 0 ? 'computer' : 'home'} />);
+  const view = render(<Workspace initialView={projects.length > 0 ? 'computer' : 'home'} />);
   fireEvent.click(await within(await screen.findByLabelText('Agent sidebar')).findByText(/New cloud machine/));
   const modal = within(screen.getByRole('dialog'));
   fireEvent.change(modal.getByRole('textbox'), { target: { value: 'Bondi' } });
@@ -190,13 +198,13 @@ it('keeps a background creation in its original organization without changing fo
   expect(api.list).not.toHaveBeenCalledWith(team.id);
   orgs = [team, org];
   api.list.mockResolvedValue([]);
-  view.rerender(<AdeWorkspaceShell />);
+  view.rerender(<Workspace />);
   await act(async () => boot.resolve('wb'));
   expect(progress()).toBeNull();
   expect(within(sidebar()).queryByText('Bondi')).toBeNull();
   expect(within(sidebar()).queryByText('Alpha')).toBeNull();
   orgs = [org, team];
-  view.rerender(<AdeWorkspaceShell />);
+  view.rerender(<Workspace />);
   expect(within(sidebar()).getAllByText('Bondi')).toHaveLength(1);
   expect(within(sidebar()).getByText('Alpha')).toBeTruthy();
   expect(wake).toHaveBeenCalledTimes(1);
@@ -205,7 +213,7 @@ it('keeps a background creation in its original organization without changing fo
 it('never offers another organization when the current membership cannot create', async () => {
   orgs = [Object.assign({}, team, { role: 'viewer', can_create_projects: false }), org];
   api.list.mockResolvedValue([]);
-  render(<AdeWorkspaceShell initialView="home" />);
+  render(<Workspace initialView="home" />);
   fireEvent.click(await within(await screen.findByLabelText('Agent sidebar')).findByText(/New cloud machine/));
   const modal = within(screen.getByRole('dialog'));
   expect(modal.queryByRole('combobox')).toBeNull();
@@ -238,7 +246,7 @@ it('ignores a late create response from a previous signed-in account', async () 
   const wake = vi.spyOn(AdeMachinePool.prototype, 'ensureWorkbench');
   const view = await create();
   userId = 'other';
-  view.rerender(<AdeWorkspaceShell />);
+  view.rerender(<Workspace />);
   await act(async () => response.resolve(bondi));
   expect(progress()).toBeNull();
   expect(within(sidebar()).queryByText('Bondi')).toBeNull();
@@ -260,10 +268,10 @@ it('does not reuse the previous account’s catalog for the same organization', 
   const pending = deferred<ProjectInfo[]>();
   api.list.mockReturnValue(pending.promise);
   await mutate(catalogKey, [existing], { revalidate: false });
-  const view = render(<AdeWorkspaceShell initialView="computer" />);
+  const view = render(<Workspace initialView="computer" />);
   await within(sidebar()).findByText('Alpha');
   userId = 'second-account';
-  view.rerender(<AdeWorkspaceShell initialView="computer" />);
+  view.rerender(<Workspace initialView="computer" />);
   expect(within(sidebar()).queryByText('Alpha')).toBeNull();
   await act(async () => pending.resolve([]));
   expect(within(sidebar()).queryByText('Alpha')).toBeNull();

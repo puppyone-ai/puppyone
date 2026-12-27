@@ -118,7 +118,7 @@ pub enum ChatReach {
     Connecting,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(uniffi::Record, Clone, Debug, Default)]
 pub struct ChatInfo {
     /// Set once the Cloud has the session (after its first message).
     pub session_id: Option<String>,
@@ -169,11 +169,18 @@ enum Target {
 }
 
 struct CloudTarget {
+    lease: po_client::cloud_access::account::Cancellation,
     shared: std::sync::Weak<Shared>,
     account: po_client::cloud_access::account::model::Binding,
     computer: String,
     phase: PhaseSink,
     port: Mutex<Arc<CloudComputerSessionPort>>,
+}
+
+impl Drop for CloudTarget {
+    fn drop(&mut self) {
+        self.lease.cancel();
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -213,6 +220,9 @@ pub(crate) fn open(
         .ok_or(MobileError::Failed {
             reason: "Not signed in.".into(),
         })?;
+    let lease = shared.project_lease_for(&binding, &computer_id).ok_or_else(|| MobileError::Failed {
+        reason: "Cloud computer access was withdrawn.".into(),
+    })?;
     let agent = match cli_id.as_deref() {
         Some(id) => cloud_agent(id).ok_or_else(|| MobileError::Failed { reason: "Unknown Agent.".into() })?,
         None => built_in_agent(),
@@ -243,12 +253,27 @@ pub(crate) fn open(
         .computer_port_with(&computer_id, choice, on_phase.clone())
         .map_err(|reason| MobileError::Failed { reason })?;
 
+    if lease.is_cancelled() || shared.broker.signed_in_binding().as_ref() != Some(&binding) {
+        return Err(MobileError::Failed { reason: "Cloud computer access changed.".into() });
+    }
     let controller = UnifiedSessionController::new(port.clone(), session_id, Some(binding.user.clone()), wake);
     let target = Target::Cloud(CloudTarget {
+        lease: lease.clone(),
         shared: Arc::downgrade(shared), account: binding, computer: computer_id,
         phase: on_phase, port: Mutex::new(port),
     });
-    Ok(attach(controller, target, changes, events, reach))
+    let chat = attach(controller, target, changes, events.clone(), reach);
+    let weak = Arc::downgrade(&chat);
+    crate::runtime::get().spawn(async move {
+        lease.cancelled().await;
+        if let Some(chat) = weak.upgrade()
+            && !chat.closed.swap(true, Ordering::SeqCst)
+        {
+            chat.controller.close();
+            events.changed();
+        }
+    });
+    Ok(chat)
 }
 
 pub(crate) fn open_personal(
@@ -298,7 +323,9 @@ impl LiveChat {
     fn active(&self) -> bool {
         !self.closed.load(Ordering::SeqCst) && match &self.target {
             Some(Target::Personal(folder, _)) => folder.current(po_client::server_access::protocol::Capability::Agent).is_ok(),
-            Some(Target::Cloud(target)) => target.shared.upgrade().and_then(|s| s.broker.signed_in_binding()).as_ref() == Some(&target.account),
+            Some(Target::Cloud(target)) => !target.lease.is_cancelled()
+                && target.shared.upgrade().is_some_and(|s| s.directories().cloud()
+                    && s.broker.signed_in_binding().as_ref() == Some(&target.account)),
             None => true,
         }
     }
@@ -331,6 +358,14 @@ impl LiveChat {
 
     pub fn read_update(&self, after: u64) -> ChatUpdate {
         let mut cache = self.cache.lock().unwrap();
+        if !self.active() {
+            cache.rows.clear();
+            cache.revision = cache.revision.saturating_add(1);
+            return ChatUpdate {
+                revision: cache.revision, reset: true, order: vec![],
+                info: ChatInfo { error: Some("Chat is no longer open.".into()), ..Default::default() },
+            };
+        }
         let (state, projection) = self.controller.snapshot_with_display();
         let approval = projection.approvals.first().map(|a| ApprovalInfo {
             request_id: a.request_id.clone(),
@@ -397,8 +432,7 @@ impl LiveChat {
         let Some(shared) = target.shared.upgrade() else { return false };
         let mut port = target.port.lock().unwrap();
         let state = self.controller.snapshot();
-        if self.closed.load(Ordering::SeqCst) || state.submitting || state.running()
-            || state.is_teammate_readonly() || shared.broker.signed_in_binding().as_ref() != Some(&target.account)
+        if !self.active() || state.submitting || state.running() || state.is_teammate_readonly()
         { return false; }
         let agent = match cli_id {
             None => built_in_agent(),
@@ -490,8 +524,10 @@ impl LiveChat {
 
     /// The chat left the screen (`close` is taken by Kotlin's `AutoCloseable`).
     pub fn leave(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        self.controller.close();
+        if !self.closed.swap(true, Ordering::SeqCst) {
+            if let Some(Target::Cloud(target)) = &self.target { target.lease.cancel(); }
+            self.controller.close();
+        }
     }
 }
 

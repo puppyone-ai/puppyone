@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { useWorkspaceActions, useWorkspaceNavigation } from '@/features/workspace/responsive';
+import { useWorkspaceActions, useWorkspaceNavigation } from '@/contexts/workspace/responsive';
 import { ResponsiveDrawer } from './ResponsiveDrawer';
 
 /** Only this boundary subscribes to Files visibility. Its editor sibling does not. */

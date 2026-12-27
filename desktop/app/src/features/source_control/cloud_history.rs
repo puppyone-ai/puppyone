@@ -13,6 +13,7 @@
 //! opened in: another Project, account, session or API closes it, and late
 //! results of an older request are dropped.
 use super::{diff, history, view_action, view_header, view_title};
+use po_client::application::computers::cloud::project::CloudProject;
 use po_client::cloud_access::{
     account::{Broker, Cancellation, model::Binding},
     graph, history as model,
@@ -69,14 +70,11 @@ impl<T: Clone + 'static> Store<T> {
     /// `activateSession`: another namespace drops every snapshot and
     /// cancels every read of the old one.
     fn activate(&mut self, namespace: &str) {
-        self.cache.activate(namespace);
-        self.flights.retain(|key, flight| {
-            let keep = key.starts_with(namespace);
-            if !keep {
+        if self.cache.activate(namespace) {
+            for (_, flight) in self.flights.drain() {
                 flight.cancel.cancel();
             }
-            keep
-        });
+        }
     }
     /// `acquire`: the cached snapshot (stale allowed) and the flight for
     /// `key`, joining one in progress or starting `read`.
@@ -152,7 +150,7 @@ impl Global for Repository {}
 /// What the open view reads for: the identity it was opened under.
 #[derive(Clone)]
 struct Scope {
-    /// Account namespace (user, session generation, API).
+    /// Account namespace (API, user, broker instance, login generation).
     namespace: String,
     project: String,
     broker: Arc<Broker>,
@@ -162,19 +160,14 @@ impl Scope {
     fn current(project: &str, cx: &App) -> Option<Self> {
         let (broker, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
         Some(Self {
-            namespace: format!(
-                "{}\n{}\n{}\n",
-                binding.user,
-                binding.epoch,
-                binding.environment.api()
-            ),
+            namespace: po_client::application::account::login_key(&binding),
             project: project.to_owned(),
             broker,
             binding,
         })
     }
     fn key(&self) -> String {
-        format!("{}{}", self.namespace, self.project)
+        po_client::application::account::project_key(&self.binding, &self.project)
     }
     fn resource(&self, resource: &str) -> String {
         format!("{}\nlatest\n{resource}", self.key())
@@ -436,7 +429,7 @@ impl CloudHistory {
             .pages
             .acquire(&scope.namespace, key, next, move |cancel| {
                 executor.spawn(async move {
-                    model::read_page(&broker, &binding, &cancel, &project, cursor.as_deref())
+                    CloudProject::new(broker, binding, project, cancel).history_page(cursor.as_deref())
                 })
             })
     }
@@ -601,7 +594,7 @@ impl CloudHistory {
             .details
             .acquire(&scope.namespace, key, next, move |cancel| {
                 executor.spawn(async move {
-                    model::read_detail(&broker, &binding, &cancel, &project, &id)
+                    CloudProject::new(broker, binding, project, cancel).version(&id)
                 })
             });
         self.detail_state = Some(match subscription.cached {

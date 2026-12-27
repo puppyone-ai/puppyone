@@ -6,7 +6,7 @@ import { PanelShell } from '@/components/chrome/PanelShell';
 import { DesktopChromeAction } from '@/components/chrome/DesktopChrome';
 import { PageLoading } from '@/components/loading';
 import { CountBadge } from '@/components/ui/CountBadge';
-import { useProjectSession } from '@/features/workspace/session';
+import { useProjectSession } from '@/contexts/workspace/session';
 import { useProject } from '@/lib/hooks/useData';
 import { projectAllows } from '@/client/application/projects/catalog';
 import {

@@ -1,34 +1,18 @@
 'use client';
 
-import { usePublishActiveFile } from '@/features/workspace/activeFile';
+import { usePublishActiveFile } from '@/contexts/workspace/activeFile';
 
-import type { SavedAgent } from '@/components/AgentRail';
 import { DocumentEditor } from '@/components/RightAuxiliaryPanel/DocumentEditor';
 import { PageLoading } from '@/components/loading';
 import { WorkspaceInspectorRegion } from '@/components/sidebar/WorkspaceInspectorRegion';
-import type { SyncStatusSync } from '@/features/files/DataLayoutContext';
-import { PanelShell } from '@/features/files/components/PanelShell';
-import type { EndpointEntry, ProviderIconLookup } from '@/features/files/components/access-points';
 import { useEditorSaveGuards } from '@/features/files/hooks/useEditorSaveGuards';
 import type { PanelState } from '@/features/files/usePanelStore';
 import {
   useEditorSaveSession,
   type EditorSaveNodeType,
-} from '@/lib/hooks/useEditorSaveSession';
-import type { Tool } from '@/client/application/access/mcp';
+} from '@/features/files/hooks/useEditorSaveSession';
 import { getMcpEndpoint, type McpEndpoint } from '@/client/application/access/mcpEndpoints';
 import type { TableData } from '@/client/application/projects/catalog';
-import {
-  matchRepositoryViewForPath,
-  repositoryViewKey,
-  type AccessSurface,
-  type RepoIdentity,
-  type RepositoryView,
-} from '@/client/application/access/repository';
-import {
-  getSandboxEndpoint,
-  type SandboxEndpoint,
-} from '@/client/application/access/sandboxEndpoints';
 import dynamic from 'next/dynamic';
 import { useCallback, useMemo } from 'react';
 import useSWR from 'swr';
@@ -42,20 +26,8 @@ const VersionHistoryPanel = dynamic(
     })),
   { ssr: false, loading: PanelLoading }
 );
-const SyncConfigPanel = dynamic(
-  () =>
-    import('@/features/files/components/SyncConfigPanel').then(m => ({ default: m.SyncConfigPanel })),
-  { ssr: false, loading: PanelLoading }
-);
 const McpConfigPanel = dynamic(
   () => import('@/features/files/components/McpConfigPanel').then(m => ({ default: m.McpConfigPanel })),
-  { ssr: false, loading: PanelLoading }
-);
-const SandboxConfigPanel = dynamic(
-  () =>
-    import('@/features/files/components/SandboxConfigPanel').then(m => ({
-      default: m.SandboxConfigPanel,
-    })),
   { ssr: false, loading: PanelLoading }
 );
 
@@ -64,60 +36,22 @@ export interface EditorTarget {
   value: string;
 }
 
-export interface AccessPanelNavigationGuard {
-  readonly canLeave: () => boolean;
-}
-
 interface DataPageRightPanelProps {
   readonly editorTarget: EditorTarget | null;
   readonly isEditorFullScreen: boolean;
   readonly panelState: PanelState;
   readonly projectId: string;
   readonly activeNodeId?: string;
-  readonly activeSyncId: string | null;
   readonly currentTableData?: TableData;
-  readonly syncStatusData: { bindings: SyncStatusSync[] } | undefined;
-  readonly projectTools: Tool[];
-  readonly savedAgents: SavedAgent[];
-  readonly accessPointEntries: EndpointEntry[];
-  readonly providerIcons: ProviderIconLookup;
-  /** Redesign 2026-05-02: scope list for matching the current URL path. */
-  readonly scopes: RepositoryView[];
-  /** Redesign 2026-05-02: connectors indexed by scope_id. */
-  readonly connectorsByTarget: Map<string, AccessSurface[]>;
   /** Redesign 2026-05-02: current canonical URL path (empty string for root). */
   readonly currentScopePath: string;
-  /** Redesign 2026-05-02: project identity payload (URL + prompt_template + scope keys). */
-  readonly repoIdentity: RepoIdentity | undefined;
   readonly onClose: () => void;
   onEditorClose: () => void;
   onEditorSave: (newValue: string) => Promise<void>;
   onToggleEditorFullScreen: () => void;
   onRollbackComplete: () => void;
-  onSyncCreated: (nodeId: string, synchronizeBindingId?: string) => void | Promise<void>;
-  onAccessPointHover: (nodeId: string | null) => void;
-  /** Refresh scopes / connectors / repo identity after a scope CRUD
-   *  mutation. Wired at page level to useDataLayout().mutateRepo, which
-   *  is typed as `Promise<unknown>` because it forwards SWR's mutate()
-   *  return value (we don't care about the resolved value, just the
-   *  completion). */
-  onScopeMutated: () => Promise<unknown>;
   onOpenPanel: (panel: PanelState) => void;
-  onCreateAccessPoint: (folderPath: string | null | undefined) => void;
-  onCreateIntegration: (scopePath?: string | null) => void;
-  onOpenSyncSetting: (
-    syncId: string,
-    resource: {
-      path: string;
-      nodeName: string;
-      nodeType: 'folder';
-      readonly: boolean;
-    }
-  ) => void;
   onDataUpdate: () => Promise<void>;
-  onAccessPanelNavigationGuardChange?: (
-    guard: AccessPanelNavigationGuard | null
-  ) => void;
 }
 
 export function DataPageRightPanel({
@@ -126,23 +60,14 @@ export function DataPageRightPanel({
   panelState,
   projectId,
   activeNodeId,
-  activeSyncId,
   currentTableData,
-  syncStatusData,
-  projectTools,
-  accessPointEntries: _accessPointEntries,
-  scopes,
   currentScopePath,
-  repoIdentity,
   onClose,
   onEditorClose,
   onEditorSave,
   onToggleEditorFullScreen,
   onRollbackComplete,
-  onSyncCreated,
   onOpenPanel,
-  onCreateIntegration,
-  onOpenSyncSetting,
   onDataUpdate,
 }: DataPageRightPanelProps) {
   usePublishActiveFile({ tableId: activeNodeId, tableData: currentTableData?.data, onDataUpdate });
@@ -200,7 +125,7 @@ export function DataPageRightPanel({
   // stays in sync with whatever scope they're navigating into.
   //
   // For all other panel types, fall back to the previous "snapshot
-  // nodeId at open time" behaviour so version history / sync config /
+  // nodeId at open time" behaviour so version history /
   // agent chat keep their sticky context.
   const panelScopePath =
     panelState.type === 'access_list'
@@ -209,20 +134,6 @@ export function DataPageRightPanel({
         ? panelState.nodeId
         : currentScopePath;
 
-  // Scope context remains available for the older integration/config panels.
-  // Project Access itself is owned by the persistent project auxiliary rail.
-  const drilledScope =
-    panelState.selectedTargetKey
-      ? (scopes.find(
-          s => repositoryViewKey(s) === panelState.selectedTargetKey
-        ) ?? null)
-      : null;
-  const folderScope = matchRepositoryViewForPath(panelScopePath, scopes);
-  const currentScope = drilledScope ?? folderScope;
-  const syncConfigId =
-    panelState.type === 'sync_config'
-      ? (panelState.accessEndpointId ?? activeSyncId)
-      : activeSyncId;
   const panelMcpId =
     panelState.type === 'mcp_config' ? panelState.mcpEndpointId : undefined;
   const { data: mcpEndpointDetail } = useSWR<McpEndpoint>(
@@ -231,15 +142,6 @@ export function DataPageRightPanel({
     { revalidateOnFocus: false }
   );
 
-  const panelSandboxId =
-    panelState.type === 'sandbox_config'
-      ? panelState.sandboxEndpointId
-      : undefined;
-  const { data: sandboxEndpointDetail } = useSWR<SandboxEndpoint>(
-    panelSandboxId ? ['sandbox-endpoint-detail', panelSandboxId] : null,
-    () => getSandboxEndpoint(panelSandboxId!),
-    { revalidateOnFocus: false }
-  );
   const backToAccessList = () =>
     onOpenPanel({ type: 'access_list', nodeId: panelScopePath });
 
@@ -282,94 +184,11 @@ export function DataPageRightPanel({
           />
         )}
 
-      {!editorTarget && panelState.type === 'sync_config' && syncConfigId && (
-        <SyncConfigPanel
-          mode='detail'
-          syncId={syncConfigId}
-          projectId={projectId}
-          onClose={onClose}
-          onBack={backToAccessList}
-        />
-      )}
-
-      {!editorTarget && panelState.type === 'sync_config' && !activeSyncId && (
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            height: '100%',
-            gap: 12,
-          }}
-        >
-          {!syncStatusData ? (
-            <PageLoading variant='fill' />
-          ) : (
-            <>
-              <span style={{ color: 'var(--po-text-disabled)', fontSize: 13 }}>
-                No access configured
-              </span>
-              <button
-                onClick={() => {
-                  const nodeId = panelState.nodeId ?? panelScopePath;
-                  const segs = nodeId.split('/').filter(Boolean);
-                  onOpenSyncSetting('_generic', {
-                    path: nodeId,
-                    nodeName: segs.length > 0 ? segs[segs.length - 1] : 'Root',
-                    nodeType: 'folder',
-                    readonly: true,
-                  });
-                  onCreateIntegration(nodeId);
-                }}
-                style={{
-                  height: 30,
-                  padding: '0 14px',
-                  fontSize: 12,
-                  fontWeight: 500,
-                  background: 'var(--po-control)',
-                  border: '1px solid var(--po-border-strong)',
-                  borderRadius: 6,
-                  color: 'var(--po-text)',
-                  cursor: 'pointer',
-                }}
-              >
-                + New Integration
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
-      {!editorTarget && panelState.type === 'sync_create' && (
-        <SyncConfigPanel
-          mode='create'
-          syncId={null}
-          projectId={projectId}
-          onClose={onClose}
-          onBack={backToAccessList}
-          onSyncCreated={onSyncCreated}
-          scopeBoundary={currentScope?.path}
-          scopeBoundaryLabel={currentScope?.name}
-          presetAgentType={panelState.agentTypePreselect}
-        />
-      )}
-
       {!editorTarget &&
         panelState.type === 'mcp_config' &&
         panelState.mcpEndpointId && (
           <McpConfigPanel
             endpoint={mcpEndpointDetail}
-            onClose={onClose}
-            onBack={backToAccessList}
-          />
-        )}
-
-      {!editorTarget &&
-        panelState.type === 'sandbox_config' &&
-        panelState.sandboxEndpointId && (
-          <SandboxConfigPanel
-            endpoint={sandboxEndpointDetail}
             onClose={onClose}
             onBack={backToAccessList}
           />

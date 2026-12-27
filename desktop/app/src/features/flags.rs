@@ -29,18 +29,30 @@ pub fn payments_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> boo
         && capabilities(cx).billing
         && preferences.read(cx).state.experimental.payments
 }
-pub fn cloud_compute_offered(cx: &App) -> bool {
+/// Only for setup or sign-in affordances. Catalog reads, wake, and project
+/// creation require an actual deployment offer and a current account.
+pub fn cloud_setup_visible(cx: &App) -> bool {
+    use crate::features::cloud::account;
+    account::deployment(cx).cloud_setup_visible(account::has_account(cx))
+}
+
+pub fn cloud_sign_in_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
+    account_available(cx) && cloud_setup_visible(cx) && cloud_requested(preferences, cx)
+}
+
+fn cloud_compute_offered(cx: &App) -> bool {
     ComputerDirectories::offered(capabilities(cx)).cloud()
 }
 pub fn personal_screen_offered(cx: &App) -> bool {
     let caps = capabilities(cx);
     caps.personal_computers && caps.screen_relay
 }
-pub fn cloud_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
+fn cloud_requested(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     let experimental = &preferences.read(cx).state.experimental;
-    account_available(cx)
-        && cloud_compute_offered(cx)
-        && (experimental.cloud_workspace || experimental.computer_mode)
+    experimental.cloud_workspace || experimental.computer_mode
+}
+pub fn cloud_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
+    account_available(cx) && cloud_compute_offered(cx) && cloud_requested(preferences, cx)
 }
 pub fn cloud_screen_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     let experimental = &preferences.read(cx).state.experimental;

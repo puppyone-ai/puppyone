@@ -599,7 +599,7 @@ impl Client {
         }
         Ok(catalog)
     }
-    pub fn access(&self, org: &str) -> Result<Access> {
+    pub(crate) fn access(&self, org: &str) -> Result<Access> {
         let path = format!("/organizations/{}/access", segment(org)?);
         let access: Access = decode(self.send(Method::GET, path, None, None)?)?;
         if access.org_id != org
@@ -611,7 +611,7 @@ impl Client {
         }
         Ok(access)
     }
-    pub fn summary(&self, org: &str) -> Result<Summary> {
+    pub(crate) fn summary(&self, org: &str) -> Result<Summary> {
         let summary: Summary =
             decode(self.send(Method::GET, Self::path(org, "summary")?, None, None)?)?;
         if summary.org_id != org {
@@ -620,14 +620,14 @@ impl Client {
         check_summary_additions(&summary)?;
         Ok(summary)
     }
-    pub fn usage(&self, org: &str) -> Result<Usage> {
+    pub(crate) fn usage(&self, org: &str) -> Result<Usage> {
         let usage: Usage =
             decode(self.send(Method::GET, Self::path(org, "usage")?, None, None)?)?;
         check_usage(&usage)?;
         Ok(usage)
     }
     /// Legacy subscriptions are cancellation-only. Never open a checkout.
-    pub fn change_add_on(
+    pub(crate) fn change_add_on(
         &self,
         org: &str,
         add_on: &str,
@@ -665,7 +665,7 @@ impl Client {
             .filter_map(|o| o["id"].as_str().map(str::to_owned))
             .collect())
     }
-    pub fn operations(&self, org: &str) -> Result<Vec<Operation>> {
+    pub(crate) fn operations(&self, org: &str) -> Result<Vec<Operation>> {
         let rows: Vec<Operation> =
             decode(self.send(Method::GET, Self::path(org, "operations")?, None, None)?)?;
         if rows.iter().any(|o| o.org_id != org) {
@@ -673,7 +673,7 @@ impl Client {
         }
         Ok(rows)
     }
-    pub fn operation(&self, org: &str, id: &str) -> Result<Operation> {
+    pub(crate) fn operation(&self, org: &str, id: &str) -> Result<Operation> {
         let path = Self::path(org, &format!("operations/{}", segment(id)?))?;
         let operation: Operation = decode(self.send(Method::GET, path, None, None)?)?;
         if operation.org_id != org || operation.id != id {
@@ -681,7 +681,7 @@ impl Client {
         }
         Ok(operation)
     }
-    pub fn quote_plan(&self, org: &str, plan: &str, seats: u64, key: String) -> Result<Quote> {
+    pub(crate) fn quote_plan(&self, org: &str, plan: &str, seats: u64, key: String) -> Result<Quote> {
         let body = json!({"target_plan_id": plan, "seat_quantity": seats});
         let quote: Quote = decode(self.send(
             Method::POST,
@@ -696,7 +696,7 @@ impl Client {
         Ok(quote)
     }
     /// `quoteCloudBillingSeats`, tied to the member change it settles.
-    pub fn quote_seats(
+    pub(crate) fn quote_seats(
         &self,
         org: &str,
         seats: u64,
@@ -720,7 +720,7 @@ impl Client {
         Ok(quote)
     }
     /// The URL is checked before it is returned; only then may it open.
-    pub fn checkout(
+    pub(crate) fn checkout(
         &self,
         org: &str,
         quote: &Quote,
@@ -749,7 +749,7 @@ impl Client {
         ))
     }
     /// `applyCloudBillingPlanChange` / `applyCloudBillingSeatChange`.
-    pub fn apply(
+    pub(crate) fn apply(
         &self,
         org: &str,
         quote: &Quote,
@@ -771,7 +771,7 @@ impl Client {
         Ok((decode(value.clone())?, decode(value["operation"].clone())?))
     }
     /// A narrowly scoped stop-renewal action, even when purchases and Portal are paused.
-    pub fn stop_renewal(&self, org: &str, key: String) -> Result<()> {
+    pub(crate) fn stop_renewal(&self, org: &str, key: String) -> Result<()> {
         let reply = payload(self.send(
             Method::POST,
             Self::path(org, "subscription/cancel")?,
@@ -784,7 +784,7 @@ impl Client {
         Ok(())
     }
     /// Undo a scheduled period-end cancellation before the subscription ends.
-    pub fn resume_renewal(&self, org: &str, key: String) -> Result<()> {
+    pub(crate) fn resume_renewal(&self, org: &str, key: String) -> Result<()> {
         let reply = payload(self.send(
             Method::POST,
             Self::path(org, "subscription/cancel")?,
@@ -796,7 +796,7 @@ impl Client {
         }
         Ok(())
     }
-    pub fn portal(&self, org: &str, key: String) -> Result<String> {
+    pub(crate) fn portal(&self, org: &str, key: String) -> Result<String> {
         let value =
             payload(self.send(Method::POST, Self::path(org, "portal")?, None, Some(key))?);
         value["portal_url"]

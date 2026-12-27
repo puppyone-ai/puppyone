@@ -7,3 +7,20 @@ export function admitAccount(action: Exclude<AccountName, 'account.methods' | 'a
   const plan = readyPlan([action], 'sdk');
   if (plan.access !== 'cloud' || plan.method !== 'SDK') throw new Error('invalid_transport');
 }
+
+/** A credential-free instruction from Application. Only the adapter sees the SDK session. */
+export type DelegatedTarget = {
+  kind: 'desktop' | 'website';
+  state: string;
+  challenge: string;
+  callback: () => URL;
+  attemptTTL: number;
+  expired: string;
+};
+
+export type AccountTarget = DelegatedTarget | {
+  kind: 'web';
+  destination: (initialize: () => Promise<Response>) => Promise<string>;
+};
+
+export type InitializeSignIn = (token: string, login: AbortSignal) => Promise<Response>;

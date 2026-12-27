@@ -9,7 +9,8 @@ use super::{
     sessions::Machine,
 };
 use po_client::{
-    cloud_access::{account::Cancellation, Target, opening},
+    cloud_access::account::Cancellation,
+    application::computers::cloud::project::CloudProject,
     server_access::files as device,
     application::computers::WorkspaceTarget,
 };

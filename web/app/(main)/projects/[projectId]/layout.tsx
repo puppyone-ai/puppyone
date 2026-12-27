@@ -6,7 +6,7 @@ import { ExplorerSessionProvider } from '@/features/files/explorerSession';
 import { useAuth } from '@/contexts/AccountProvider';
 import { AgentProvider } from '@/contexts/AgentContext';
 import { VersionWebSocketProvider } from '@/contexts/VersionWebSocketContext';
-import { ProjectSessionProvider } from '@/features/workspace/session';
+import { ProjectSessionProvider } from '@/contexts/workspace/session';
 import { useProjectInvalidation } from '@/features/workspace/useProjectInvalidation';
 import { ProjectAuxiliarySidebar } from './_components/ProjectAuxiliarySidebar';
 import { useOpenAgentFromUrl } from '@/features/chat-apps/useOpenAgentFromUrl';

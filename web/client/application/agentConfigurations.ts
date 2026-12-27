@@ -9,7 +9,5 @@ export const agentConfigurations = {
   save: (id: string, input: unknown) => json(['agents.update', id], payload(input)),
   configureShell: (id: string, input: unknown) => json(['agents.configureShell', id], payload(input)),
   create: <T>(input: unknown) => json<T>(['agents.create'], payload(input)),
-  createMcp: (input: unknown) => json<{ id: string }>(['mcp.create'], payload(input)),
-  createSandbox: (input: unknown) => json<{ id: string }>(['sandbox.create'], payload(input)),
   remove: (id: string) => json(['agents.remove', id]),
 };

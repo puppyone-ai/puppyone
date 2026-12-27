@@ -23,7 +23,7 @@
  */
 
 import { openHistory } from '@/client/cloud_access/api';
-import { currentLogin } from '@/client/application/login';
+import { currentLogin } from '@/client/bindings/loginLease';
 import { getProjectHead, getProjectHistory, type VersionCommitInfo } from './published';
 
 const _MIN_RECONNECT_DELAY_MS = 1_000;

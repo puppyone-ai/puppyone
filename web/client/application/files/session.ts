@@ -4,7 +4,7 @@
  * Ported from Desktop `cloudWorkspaceSession.ts`; the web authenticates through
  * the shared Application instead of Main.
  */
-import { currentLogin } from '../login';
+import { currentLogin } from '../../bindings/loginLease';
 import { getErrorCode } from '@/client/application/agent/errors';
 import { billingMessage, openingBlock } from './openingFailure';
 import { raw as cloudRequest } from '@/client/cloud_access/api';

@@ -28,18 +28,6 @@ pub fn billing_client(cx: &App) -> Option<po_client::cloud_access::billing::Clie
     )))
 }
 
-/// The signed-in account's Project Agent requests (`agent-links` & `access/sessions`).
-pub fn agents_client(cx: &App) -> Option<po_client::cloud_access::workspace_agents::Client> {
-    let (broker, binding) = account::broker_and_binding(cx)?;
-    Some(po_client::cloud_access::workspace_agents::Client::new(
-        Arc::new(services::BrokerTransport {
-            broker,
-            binding,
-            cancel: Default::default(),
-        },
-    )))
-}
-
 /// The signed-in account's Cloud Agent Compute requests (`/workbench/personal-agent/*`).
 pub fn personal_agent_client(cx: &App) -> Option<po_client::cloud_access::computers::Client> {
     let (broker, binding) = account::broker_and_binding(cx)?;

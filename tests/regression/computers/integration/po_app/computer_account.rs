@@ -5,7 +5,7 @@ async fn client(path: &Path) -> Session {
     let (broker, browser) = account_fixture();
     Session {
         broker,
-        capabilities: Environment::initial_capabilities,
+        capabilities: |_| DeploymentCapabilities::LEGACY,
         browser,
         lock: Some(acquire(path).await.unwrap()),
         generation: Generation(path.join("login.id")),

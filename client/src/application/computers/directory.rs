@@ -218,12 +218,14 @@ impl ComputerDirectory {
 pub async fn read_inventory(
     connections: &crate::server_access::connections::ServerConnections,
 ) -> Result<Vec<Device>, ServerError> {
-    let payload = connections
-        .while_active(crate::cloud_access::devices::inventory(
-            connections.gateway(),
-        ))
-        .await?;
-    super::parse_catalog(&payload)
+    connections.inventory().await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn load_inventory(
+    account: &dyn crate::cloud_access::gateway::AccessGateway,
+) -> Result<Vec<Device>, ServerError> {
+    super::parse_catalog(&account.catalog()?)
 }
 
 #[cfg(test)]

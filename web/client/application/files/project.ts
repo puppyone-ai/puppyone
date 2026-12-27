@@ -1,4 +1,4 @@
-import { currentLogin } from '../login';
+import { currentLogin } from '../../bindings/loginLease';
 import { createCloudWorkspaceFiles } from './workspace';
 import { createCloudWorkspaceSession } from './session';
 

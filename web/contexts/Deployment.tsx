@@ -1,9 +1,9 @@
 'use client';
 
-import { createContext, useCallback, useContext, useRef, type ReactNode } from 'react';
-import useSWR from 'swr';
+import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react';
+import useSWR, { useSWRConfig } from 'swr';
 import {
-  directoryOwners, directoryState, refreshDeployment, type DirectoryState,
+  deploymentRetryDelay, directoryOwners, directoryState, refreshDeployment, type DirectoryState,
 } from '@/client/application/deployment';
 import { limitedDeployment, type DeploymentCapabilities, type DeploymentSnapshot } from '@/lib/deployment';
 
@@ -15,14 +15,9 @@ interface DeploymentContext {
   checking: boolean;
 }
 
-// Embedded views without the Next root retain their existing host contract.
-// The application root always supplies an explicit value, including on failure.
+// An unmounted or still initializing deployment cannot enable remote features.
 const Context = createContext<DeploymentContext>({
-  capabilities: {
-    cloudComputers: true, personalComputers: true, cloudScreen: true, isolatedAgents: true,
-    billing: true, inference: 'managed', screenRelay: true,
-  },
-  directories: 'both', state: 'ready', checking: false, retry: () => {},
+  capabilities: limitedDeployment, state: 'loading', checking: false, retry: () => {},
 });
 
 export const useDeployment = () => useContext(Context).capabilities;
@@ -40,23 +35,36 @@ export function useDirectoryStatus() {
 export function DeploymentProvider({ initial, children }: {
   initial: DeploymentSnapshot | null; children: ReactNode;
 }) {
-  const published = useRef(initial?.source === 'published');
-  // SWR passes only its cache to the interval callback. On first paint the
-  // server snapshot is fallbackData and the browser cache is still empty.
+  const { cache } = useSWRConfig();
+  const retryTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(retryTimer.current), []);
+  // Fallback data is not in SWR's cache on the first paint.
   const refreshInterval = useCallback((cached?: DeploymentSnapshot) =>
-    (cached ?? initial)?.source === 'legacy' ? 60_000 : 0, [initial]);
-  const { data, error, isValidating, mutate } = useSWR('deployment-capabilities', () => refreshDeployment(published.current), {
+    (cached ?? initial)?.refreshAfterMs ?? 0, [initial]);
+  const { data, error, isValidating, mutate } = useSWR('deployment-capabilities', key => {
+    // Reuse the last public decision even when this provider remounts.
+    return refreshDeployment(cache.get(key)?.data ?? initial);
+  }, {
     fallbackData: initial ?? undefined,
     revalidateOnMount: !initial,
     revalidateOnFocus: true,
     revalidateOnReconnect: true,
+    // Share the in-flight read, but never satisfy a reconnect with a completed
+    // response from before the outage. Focus events have their own throttle.
+    dedupingInterval: 0,
     focusThrottleInterval: 10_000,
     refreshInterval,
-    // A long outage must not strand an open workspace. Override the global
-    // retry limit and let SWR back off with jitter while visible and online.
     errorRetryCount: undefined,
-    errorRetryInterval: 2_000,
-    onSuccess: snapshot => { if (snapshot.source === 'published') published.current = true; },
+    onSuccess: () => clearTimeout(retryTimer.current),
+    onErrorRetry(_error, _key, config, revalidate, options) {
+      clearTimeout(retryTimer.current);
+      const delay = deploymentRetryDelay(options.retryCount) ?? config.errorRetryInterval;
+      const retry = () => {
+        if (config.isVisible() && config.isOnline()) void revalidate(options);
+        else retryTimer.current = setTimeout(retry, delay);
+      };
+      retryTimer.current = setTimeout(retry, delay);
+    },
   });
   const value = {
     capabilities: data?.capabilities ?? limitedDeployment,

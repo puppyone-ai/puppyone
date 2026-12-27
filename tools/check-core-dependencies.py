@@ -231,19 +231,107 @@ def native_client_dependencies(root: Path, inherited: dict) -> list[str]:
     return problems
 
 
+# Access adapters implement these ports and use their DTOs and pure
+# conversions. A new dependency on an Application workflow needs inversion,
+# including an alias, a glob import, or a call via a parent module.
+ACCESS_CONTRACTS = frozenset("""
+    chat::ConversationHistorySource chat::ConversationHistoryState
+    chat::domain::runtime_inventory::runtime_inventory
+    computers::Availability computers::Device computers::Operation
+    computers::RelayRoute computers::valid_id computers::parse_catalog
+    computers::ConnectionTarget computers::ConnectionTarget::Local
+    computers::ConnectionTarget::remote computers::ConnectionTarget::cloud
+    computers::WorkspaceTarget computers::WorkspaceTarget::Cloud computers::WorkspaceTarget::Remote
+    screen::CloudScreenPlan screen::DisplayInfo screen::PreviewGroup
+    screen::ScreenCapabilities screen::ScreenFailure screen::SelectionError
+    workspace::Workspace workspace::local::ImportFile workspace::local::ImportSource
+    workspace::local::Workspace::read_import_source workspace::local::Workspace::keep_both_name
+    workspace::local::decode_text_bytes workspace::local::encode_with_roundtrip_guard
+""".split())
+
+
+# The compiler prevents native views and bridges from invoking these raw
+# operations, including through renamed imports. Keep the API crate-private.
+INTERNAL_CLOUD_OPERATIONS = {
+    "catalog/native.rs": ("read_projects", "last_activity"),
+    "projects/mod.rs": (
+        "list_root_entries", "create_project", "create_project_with_appearance",
+        "update_project_sandbox",
+        "update_project", "delete_project", "project_members",
+        "add_project_member", "remove_project_member",
+    ),
+    "projects/publication/git.rs": ("reviewed_remotes", "detach"),
+    "computers/mod.rs": ("server_chat_page", "list_server_chat_sessions", "mobile_push"),
+    "computers/sandbox.rs": ("fetch_project_sandbox", "update_project_sandbox", "fetch"),
+    "devices/clients.rs": ("list", "revoke"),
+    "history/native.rs": ("read_page", "read_detail"),
+    "organizations/mod.rs": (
+        "create_space", "rename_space", "members", "invite",
+        "set_member_role", "remove_member", "transfer_ownership",
+    ),
+    "billing/mod.rs": (
+        "access", "summary", "usage", "change_add_on", "operations", "operation",
+        "quote_plan", "quote_seats",
+        "checkout", "apply", "stop_renewal", "resume_renewal", "portal",
+    ),
+    "presence.rs": ("heartbeat",),
+    "repository.rs": ("authorize",),
+    "workbench/opening.rs": ("prepare",),
+    "workspace_agents.rs": ("links", "sessions"),
+}
+
+
+INTERNAL_SERVER_OPERATIONS = {
+    "agent/channel/client.rs": ("projects", "projects_for_grant", "sync_local_directory"),
+}
+
+
+def exposed_operations(root: Path) -> list[str]:
+    problems = []
+    modules = {
+        "cloud_access": INTERNAL_CLOUD_OPERATIONS,
+        "server_access": INTERNAL_SERVER_OPERATIONS,
+    }
+    for file, names in (
+        (root / "client/src" / module / rel, names)
+        for module, operations in modules.items()
+        for rel, names in operations.items()
+    ):
+        if not file.is_file():
+            continue
+        source = rust_paths.strip(file.read_text(encoding="utf-8"))
+        for name in names:
+            if re.search(rf"\bpub\s+(?:async\s+)?fn\s+{name}\b", source):
+                problems.append(
+                    f"{file.relative_to(root)}: {name} must stay crate-private. Expose a use case in Application."
+                )
+    return problems
+
+
 def client_access_problems(root: Path) -> list[str]:
     """Application composes capabilities. Neither native access module imports the other."""
     client = root / "client"
-    problems = []
+    problems = exposed_operations(root)
     for layer, other in (("cloud_access", "server_access"), ("server_access", "cloud_access")):
         for path in sorted((client / "src" / layer).rglob("*.rs")):
+            issues = set()
             for ref in rust_paths.paths(client, path):
                 if ref[:2] == ["crate", other]:
-                    problems.append(
-                        f"{path.relative_to(root)}: {layer} imports {'::'.join(ref)}. "
+                    issues.add(
+                        f"{layer} imports {'::'.join(ref)}. "
                         "Compose both operations in application or share their transport contract."
                     )
-                    break
+                if ref[:2] == ["crate", "application"]:
+                    contract = "::".join(ref[2:])
+                    if contract not in ACCESS_CONTRACTS and not contract.startswith(
+                        ("workspace::contracts::", "workspace::ports::")
+                    ):
+                        issues.add(
+                            f"{layer} imports Application workflow {'::'.join(ref)}. "
+                            "Inject a port and keep coordination in Application."
+                        )
+            if issues:
+                problems.append(f"{path.relative_to(root)}: " + " ".join(sorted(issues)))
     return problems
 
 

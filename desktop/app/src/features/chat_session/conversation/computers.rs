@@ -8,21 +8,12 @@ use crate::localization::t;
 mod access;
 mod browser;
 mod picker;
-use po_client::server_access::execute::Target;
+use po_client::application::computers::commands::{CommandChoice as Choice, Target};
 pub(crate) use browser::Attachment;
 use browser::Browser;
 use gpui::*;
 pub(crate) use picker::{ComputerAction, ComputerBar};
 use std::ops::Range;
-
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Choice {
-    account: String,
-    alias: String,
-    device: String,
-    registration: String,
-    targets: Vec<Target>,
-}
 
 #[derive(Clone, Default)]
 pub(crate) struct DraftComputer {
@@ -104,33 +95,14 @@ struct Peer {
 impl Peer {
     // Pin identity and authorized scopes. A whole-device choice is explicit.
     fn choice(&self, folder: Option<&Target>) -> Choice {
-        let targets = match folder {
-            Some(target) => vec![target.clone()],
-            None => self
-                .folders
-                .iter()
-                .filter_map(|f| f.command.clone())
-                .collect(),
-        };
-        Choice {
-            account: self.account.clone(),
-            device: self.id.clone(),
-            registration: self.registration.clone(),
-            alias: self.alias.clone(),
-            targets,
-        }
+        let targets = self.folders.iter().filter_map(|f| f.command.as_ref())
+            .filter(|target| self.status.is_none() && folder.is_none_or(|wanted| wanted == *target))
+            .cloned();
+        Choice::live(&self.account, &self.id, &self.registration, &self.alias, targets)
     }
 
     fn contains(&self, choice: &Choice) -> bool {
-        self.status.is_none()
-            && self.account == choice.account
-            && self.id == choice.device
-            && self.registration == choice.registration
-            && self.alias == choice.alias
-            && choice
-                .targets
-                .iter()
-                .all(|t| self.folders.iter().any(|f| f.command.as_ref() == Some(t)))
+        self.choice(None).contains(choice)
     }
 }
 

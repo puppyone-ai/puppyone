@@ -11,7 +11,9 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{Failure, read_detail, read_page};
+pub use native::Failure;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::{read_detail, read_page};
 
 use po_contracts::cloud::ApiRequest;
 use http::Method;

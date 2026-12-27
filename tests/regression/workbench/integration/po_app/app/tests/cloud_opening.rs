@@ -434,7 +434,7 @@ fn a_quiet_reopen_refused_for_hours_offers_review_without_waking_again(cx: &mut 
     let responder: po_client::cloud_access::account::Responder = Arc::new(move |request| {
         if request.path.ends_with("/projects/") {
             return Ok(serde_json::json!({"code":0,"data":[{
-                "id":"project-a", "org_id":"org-a", "name":"Cloud", "updated_at":"2026-10-01T00:00:00Z"
+                "id":"project-a", "org_id":"org-personal", "name":"Cloud", "updated_at":"2026-10-01T00:00:00Z"
             }]}));
         }
         if request.path.ends_with("/workbench") && calls.fetch_add(1, Ordering::SeqCst) > 0 {
@@ -791,8 +791,8 @@ fn a_vanished_cloud_projects_link_is_ended_from_its_notice(cx: &mut TestAppConte
     view.read_with(cx, |s, cx| {
         assert!(s.has_dialog("CloudDisconnect", cx));
         assert_eq!(
-            s.cloud.read(cx).disconnect.as_ref().map(|d| d.url.as_str()),
-            Some(url)
+            s.cloud.read(cx).disconnect.as_ref().map(|d| d.review.clone()),
+            po_client::application::workspace::publication::ReviewedLink::read(&root)
         );
     });
     // A connection that changed after it was reviewed is not ended: the

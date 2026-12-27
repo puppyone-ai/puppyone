@@ -177,6 +177,9 @@ impl Sessions {
             return;
         };
         let is_home = grant.is_home;
+        let directory = po_client::application::chat::directory::DirectoryGrant::for_share(
+            is_home, host.path_label(grant),
+        );
         let registration = host.registration().to_owned();
         if self
             .remote_history
@@ -226,9 +229,10 @@ impl Sessions {
                     break;
                 };
                 let client = port.clone();
+                let grant = directory.clone();
                 let result = cx
                     .background_executor()
-                    .spawn(async move { client.projects_for_grant(is_home, edits) })
+                    .spawn(async move { grant.subscribe(&client, edits) })
                     .await;
                 let Ok(keep) = this.update(cx, |s, cx| {
                     cx.notify();

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { retireLogin } from '@/client/application/login';
+import { retireLogin } from '@/client/bindings/loginLease';
 import { PersonalScreen } from '@/features/ade/personal/PersonalScreen';
 import { openServerRelay } from '@/client/application/personal/admission';
 
@@ -19,9 +19,15 @@ function prepare() {
     sockets.push({ socket, signal });
     return socket;
   });
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  const tracks: (() => void)[] = [];
   const channels: RTCDataChannel[] = [];
   vi.stubGlobal('RTCPeerConnection', class {
     connectionState = 'connected';
+    ontrack?: (event: { streams: object[] }) => void;
+    constructor() {
+      tracks.push(() => this.ontrack!({ streams: [{}] }));
+    }
     addTransceiver() {}
     createDataChannel() {
       const channel = { readyState: 'open', send: vi.fn() } as unknown as RTCDataChannel;
@@ -34,6 +40,7 @@ function prepare() {
   });
   return {
     sockets, channels,
+    track(index: number) { act(tracks[index]); },
     ready(index: number) {
       const channel = channels[index];
       act(() => channel.onopen!.call(channel, new Event('open')));
@@ -52,17 +59,19 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it('adds only read-only previews, closes the group on switch, and keeps the fullscreen surface', async () => {
-  const { sockets, receive } = prepare();
+  const { sockets, receive, track } = prepare();
   const { container, rerender } = render(<PersonalScreen caller={caller} registration="mac" />);
   const surface = container.firstChild;
   await receive(0, inventory);
   await receive(0, { type: 'session', display: 'A', subscription: 'cf652e69-710c-41eb-855d-66551d6885c5', control: true,
     ice_servers: [{ urls: 'turn:relay' }] });
   const video = container.querySelector('video')!;
-  Object.defineProperty(video, 'videoWidth', { value: 960 });
+  Object.defineProperties(video, { videoWidth: { value: 960 }, videoHeight: { value: 540 } });
+  track(0);
   fireEvent.playing(video);
   fireEvent.click(screen.getByRole('button', { name: 'device.allDisplays' }));
   await receive(1, { ...inventory, ticket: 'second' });
@@ -73,7 +82,8 @@ it('adds only read-only previews, closes the group on switch, and keeps the full
   expect(screen.queryByRole('button', { name: 'device.focusDisplay 2' })).toBeNull();
   await receive(1, { type: 'session', display: 'B', control: false, ice_servers: [{ urls: 'turn:relay' }] });
   const second = container.querySelectorAll('video')[1];
-  Object.defineProperty(second, 'videoWidth', { value: 512 });
+  Object.defineProperties(second, { videoWidth: { value: 512 }, videoHeight: { value: 288 } });
+  track(1);
   fireEvent.playing(second);
   fireEvent.click(screen.getByRole('button', { name: 'device.focusDisplay 2' }));
   expect(container.firstChild).toBe(surface);
@@ -112,7 +122,8 @@ async function live() {
   await view.receive(0, inventory);
   await view.receive(0, admitted);
   const video = container.querySelector('video')!;
-  Object.defineProperty(video, 'videoWidth', { value: 960 });
+  Object.defineProperties(video, { videoWidth: { value: 960 }, videoHeight: { value: 540 } });
+  view.track(0);
   fireEvent.playing(video);
   expect(screen.queryByRole('status')).toBeNull();
   return {
@@ -237,8 +248,7 @@ it('discards the previous inventory when probing the desktop fails', async () =>
 });
 
 it('releases control on loss and never restores it with the next grant or a stale input callback', async () => {
-  const { receive, close, advance, ready, video, channels } = await live();
-  Object.defineProperty(video, 'videoHeight', { value: 540 });
+  const { receive, close, advance, ready, video, channels, track } = await live();
   ready(0);
   fireEvent.click(screen.getByRole('button', { name: 'dr.takeControl' }));
   const message = (enabled: boolean) => JSON.stringify({ t: 'control', enabled });
@@ -250,6 +260,9 @@ it('releases control on loss and never restores it with the next grant or a stal
   await receive(1, admitted);
   ready(1);
   expect(screen.queryByRole('button', { name: 'dr.takeControl' })).toBeNull();
+  fireEvent.playing(video); // the old stream after admission is still insufficient
+  expect(screen.queryByRole('button', { name: 'dr.takeControl' })).toBeNull();
+  track(1);
   fireEvent.playing(video);
   ready(0);
   expect(screen.queryByRole('button', { name: 'dr.releaseControl' })).toBeNull();
@@ -261,15 +274,17 @@ it('releases control on loss and never restores it with the next grant or a stal
   expect(screen.queryByRole('combobox')).toBeNull();
 });
 
-it('ignores a late video event until a new admission has been confirmed', async () => {
-  const { close, advance, receive, video } = await live();
+it('ignores a late video event until the new track has been attached', async () => {
+  const { close, advance, receive, video, track } = await live();
   await close(0);
   await advance();
   fireEvent.playing(video);
   expect(screen.getByRole('status').textContent).toContain('device.connecting');
   await receive(1, inventory);
   await receive(1, admitted);
+  fireEvent.playing(video);
   expect(screen.getByRole('status').textContent).toContain('device.relayConnecting');
+  track(1);
   fireEvent.playing(video);
   expect(screen.queryByRole('status')).toBeNull();
 });

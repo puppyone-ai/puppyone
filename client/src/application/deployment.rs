@@ -4,20 +4,40 @@ pub use po_contracts::cloud::deployment::DeploymentCapabilities;
 use serde::Serialize;
 use serde_json::Value;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{DeploymentMonitor, DeploymentStatus};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Source {
     Published,
     Legacy,
+    Denied,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Deployment {
     schema_version: u8,
     pub source: Source,
     pub capabilities: DeploymentCapabilities,
     pub directories: ComputerDirectories,
+    pub refresh_after_ms: u32,
+}
+
+/// One-based failure count. Keep probing while an active client is online,
+/// even when an outage lasts longer than the initial backoff window.
+pub fn retry_after_ms(failures: u32) -> u32 {
+    match failures {
+        0 => 0,
+        1 => 5_000,
+        2 => 15_000,
+        3 => 30_000,
+        4 => 60_000,
+        _ => 120_000,
+    }
 }
 
 /// Only these sources may be opened for the current account. Platform
@@ -66,6 +86,10 @@ impl Deployment {
             source,
             directories: ComputerDirectories::offered(capabilities),
             capabilities,
+            refresh_after_ms: match source {
+                Source::Published => 300_000,
+                Source::Legacy | Source::Denied => 60_000,
+            },
         }
     }
 
@@ -73,11 +97,25 @@ impl Deployment {
     pub fn discover(base: &str, status: u16, document: &Value) -> Option<Self> {
         match status {
             200 => Self::published(document),
+            401 | 403 | 410 => Some(Self::new(Source::Denied, DeploymentCapabilities::LOCAL)),
             404 if bundled_api(base) => {
                 Some(Self::new(Source::Legacy, DeploymentCapabilities::LEGACY))
             }
             _ => None,
         }
+    }
+
+    /// Keep a previous snapshot on an inconclusive response. A deployment
+    /// that has published policy or refused access cannot become legacy
+    /// during an outage, including a rolling rollback to a missing route.
+    pub fn reconcile(previous: Option<Self>, candidate: Option<Self>) -> Option<Self> {
+        let candidate = candidate?;
+        if candidate.source == Source::Legacy
+            && previous.is_some_and(|snapshot| snapshot.source != Source::Legacy)
+        {
+            return None;
+        }
+        Some(candidate)
     }
 
     fn published(document: &Value) -> Option<Self> {
@@ -90,18 +128,19 @@ impl Deployment {
     /// The same-origin Web adapter has already checked the backend identity.
     /// A source label alone can never turn on features in the browser.
     pub fn read_snapshot(document: &Value) -> Option<Self> {
-        let mut result = Self::published(document)?;
-        match document.get("source") {
-            None => {}
-            Some(source) if source == "published" => {}
-            Some(source)
-                if source == "legacy" && result.capabilities == DeploymentCapabilities::LEGACY =>
-            {
-                result.source = Source::Legacy;
+        let flags = DeploymentCapabilities::parse(document).ok()?;
+        let source = match document.get("source") {
+            None => Source::Published,
+            Some(source) if source == "published" => Source::Published,
+            Some(source) if source == "legacy" && flags == DeploymentCapabilities::LEGACY => {
+                Source::Legacy
+            }
+            Some(source) if source == "denied" && flags == DeploymentCapabilities::LOCAL => {
+                Source::Denied
             }
             _ => return None,
-        }
-        Some(result)
+        };
+        Some(Self::new(source, flags))
     }
 }
 

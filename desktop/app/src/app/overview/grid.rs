@@ -728,7 +728,7 @@ impl Scene<'_> {
                     .child(
                         h_flex()
                             .id("ade-overview-add")
-                            .when(!crate::features::flags::cloud_compute_offered(cx), |d| {
+                            .when(!crate::features::flags::cloud_setup_visible(cx), |d| {
                                 d.hidden()
                             })
                             .debug_selector(|| "ade-overview-add".into())

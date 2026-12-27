@@ -1,5 +1,6 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { render } from './renderWithDeployment';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import {
@@ -124,8 +125,8 @@ vi.mock('@/client/server_access/screen/webrtcClient', () => ({
     return FakeScreenTransport;
   },
 }));
-vi.mock('@/features/workspace/navigation', async original => ({
-  ...(await original<typeof import('@/features/workspace/navigation')>()),
+vi.mock('@/contexts/workspace/navigation', async original => ({
+  ...(await original<typeof import('@/contexts/workspace/navigation')>()),
   useOptionalWorkspaceNavigation: () => ({ navigate: mocks.navigate, prefetch: vi.fn(), register: () => () => {} }),
 }));
 vi.mock('@/features/ade/livery/LiveryBanner', () => ({ LiveryBanner: () => null }));

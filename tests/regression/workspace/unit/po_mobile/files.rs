@@ -170,7 +170,8 @@ fn make_shared(
 ) -> (Arc<Shared>, Arc<RecordingEvents>) {
     let events = Arc::new(RecordingEvents(Mutex::new(Vec::new())));
     let shared = Arc::new(Shared {
-        deployment: std::sync::Mutex::new(
+        personal_connections: std::sync::Mutex::default(),
+        deployment: po_client::application::deployment::DeploymentMonitor::fixture(
             po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
@@ -462,4 +463,20 @@ fn in_flight_reads_and_opening_updates_are_scoped_to_the_login() {
         &next
     ));
     assert!(next.list(std::path::Path::new("")).is_ok());
+}
+
+#[test]
+fn removing_and_relisting_project_before_worker_start_invalidates_both_history_requests() {
+    let (broker, _) =
+        responding_account_fixture(Arc::new(|_| panic!("withdrawn read reached the network")));
+    let (shared, _) = make_shared(broker);
+    let first = history_project(&shared, "proj-1").unwrap();
+    let detail = history_project(&shared, "proj-1").unwrap();
+    crate::places::clear(&shared);
+    let fresh = history_project(&shared, "proj-1").unwrap();
+    assert!(fresh.current());
+    assert!(!first.current() && !detail.current());
+    assert!(versions_for(&shared, "proj-1", false, first).is_err());
+    assert!(version_for(&shared, "proj-1", &"a".repeat(64), detail).is_err());
+    assert!(sessions(&shared).slots.is_empty());
 }

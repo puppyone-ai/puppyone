@@ -5,6 +5,7 @@ import { SWRConfig, useSWRConfig } from 'swr';
 import { BackgroundTaskNotifier } from '@/components/BackgroundTaskNotifier';
 import { TaskStatusWidget } from '@/components/TaskStatusWidget';
 import { ValueRenderer } from '@/components/editors/table/components/ValueRenderer';
+import { AccountQueries } from '@/contexts/AccountQueries';
 import { TaskProvider, usePendingTasks, useTaskActions } from '@/contexts/TaskProvider';
 import { taskStorageKey } from '@/lib/tasks/model';
 import { etlTaskKeys } from '@/lib/queryKeys';
@@ -35,7 +36,7 @@ function status(patch: Partial<ETLTaskStatus> = {}): ETLTaskStatus {
 function wrapper() {
   const cache = new Map();
   return function Wrapper({ children }: { children: ReactNode }) {
-    return <StrictMode><SWRConfig value={{ provider: () => cache, dedupingInterval: 0, errorRetryCount: 0 }}><TaskProvider>{children}</TaskProvider></SWRConfig></StrictMode>;
+    return <StrictMode><SWRConfig value={{ provider: () => cache, dedupingInterval: 0, errorRetryCount: 0 }}><AccountQueries><TaskProvider>{children}</TaskProvider></AccountQueries></SWRConfig></StrictMode>;
   };
 }
 function deferred<T>() {
@@ -310,7 +311,8 @@ describe('task refresh behavior', () => {
     expect(isTaskCompletionKey(['resource-dashboard', 'account-b', 'p'], 'account-a', target)).toBe(false);
     expect(isTaskCompletionKey(['resource-dashboard', 'account-a', 'p'], 'account-a', target)).toBe(true);
     expect(isTaskCompletionKey(['repo-identity', 'p'], 'account-a', target)).toBe(true);
-    expect(isTaskCompletionKey(['synchronize-status', 'p'], 'account-a', target)).toBe(true);
+    expect(isTaskCompletionKey(['synchronize-status', 'p'], 'account-a', target)).toBe(false);
+    expect(isTaskCompletionKey(['needs-action:risky-delete', 'p'], 'account-a', target)).toBe(true);
     expect(isTaskCompletionKey(['project-history', 'p'], 'account-a', target)).toBe(true);
     expect(isTaskCompletionKey('projects', 'account-a', target)).toBe(false);
   });

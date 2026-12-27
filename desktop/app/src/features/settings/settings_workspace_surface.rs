@@ -164,9 +164,7 @@ impl SettingsWorkspaceSurface {
                 self.computer_page.label = None;
                 self.computer_page.identity = None;
             }
-            if self.page == Page::CloudComputer {
-                self.load_cloud_computer(cx);
-            }
+            self.follow_computer_account(cx);
             self.follow_space(cx);
         }
     }
@@ -231,8 +229,8 @@ impl SettingsWorkspaceSurface {
         }
         self.requested_space = requested;
         self.space_page.focus_invite = invite;
-        if project_changed && self.page == Page::CloudComputer {
-            self.load_cloud_computer(cx);
+        if project_changed {
+            self.follow_computer_account(cx);
         }
         self.follow_space(cx);
     }
@@ -343,6 +341,7 @@ impl SettingsWorkspaceSurface {
         })
         .detach();
         cx.observe(&preferences, |s, _, cx| {
+            s.follow_computer_account(cx);
             s.follow_space(cx);
         })
         .detach();
@@ -374,6 +373,7 @@ impl SettingsWorkspaceSurface {
         let cloud = crate::features::cloud::account::account(cx);
         if let Some(cloud) = &cloud {
             cx.observe(cloud, |s, _, cx| {
+                s.follow_computer_account(cx);
                 // Settings can be the only open surface. A new login needs its
                 // own membership read before any billing requests are eligible.
                 let enabled = crate::features::flags::cloud_enabled(&s.preferences, cx);

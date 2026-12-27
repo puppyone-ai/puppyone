@@ -113,6 +113,7 @@ desktop-video = ["dep:objc2-core-foundation", "dep:objc2-core-video"]
 test-support = ["po-contracts/test-support"]
 dev-capture = ["objc2-app-kit/NSRunningApplication"]
 native-probes = ["dev-capture"]
+live-tests = ["test-support"]
 
 [build-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }

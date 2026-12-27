@@ -198,12 +198,7 @@ impl CloudAgents {
     ) {
         let target = project.and_then(|(project, name)| {
             let (broker, binding) = account::broker_and_binding(cx)?;
-            let key = scope_key(
-                binding.environment.api(),
-                &binding.user,
-                binding.epoch,
-                project,
-            );
+            let key = scope_key(&binding, project);
             Some((key, project, name, broker, binding))
         });
         if self.core.is_fixture() {

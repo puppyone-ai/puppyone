@@ -4,7 +4,7 @@ import WorkspaceResourcePage from '@/app/[workspaceId]/[[...path]]/page';
 
 vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('NOT_FOUND'); } }));
 vi.mock('@/features/resource-preview/ResourcePreview', () => ({ ResourcePreview: () => null }));
-vi.mock('@/features/workspace/navigation', () => ({ WorkspaceNavigationProvider: () => null }));
+vi.mock('@/contexts/workspace/navigation', () => ({ WorkspaceNavigationProvider: () => null }));
 const workspaceId = '01926faa-7ed1-7000-a000-000000000001';
 
 it.each(['docs/笔记 #?%.md', 'literal%2F.md', '100%.txt', 'emoji/🐶.md'])(

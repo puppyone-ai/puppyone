@@ -176,10 +176,10 @@ pub(crate) struct AgentBenchLauncher {
     /// Shared Cloud account catalog for the ADE place picker's Cloud computer
     /// group.
     cloud_catalog: Option<Entity<CloudCatalog>>,
-    /// `(user_id, binding_epoch, project_id)` triples whose zero-VM-wake Chat
+    /// Projects in this login whose zero-VM-wake Chat
     /// Control Plane has already been auto-mounted from `CloudCatalog` so
     /// fresh devices discover hosted chats automatically.
-    auto_synced_cloud_projects: HashSet<(String, u64, String)>,
+    auto_synced_cloud_projects: HashSet<String>,
     /// Live human collaborator presence for the active Cloud Computer project.
     cloud_presence: Option<Entity<crate::features::cloud::CloudPresence>>,
     /// Weak handle to the ADE `Sessions` store so the place picker shares the
@@ -436,29 +436,24 @@ impl AgentBenchLauncher {
         let Some(catalog_entity) = self.cloud_catalog.clone() else {
             return;
         };
-        let to_sync: Vec<String> = {
+        let to_sync = {
             let catalog = catalog_entity.read(cx);
-            catalog
-                .projects()
-                .iter()
+            let candidates: Vec<_> = catalog.projects().iter()
                 .filter(|entry| !catalog.is_creating(&entry.id))
-                .map(|entry| entry.id.clone())
-                .filter(|project_id| {
-                    !self.auto_synced_cloud_projects.contains(&(
-                        binding.user.clone(),
-                        binding.epoch,
-                        project_id.clone(),
-                    ))
+                .map(|entry| {
+                    let key = po_client::application::account::project_key(&binding, &entry.id);
+                    (entry.id.clone(), key)
                 })
+                .collect();
+            let listed: HashSet<_> = candidates.iter().map(|(_, key)| key).collect();
+            self.auto_synced_cloud_projects.retain(|key| listed.contains(key));
+            candidates.into_iter()
+                .filter(|(_, key)| !self.auto_synced_cloud_projects.contains(key))
                 .take(12)
-                .collect()
+                .collect::<Vec<_>>()
         };
-        for project_id in to_sync {
-            self.auto_synced_cloud_projects.insert((
-                binding.user.clone(),
-                binding.epoch,
-                project_id.clone(),
-            ));
+        for (project_id, key) in to_sync {
+            self.auto_synced_cloud_projects.insert(key);
             self.ensure_cloud_chat_plane(&project_id, cx);
         }
     }

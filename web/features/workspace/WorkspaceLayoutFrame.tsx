@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
-import { useWorkspaceLayout, useWorkspaceLayoutStore } from './layoutStore';
-import type { WorkspaceSegments } from './paneLayout';
+import { useWorkspaceLayout, useWorkspaceLayoutStore } from '@/contexts/workspace/layoutStore';
+import type { WorkspaceSegments } from '@/contexts/workspace/paneLayout';
 
 const useBeforePaint = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 

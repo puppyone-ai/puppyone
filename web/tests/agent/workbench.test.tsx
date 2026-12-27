@@ -13,7 +13,7 @@ const context = vi.hoisted(() => ({ currentAgentId: 'agent-1', selectAgent: vi.f
 ] }));
 vi.mock('@/contexts/AgentContext', () => ({ useAgent: () => context }));
 vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: 'user-1', isAuthReady: true }) }));
-vi.mock('@/lib/hooks/useOnboarding', () => ({ useOnboarding: () => ({ completeStep: vi.fn() }) }));
+vi.mock('@/contexts/OnboardingContext.tsx', () => ({ useOnboarding: () => ({ completeStep: vi.fn() }) }));
 vi.mock('@/lib/hooks/useData', () => ({ refreshAllContentNodes: vi.fn(), refreshProjectHistory: vi.fn() }));
 
 const agent = { id: 'agent-1', name: 'Built-in Agent' };

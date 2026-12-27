@@ -14,3 +14,13 @@ export function screenPeerConfig(servers?: RTCIceServer[]): RTCConfiguration {
   if (!iceServers.length) throw new Error('relay');
   return { iceServers, iceTransportPolicy: 'relay', bundlePolicy: 'max-bundle' };
 }
+
+/** A healthy stream starts with an IDR. Only request another one when the
+ * first picture has not arrived. Browser RTCP still handles later loss. */
+export function recoverFirstPicture(input: RTCDataChannel, hasPicture: () => boolean) {
+  const timer = setTimeout(() => {
+    if (hasPicture() || input.readyState !== 'open') return;
+    try { input.send('{"t":"pli"}'); } catch { /* channel teardown owns recovery */ }
+  }, 400);
+  return () => clearTimeout(timer);
+}

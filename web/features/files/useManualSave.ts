@@ -2,37 +2,8 @@
 
 import { useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { EditorSessionContext } from './editor/EditorSessionProvider';
-import { createEditorSessionRegistry } from './editor/session';
-
-export type SaveStatus = 'clean' | 'dirty' | 'saving' | 'saved' | 'error';
-
-
-export interface UseManualSaveOptions<T> {
-  /** Stable per-file key — e.g. `"projectId:nodeId"`. Used for the
-   *  localStorage draft slot and to detect file switches. */
-  readonly fileKey: string;
-  /** The last value known to be on the server. Drives the initial
-   *  `clean` state and the equality check that determines `dirty`. */
-  readonly serverContent: T;
-  /** Predicate for "is this draft equal to the server value?"
-   *  Defaults to reference equality, which is correct for primitives
-   *  but wrong for objects — pass a deep-equal for tables/JSON. */
-  readonly isEqual?: (a: T, b: T) => boolean;
-  /** T → string for localStorage. Defaults to JSON.stringify, which
-   *  works for both string content and JSON objects. Override only
-   *  if you have a more compact serialization. */
-  readonly serialize?: (value: T) => string;
-  /** string → T for localStorage. Inverse of `serialize`. */
-  readonly deserialize?: (raw: string) => T;
-  /** The actual save action — fires the server PATCH/POST. The hook
-   *  flips state to 'saving' before this runs and to 'saved' on
-   *  resolve / 'error' on reject. */
-  readonly save: (value: T) => Promise<void>;
-  /** Optional: skip draft restoration even if a localStorage entry
-   *  exists. Used when the parent has already merged drafts itself
-   *  (rare). */
-  readonly skipDraftRestore?: boolean;
-}
+import { createEditorSessionRegistry, type UseManualSaveOptions } from './editor/session';
+import type { SaveStatus } from '@/lib/editorSave';
 
 export interface UseManualSaveResult<T> {
   /** The current local value — what the editor binds against. */

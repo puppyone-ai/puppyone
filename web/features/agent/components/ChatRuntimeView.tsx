@@ -1,5 +1,6 @@
 'use client';
 
+import { useWorkspaceCache } from '@/lib/hooks/useWorkspaceCache';
 import React, { useState, useRef, useCallback } from 'react';
 import BotMessage from '@/components/chat/BotMessage';
 import UserMessage from '@/components/chat/UserMessage';
@@ -12,10 +13,9 @@ import type { WebAgentController, AgentWorkspaceState } from '@/client/applicati
 import { projectRunMessages } from '@/features/agent/runtime/projection';
 import { runActive, runStopping } from '@/client/application/agent/types';
 import { AgentRunNotice } from '@/features/agent/components/AgentRunNotice';
-import { refreshAllContentNodes, refreshProjectHistory } from '@/lib/hooks/useData';
 import { useMention } from '@/lib/hooks/useMention';
 import { useAgent } from '@/contexts/AgentContext';
-import { useOnboarding } from '@/lib/hooks/useOnboarding';
+import { useOnboarding } from '@/contexts/OnboardingContext.tsx';
 import { AgentChatEmptyState } from '@/components/chat/AgentChatChrome';
 import chatStyles from '@/components/chat/AgentChatSurface.module.css';
 import { AgentRuntimeHeader } from './AgentRuntimeHeader';
@@ -53,6 +53,7 @@ export function ChatRuntimeView({
   hideHeader = false,
   workspace,
 }: ChatRuntimeViewProps) {
+  const { refreshAllContentNodes, refreshProjectHistory } = useWorkspaceCache();
   const { currentAgentId } = useAgent();
 
   const { completeStep } = useOnboarding();
@@ -67,7 +68,7 @@ export function ChatRuntimeView({
     void refreshAllContentNodes(resolvedProjectId);
     void refreshProjectHistory(resolvedProjectId);
     onDataUpdate?.(undefined);
-  }, [resolvedProjectId, onDataUpdate]);
+  }, [resolvedProjectId, onDataUpdate, refreshAllContentNodes, refreshProjectHistory]);
   const ownWorkspace = useAgentWorkspace(workspace ? undefined : resolvedProjectId, currentAgentId, handlePublication, active);
   const { controller, state } = workspace ?? ownWorkspace;
   const inputValue = state.draft;

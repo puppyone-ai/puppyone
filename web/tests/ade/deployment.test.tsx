@@ -32,7 +32,7 @@ it('only exposes Rust-projected public features from the configured API, never a
   const request = backend('http://api:9090/api/v1', 200, {
     ...config, apiBase: api, source: 'legacy', capabilities: { ...config.capabilities, token: 'ignore' },
   });
-  expect(await getServerDeployment()).toEqual({ ...config, source: 'published', directories: 'both' });
+  expect(await getServerDeployment()).toEqual({ ...config, source: 'published', directories: 'both', refreshAfterMs: 300_000 });
   expect(request).toHaveBeenCalledWith(new URL('http://api:9090/.well-known/puppyone'), expect.objectContaining({
     credentials: 'omit', redirect: 'error', cache: 'no-store',
   }));
@@ -50,12 +50,13 @@ it.each([api, 'https://api.puppyone.ai/api/v1/'])('supports pre-discovery %s onl
   const request = backend('https://unused.invalid', 200, snapshot);
   expect(await refreshDeployment()).toEqual(snapshot);
   expect(request).toHaveBeenCalledWith('/api/deployment', expect.objectContaining({ credentials: 'omit' }));
-  await expect(refreshDeployment(true)).rejects.toThrow('missing');
+  const restricted = { ...snapshot, source: 'published', capabilities: config.capabilities };
+  await expect(refreshDeployment(restricted)).rejects.toThrow('unavailable');
 });
 
 it.each([
   ['https://self-hosted.example', 404], ['https://qubits-api.puppyone.ai.example', 404],
-  ['http://api.puppyone.ai', 404], [api, 301], [api, 403], [api, 429], [api, 503], [api, 200],
+  ['http://api.puppyone.ai', 404], [api, 301], [api, 429], [api, 503], [api, 200],
 ] as const)('does not infer support from %s returning %s', async (base, status) => {
   vi.stubEnv('NEXT_PUBLIC_API_URL', api);
   backend(base, status, { schemaVersion: 2, capabilities: config.capabilities });
@@ -93,7 +94,7 @@ it('keeps cloud creation and personal screen available in a headless deployment'
   expect(document.body.textContent).toContain('personal relay');
 });
 
-it('rechecks the initial legacy snapshot without waiting for a tab switch, then stops polling', async () => {
+it('rechecks the initial legacy snapshot without waiting for a tab switch, then slows to the published-policy interval', async () => {
   vi.useFakeTimers();
   backend(api, 404);
   const initial = await getServerDeployment();
@@ -130,4 +131,55 @@ it('recovers on a still-open page after an outage outlasting the global retry li
   expect(screen.queryByText('personal directory')).toBeTruthy();
   await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
   expect(request).toHaveBeenCalledTimes(5);
+});
+
+it('pauses deployment retry in the background and stops the timer on unmount', async () => {
+  vi.useFakeTimers();
+  let visible = true;
+  const request = backend(api, 503);
+  const view = render(<SWRConfig value={{ provider: () => new Map(), isVisible: () => visible }}>
+    <DeploymentProvider initial={null}>
+      <DeploymentFeature name="personalComputers">personal directory</DeploymentFeature>
+    </DeploymentProvider>
+  </SWRConfig>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+  expect(request).toHaveBeenCalledTimes(1);
+  visible = false;
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(request).toHaveBeenCalledTimes(1);
+  visible = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  expect(request).toHaveBeenCalledTimes(2);
+  view.unmount();
+  await act(async () => { await vi.advanceTimersByTimeAsync(180_000); });
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('keeps unscoped and pending views closed', () => {
+  render(<DeploymentFeature name="personalComputers">personal directory</DeploymentFeature>);
+  expect(screen.queryByText('personal directory')).toBeNull();
+});
+
+it('limits public metadata bytes like the native adapter', async () => {
+  backend(api, 200, { ...config, padding: 'x'.repeat(16 * 1024) });
+  expect(await getServerDeployment()).toBeNull();
+});
+
+it.each([401, 403, 410])('withdraws on %s and cannot re-open through the legacy fallback', async status => {
+  backend(api, 200, config);
+  const previous = await getServerDeployment();
+  backend(api, status);
+  const response = await GET();
+  expect(response.status).toBe(403);
+  const rejection = await response.json();
+  expect(rejection).toMatchObject({ source: 'denied', directories: 'disabled' });
+  backend(api, status);
+  const denied = await refreshDeployment(previous);
+  expect(denied).toEqual(rejection);
+  backend(api, 404);
+  const legacy = await getServerDeployment();
+  backend(api, 200, legacy);
+  await expect(refreshDeployment(denied)).rejects.toThrow('unavailable');
+  backend(api, 200, config);
+  expect(await refreshDeployment(denied)).toEqual(previous);
 });

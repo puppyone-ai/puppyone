@@ -50,6 +50,7 @@ impl Fixture {
         };
         app.update(|cx| {
             gpui_kit::init(cx);
+            crate::features::flags::open_personal_computers_rollout(cx);
             crate::features::cloud::account::install_fixture(broker, browser, cx);
         });
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -453,4 +454,32 @@ fn the_switch_changes_local_auto_connect_and_never_fakes_a_successful_registrati
         ..Default::default()
     }));
     assert!(f.said("Access on"));
+}
+
+#[test]
+fn deployment_failure_and_withdrawal_offer_retry_and_preserve_stop_only_controls() {
+    use po_client::application::deployment::{Deployment, DeploymentStatus};
+    let mut f = Fixture::mount(true);
+    for (status, expected) in [
+        (DeploymentStatus { snapshot:None, stale:true }, "Couldn’t check which computers"),
+        (DeploymentStatus {
+            snapshot:Deployment::discover("https://qubits-api.puppyone.ai", 403, &serde_json::Value::Null),
+            stale:false
+        }, "Personal computers are unavailable"),
+    ] {
+        f.cx.update(|_, cx| crate::features::cloud::account::fixture_deployment(status, cx));
+        f.sharing(Some(LocalServerStatus {
+            state: "online".into(),
+            device_id: Some(THIS.into()),
+            screen_viewing: true,
+            folders: vec![SharedFolder { name: "Private Path".into(), ..Default::default() }],
+            ..Default::default()
+        }));
+        assert!(f.said(expected), "{expected}");
+        assert!(f.cx.debug_bounds("retry-computer-discovery").is_some());
+        assert!(f.cx.debug_bounds("access-stop-screen").is_some());
+        assert!(f.cx.debug_bounds("sharing-pause").is_some());
+        assert!(f.cx.debug_bounds("access-folders").is_none());
+        assert!(!f.said("Private Path"));
+    }
 }

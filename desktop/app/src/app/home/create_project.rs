@@ -19,7 +19,10 @@ use crate::{
         form_input::{InputEvent, TextInput},
     },
 };
-use po_client::cloud_access::computers::sandbox::SandboxSettings;
+use po_client::application::computers::cloud::{
+    creation::{CreateProject as CloudProject, Destination as CloudDestination, SetupError as CloudCreateError},
+    projects::creatable_organizations as creatable_teams,
+};
 use std::path::Path;
 
 /// `PROJECT_NAME_MAX_LENGTH`.
@@ -101,16 +104,6 @@ pub(in crate::app) fn audiences(devices: bool, teams: usize) -> Vec<Audience> {
     }
     list
 }
-/// The team spaces a project can start in, `(id, name)`.
-pub(in crate::app) fn creatable_teams(
-    spaces: &[po_client::cloud_access::organizations::OrganizationMembership],
-) -> Vec<(String, String)> {
-    spaces
-        .iter()
-        .filter(|s| s.can_create_projects)
-        .map(|s| (s.id.clone(), s.name.clone()))
-        .collect()
-}
 /// The creation's operation: the same for the same space and name, a new
 /// one otherwise.
 fn operation(current: &mut Option<(String, String)>, space: &str, name: &str) -> String {
@@ -122,13 +115,6 @@ fn operation(current: &mut Option<(String, String)>, space: &str, name: &str) ->
         .as_ref()
         .map(|(_, id)| id.clone())
         .unwrap_or_default()
-}
-/// What stopped a Cloud project's creation.
-enum CloudCreateError {
-    /// The project was not made.
-    Project(po_client::cloud_access::services::Error),
-    /// The project was made; its Cloud Computer choice was not saved.
-    Computer,
 }
 /// What the server's answer means to the person creating it.
 fn create_error(error: &po_client::cloud_access::services::Error) -> String {
@@ -429,7 +415,7 @@ impl Homepage {
         {
             return vec![];
         }
-        crate::features::cloud::active_organization(cx)
+        crate::features::cloud::creation_organization(cx)
             .map(|org| creatable_teams(std::slice::from_ref(org)))
             .unwrap_or_default()
     }
@@ -529,7 +515,24 @@ impl Homepage {
                 return;
             };
             let id = operation(&mut create.cloud_operation, &space, &name);
+            let Some(creation) =
+                crate::features::cloud::current_memberships(cx).and_then(|store| {
+                    CloudProject::prepare(
+                        client,
+                        store,
+                        CloudDestination::Selected(&space),
+                        &name,
+                        &id,
+                        None,
+                    )
+                })
+            else {
+                create.error = Some(tr("ade.newMachine.noSpaceAvailable").into());
+                cx.notify();
+                return;
+            };
             let submitted = id.clone();
+            let destination = creation.scope();
             let scope = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b);
             let selected = space.clone();
             let desktop = offered && create.cloud_desktop;
@@ -538,21 +541,7 @@ impl Homepage {
             // The desktop choice is saved before the project first opens:
             // its first Cloud Computer is the one that gets it. A retry
             // repeats the operation, so the Cloud hands back the same project.
-            let task = cx.background_executor().spawn(async move {
-                let project = client
-                    .create_project(&name, &space, &id)
-                    .map_err(CloudCreateError::Project)?;
-                if desktop {
-                    let choice = SandboxSettings {
-                        desktop: Some(true),
-                        ..Default::default()
-                    };
-                    client
-                        .update_project_sandbox(&project.id, &choice)
-                        .map_err(|_| CloudCreateError::Computer)?;
-                }
-                Ok(project)
-            });
+            let task = cx.background_executor().spawn(async move { creation.setup(desktop) });
             cx.spawn_in(window, async move |this, cx| {
                 let result = task.await;
                 let _ = this.update_in(cx, |s, w, cx| {
@@ -569,6 +558,7 @@ impl Homepage {
                     }
                     create.submitting = false;
                     if !still_selected
+                        || !destination.current()
                         || scope.is_none()
                         || scope
                             != crate::features::cloud::account::broker_and_binding(cx)

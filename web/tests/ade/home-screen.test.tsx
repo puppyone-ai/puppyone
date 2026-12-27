@@ -2,7 +2,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SharedMachineScreen } from '@/features/ade/screen/DrawerScreenPane';
-import { retireLogin } from '@/client/application/login';
+import { retireLogin } from '@/client/bindings/loginLease';
 import { AdeScreenRuntime } from '@/client/application/screen/screenRuntime';
 import type { AdeMachinePool } from '@/features/ade/store/machinePool';
 import type { ComputeState, WorkbenchSandboxInfo } from '@/features/ade/types';
@@ -43,7 +43,7 @@ vi.mock('@/client/server_access/screen/webrtcClient', () => ({
     return MockTransport;
   },
 }));
-vi.mock('@/features/workspace/navigation', () => ({ useOptionalWorkspaceNavigation: () => null }));
+vi.mock('@/contexts/workspace/navigation', () => ({ useOptionalWorkspaceNavigation: () => null }));
 
 const liveG1: ComputeState = { status: 'live', workbenchId: 'vm-b', generation: 'g1' };
 const liveG2: ComputeState = { status: 'live', workbenchId: 'vm-b', generation: 'g2' };

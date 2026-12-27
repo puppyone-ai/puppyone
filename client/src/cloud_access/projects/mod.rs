@@ -134,6 +134,8 @@ impl ProjectUpdate {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Project {
     pub id: String,
+    #[serde(default)]
+    pub org_id: Option<String>,
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
@@ -162,6 +164,7 @@ pub struct TreeEntry {
     pub kind: String,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, Default, Deserialize)]
 struct TreeListing {
     #[serde(default)]
@@ -187,14 +190,16 @@ impl Client {
     /// `createCloudProject`: an empty Cloud project named `name` in the
     /// space `org`. `operation` is the creation's idempotency key, the same
     /// for every retry of one intent.
-    pub fn create_project(&self, name: &str, org: &str, operation: &str) -> Result<Project> {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn create_project(&self, name: &str, org: &str, operation: &str) -> Result<Project> {
         self.create_project_with_appearance(name, org, operation, None)
     }
 
     /// Creates a Cloud project with an optional persisted `appearance`.
     /// Gracefully retries without `appearance` if an older server rejects the
     /// field with HTTP 422.
-    pub fn create_project_with_appearance(
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn create_project_with_appearance(
         &self,
         name: &str,
         org: &str,
@@ -247,7 +252,7 @@ impl Client {
     /// Profile of the next computer, so a new project sends it before it
     /// first opens.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn update_project_sandbox(
+    pub(crate) fn update_project_sandbox(
         &self,
         id: &str,
         patch: &SandboxSettings,
@@ -259,7 +264,7 @@ impl Client {
     }
     /// `updateCloudProject`: `PUT /projects/{id}` with the fields given and
     /// nothing else. A name or branch is trimmed and may not be empty.
-    pub fn update_project(&self, id: &str, update: ProjectUpdate) -> Result<Project> {
+    pub(crate) fn update_project(&self, id: &str, update: ProjectUpdate) -> Result<Project> {
         let path = format!("/projects/{}", segment(id)?);
         let body = update.payload()?;
         let project: Project = decode(self.send(Method::PUT, path, Some(body), None)?, "project")?;
@@ -268,7 +273,7 @@ impl Client {
         }
         Ok(project)
     }
-    pub fn project_members(&self, project_id: &str) -> Result<Vec<Member>> {
+    pub(crate) fn project_members(&self, project_id: &str) -> Result<Vec<Member>> {
         decode(
             self.send(
                 Method::GET,
@@ -280,7 +285,7 @@ impl Client {
         )
     }
 
-    pub fn remove_project_member(&self, project_id: &str, user_id: &str) -> Result<()> {
+    pub(crate) fn remove_project_member(&self, project_id: &str, user_id: &str) -> Result<()> {
         let path = format!(
             "/projects/{}/members/{}",
             segment(project_id)?,
@@ -292,7 +297,12 @@ impl Client {
 
     /// `addCloudProjectMember`: `POST /projects/{id}/members` adds an existing
     /// teammate to a private Cloud Computer (`role`: `"admin" | "editor" | "viewer"`).
-    pub fn add_project_member(&self, project_id: &str, user_id: &str, role: &str) -> Result<()> {
+    pub(crate) fn add_project_member(
+        &self,
+        project_id: &str,
+        user_id: &str,
+        role: &str,
+    ) -> Result<()> {
         let path = format!("/projects/{}/members", segment(project_id)?);
         self.send(
             Method::POST,
@@ -304,13 +314,14 @@ impl Client {
     }
     /// `deleteCloudProject`: access ends when the server accepts this; it
     /// removes the stored objects afterwards.
-    pub fn delete_project(&self, id: &str) -> Result<()> {
+    pub(crate) fn delete_project(&self, id: &str) -> Result<()> {
         let path = format!("/projects/{}", segment(id)?);
         self.send(Method::DELETE, path, None, None).map(|_| ())
     }
     /// `listCloudRoot`: top-level entries of a Cloud project (`/content/{id}/ls?path=`)
     /// without reading file contents.
-    pub fn list_root_entries(&self, id: &str) -> Result<Vec<TreeEntry>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn list_root_entries(&self, id: &str) -> Result<Vec<TreeEntry>> {
         let listing: TreeListing = decode(
             self.transport().request(ApiRequest {
                 method: Method::GET,

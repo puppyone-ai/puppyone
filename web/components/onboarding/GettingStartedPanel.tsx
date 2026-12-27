@@ -2,8 +2,8 @@
 
 import type { CSSProperties, MouseEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { useOnboarding } from '@/lib/hooks/useOnboarding';
-import type { OnboardingStep } from '@/lib/hooks/useOnboarding';
+import { useOnboarding } from '@/contexts/OnboardingContext.tsx';
+import type { OnboardingStep } from '@/contexts/OnboardingContext.tsx';
 import { AI_AGENT_ENABLED } from '@/lib/featureFlags';
 import {
   ACTIVITY_BG,

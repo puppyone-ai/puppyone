@@ -75,13 +75,8 @@ fn different_builds_share_a_compatible_server() {
     // any workspace is open or authorized for remote access.
     let directory = {
         let client = endpoint.agent_client(&data_dir);
-        client
-            .projects_for_grant(true, vec![])
-            .and_then(|(index, _)| {
-                client
-                    .sync_local_directory(vec![], 0)
-                    .map(|changes| (index, changes))
-            })
+        po_client::application::chat::directory::sync_local(&client, vec![], vec![], 0)
+            .map(|(changes, index, _)| (index, changes))
     };
     let dir = po_server_runtime::process::state_dir(&data_dir);
     let app = loop {

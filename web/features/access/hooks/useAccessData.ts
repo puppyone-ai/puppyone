@@ -1,6 +1,6 @@
 'use client';
 
-import { useSessionValue } from '@/features/workspace/session';
+import { useSessionValue } from '@/contexts/workspace/session';
 
 /**
  * useAccessData — single hook owning every piece of state the access

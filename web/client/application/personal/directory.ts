@@ -1,6 +1,6 @@
 import type { PersonalSession } from './session';
-import type { Chat, Project, Directory, Page, Run, Turn } from './types';
-export type { Chat, Directory, Page, Provider, ProviderModel, Run, RunEvent } from './types';
+import type { Chat, Project, Directory, Page, Run, Turn } from '../../bindings/personalTypes';
+export type { Chat, Directory, Page, Provider, ProviderModel, Run, RunEvent } from '../../bindings/personalTypes';
 
 export async function readDirectory(client: PersonalSession): Promise<Directory> {
   let revision = '';

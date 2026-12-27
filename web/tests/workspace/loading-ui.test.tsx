@@ -1,10 +1,10 @@
-import { ResponsiveWorkspaceProvider } from '@/features/workspace/responsive';
+import { ResponsiveWorkspaceProvider } from '@/contexts/workspace/responsive';
 import { act, fireEvent, render as renderUI, renderHook, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { WorkspaceProjectRail } from '@/components/sidebar/WorkspaceProjectRail';
 import { DirectoryLoadingState } from '@/components/loading/DirectoryLoadingState';
 import { ExplorerSessionProvider, ExplorerSessionsProvider, useExplorerActions, useIsExpanded } from '@/features/files/explorerSession';
-import { WorkspaceNavigationProvider } from '@/features/workspace/navigation';
+import { WorkspaceNavigationProvider } from '@/contexts/workspace/navigation';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), prefetch: vi.fn() }), usePathname: () => '/home', useSearchParams: () => new URLSearchParams() }));
 vi.mock('@/components/UserMenuPanel', () => ({ default: () => null }));

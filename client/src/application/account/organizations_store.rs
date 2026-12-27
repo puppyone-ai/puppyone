@@ -11,8 +11,9 @@ use crate::cloud_access::{
     organizations::{self, OrganizationMembership},
     services,
 };
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 /// `status` of [`OrganizationStore`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +51,29 @@ pub struct OrganizationsDone {
     authority: String,
     scope: String,
     result: services::Result<Vec<OrganizationMembership>>,
+}
+
+impl OrganizationsDone {
+    fn retryable(&self) -> bool {
+        self.result.as_ref().is_err_and(|error| {
+            error.retryable() != Some(false)
+                && (matches!(
+                    error,
+                    services::Error::Unavailable | services::Error::Invalid(_)
+                ) || matches!(error.status_code(), Some(408 | 425 | 429 | 500..=599)))
+        })
+    }
+
+    pub(crate) fn refused(&self) -> bool {
+        self.result.as_ref().err().is_some_and(|error| super::directory_refused(error.status_code()))
+    }
+}
+
+/// A refresh of the project list is needed only when a previously confirmed
+/// membership changed. A timeout never grants a previously withdrawn scope.
+pub struct OrganizationUpdate {
+    pub refresh_projects: bool,
+    pub retry: Option<u64>,
 }
 
 /// Effect returned by [`OrganizationStore::ensure`].
@@ -141,10 +165,35 @@ pub mod cache {
     }
 }
 
+/// Kept alive only by an uninterrupted, verified writable membership. A
+/// cached row can label the UI but cannot create a new scope. This is local
+/// cancellation, never a substitute for authorization by Cloud.
+#[derive(Clone)]
+pub struct CreationScope(Weak<()>);
+
+impl CreationScope {
+    pub fn current(&self) -> bool {
+        self.0.strong_count() != 0
+    }
+
+    pub(crate) fn check(&self) -> services::Result<()> {
+        self.current()
+            .then_some(())
+            .ok_or(services::Error::Invalid("membership"))
+    }
+}
+
 /// Sans-IO state machine for the signed-in account's Cloud Machines (Spaces).
 pub struct OrganizationStore {
     /// `[api, user, generation]` of the session read for.
     authority: Option<String>,
+    /// Memberships have been confirmed or explicitly denied in this login.
+    /// A cache hit, or an initial transient failure, cannot establish a scope.
+    confirmed: bool,
+    creation: HashMap<String, Arc<()>>,
+    // A selection is a separate lifetime from permission to create projects.
+    // Switching away and back cannot re-activate an old confirmation.
+    active_scope: Option<ActiveSpace>,
     /// What that authority answered, and whether the last read failed.
     own: Option<(String, Vec<OrganizationMembership>, bool)>,
     /// `[api, user]`'s Cloud Machines as the account last saw them.
@@ -159,10 +208,20 @@ pub struct OrganizationStore {
     pub cache_dir: Option<PathBuf>,
 }
 
+struct ActiveSpace {
+    id: String,
+    role: Option<String>,
+    manage: bool,
+    token: Arc<()>,
+}
+
 impl OrganizationStore {
     pub fn new(cache_dir: Option<PathBuf>) -> Self {
         Self {
             authority: None,
+            confirmed: false,
+            creation: HashMap::new(),
+            active_scope: None,
             own: None,
             cached: None,
             epoch: 0,
@@ -180,7 +239,10 @@ impl OrganizationStore {
         epoch: u64,
         cache_dir: Option<PathBuf>,
     ) -> Self {
-        Self {
+        let mut store = Self {
+            creation: HashMap::new(),
+            active_scope: None,
+            confirmed: own.as_ref().is_some_and(|(_, _, failed)| !failed),
             authority,
             own,
             cached,
@@ -188,7 +250,9 @@ impl OrganizationStore {
             selection: None,
             reading: None,
             cache_dir,
-        }
+        };
+        store.reconcile_memberships();
+        store
     }
 
     /// `[api, user]`: the account, across its sessions.
@@ -198,13 +262,7 @@ impl OrganizationStore {
 
     /// `[api, user, instance, epoch]`: one sign-in authority.
     pub fn authority_key(binding: &Binding) -> String {
-        serde_json::json!([
-            binding.environment.api(),
-            binding.user,
-            binding.instance,
-            binding.epoch
-        ])
-        .to_string()
+        super::login_key(binding)
     }
 
     /// Convenience wrapper over [`Self::ensure`] for a `(Broker, Binding)` pair.
@@ -239,14 +297,19 @@ impl OrganizationStore {
         signed_out: bool,
         access: Option<(String, String, services::Client)>,
     ) -> OrganizationsStep {
-        if !enabled {
+        if !enabled && !signed_out {
             return OrganizationsStep::default();
         }
-        let Some((authority, scope, client)) = access else {
-            if signed_out && let Some(dir) = &self.cache_dir {
-                cache::clear(dir);
+        let Some((authority, scope, client)) = access.filter(|_| !signed_out) else {
+            if signed_out {
+                if let Some(dir) = &self.cache_dir {
+                    cache::clear(dir);
+                }
                 self.cached = None;
             }
+            self.confirmed = false;
+            self.creation.clear();
+            self.active_scope = None;
             self.selection = None;
             if self.authority.take().is_some() {
                 self.own = None;
@@ -271,6 +334,13 @@ impl OrganizationStore {
                 .map(|spaces| (scope.clone(), spaces));
         }
         let same = self.authority.as_ref() == Some(&authority);
+        if !same {
+            self.confirmed = false;
+            self.creation.clear();
+            self.active_scope = None;
+            self.reading = None;
+            self.own = None;
+        }
         self.authority = Some(authority.clone());
         let answered = self.own.as_ref().is_some_and(|o| o.0 == authority);
         let asking = self.reading.as_ref() == Some(&authority);
@@ -293,13 +363,43 @@ impl OrganizationStore {
         }
     }
 
+    /// Return an authoritative limit for project rows. Empty after a refusal,
+    /// and absent when there is only a cache or discovery is still pending.
+    pub fn project_memberships(&self) -> Option<&[OrganizationMembership]> {
+        self.confirmed.then(|| self.organizations())
+    }
+
+    pub fn retry_current(&self, revision: u64) -> bool {
+        self.epoch == revision && self.reading.is_none() && self.status() == Status::Error
+    }
+
+    pub fn apply(&mut self, done: OrganizationsDone) -> Option<OrganizationUpdate> {
+        let refresh_projects = self.project_memberships().is_some_and(|prior| {
+            done.result.as_ref().is_ok_and(|next| {
+                prior.len() != next.len()
+                    || prior
+                        .iter()
+                        .any(|row| !next.iter().any(|entry| entry.id == row.id))
+            })
+        });
+        let retry = done.retryable().then_some(done.epoch);
+        self.finish(done).then_some(OrganizationUpdate {
+            refresh_projects,
+            retry,
+        })
+    }
+
     /// Applies the outcome of a [`OrganizationsJob`]. Returns `true` when state
     /// changed and callers should notify listeners.
     pub fn finish(&mut self, done: OrganizationsDone) -> bool {
-        if self.epoch != done.epoch || self.authority.as_ref() != Some(&done.authority) {
+        if self.epoch != done.epoch
+            || self.authority.as_ref() != Some(&done.authority)
+            || self.reading.as_ref() != Some(&done.authority)
+        {
             return false;
         }
         self.reading = None;
+        self.confirmed |= done.result.is_ok() || done.refused();
         match done.result {
             Ok(spaces) => {
                 if let Some(dir) = &self.cache_dir {
@@ -314,7 +414,12 @@ impl OrganizationStore {
                     self.save_selection(None);
                 }
             }
-            // Keep what this account already answered.
+            Err(error) if super::directory_refused(error.status_code()) => {
+                if let Some(dir) = &self.cache_dir { cache::clear(dir); }
+                self.cached = None;
+                self.own = Some((done.authority, Vec::new(), true));
+            }
+            // Keep this account's last answer only on a transient failure.
             Err(_) => {
                 let kept = self
                     .own
@@ -325,7 +430,71 @@ impl OrganizationStore {
                 self.own = Some((done.authority, kept, true));
             }
         }
+        self.reconcile_memberships();
         true
+    }
+
+    fn reconcile_memberships(&mut self) {
+        let mut prior = std::mem::take(&mut self.creation);
+        if self.verified() {
+            let mut seen = std::collections::HashSet::new();
+            let mut current = HashMap::new();
+            for org in self.organizations() {
+                if !seen.insert(&org.id) {
+                    current.remove(&org.id);
+                } else if org.can_create_projects && !org.id.is_empty() {
+                    current.insert(org.id.clone(), prior.remove(&org.id).unwrap_or_default());
+                }
+            }
+            self.creation = current;
+        }
+        self.reconcile_selection();
+    }
+
+    fn reconcile_selection(&mut self) {
+        let selected = self.active_organization().filter(|o| {
+            self.verified()
+                && !o.id.is_empty()
+                && self
+                    .organizations()
+                    .iter()
+                    .filter(|other| other.id == o.id)
+                    .count()
+                    == 1
+        });
+        if let Some(space) = selected {
+            if self.active_scope.as_ref().is_some_and(|active| {
+                active.id == space.id
+                    && active.role == space.role
+                    && active.manage == space.can_manage_space
+            }) {
+                return;
+            }
+            self.active_scope = Some(ActiveSpace {
+                id: space.id.clone(),
+                role: space.role.clone(),
+                manage: space.can_manage_space,
+                token: Arc::new(()),
+            });
+        } else {
+            self.active_scope = None;
+        }
+    }
+
+    pub(crate) fn active_scope(&self, id: &str) -> Option<Weak<()>> {
+        let active = self.active_scope.as_ref()?;
+        (active.id == id).then(|| Arc::downgrade(&active.token))
+    }
+
+    pub(crate) fn creation_scope(&self, id: &str) -> Option<CreationScope> {
+        self.creation
+            .get(id)
+            .map(|token| CreationScope(Arc::downgrade(token)))
+    }
+
+    pub fn active_for_creation(&self) -> Option<&OrganizationMembership> {
+        self.active_organization()
+            .filter(|org| self.creation.contains_key(&org.id))
     }
 
     fn preferences(&self) -> std::collections::BTreeMap<String, String> {
@@ -366,6 +535,7 @@ impl OrganizationStore {
             return false;
         }
         self.save_selection(Some(id.to_owned()));
+        self.reconcile_selection();
         true
     }
 
@@ -407,6 +577,13 @@ impl OrganizationStore {
             (None, Some((_, cached))) if self.authority.is_some() => cached,
             _ => &[],
         }
+    }
+
+    /// A persisted navigation hint is insufficient to authorize a new operation.
+    pub(crate) fn verified(&self) -> bool {
+        self.own.as_ref().is_some_and(|(authority, _, failed)| {
+            !failed && self.authority.as_ref() == Some(authority)
+        })
     }
 
     pub fn status(&self) -> Status {

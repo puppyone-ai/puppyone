@@ -25,7 +25,10 @@ fn discovery_only_reads_the_configured_origin_without_authentication() {
             "inference":"operator","screenRelay":false,"cloudScreen":false,"isolatedAgents":false}}).to_string();
         write!(conn,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",payload.len()).unwrap();
     });
-    let caps = env.discover_capabilities().unwrap();
+    assert_eq!(env.offline_capabilities(), None);
+    let (status, document) = env.deployment_response().unwrap();
+    assert_eq!(status, 200);
+    let caps = DeploymentCapabilities::parse(&document).unwrap();
     assert!(caps.cloud_computers && !caps.cloud_screen && !caps.billing);
     assert_eq!(caps.inference, Inference::Operator);
     assert_eq!(env.api(), format!("{origin}/api/v1"));
@@ -54,4 +57,22 @@ fn discovery_keeps_cloud_and_personal_independent() {
     assert!(DeploymentCapabilities::parse(&document).is_err());
     document["schemaVersion"] = json!(2);
     assert!(DeploymentCapabilities::parse(&document).is_err());
+}
+
+#[test]
+fn non_success_status_is_preserved_without_following_redirects_or_trusting_the_body() {
+    use std::io::{Read, Write};
+    for status in [201, 301, 403, 404, 503] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let env = Environment::new(&format!("{origin}/api/v1"), &origin).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut bytes = [0; 1024];
+            assert!(conn.read(&mut bytes).unwrap() > 0);
+            write!(conn, "HTTP/1.1 {status} Status\r\nLocation: /other\r\nContent-Length: 200000\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        assert_eq!(env.deployment_response().unwrap(), (status, Value::Null));
+        server.join().unwrap();
+    }
 }

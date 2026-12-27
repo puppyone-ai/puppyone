@@ -93,11 +93,9 @@ export type CloudOperation =
   | [name: 'published.head', project: string]
   | [name: 'published.rollback', project: string]
   | [name: 'published.diff', project: string]
-  | [name: 'published.conflicts', project: string]
-  | [name: 'published.conflict', project: string, conflict: string]
-  | [name: 'published.resolve', project: string, conflict: string]
   | [name: 'history.audit', path: string]
   | [name: 'history.project']
+  | [name: 'imports.providers']
   | [name: 'imports.list']
   | [name: 'imports.create']
   | [name: 'imports.read', job: string]
@@ -138,13 +136,6 @@ export type CloudOperation =
   | [name: 'mcp.update', endpoint: string]
   | [name: 'mcp.remove', endpoint: string]
   | [name: 'mcp.regenerate', endpoint: string]
-  | [name: 'sandbox.list']
-  | [name: 'sandbox.create']
-  | [name: 'sandbox.read', endpoint: string]
-  | [name: 'sandbox.byPath', path: string]
-  | [name: 'sandbox.update', endpoint: string]
-  | [name: 'sandbox.remove', endpoint: string]
-  | [name: 'sandbox.regenerate', endpoint: string]
   | [name: 'surfaces.list']
   | [name: 'surfaces.create']
   | [name: 'surfaces.types']
@@ -175,32 +166,6 @@ export type CloudOperation =
   | [name: 'database.tables', source: string]
   | [name: 'database.preview', source: string, table: string]
   | [name: 'database.save', source: string]
-  | [name: 'sync.providers']
-  | [name: 'sync.resources', provider: string]
-  | [name: 'sync.create']
-  | [name: 'sync.list']
-  | [name: 'sync.edit', binding: string]
-  | [name: 'sync.remove', binding: string]
-  | [name: 'sync.trigger', binding: string]
-  | [name: 'sync.pause', binding: string]
-  | [name: 'sync.resume', binding: string]
-  | [name: 'sync.refresh', binding: string]
-  | [name: 'sync.runs', binding: string]
-  | [name: 'sync.run', run: string]
-  | [name: 'sync.failed']
-  | [name: 'sync.status']
-  | [name: 'sync.bootstrap']
-  | [name: 'sync.pull']
-  | [name: 'sync.push', path: string]
-  | [name: 'github.status', project: string]
-  | [name: 'github.connect', project: string]
-  | [name: 'github.configure', project: string]
-  | [name: 'github.disconnect', project: string]
-  | [name: 'github.repos', project: string]
-  | [name: 'github.branches', project: string]
-  | [name: 'github.pull', project: string]
-  | [name: 'github.push', project: string]
-  | [name: 'github.logs', project: string]
   | [name: 'account.open']
   | [name: 'account.beginOAuth']
   | [name: 'account.readSession']
@@ -249,13 +214,6 @@ type SharedName =
   | 'mcp.update'
   | 'mcp.remove'
   | 'mcp.regenerate'
-  | 'sandbox.list'
-  | 'sandbox.create'
-  | 'sandbox.read'
-  | 'sandbox.byPath'
-  | 'sandbox.update'
-  | 'sandbox.remove'
-  | 'sandbox.regenerate'
   | 'surfaces.list'
   | 'surfaces.create'
   | 'surfaces.types'
@@ -285,32 +243,6 @@ type SharedName =
   | 'database.remove'
   | 'database.tables'
   | 'database.preview'
-  | 'database.save'
-  | 'sync.providers'
-  | 'sync.resources'
-  | 'sync.create'
-  | 'sync.list'
-  | 'sync.edit'
-  | 'sync.remove'
-  | 'sync.trigger'
-  | 'sync.pause'
-  | 'sync.resume'
-  | 'sync.refresh'
-  | 'sync.runs'
-  | 'sync.run'
-  | 'sync.failed'
-  | 'sync.status'
-  | 'sync.bootstrap'
-  | 'sync.pull'
-  | 'sync.push'
-  | 'github.status'
-  | 'github.connect'
-  | 'github.configure'
-  | 'github.disconnect'
-  | 'github.repos'
-  | 'github.branches'
-  | 'github.pull'
-  | 'github.push'
-  | 'github.logs';
+  | 'database.save';
 
 export type SharedOperation = Extract<Operation, [SharedName, ...string[]]>;

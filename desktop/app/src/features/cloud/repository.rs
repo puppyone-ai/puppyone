@@ -12,7 +12,7 @@
 use po_client::cloud_access::{
     account::Cancellation,
     recovery::{Controller, Next},
-    repository::{self, Context as Association, Precheck},
+    repository::Context as Association,
 };
 use gpui::*;
 use std::{
@@ -133,18 +133,13 @@ impl RepositoryCloud {
                             .collect()
                     })
                     .unwrap_or_default();
-            match repository::precheck(
-                urls.iter().map(String::as_str),
+            po_client::application::workspace::publication::resolve_repository(
+                &urls,
                 api.as_deref(),
                 hosted_git_origin.as_deref(),
-                account.is_some(),
-            ) {
-                Precheck::Decided(context) => Ok(context),
-                Precheck::Authorize(target) => {
-                    let (broker, binding) = account.expect("signed in");
-                    repository::authorize(&broker, &binding, &target, &cancel)
-                }
-            }
+                account,
+                &cancel,
+            )
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;

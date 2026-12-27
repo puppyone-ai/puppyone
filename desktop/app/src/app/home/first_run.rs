@@ -12,7 +12,7 @@ impl Homepage {
     }
     /// `required`: available, settled, not completed, signed out, no project.
     pub(in crate::app) fn first_run_sign_in(&self, cx: &App) -> bool {
-        if !crate::features::flags::cloud_enabled(&self.preferences, cx)
+        if !crate::features::flags::cloud_sign_in_enabled(&self.preferences, cx)
             || self.preferences.read(cx).state.first_run_sign_in_completed
             || !self.preferences.read(cx).loaded
         {

@@ -1,8 +1,8 @@
 'use client';
 
+import { useWorkspaceCache } from '@/lib/hooks/useWorkspaceCache';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  refreshToolsByPath,
   useTable,
   useToolsByPath,
 } from '@/lib/hooks/useData';
@@ -46,6 +46,7 @@ export function useStructuredNodeData({
   activeFormatDefaultViewer?: string | null;
   contentNodes: NodeInfo[];
 }) {
+  const { refreshToolsByPath } = useWorkspaceCache();
   const shouldLoadStructuredTableData =
     Boolean(activeNodeId) &&
     (activeNodeType === 'github' || activeFormatDefaultViewer === 'json-table');

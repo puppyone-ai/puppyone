@@ -2,6 +2,7 @@ import React, { StrictMode, type ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
+import { AccountQueries } from '@/contexts/AccountQueries';
 import { TaskProvider, useTaskActions } from '@/contexts/TaskProvider';
 import { useProjectImportJobs } from '@/lib/hooks/useImportJobs';
 import { getProjectImportJobs, type ImportJob, type ImportJobListResponse } from '@/client/application/imports/jobs';
@@ -16,7 +17,7 @@ function wrapper() {
   const cache = new Map();
   return function Wrapper({ children }: { children: ReactNode }) {
     // Match the application's dedupe window, including in-flight reads on return.
-    return <StrictMode><SWRConfig value={{ provider: () => cache, dedupingInterval: 5000, errorRetryCount: 0 }}><TaskProvider>{children}</TaskProvider></SWRConfig></StrictMode>;
+    return <StrictMode><SWRConfig value={{ provider: () => cache, dedupingInterval: 5000, errorRetryCount: 0 }}><AccountQueries><TaskProvider>{children}</TaskProvider></AccountQueries></SWRConfig></StrictMode>;
   };
 }
 function deferred() {

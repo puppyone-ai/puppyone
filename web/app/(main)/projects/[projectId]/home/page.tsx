@@ -1,9 +1,9 @@
 'use client';
-import { useProjectSession } from '@/features/workspace/session';
+import { useProjectSession } from '@/contexts/workspace/session';
 
 import { use, useMemo, useEffect, useState } from 'react';
-import { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
-import { useOnboarding } from '@/lib/hooks/useOnboarding';
+import { useWorkspaceRouter as useRouter } from '@/contexts/workspace/navigation';
+import { useOnboarding } from '@/contexts/OnboardingContext.tsx';
 import { getResourceDashboard } from '@/client/application/projects/dashboard';
 import { useAuth } from '@/contexts/AccountProvider';
 import { dashboardEntrypoint } from './lib/types';
@@ -170,7 +170,7 @@ export default function HomePage({
   }, [commits]);
 
   const connections = useMemo<DashboardEntrypoint[]>(() => {
-    return dashboard?.resources.map(dashboardEntrypoint) || [];
+    return dashboard?.resources.filter(resource => resource.resource_kind === 'access').map(dashboardEntrypoint) || [];
   }, [dashboard]);
 
   // Auto-complete onboarding steps based on real data
