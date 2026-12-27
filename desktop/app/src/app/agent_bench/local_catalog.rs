@@ -1,5 +1,5 @@
 //! The local launcher's installation evidence is useful during startup and
-//! for setup/terminal actions. Once connected, the Host owns the chat list.
+//! for setup/terminal actions. Once connected, the Server owns the chat list.
 use super::*;
 use crate::agent::contract::session_port::{
     AgentAvailability, AgentCatalogMode, MachineCapabilities,

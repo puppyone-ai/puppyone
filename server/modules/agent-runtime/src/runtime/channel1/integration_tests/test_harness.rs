@@ -1,4 +1,4 @@
-//! Tests: a host and an access side on one `russh` loopback, sharing a
+//! Tests: a Server and an access side on one `russh` loopback, sharing a
 //! folder, for the transport's tests here and the app's remote session
 //! port.
 use super::*;
@@ -185,7 +185,7 @@ pub async fn connect_pair(
 ) -> (ServerSsh, Access) {
     let ca = new_key();
     let host_key = new_key();
-    let mut host = ServerSsh::new(
+    let mut server = ServerSsh::new(
         Arc::new(ServerIdentity {
             account: ACCOUNT.into(),
             device: DEVICE.into(),
@@ -195,19 +195,19 @@ pub async fn connect_pair(
         folders,
         None,
     );
-    host.agent_sessions =
+    server.agent_sessions =
         service.map(|s| s as Arc<dyn po_client::server_access::agent_session::Channel1Handler>);
 
     let user = new_key();
     let cert = issue_cert(&ca, &user);
     let host_line = public_line(&host_key);
     let (a, b) = tokio::io::duplex(512 * 1024);
-    let serve_host = host.clone();
+    let serve_server = server.clone();
     tokio::spawn(async move {
-        serve_host.serve(a, FOLDER.into()).await;
+        serve_server.serve(a, FOLDER.into()).await;
     });
     let access = Access::connect(b, FOLDER, user, &cert, &host_line)
         .await
         .expect("Ed25519 cert login succeeds");
-    (host, access)
+    (server, access)
 }

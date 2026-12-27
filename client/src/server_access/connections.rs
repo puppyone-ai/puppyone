@@ -370,7 +370,7 @@ impl ServerConnections {
             return Err(ServerError::new("folder_unavailable"));
         };
         if let Some(target) = target {
-            // Reject a silent downgrade before opening a tunnel. The Host verifies
+            // Reject a silent downgrade before opening a tunnel. The Server verifies
             // the CA signature, exact account and device during authentication.
             let cert = russh::keys::Certificate::from_openssh(certificate.trim())
                 .map_err(|_| ServerError::new("not_allowed"))?;
@@ -523,7 +523,7 @@ impl ServerConnections {
             self.close(&folder);
         }
     }
-    /// One file request. Reads retry a lost connection or a slow host twice;
+    /// One file request. Reads retry a lost connection or a slow Server twice;
     /// a mutation is sent once.
     pub async fn request(&self, folder: &str, request: &Request) -> Result<Value, ServerError> {
         let attempts = if request.mutating() {

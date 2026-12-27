@@ -4,7 +4,7 @@
 //! service, remote execution and the outbound device connection, and keeps
 //! sharing after the App quits. The App lends it the signed-in person only
 //! for the Cloud calls that need one ([`Person`]); that credential never
-//! enters the host.
+//! enters the Server.
 mod device_exec;
 mod folders;
 mod screen_access;
@@ -37,12 +37,12 @@ pub struct Enrolled {
 }
 
 pub use po_transport::control::PersonSession;
-/// What the host asks of the App for the signed-in person.
+/// What the Server asks of the App for the signed-in person.
 pub trait Person: Send + Sync {
     fn session(&self) -> Option<PersonSession>;
     /// One host route (`isHostServiceRoute`), as that person.
     fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String>;
-    /// The desktop checks a fresh owner catalog without lending the Host a
+    /// The desktop checks a fresh owner catalog without lending the Server a
     /// credential or exposing the other computers in the catalog.
     fn verify_recovery(
         &self,
@@ -58,8 +58,8 @@ pub trait Person: Send + Sync {
         }
         self.api("POST", "/hosts/devices", Some(body))
     }
-    /// A short-lived model token for this computer's Host, issued to the
-    /// person (`POST /ai/model-tokens`, `{token, expires_at}`): the Host
+    /// A short-lived model token for this computer's Server, issued to the
+    /// person (`POST /ai/model-tokens`, `{token, expires_at}`): the Server
     /// spends PuppyOne compute with it and never holds their credential.
     /// Refused unless `user_id` is still the one signed in.
     fn model_token(&self, user_id: &str) -> Result<Value, String> {
@@ -82,7 +82,7 @@ struct Sharing {
 }
 
 /// The Cloud's SSH certificate authority: public, fetched, refreshed when
-/// a certificate names one this host has not seen.
+/// a certificate names one this Server has not seen.
 struct CachedAuthorities {
     gateway: Arc<dyn Gateway>,
     keys: Mutex<Vec<PublicKey>>,
@@ -138,11 +138,11 @@ struct Services {
 }
 
 pub type Notify = Arc<dyn Fn(&str, Value) + Send + Sync>;
-/// Control-channel methods the Host process adds beside the host's own
+/// Control-channel methods the Server process adds beside the runtime's own
 /// (`modelConnectionsChanged`, `sessionStatuses`): `None` for a method it
 /// does not answer.
 pub type ProcessMethods = Arc<dyn Fn(&str, &Value) -> Option<Result<Value, String>> + Send + Sync>;
-/// What the host answers about sharing where this build does not offer it.
+/// What the Server answers about sharing where this build does not offer it.
 pub const SHARING_UNAVAILABLE: &str = "Other computers is unavailable in this build.";
 pub type Gateways = Arc<dyn Fn(&str) -> Arc<dyn Gateway> + Send + Sync>;
 pub type Keys = Arc<dyn Fn() -> Box<dyn KeyStore> + Send + Sync>;
@@ -165,11 +165,11 @@ pub struct ServerService {
     app_version: String,
     machine_id: Option<uuid::Uuid>,
     instance_id: uuid::Uuid,
-    /// `status` and `revoked`, for whoever watches the host.
+    /// `status` and `revoked`, for whoever watches the Server.
     notify: Mutex<Option<Notify>>,
     serial: Mutex<()>,
     /// Whether this build shares folders with other computers (the release
-    /// gate): without it the Host still runs this computer's Agents.
+    /// gate): without it the Server still runs this computer's Agents.
     sharing_available: std::sync::atomic::AtomicBool,
     methods: Mutex<Option<ProcessMethods>>,
 }
@@ -182,7 +182,7 @@ fn search_path() -> String {
 }
 
 impl ServerService {
-    /// The host for `dir` (its state), with `app_data` hidden from the folder
+    /// The Server for `dir` (its state), with `app_data` hidden from the folder
     /// tier. `gateways` and `keys` are the real ones outside tests.
     #[cfg(any(test, feature = "test-support"))]
     pub fn new(
@@ -211,7 +211,7 @@ impl ServerService {
     }
 
     /// Register a cloud device before the chat store is available. Keep the
-    /// same module selection for the initial share and the serving Host.
+    /// same module selection for the initial share and the serving Server.
     pub fn for_enrollment(
         dir: PathBuf,
         app_version: &str,
@@ -309,7 +309,7 @@ impl ServerService {
         self.personal_home = None;
     }
 
-    /// Attaches a host-side Channel 1 [`super::agent_session::Channel1Handler`]
+    /// Attaches a Server-side Channel 1 [`super::agent_session::Channel1Handler`]
     /// supplied by the composition root (e.g. `po-agent`'s `AgentEngineHandle`).
     pub fn set_channel1(&self, executor: Arc<dyn super::agent_session::Channel1Handler>) {
         *self.channel1.lock().unwrap() = Some(executor);
@@ -322,7 +322,7 @@ impl ServerService {
         *self.person.lock().unwrap() = person;
     }
     /// Whether this build shares folders (`false`: the release gate is
-    /// closed). Without it the host never connects to the Cloud as a device
+    /// closed). Without it the Server never connects to the Cloud as a device
     /// and refuses every sharing method; it still answers `status`, pausing
     /// and stopping what an earlier build left running.
     pub fn set_sharing_available(&self, available: bool) {
@@ -333,11 +333,11 @@ impl ServerService {
         self.sharing_available
             .load(std::sync::atomic::Ordering::SeqCst)
     }
-    /// Adds the Host process's own control-channel methods.
+    /// Adds the Server process's own control-channel methods.
     pub fn add_methods(&self, methods: ProcessMethods) {
         *self.methods.lock().unwrap() = Some(methods);
     }
-    /// Tells every connected App `event` (the Host process's own events).
+    /// Tells every connected App `event` (the Server process's own events).
     pub fn publish(&self, event: &str, data: Value) {
         self.emit(event, data);
     }
@@ -350,7 +350,7 @@ impl ServerService {
     fn sharing_file(&self) -> PathBuf {
         self.dir.join("host-sharing.json")
     }
-    /// The Cloud deployment and the device this Host serves as, from the
+    /// The Cloud deployment and the device this Server serves as, from the
     /// state in `dir`, when it is sharing (a provisioned cloud computer
     /// always is).
     pub fn active_device(dir: &Path) -> Option<(String, Owner)> {
@@ -387,7 +387,7 @@ impl ServerService {
         *self.sharing.lock().unwrap() = Some(current.clone());
         Ok(current)
     }
-    /// The App's signed-in person this Host borrows, while an App is connected.
+    /// The App's signed-in person this Server borrows, while an App is connected.
     pub fn signed_in(&self) -> Option<Arc<dyn Person>> {
         self.person.lock().unwrap().clone()
     }
@@ -398,7 +398,7 @@ impl ServerService {
             .clone()
             .ok_or_else(|| "Open PuppyOne and sign in to change what this computer shares.".into())
     }
-    /// The signed-in person on this host's deployment.
+    /// The signed-in person on this computer's deployment.
     fn session(&self, services: &Services) -> Result<(Arc<dyn Person>, PersonSession), String> {
         let person = self.person()?;
         let session = person
@@ -441,25 +441,25 @@ impl ServerService {
             registry.clone(),
             &self.app_version,
             move |_| {
-                if let Some(host) = status.upgrade() {
-                    host.emit("status", host.status_value(false));
+                if let Some(server) = status.upgrade() {
+                    server.emit("status", server.status_value(false));
                 }
             },
             move |owner| {
-                if let Some(host) = revoked.upgrade() {
-                    host.forget_revoked(owner);
+                if let Some(server) = revoked.upgrade() {
+                    server.forget_revoked(owner);
                 }
             },
         )
         .with_screen(
             self.modules.screen,
             Arc::new(move |owner| {
-                let host = screen.upgrade()?;
-                let state = host.sharing();
+                let server = screen.upgrade()?;
+                let state = server.sharing();
                 state.screen.filter(|g| {
                     g.owner == *owner
                         && !state.paused
-                        && host.screen_available()
+                        && server.screen_available()
                         && state.deployment.as_deref() == Some(screen_deployment.as_str())
                 })
             }),
@@ -596,7 +596,7 @@ impl ServerService {
         if let Some(endpoint) = self.channel1.lock().unwrap().clone() {
             ssh.agent_sessions = Some(endpoint);
         } else if self.modules.agent_runtime {
-            // Phase 1: Host forwards Channel 1 (`puppyone-agent-session`) to
+            // Phase 1: Server forwards Channel 1 (`puppyone-agent-session`) to
             // the running Window process over the local agent bridge socket
             // instead of starting a second Agent runtime.
             ssh.agent_bridge_dir = Some(self.dir.clone());
@@ -623,7 +623,7 @@ impl ServerService {
             self.connect_active(&services);
         }
     }
-    /// The App tells the host which Cloud it belongs to; another deployment
+    /// The App tells the Server which Cloud it belongs to; another deployment
     /// never inherits the previous one's sharing.
     pub fn configure(self: &Arc<Self>, api: &str) -> Result<Value, String> {
         let _serial = self.serial.lock().unwrap();
@@ -1362,7 +1362,7 @@ impl ServerService {
                 // Pausing and stopping are always allowed: they only take away.
                 "setPaused" => self.set_paused(params["paused"] == true),
                 "execStopAll" => Ok(json!(self.exec_stop_all())),
-                // The App tells every host its Cloud; one that does not share ignores it.
+                // The App tells every Server its Cloud; one that does not share ignores it.
                 "configure" => Ok(Value::Null),
                 _ => Err(SHARING_UNAVAILABLE.into()),
             };

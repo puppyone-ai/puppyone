@@ -40,9 +40,12 @@ pub(in crate::app::home) fn item_name(item: &Item) -> String {
 /// it cannot open now (`RemoteFolderList`).
 pub(in crate::app::home) fn item_caption(item: &Item) -> String {
     if let Some(remote) = &item.remote {
-        let host = bidi_isolate(&remote.host);
+        let computer_name = bidi_isolate(&remote.computer_name);
         if !remote.online {
-            return tf("hosts.home.computerOffline", &[("host", host.into())]);
+            return tf(
+                "hosts.home.computerOffline",
+                &[("host", computer_name.into())],
+            );
         }
         let access = if remote.paused {
             tr("hosts.sharing.paused")
@@ -51,7 +54,7 @@ pub(in crate::app::home) fn item_caption(item: &Item) -> String {
         } else {
             tr("hosts.catalog.readOnly")
         };
-        return format!("{host} · {access}");
+        return format!("{computer_name} · {access}");
     }
     tr(if item.local_path.is_none() {
         "cloud.home.location.cloud"

@@ -1,6 +1,6 @@
 //! The JavaScript value semantics of the Agent's wire JSON. Provider
 //! protocols, the persisted session files the Electron product shares, and
-//! the Agent host's Main-side reducers keep plain JSON objects as
+//! the Agent engine's Main-side reducers keep plain JSON objects as
 //! [`serde_json::Value`]; this reproduces the language rules they depend on:
 //! `Number.isSafeInteger`, truthiness, `String(value)`,
 //! `encodeURIComponent` and `Uint8Array` payloads. Text measured in UTF-16

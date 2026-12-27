@@ -1,8 +1,8 @@
-//! SSH that ends on the host (`transport.ssh`, `host-ssh-server.mjs`,
+//! SSH that ends on the Server (`transport.ssh`, `host-ssh-server.mjs`,
 //! `host-ssh-client.mjs`). The Cloud admits a tunnel for one folder and
 //! relays its bytes; everything else is decided at the two ends.
 //!
-//! The host: its identity is this device's registered Ed25519 key; a
+//! The Server: its identity is this device's registered Ed25519 key; a
 //! client logs in only with an Ed25519 user certificate from the Cloud's SSH
 //! authority, for this device (principal), for this computer's account (key
 //! id `user:<account>` or a folder-bound `read-v1` / `exec-v1` scope), valid now, with no critical options. The SSH user
@@ -51,7 +51,7 @@ enum Scope {
     Read { expires: u64 },
 }
 
-/// At most this many SSH connections at once on a host.
+/// At most this many SSH connections at once on a Server.
 const MAX_CONNECTIONS: usize = 16;
 /// Environment a client may set.
 fn safe_env(name: &str) -> bool {
@@ -63,7 +63,7 @@ fn safe_env(name: &str) -> bool {
 
 pub use po_transport::ssh::{new_key, public_line};
 
-/// `verifyUserCertificate`: a certificate the host accepts for `device`
+/// `verifyUserCertificate`: a certificate the Server accepts for `device`
 /// and `account` at `now` (Unix seconds).
 pub fn verify_certificate(
     certificate: &Certificate,
@@ -127,7 +127,7 @@ fn certificate_scope(
     Err("certificate is for another account or folder")
 }
 
-/// Who this host is: its account, its device id and its device key.
+/// Who this Server is: its account, its device id and its device key.
 pub struct ServerIdentity {
     pub account: String,
     pub device: String,
@@ -143,7 +143,7 @@ pub trait Authorities: Send + Sync {
 type Open = (String, tokio::sync::watch::Sender<bool>);
 /// One capability-gated channel (e.g. bridged Channel 1), and how to end it.
 type OpenChannel = (String, Capability, tokio::sync::watch::Sender<bool>);
-/// Only personal ServerConnections install this replay guard. Its lifetime is the Host
+/// Only personal ServerConnections install this replay guard. Its lifetime is the Server
 /// listener's, shared by all its SSH connections. Never evict live keys.
 #[derive(Default)]
 struct RestrictedKeys(Mutex<HashMap<ssh_key::Fingerprint, u64>>);
@@ -163,7 +163,7 @@ impl RestrictedKeys {
     }
 }
 
-/// The host's SSH server.
+/// The Server's SSH endpoint.
 #[derive(Clone)]
 pub struct ServerSsh {
     pub identity: Arc<ServerIdentity>,
@@ -175,7 +175,7 @@ pub struct ServerSsh {
     pub git: Option<Arc<dyn super::git::GitServer>>,
     /// Local state directory holding the Window process's Channel 1 bridge
     /// socket (`agent-bridge.sock`) in Phase 1. Takes precedence over
-    /// `agent_sessions` when set so Host never starts a second Agent runtime.
+    /// `agent_sessions` when set so Server never starts a second Agent runtime.
     pub agent_bridge_dir: Option<PathBuf>,
     /// Channel 1 structured Agent session daemon (`puppyone-agent-session`)
     /// used in tests and Phase 3.
@@ -341,7 +341,7 @@ impl ServerSsh {
         });
         let handler = Connection {
             authority: None,
-            host: self.clone(),
+            server: self.clone(),
             folder,
             channels: HashMap::new(),
             ptys: HashMap::new(),
@@ -369,10 +369,10 @@ impl ServerSsh {
     }
 }
 
-/// One SSH connection to the host.
+/// One SSH connection to the Server.
 struct Connection {
     authority: Option<Authority>,
-    host: ServerSsh,
+    server: ServerSsh,
     folder: String,
     channels: HashMap<ChannelId, Channel<Msg>>,
     ptys: HashMap<ChannelId, super::process_channel::Pty>,
@@ -388,19 +388,19 @@ impl Connection {
     fn authorize(&self, action: Capability) -> Option<super::files::Grant> {
         self.authority
             .as_ref()?
-            .authorize(&self.host, &self.folder, action)
+            .authorize(&self.server, &self.folder, action)
     }
 
     fn permission_check(&self) -> CapabilityCheck {
-        let (authority, host, folder) = (
+        let (authority, server, folder) = (
             self.authority.clone(),
-            self.host.clone(),
+            self.server.clone(),
             self.folder.clone(),
         );
         Arc::new(move |action| {
             authority
                 .as_ref()
-                .and_then(|a| a.authorize(&host, &folder, action))
+                .and_then(|a| a.authorize(&server, &folder, action))
                 .is_some()
         })
     }
@@ -427,7 +427,7 @@ impl Connection {
             ordinary && pty.is_none()
         };
         let allowed = permitted && self.authorize(run.capability()).is_some();
-        let Some(execution) = self.host.execution.clone().filter(|_| allowed) else {
+        let Some(execution) = self.server.execution.clone().filter(|_| allowed) else {
             return session.channel_failure(id);
         };
         let Some(channel) = self.channels.remove(&id) else {
@@ -447,7 +447,7 @@ impl Connection {
         let (size, sizes) =
             tokio::sync::watch::channel(pty.as_ref().map_or((80, 24), |p| (p.cols, p.rows)));
         self.sizes.insert(id, size);
-        let (folders, folder) = (self.host.folders.clone(), self.folder.clone());
+        let (folders, folder) = (self.server.folders.clone(), self.folder.clone());
         let terminal = match &run {
             Run::Shell => Some(("shell", "shell".to_owned())),
             Run::Agent(launcher) | Run::SignIn(launcher) => {
@@ -456,11 +456,11 @@ impl Connection {
             Run::Command(_) | Run::Scoped(_) => None,
         };
         let key = self
-            .host
+            .server
             .next
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if let Some((kind, launcher)) = terminal {
-            self.host.running.lock().unwrap().insert(
+            self.server.running.lock().unwrap().insert(
                 key,
                 Running {
                     session: uuid::Uuid::new_v4().to_string(),
@@ -473,8 +473,8 @@ impl Connection {
                 },
             );
         }
-        let running = self.host.running.clone();
-        let stops = self.host.channel_stops.clone();
+        let running = self.server.running.clone();
+        let stops = self.server.channel_stops.clone();
         let (stop, revoked) = tokio::sync::watch::channel(false);
         stops
             .lock()
@@ -520,14 +520,14 @@ impl server::Handler for Connection {
         user: &str,
         certificate: &Certificate,
     ) -> Result<Auth, Self::Error> {
-        if user != self.folder || !self.host.shared(&self.folder) {
+        if user != self.folder || !self.server.shared(&self.folder) {
             return Ok(Auth::reject());
         }
-        let identity = &self.host.identity;
+        let identity = &self.server.identity;
         let check = |refresh| {
             certificate_scope(
                 certificate,
-                &self.host.authorities.keys(refresh),
+                &self.server.authorities.keys(refresh),
                 &identity.device,
                 &identity.account,
                 Some(&self.folder),
@@ -542,7 +542,7 @@ impl server::Handler for Connection {
         Ok(match verdict {
             Ok(scope)
                 if matches!(scope, Scope::ExecuteOnComputer { .. })
-                    != self.host.device_endpoint =>
+                    != self.server.device_endpoint =>
             {
                 Auth::reject()
             }
@@ -551,7 +551,7 @@ impl server::Handler for Connection {
                 | Scope::ExecuteInFolder { .. }
                 | Scope::Read { .. },
             ) if !self
-                .host
+                .server
                 .restricted_keys
                 .as_ref()
                 .is_some_and(|keys| keys.claim(certificate, Self::now())) =>

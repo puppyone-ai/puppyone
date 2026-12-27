@@ -258,7 +258,7 @@ where
 
     let (end_tx, mut end_rx) = tokio::sync::mpsc::channel::<Result<(), TransportError>>(4);
 
-    // The personal host drops the input lease when its data channel closes.
+    // The personal Server drops the input lease when its data channel closes.
     // Mirror that boundary even when the video track is still delivering frames.
     if personal {
         let input_end = end_tx.clone();

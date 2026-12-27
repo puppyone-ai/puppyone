@@ -1,12 +1,12 @@
-//! A PuppyOne Server's managed compute (ADR-025, decision C): the Host never
+//! A PuppyOne Server's managed compute (ADR-025, decision C): the Server never
 //! holds a person's credential. It spends a short-lived model token the
 //! Cloud issued for whoever it bills (the person signed in on this
-//! computer's App asks for it on the Host's behalf; a cloud computer asks
+//! computer's App asks for it on the Server's behalf; a cloud computer asks
 //! itself, signed with its device key), on the token routes
 //! `/ai/host/chat/completions` and `/ai/host/balance`, and asks for a new
 //! one shortly before it expires or once the Cloud refuses it.
 //!
-//! [`ServerAccess`] keeps whom the Host bills and its current token;
+//! [`ServerAccess`] keeps whom the Server bills and its current token;
 //! [`ServerManagedGateway`] is the wallet's gateway over the token routes; the
 //! Built-in Agent's model client streams completions with the same token
 //! (`model_client::complete_host`).
@@ -27,10 +27,10 @@ pub const RENEW_BEFORE_SECS: u64 = 60;
 /// How long one wallet read may take.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Whom this Host's PuppyOne compute bills now.
+/// Whom this Server's PuppyOne compute bills now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerSession {
-    /// The account billed, on the Cloud the Host belongs to.
+    /// The account billed, on the Cloud the Server belongs to.
     pub binding: Binding,
     /// Whether that account lets PuppyOne compute bill it here.
     pub payments: bool,
@@ -65,17 +65,17 @@ impl std::fmt::Debug for ModelToken {
 /// A token being issued.
 pub type Issuing = Pin<Box<dyn Future<Output = Result<ModelToken, String>> + Send>>;
 
-/// Where a Host's model tokens come from.
+/// Where a Server's model tokens come from.
 pub trait ServerAccessSource: Send + Sync {
-    /// Whom the Host bills now, if anyone (blocking: it may ask the App).
+    /// Whom the Server bills now, if anyone (blocking: it may ask the App).
     fn session(&self) -> Option<ServerSession>;
     /// A new model token for `session`'s account.
     fn issue(&self, session: &ServerSession) -> Issuing;
 }
 
-/// The binding a Host bills under: `user` on the Cloud at `api`
+/// The binding a Server bills under: `user` on the Cloud at `api`
 /// (`https://…/api/v1`). `instance` and `epoch` name the sign-in it came
-/// from, so a new one rotates the Host's managed connections.
+/// from, so a new one rotates the Server's managed connections.
 pub fn server_binding(api: &str, user: &str, instance: uuid::Uuid, epoch: u64) -> Option<Binding> {
     let url = url::Url::parse(api).ok()?;
     let web = format!("{}/", url.origin().ascii_serialization());
@@ -95,7 +95,7 @@ fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Whom a Host bills and the token it spends.
+/// Whom a Server bills and the token it spends.
 pub struct ServerAccess {
     source: Arc<dyn ServerAccessSource>,
     session: Mutex<Option<ServerSession>>,
@@ -127,14 +127,14 @@ impl ServerAccess {
         })
     }
 
-    /// Reads whom the Host bills again (blocking) and keeps it.
+    /// Reads whom the Server bills again (blocking) and keeps it.
     pub fn reload(&self) -> Option<ServerSession> {
         let session = self.source.session();
         *self.session.lock().unwrap() = session.clone();
         session
     }
 
-    /// Whom the Host bills, as last read.
+    /// Whom the Server bills, as last read.
     pub fn current(&self) -> Option<ServerSession> {
         self.session.lock().unwrap().clone()
     }
@@ -180,8 +180,8 @@ impl ServerAccess {
     }
 }
 
-/// The wallet's gateway for a Host: the public directory, and the balance
-/// its token spends. A Host never claims a trial or buys credit for its
+/// The wallet's gateway for a Server: the public directory, and the balance
+/// its token spends. A Server never claims a trial or buys credit for its
 /// account (the person does that in the App); it only reads what is left.
 pub struct ServerManagedGateway {
     access: Arc<ServerAccess>,
@@ -225,7 +225,7 @@ impl ManagedGateway for ServerManagedGateway {
         _body: Option<Value>,
         _idempotency_key: Option<String>,
     ) -> Answer {
-        // `/ai/trial` is the person's to claim: the Host reads the balance instead.
+        // `/ai/trial` is the person's to claim: the Server reads the balance instead.
         let readable = matches!(
             (method.as_str(), path),
             ("GET", "/ai/balance") | ("POST", "/ai/trial")

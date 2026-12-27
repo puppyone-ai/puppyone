@@ -231,7 +231,7 @@ impl CloudComputerChats {
     /// through the computer's PuppyOne Server ([`CloudComputerSessionPort`]).
     ///
     /// Opening an empty draft wakes nothing; its first turn (or restoring a
-    /// saved session) reaches the computer's Host over SSH Channel 1.
+    /// saved session) reaches the computer's Server over SSH Channel 1.
     #[allow(clippy::too_many_arguments)]
     pub fn computer_chat_for_project(
         &self,
@@ -321,7 +321,7 @@ impl CloudComputerChats {
         Ok(UnifiedChatItem::new(conversation, tab_root.to_path_buf()))
     }
 
-    /// Cached recent sessions reported by `project_id`'s Host, newest first
+    /// Cached recent sessions reported by `project_id`'s Server, newest first
     /// (pure memory read, no network calls).
     pub fn cached_recent_sessions_for_project(
         &self,

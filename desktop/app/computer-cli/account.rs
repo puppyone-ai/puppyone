@@ -164,7 +164,7 @@ impl Session {
             eprintln!("Signed in as {:?}.", account.email);
             return Ok(None);
         }
-        // Personal CLI mode only. Chat delegation uses the Host's existing grant.
+        // Personal CLI mode only. Chat delegation uses the Server's existing grant.
         let environment = state.environment;
         let discover = self.capabilities;
         let caps = tokio::task::spawn_blocking(move || discover(&environment))

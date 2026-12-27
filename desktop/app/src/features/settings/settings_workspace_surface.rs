@@ -78,7 +78,7 @@ pub struct SettingsWorkspaceSurface {
     /// The New-menu page's open row context menu.
     pub(super) create_new_menu: Option<super::main::CreateNewMenu>,
     /// Computer access: the computer whose actions are open (id, name,
-    /// this computer, where), and the catalog and host it follows.
+    /// this computer, where), and the catalog and Server it follows.
     pub(super) access_page: super::main::AccessPage,
     pub(super) access_dialog: Option<super::main::AccessDialog>,
     pub(super) computers: Vec<Subscription>,

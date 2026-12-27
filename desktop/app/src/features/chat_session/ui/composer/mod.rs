@@ -563,7 +563,7 @@ impl ComposerView {
             }
             self.shown_draft = draft;
         }
-        // Submit clears the draft before the Host takes its staged files.
+        // Submit clears the draft before the Server takes its staged files.
         // Don't reinsert those files into the next draft during that gap.
         if state.submitting {
             return;

@@ -95,7 +95,7 @@ impl FilesClient {
             closed.store(true, Ordering::SeqCst);
             let mut shared = shared.lock().unwrap();
             for (_, waiter) in shared.pending.drain() {
-                // The host may or may not have applied a mutation in flight.
+                // The Server may or may not have applied a mutation in flight.
                 let _ = waiter.reply.send(Err(ServerError::lost(waiter.mutating)));
             }
             for (_, events) in shared.watches.drain() {

@@ -1,5 +1,5 @@
 //! A machine's supported operations and a folder's user grants are independent.
-//! The catalog is a UI hint. The sharing Host applies the same intersection
+//! The catalog is a UI hint. The sharing Server applies the same intersection
 //! again whenever it resolves the local folder, including on existing tunnels.
 use super::protocol::Capability;
 use serde::{Deserialize, Serialize};

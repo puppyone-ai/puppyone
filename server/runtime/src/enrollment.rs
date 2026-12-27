@@ -1,7 +1,7 @@
 //! A new cloud computer's Server enrolls itself (ADR-025 decision A).
 //!
 //! No one signs in on a cloud computer. When the Cloud creates one it writes
-//! a one-time code to the Host's enrollment file; the Server proves it once
+//! a one-time code to the Server's enrollment file; the Server proves it once
 //! (`POST /hosts/devices/enroll`) with its own public key, becomes a device
 //! of the computer's owner sharing its workspace for the owner's Agents, and
 //! connects. Until a code arrives the Server serves this computer as usual and
@@ -30,22 +30,22 @@ enum Missed {
     Later(String),
 }
 
-/// Enrolls `host` once its code arrives, on a thread of its own; stops once
+/// Enrolls `server` once its code arrives, on a thread of its own; stops once
 /// it is a device, or when the Server goes away.
-pub fn watch(host: &Arc<ServerService>, api: String, enrollment: Enrollment) {
-    let host = Arc::downgrade(host);
+pub fn watch(server: &Arc<ServerService>, api: String, enrollment: Enrollment) {
+    let server = Arc::downgrade(server);
     std::thread::Builder::new()
         .name("puppyone-host-enrollment".into())
-        .spawn(move || run(host, &api, &enrollment))
+        .spawn(move || run(server, &api, &enrollment))
         .ok();
 }
 
-fn run(host: Weak<ServerService>, api: &str, enrollment: &Enrollment) {
+fn run(server: Weak<ServerService>, api: &str, enrollment: &Enrollment) {
     // The HTTP client's timers live on the Server's runtime.
     let _runtime = runtime().enter();
     let client = client();
     loop {
-        let Some(service) = host.upgrade() else {
+        let Some(service) = server.upgrade() else {
             return;
         };
         if service.enrolled().is_some() || try_code(&service, &client, api, enrollment) {

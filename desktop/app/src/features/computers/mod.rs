@@ -62,11 +62,11 @@ pub fn forget_last_active(api: &str, account: &str) {
 use po_client::cloud_access::catalog::{Item, RemoteFolder};
 use po_client::{server_access::protocol::Capability, application::computers::Folder};
 
-fn project_folder(device: &Device, folder: &Folder, host: String) -> RemoteFolder {
+fn project_folder(device: &Device, folder: &Folder, computer_name: String) -> RemoteFolder {
     let access = folder.access();
     RemoteFolder {
         device: device.id.clone(),
-        host,
+        computer_name,
         folder: folder.id.clone(),
         writable: access.write,
         capabilities: access
@@ -289,14 +289,14 @@ pub fn machine_notice(device: &str, cx: &App) -> &'static str {
     let Some(catalog) = current(cx) else {
         return "hosts.folder.denied";
     };
-    let Some(host) = catalog.other_device(device) else {
+    let Some(computer) = catalog.other_device(device) else {
         return "hosts.folder.denied";
     };
-    if host.paused() {
+    if computer.paused() {
         "hosts.sharing.paused"
-    } else if !catalog.reachable(host, cx) {
+    } else if !catalog.reachable(computer, cx) {
         "hosts.catalog.offline"
-    } else if PeerView::new(host, false).paths.is_empty() {
+    } else if PeerView::new(computer, false).paths.is_empty() {
         "hosts.paths.shareHere"
     } else {
         "hosts.paths.choose"
@@ -712,7 +712,7 @@ impl DesktopComputerDirectory {
             servers: self.servers()?,
             device: current.device,
             folder: current.folder,
-            host: current.host,
+            computer_name: current.computer_name,
             capabilities: current.capabilities,
         })
     }

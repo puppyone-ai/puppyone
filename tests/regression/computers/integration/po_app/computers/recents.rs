@@ -9,12 +9,16 @@ fn the_last_remote_folder_is_remembered_per_account_until_left() {
         device_id: "0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f".into(),
         folder_id: "6f2c9f43-3c1b-4a8e-9c4e-1a2b3c4d5e6f".into(),
         name: " notes ".into(),
-        host_name: "Studio Mac".into(),
+        computer_name: "Studio Mac".into(),
         writable: true,
     };
+    let stored = serde_json::to_value(&entry).unwrap();
+    assert_eq!(stored["hostName"], "Studio Mac");
+    assert!(stored.get("computerName").is_none());
     record(temp.path(), entry.clone());
     let account = "1e8a6c52-2222-4b3a-9c3f-6b5a4c3d2e1f";
     let last = last_active(temp.path(), &entry.deployment, account).unwrap();
+    assert_eq!(last.computer_name, entry.computer_name);
     assert_eq!(
         (last.name.as_str(), last.account_id.as_str()),
         ("notes", account)

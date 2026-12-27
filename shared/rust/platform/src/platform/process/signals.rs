@@ -3,8 +3,8 @@
 //! On macOS, GPUI runs background work on GCD worker threads, and those
 //! threads block nearly every asynchronous signal (SIGCHLD, SIGTERM, SIGINT,
 //! SIGHUP, ...). Rust's `Command` hands the spawning thread's signal mask to
-//! the child unchanged, so a Host started from such a thread, and every Agent
-//! that Host starts, never hears SIGCHLD or SIGTERM: an async runtime (tokio)
+//! the child unchanged, so a Server started from such a thread, and every Agent
+//! that Server starts, never hears SIGCHLD or SIGTERM: an async runtime (tokio)
 //! misses its children's exits and waits until some timeout, and a stop
 //! request is ignored. Node/libuv and portable-pty clear the mask for their
 //! children; so does every process built in this module.

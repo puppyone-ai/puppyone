@@ -231,7 +231,7 @@ impl ConnectionTarget {
     }
 
     /// Resolves the [`ConnectionTarget`] owning a session from its target identifiers
-    /// (Cloud project ID, remote host device ID, or local fallback).
+    /// (Cloud project ID, remote computer ID, or local fallback).
     pub fn from_session_target(cloud_project: Option<&str>, remote_device: Option<&str>) -> Self {
         if let Some(project_id) = cloud_project.filter(|id| !id.is_empty()) {
             Self::cloud(project_id)

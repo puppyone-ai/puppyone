@@ -110,7 +110,7 @@ impl EventEmitter<LauncherEvent> for AgentBenchLauncher {}
 
 /// A prompt sent to a cloud computer's CLI that is not signed in there yet.
 /// The text stays in the composer (the person may keep editing it) and is
-/// sent once the computer's Host runs the CLI.
+/// sent once the computer's Server runs the CLI.
 struct PendingComputerSend {
     slot: LauncherSlot,
     group: Id,
@@ -420,7 +420,7 @@ impl AgentBenchLauncher {
     /// Auto-mounts lightweight Chat Control Plane Hubs (zero VM wake) once per
     /// signed-in session for Cloud Machines listed in `CloudCatalog` while in
     /// ADE / Agent View, so fresh devices automatically discover the hosted
-    /// Built-in chats (a computer's CLI chats live on its Host).
+    /// Built-in chats (a computer's CLI chats live on its Server).
     pub(crate) fn sync_catalog_chat_planes(&mut self, cx: &mut Context<Self>) {
         if !self
             .workbench
@@ -553,7 +553,7 @@ impl AgentBenchLauncher {
         self.book.update(cx, |book, cx| book.mark_stale(cx));
     }
 
-    /// Filters all synthetic machine roots out of the local Agent host's
+    /// Filters all synthetic machine roots out of the local Agent engine's
     /// authorized filesystem roots.
     fn local_only_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
         roots
@@ -798,7 +798,7 @@ impl AgentBenchLauncher {
             .is_some_and(|p| p.slot == slot && p.project_id == project_id)
     }
 
-    /// Sends the waiting prompt once the computer's Host runs its CLI; drops
+    /// Sends the waiting prompt once the computer's Server runs its CLI; drops
     /// it if the person chose another Agent on that computer meanwhile.
     fn flush_pending_computer_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pending) = self.pending_computer_send.as_ref() else {
@@ -828,7 +828,7 @@ impl AgentBenchLauncher {
     }
 
     /// Both peer and VM sign-ins use the target's fixed Agent launcher.
-    /// The Host validates the executable and the folder grant on each open.
+    /// The Server validates the executable and the folder grant on each open.
     fn place_server_sign_in(
         &self,
         target: crate::features::computers::Target,
@@ -840,7 +840,7 @@ impl AgentBenchLauncher {
         let workbench = self.workbench.upgrade()?;
         let group = workbench.read(cx).active_group_id()?;
         let launcher = po_client::server_access::protocol::sign_in_launcher(agent);
-        let title = target.host.clone();
+        let title = target.computer_name.clone();
         let id = workbench.update(cx, |w, cx| w.new_launcher_tab(group, cx))?;
         if workbench.read(cx).is_global_tabs() {
             workbench.update(cx, |w, cx| w.set_tab_root(id, tab_root, cx));
@@ -855,7 +855,7 @@ impl AgentBenchLauncher {
 
     /// Opens a CLI's sign-in in a terminal tab running on its cloud
     /// computer (as a local Agent's sign-in opens in a terminal here). When
-    /// the sign-in ends there, the computer's Host is asked again.
+    /// the sign-in ends there, the computer's Server is asked again.
     fn open_computer_sign_in(
         &mut self,
         sign_in: crate::features::cloud::agent_compute::SignIn,
@@ -888,7 +888,7 @@ impl AgentBenchLauncher {
             servers,
             device: sign_in.endpoint.device_id.clone(),
             folder: sign_in.endpoint.folder_id.clone(),
-            host: sign_in.endpoint.name.clone(),
+            computer_name: sign_in.endpoint.name.clone(),
             capabilities: vec!["folder.agent".into()],
         };
         let Some(view) = self.place_server_sign_in(target, &sign_in.agent, tab_root, window, cx)
@@ -962,7 +962,7 @@ impl AgentBenchLauncher {
         self.pool.mark_live(&target);
         let team = self.is_team_cloud_project(&project_id, cx);
         self.pool.set_team_machine(&project_id, team);
-        // ADE View lists Cloud Computer Host sessions directly in the left sidebar.
+        // ADE View lists Cloud Computer Server sessions directly in the left sidebar.
         crate::features::cloud::global_computer_agents(cx)
             .update(cx, |s, cx| s.probe_status(&project_id, cx));
         if self.active_cloud_target.as_deref() == Some(project_id.as_str()) {
@@ -1233,7 +1233,7 @@ impl AgentBenchLauncher {
     }
 
     /// Resolves and opens a Cloud Computer conversation `id` on `project_id`'s
-    /// Host over Channel 1; unknown or unauthorized sessions open no tab.
+    /// Server over Channel 1; unknown or unauthorized sessions open no tab.
     pub fn open_hosted_session_on(
         &mut self,
         project_id: String,
@@ -1798,7 +1798,7 @@ impl AgentBenchLauncher {
 
     // ------------------------------------------- provider parameter controls
 
-    /// Preferences, the local Host, installation discovery and the first
+    /// Preferences, the local Server, installation discovery and the first
     /// folder can arrive in any order. No polling or speculative cloud wake.
     fn prewarm_active_models(&mut self, cx: &mut Context<Self>) {
         if self.scanning || !self.chat_mode || self.is_cloud_target()
@@ -1812,7 +1812,9 @@ impl AgentBenchLauncher {
             return;
         }
         #[cfg(not(test))]
-        if crate::features::computers::read_link(cx).is_none_or(|host| host.status.is_none()) {
+        if crate::features::computers::read_link(cx)
+            .is_none_or(|connection| connection.status.is_none())
+        {
             return;
         }
         self.load_local_catalog(false, cx);
@@ -1858,7 +1860,7 @@ impl AgentBenchLauncher {
         let Some(root) = self.shown.root.clone().filter(|r| r.is_dir()) else {
             return;
         };
-        // An Agent that was not ready is asked afresh, past the host's cached
+        // An Agent that was not ready is asked afresh, past the Server's cached
         // sign-in probe, so a sign-in finished in the meantime shows at once.
         let Ok(call) = self
             .chats
@@ -2447,7 +2449,7 @@ impl AgentBenchLauncher {
     }
 
     /// Opens a new chat of `choice` (one of the cloud computer's CLIs) on
-    /// `project_id`'s computer and sends `prompt` there, through its Host
+    /// `project_id`'s computer and sends `prompt` there, through its Server
     /// (without a hosted Cloud Agent run or waking the hosted sandbox).
     #[allow(clippy::too_many_arguments)]
     fn launch_computer_chat_with_prompt(
@@ -2685,7 +2687,7 @@ impl AgentBenchLauncher {
     ) -> Option<po_client::cloud_access::opening::BootStage> {
         self.pool.boot_stage(project_id)
     }
-    /// The chats each cloud computer's Host keeps, as of the last time it
+    /// The chats each cloud computer's Server keeps, as of the last time it
     /// answered.
     pub(crate) fn all_cloud_computer_chats(
         &self,
@@ -3208,7 +3210,7 @@ impl AgentBenchLauncher {
                 if item.is_removed_provider() {
                     return Err(crate::localization::t("native.agent.removed").to_string());
                 }
-                // Even a legacy thread must be verified by the Host. Never
+                // Even a legacy thread must be verified by the Server. Never
                 // erase a saved ID to make it look like a new draft.
                 let thread = thread.clone();
                 if thread.is_some() && runtime_id.is_none() && runtime.is_empty() {

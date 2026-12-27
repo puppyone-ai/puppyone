@@ -22,7 +22,7 @@ pub enum Run {
     Agent(String),
     /// One command for `/bin/sh -c`, binary safe, without a pty.
     Command(String),
-    /// Only assigned by the Host for a single-use Computer credential.
+    /// Only assigned by the Server for a single-use Computer credential.
     Scoped(String),
     /// `puppyone-agent <launcher> --sign-in`, with a pty: the Agent's own
     /// sign-in for a person at another computer
@@ -43,7 +43,7 @@ pub struct Prepared {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
 }
-/// The host's execution service: what `run` in the folder at `root` starts
+/// The Server's execution service: what `run` in the folder at `root` starts
 /// as, or why it cannot.
 pub trait Execution: Send + Sync {
     fn prepare(&self, root: &Path, run: &Run) -> Result<Prepared, &'static str>;

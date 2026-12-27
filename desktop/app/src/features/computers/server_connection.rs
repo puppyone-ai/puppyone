@@ -78,13 +78,13 @@ pub struct LocalServerConnection {
     connecting: bool,
     announcing: bool,
     automatic: AutomaticAccess,
-    /// The account the host may borrow, as the App last saw it.
+    /// The account the Server may borrow, as the App last saw it.
     account: Account,
     pub status: Option<LocalServerStatus>,
     /// Status events seen; a read answered after a newer event never
     /// overwrites it.
     status_events: u64,
-    /// Shares and stops the host reported, by root (`markWorkspaceShared`).
+    /// Shares and stops the Server reported, by root (`markWorkspaceShared`).
     pub marks: Vec<(PathBuf, Option<String>)>,
     /// The person last signed in here, once known.
     last_user: Option<Option<String>>,
@@ -93,7 +93,7 @@ pub struct LocalServerConnection {
     lent: Option<Option<Binding>>,
     /// Whether this profile participates in automatic account discovery.
     automatic_presence: bool,
-    /// The host's state, beside the App's.
+    /// The Server's state, beside the App's.
     dir: PathBuf,
     /// Migrate one path at a time, even if status changes mid-request.
     owner_syncing: bool,
@@ -126,7 +126,7 @@ pub fn global(cx: &mut App) -> Entity<LocalServerConnection> {
         statuses: Arc::default(),
         owner_syncing: false,
         owner_attempts: Default::default(),
-        // Tests bring a host of their own, never this user's.
+        // Tests bring a Server of their own, never this user's.
         dir: if cfg!(test) {
             std::env::temp_dir().join(format!("puppyone-no-host-{}", std::process::id()))
         } else {
@@ -141,7 +141,7 @@ pub fn read(cx: &App) -> Option<&LocalServerConnection> {
 }
 
 impl LocalServerConnection {
-    /// The account changed: the host borrows this one now. Signing out or
+    /// The account changed: the Server borrows this one now. Signing out or
     /// another person stops sharing; a new session for the same person does not.
     pub fn sync_account(&mut self, cx: &mut Context<Self>) {
         if crate::features::cloud::account::signing_in(cx) {
@@ -371,7 +371,7 @@ impl LocalServerConnection {
             super::agent_scope::shared_agent_scope(cx).sync_from_status(None);
         }
 
-        // A computer that shares something restarts its host when the App opens.
+        // A computer that shares something restarts its Server when the App opens.
         let start = start || server_process::has_state(&self.dir);
         if !start {
             return;
@@ -389,7 +389,7 @@ impl LocalServerConnection {
                 .as_ref()
                 .is_some_and(|m| m.snapshot().payments_enabled)
         });
-        // The host's events arrive on its runtime; the App reads them here.
+        // The Server's events arrive on its runtime; the App reads them here.
         let (sender, received) = async_channel::unbounded::<(String, Value)>();
         let statuses = self.statuses.clone();
         let events: local::Events = Arc::new(move |event, data| {
@@ -584,7 +584,7 @@ impl LocalServerConnection {
         })
         .detach();
     }
-    /// Reads the host's status again (with its folders).
+    /// Reads the Server's status again (with its folders).
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.refresh_then(cx, |_| {});
     }
@@ -739,7 +739,7 @@ impl LocalServerConnection {
                             Err(error) => return done(s, Err(error), cx),
                         };
                         s.marks.push((root, Some(folder.clone())));
-                        // A transport failure retries inside the host.
+                        // A transport failure retries inside the Server.
                         s.call(LocalCommand::Connect(owner), cx, |s, _, cx| s.refresh(cx));
                         done(s, Ok(folder), cx);
                     },

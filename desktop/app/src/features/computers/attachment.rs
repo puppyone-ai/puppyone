@@ -57,7 +57,7 @@ impl AttachmentRoot {
                 device: remote.device,
                 folder: remote.folder,
                 name,
-                host: remote.host,
+                computer_name: remote.computer_name,
                 writable: false,
             },
         )

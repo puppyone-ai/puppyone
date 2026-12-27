@@ -1,4 +1,4 @@
-//! What a window asks of the Agent host and what it answers: the product's
+//! What a window asks of the Agent engine and what it answers: the product's
 //! `agent:*` requests (`AgentIpcChannel`) as one typed [`AgentRequest`]
 //! per operation, their typed [`AgentResponse`], and the window-bound
 //! [`AgentEvent`]. In process these values are the protocol; their JSON
@@ -520,7 +520,7 @@ pub struct ResolveQuestion {
     pub rejected: Option<bool>,
 }
 
-/// A window's request of the Agent host.
+/// A window's request of the Agent engine.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentRequest {
     DiscoverRuntimes(RuntimeQuery),
@@ -809,7 +809,7 @@ pub type AgentReply = Result<AgentResponse, crate::agent::contract::dto::Operati
 /// Delivers one window-bound event.
 pub type EventSink = Box<dyn Fn(AgentEvent) + Send>;
 
-/// What the Agent host sends a window unasked.
+/// What the Agent engine sends a window unasked.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentEvent {
     /// `agent:session-frame`.

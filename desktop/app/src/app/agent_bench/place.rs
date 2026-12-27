@@ -265,12 +265,12 @@ impl AgentBenchLauncher {
         self.active_installation().map(|i| i.runtime.icon_key())
     }
 
-    /// A chat is about to open in `root`: the Agent host may use it.
+    /// A chat is about to open in `root`: the Agent engine may use it.
     pub(crate) fn allow_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.follow_root(root, cx);
     }
 
-    /// The launcher now works for `root`: the Agent host may use it.
+    /// The launcher now works for `root`: the Agent engine may use it.
     fn follow_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let Some(workbench) = self.workbench.upgrade() else {
             return;

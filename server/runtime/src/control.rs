@@ -15,7 +15,7 @@ use tokio::{
 
 const MAX_CLIENTS: usize = 4;
 
-/// The App as the host's [`Person`]: its session and host routes.
+/// The App as the Server's [`Person`]: its session and device routes.
 struct AppPerson(Peer, Option<PersonSession>);
 impl Person for AppPerson {
     fn session(&self) -> Option<PersonSession> {
@@ -32,7 +32,7 @@ impl Person for AppPerson {
     }
     fn api(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value, String> {
         if !super::service::is_registration_route(route) {
-            return Err("This route is not available to the host service.".into());
+            return Err("This route is not available to the Server.".into());
         }
         block(self.0.call(
             "api",
@@ -65,23 +65,23 @@ impl Person for AppPerson {
         block(self.0.call("modelToken", json!({"user_id": user_id})))
     }
 }
-/// Serialize changes to the sign-in lent to a shared Host. Each control
+/// Serialize changes to the sign-in lent to a shared Server. Each control
 /// request borrows its own desktop, never whichever UI connected last.
 /// The reader remains free to answer callbacks while a blocking worker runs.
 #[derive(Default)]
 struct Desktops(Vec<(uuid::Uuid, Arc<AppPerson>)>);
 
 impl Desktops {
-    fn detach(&mut self, id: uuid::Uuid, host: &ServerService) {
+    fn detach(&mut self, id: uuid::Uuid, server: &ServerService) {
         self.0.retain(|(key, app)| *key != id && !app.0.is_closed());
-        host.set_person(self.0.last().map(|(_, app)| app.clone() as Arc<dyn Person>));
+        server.set_person(self.0.last().map(|(_, app)| app.clone() as Arc<dyn Person>));
     }
 
     fn dispatch(
         &mut self,
         id: uuid::Uuid,
         peer: Peer,
-        host: &Arc<ServerService>,
+        server: &Arc<ServerService>,
         method: &str,
         params: &Value,
     ) -> Result<Value, String> {
@@ -92,7 +92,7 @@ impl Desktops {
         let other = self.0.last().and_then(|(_, app)| app.1.as_ref());
         if let Some(other) = other {
             if method == "stopSharing" {
-                host.set_person(fallback);
+                server.set_person(fallback);
                 // A sign-out is local to the departing client.
                 return Ok(json!(true));
             }
@@ -101,7 +101,7 @@ impl Desktops {
                     || s.api_base_url.trim_end_matches('/')
                         != other.api_base_url.trim_end_matches('/')
             }) {
-                host.set_person(fallback);
+                server.set_person(fallback);
                 return Err("Another sign-in is using this Server.".into());
             }
         }
@@ -113,21 +113,21 @@ impl Desktops {
                     .trim_end_matches('/')
                     != session.api_base_url.trim_end_matches('/')
             {
-                host.set_person(fallback);
+                server.set_person(fallback);
                 return Err("The sign-in changed.".into());
             }
             app.1 = Some(session);
             let app = Arc::new(app);
             self.0.push((id, app.clone()));
-            host.set_person(Some(app));
+            server.set_person(Some(app));
         } else {
-            host.set_person(fallback);
+            server.set_person(fallback);
         }
-        host.call(method, params)
+        server.call(method, params)
     }
 }
 
-/// Waits for `future` from a host method's blocking thread.
+/// Waits for `future` from a Server method's blocking thread.
 fn block<T>(future: impl std::future::Future<Output = T>) -> T {
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => tokio::task::block_in_place(|| handle.block_on(future)),
@@ -139,10 +139,10 @@ fn write_private(file: &Path, content: &str) -> std::io::Result<()> {
     super::identity::save_private(file, content.as_bytes()).map_err(std::io::Error::other)
 }
 
-/// Serves `host` on its control socket until `shutdown` is asked for.
+/// Serves `server` on its control socket until `shutdown` is asked for.
 pub async fn serve(
     dir: PathBuf,
-    host: Arc<ServerService>,
+    server: Arc<ServerService>,
     shutdown: mpsc::UnboundedSender<()>,
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;
@@ -161,7 +161,7 @@ pub async fn serve(
     let peers: Arc<Mutex<Vec<Peer>>> = Arc::default();
     {
         let peers = peers.clone();
-        host.set_notify(Arc::new(move |event, data| {
+        server.set_notify(Arc::new(move |event, data| {
             for peer in peers.lock().unwrap().iter() {
                 peer.emit(event, data.clone());
             }
@@ -181,8 +181,12 @@ pub async fn serve(
         }
         let desktops = desktops.clone();
         peers.lock().unwrap().retain(|peer| !peer.is_closed());
-        let (host, token, peers, shutdown) =
-            (host.clone(), token.clone(), peers.clone(), shutdown.clone());
+        let (server, token, peers, shutdown) = (
+            server.clone(),
+            token.clone(),
+            peers.clone(),
+            shutdown.clone(),
+        );
         tokio::spawn(async move {
             let mut hello = Vec::new();
             let mut reader = BufReader::new(&mut stream);
@@ -214,18 +218,18 @@ pub async fn serve(
             let id = uuid::Uuid::new_v4();
             let (ready, receiver) = tokio::sync::watch::channel(None::<Peer>);
             let callers = desktops.clone();
-            let calls = host.clone();
+            let calls = server.clone();
             let handler: Handler = Arc::new(move |method, params| {
                 let mut receiver = receiver.clone();
                 let callers = callers.clone();
-                let (host, shutdown) = (calls.clone(), shutdown.clone());
+                let (server, shutdown) = (calls.clone(), shutdown.clone());
                 Box::pin(async move {
                     // The CLI can request rotation for the exact device ID
                     // only while a signed-in desktop is lending its session.
                     if maintenance && method == "rotateDeviceKey" {
                         return tokio::task::spawn_blocking(move || {
                             let _clients = callers.lock().unwrap();
-                            host.call(&method, &params)
+                            server.call(&method, &params)
                         })
                         .await
                         .map_err(|e| e.to_string())?;
@@ -246,19 +250,19 @@ pub async fn serve(
                         .unwrap();
                     tokio::task::spawn_blocking(move || {
                         if method == "status" || method == "sessionStatuses" {
-                            return host.call(&method, &params);
+                            return server.call(&method, &params);
                         }
                         let mut clients = callers.lock().unwrap();
                         if peer.is_closed() {
                             return Err("Server disconnected.".into());
                         }
-                        clients.dispatch(id, peer, &host, &method, &params)
+                        clients.dispatch(id, peer, &server, &method, &params)
                     })
                     .await
                     .map_err(|e| e.to_string())?
                 })
             });
-            let left = host.clone();
+            let left = server.clone();
             let peer = run_peer(stream, rest, handler, Arc::new(|_, _| {}), move || {
                 if desktop {
                     tokio::task::spawn_blocking(move || {

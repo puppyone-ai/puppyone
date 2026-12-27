@@ -49,7 +49,7 @@ impl GroupId {
 /// no drop: files reach a Cloud computer only by uploading them there.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) enum DropAction {
-    /// Open it to my other computers (the confirmed Host sharing).
+    /// Open it to my other computers (the confirmed Server sharing).
     ShareDevices,
 }
 /// `dropTarget`: present only for a trusted in-page drag.

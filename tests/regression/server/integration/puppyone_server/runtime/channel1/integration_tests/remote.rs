@@ -268,7 +268,7 @@ fn hosts_pool_serves_device_folder_channel2_media_and_agent_session_port_channel
             device: DEVICE.into(),
             folder: TEST_FOLDER.into(),
             name: "Remote Repo".into(),
-            host: "Workstation".into(),
+            computer_name: "Workstation".into(),
             writable: true,
         },
     )
@@ -936,7 +936,7 @@ fn lazy_remote_port_formats_localized_app_not_running_and_clears_cache_on_discon
             device: DEVICE.into(),
             folder: TEST_FOLDER.into(),
             name: "Shared".into(),
-            host: "Mac Studio".into(),
+            computer_name: "Mac Studio".into(),
             writable: true,
         },
     )

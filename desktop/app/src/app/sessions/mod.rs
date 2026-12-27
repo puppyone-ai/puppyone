@@ -495,7 +495,7 @@ impl Sessions {
         }
     }
 
-    /// Discover work on this Host via its peer channel without stealing focus.
+    /// Discover work on this Server via its peer channel without stealing focus.
     fn on_local_remote_sessions_changed(&mut self, cx: &mut Context<Self>) {
         let sessions = crate::features::computers::local_remote_sessions(cx)
             .read(cx)
@@ -727,11 +727,11 @@ impl Sessions {
         self.launcher.read(cx).current_cloud_user(project_id)
     }
 
-    /// Reconciles live Cloud Computer Host sessions into `Library`
+    /// Reconciles live Cloud Computer Server sessions into `Library`
     /// and wakes any sleeping Cloud Card waiting for its Machine to become `Live`.
     fn on_launcher_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Sync live workbench tabs first so any newly assigned server thread_id
-        // is already recorded in `self.library` before reconciling Host chats.
+        // is already recorded in `self.library` before reconciling Server chats.
         self.refresh(cx);
         let mut changed = false;
         let computer_chats = self.launcher.read(cx).all_cloud_computer_chats(cx);
@@ -2080,7 +2080,7 @@ impl Sessions {
     }
 
     /// A new conversation on pane `tab`'s `edge`, in its card, inheriting the
-    /// parent pane's machine and, on a remote host, its exact grant.
+    /// parent pane's machine and, on a remote computer, its exact grant.
     fn new_beside(&mut self, tab: Id, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
         let Some(after) = self.session_of_tab(tab) else {
             return;
@@ -2916,7 +2916,7 @@ fn follow_tab(
         changed = true;
     }
     // Tab snapshots carry binding and layout state. Once a chat is bound,
-    // only the Host directory or a confirmed rename updates its title.
+    // only the Server directory or a confirmed rename updates its title.
     let same_chat = !changed
         && session.thread_id().is_some_and(|bound| {
             matches!(&tab.retained, Some(RetainedItem::Chat { thread, .. })

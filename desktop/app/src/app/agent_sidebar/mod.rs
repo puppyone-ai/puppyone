@@ -123,7 +123,7 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Control Plane when the user expands its sidebar group (zero sandbox wake).
     SyncCloudSessions(String),
     /// Refreshes device status on expansion. Only entering an authorized
-    /// path requests its conversation history from the Host.
+    /// path requests its conversation history from the Server.
     SyncRemoteSessions(String),
     /// Retries loading the shared Cloud Project catalog after a failure.
     RefreshCloudCatalog,

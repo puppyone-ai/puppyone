@@ -1,6 +1,6 @@
 //! The built-in data-defined ACP products: each directory of
 //! `assets/agents/acp/` holds one product's `agent.json` (the ACP registry
-//! format) and its icon, embedded at build time (`build.rs`). The Agent host
+//! format) and its icon, embedded at build time (`build.rs`). The Agent engine
 //! registers them as chat products; the desktop draws their icons from here
 //! (`agents/acp/<id>/<file>`).
 

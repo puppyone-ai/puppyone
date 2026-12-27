@@ -35,7 +35,7 @@ impl AgentBenchLauncher {
             use crate::agent::contract::session_port::MachineCapabilities;
             use crate::features::cloud::agent_compute::store::GlobalComputerAgents;
             use crate::features::session_ports::inspection_from_capabilities;
-            // Read an already reached Host. Rendering never wakes a computer or
+            // Read an already reached Server. Rendering never wakes a computer or
             // borrows the local Agent's permissions for an offline catalog row.
             let computer = cx
                 .try_global::<GlobalComputerAgents>()?

@@ -185,7 +185,7 @@ impl UnifiedSessionController {
             ))
         } else if matches!(snap.binding_mode, SessionBindingMode::Restoring { .. }) {
             Err(SessionPortError::conflict(
-                "Wait for the Host to confirm the chat's Agent.",
+                "Wait for the Server to confirm the chat's Agent.",
             ))
         } else if turn.mode_id.as_ref().is_some_and(|mode| {
             crate::agent::contract::session_port::permission::is_permission(mode)

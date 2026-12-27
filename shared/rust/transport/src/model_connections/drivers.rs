@@ -1,6 +1,6 @@
 //! Local model service discovery and provider catalog drivers
 //! (`discovery-service.mjs` + `drivers/{ollama,lm-studio,openai-compatible}.mjs`).
-//! Pure Rust, zero UI dependency: owned by `po-agent` so both the Agent host
+//! Pure Rust, zero UI dependency: owned by `po-agent` so both the Agent engine
 //! and Settings read the exact same catalog evidence.
 use super::configuration::{Driver, ModelConnection};
 use serde_json::Value;

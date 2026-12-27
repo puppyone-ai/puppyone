@@ -1,4 +1,4 @@
-//! A standalone chat is renamed by the Host that owns its record.
+//! A standalone chat is renamed by the Server that owns its record.
 //! Layout names are reserved for split workspaces and non-chat cards.
 use super::*;
 use crate::features::cloud::agent_compute::{self, AgentChoice, global_computer_agents};

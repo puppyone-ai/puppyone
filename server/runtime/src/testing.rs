@@ -1,6 +1,6 @@
 //! The Cloud's access side in memory, for the window's tests: a catalog
 //! of one computer with one folder, certificates from its own authority,
-//! and tunnels that end at a real host SSH server for a local directory.
+//! and tunnels that end at a real Server SSH endpoint for a local directory.
 use po_transport::lines::ServerError;
 use super::protocol::Capability;
 use super::relay::{AccessGateway, Socket, bytes, runtime};
@@ -33,7 +33,7 @@ pub fn personal_server(
 ) -> Arc<super::service::ServerService> {
     let authority = super::access::AgentAuthority::PersonalOwner;
     let access = super::access::FolderAccess::for_server(true, sandbox.is_some(), authority, true);
-    let mut host = super::service::ServerService::with_access(
+    let mut server = super::service::ServerService::with_access(
         dir,
         app_data,
         version,
@@ -48,10 +48,10 @@ pub fn personal_server(
             ..Default::default()
         },
     );
-    Arc::get_mut(&mut host)
-        .expect("new fixture host is unshared")
+    Arc::get_mut(&mut server)
+        .expect("new test Server is unshared")
         .disable_fixture_home();
-    host
+    server
 }
 
 pub struct Shared(std::path::PathBuf);
@@ -124,11 +124,11 @@ impl Authorities for Ca {
     }
 }
 /// The Cloud in memory: a catalog, certificates from its authority, and
-/// tunnels that end at the host's SSH server.
+/// tunnels that end at the Server's SSH endpoint.
 pub struct Fake {
     device: String,
     ca: PrivateKey,
-    host: ServerSsh,
+    ssh_endpoint: ServerSsh,
     host_key: String,
     pub online: Mutex<bool>,
     pub refuse: Mutex<Option<&'static str>>,
@@ -139,14 +139,14 @@ pub struct Fake {
 }
 impl Fake {
     pub fn device_exec(&self, grant: Option<String>) {
-        self.host.set_device_grant(grant);
+        self.ssh_endpoint.set_device_grant(grant);
     }
     pub fn enforce(&self) {
-        self.host.enforce(FOLDER);
+        self.ssh_endpoint.enforce(FOLDER);
     }
 
     pub fn disconnect(&self) {
-        self.host.close_all();
+        self.ssh_endpoint.close_all();
     }
 
     /// Exercise the production SSH byte bridge on both ends of a routed socket.
@@ -155,8 +155,8 @@ impl Fake {
         client: Box<dyn Socket>,
         server: Box<dyn Socket>,
     ) -> tokio::io::DuplexStream {
-        let host = self.host.clone();
-        tokio::spawn(async move { host.serve(bytes(server), FOLDER.into()).await });
+        let ssh_endpoint = self.ssh_endpoint.clone();
+        tokio::spawn(async move { ssh_endpoint.serve(bytes(server), FOLDER.into()).await });
         bytes(client)
     }
 }
@@ -192,11 +192,11 @@ impl AccessGateway for Fake {
             "folder.git",
             "folder.someday",
         ];
-        if self.host.agent_sessions.is_some() {
+        if self.ssh_endpoint.agent_sessions.is_some() {
             capabilities.push("folder.agent");
         }
         Ok(json!({"devices": [{
-            "exec_grant":self.host.device_grant.borrow().clone(),
+            "exec_grant":self.ssh_endpoint.device_grant.borrow().clone(),
             "id": self.device, "name": "Studio Mac", "platform": "darwin", "state": "active",
             "revision": 1, "online": *self.online.lock().unwrap(), "last_seen_at": null,
             "folders": [{"id": FOLDER, "name": "notes", "state": "active", "revision": 3,
@@ -243,28 +243,28 @@ impl AccessGateway for Fake {
             }
         }
         let refuse = *self.refuse.lock().unwrap();
-        let (host, folder) = if url.path() == format!("/api/v1/hosts/devices/{}/tunnel", self.device)
-        {
-            let id = self
-                .host
-                .device_grant
-                .borrow()
-                .clone()
-                .ok_or_else(|| ServerError::new("not_allowed"))?;
-            (
-                self.host
-                    .device_endpoint(&id)
-                    .ok_or_else(|| ServerError::new("not_allowed"))?,
-                id,
-            )
-        } else {
-            let id = url
-                .path()
-                .strip_prefix("/api/v1/hosts/folders/")
-                .and_then(|s| s.strip_suffix("/tunnel"))
-                .ok_or_else(|| ServerError::new("folder_unavailable"))?;
-            (self.host.clone(), id.to_owned())
-        };
+        let (ssh_endpoint, folder) =
+            if url.path() == format!("/api/v1/hosts/devices/{}/tunnel", self.device) {
+                let id = self
+                    .ssh_endpoint
+                    .device_grant
+                    .borrow()
+                    .clone()
+                    .ok_or_else(|| ServerError::new("not_allowed"))?;
+                (
+                    self.ssh_endpoint
+                        .device_endpoint(&id)
+                        .ok_or_else(|| ServerError::new("not_allowed"))?,
+                    id,
+                )
+            } else {
+                let id = url
+                    .path()
+                    .strip_prefix("/api/v1/hosts/folders/")
+                    .and_then(|s| s.strip_suffix("/tunnel"))
+                    .ok_or_else(|| ServerError::new("folder_unavailable"))?;
+                (self.ssh_endpoint.clone(), id.to_owned())
+            };
         let (near, far) = tokio::io::duplex(256 * 1024);
         let client = runtime().block_on(async move {
             tokio::spawn(async move {
@@ -280,7 +280,7 @@ impl AccessGateway for Fake {
                 if refuse.is_some() {
                     return;
                 }
-                host.serve(bytes(Box::new(server)), folder).await;
+                ssh_endpoint.serve(bytes(Box::new(server)), folder).await;
             });
             tokio_tungstenite::client_async("ws://localhost/", near)
                 .await
@@ -302,7 +302,7 @@ pub fn fake_with_handler(
     fake_computer(DEVICE, Arc::new(Shared(root)), handler)
 }
 
-/// One independent host endpoint. Tests can route the same account's
+/// One independent Server endpoint. Tests can route the same account's
 /// folder tunnels to distinct identities, file systems and Agent handlers.
 pub fn fake_computer(
     device: &str,
@@ -310,7 +310,7 @@ pub fn fake_computer(
     handler: Option<Arc<dyn super::agent_session::Channel1Handler>>,
 ) -> Arc<Fake> {
     let (ca, host_key) = (new_key(), new_key());
-    let mut host = ServerSsh::new(
+    let mut ssh_endpoint = ServerSsh::new(
         Arc::new(ServerIdentity {
             account: ACCOUNT.into(),
             device: device.into(),
@@ -320,14 +320,14 @@ pub fn fake_computer(
         folders,
         Some(Arc::new(Plain)),
     );
-    host.enable_computer_cli(Some(Arc::new(Plain)));
-    host.git = Some(Arc::new(super::git::GitService::new(Arc::new(
+    ssh_endpoint.enable_computer_cli(Some(Arc::new(Plain)));
+    ssh_endpoint.git = Some(Arc::new(super::git::GitService::new(Arc::new(
         super::git::PlainGit,
     ))));
-    host.agent_sessions = handler;
+    ssh_endpoint.agent_sessions = handler;
     Arc::new(Fake {
         device: device.into(),
-        host,
+        ssh_endpoint,
         ca,
         host_key: public_line(&host_key),
         online: Mutex::new(true),
@@ -371,7 +371,7 @@ pub fn install_fixture_providers() {
 }
 
 /// Deterministic, synchronous Channel 1 peer for cloud-client and mobile tests.
-/// The real streaming, lifecycle and transport conformance suites live with Host.
+/// The real streaming, lifecycle and transport conformance suites live with Server.
 pub mod agent_peer {
     use super::{Fake, fake_with_handler};
     use crate::agent::contract::session_port::{

@@ -276,7 +276,7 @@ impl Sessions {
                                 if let Some(view) = s.projects.get_mut(&machine) {
                                     view.clear_snapshot();
                                     if is_home {
-                                        // Remove cached Host space labels from all layouts.
+                                        // Remove cached Server space labels from all layouts.
                                         view.install(&machine, &mut s.library, Default::default());
                                         s.persist();
                                     }

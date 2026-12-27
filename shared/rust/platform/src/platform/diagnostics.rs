@@ -10,7 +10,7 @@ const MAX_BYTES: u64 = 1024 * 1024;
 /// Where this process keeps its log when not under the data directory.
 static LOGS_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// Keeps this process's log in `dir` (a Host started with its own
+/// Keeps this process's log in `dir` (a Server started with its own
 /// `--data-dir` keeps it beside its other state). The first call wins.
 pub fn keep_logs_in(dir: PathBuf) {
     let _ = LOGS_DIR.set(dir);

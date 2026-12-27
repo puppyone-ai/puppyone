@@ -28,7 +28,7 @@ pub const MODEL_TOKEN_SCOPE: &str = "model-token";
 pub type ServerSlot = Arc<Mutex<Weak<ServerService>>>;
 
 /// This Server's access to PuppyOne compute, as `config` says it runs.
-pub fn server_access(config: &ServerConfig, keys: Keys, host: ServerSlot) -> Arc<ServerAccess> {
+pub fn server_access(config: &ServerConfig, keys: Keys, server: ServerSlot) -> Arc<ServerAccess> {
     if config.headless() {
         ServerAccess::new(Arc::new(DeviceOwner {
             state: state_dir(&config.data_dir),
@@ -40,7 +40,7 @@ pub fn server_access(config: &ServerConfig, keys: Keys, host: ServerSlot) -> Arc
                 .unwrap_or_default(),
         }))
     } else {
-        ServerAccess::new(Arc::new(AppPerson(host)))
+        ServerAccess::new(Arc::new(AppPerson(server)))
     }
 }
 
@@ -72,7 +72,7 @@ impl ServerAccessSource for AppPerson {
             .lock()
             .unwrap()
             .upgrade()
-            .and_then(|host| host.signed_in());
+            .and_then(|server| server.signed_in());
         let user = session.binding.user.clone();
         Box::pin(async move {
             let person = person.ok_or("Open PuppyOne and sign in to use PuppyOne compute.")?;

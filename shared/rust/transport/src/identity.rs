@@ -79,7 +79,7 @@ struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bound_profile: Option<uuid::Uuid>,
     /// A deleted credential is not a fresh installation. Both the caller
-    /// and the Host must wait for an explicit share before replacing it.
+    /// and the Server must wait for an explicit share before replacing it.
     #[serde(default)]
     removed: bool,
     /// Rejoining restores connectivity only. A new grant requires a local choice.
@@ -229,12 +229,8 @@ impl DeviceIdentity {
     }
 
     /// Switch a whole single-owner profile only. Never transplant a private
-    /// key, grant, path or chat, or swap out another user's Host.
-    pub fn recover_previous(
-        &self,
-        owner: &Owner,
-        machine: uuid::Uuid,
-    ) -> Result<(), String> {
+    /// key, grant, path or chat, or swap out another user's Server.
+    pub fn recover_previous(&self, owner: &Owner, machine: uuid::Uuid) -> Result<(), String> {
         let failure = "Unable to recover this registration.";
         let _serial = self.serial.lock().unwrap();
         let _lock = self.writer()?;
@@ -254,7 +250,7 @@ impl DeviceIdentity {
         crate::platform::paths::select_previous_server(root, machine).map_err(|_| failure.into())
     }
 
-    /// App and Host are different processes. Lock a stable sibling because
+    /// App and Server are different processes. Lock a stable sibling because
     /// the identity file itself is atomically replaced on each update.
     fn writer(&self) -> Result<std::fs::File, String> {
         if let Some(dir) = self.file.parent() {
@@ -330,7 +326,7 @@ impl DeviceIdentity {
     }
 
     /// Only used with the Client's own file. Reuse atomic key storage, not the
-    /// Host profile, registration, continuity key or device publication API.
+    /// Server profile, registration, continuity key or device publication API.
     pub fn register_client(
         &self,
         account: &str,

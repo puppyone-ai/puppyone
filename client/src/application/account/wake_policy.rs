@@ -43,7 +43,7 @@ pub enum ComputeSurface {
     Git,
     /// Computer overview / appearance / settings (`Settings`).
     Settings,
-    /// Remote host tools (`ComputerTools`).
+    /// Remote Server tools (`ComputerTools`).
     ComputerTools,
 }
 
@@ -82,7 +82,7 @@ pub struct ComputePlaneSnapshot {
     pub files_primary: bool,
 }
 
-/// What the host should do with the Cloud Computer's Compute Plane.
+/// What the Server should do with the Cloud Computer's Compute Plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WakeDecision {
     /// Leave the Compute Plane untouched (either read-only browsing while

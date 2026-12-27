@@ -97,9 +97,9 @@ pub fn serve(
         .clone()
         .map(RecordsLocation::SharedLocal)
         .unwrap_or(records);
-    let host: ServerSlot = ServerSlot::default();
+    let server: ServerSlot = ServerSlot::default();
     let _publisher_guard = install_cloud_publisher(config, keys.clone());
-    let access = server_access(config, keys.clone(), host.clone());
+    let access = server_access(config, keys.clone(), server.clone());
     let models = ModelConnectionService::for_server(config.data_dir.clone(), access);
     let handle = match start_production_engine(AgentEngineOptions {
         records,
@@ -173,7 +173,7 @@ pub fn serve(
     let on_start = options.started.take();
     options.channel1 = Some(Arc::new(remote_service));
     options.started = Some(Box::new(move |service| {
-        *host.lock().unwrap() = std::sync::Arc::downgrade(service);
+        *server.lock().unwrap() = std::sync::Arc::downgrade(service);
         if service.sharing_available() {
             super::session_statuses::forward(&engine, service);
         }

@@ -306,7 +306,7 @@ fn open_remote_fixture(cx: &mut TestAppContext) -> (
     assert_eq!(remote.label, "notes");
     let folder = remote.remote.clone().unwrap();
     assert_eq!(
-        (folder.host.as_str(), folder.writable),
+        (folder.computer_name.as_str(), folder.writable),
         ("Studio Mac", true)
     );
     view.update(cx, |s, cx| {

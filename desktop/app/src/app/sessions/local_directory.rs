@@ -1,5 +1,5 @@
 //! The layout owns panes, not membership. Publish membership changes only;
-//! never replace the Host snapshot with the cards in one window.
+//! never replace the Server snapshot with the cards in one window.
 use super::*;
 use crate::features::session_ports::AgentClient;
 use po_contracts::agent::contract::chat_directory::{ChatKey, DirectoryChanges};
@@ -127,7 +127,7 @@ impl Sessions {
                             s.directory.pending.entry(key).or_insert(listed);
                         }
                         po_platform::diagnosticln!(
-                            "Host chat directory unavailable: {:?}",
+                            "Server chat directory unavailable: {:?}",
                             error.code
                         );
                         None
@@ -194,7 +194,7 @@ impl Sessions {
             let Some((provider, title, updated)) = entry.record else {
                 continue;
             };
-            // The Host already chose the title. A saved name that resembles
+            // The Server already chose the title. A saved name that resembles
             // a provider default is still the name of this record.
             let title = crate::agent::contract::display_state::sanitize_session_title(&title);
             if let Some(id) = existing.get(&entry.key) {

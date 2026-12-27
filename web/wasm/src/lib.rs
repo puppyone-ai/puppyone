@@ -54,7 +54,7 @@ pub fn tool_cuts(raw: &str, offsets: &[u32]) -> Vec<u32> {
 }
 
 /// Codes are part of the web adapter ABI. A gap invalidates predictions for
-/// the rest of this batch until the caller obtains a validated Host snapshot.
+/// the rest of this batch until the caller obtains a validated Server snapshot.
 #[wasm_bindgen]
 pub enum FrameAction {
     Skip = 0,

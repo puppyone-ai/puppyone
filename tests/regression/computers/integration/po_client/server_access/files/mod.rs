@@ -85,7 +85,7 @@ fn a_folder_on_another_computer_reads_saves_and_watches_like_a_workspace() {
             device: DEVICE.into(),
             folder: FOLDER.into(),
             name: "notes".into(),
-            host: "Studio Mac".into(),
+            computer_name: "Studio Mac".into(),
             writable: true,
         },
     )
@@ -209,7 +209,7 @@ fn transfer_over_the_files_channel_round_trips_binary_and_removes_only_the_copie
         device: DEVICE.into(),
         folder: FOLDER.into(),
         name: "shared".into(),
-        host: "Studio Mac".into(),
+        computer_name: "Studio Mac".into(),
         writable: true,
     };
     let remote = workspace(servers.clone(), opened()).unwrap();
@@ -286,7 +286,7 @@ fn transfer_between_two_ssh_hosts_dispatches_each_mutation_once_and_keeps_source
                 device: device.into(),
                 folder: FOLDER.into(),
                 name: "files".into(),
-                host: device.into(),
+                computer_name: device.into(),
                 writable: true,
             },
         )

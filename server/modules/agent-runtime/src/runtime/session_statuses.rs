@@ -12,16 +12,16 @@ use std::sync::Arc;
 pub use crate::agent::contract::session_status::{STATUS_EVENT, STATUSES_METHOD};
 
 /// Tells connected Apps each status the engine observes, while `host` lives.
-pub fn forward(handle: &AgentEngineHandle, host: &Arc<ServerService>) {
+pub fn forward(handle: &AgentEngineHandle, server: &Arc<ServerService>) {
     let mut statuses = handle.subscribe_session_statuses();
-    let host = Arc::downgrade(host);
+    let server = Arc::downgrade(server);
     runtime().spawn(async move {
         while let Some(observation) = statuses.recv().await {
-            let Some(host) = host.upgrade() else {
+            let Some(server) = server.upgrade() else {
                 break;
             };
             if let Ok(event) = serde_json::to_value(&observation) {
-                host.publish(STATUS_EVENT, event);
+                server.publish(STATUS_EVENT, event);
             }
         }
     });

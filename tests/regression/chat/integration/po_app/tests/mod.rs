@@ -154,7 +154,7 @@ fn build_remote_host_pair(
             device: DEVICE.into(),
             folder: FOLDER.into(),
             name: "Remote Repo".into(),
-            host: "Workstation".into(),
+            computer_name: "Workstation".into(),
             writable: true,
         },
     )

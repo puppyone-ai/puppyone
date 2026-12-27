@@ -87,7 +87,7 @@ impl InstallationPort for EngineInstallationAdapter {
 /// [`InstallationPort`] stream (used by production bootstrap and
 /// installation-discovery component tests).
 pub(crate) fn adapt_installation_discovery(
-    host: EngineInstallationDiscovery,
+    discovery: EngineInstallationDiscovery,
     mut events: tokio::sync::mpsc::UnboundedReceiver<EngineInstallationEvent>,
 ) -> (
     Box<dyn InstallationPort>,
@@ -113,7 +113,7 @@ pub(crate) fn adapt_installation_discovery(
             }
         }
     });
-    (Box::new(EngineInstallationAdapter(host)), rx)
+    (Box::new(EngineInstallationAdapter(discovery)), rx)
 }
 
 /// Tests: build a scripted [`EngineInstallationDiscovery`] and adapt it into the
@@ -130,16 +130,16 @@ where
         + Send
         + 'static,
 {
-    let (host, events) = EngineInstallationDiscovery::with_factory(factory);
-    adapt_installation_discovery(host, events)
+    let (discovery, events) = EngineInstallationDiscovery::with_factory(factory);
+    adapt_installation_discovery(discovery, events)
 }
 
 fn start_production_installation_discovery() -> (
     Box<dyn InstallationPort>,
     tokio::sync::mpsc::UnboundedReceiver<InstallationEvent>,
 ) {
-    let (host, events) = EngineInstallationDiscovery::new();
-    adapt_installation_discovery(host, events)
+    let (discovery, events) = EngineInstallationDiscovery::new();
+    adapt_installation_discovery(discovery, events)
 }
 
 fn resolve_production_installation_now(id: &str) -> Result<InstallationObservation, String> {

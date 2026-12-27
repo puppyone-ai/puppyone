@@ -1,7 +1,7 @@
 //! Cross-platform OS credential store (`credentials.md`).
 //!
 //! All four product credential namespaces share one synchronous [`CredentialStore`]
-//! trait so worker threads and the Agent host can access secrets without GPUI's
+//! trait so worker threads and the Agent engine can access secrets without GPUI's
 //! foreground `App`:
 //! - [`Namespace::CloudSignIn`] -> `"Puppyone Native Cloud Auth"`
 //! - [`Namespace::CloudGit`] -> `"PuppyOne Cloud Git credential"`

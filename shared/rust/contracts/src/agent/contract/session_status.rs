@@ -7,12 +7,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Control event name carrying each [`SessionStatusObservation`] from Host to App.
+/// Control event name carrying each [`SessionStatusObservation`] from Server to App.
 pub const STATUS_EVENT: &str = "sessionStatus";
 /// Control method returning every session's current status snapshot.
 pub const STATUSES_METHOD: &str = "sessionStatuses";
-/// Virtual window ID used by the Host's remote Channel 1 proxy when operating
-/// on the Host's engine so locally-vs-remotely initiated sessions are distinct.
+/// Virtual window ID used by the Server's remote Channel 1 proxy when operating
+/// on the Server's engine so locally-vs-remotely initiated sessions are distinct.
 pub const HOST_VIRTUAL_WINDOW_ID: u64 = 0x504f_484f_5354;
 
 /// Coarse lifecycle state reported to the Cloud status plane.
@@ -41,7 +41,7 @@ impl ServerSessionState {
 }
 
 /// One opaque session status observation emitted by a PuppyOne Server (told to
-/// the App over the Host's control channel).
+/// the App over the Server's control channel).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionStatusObservation {
     pub session_id: String,

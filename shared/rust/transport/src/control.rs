@@ -1,9 +1,9 @@
-//! The local control channel between the App and the host (`control.mjs`):
-//! one JSON object per line over a Unix socket in the host's own state
+//! The local control channel between the App and the Server (`control.mjs`):
+//! one JSON object per line over a Unix socket in the Server's own state
 //! directory. Only this user can reach it: the directory and socket are
-//! 0700/0600, and every connection first presents the token the host wrote
-//! there (0600). Both ends can call the other: the App asks the host to
-//! share or stop, and the host asks the App for the few Cloud calls that
+//! 0700/0600, and every connection first presents the token the Server wrote
+//! there (0600). Both ends can call the other: the App asks the Server to
+//! share or stop, and the Server asks the App for the few Cloud calls that
 //! need the signed-in person.
 use crate::platform::local_ipc;
 use futures_util::future::BoxFuture;
@@ -175,7 +175,7 @@ async fn connect_raw(socket: &Path) -> std::io::Result<local_ipc::Stream> {
     local_ipc::connect(socket).await
 }
 
-/// Connects as the App (or another local client); fails when no host listens.
+/// Connects as the App (or another local client); fails when no Server listens.
 pub async fn connect(
     dir: &Path,
     role: &str,

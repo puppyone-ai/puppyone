@@ -17,7 +17,8 @@ pub struct Recent {
     pub device_id: String,
     pub folder_id: String,
     pub name: String,
-    pub host_name: String,
+    #[serde(rename = "hostName")]
+    pub computer_name: String,
     pub writable: bool,
 }
 fn uuid(value: &str) -> bool {
@@ -27,7 +28,7 @@ impl Recent {
     /// `normalizeEntry`: three UUIDs, a name, display text cut to 120.
     fn normal(mut self) -> Option<Self> {
         self.name = self.name.trim().chars().take(120).collect();
-        self.host_name = self.host_name.trim().chars().take(120).collect();
+        self.computer_name = self.computer_name.trim().chars().take(120).collect();
         if self.name.is_empty()
             || ![&self.account_id, &self.device_id, &self.folder_id]
                 .iter()

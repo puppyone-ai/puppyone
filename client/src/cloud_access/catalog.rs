@@ -167,7 +167,7 @@ pub struct Actions {
 pub struct RemoteFolder {
     pub device: String,
     /// The other computer's name, for "On {host}".
-    pub host: String,
+    pub computer_name: String,
     pub folder: String,
     pub writable: bool,
     /// What that computer allows in this folder, as last listed.

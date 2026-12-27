@@ -372,7 +372,7 @@ impl RunSessions {
         false
     }
 
-    /// Returns `true` if `session_id` has already been listed from the host or
+    /// Returns `true` if `session_id` has already been listed from the Server or
     /// already tracks at least one run locally (e.g. from `submit`).
     pub fn is_known_or_listed(&self, session_id: &str) -> bool {
         self.sessions

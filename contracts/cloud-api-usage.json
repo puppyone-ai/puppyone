@@ -286,7 +286,7 @@
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions/{param}/events",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:354"
+        "client/src/cloud_access/computers/mod.rs:355"
       ]
     },
     {
@@ -852,7 +852,7 @@
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
         "client/src/server_access/connections.rs:398",
-        "server/runtime/src/testing.rs:246"
+        "server/runtime/src/testing.rs:247"
       ]
     },
     {

@@ -288,7 +288,7 @@ impl MachinePool {
     }
 
     /// Opens a fresh or restored chat of the built-in PuppyOne Agent on
-    /// `project_id`'s cloud computer, through its Host.
+    /// `project_id`'s cloud computer, through its Server.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn built_in_chat_for_project(
         &self,
@@ -319,7 +319,7 @@ impl MachinePool {
 
     /// Opens a fresh or restored chat of `agent` (built-in PuppyOne Agent or
     /// one of the cloud computer's pinned CLIs) on `project_id`'s computer,
-    /// through its Host.
+    /// through its Server.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn computer_chat_for_project(
         &self,

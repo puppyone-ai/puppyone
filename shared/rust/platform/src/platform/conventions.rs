@@ -114,7 +114,7 @@ pub struct Conventions {
     pub ui_serif_font: Option<&'static str>,
     /// Default built-in Git credential helper when no explicit helper is configured.
     pub default_git_credential_helper: Option<&'static str>,
-    /// Native mechanism for starting the local host daemon at login.
+    /// Native mechanism for starting the local Server at login.
     pub start_at_login_mechanism: StartAtLoginMechanism,
     /// Default non-sandboxed shell family for local host execution fixtures.
     pub host_shell_kind: HostShellKind,

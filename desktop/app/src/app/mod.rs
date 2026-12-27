@@ -83,7 +83,7 @@ pub struct Shell {
     transfers: Entity<transfer::Transfers>,
     /// First-class Context core: editor area (main canvas in Files view, Context Drawer Preview in Agent view).
     editor: Entity<editor_area::EditorArea>,
-    /// First-class Context core auxiliaries: Git source control, Cloud history, and remote host tools.
+    /// First-class Context core auxiliaries: Git source control, Cloud history, and remote computer tools.
     context: context::ContextTools,
     /// Outer right-column coordinator rendering `FilesRightShell` (Files view) or `ContextDrawer` (Agent view).
     sidebar: Entity<right_sidebar::RightSidebar>,

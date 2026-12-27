@@ -73,7 +73,7 @@ pub fn provision(data_dir: &Path, workspace: &Path) {
 
 /// [`provision`] for the Cloud at `api`.
 pub fn provision_at(data_dir: &Path, workspace: &Path, api: &str) {
-    let host = ServerService::new(
+    let server = ServerService::new(
         state_dir(data_dir),
         vec![],
         "0.6.0",
@@ -81,14 +81,15 @@ pub fn provision_at(data_dir: &Path, workspace: &Path, api: &str) {
         FileKeys::shared(key_dir(data_dir)),
         None,
     );
-    host.configure(api).unwrap();
-    host.set_person(Some(Arc::new(Provisioner(api.to_string()))));
-    let owner = host.identity_register("Cloud computer", "linux").unwrap();
+    server.configure(api).unwrap();
+    server.set_person(Some(Arc::new(Provisioner(api.to_string()))));
+    let owner = server.identity_register("Cloud computer", "linux").unwrap();
     assert_eq!(owner.device_id, DEVICE);
-    host.registry_register(DEVICE, workspace, "workspace", false)
+    server
+        .registry_register(DEVICE, workspace, "workspace", false)
         .unwrap();
-    host.connect(&owner).unwrap();
-    host.dispose();
+    server.connect(&owner).unwrap();
+    server.dispose();
 }
 
 

@@ -36,7 +36,7 @@ pub struct SharedRow {
     pub manageable: bool,
 }
 
-/// This computer's shared folders: as its host reports them, else as the
+/// This computer's shared folders: as its Server reports them, else as the
 /// catalog lists this computer's active ones; `None` until either is known.
 pub fn shared_rows(sharing: Option<&LocalServerStatus>, mine: Option<&Device>) -> Option<Vec<SharedRow>> {
     let manageable = |id: &str| {

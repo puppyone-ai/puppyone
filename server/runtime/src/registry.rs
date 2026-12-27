@@ -62,7 +62,7 @@ impl Registry {
             personal_home: None,
         }
     }
-    /// Set once by a native personal Host, never by the visiting computer.
+    /// Set once by a native personal Server, never by the visiting computer.
     pub(super) fn with_home(mut self, root: &Path) -> Self {
         if root.is_absolute()
             && root.parent().is_some()
@@ -116,7 +116,7 @@ impl Registry {
             Some(index) => index,
             None => {
                 if rows.len() >= 1024 {
-                    return Err("Invalid host folder registry.".into());
+                    return Err("Invalid shared folder registry.".into());
                 }
                 rows.push(Row {
                     deployment: self.deployment.clone(),
@@ -147,10 +147,10 @@ impl Registry {
     fn load(&self) -> Result<Vec<Row>, String> {
         match std::fs::read(&self.file) {
             Ok(bytes) => {
-                let rows: Vec<Row> =
-                    serde_json::from_slice(&bytes).map_err(|_| "Invalid host folder registry.")?;
+                let rows: Vec<Row> = serde_json::from_slice(&bytes)
+                    .map_err(|_| "Invalid shared folder registry.")?;
                 if rows.len() > 1024 {
-                    return Err("Invalid host folder registry.".into());
+                    return Err("Invalid shared folder registry.".into());
                 }
                 Ok(rows)
             }
@@ -175,7 +175,7 @@ impl Registry {
                 .any(|r| self.mine(r, owner) && r.state == "active")
         })
     }
-    /// Only the native Host can designate its own canonical personal Home.
+    /// Only the native Server can designate its own canonical personal Home.
     pub(super) fn verified_home(&self, row: &Row) -> bool {
         row.personal_home && self.personal_home.as_ref() == Some(&row.root_path)
     }
@@ -208,7 +208,7 @@ impl Registry {
         let _serial = self.serial.lock().unwrap();
         let name = name.trim();
         if name.is_empty() {
-            return Err("Invalid host folder.".into());
+            return Err("Invalid shared folder.".into());
         }
         let meta = std::fs::symlink_metadata(root).map_err(|e| e.to_string())?;
         if !meta.is_dir() || crate::platform::fs::is_redirect(&meta) {
@@ -274,7 +274,7 @@ impl Registry {
         let _serial = self.serial.lock().unwrap();
         let name = name.trim();
         if name.is_empty() || uuid::Uuid::parse_str(folder_id).is_err() {
-            return Err("Invalid host folder.".into());
+            return Err("Invalid shared folder.".into());
         }
         let meta = std::fs::symlink_metadata(root).map_err(|e| e.to_string())?;
         if !meta.is_dir() || crate::platform::fs::is_redirect(&meta) {

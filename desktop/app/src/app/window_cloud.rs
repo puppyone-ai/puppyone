@@ -209,7 +209,7 @@ impl WindowCloud {
         // Cloud turned on or off, Share, the account: everything follows.
         cx.observe(&preferences, |s, _, cx| s.refresh(cx)).detach();
         crate::features::cloud::account::observe(window, cx, |s, _, cx| s.refresh(cx)).detach();
-        // What this computer's host shared or stopped is remembered with
+        // What this computer's Server shared or stopped is remembered with
         // the folder, and the window follows its sharing.
         let link = crate::features::computers::local_server(cx);
         cx.observe(&link, |s, link, cx| {

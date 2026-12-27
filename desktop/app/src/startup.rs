@@ -97,7 +97,7 @@ pub(crate) fn run() {
     // Whoever started this process (a GCD worker thread in another App,
     // a launcher that blocks signals) may have handed it a mask that hides
     // SIGCHLD and SIGTERM; clear it before any thread starts so the App, a
-    // Host run from this executable and every child they start can hear
+    // Server run from this executable and every child they start can hear
     // their children exit and be asked to stop.
     platform::process::reset_signal_mask();
     features::computers::install_server_bootstrap();
@@ -113,7 +113,7 @@ pub(crate) fn run() {
     }
     // PuppyOne Server: no windows, its own state and lock. It owns this
     // computer's only Agent engine (every window reaches it over the local
-    // Host socket, and its turns outlive the App), and answers other
+    // Server socket, and its turns outlive the App), and answers other
     // computers from the same engine where this build shares folders.
     if std::env::args().any(|a| po_server_runtime::process::is_server_argument(&a)) {
         let data_dir = platform::paths::server_data_dir();
@@ -270,9 +270,9 @@ pub(crate) fn run() {
                 app::windows::application_name(),
                 platform::build_identity::current().packaged,
             );
-            // Do not spawn a persistent Host during transient CLI handshakes
+            // Do not spawn a persistent Server during transient CLI handshakes
             // (`--puppyone-cli-launch`): if a window actually opens a chat,
-            // `connect_server_window` starts the Host on demand.
+            // `connect_server_window` starts the Server on demand.
             if !launched_by_cli && !developer {
                 features::computers::start_server(cx);
             }

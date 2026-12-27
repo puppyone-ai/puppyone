@@ -1,4 +1,4 @@
-//! Opt-in Linux execution for a Windows Host. Windows files are served
+//! Opt-in Linux execution for a Windows Server. Windows files are served
 //! natively. Only the selected WSL distribution runs guest processes.
 //! The distribution is configured by the owner, never by a remote request.
 use std::path::{Path, PathBuf};

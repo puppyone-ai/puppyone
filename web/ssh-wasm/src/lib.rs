@@ -1,4 +1,4 @@
-//! Browser endpoint for the Host wire protocol. Only ciphertext crosses the
+//! Browser endpoint for the Server wire protocol. Only ciphertext crosses the
 //! WebSocket. No private key, SSH shell, forwarding or exec API is exported.
 use js_sys::{Function, Uint8Array};
 use russh::{

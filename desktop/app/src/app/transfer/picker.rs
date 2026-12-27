@@ -79,16 +79,16 @@ impl Picker {
                     let Some(catalog) = computers::current(cx) else {
                         continue;
                     };
-                    let Some(host) = catalog.other_device(&device_id) else {
+                    let Some(computer) = catalog.other_device(&device_id) else {
                         continue;
                     };
-                    for folder in host.shared_paths().filter(|f| f.access().write) {
+                    for folder in computer.shared_paths().filter(|f| f.access().write) {
                         let target = Some(WorkspaceTarget::Remote {
-                            device_id: host.id.clone(),
+                            device_id: computer.id.clone(),
                             folder_id: folder.id.clone(),
                         });
                         places.push(Place {
-                            title: format!("{} · {}", title, host.path_label(folder)),
+                            title: format!("{} · {}", title, computer.path_label(folder)),
                             identity: identity.clone(),
                             target,
                         });
@@ -163,7 +163,7 @@ fn open_destination(target: WorkspaceTarget, cancel: Cancellation, cx: &App) -> 
                 device: remote.device,
                 folder: remote.folder,
                 name,
-                host: remote.host,
+                computer_name: remote.computer_name,
                 writable: remote.writable,
             };
             Some(Box::new(move || device::open(servers, opened)))

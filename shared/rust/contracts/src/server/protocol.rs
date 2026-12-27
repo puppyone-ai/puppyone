@@ -1,8 +1,8 @@
-//! Host file protocol v1 (`contracts/host-file-protocol-v1.json`, pinned
+//! Server file protocol v1 (`contracts/host-file-protocol-v1.json`, pinned
 //! byte for byte from `puppyone-cloud/contracts`): folders on the owner's
-//! other computers, reached only through SSH that ends on the host. The
+//! other computers, reached only through SSH that ends on the Server. The
 //! Cloud relays bytes it cannot read; a folder is a server-registered id the
-//! host alone maps to a local path.
+//! Server alone maps to a local path.
 use serde::{Deserialize, Serialize};
 
 /// `revision`: lowercase sha256 hex of the bytes.
@@ -62,12 +62,12 @@ pub fn launchers() -> Vec<String> {
         .collect()
 }
 static DEFAULT_AGENT_LAUNCHER: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-/// The composition root names the Agent a host session runs when the request
+/// The composition root names the Agent a Server session runs when the request
 /// names none.
 pub fn install_default_agent_launcher(id: &'static str) {
     let _ = DEFAULT_AGENT_LAUNCHER.set(id);
 }
-/// The Agent a host session runs when the request names none.
+/// The Agent a Server session runs when the request names none.
 pub fn default_agent_launcher() -> Option<&'static str> {
     DEFAULT_AGENT_LAUNCHER.get().copied()
 }
@@ -88,7 +88,7 @@ pub enum Capability {
     Agent,
 }
 
-/// `errors`: a host file error code and the HTTP-like status the editor
+/// `errors`: a Server file error code and the HTTP-like status the editor
 /// understands (`STATUS` in the access side's client).
 pub fn status(code: &str) -> u16 {
     match code {

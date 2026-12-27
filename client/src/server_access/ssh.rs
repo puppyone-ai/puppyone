@@ -183,7 +183,7 @@ impl Access {
     }
 }
 
-/// Waits for the host's answer to the request just sent on `channel`.
+/// Waits for the Server's answer to the request just sent on `channel`.
 async fn confirmed(channel: &mut Channel<russh::client::Msg>) -> Result<(), ServerError> {
     loop {
         match channel.wait().await {

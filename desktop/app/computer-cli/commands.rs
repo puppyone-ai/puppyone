@@ -136,7 +136,7 @@ fn failure(error: ServerError) -> String {
     if error.outcome_unknown {
         UNKNOWN.to_owned()
     } else {
-        format!("Host request failed ({})", error.code)
+        format!("Server request failed ({})", error.code)
     }
 }
 

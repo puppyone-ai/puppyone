@@ -53,11 +53,11 @@ impl Authority {
 
     pub(super) fn authorize(
         &self,
-        host: &ServerSsh,
+        server: &ServerSsh,
         folder: &str,
         action: Capability,
     ) -> Option<Grant> {
-        if self.device != host.identity.device || self.folder != folder {
+        if self.device != server.identity.device || self.folder != folder {
             return None;
         }
         let owner = match &self.principal {
@@ -73,10 +73,11 @@ impl Authority {
                 on_behalf_of
             }
         };
-        if owner != &host.identity.account {
+        if owner != &server.identity.account {
             return None;
         }
-        host.folders
+        server
+            .folders
             .resolve(folder)
             .filter(|grant| grant.allows(action))
     }

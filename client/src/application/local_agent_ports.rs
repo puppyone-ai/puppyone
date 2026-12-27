@@ -3,7 +3,7 @@
 //!
 //! Desktop UI modules depend strictly on the plain DTOs and port handles here
 //! (zero `po-agent` or `po-providers` linkage); the desktop composition root
-//! registers the real Host-backed factories once at startup.
+//! registers the real Server-backed factories once at startup.
 use crate::agent::agent_error::AgentResult;
 use crate::agent::contract::local_installation::Installation;
 use crate::platform::local_agent_setup::Observation;

@@ -331,10 +331,10 @@ impl WindowCloud {
         // `DeviceFolderHeader`: the computer it lives on, and what that
         // computer allows.
         if let Some(remote) = &self.session().device {
-            let host = remote.host.clone();
+            let computer_name = remote.computer_name.clone();
             return Some(PlaceMenu {
                 place: Place::Computer,
-                label: Some(host.clone()),
+                label: Some(computer_name.clone()),
                 detail: Some(
                     tr(if remote.writable {
                         "hosts.catalog.editable"
@@ -344,8 +344,8 @@ impl WindowCloud {
                     .to_owned(),
                 ),
                 address: Some(Address {
-                    short: host.clone(),
-                    full: host,
+                    short: computer_name.clone(),
+                    full: computer_name,
                 }),
                 space: None,
                 link: None,

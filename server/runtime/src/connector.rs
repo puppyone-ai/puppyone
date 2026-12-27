@@ -486,7 +486,7 @@ async fn open(shared: &Arc<Shared>, owner: &Owner) -> Result<(Box<dyn Socket>, b
             .identity
             .sign(owner, &challenge_payload(account, device, timestamp))
         else {
-            // A caller and the listening Host share this key. A refusal on
+            // A caller and the listening Server share this key. A refusal on
             // the caller side may already have durably retired it.
             return Err(if shared.identity.retired(account) {
                 Ended::Revoked
@@ -606,7 +606,7 @@ async fn serve(
     let (out, mut outgoing) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let mut grants = ssh
         .filter(|_| exec_supported)
-        .map(|host| host.device_grant.subscribe());
+        .map(|server| server.device_grant.subscribe());
     if let Some(rx) = &mut grants
         && let Some(id) = rx.borrow_and_update().as_ref()
     {

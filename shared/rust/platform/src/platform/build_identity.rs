@@ -91,7 +91,7 @@ pub struct BuildCoordinates {
 
 static COORDINATES: std::sync::OnceLock<BuildCoordinates> = std::sync::OnceLock::new();
 
-/// Called once at process entry, before any host, CLI or UI dispatch.
+/// Called once at process entry, before any Server, CLI or UI dispatch.
 pub fn install_coordinates(build: BuildCoordinates) {
     COORDINATES
         .set(build)

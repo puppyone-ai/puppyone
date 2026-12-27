@@ -1,4 +1,4 @@
-//! User-private local async IPC transport for the workspace host control channel.
+//! User-private local async IPC transport for the workspace Server control channel.
 //!
 //! Uses a `0600` Unix domain socket (falling back to `~/.puppyone-host/<hash>.sock`
 //! when `dir/control.sock` exceeds the 104-byte `sun_path` limit) on Unix, and an

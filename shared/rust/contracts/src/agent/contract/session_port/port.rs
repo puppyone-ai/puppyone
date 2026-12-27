@@ -107,7 +107,7 @@ pub trait AgentSessionPort: Send + Sync {
         _remove: Option<super::ChatComputer>,
     ) -> Result<Option<super::ChatComputer>, SessionPortError> {
         Err(SessionPortError::unsupported(
-            "Chat computers require local Host support.",
+            "Chat computers require a local PuppyOne Server.",
         ))
     }
 
@@ -118,7 +118,7 @@ pub trait AgentSessionPort: Send + Sync {
         _update: Option<super::ChatComputerUpdate>,
     ) -> Result<Vec<super::ChatComputer>, SessionPortError> {
         Err(SessionPortError::unsupported(
-            "Chat computers require local Host support.",
+            "Chat computers require a local PuppyOne Server.",
         ))
     }
 

@@ -62,7 +62,7 @@ pub struct SharedFolder {
     revision: i64,
     pub(crate) is_home: bool,
     name: String,
-    host: String,
+    computer_name: String,
     agent: bool,
     writable: bool,
 }
@@ -223,7 +223,7 @@ fn computer(
                 revision: f.revision,
                 is_home: f.is_home,
                 name: f.name.clone(),
-                host: device.name.clone(),
+                computer_name: device.name.clone(),
                 agent: f.agent(),
                 writable: f.writable(),
             }),
@@ -278,7 +278,7 @@ impl SharedFolder {
         Ok(AgentClient::remote_ssh(
             self.servers.clone(),
             self.folder.clone(),
-            self.host.clone(),
+            self.computer_name.clone(),
         ))
     }
 
@@ -287,7 +287,7 @@ impl SharedFolder {
         Ok(LazyRemoteAgentSessionPort::new(
             self.servers.clone(),
             self.folder.clone(),
-            self.host.clone(),
+            self.computer_name.clone(),
         ))
     }
 
@@ -310,7 +310,7 @@ impl SharedFolder {
             device: self.device.clone(),
             folder: self.folder.clone(),
             name: self.name.clone(),
-            host: self.host.clone(),
+            computer_name: self.computer_name.clone(),
             writable,
         };
         device::workspace(self.servers.clone(), opened).map_err(|e| MobileError::Failed {

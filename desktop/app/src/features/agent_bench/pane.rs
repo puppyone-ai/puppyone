@@ -173,7 +173,7 @@ impl AgentBench {
             Some(content @ Content::Item { item, .. }) => {
                 let snapshot = item.snapshot(cx);
                 // A saved chat is already a real pane (keep split / close),
-                // but it has no display identity until the Host answers.
+                // but it has no display identity until the Server answers.
                 let pending_identity = item.kind() == ItemKind::Chat
                     && matches!(snapshot.status, ItemStatus::Starting | ItemStatus::Error)
                     && !snapshot.own_title

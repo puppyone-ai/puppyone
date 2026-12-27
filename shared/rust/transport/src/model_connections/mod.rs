@@ -49,7 +49,7 @@ pub trait ComputeAccount: Send + Sync {
     fn on_inference_finished(&self) {}
 
     /// A PuppyOne Server's own access and the binding it bills, when this
-    /// account is a Host's: no person is signed in here, and the Host
+    /// account is a Server's: no person is signed in here, and the Server
     /// streams with a model token instead (ADR-025 C).
     fn server(
         &self,

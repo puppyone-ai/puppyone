@@ -333,7 +333,8 @@ impl Client {
             body: None,
             idempotency_key: None,
         })?;
-        let env: ServerChatSessionsEnvelope = services::decode(value, "host chat history sessions")?;
+        let env: ServerChatSessionsEnvelope =
+            services::decode(value, "Server chat history sessions")?;
         Ok(env.sessions)
     }
 
@@ -362,15 +363,19 @@ impl Client {
                 body: None,
                 idempotency_key: None,
             })?;
-            let more = value.get("has_more").and_then(serde_json::Value::as_bool).unwrap_or(false);
-            let mut page: ServerChatEventsPage = services::decode(value, "host chat history events")?;
+            let more = value
+                .get("has_more")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let mut page: ServerChatEventsPage =
+                services::decode(value, "Server chat history events")?;
             if page.session.id != session_id {
-                return Err(Error::Invalid("host chat session"));
+                return Err(Error::Invalid("Server chat session"));
             }
             let mut last = cursor;
             for event in &page.events {
                 if event.sequence <= last {
-                    return Err(Error::Invalid("host chat history order"));
+                    return Err(Error::Invalid("Server chat history order"));
                 }
                 last = event.sequence;
             }
@@ -379,7 +384,9 @@ impl Client {
                 page.events = events;
                 return Ok(page);
             }
-            if last <= cursor { return Err(Error::Invalid("host chat history cursor")); }
+            if last <= cursor {
+                return Err(Error::Invalid("Server chat history cursor"));
+            }
             cursor = last;
         }
     }

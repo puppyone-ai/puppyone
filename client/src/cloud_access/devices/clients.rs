@@ -1,4 +1,4 @@
-//! Account-scoped access installations. Listing is passive: no key creation or Host enrollment.
+//! Account-scoped access installations. Listing is passive: no key creation or Server enrollment.
 use super::status::{caller_headers_for_account, client_identity, note_signed_refusal};
 use crate::cloud_access::account::{
     Broker, Cancellation, Error,

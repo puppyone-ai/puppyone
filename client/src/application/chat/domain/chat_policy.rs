@@ -224,7 +224,7 @@ pub fn derive_compute(
     }
 }
 
-/// What a Local host chat adds to its view-model derivation.
+/// What a local chat adds to its view-model derivation.
 pub struct ChatPolicy<'a> {
     pub hidden_runtime_ids: &'a [String],
     pub presented: bool,

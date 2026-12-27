@@ -206,7 +206,7 @@ impl AgentSidebar {
         buckets
     }
 
-    /// Only the Host assigns saved chats. Unsent panes, terminals and legacy
+    /// Only the Server assigns saved chats. Unsent panes, terminals and legacy
     /// records keep the existing client-side projection until a binding arrives.
     fn computer_buckets<'a>(
         &self,
@@ -292,7 +292,7 @@ impl AgentSidebar {
                 ),
             );
         }
-        // Keep optimistic edits and panes not yet committed by the Host visible.
+        // Keep optimistic edits and panes not yet committed by the Server visible.
         let mut positions: HashMap<_, _> = buckets
             .iter()
             .enumerate()

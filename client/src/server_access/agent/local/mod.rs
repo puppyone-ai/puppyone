@@ -1,5 +1,5 @@
 //! This computer (`This Mac`): in production the Agent engine runs in the
-//! local PuppyOne Server process (`puppyone --puppyone-host`) reached over the
+//! local PuppyOne Server process (`puppyone --puppyone-server`) reached over the
 //! local Channel 1 Unix socket (`channel1.sock`) via the unified
 //! [`AgentClient`](super::channel::AgentClient).
 //!

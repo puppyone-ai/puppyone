@@ -1,4 +1,4 @@
-//! Terminal client shipped beside Desktop. No Host bootstrap or incoming Host requests.
+//! Terminal client shipped beside Desktop. No Server bootstrap or incoming Server requests.
 mod account;
 mod commands;
 

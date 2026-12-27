@@ -3,7 +3,11 @@ use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
 
-pub(super) fn control(host: &ServerService, method: &str, params: &Value) -> Result<Value, String> {
+pub(super) fn control(
+    server: &ServerService,
+    method: &str,
+    params: &Value,
+) -> Result<Value, String> {
     let owner = || -> Result<Owner, String> {
         serde_json::from_value(params.clone()).map_err(|_| "Invalid device.".to_owned())
     };
@@ -12,22 +16,22 @@ pub(super) fn control(host: &ServerService, method: &str, params: &Value) -> Res
         result.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
     }
     match method {
-        "registryList" => value(host.registry_list(&owner()?)),
-        "registryHasActive" => value(host.registry_has_active(&owner()?)),
-        "registryRegister" => host.registry_register(
+        "registryList" => value(server.registry_list(&owner()?)),
+        "registryHasActive" => value(server.registry_has_active(&owner()?)),
+        "registryRegister" => server.registry_register(
             &text("deviceId"),
             Path::new(&text("rootPath")),
             &text("name"),
             params["writable"] == true,
         ),
-        "registryEnableOwnerPath" => value(host.enable_owner_path(&owner()?, &text("folderId"))),
-        "registrySetAccess" => value(host.registry_set_access(
+        "registryEnableOwnerPath" => value(server.enable_owner_path(&owner()?, &text("folderId"))),
+        "registrySetAccess" => value(server.registry_set_access(
             &owner()?,
             &text("folderId"),
             &text("name"),
             params["writable"] == true,
         )),
-        "registrySetExecution" => value(host.registry_set_execution(
+        "registrySetExecution" => value(server.registry_set_execution(
             &owner()?,
             &text("folderId"),
             Execution {
@@ -37,7 +41,8 @@ pub(super) fn control(host: &ServerService, method: &str, params: &Value) -> Res
             },
         )),
         "registryRemove" => value(
-            host.registry_remove(&text("deviceId"), &text("folderId"))
+            server
+                .registry_remove(&text("deviceId"), &text("folderId"))
                 .map(|r| r.is_some()),
         ),
         _ => Err("Unknown method.".into()),

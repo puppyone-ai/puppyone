@@ -364,7 +364,7 @@ impl ProjectLifecycle {
                     device_id: remote.device,
                     folder_id: remote.folder,
                     name,
-                    host_name: remote.host,
+                    computer_name: remote.computer_name,
                     writable: remote.writable,
                 });
             }
@@ -719,7 +719,7 @@ impl ProjectLifecycle {
             device: remote.device.clone(),
             folder: remote.folder.clone(),
             name: name.clone(),
-            host: remote.host.clone(),
+            computer_name: remote.computer_name.clone(),
             writable: remote.writable,
         };
         self.record.cloud = None;

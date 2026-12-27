@@ -41,7 +41,7 @@ pub const SHARED_FOLDER_NAME: &str = "workspace";
 pub enum KeyStorage {
     /// The system credential store (the desktop's Server).
     System,
-    /// Private files beside the Host's state (a headless Server has no
+    /// Private files beside the Server's state (a headless Server has no
     /// keychain to use).
     Files,
 }
@@ -68,7 +68,7 @@ pub struct ServerConfig {
     pub keys: KeyStorage,
     pub records: Records,
     /// Whether the release gate decides that the Server runs at all: the
-    /// desktop's Host obeys it, a headless Server is started on purpose.
+    /// desktop's Server obeys it, a headless Server is started on purpose.
     pub gated: bool,
     /// A new cloud computer enrolls itself with the code the Cloud hands it.
     pub enrollment: Option<Enrollment>,

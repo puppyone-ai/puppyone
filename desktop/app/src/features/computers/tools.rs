@@ -69,7 +69,7 @@ pub struct Target {
     pub servers: Arc<ServerConnections>,
     pub device: String,
     pub folder: String,
-    pub host: String,
+    pub computer_name: String,
     pub capabilities: Vec<String>,
 }
 impl Target {
@@ -264,7 +264,7 @@ impl ComputerTools {
                         git.status().await.map(Some)
                     }
                 })
-                .map_err(|error| git_failure(&error, &target.host))
+                .map_err(|error| git_failure(&error, &target.computer_name))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -333,18 +333,18 @@ impl ComputerTools {
     // ------------------------------------------------------------ render
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.tool;
-        let host = cx.weak_entity();
+        let tools = cx.weak_entity();
         SegmentedControl::new("host-tools-tabs").segments(self.tools().into_iter().map(|tool| {
-            let host = host.clone();
+            let tools = tools.clone();
             Segment::new(tool.label())
                 .selected(shown == Some(tool))
                 .on_select(move |window, cx| {
-                    let _ = host.update(cx, |s, cx| s.show(tool, window, cx));
+                    let _ = tools.update(cx, |s, cx| s.show(tool, window, cx));
                 })
         }))
     }
     fn render_launcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let host = cx.weak_entity();
+        let tools = cx.weak_entity();
         let current = self.launcher;
         h_flex()
             .gap(px(8.))
@@ -360,11 +360,11 @@ impl ComputerTools {
                         .iter()
                         .copied()
                         .map(|launcher| {
-                            let host = host.clone();
+                            let tools = tools.clone();
                             SelectOption::new(launcher_name(launcher))
                                 .selected(launcher == current)
                                 .on_select(move |window, cx| {
-                                    let _ = host.update(cx, |s, cx| {
+                                    let _ = tools.update(cx, |s, cx| {
                                         s.choose_launcher(launcher, window, cx)
                                     });
                                 })
@@ -383,16 +383,16 @@ impl ComputerTools {
             return div().into_any_element();
         };
         let t = cx.palette();
-        let host = self
+        let computer_name = self
             .target
             .as_ref()
-            .map(|t| t.host.clone())
+            .map(|t| t.computer_name.clone())
             .unwrap_or_default();
         let state = session.state.lock().unwrap().clone();
         let line = match &state {
             State::Starting => Some(tf(
                 "hosts.terminal.starting",
-                &[("host", host.as_str().into())],
+                &[("host", computer_name.as_str().into())],
             )),
             State::Running => None,
             State::Ended(Some(code)) => Some(tf(
@@ -402,7 +402,7 @@ impl ComputerTools {
             State::Ended(None) => Some(tr("hosts.terminal.ended").to_owned()),
             State::Failed(code) => Some(tf(
                 &format!("hosts.terminal.error.{code}"),
-                &[("host", host.as_str().into())],
+                &[("host", computer_name.as_str().into())],
             )),
         };
         let ended = matches!(state, State::Ended(_) | State::Failed(_));
@@ -614,10 +614,10 @@ impl ComputerTools {
 
 impl Render for ComputerTools {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let host = self
+        let computer_name = self
             .target
             .as_ref()
-            .map(|t| t.host.clone())
+            .map(|t| t.computer_name.clone())
             .unwrap_or_default();
         let content = match self.tool {
             Some(Tool::Git) => self.render_changes(cx),
@@ -631,7 +631,7 @@ impl Render for ComputerTools {
                     Slot::ComputerName,
                     div()
                         .truncate()
-                        .child(tf("hosts.tools.title", &[("host", host.into())]))
+                        .child(tf("hosts.tools.title", &[("host", computer_name.into())]))
                         .into_any_element(),
                 ),
                 (Slot::ToolTabs, self.render_tabs(cx).into_any_element()),
@@ -659,7 +659,7 @@ impl Render for ComputerTools {
                         div()
                             .text_size(px(theme::ty().ui.caption))
                             .text_color(cx.palette().subtle)
-                            .child(tf("hosts.tools.title", &[("host", host.into())])),
+                            .child(tf("hosts.tools.title", &[("host", computer_name.into())])),
                     )
                     .child(self.render_tabs(cx))
                     .when(self.tool == Some(Tool::Agent), |d| {
@@ -674,16 +674,16 @@ fn launcher_name(launcher: &str) -> &'static str {
     tr(&format!("terminal.launcher.{launcher}.name"))
 }
 /// What the Changes panel says of a refusal (`RemoteGitPanel.call`).
-fn git_failure(error: &ServerError, host: &str) -> String {
+fn git_failure(error: &ServerError, computer_name: &str) -> String {
     if error.outcome_unknown {
-        return tf("hosts.git.unconfirmed", &[("host", host.into())]);
+        return tf("hosts.git.unconfirmed", &[("host", computer_name.into())]);
     }
     let key = if error.code == "folder_unavailable" {
         "hosts.git.error.not_allowed"
     } else {
         "hosts.git.error.failed"
     };
-    tf(key, &[("host", host.into())])
+    tf(key, &[("host", computer_name.into())])
 }
 
 /// One terminal or Agent on the other computer, bridged to its view until

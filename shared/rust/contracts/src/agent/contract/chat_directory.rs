@@ -1,4 +1,4 @@
-//! The personal Host owns the directory. Only authenticated local IPC carries ChatKeys.
+//! The personal Server owns the directory. Only authenticated local IPC carries ChatKeys.
 use super::session_port::SessionSummary;
 use serde::{Deserialize, Serialize};
 

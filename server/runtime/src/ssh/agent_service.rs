@@ -35,28 +35,31 @@ impl Connection {
             return session.channel_failure(id);
         };
         if agent_session::is_home_directory(&grant.root)
-            && (self.host.agent_bridge_dir.is_some()
+            && (self.server.agent_bridge_dir.is_some()
                 || !self
-                    .host
+                    .server
                     .folders
                     .is_personal_home(&self.folder, &grant.root))
         {
             return session.channel_failure(id);
         }
-        let (host, folder) = (self.host.clone(), self.folder.clone());
+        let (server, folder) = (self.server.clone(), self.folder.clone());
         let allow = self.permission_check();
-        if let Some(bridge_dir) = self.host.agent_bridge_dir.clone() {
+        if let Some(bridge_dir) = self.server.agent_bridge_dir.clone() {
             let Some(channel) = self.channels.remove(&id) else {
                 return session.channel_failure(id);
             };
             session.channel_success(id)?;
-            let key = host.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let key = server
+                .next
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-            host.channel_stops
+            server
+                .channel_stops
                 .lock()
                 .unwrap()
                 .insert(key, (folder.clone(), Capability::Agent, stop_tx));
-            let stops = host.channel_stops.clone();
+            let stops = server.channel_stops.clone();
             tokio::spawn(async move {
                 agent_session::forward_ssh_channel(
                     channel.into_stream(),
@@ -72,7 +75,7 @@ impl Connection {
             });
             return Ok(());
         }
-        let Some(service) = self.host.agent_sessions.clone() else {
+        let Some(service) = self.server.agent_sessions.clone() else {
             return session.channel_failure(id);
         };
         let Some(channel) = self.channels.remove(&id) else {
@@ -80,7 +83,7 @@ impl Connection {
         };
         session.channel_success(id)?;
         let resolve_root: agent_session::server::RootResolver = {
-            let folders = host.folders.clone();
+            let folders = server.folders.clone();
             Arc::new(move |fid| {
                 folders
                     .resolve(fid)
@@ -95,9 +98,11 @@ impl Connection {
         };
         // Latch a withdrawal on this channel even if the folder is
         // shared again before an in-flight request finishes.
-        let key = host.next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let key = server
+            .next
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let (tx, stop) = tokio::sync::watch::channel(false);
-        let stops = host.channel_stops.clone();
+        let stops = server.channel_stops.clone();
         stops
             .lock()
             .unwrap()

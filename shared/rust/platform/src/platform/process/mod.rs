@@ -11,7 +11,7 @@ pub const fn supports_chat_cli() -> bool {
     !cfg!(target_os = "ios")
 }
 
-/// Device-wide SSH commands must never inherit a privileged Host token.
+/// Device-wide SSH commands must never inherit a privileged Server token.
 pub fn unprivileged_user() -> bool {
     #[cfg(unix)]
     // SAFETY: geteuid and getuid do not take pointers or change process state.

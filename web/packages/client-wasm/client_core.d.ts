@@ -31,7 +31,7 @@ export class DisplaySelection {
 
 /**
  * Codes are part of the web adapter ABI. A gap invalidates predictions for
- * the rest of this batch until the caller obtains a validated Host snapshot.
+ * the rest of this batch until the caller obtains a validated Server snapshot.
  */
 export enum FrameAction {
     Skip = 0,

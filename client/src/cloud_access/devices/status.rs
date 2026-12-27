@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 
-/// Coarse cross-machine session status (including `unknown` when Host is offline
-/// and `app_not_running` when Host is online but the desktop Window is closed).
+/// Coarse cross-machine session status (including `unknown` when Server is offline
+/// and `app_not_running` when Server is online but the desktop Window is closed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RemoteSessionState {
@@ -144,7 +144,7 @@ fn client_scope(scope: &str) -> bool {
     matches!(scope, "ssh-certificate" | "tunnel" | "screen" | "statuses" | "statuses-stream" | "revoke-client")
 }
 
-/// A caller never registers a Host. Only Host operations use its existing credential.
+/// A caller never registers a Server. Only Server operations use its existing credential.
 ///
 /// Once the Cloud has said this computer was removed from the account
 /// (`device_revoked`) or its sign-in was retired with it (`session_revoked`),
@@ -1026,7 +1026,7 @@ impl RemoteStatusStore {
                             RemoteSessionState::Unknown | RemoteSessionState::AppNotRunning
                         ) =>
                     {
-                        // Offline Host (Unknown) or closed Window (AppNotRunning):
+                        // Offline Server (Unknown) or closed Window (AppNotRunning):
                         // project the liveness state while keeping the highest (gen, rev).
                         let (generation, rev) = (existing.generation, existing.revision)
                             .max((s.generation, s.revision));
@@ -1158,7 +1158,7 @@ impl RemoteStatusStore {
                         session.state = RemoteSessionState::Unknown;
                     }
                 } else if window_online == Some(false) {
-                    // Host online (files still accessible), Window closed: project AppNotRunning.
+                    // Server online (files still accessible), Window closed: project AppNotRunning.
                     for session in entry.sessions.values_mut() {
                         session.state = RemoteSessionState::AppNotRunning;
                     }

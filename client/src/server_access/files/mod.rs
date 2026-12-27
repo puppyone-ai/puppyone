@@ -103,11 +103,11 @@ impl Availability {
         })
     }
 
-    pub fn message(self, host: &str) -> String {
+    pub fn message(self, computer_name: &str) -> String {
         use crate::localization::{t, tf};
         match self {
             Self::Online => String::new(),
-            Self::Offline => tf("hosts.folder.offline", &[("host", host.into())]),
+            Self::Offline => tf("hosts.folder.offline", &[("host", computer_name.into())]),
             Self::Revoked => t("hosts.folder.revoked").into(),
             Self::Denied => t("hosts.folder.denied").into(),
             _ => t(self.access_key().unwrap_or("hosts.access.network")).into(),
@@ -123,11 +123,11 @@ pub struct Opened {
     pub folder: String,
     pub name: String,
     /// The other computer's name, for "On {host}".
-    pub host: String,
+    pub computer_name: String,
     pub writable: bool,
 }
 
-/// One coalesced remote watch for every subscriber of the folder: the host
+/// One coalesced remote watch for every subscriber of the folder: the Server
 /// allows only a few per connection.
 type Slot = Weak<Mutex<Option<WatchEvent>>>;
 #[derive(Default)]
@@ -160,7 +160,7 @@ pub fn open(
 }
 
 /// Bind the same authorized provider without a redundant root listing. The first
-/// real operation still passes through the Host's per-folder permission checks.
+/// real operation still passes through the Server's per-folder permission checks.
 pub fn workspace(servers: Arc<ServerConnections>, opened: Opened) -> Result<Arc<Workspace>> {
     let writable = opened.writable;
     let descriptor = Descriptor {
@@ -217,7 +217,7 @@ fn child(parent: &RelativePath, name: &str) -> Result<RelativePath> {
     RelativePath::new(&parent.as_path().join(name))
 }
 
-/// Encoding is local revision metadata. Only the SHA-256 is sent to the Host.
+/// Encoding is local revision metadata. Only the SHA-256 is sent to the Server.
 /// An older UTF-8 snapshot stores just the digest.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct FileVersion {
@@ -324,7 +324,7 @@ impl DeviceFolder {
             } else {
                 ErrorKind::PermissionDenied
             };
-            return Error::new(kind, availability.message(&self.opened.host));
+            return Error::new(kind, availability.message(&self.opened.computer_name));
         }
         let kind = match error.status {
             404 => ErrorKind::NotFound,
@@ -407,7 +407,10 @@ impl DeviceFolder {
         notify();
         if !self.hub.running.swap(true, Ordering::AcqRel) {
             let (hub, servers, live) = (self.hub.clone(), self.servers.clone(), self.live.clone());
-            let (folder, host) = (self.opened.folder.clone(), self.opened.host.clone());
+            let (folder, computer_name) = (
+                self.opened.folder.clone(),
+                self.opened.computer_name.clone(),
+            );
             let availability = self.availability.clone();
             runtime().spawn(async move {
                 let deliver = |event: WatchEvent| {
@@ -441,7 +444,7 @@ impl DeviceFolder {
                             *availability.lock().unwrap() = kind;
                             deliver(WatchEvent::Failed(Error::new(
                                 ErrorKind::Io,
-                                kind.message(&host),
+                                kind.message(&computer_name),
                             )))
                         }
                         FolderEvent::Unavailable(error) => {
@@ -454,7 +457,7 @@ impl DeviceFolder {
                             *availability.lock().unwrap() = kind;
                             deliver(WatchEvent::Failed(Error::new(
                                 ErrorKind::PermissionDenied,
-                                kind.message(&host),
+                                kind.message(&computer_name),
                             )));
                             false
                         }

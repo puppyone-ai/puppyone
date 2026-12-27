@@ -526,7 +526,7 @@ pub fn provider_billing_mode(id_or_alias: &str) -> ProviderBillingMode {
 }
 
 /// Whether `id_or_alias` is a Managed-Billed Built-in Provider
-/// (independent of Local, Remote Host, or Cloud execution).
+/// (independent of Local, Remote computer, or Cloud execution).
 pub fn is_billed_provider(id_or_alias: &str) -> bool {
     provider_billing_mode(id_or_alias).is_billed()
 }
@@ -730,7 +730,7 @@ pub fn is_known_installation_id(id: &str) -> bool {
     local_installation_ids().iter().any(|known| known == id)
 }
 
-/// Whether `name` is an Agent launcher this host accepts (never the shell).
+/// Whether `name` is an Agent launcher this computer accepts (never the shell).
 pub fn is_agent_launcher(name: &str) -> bool {
     name != "shell"
         && terminal_provider_ids()

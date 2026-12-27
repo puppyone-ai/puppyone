@@ -192,7 +192,7 @@ impl RemoteAgentSessionClient {
                         (Some(res), _) => Ok(res),
                         (_, Some(err)) => Err(err),
                         (None, None) => Err(SessionPortError::unavailable(
-                            "Remote host returned an empty Channel 1 reply.",
+                            "Remote Server returned an empty Channel 1 reply.",
                         )),
                     };
                     let _ = tx.send(outcome);
@@ -293,7 +293,7 @@ impl RemoteAgentSessionClient {
     ) -> Result<AgentSessionResponse, SessionPortError> {
         if !self.is_open() {
             return Err(SessionPortError::unavailable(
-                "Remote host Channel 1 channel is closed.",
+                "Remote Server Channel 1 channel is closed.",
             ));
         }
         let mutation = matches!(
@@ -318,7 +318,7 @@ impl RemoteAgentSessionClient {
             self.pending.lock().unwrap().remove(&id);
             self.closed.store(true, Ordering::SeqCst);
             return Err(SessionPortError::unavailable(
-                "Remote host Channel 1 channel closed before send.",
+                "Remote Server Channel 1 channel closed before send.",
             ));
         }
 
@@ -328,12 +328,12 @@ impl RemoteAgentSessionClient {
                 "Channel 1 disconnected after dispatch and before the receipt.",
             )),
             Ok(Err(_)) => Err(SessionPortError::unavailable(
-                "Remote host Channel 1 channel disconnected.",
+                "Remote Server Channel 1 channel disconnected.",
             )),
             Err(_) => {
                 self.pending.lock().unwrap().remove(&id);
                 Err(SessionPortError::outcome_unknown(
-                    "Timed out waiting for remote host Channel 1 reply.",
+                    "Timed out waiting for remote Server Channel 1 reply.",
                 ))
             }
         }

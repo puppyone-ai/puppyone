@@ -82,7 +82,7 @@ fn agent_state_from_status(
         selectable: Some(true),
         ..RuntimeReadiness::default()
     };
-    // Reuse the same Host projection as the launcher's picker so a bound
+    // Reuse the same Server projection as the launcher's picker so a bound
     // chat keeps the selected runtime's models, reasoning levels and modes.
     let advertised = super::domain::runtime_inventory::runtime_inventory(
         &snapshot.capabilities,

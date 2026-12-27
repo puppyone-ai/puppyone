@@ -1,5 +1,5 @@
 //! Reusable GPUI chat UI primitives shared across every execution host
-//! (Local, Remote Host, Cloud Hosted, a cloud computer's own CLIs).
+//! (Local, Remote computer, Cloud Hosted, a cloud computer's own CLIs).
 //!
 //! Boundary invariant: views here see `po-contracts` (`agent::contract`) and
 //! `chat_session::domain` only — never `features::cloud` and never untyped JSON

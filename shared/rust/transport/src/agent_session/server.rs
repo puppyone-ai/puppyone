@@ -491,7 +491,7 @@ pub async fn serve_until<S>(
                     let reply = WireResponse::err(
                         id,
                         SessionPortError::unavailable(
-                            "Too many in-flight Agent session requests on this host.",
+                            "Too many in-flight Agent session requests on this computer.",
                         ),
                     );
                     if let Ok(text) = serde_json::to_string(&reply) {

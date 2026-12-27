@@ -7,10 +7,10 @@
 //!
 //! Security boundary:
 //! - Every turn execution requires an authoritative `folder_root` resolved by
-//!   `ServerSsh` from the host's local `Folders` registry after checking
+//!   `ServerSsh` from the Server's local `Folders` registry after checking
 //!   `Capability::Agent`. Missing or non-directory roots are refused with
 //!   `PermissionDenied`.
-//! - Only canonicalized granted folder roots are authorized on the host's
+//! - Only canonicalized granted folder roots are authorized on the Server's
 //!   internal `AgentEngineHandle`.
 use crate::agent::contract::dto::{
     AccountState, AgentProjection, ControlCommand, DraftReference, LocalConnectionsSnapshot,
@@ -379,7 +379,7 @@ pub trait ServerRuntimeDriver: Send + Sync {
 
 /// Server-side Channel 1 [`ServerAgentExecutor`] wired at the composition root.
 ///
-/// Enforces that every turn carries a host-resolved `folder_root` backed by an
+/// Enforces that every turn carries a Server-resolved `folder_root` backed by an
 /// existing directory before invoking [`ServerRuntimeDriver`].
 pub struct RuntimeAgentExecutor {
     driver: Arc<dyn ServerRuntimeDriver>,
@@ -413,7 +413,9 @@ impl RuntimeAgentExecutor {
             ));
         };
         let canonical = crate::platform::paths::canonical_user_path(root).map_err(|_| {
-            SessionPortError::permission_denied("Shared folder root is unavailable on this host.")
+            SessionPortError::permission_denied(
+                "Shared folder root is unavailable on this computer.",
+            )
         })?;
         if !canonical.is_dir() {
             return Err(SessionPortError::permission_denied(
@@ -513,7 +515,7 @@ impl ServerAgentExecutor for RuntimeAgentExecutor {
     ) -> Result<Option<ServerExecutionOutput>, SessionPortError> {
         let Some(root) = self.run_roots.lock().unwrap().get(run_id).cloned() else {
             return Err(SessionPortError::not_found(
-                "Active host run not found for approval resolution.",
+                "Active Server run not found for approval resolution.",
             ));
         };
         self.driver.resolve_approval(&root, run_id, call_id, allow)
@@ -529,7 +531,7 @@ impl ServerAgentExecutor for RuntimeAgentExecutor {
     ) -> Result<ServerExecutionMode, SessionPortError> {
         let Some(root) = self.run_roots.lock().unwrap().get(run_id).cloned() else {
             return Err(SessionPortError::not_found(
-                "Active host run not found for approval resolution.",
+                "Active Server run not found for approval resolution.",
             ));
         };
         self.driver
@@ -547,7 +549,7 @@ impl ServerAgentExecutor for RuntimeAgentExecutor {
     ) -> Result<ServerExecutionMode, SessionPortError> {
         let Some(root) = self.run_roots.lock().unwrap().get(run_id).cloned() else {
             return Err(SessionPortError::not_found(
-                "Active host run not found for approval resolution.",
+                "Active Server run not found for approval resolution.",
             ));
         };
         self.driver
@@ -996,7 +998,7 @@ impl AgentEngineDriver {
         match result {
             Ok(handle) => Ok(handle.clone()),
             Err(err) => Err(SessionPortError::unavailable(format!(
-                "Unable to start host Agent runtime: {err}"
+                "Unable to start the Agent runtime: {err}"
             ))),
         }
     }

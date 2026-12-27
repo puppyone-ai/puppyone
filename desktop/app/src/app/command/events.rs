@@ -1242,7 +1242,7 @@ impl Shell {
     /// Reconciles remote computer session statuses from the Cloud status table
     /// when the user expands a remote computer in the sidebar. Opens ZERO SSH
     /// tunnels so computers with >16 shared folders never hit `MAX_TUNNELS_PER_DEVICE`.
-    /// Only the active path loads its history over the Host connection.
+    /// Only the active path loads its history over the Server connection.
     fn sync_remote_sessions(&mut self, _device_id: String, cx: &mut Context<Self>) {
         if self.file_mode() || !crate::features::flags::personal_computers_available(cx) {
             return;
@@ -1261,7 +1261,7 @@ impl Shell {
             .update(cx, |f, cx| f.ensure(enabled, cx));
     }
 
-    /// Attaches the zero-latency Chat Plane and probes Cloud Computer Host
+    /// Attaches the zero-latency Chat Plane and probes Cloud Computer Server
     /// sessions for `project_id` with ZERO sandbox/compute wake.
     pub(in crate::app) fn sync_cloud_sessions(
         &mut self,
@@ -2785,7 +2785,7 @@ impl Shell {
             .workspace()
             .and_then(|ws| ws.remote_target())
         else {
-            // A tile opened before its Host finished signing in can now
+            // A tile opened before its Server finished signing in can now
             // enter home. Never substitute it for a revoked/remembered Path.
             let selected = self
                 .agent

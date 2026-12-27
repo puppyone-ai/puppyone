@@ -29,11 +29,11 @@ impl Connection {
         let Some(channel) = self.channels.remove(&id) else {
             return session.channel_failure(id);
         };
-        let Some(files) = self.host.files.clone() else {
+        let Some(files) = self.server.files.clone() else {
             return session.channel_failure(id);
         };
         session.channel_success(id)?;
-        let (host, folder) = (self.host.clone(), self.folder.clone());
+        let (server, folder) = (self.server.clone(), self.folder.clone());
         let allow = self.permission_check();
         let once = !self.desktop();
         if once {
@@ -42,7 +42,7 @@ impl Connection {
         tokio::spawn(crate::files::channel::serve_files(
             channel.into_stream(),
             files,
-            host.git.clone(),
+            server.git.clone(),
             folder,
             allow,
             once,

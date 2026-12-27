@@ -78,7 +78,7 @@ pub struct Session {
     pub owner_name: Option<String>,
     #[serde(default)]
     pub title: String,
-    /// A legacy sidebar rename waiting for its first successful Host write.
+    /// A legacy sidebar rename waiting for its first successful Server write.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) import_name: bool,
     /// Last activity timestamp (Unix epoch milliseconds), populated from Cloud
@@ -161,7 +161,7 @@ impl Session {
         crate::agent::contract::display_state::sanitize_session_title(&self.title)
     }
 
-    /// Layout cache of the Host record. Never save a second copy on the tab.
+    /// Layout cache of the Server record. Never save a second copy on the tab.
     pub(super) fn set_record_title(&mut self, title: &str) -> bool {
         if self.title == title || self.import_name {
             return false;
@@ -333,7 +333,7 @@ impl Card {
         })
     }
     /// Only a bare status row is a placeholder. Never mask a named card,
-    /// a split workspace, or a Host-confirmed chat with no display metadata.
+    /// a split workspace, or a Server-confirmed chat with no display metadata.
     pub(super) fn is_remote_placeholder(&self) -> bool {
         self.machine.is_remote()
             && matches!(self.sessions.as_slice(), [session] if session.status_only())
@@ -1042,7 +1042,7 @@ impl Library {
             let mut session = Session::draft(Some(info.workspace_root.clone()));
             session.updated_at_ms = updated_ms;
             session.saved = Some(RetainedItem::Chat {
-                // Status only tells us the workspace and ID. The local Host
+                // Status only tells us the workspace and ID. The local Server
                 // will identify the Agent when the card is opened.
                 runtime: Default::default(),
                 thread: Some(info.session_id.clone()),
@@ -1086,7 +1086,7 @@ impl Library {
         (card_id, local_id, true)
     }
 
-    /// Reconciles the chats a cloud computer's Host keeps for `project_id`
+    /// Reconciles the chats a cloud computer's Server keeps for `project_id`
     /// (both the built-in PuppyOne Agent and pinned CLIs) into `Library`,
     /// keeping each chat's Agent, user-arranged Cards/Spaces, and deletion
     /// tombstones (`dismissed_cloud`).

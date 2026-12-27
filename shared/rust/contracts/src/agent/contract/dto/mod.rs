@@ -1,5 +1,5 @@
 //! The contract's shapes as Rust types (`types.ts`, `user-message-types.ts`,
-//! `display-types.ts`). Windows and the Agent host exchange these; JSON is
+//! `display-types.ts`). Windows and the Agent engine exchange these; JSON is
 //! only their transport form, read and written inside the contract.
 mod display;
 mod errors;

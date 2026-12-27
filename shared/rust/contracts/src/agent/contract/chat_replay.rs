@@ -1,4 +1,4 @@
-//! Pure Host history rules shared with the browser binding in web/wasm.
+//! Pure Server history rules shared with the browser binding in web/wasm.
 //! Keep this module independent of native I/O, executors and wire envelopes.
 
 /// Sequence is a session cursor. For overlapping pages keep the first record
@@ -8,7 +8,7 @@ pub fn order_history<T>(events: &mut Vec<T>, sequence: impl Fn(&T) -> u64) {
     events.dedup_by_key(|e| sequence(e));
 }
 
-/// Canonical Host spelling. The caller owns the fallback for missing states.
+/// Canonical Server spelling. The caller owns the fallback for missing states.
 pub fn history_state(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "queued" => Some("queued"),

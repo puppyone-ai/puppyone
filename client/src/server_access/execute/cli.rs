@@ -1,5 +1,5 @@
 //! Private per-turn transport behind Computer CLI. Only the owner of the
-//! live lease can dispatch a command to the selected remote Host.
+//! live lease can dispatch a command to the selected remote Server.
 mod session;
 use super::{ComputerShell, ServerConnections, Output, Target};
 use crate::agent::contract::session_port::ComputerReference;
@@ -42,7 +42,7 @@ const EXIT: u8 = 3;
 const UNKNOWN: &str = "Computer command outcome unknown. Do not retry automatically.";
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
 
-/// A mention names a computer. The target Host controls the authorized scope.
+/// A mention names a computer. The target Server controls the authorized scope.
 /// For an ambiguous selection the client returns an index into the pinned
 /// candidates. Neither the agent nor a later catalog update can add a target.
 pub enum CommandAccess {

@@ -234,7 +234,7 @@ if (Symbol.dispose) DisplaySelection.prototype[Symbol.dispose] = DisplaySelectio
 
 /**
  * Codes are part of the web adapter ABI. A gap invalidates predictions for
- * the rest of this batch until the caller obtains a validated Host snapshot.
+ * the rest of this batch until the caller obtains a validated Server snapshot.
  * @enum {0 | 1 | 2 | 3}
  */
 export const FrameAction = Object.freeze({

@@ -130,7 +130,7 @@ pub enum ServerExecutionMode {
 /// Thread-safe event sink owned by [`AgentSessionService`] and handed to
 /// streaming [`ServerAgentExecutor`] implementations.
 ///
-/// Every incremental delta emitted here updates the host's authoritative
+/// Every incremental delta emitted here updates the Server's authoritative
 /// [`DurableRun`], appends a strictly sequenced [`RunEvent`], and immediately
 /// wakes any long-polling `PollEvents` clients via the service's [`Condvar`].
 #[derive(Clone)]
@@ -879,8 +879,8 @@ pub trait ServerAgentExecutor: Send + Sync {
     }
 }
 
-/// Default host executor advertising non-shell Agent launchers present on this
-/// host's `PATH`.
+/// Default Server executor advertising non-shell Agent launchers present on this
+/// computer's `PATH`.
 pub struct DefaultAgentExecutor;
 
 impl ServerAgentExecutor for DefaultAgentExecutor {
@@ -911,16 +911,16 @@ impl ServerAgentExecutor for DefaultAgentExecutor {
             });
         if !is_agent_launcher(requested) {
             return Err(SessionPortError::unsupported(format!(
-                "Agent launcher '{requested}' is not allowed on this host."
+                "Agent launcher '{requested}' is not allowed on this computer."
             )));
         }
         if !executable_on_path(requested) {
             return Err(SessionPortError::unavailable(format!(
-                "Agent launcher '{requested}' is not installed on this host."
+                "Agent launcher '{requested}' is not installed on this computer."
             )));
         }
         Err(SessionPortError::unavailable(format!(
-            "Structured execution driver for '{requested}' is not attached on this host."
+            "Structured execution driver for '{requested}' is not attached on this computer."
         )))
     }
 }
@@ -1222,7 +1222,7 @@ pub struct AgentCatalog {
     pub listings: Option<Vec<AgentListing>>,
 }
 
-/// Per-host durable Channel 1 session service mounted onto [`super::super::ssh::ServerSsh`]
+/// Per-Server durable Channel 1 session service mounted onto [`super::super::ssh::ServerSsh`]
 /// and [`super::local_socket::LocalChannel1Server`].
 pub struct AgentSessionService {
     executor: Arc<dyn ServerAgentExecutor>,
@@ -1618,7 +1618,7 @@ impl AgentSessionService {
     }
 
     /// Handles one typed [`AgentSessionRequest`] scoped strictly to `folder_id`
-    /// with the host's authoritative `folder_root` resolved from the active grant.
+    /// with the Server's authoritative `folder_root` resolved from the active grant.
     pub fn handle_with_root(
         &self,
         folder_id: &str,
@@ -2132,7 +2132,7 @@ impl AgentSessionService {
                     } else if let Some(raw_path) = item.path.as_deref() {
                         let root = folder_root.as_deref().ok_or_else(|| {
                             SessionPortError::permission_denied(
-                                "Folder root is unavailable for staging host paths.",
+                                "Folder root is unavailable for staging paths on the Server.",
                             )
                         })?;
                         let rel = relative_path(raw_path, false).map_err(|_| {

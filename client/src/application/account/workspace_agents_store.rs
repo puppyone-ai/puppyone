@@ -218,9 +218,9 @@ pub struct AgentsEffects {
     pub fresh_timer: Option<Option<Duration>>,
     /// `Some(Some(d))` starts the invite wait timer; `Some(None)` cancels it.
     pub invite_timer: Option<Option<Duration>>,
-    /// Host should synchronize its 1s countdown ticker with [`CloudAgentsCore::needs_ticker`].
+    /// The application should synchronize its 1s countdown ticker with [`CloudAgentsCore::needs_ticker`].
     pub sync_ticker: bool,
-    /// Host should synchronize its "done" expiry timer with [`CloudAgentsCore::next_done_delay`].
+    /// The application should synchronize its "done" expiry timer with [`CloudAgentsCore::next_done_delay`].
     pub sync_done_timer: bool,
     pub notify: bool,
 }

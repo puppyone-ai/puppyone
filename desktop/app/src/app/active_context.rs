@@ -159,7 +159,7 @@ impl ActiveContext {
             == Some(root)
     }
 
-    /// Whether the active context currently targets Remote Host `(device_id, folder_id)`.
+    /// Whether the active context currently targets Remote computer `(device_id, folder_id)`.
     pub fn matches_remote(&self, device_id: &str, folder_id: &str) -> bool {
         self.workspace
             .as_ref()
