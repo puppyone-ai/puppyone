@@ -1,8 +1,7 @@
 //! Shared identity and metadata types for a Cloud Computer's Agent chats.
 //!
-//! All Cloud Computer Agent execution now runs through the computer's
-//! PuppyOne Server (`CloudComputerSessionPort` over SSH Channel 1); the legacy
-//! `/agents/runs` HTTP client has been retired (Step 15d).
+//! Execution uses Channel 1 on the target Server. The Application layer
+//! can resolve the conversation metadata without waking the computer.
 use crate::cloud_access::account::{Broker, model::Binding};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -93,18 +92,4 @@ pub struct CloudAttachment {
     pub name: String,
     pub mime_type: String,
     pub data_base64: String,
-}
-
-/// An identifier safe to place in a URL path segment.
-pub(super) fn segment(id: &str) -> Result<&str, &'static str> {
-    if !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        Ok(id)
-    } else {
-        Err("Cloud Agent identifier is invalid.")
-    }
 }

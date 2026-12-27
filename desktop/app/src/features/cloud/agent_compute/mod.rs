@@ -1,5 +1,5 @@
 //! A cloud computer's own Agent CLIs in the window. What they are and how
-//! they get ready lives in core (`po_client::…::cloud_computer`): every new
+//! they get ready lives in `po_client::application::computers::cloud`: every new
 //! cloud computer runs a PuppyOne Server that keeps them installed, and each
 //! one signs in there in a terminal. Here are the window's parts:
 //! - [`store`]: the GPUI entity that drives core's [`ComputerAgents`];
@@ -21,7 +21,7 @@ pub use picker_rows::{
     cloud_session_menu, cloud_trigger_summary, cloud_visible_installations,
 };
 #[allow(unused_imports)]
-pub use po_client::server_access::agent::cloud_computer::{
+pub use po_client::application::computers::cloud::{
     AgentChoice, CloudComputerSessionPort, ComputerAgents, Readiness, SignIn, StatusAction,
     StatusRow, StatusTone, account_name, agent_icon_key, agent_label, built_in_agent, cloud_agent,
     cloud_agents, cloud_computer_agent, is_built_in_agent, plan_name,

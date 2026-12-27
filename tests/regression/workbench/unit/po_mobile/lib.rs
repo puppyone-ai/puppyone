@@ -1,5 +1,5 @@
 use super::*;
-use po_client::server_access::agent::cloud_computer::Access;
+use po_client::application::computers::cloud::Access;
 use po_client::cloud_access::account::model::ApiRequest;
 use po_client::cloud_access::account::{responding_account_fixture, sign_in_fixture};
 use po_client::cloud_access::{computers, services};
@@ -506,7 +506,7 @@ fn mobile_load_sessions_and_sessions_expose_host_chats_sorted_newest_first() {
                         {
                             "id": "sess-newer",
                             "workspace_root": "/workspace",
-                            "provider_id": po_client::server_access::agent::cloud_computer::built_in_agent(),
+                            "provider_id": po_client::application::computers::cloud::built_in_agent(),
                             "title": "Newer",
                             "last_state": "needs_approval",
                             "last_sequence": 1,

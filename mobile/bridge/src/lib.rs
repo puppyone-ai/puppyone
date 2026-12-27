@@ -30,7 +30,7 @@ mod screen;
 
 use std::sync::{Arc, Mutex};
 
-use po_client::server_access::agent::cloud_computer::Pace;
+use po_client::application::computers::cloud::Pace;
 use po_client::cloud_access::{account as auth, account::Broker};
 
 pub use account::{AccountState, AccountInfo};

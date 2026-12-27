@@ -2,7 +2,7 @@
 //! (`GET / POST /projects/{id}/workbench/presence`).
 //!
 //! Strictly tracks Space human members viewing or running Agents on a hosted
-//! project — separate from external Agent grants (`crate::cloud_access::agents`).
+//! project — separate from external Agent grants (`crate::cloud_access::workspace_agents`).
 use super::organizations;
 use super::livery::{LiveryStarMember, member_avatar_color, member_avatar_initial};
 use super::services::{self, Error, Result, Transport};

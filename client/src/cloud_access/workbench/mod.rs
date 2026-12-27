@@ -5,7 +5,7 @@ pub(super) mod model;
 mod mutations;
 pub mod opening;
 mod wake_gate;
-use super::{agent, computers, computers::sandbox, failure};
+use super::{chat_metadata, computers, computers::sandbox, failure};
 
 #[cfg(test)]
 #[path = "../../../../tests/regression/cloud/integration/po_client/cloud_access/workbench/tests.rs"]
@@ -381,8 +381,8 @@ impl DataPort for Cloud {
     fn descriptor(&self) -> Descriptor {
         self.shared.descriptor.clone()
     }
-    fn agent_target(&self) -> Option<agent::AgentTarget> {
-        Some(agent::AgentTarget {
+    fn agent_target(&self) -> Option<chat_metadata::AgentTarget> {
+        Some(chat_metadata::AgentTarget {
             broker: self.shared.broker.clone(),
             binding: self.shared.binding.clone(),
             project: self.shared.runtime.project_id.clone(),

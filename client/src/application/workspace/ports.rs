@@ -21,7 +21,7 @@ pub trait DataPort: Send + Sync {
     }
     /// The hosted Agent target of a Cloud workspace (its Project, running
     /// workbench and account binding); local folders have none.
-    fn agent_target(&self) -> Option<crate::cloud_access::agent::AgentTarget> {
+    fn agent_target(&self) -> Option<crate::cloud_access::chat_metadata::AgentTarget> {
         None
     }
     /// The Cloud Computer sandbox and screen-stream target; local folders have none.

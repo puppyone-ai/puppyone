@@ -47,7 +47,7 @@ pub fn parse(url: &str, scheme: &str) -> Option<ProjectLink> {
         .next()
         .filter(|_| sessions.next().is_none())
         .map(|(_, value)| value.into_owned())
-        .filter(|value| super::agent::segment(value).is_ok());
+        .filter(|value| super::services::segment(value).is_ok());
     Some(ProjectLink {
         project: project.to_owned(),
         session,

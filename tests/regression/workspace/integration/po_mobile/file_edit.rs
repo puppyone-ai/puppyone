@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Change, ComputerInfo, ComputerKind};
-use po_client::server_access::agent::cloud_computer::Pace;
+use po_client::application::computers::cloud::Pace;
 use po_client::cloud_access::account::account_fixture;
 use std::fs;
 

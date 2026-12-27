@@ -1,3 +1,4 @@
+//! Coordinate Cloud wake, identity and history with an Agent session on the target Server.
 //! The person's cloud computer behind
 //! [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort)
 //! (ADR-025 decision A).
@@ -7,7 +8,7 @@
 //! installed (Claude Code, Codex, GitHub Copilot). A chat with one of them is
 //! that computer's chat, like one on any other computer of the person's:
 //! Channel 1 through the Cloud's relay
-//! ([`LazyRemoteAgentSessionPort`](super::remote::LazyRemoteAgentSessionPort)).
+//! ([`LazyRemoteAgentSessionPort`](crate::server_access::agent::remote::LazyRemoteAgentSessionPort)).
 //! [`CloudComputerSessionPort`] first wakes the computer and finds its Server
 //! ([`reach()`]), then runs the chosen Agent there. A CLI signs in on the
 //! computer in a terminal there
@@ -19,7 +20,7 @@ mod agents;
 mod catalog;
 mod history;
 #[cfg(test)]
-#[path = "../../../../../tests/regression/chat/integration/po_client/server_access/agent/cloud_computer/tests.rs"]
+#[path = "../../../../../tests/regression/chat/integration/po_client/application/computers/cloud/tests.rs"]
 mod integration_tests;
 mod port;
 mod reach;

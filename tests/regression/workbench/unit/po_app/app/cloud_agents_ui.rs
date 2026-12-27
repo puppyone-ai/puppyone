@@ -1,6 +1,6 @@
 use super::*;
 use core::prelude::v1::test;
-use po_client::cloud_access::agents::ConnectedAgent;
+use po_client::cloud_access::workspace_agents::ConnectedAgent;
 
 fn agent(id: &str, active: bool) -> WorkspaceAgent {
     WorkspaceAgent {

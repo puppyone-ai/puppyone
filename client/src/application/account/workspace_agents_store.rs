@@ -7,7 +7,7 @@
 //! scheduling, redraw), and feeding [`AgentsDone`] back into
 //! [`CloudAgentsCore::finish`].
 use crate::cloud_access::{
-    agents::{self, Admission, AgentRequest, Client, Inventory, WorkspaceAgent},
+    workspace_agents::{self, Admission, AgentRequest, Client, Inventory, WorkspaceAgent},
     services::{self, Error},
 };
 use std::{
@@ -186,7 +186,7 @@ pub enum AgentsDone {
     Refresh {
         request: u64,
         inventory: services::Result<Inventory>,
-        sessions: Option<Vec<agents::Session>>,
+        sessions: Option<Vec<workspace_agents::Session>>,
     },
     CreateLink {
         key: String,
@@ -502,8 +502,8 @@ impl CloudAgentsCore {
                 };
                 match result {
                     Ok(url) => {
-                        fx.clipboard = Some(agents::connect_message(&project_name, &url));
-                        self.made = Some(agents::mask_secret(&url));
+                        fx.clipboard = Some(workspace_agents::connect_message(&project_name, &url));
+                        self.made = Some(workspace_agents::mask_secret(&url));
                         self.copy = CopyStatus::Copied;
                         fx.merge(self.invited(now_ms));
                     }
@@ -564,7 +564,7 @@ impl CloudAgentsCore {
     fn receive(
         &mut self,
         inventory: services::Result<Inventory>,
-        sessions: Option<Vec<agents::Session>>,
+        sessions: Option<Vec<workspace_agents::Session>>,
         now_ms: i64,
     ) -> AgentsEffects {
         let inventory = match inventory {
@@ -596,7 +596,8 @@ impl CloudAgentsCore {
             .filter(|a| a.active)
             .map(|a| a.agent.id.clone())
             .collect();
-        self.agents = agents::resolve(&inventory.connections, sessions.as_deref(), now_ms);
+        self.agents =
+            workspace_agents::resolve(&inventory.connections, sessions.as_deref(), now_ms);
         self.note_done(&was_active, now_ms);
         fx.sync_done_timer = true;
         let pending: HashSet<&str> = self.requests.iter().map(|r| r.id.as_str()).collect();
@@ -875,11 +876,17 @@ impl CloudAgentsCore {
     /// secret masked past its start.
     pub fn prompt(&self) -> Option<String> {
         let scope = self.scope.as_ref()?;
-        let link = self
-            .made
-            .clone()
-            .unwrap_or_else(|| format!("{}{}", agents::link_preview(&scope.api), agents::UNMADE));
-        Some(agents::connect_message(&scope.project_name, &link))
+        let link = self.made.clone().unwrap_or_else(|| {
+            format!(
+                "{}{}",
+                workspace_agents::link_preview(&scope.api),
+                workspace_agents::UNMADE
+            )
+        });
+        Some(workspace_agents::connect_message(
+            &scope.project_name,
+            &link,
+        ))
     }
 
     /// The prompt as the invite shows it, in two parts so the link stands apart.
@@ -891,13 +898,17 @@ impl CloudAgentsCore {
                 .as_ref()
                 .map(|s| s.api.as_str())
                 .unwrap_or_default();
-            format!("{}{}", agents::link_preview(api), agents::UNMADE)
+            format!(
+                "{}{}",
+                workspace_agents::link_preview(api),
+                workspace_agents::UNMADE
+            )
         });
         let lead = prompt.strip_suffix(&link).unwrap_or(&prompt).to_owned();
         let shown = link
             .split_once("://")
             .map_or(link.as_str(), |(_, rest)| rest)
-            .replace(agents::UNMADE, "…");
+            .replace(workspace_agents::UNMADE, "…");
         Some((lead, shown))
     }
 

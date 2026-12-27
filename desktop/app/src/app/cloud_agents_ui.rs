@@ -18,7 +18,7 @@ use crate::ui::{
     moments::paint,
     motion::ease_in_out,
 };
-use po_client::cloud_access::agents::{Admission, AgentRequest, WorkspaceAgent};
+use po_client::cloud_access::workspace_agents::{Admission, AgentRequest, WorkspaceAgent};
 use gpui_kit::{
     base::{Disableable as _, Positioner, h_flex, v_flex},
     component::Sizable as _,

@@ -17,7 +17,7 @@ use crate::cloud_access::account::{
     model::{ApiRequest, Binding},
 };
 use crate::cloud_access::{
-    Target, agents, billing, organizations,
+    Target, billing, organizations, workspace_agents,
     opening::{self, Phase},
     services::{BrokerTransport, Client},
 };
@@ -109,13 +109,13 @@ fn the_cloud_flows_work_against_the_real_deployment() {
             .expect("History must satisfy its contract");
         assert_eq!(history.project, first.id);
         step("7 History read and validated");
-        let agents = agents::Client::new(Arc::new(BrokerTransport {
+        let agents = workspace_agents::Client::new(Arc::new(BrokerTransport {
             broker: broker.clone(),
             binding: binding.clone(),
             cancel: Cancellation::default(),
         }));
         let url = agents
-            .create_link(&first.id, agents::Admission::SignIn)
+            .create_link(&first.id, workspace_agents::Admission::SignIn)
             .expect("Agent link creation");
         assert!(
             url::Url::parse(&url).is_ok(),
@@ -126,7 +126,7 @@ fn the_cloud_flows_work_against_the_real_deployment() {
             inventory
                 .links
                 .iter()
-                .any(|link| link.admission == agents::Admission::SignIn),
+                .any(|link| link.admission == workspace_agents::Admission::SignIn),
             "the created Agent link must be listed"
         );
         step("8 Agent link created and listed (not sent)");

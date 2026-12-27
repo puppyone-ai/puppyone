@@ -8,7 +8,7 @@
 use crate::features::chat_session::AgentSessionControlId;
 use crate::features::cloud::clients::personal_agent_client;
 use gpui::*;
-use po_client::server_access::agent::cloud_computer::{
+use po_client::application::computers::cloud::{
     Access, AgentChoice, CloudComputerSessionPort, ComputerAgents, ComputerState, Pace, Reach,
     SignIn, Step, reach,
 };
@@ -342,7 +342,7 @@ impl ComputerAgentStore {
     #[cfg(feature = "dev-capture")]
     pub fn lab_state(&mut self, project_id: &str, state: &str, cx: &mut Context<Self>) {
         use crate::agent::contract::session_port::ProviderCapability;
-        use po_client::server_access::agent::cloud_computer::{CloudComputerEndpoint, ComputerState};
+        use po_client::application::computers::cloud::{CloudComputerEndpoint, ComputerState};
         let offered = |id: &str, models: &[&str]| ProviderCapability {
             id: id.into(),
             display_name: id.into(),

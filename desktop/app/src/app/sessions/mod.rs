@@ -1361,12 +1361,14 @@ impl Sessions {
                 }
                 let attachments = images
                     .into_iter()
-                    .map(|image| po_client::cloud_access::agent::CloudAttachment {
-                        kind: "image".into(),
-                        name: image.name,
-                        mime_type: image.mime_type,
-                        data_base64: image.data_base64,
-                    })
+                    .map(
+                        |image| po_client::cloud_access::chat_metadata::CloudAttachment {
+                            kind: "image".into(),
+                            name: image.name,
+                            mime_type: image.mime_type,
+                            data_base64: image.data_base64,
+                        },
+                    )
                     .collect();
                 // No restore ID, no sharing and no reuse of another launcher's draft.
                 let (group, tab) = if self.workbench.read(cx).is_global_tabs() {
@@ -2654,7 +2656,7 @@ impl Sessions {
     pub(in crate::app) fn lab_slack_cloud_cards(
         &mut self,
         project_id: &str,
-        sessions: &[po_client::cloud_access::agent::Session],
+        sessions: &[po_client::cloud_access::chat_metadata::Session],
         running_thread: Option<&str>,
         cx: &mut Context<Self>,
     ) {
@@ -2682,7 +2684,7 @@ impl Sessions {
     pub(in crate::app) fn reconcile_cloud_sessions_for_test(
         &mut self,
         project_id: &str,
-        sessions: &[po_client::cloud_access::agent::Session],
+        sessions: &[po_client::cloud_access::chat_metadata::Session],
         cx: &mut Context<Self>,
     ) {
         self.library.reconcile_cloud_sessions(project_id, sessions);

@@ -18,7 +18,7 @@ use crate::agent::contract::session_port::{
 };
 use crate::features::agent_bench::{AgentBenchItem, CloseDecision, ItemKind};
 use crate::features::chat_session::WorkspaceMediaSource;
-use crate::features::session_ports::cloud_computer::{
+use po_client::application::computers::cloud::{
     AgentChoice, CloudComputerEndpoint, CloudComputerSessionPort, built_in_agent,
 };
 use crate::features::session_ports::{MemoryBackend, MemorySessionPort, MemoryTurnPayload};

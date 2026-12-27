@@ -32,7 +32,7 @@ use po_client::application::chat::domain::stream_presentation::{
 use po_client::application::chat::domain::transcript_rows::{STANDARD_CONTROL_SIZE, build_agent_timeline};
 use po_client::application::chat::domain::turn_timeline::{TimelineLane, classify_part_lane};
 use po_client::application::chat::session::{UnifiedSessionController, UnifiedSessionState};
-use po_client::server_access::agent::cloud_computer::{
+use po_client::application::computers::cloud::{
     AgentChoice, CloudComputerSessionPort, SERVER_PHASE, built_in_agent, cloud_agent,
 };
 

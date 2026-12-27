@@ -9,6 +9,8 @@ mod catalog;
 pub use catalog::{Device, Folder, RelayRoute, parse_catalog};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use catalog::valid_id;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cloud;
 pub mod directory;
 pub mod identity;
 #[cfg(not(target_arch = "wasm32"))]
@@ -137,8 +139,8 @@ impl ConnectionTarget {
         Self::Cloud(computer_id.into())
     }
 
-    pub fn remote(host_id: impl Into<String>) -> Self {
-        Self::Remote(host_id.into())
+    pub fn remote(device_id: impl Into<String>) -> Self {
+        Self::Remote(device_id.into())
     }
 
     pub const fn is_local(&self) -> bool {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::Change;
 use po_client::cloud_access::account::{account_fixture, sign_in_fixture};
-use po_client::server_access::agent::cloud_computer::Pace;
+use po_client::application::computers::cloud::Pace;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

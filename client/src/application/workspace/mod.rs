@@ -208,7 +208,7 @@ impl Workspace {
     }
 
     /// The hosted Agent target (`useCloudAgentWorkspace`): Cloud only.
-    pub fn agent_target(&self) -> Option<cloud::agent::AgentTarget> {
+    pub fn agent_target(&self) -> Option<cloud::chat_metadata::AgentTarget> {
         self.provider.agent_target()
     }
     /// The Cloud Computer sandbox and screen target (`CloudComputerScreen`): Cloud only.

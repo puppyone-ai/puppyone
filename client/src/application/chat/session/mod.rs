@@ -4,7 +4,7 @@
 //! following the session's display by revision (`display.rs`), the draft's
 //! references, and what every History shares. It talks to machines only through
 //! [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort);
-//! the ports live in `features/session_ports`.
+//! machine protocols live in `server_access/agent`.
 mod client;
 mod computer;
 mod display;

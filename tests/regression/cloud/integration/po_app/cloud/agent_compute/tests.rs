@@ -11,7 +11,7 @@ use crate::features::cloud::hosted_installation;
 use crate::localization::{Arg, tf};
 use core::prelude::v1::test;
 use gpui::{AppContext as _, Entity, TestAppContext};
-use po_client::server_access::agent::cloud_computer::{CloudComputerEndpoint, ComputerState};
+use po_client::application::computers::cloud::{CloudComputerEndpoint, ComputerState};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 

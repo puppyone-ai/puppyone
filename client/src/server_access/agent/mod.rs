@@ -1,5 +1,4 @@
 pub mod channel;
-pub mod cloud_computer;
 pub mod local;
 pub mod memory;
 pub mod remote;

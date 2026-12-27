@@ -1,6 +1,6 @@
 //! Cloud request contracts are shared by all client platforms.
 //! Native sign-in and the mounted filesystem use platform-specific adapters.
-pub mod agents;
+pub mod workspace_agents;
 
 pub(crate) const OPERATIONS: &str = include_str!("operations.json");
 pub mod billing;
@@ -21,9 +21,9 @@ pub mod services;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod account;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod agent;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod authorization;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod chat_metadata;
 pub mod devices;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod failure;

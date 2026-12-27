@@ -447,7 +447,7 @@ fn every_copy_makes_its_own_invite_and_a_refusal_copies_nothing(cx: &mut TestApp
                 a.prompt().unwrap(),
                 format!(
                     "Connect to my puppyone project \"Docs\" by following https://api.puppyone.ai/agent/{}",
-                    agents::UNMADE
+                    workspace_agents::UNMADE
                 )
             );
             assert_eq!(a.invite_phase(), InvitePhase::Give);

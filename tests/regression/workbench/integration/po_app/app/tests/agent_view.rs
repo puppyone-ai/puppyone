@@ -4551,7 +4551,7 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
             sess.reconcile_cloud_sessions_for_test(
                 "project-a",
                 &[
-                    po_client::cloud_access::agent::Session {
+                    po_client::cloud_access::chat_metadata::Session {
                         id: "own-shared".into(),
                         agent_id: "agent-a".into(),
                         title: Some("My Team Task".into()),
@@ -4561,7 +4561,7 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
                         owner_name: Some("Alice".into()),
                         updated_at: "2026-12-04T02:03:00Z".into(),
                     },
-                    po_client::cloud_access::agent::Session {
+                    po_client::cloud_access::chat_metadata::Session {
                         id: "own-locked".into(),
                         agent_id: "agent-a".into(),
                         title: Some("My Private Draft".into()),
@@ -4571,7 +4571,7 @@ fn ade_team_cloud_visibility_badges_composer_toggle_and_lock_unlock_flow(
                         owner_name: Some("Alice".into()),
                         updated_at: "2026-12-04T02:02:00Z".into(),
                     },
-                    po_client::cloud_access::agent::Session {
+                    po_client::cloud_access::chat_metadata::Session {
                         id: "teammate-task".into(),
                         agent_id: "agent-a".into(),
                         title: Some("Lin's Research".into()),

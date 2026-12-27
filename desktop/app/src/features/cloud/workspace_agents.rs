@@ -13,10 +13,10 @@ pub use po_client::application::account::workspace_agents_store::{
     scope_key,
 };
 #[cfg(test)]
-use po_client::cloud_access::{agents, services::Error};
+use po_client::cloud_access::{services::Error, workspace_agents};
 use po_client::cloud_access::{
-    agents::{Client, WorkspaceAgent},
     services,
+    workspace_agents::{Client, WorkspaceAgent},
 };
 use std::{
     ops::{Deref, DerefMut},

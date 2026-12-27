@@ -44,6 +44,7 @@ canonical = [
 "desktop/app/src/features/session_ports/" = "chat"
 "client/src/application/chat/" = "chat"
 "client/src/server_access/agent/" = "chat"
+"client/src/application/computers/cloud/" = "chat"
 "shared/rust/transport/src/auth/" = "cloud"
 "client/src/cloud_access/" = "cloud"
 "client/src/application/account/" = "cloud"

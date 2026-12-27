@@ -1521,7 +1521,7 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
     // headers so raw backend titles never leak onto sidebar cards.
     let mut lib = crate::app::sessions::Library::default();
     let raw_sessions = vec![
-        po_client::cloud_access::agent::Session {
+        po_client::cloud_access::chat_metadata::Session {
             id: "sess-kyoto-approve".into(),
             agent_id: "agent-1".into(),
             title: Some("[Slack · #kyoto-trip · 小林]\n把第三天改成岚山".into()),
@@ -1531,7 +1531,7 @@ fn ade_slack_channel_name_approval_hint_unknown_asker_and_stripped_title(cx: &mu
             owner_name: Some("小林".into()),
             updated_at: "2026-12-08T00:02:30Z".into(),
         },
-        po_client::cloud_access::agent::Session {
+        po_client::cloud_access::chat_metadata::Session {
             id: "sess-slack-no-approve".into(),
             agent_id: "agent-1".into(),
             title: Some("[Slack · #design · 阿杰]\n删掉草稿".into()),

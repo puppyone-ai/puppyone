@@ -16,7 +16,7 @@ use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, tooltip};
 use crate::ui::form_input::{PastedFiles, TokenRenderer};
 use crate::ui::resource_drag::ResourceDrag;
-use po_client::cloud_access::agent::CloudAttachment;
+use po_client::cloud_access::chat_metadata::CloudAttachment;
 use base64::Engine as _;
 use gpui_kit::base::h_flex;
 use std::path::PathBuf;

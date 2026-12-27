@@ -1,5 +1,5 @@
 use super::*;
-use po_client::server_access::agent::cloud_computer::Access;
+use po_client::application::computers::cloud::Access;
 use po_contracts::agent::contract::session_port::{
     ProviderCapability, ProviderModelInfo, SessionPortError, SubmitTurn,
 };

@@ -19,7 +19,7 @@ use crate::features::cloud::agent_compute::{
 };
 use crate::wake::Wake;
 use crate::workspace::Workspace;
-use po_client::cloud_access::agent::{AgentTarget, CloudAttachment};
+use po_client::cloud_access::chat_metadata::{AgentTarget, CloudAttachment};
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::cell::RefCell;
 use std::collections::HashMap;

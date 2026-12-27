@@ -366,7 +366,7 @@ fn map_connect_error(error: auth::Error) -> ScreenConnectError {
 
 /// Live Cloud workspace handle for sandbox state and screen-stream sessions.
 ///
-/// Like [`crate::cloud_access::agent::AgentTarget`], this handle binds to the account and
+/// Like [`crate::cloud_access::chat_metadata::AgentTarget`], this handle binds to the account and
 /// project rather than the SSE file-watcher lease so project sandbox updates
 /// and `409` sleep detection continue working even after an idle workbench
 /// stops its file event stream.

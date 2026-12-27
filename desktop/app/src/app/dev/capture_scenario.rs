@@ -1128,7 +1128,7 @@ impl Shell {
                 chats.update(cx, |c, cx| c.capture_slack_fail(reason, cx));
             }
             Step::ChatCardFixture(variant) => {
-                use po_client::cloud_access::agent::Session as CloudSession;
+                use po_client::cloud_access::chat_metadata::Session as CloudSession;
                 use po_client::cloud_access::chat_apps::{ChatSessions, Platform, SessionLink};
                 self.command(
                     Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),

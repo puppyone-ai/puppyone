@@ -7,10 +7,8 @@ use po_client::application::workspace::contracts::{
 use po_client::application::workspace::ports::{
     DataPort, DocumentStoragePort, Notify, ResourcePort, ResourceWatchPort, WatchSubscription,
 };
-use po_client::cloud_access::account::{
-    account_fixture, responding_account_fixture, sign_in_fixture,
-};
-use po_client::server_access::agent::cloud_computer::Pace;
+use po_client::cloud_access::account::{account_fixture, responding_account_fixture, sign_in_fixture};
+use po_client::application::computers::cloud::Pace;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Mutex;

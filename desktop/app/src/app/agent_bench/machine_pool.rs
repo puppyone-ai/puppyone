@@ -22,7 +22,7 @@ use crate::features::cloud::CloudComputerChats;
 use crate::features::cloud::agent_compute::built_in_agent;
 use crate::features::session_ports::{AgentClient, LazyRemoteAgentSessionPort};
 use crate::wake::Wake;
-use po_client::cloud_access::agent::{AgentTarget, CloudAttachment};
+use po_client::cloud_access::chat_metadata::{AgentTarget, CloudAttachment};
 use po_client::server_access::connections::ServerConnections;
 use gpui::{App, AppContext, Entity, Window};
 use std::collections::HashMap;

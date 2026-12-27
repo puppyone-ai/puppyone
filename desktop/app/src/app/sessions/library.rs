@@ -742,7 +742,7 @@ impl Library {
     pub fn reconcile_cloud_sessions(
         &mut self,
         project_id: &str,
-        sessions: &[po_client::cloud_access::agent::Session],
+        sessions: &[po_client::cloud_access::chat_metadata::Session],
     ) -> bool {
         use crate::agent::contract::runtime::Runtime;
         let machine = Machine::cloud(project_id);

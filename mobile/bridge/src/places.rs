@@ -7,7 +7,7 @@ use po_platform::platform;
 use po_client::application::account::organizations_store::{
     OrganizationStore, Status as OrganizationStatus,
 };
-use po_client::server_access::agent::cloud_computer::cloud_computer_agent;
+use po_client::application::computers::cloud::cloud_computer_agent;
 use po_client::cloud_access::account::model::Binding;
 use po_client::cloud_access::{catalog, organizations, projects, services};
 use po_client::application::computers::identity::{
@@ -70,7 +70,7 @@ pub enum SessionActivity {
 }
 
 fn activity(raw: Option<&str>) -> Option<SessionActivity> {
-    use po_client::server_access::agent::cloud_computer::map_run_state;
+    use po_client::application::computers::cloud::map_run_state;
     use po_contracts::agent::contract::session_port::DurableRunState as Run;
     let state = raw?.trim().to_ascii_lowercase();
     if matches!(state.as_str(), "needs_answer" | "waiting_answer") {
@@ -491,7 +491,7 @@ fn read_directory(
     id: &str,
     device: &str,
 ) -> services::Result<Vec<SessionInfo>> {
-    use po_client::server_access::agent::cloud_computer::session_record_to_summary;
+    use po_client::application::computers::cloud::session_record_to_summary;
     let mut seen = std::collections::HashSet::new();
     let mut rows = Vec::new();
     const PAGE: usize = 100;

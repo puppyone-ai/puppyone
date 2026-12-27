@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use po_client::application::chat::domain::session_controls::AgentSessionControlId;
-use po_client::server_access::agent::cloud_computer::{
+use po_client::application::computers::cloud::{
     Access, AgentChoice, CloudComputerSessionPort, ComputerAgents, ComputerState, Job, Pace, Reach,
     Readiness, StatusTone, Step, account_name, agent_icon_key, agent_label, cloud_agent,
     cloud_agents, reach_with, status_row_for,
@@ -36,7 +36,7 @@ use po_client::application::computers::access::ComputerAccess;
 use crate::Shared;
 
 /// Told each phase of reaching a cloud computer for a chat (the computer's
-/// own, then [`SERVER_PHASE`](po_client::server_access::agent::cloud_computer::SERVER_PHASE)),
+/// own, then [`SERVER_PHASE`](po_client::application::computers::cloud::SERVER_PHASE)),
 /// and `None` once it is reached or given up on.
 pub(crate) type PhaseSink = Arc<dyn Fn(Option<&str>) + Send + Sync>;
 
@@ -688,7 +688,7 @@ pub fn debug_demo_agents(
     let handle = core.attach_events(events);
     #[cfg(debug_assertions)]
     {
-        use po_client::server_access::agent::cloud_computer::CloudComputerEndpoint;
+        use po_client::application::computers::cloud::CloudComputerEndpoint;
         use po_contracts::agent::contract::session_port::ProviderCapability;
         let offered = |id: &str, models: &[&str]| ProviderCapability {
             id: id.into(),

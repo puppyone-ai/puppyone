@@ -675,7 +675,7 @@ fn cloud_launcher<'a>(
 /// `project`'s computer is reached and its Host runs `signed_in`.
 fn computer_reached(cx: &mut VisualTestContext, project: &str, signed_in: &[&str]) {
     use crate::agent::contract::session_port::ProviderCapability;
-    use po_client::server_access::agent::cloud_computer::CloudComputerEndpoint;
+    use po_client::application::computers::cloud::CloudComputerEndpoint;
     let offered = signed_in
         .iter()
         .map(|id| ProviderCapability {
@@ -718,7 +718,7 @@ fn draw(cx: &mut VisualTestContext) {
 #[gpui::test]
 fn permission_picker_is_bound_to_the_offering_cloud_host(cx: &mut TestAppContext) {
     use crate::agent::contract::session_port::{ProviderCapability, permission};
-    use po_client::server_access::agent::cloud_computer::CloudComputerEndpoint;
+    use po_client::application::computers::cloud::CloudComputerEndpoint;
     let project = "project-modes";
     let (_bench, launcher, tab, cx) = cloud_launcher(cx, project);
     let slot = LauncherSlot::Tab(tab);
@@ -819,7 +819,7 @@ fn cloud_launcher_picker_shows_the_computers_clis_sign_in_and_models(cx: &mut Te
 
 #[gpui::test]
 fn cloud_launcher_shows_one_status_row_under_the_composer_until_ready(cx: &mut TestAppContext) {
-    use po_client::server_access::agent::cloud_computer::ComputerState;
+    use po_client::application::computers::cloud::ComputerState;
     const PROJECT: &str = "project-status-row";
     let (_workbench, _launcher, _tab, cx) = cloud_launcher(cx, PROJECT);
     let state = |cx: &mut VisualTestContext, state: ComputerState| {

@@ -588,7 +588,7 @@ impl Homepage {
                                     return Vec::new();
                                 }
                                 let sessions = agents_client.sessions(&project_id).ok();
-                                let resolved = po_client::cloud_access::agents::resolve(
+                                let resolved = po_client::cloud_access::workspace_agents::resolve(
                                     &inventory.connections,
                                     sessions.as_deref(),
                                     now_millis(),

@@ -17,7 +17,7 @@ use po_client::server_access::connections::ServerConnections;
 use puppyone_server::runtime::channel1::fake_with_agent_executor;
 use po_server_runtime::testing::DEVICE;
 use gpui::{App, Entity};
-use po_client::server_access::agent::cloud_computer::{
+use po_client::application::computers::cloud::{
     Access, agent_icon_key, agent_label, built_in_agent, cloud_agent, is_built_in_agent,
 };
 use serde_json::{Value, json};

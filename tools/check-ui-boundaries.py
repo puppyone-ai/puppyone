@@ -291,7 +291,7 @@ for folder in window_agent:
 # (`features/desktop_agent`) are host-neutral: Cloud composes `chat_session`
 # and NEVER reaches into `desktop_agent`; neither `chat_session` nor
 # `desktop_agent` imports `features::cloud` (outside tests).
-hosted_agent = re.compile(r'features\s*::\s*cloud\b|cloud_access\s*::\s*agent\b')
+hosted_agent = re.compile(r'features\s*::\s*cloud\b|cloud_access\s*::\s*(?:chat_metadata|workspace_agents)\b|application\s*::\s*computers\s*::\s*cloud\b')
 for folder in window_agent:
     for path in (root / folder).rglob('*.rs'):
         if fixture(path):

@@ -280,5 +280,5 @@ impl Client {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/cloud/unit/po_client/cloud_access/agents.rs"]
+#[path = "../../../tests/regression/cloud/unit/po_client/cloud_access/workspace_agents.rs"]
 mod unit_tests;

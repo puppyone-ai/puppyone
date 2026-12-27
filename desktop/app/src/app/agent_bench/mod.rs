@@ -124,7 +124,7 @@ struct PendingCloudPrompt {
     tab: Option<Id>,
     project_id: String,
     prompt: String,
-    attachments: Vec<po_client::cloud_access::agent::CloudAttachment>,
+    attachments: Vec<po_client::cloud_access::chat_metadata::CloudAttachment>,
     shared: bool,
 }
 
@@ -631,7 +631,7 @@ impl AgentBenchLauncher {
         else {
             return false;
         };
-        let Some(target) = po_client::cloud_access::agent::AgentTarget::control_plane(
+        let Some(target) = po_client::cloud_access::chat_metadata::AgentTarget::control_plane(
             broker,
             binding,
             project_id.to_owned(),
@@ -955,7 +955,7 @@ impl AgentBenchLauncher {
     /// leaving the unified global container or rebuilding any blank composer.
     pub(crate) fn register_cloud_machine(
         &mut self,
-        target: po_client::cloud_access::agent::AgentTarget,
+        target: po_client::cloud_access::chat_metadata::AgentTarget,
         cx: &mut Context<Self>,
     ) {
         let project_id = target.project.clone();
@@ -1188,7 +1188,7 @@ impl AgentBenchLauncher {
     ///   and attaches the project's isolated right-sidebar container.
     pub fn show_hosted(
         &mut self,
-        target: po_client::cloud_access::agent::AgentTarget,
+        target: po_client::cloud_access::chat_metadata::AgentTarget,
         cx: &mut Context<Self>,
     ) {
         let project_id = target.project.clone();
@@ -2383,7 +2383,7 @@ impl AgentBenchLauncher {
         group: Id,
         tab: Option<Id>,
         prompt: String,
-        attachments: Vec<po_client::cloud_access::agent::CloudAttachment>,
+        attachments: Vec<po_client::cloud_access::chat_metadata::CloudAttachment>,
         shared: bool,
         window: &mut Window,
         cx: &mut Context<Self>,

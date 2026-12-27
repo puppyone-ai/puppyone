@@ -11,8 +11,6 @@ pub(crate) use catalog::{CatalogStart, follow_catalog};
 
 #[cfg(any(test, feature = "dev-capture"))]
 mod test_engine;
-#[allow(unused_imports)]
-pub use po_client::server_access::agent::cloud_computer;
 use po_client::server_access::agent::{local, memory, remote};
 
 #[cfg(test)]

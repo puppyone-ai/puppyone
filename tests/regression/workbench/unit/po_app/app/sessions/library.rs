@@ -528,7 +528,7 @@ fn reconcile_cloud_sessions_preserves_spaces_splits_and_removals() {
     let mut l = Library::default();
     let machine = Machine::cloud("project-a");
     let server_sessions = vec![
-        po_client::cloud_access::agent::Session {
+        po_client::cloud_access::chat_metadata::Session {
             id: "srv-team".into(),
             agent_id: "agent-1".into(),
             title: Some("Team Channel".into()),
@@ -538,7 +538,7 @@ fn reconcile_cloud_sessions_preserves_spaces_splits_and_removals() {
             owner_name: None,
             updated_at: "2026-12-03T02:00:00Z".into(),
         },
-        po_client::cloud_access::agent::Session {
+        po_client::cloud_access::chat_metadata::Session {
             id: "srv-priv".into(),
             agent_id: "agent-1".into(),
             title: Some("Private Review".into()),
@@ -627,7 +627,7 @@ fn rehome_card_moves_unsent_draft_to_target_machine_and_space() {
 fn cloud_reconcile_tracks_owners_and_prunes_locked_teammate_tasks() {
     let mut l = Library::default();
     let sessions = vec![
-        po_client::cloud_access::agent::Session {
+        po_client::cloud_access::chat_metadata::Session {
             id: "alice-task".into(),
             agent_id: "agent-1".into(),
             title: Some("Alice's report".into()),
@@ -637,7 +637,7 @@ fn cloud_reconcile_tracks_owners_and_prunes_locked_teammate_tasks() {
             owner_name: Some("Alice".into()),
             updated_at: "2026-12-04T02:00:00Z".into(),
         },
-        po_client::cloud_access::agent::Session {
+        po_client::cloud_access::chat_metadata::Session {
             id: "bob-task".into(),
             agent_id: "agent-1".into(),
             title: Some("Bob's draft".into()),
@@ -729,7 +729,7 @@ fn reconcile_cloud_computer_chats_keeps_the_cli_survives_persistence_and_respect
     );
 
     // Hosted server reconciliation never overwrites or removes the Host's cards.
-    let hosted = vec![po_client::cloud_access::agent::Session {
+    let hosted = vec![po_client::cloud_access::chat_metadata::Session {
         id: "hosted-1".into(),
         agent_id: "agent-1".into(),
         title: Some("Hosted task".into()),

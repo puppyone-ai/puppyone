@@ -14,7 +14,7 @@
       "method": "POST",
       "path": "/api/v1/agent-links/connections/{param}/decision",
       "sources": [
-        "client/src/cloud_access/agents.rs:277"
+        "client/src/cloud_access/workspace_agents.rs:277"
       ]
     },
     {
@@ -558,14 +558,14 @@
       "method": "PATCH",
       "path": "/api/v1/projects/{param}/access/grants/{param}",
       "sources": [
-        "client/src/cloud_access/agents.rs:270"
+        "client/src/cloud_access/workspace_agents.rs:270"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/access/sessions",
       "sources": [
-        "client/src/cloud_access/agents.rs:261"
+        "client/src/cloud_access/workspace_agents.rs:261"
       ]
     },
     {
@@ -579,14 +579,14 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/agent-links",
       "sources": [
-        "client/src/cloud_access/agents.rs:257"
+        "client/src/cloud_access/workspace_agents.rs:257"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/agent-links",
       "sources": [
-        "client/src/cloud_access/agents.rs:239"
+        "client/src/cloud_access/workspace_agents.rs:239"
       ]
     },
     {
@@ -728,12 +728,12 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench",
       "sources": [
-        "client/src/cloud_access/agents.rs:234",
         "client/src/cloud_access/computers/sandbox.rs:283",
         "client/src/cloud_access/workbench/mod.rs:72",
         "client/src/cloud_access/workbench/opening.rs:508",
         "client/src/cloud_access/workbench/opening.rs:531",
-        "client/src/cloud_access/workbench/opening.rs:598"
+        "client/src/cloud_access/workbench/opening.rs:598",
+        "client/src/cloud_access/workspace_agents.rs:234"
       ]
     },
     {

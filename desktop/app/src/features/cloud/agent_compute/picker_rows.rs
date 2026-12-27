@@ -14,7 +14,7 @@ use crate::features::chat_session::session_menu::{
 use crate::features::cloud::agent::hosted_installation;
 use crate::localization::{Arg, t, tf};
 use gpui::*;
-use po_client::server_access::agent::cloud_computer::ComputerState;
+use po_client::application::computers::cloud::ComputerState;
 use std::rc::Rc;
 
 /// Visible Agents for a Cloud Computer's model picker: the hosted PuppyOne
