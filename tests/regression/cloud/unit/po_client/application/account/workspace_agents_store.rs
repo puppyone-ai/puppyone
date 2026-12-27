@@ -3,6 +3,16 @@ use crate::cloud_access::account::model::ApiRequest;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
+fn key_for(api: &str, user: &str, epoch: u64, project: &str) -> String {
+    use crate::cloud_access::account::model::{Binding, Environment};
+    let api = if api.ends_with("/api/v1") { api.to_string() } else { format!("{api}/api/v1") };
+    let origin = api.trim_end_matches("/api/v1");
+    scope_key(&Binding {
+        environment: Environment::new(&api, origin).unwrap(),
+        user: user.into(), instance: uuid::Uuid::nil(), epoch,
+    }, project)
+}
+
 struct ScriptedTransport {
     denied: Mutex<bool>,
     connections: Mutex<Value>,
@@ -67,7 +77,7 @@ fn invite_knock_approve_connect_and_403_deny_work_without_gpui() {
 
     let fx = core.attach(Some(AgentsScope {
         fixture: true,
-        key: scope_key("https://api.puppyone.ai", "u1", 1, "p1"),
+        key: key_for("https://api.puppyone.ai", "u1", 1, "p1"),
         project: "p1".into(),
         project_name: "Demo".into(),
         api: "https://api.puppyone.ai".into(),
@@ -141,12 +151,12 @@ fn sample_agent(id: &str) -> Value {
 /// make a scope of their own.
 #[test]
 fn every_part_of_the_identity_makes_its_own_scope() {
-    let key = scope_key("https://api.puppyone.ai/api/v1", "alice", 1, "p1");
+    let key = key_for("https://api.puppyone.ai/api/v1", "alice", 1, "p1");
     for other in [
-        scope_key("https://other.puppyone.ai/api/v1", "alice", 1, "p1"),
-        scope_key("https://api.puppyone.ai/api/v1", "bob", 1, "p1"),
-        scope_key("https://api.puppyone.ai/api/v1", "alice", 2, "p1"),
-        scope_key("https://api.puppyone.ai/api/v1", "alice", 1, "p2"),
+        key_for("https://other.puppyone.ai/api/v1", "alice", 1, "p1"),
+        key_for("https://api.puppyone.ai/api/v1", "bob", 1, "p1"),
+        key_for("https://api.puppyone.ai/api/v1", "alice", 2, "p1"),
+        key_for("https://api.puppyone.ai/api/v1", "alice", 1, "p2"),
     ] {
         assert_ne!(key, other);
     }

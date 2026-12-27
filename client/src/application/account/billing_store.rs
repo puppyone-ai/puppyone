@@ -36,7 +36,7 @@ pub struct PlanSnapshot {
 
 /// `createCloudBillingContextKey`: the session the readings belong to.
 pub fn namespace(binding: &Binding) -> String {
-    serde_json::json!([binding.environment.api(), binding.user, binding.epoch]).to_string()
+    super::login_key(binding)
 }
 
 /// What the cache holds for `org`, and which of it is still fresh.
@@ -81,11 +81,11 @@ pub struct Loaded {
 pub fn fetch(client: &billing::Client, org: &str, cached: &Cached, force: bool) -> Loaded {
     let stale = |fresh: Option<bool>| force || fresh != Some(true);
     let access = stale(cached.access.as_ref().map(|c| c.1)).then(|| client.access(org));
-    let can_manage = match &access {
-        Some(Ok(value)) => Some(value.can_manage_billing),
-        Some(Err(_)) | None => cached.access.as_ref().map(|c| c.0.can_manage_billing),
+    let owner_reads_allowed = match &access {
+        Some(Ok(value)) => value.can_manage_billing,
+        Some(Err(_)) => false,
+        None => cached.access.as_ref().is_some_and(|(value, _)| value.can_manage_billing),
     };
-    let owner_reads_allowed = can_manage != Some(false);
     Loaded {
         catalog: stale(cached.catalog.as_ref().map(|c| c.1)).then(|| client.catalog()),
         summary: (owner_reads_allowed && stale(cached.summary.as_ref().map(|c| c.1)))
@@ -101,6 +101,13 @@ pub fn fetch(client: &billing::Client, org: &str, cached: &Cached, force: bool) 
         }),
         access,
     }
+}
+
+/// A failed import alone never implies a quota problem. Require a fresh
+/// owner response and the matching project organization before showing it.
+pub fn storage_full(client: &billing::Client, org: &str, user: &str) -> bool {
+    client.access(org).is_ok_and(|access| access.can_manage_billing && access.user_id == user)
+        && client.usage(org).is_ok_and(|usage| usage.storage_full_for(org))
 }
 
 /// In-memory session-scoped billing read cache shared across windows/surfaces.
@@ -173,6 +180,30 @@ impl BillingReads {
             }
             None => cached.catalog.map(|c| c.0),
         };
+        // A 403 or explicit loss of ownership retires all private readings,
+        // including the fresh cache shared by other windows. Do not let a
+        // later network error bring those readings or actions back.
+        let denied = |error: &Error| super::directory_refused(error.status_code());
+        let refused = loaded.access.as_ref().and_then(|v| v.as_ref().err()).is_some_and(denied)
+            || loaded.summary.as_ref().and_then(|v| v.as_ref().err()).is_some_and(denied)
+            || loaded.usage.as_ref().and_then(|v| v.as_ref().err()).is_some_and(denied);
+        let demoted = matches!(&loaded.access, Some(Ok(access)) if !access.can_manage_billing);
+        if refused || demoted {
+            self.summary.discard(org);
+            self.usage.discard(org);
+            self.access.discard(org);
+            if let Some(Ok(access)) = loaded.access.filter(|_| demoted && !refused) {
+                self.access.store(org.into(), access, now);
+            }
+            return PlanSnapshot {
+                error: failed || refused,
+                catalog,
+                catalog_unavailable,
+                organization: Some(org.to_owned()),
+                can_manage_billing: Some(false),
+                ..Default::default()
+            };
+        }
         macro_rules! settle_one {
             ($field:ident) => {
                 match loaded.$field {

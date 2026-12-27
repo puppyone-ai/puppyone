@@ -722,10 +722,7 @@ impl WindowCloud {
         let org = scope.org.clone();
         let user = scope.authority.user.clone();
         let read = cx.background_spawn(async move {
-            client
-                .access(&org)
-                .is_ok_and(|a| a.can_manage_billing && a.user_id == user)
-                && client.usage(&org).is_ok_and(|u| u.storage_full_for(&org))
+            po_client::application::account::billing_store::storage_full(&client, &org, &user)
         });
         cx.spawn(async move |this, cx| {
             if read.await {

@@ -2,6 +2,8 @@
 pub use po_contracts::agent::contract::chat_replay as replay;
 pub mod personal;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod directory;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod domain;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod session;

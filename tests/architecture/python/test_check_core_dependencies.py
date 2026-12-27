@@ -101,8 +101,10 @@ class CheckCoreDependenciesTests(unittest.TestCase):
             "client/src/cloud_access/presence.rs": "pub fn heartbeat() {}",
             "client/src/cloud_access/workbench/opening.rs": "pub fn prepare() {}",
             "client/src/application/account/spaces.rs": "pub fn members() {}",
+            "client/src/cloud_access/billing/mod.rs": "pub fn checkout() {}",
+            "client/src/server_access/agent/channel/client.rs": "pub fn sync_local_directory() {}",
         })
-        self.assertEqual(len(found), 6, found)
+        self.assertEqual(len(found), 8, found)
         self.assertTrue(all("must stay crate-private" in issue for issue in found))
 
     def test_neither_access_module_can_import_its_sibling(self):

@@ -361,9 +361,12 @@ impl SharedFolder {
     pub async fn sessions(self: Arc<Self>) -> Result<PersonalHistoryPage, MobileError> {
         blocking(move || {
             let client = self.agent_client()?;
-            let result = client.projects_for_grant(self.is_home, Vec::new());
+            let grant = po_client::application::chat::directory::DirectoryGrant::for_share(
+                self.is_home, self.name.clone(),
+            );
+            let result = grant.subscribe(&client, Vec::new());
             self.current(Capability::Agent)?;
-            let (mut snapshot, _) = result.map_err(|e| {
+            let (snapshot, _) = result.map_err(|e| {
                 use po_contracts::agent::contract::session_port::SessionPortErrorCode::*;
                 match e.code {
                     Unauthorized | PermissionDenied => {
@@ -372,9 +375,6 @@ impl SharedFolder {
                     _ => MobileError::Failed { reason: e.message },
                 }
             })?;
-            if snapshot.is_single_folder() {
-                snapshot.projects[0].name = self.name.clone();
-            }
             Ok(project_page(&format!("device:{}", self.device), snapshot))
         })
         .await

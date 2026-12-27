@@ -135,12 +135,7 @@ impl CloudChats {
     }
 
     fn key(binding: &po_client::cloud_access::account::model::Binding, project: &str) -> String {
-        format!(
-            "{}\n{}\n{}\n{project}",
-            binding.environment.api(),
-            binding.user,
-            binding.epoch
-        )
+        po_client::application::account::project_key(binding, project)
     }
 
     pub fn matches_project(&self, project: &str, cx: &App) -> bool {
@@ -446,12 +441,7 @@ impl ChatSessionIndex {
         let Some((broker, binding)) = account::broker_and_binding(cx) else {
             return;
         };
-        let key = format!(
-            "{}\n{}\n{}",
-            binding.environment.api(),
-            binding.user,
-            binding.epoch
-        );
+        let key = po_client::application::account::login_key(&binding);
         let client = Client::new(Arc::new(services::BrokerTransport {
             broker,
             binding,

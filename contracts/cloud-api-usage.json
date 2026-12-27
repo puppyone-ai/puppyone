@@ -101,7 +101,7 @@
       "method": "POST",
       "path": "/api/v1/auth/default-space",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:197"
+        "client/src/cloud_access/organizations/mod.rs:202"
       ]
     },
     {
@@ -115,7 +115,7 @@
       "method": "POST",
       "path": "/api/v1/auth/personal-space",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:201"
+        "client/src/cloud_access/organizations/mod.rs:206"
       ]
     },
     {
@@ -214,7 +214,7 @@
       "method": "GET",
       "path": "/api/v1/content/{param}/commit-detail",
       "sources": [
-        "client/src/cloud_access/history/mod.rs:147"
+        "client/src/cloud_access/history/mod.rs:149"
       ]
     },
     {
@@ -222,7 +222,7 @@
       "path": "/api/v1/content/{param}/commits",
       "sources": [
         "client/src/cloud_access/catalog/native.rs:18",
-        "client/src/cloud_access/history/mod.rs:136"
+        "client/src/cloud_access/history/mod.rs:138"
       ]
     },
     {
@@ -244,7 +244,7 @@
       "method": "GET",
       "path": "/api/v1/hosts/clients",
       "sources": [
-        "client/src/cloud_access/devices/clients.rs:58"
+        "client/src/cloud_access/devices/clients.rs:60"
       ]
     },
     {
@@ -258,7 +258,7 @@
       "method": "DELETE",
       "path": "/api/v1/hosts/clients/{param}",
       "sources": [
-        "client/src/cloud_access/devices/clients.rs:82"
+        "client/src/cloud_access/devices/clients.rs:84"
       ]
     },
     {
@@ -456,7 +456,7 @@
       "path": "/api/v1/organizations/",
       "sources": [
         "client/src/cloud_access/billing/mod.rs:662",
-        "client/src/cloud_access/organizations/mod.rs:187",
+        "client/src/cloud_access/organizations/mod.rs:192",
         "client/src/cloud_access/projects/publication/api.rs:323"
       ]
     },
@@ -486,7 +486,7 @@
       "method": "POST",
       "path": "/api/v1/organizations/{param}/invite",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:146"
+        "client/src/cloud_access/organizations/mod.rs:151"
       ]
     },
     {
@@ -500,21 +500,21 @@
       "method": "DELETE",
       "path": "/api/v1/organizations/{param}/members/{param}",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:171"
+        "client/src/cloud_access/organizations/mod.rs:176"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/organizations/{param}/members/{param}/role",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:161"
+        "client/src/cloud_access/organizations/mod.rs:166"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/{param}/ownership/transfer",
       "sources": [
-        "client/src/cloud_access/organizations/mod.rs:176"
+        "client/src/cloud_access/organizations/mod.rs:181"
       ]
     },
     {

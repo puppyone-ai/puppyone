@@ -111,3 +111,39 @@ impl Drop for ComputerAccess {
 #[cfg(test)]
 #[path = "../../../../tests/regression/computers/integration/po_client/application/computers/access.rs"]
 mod integration_tests;
+
+// Both local IPC and an admitted remote folder use this adapter. Chat
+// directory policy depends only on DirectoryPort, never on the connector.
+mod directory {
+    use crate::agent::contract::{
+        chat_directory::{ChatKey, DirectoryChanges, ProjectDirectory, ProjectEdit},
+        session_port::SessionPortError,
+    };
+    use crate::application::chat::directory::{DirectoryPort, DirectorySession};
+    use crate::server_access::agent::AgentClient;
+    use tokio::sync::watch::Receiver;
+
+    impl<'a> From<&'a AgentClient> for DirectorySession<'a> {
+        fn from(client: &'a AgentClient) -> Self {
+            Self(client)
+        }
+    }
+
+    impl DirectoryPort for AgentClient {
+        fn subscribe_projects(
+            &self,
+            home: bool,
+            edits: Vec<ProjectEdit>,
+        ) -> Result<(ProjectDirectory, Receiver<()>), SessionPortError> {
+            self.projects_for_grant(home, edits)
+        }
+
+        fn membership(
+            &self,
+            edits: Vec<(ChatKey, bool)>,
+            revision: i64,
+        ) -> Result<DirectoryChanges, SessionPortError> {
+            self.sync_local_directory(edits, revision)
+        }
+    }
+}

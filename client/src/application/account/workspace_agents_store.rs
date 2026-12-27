@@ -93,11 +93,7 @@ pub struct AgentsScope {
     pub client: Client,
 }
 
-/// `CloudWorkspaceHeaderTools`' scope: the API host, the account, its
-/// sign-in generation and the Project.
-pub fn scope_key(api: &str, user: &str, epoch: u64, project: &str) -> String {
-    format!("{api}\n{user}\n{epoch}\n{project}")
-}
+pub use super::project_key as scope_key;
 
 /// Blocking work requested by [`CloudAgentsCore`].
 pub enum AgentsJob {

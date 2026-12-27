@@ -87,16 +87,9 @@ impl Sessions {
                 let result = cx
                     .background_executor()
                     .spawn(async move {
-                        // Commit explicit membership first, then subscribe before
-                        // the baseline read. A concurrent insert must not fall in a gap.
-                        if !batch.is_empty() {
-                            client.sync_local_directory(batch, revision)?;
-                        }
-                        let (index, watch) = client.projects_for_grant(true, projects)?;
-                        let changes = client.sync_local_directory(vec![], revision)?;
-                        Ok::<_, crate::agent::contract::session_port::SessionPortError>((
-                            changes, index, watch,
-                        ))
+                        po_client::application::chat::directory::sync_local(
+                            &client, batch, projects, revision,
+                        )
                     })
                     .await;
                 let Ok(watch) = this.update(cx, |s, cx| match result {

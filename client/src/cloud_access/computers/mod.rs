@@ -199,7 +199,7 @@ impl Client {
     }
 
     /// Best-effort hint channel. Never carries command text or authorization.
-    pub fn mobile_push(&self, signed_registration: serde_json::Value) -> Result<()> {
+    pub(crate) fn mobile_push(&self, signed_registration: serde_json::Value) -> Result<()> {
         self.transport.request(ApiRequest {
             method: Method::PUT,
             path: "/hosts/mobile-push".into(),

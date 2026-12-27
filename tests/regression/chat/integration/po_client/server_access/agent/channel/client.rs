@@ -853,6 +853,9 @@ fn unsupported_personal_directory_is_visible_and_retried_without_downgrading() {
     assert_eq!(port.projects(vec![]).unwrap_err().code, SessionPortErrorCode::PermissionDenied);
     // A workspace snapshot must not replace a computer's groups, either.
     assert_eq!(port.projects_for_grant(true, vec![]).unwrap_err().code, SessionPortErrorCode::PermissionDenied);
-    assert_eq!(port.projects_for_grant(false, vec![]).unwrap().0.sessions[0].id, "s");
+    let grant = crate::application::chat::directory::DirectoryGrant::Folder("Shared".into());
+    let (index, _) = grant.subscribe(&port, vec![]).unwrap();
+    assert_eq!(index.sessions[0].id, "s");
+    assert_eq!(index.projects[0].name, "Shared");
     assert_eq!(host.0.load(Ordering::SeqCst), 4);
 }

@@ -112,3 +112,18 @@ fn selecting_another_space_or_signing_in_again_retires_all_existing_actions() {
     assert!(next.apply(Change::Remove("bob".into())).is_err());
     assert!(server.lock().unwrap().writes.is_empty());
 }
+
+#[test]
+fn plan_changes_require_a_live_owner_and_the_same_uninterrupted_selection() {
+    let (broker, server, mut store) = fixture();
+    let space = roster(&broker, &store).space;
+    server.lock().unwrap().owner = false;
+    assert!(space.renewal(false, "unused".into()).is_err());
+    server.lock().unwrap().owner = true;
+    let key = store.authority().unwrap().to_owned();
+    assert!(store.select_organization(&key, "two"));
+    assert!(store.select_organization(&key, "one"));
+    assert!(space.billing_portal("unused".into()).is_err());
+    assert!(space.plan_operations().is_err());
+    assert!(server.lock().unwrap().writes.is_empty());
+}

@@ -261,13 +261,18 @@ INTERNAL_CLOUD_OPERATIONS = {
         "add_project_member", "remove_project_member",
     ),
     "projects/publication/git.rs": ("reviewed_remotes", "detach"),
-    "computers/mod.rs": ("server_chat_page", "list_server_chat_sessions"),
+    "computers/mod.rs": ("server_chat_page", "list_server_chat_sessions", "mobile_push"),
     "computers/sandbox.rs": ("fetch_project_sandbox", "update_project_sandbox", "fetch"),
     "devices/clients.rs": ("list", "revoke"),
     "history/native.rs": ("read_page", "read_detail"),
     "organizations/mod.rs": (
         "create_space", "rename_space", "members", "invite",
         "set_member_role", "remove_member", "transfer_ownership",
+    ),
+    "billing/mod.rs": (
+        "access", "summary", "usage", "change_add_on", "operations", "operation",
+        "quote_plan", "quote_seats",
+        "checkout", "apply", "stop_renewal", "resume_renewal", "portal",
     ),
     "presence.rs": ("heartbeat",),
     "repository.rs": ("authorize",),
@@ -276,10 +281,22 @@ INTERNAL_CLOUD_OPERATIONS = {
 }
 
 
+INTERNAL_SERVER_OPERATIONS = {
+    "agent/channel/client.rs": ("projects", "projects_for_grant", "sync_local_directory"),
+}
+
+
 def exposed_operations(root: Path) -> list[str]:
     problems = []
-    for rel, names in INTERNAL_CLOUD_OPERATIONS.items():
-        file = root / "client/src/cloud_access" / rel
+    modules = {
+        "cloud_access": INTERNAL_CLOUD_OPERATIONS,
+        "server_access": INTERNAL_SERVER_OPERATIONS,
+    }
+    for file, names in (
+        (root / "client/src" / module / rel, names)
+        for module, operations in modules.items()
+        for rel, names in operations.items()
+    ):
         if not file.is_file():
             continue
         source = rust_paths.strip(file.read_text(encoding="utf-8"))

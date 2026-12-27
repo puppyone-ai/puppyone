@@ -262,13 +262,7 @@ impl OrganizationStore {
 
     /// `[api, user, instance, epoch]`: one sign-in authority.
     pub fn authority_key(binding: &Binding) -> String {
-        serde_json::json!([
-            binding.environment.api(),
-            binding.user,
-            binding.instance,
-            binding.epoch
-        ])
-        .to_string()
+        super::login_key(binding)
     }
 
     /// Convenience wrapper over [`Self::ensure`] for a `(Broker, Binding)` pair.

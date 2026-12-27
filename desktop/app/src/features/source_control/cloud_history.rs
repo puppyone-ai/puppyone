@@ -163,19 +163,14 @@ impl Scope {
     fn current(project: &str, cx: &App) -> Option<Self> {
         let (broker, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
         Some(Self {
-            namespace: format!(
-                "{}\n{}\n{}\n",
-                binding.user,
-                binding.epoch,
-                binding.environment.api()
-            ),
+            namespace: po_client::application::account::login_key(&binding),
             project: project.to_owned(),
             broker,
             binding,
         })
     }
     fn key(&self) -> String {
-        format!("{}{}", self.namespace, self.project)
+        po_client::application::account::project_key(&self.binding, &self.project)
     }
     fn resource(&self, resource: &str) -> String {
         format!("{}\nlatest\n{resource}", self.key())

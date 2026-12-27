@@ -601,7 +601,7 @@ impl AgentClient {
 
     /// Register the invalidation listener before requesting page one, including on reconnect.
     /// An unsupported directory is an error, never an invitation to query list_sessions.
-    pub fn projects(
+    pub(crate) fn projects(
         &self,
         edits: Vec<ProjectEdit>,
     ) -> Result<(ProjectDirectory, tokio::sync::watch::Receiver<()>), SessionPortError> {
@@ -616,7 +616,7 @@ impl AgentClient {
 
     /// The catalog is an expectation, not authority. Only the Server selects
     /// the actual scope. Never paint a wrong-scope reply as an empty computer.
-    pub fn projects_for_grant(
+    pub(crate) fn projects_for_grant(
         &self,
         is_home: bool,
         edits: Vec<ProjectEdit>,
@@ -637,7 +637,7 @@ impl AgentClient {
         Ok(result)
     }
 
-    pub fn sync_local_directory(
+    pub(crate) fn sync_local_directory(
         &self,
         edits: Vec<(ChatKey, bool)>,
         after: i64,

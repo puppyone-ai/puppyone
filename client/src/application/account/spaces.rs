@@ -1,5 +1,7 @@
 //! Organization actions. Membership, roster and access must describe the
 //! same login and selected organization. Cloud still authorizes every write.
+mod plan;
+
 use super::organizations_store::OrganizationStore;
 use crate::cloud_access::{
     account::{Broker, model::Binding},
