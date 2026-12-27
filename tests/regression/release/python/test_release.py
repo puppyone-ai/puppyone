@@ -96,8 +96,7 @@ class ReleaseIdentityTest(unittest.TestCase):
         self.assertIn(env, compile_job)
         for name in ('desktop-stable-release.yml', 'desktop-internal-build.yml'):
             text = (workflows / name).read_text()
-            self.assertIn('personal_computers:\n        description:', text)
-            self.assertIn('type: boolean\n        default: false', text.split('personal_computers:', 1)[1].split('\n\n', 1)[0])
+            self.assertRegex(text, r'(?m)^      personal_computers:\n        description: .+\n        type: boolean\n        default: true$')
             components = text.split('uses: ./.github/workflows/desktop-compile-component.yml')[1:]
             self.assertEqual(len(components), 4)
             for call in components:
