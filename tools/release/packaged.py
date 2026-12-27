@@ -47,12 +47,12 @@ def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.v
     if tag is not None:
         identity.check_release_tag(build_info, tag)
 
-    computer = contents / 'MacOS/computer'
+    computer = contents / 'MacOS/puppyone'
     if not computer.is_file() or not computer.stat().st_mode & 0o111:
-        raise ValueError('Missing executable Computer CLI')
+        raise ValueError('Missing executable PuppyOne CLI')
     cli = subprocess.run([str(computer), '--version'], capture_output=True, text=True, timeout=15)
-    if cli.returncode or cli.stdout.strip() != f'computer {version}':
-        raise ValueError('Computer CLI version does not match Desktop')
+    if cli.returncode or cli.stdout.strip() != f'puppyone {version}':
+        raise ValueError('PuppyOne CLI version does not match Desktop')
 
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
     expected = {

@@ -11,6 +11,8 @@ pub mod build_identity;
 pub mod cancellation;
 pub mod capabilities;
 pub mod cli_control;
+#[cfg(target_os = "macos")]
+pub mod cli_path;
 pub mod clipboard;
 pub mod connectivity;
 pub mod conventions;

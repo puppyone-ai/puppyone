@@ -144,7 +144,9 @@ def render_nsis(out_script, *, release, policy, stage_dir, out_installer, templa
     `release\\release\\stage` there."""
     stage_dir = Path(stage_dir).resolve()
     out_installer = Path(out_installer).resolve()
+    cli_script = (NSIS_TEMPLATE.parent / 'cli-path.ps1').resolve()
     header = '\n'.join([
+        f'!define CLI_PATH_SCRIPT "{_nsis_escape(cli_script)}"',
         f'!define PRODUCT_NAME "{_nsis_escape(policy["name"])}"',
         f'!define PRODUCT_ID "{_nsis_escape(policy["id"])}"',
         f'!define PRODUCT_VERSION "{_nsis_escape(release["version"])}"',
@@ -171,7 +173,7 @@ def stage(stage_dir, binary, release, cloud, policy, *, pdfium=None, resources=N
 
     exe_dst = stage_dir / EXECUTABLE
     shutil.copy2(binary, exe_dst)
-    bundle.stage_computer(binary, stage_dir)
+    bundle.stage_cli(binary, stage_dir)
 
     pdfium_path = Path(pdfium) if pdfium is not None else (ROOT / 'vendor/pdfium/bin/pdfium.dll')
     if pdfium_path.is_file():
@@ -334,7 +336,7 @@ def package(args):
         creative_sdk.detach(stage_dir, out)
     if signing['signing']:
         sign_binary(stage_dir / EXECUTABLE, signing['signing'])
-        sign_binary(stage_dir / 'computer.exe', signing['signing'])
+        sign_binary(stage_dir / 'puppyone.exe', signing['signing'])
 
     portable = archive_zip(stage_dir, portable_zip)
     nsi_script = render_nsis(

@@ -109,7 +109,7 @@ def stage_appdir(appdir, binary, release, cloud, policy, *, pdfium=None):
     exe_dst = bin_dir / EXECUTABLE
     shutil.copy2(binary, exe_dst)
     _make_executable(exe_dst)
-    bundle.stage_computer(binary, bin_dir)
+    bundle.stage_cli(binary, bin_dir)
 
     pdfium_path = Path(pdfium) if pdfium is not None else (ROOT / 'vendor/pdfium/lib/libpdfium.so')
     if pdfium_path.is_file():
@@ -132,7 +132,7 @@ def stage_appdir(appdir, binary, release, cloud, policy, *, pdfium=None):
         '#!/bin/sh\n'
         'HERE="$(dirname "$(readlink -f "$0")")"\n'
         'export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n'
-        'if [ "$1" = "--computer" ]; then shift; exec "${HERE}/usr/bin/computer" "$@"; fi\n'
+        'if [ "$1" = "--cli" ]; then shift; exec "${HERE}/usr/bin/puppyone" "$@"; fi\n'
         f'exec "${{HERE}}/usr/bin/{EXECUTABLE}" "$@"\n',
         encoding='utf-8',
     )
@@ -160,7 +160,7 @@ def stage_deb_root(deb_root, binary, release, cloud, policy, *, deb_arch='amd64'
     exe_dst = bin_dir / EXECUTABLE
     shutil.copy2(binary, exe_dst)
     _make_executable(exe_dst)
-    bundle.stage_computer(binary, bin_dir)
+    bundle.stage_cli(binary, bin_dir)
 
     pdfium_path = Path(pdfium) if pdfium is not None else (ROOT / 'vendor/pdfium/lib/libpdfium.so')
     if pdfium_path.is_file():
