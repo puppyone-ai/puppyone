@@ -635,14 +635,15 @@ impl ComposerView {
         let view = self.data.clone();
         let t_ = cx.palette();
         let a = AgentTheme::new(&t_);
-        let leading = self.render_leading(&view, &a, cx);
-        let primary = self.render_primary_action(&view, &a, cx);
-        let unified_control = self.render_unified_control(&view, window, cx);
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
+        let inline_reply = self.inline_reply();
+        let reply_edge = inline_reply.then(|| a.composer_edge(focused));
+        let leading = self.render_leading(&view, reply_edge, cx);
+        let primary = self.render_primary_action(&view, &a, reply_edge, cx);
+        let unified_control = self.render_unified_control(&view, window, cx);
         let visual = self.render_visual_attachments(window, cx);
         let has_visual = visual.is_some();
         let commands = self.render_commands(cx);
-        let inline_reply = self.inline_reply();
         let slots = ComposerSlots {
             inks: crate::features::ui_templates::inks(&t_),
             focused,

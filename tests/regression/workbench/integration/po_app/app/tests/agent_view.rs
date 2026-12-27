@@ -3484,6 +3484,7 @@ fn agent_sidebar_settings_reaches_appearance_without_an_account(cx: &mut TestApp
         let settings = cx.debug_bounds("agent-sidebar-settings").unwrap();
         let login = cx.debug_bounds("agent-sidebar-sign-in").unwrap();
         assert!(login.right() <= settings.left(), "{layout:?}");
+        assert!(settings.left() - login.right() <= px(6.), "{layout:?}");
         assert!(settings.bottom() <= cx.update(|w, _| w.viewport_size().height));
         assert!(login.bottom() <= cx.update(|w, _| w.viewport_size().height));
     }
@@ -3632,12 +3633,13 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
         .debug_bounds("agent-sidebar-rail-header-os-local")
         .unwrap();
     assert_eq!(avatar.center().x, os.center().x);
-    let account_name = cx.debug_bounds("agent-sidebar-account-name").unwrap();
-    let machine_name = cx.debug_bounds("agent-sidebar-rail-header-title").unwrap();
-    assert_eq!(account_name.left(), machine_name.left());
+    assert_eq!(avatar.center(), account_row.center());
+    assert!(cx.debug_bounds("agent-sidebar-account-name").is_none());
     let settings_btn = cx
         .debug_bounds("agent-sidebar-settings")
         .expect("Settings button sits directly beside the account trigger in the footer");
+    assert_eq!(account_row.size, settings_btn.size);
+    assert!(settings_btn.left() - account_row.right() <= px(6.));
     assert!(
         account_row.right() <= settings_btn.left(),
         "Settings sits to the right of the account trigger: account={account_row:?}, settings={settings_btn:?}"
@@ -7134,7 +7136,7 @@ fn selected_computer_keeps_home_chats_and_flat_path_and_saved_groups(cx: &mut Te
     assert_eq!(add.center().x, pencil.center().x);
     assert_eq!(
         cx.debug_bounds("agent-sidebar-settings").unwrap().center().x,
-        pencil.center().x
+        cx.debug_bounds("agent-sidebar-rail-header-os-local").unwrap().center().x
     );
     let count = cx.debug_bounds("agent-sidebar-group-count-home").unwrap();
     assert!(count.left() >= label.right() && count.left() - label.right() <= px(8.));
