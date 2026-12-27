@@ -70,14 +70,11 @@ impl<T: Clone + 'static> Store<T> {
     /// `activateSession`: another namespace drops every snapshot and
     /// cancels every read of the old one.
     fn activate(&mut self, namespace: &str) {
-        self.cache.activate(namespace);
-        self.flights.retain(|key, flight| {
-            let keep = key.starts_with(namespace);
-            if !keep {
+        if self.cache.activate(namespace) {
+            for (_, flight) in self.flights.drain() {
                 flight.cancel.cancel();
             }
-            keep
-        });
+        }
     }
     /// `acquire`: the cached snapshot (stale allowed) and the flight for
     /// `key`, joining one in progress or starting `read`.
@@ -153,7 +150,7 @@ impl Global for Repository {}
 /// What the open view reads for: the identity it was opened under.
 #[derive(Clone)]
 struct Scope {
-    /// Account namespace (user, session generation, API).
+    /// Account namespace (API, user, broker instance, login generation).
     namespace: String,
     project: String,
     broker: Arc<Broker>,

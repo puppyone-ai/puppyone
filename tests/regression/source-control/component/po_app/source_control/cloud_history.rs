@@ -407,3 +407,22 @@ fn flights_are_shared_released_and_settled_once() {
     store.settle(&e.key, e.id, &Err(Failure::Auth(AuthError::Http(409))));
     assert!(Failure::Auth(AuthError::Http(409)).restarts());
 }
+
+#[test]
+fn opaque_resource_keys_share_only_within_one_login() {
+    let mut store: Store<u32> = Store::new();
+    let mut next = 0;
+    let key = "resource".to_owned();
+    let first = store.acquire("one", key.clone(), &mut next, |_| Task::ready(Ok(7)));
+    let cancel = store.flights[&key].cancel.clone();
+    let shared = store.acquire("one", key.clone(), &mut next, |_| unreachable!("duplicate"));
+    assert_eq!(first.id, shared.id);
+    assert!(cancel.check().is_ok());
+    let other = store.acquire("two", key.clone(), &mut next, |_| Task::ready(Ok(8)));
+    assert!(cancel.check().is_err());
+    assert_ne!(other.id, first.id);
+    store.settle(&key, first.id, &Ok(7));
+    assert!(store.cache.read(&key, Instant::now()).is_none());
+    store.settle(&key, other.id, &Ok(8));
+    assert_eq!(store.cache.read(&key, Instant::now()), Some((8, true)));
+}
