@@ -1100,6 +1100,7 @@
   "native.workspace.readOnly": "Die Datei ist schreibgeschützt. Deine Änderungen wurden nicht verworfen.",
   "native.workspace.regularOnly": "Nur normale Dateien können bearbeitet werden; symbolische Links und Geräte werden nicht unterstützt.",
   "native.workspace.relativeOnly": "Nur ein relativer Pfad im geöffneten Ordner ist zulässig.",
+  "native.workspace.remoteFileUnsupported": "Auf dem anderen Computer sind nur reguläre Dateien bis {limit} MiB verfügbar. Dateien mit mehreren Hardlinks sind ausgeschlossen.",
   "native.workspace.singleFilename": "Ein einzelner Dateiname ist erforderlich.",
   "native.workspace.symlinkCopy": "Symbolische Links können nicht kopiert werden.",
   "native.workspace.symlinkImport": "Symbolische Links können nicht importiert werden.",

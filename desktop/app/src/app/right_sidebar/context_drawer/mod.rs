@@ -614,8 +614,13 @@ impl ContextDrawer {
         let relative = docs
             .loading_active_pane()
             .map(|(p, _)| p)
-            .or_else(|| docs.opened().map(|(_, p)| p))?;
-        (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf())
+            .or_else(|| docs.opened().map(|(_, p)| p))
+            .map(PathBuf::from)
+            .or_else(|| {
+                docs.read_failure(docs.active_slot())
+                    .map(|failure| failure.path)
+            })?;
+        (!relative.as_os_str().is_empty()).then_some(relative)
     }
 }
 

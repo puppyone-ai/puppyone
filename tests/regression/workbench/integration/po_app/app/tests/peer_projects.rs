@@ -1214,3 +1214,65 @@ fn retained_snapshots_never_wait_for_an_unresponsive_remote_server() {
     assert!(seen.try_recv().is_err(), "only one discovery per cold port");
     unsubscribe();
 }
+
+#[test]
+fn browsing_a_peer_does_not_read_its_first_file_and_manual_refusals_stay_in_the_pane() {
+    use po_client::server_access::{
+        connections::ServerConnections, files::Opened, protocol::MAX_FILE_BYTES,
+    };
+    use po_file_bench::{documents::Intent, file_bench::workbench::runtime::Runtime};
+    use po_server_runtime::testing::{ACCOUNT, DEVICE, FOLDER, fake};
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let name = "NTUSER.DAT";
+    std::fs::File::create(root.join(name))
+        .unwrap()
+        .set_len(MAX_FILE_BYTES + 1)
+        .unwrap();
+    std::fs::write(root.join("notes.txt"), "notes").unwrap();
+    let mut files = Runtime::default();
+    files.starting_file = true;
+    let wake = Default::default();
+    files.open_device(
+        ServerConnections::new(fake(root)),
+        Opened {
+            api: "https://api.puppyone.ai/api/v1".into(),
+            account: ACCOUNT.into(),
+            device: DEVICE.into(),
+            folder: FOLDER.into(),
+            name: "Home".into(),
+            computer_name: "Office PC".into(),
+            writable: true,
+        },
+        &wake,
+    );
+    let settle = |files: &mut Runtime| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            files.poll(&wake);
+            assert!(files.error.is_none(), "window dialog: {:?}", files.error);
+            if !files.busy() {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    settle(&mut files);
+    // The startup decision runs on the poll following workspace attachment.
+    settle(&mut files);
+    assert!(files.workspace.is_some());
+    assert_eq!(files.retained_slots(), [0]);
+
+    files.begin(Intent::OpenFile(name.into()), &wake);
+    settle(&mut files);
+    let failure = files.read_failure(files.active_slot()).unwrap();
+    assert_eq!(failure.path, std::path::Path::new(name));
+    assert!(failure.error.contains(&(MAX_FILE_BYTES / (1024 * 1024)).to_string()));
+    assert!(!failure.error.contains("unsupported_file"));
+    files.begin(Intent::OpenFile("notes.txt".into()), &wake);
+    settle(&mut files);
+    assert_eq!(files.opened().unwrap().1, std::path::Path::new("notes.txt"));
+}

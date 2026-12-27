@@ -1100,6 +1100,7 @@
   "native.workspace.readOnly": "El archivo es de solo lectura. Tus cambios no se han descartado.",
   "native.workspace.regularOnly": "Solo se pueden editar archivos normales; no se admiten enlaces simbólicos ni dispositivos.",
   "native.workspace.relativeOnly": "Solo se permite una ruta relativa dentro de la carpeta abierta.",
+  "native.workspace.remoteFileUnsupported": "El otro equipo solo admite archivos normales de hasta {limit} MiB. Se excluyen los archivos con varios enlaces físicos.",
   "native.workspace.singleFilename": "Se necesita un único nombre de archivo.",
   "native.workspace.symlinkCopy": "No se pueden copiar enlaces simbólicos.",
   "native.workspace.symlinkImport": "No se pueden importar enlaces simbólicos.",

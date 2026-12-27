@@ -1100,6 +1100,7 @@
   "native.workspace.readOnly": "ファイルは読み取り専用です。編集内容は破棄されていません。",
   "native.workspace.regularOnly": "編集できるのは通常のファイルのみです。シンボリックリンクとデバイスには対応していません。",
   "native.workspace.relativeOnly": "開いているフォルダ内の相対パスのみ使用できます。",
+  "native.workspace.remoteFileUnsupported": "他のコンピュータでアクセスできるのは {limit} MiB 以下の通常ファイルのみです。ハードリンクが複数あるファイルは対象外です。",
   "native.workspace.singleFilename": "単一のファイル名が必要です。",
   "native.workspace.symlinkCopy": "シンボリックリンクはコピーできません。",
   "native.workspace.symlinkImport": "シンボリックリンクは取り込めません。",
