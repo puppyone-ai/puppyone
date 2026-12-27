@@ -490,7 +490,6 @@ impl AgentBench {
                 let name = if let Some(id) =
                     session_id.filter(|id| chat_header && !id.trim().is_empty())
                 {
-                    let title_hover = SharedString::from(format!("pane-title-{group}"));
                     let copied = self
                         .copied_chat
                         .as_ref()
@@ -514,8 +513,7 @@ impl AgentBench {
                         s.copy_chat_id(tab, &id, cx);
                     }));
                     // Reserve the button so hovering never changes where the title truncates.
-                    name.group(title_hover.clone())
-                        .flex()
+                    name.flex()
                         .flex_row()
                         .items_center()
                         .gap(px(visuals::spacing().tight))
@@ -524,7 +522,7 @@ impl AgentBench {
                             div()
                                 .flex_none()
                                 .when(!copied, |d| {
-                                    d.invisible().group_hover(title_hover, |d| d.visible())
+                                    d.invisible().group_hover(hover_group.clone(), |d| d.visible())
                                 })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(copy),
