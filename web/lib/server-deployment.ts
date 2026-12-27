@@ -16,12 +16,15 @@ function project(base: string, status: number, body: string): DeploymentSnapshot
   return result ? JSON.parse(result) : null;
 }
 
-export async function getServerDeployment(): Promise<DeploymentSnapshot | null> {
+export async function getServerDeployment(phase: 'render' | 'refresh' = 'render'): Promise<DeploymentSnapshot | null> {
   try {
     // Only the configured backend. No incoming cookies, headers or credential forwarding.
     const base = getServerApiBaseUrl();
+    // Keep the first paint bounded. Background discovery can tolerate a slower
+    // connection without delaying the page or exhausting the browser's request budget.
+    const timeout = phase === 'render' ? 3_000 : 10_000;
     const result = await fetch(new URL('/.well-known/puppyone', base), {
-      cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(3000),
+      cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(timeout),
     });
     if (result.status === 200) return project(base, result.status, await result.text());
     await result.body?.cancel();

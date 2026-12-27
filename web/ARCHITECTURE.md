@@ -56,6 +56,7 @@ DeploymentProvider → Application · directoryOwners
 
 - 原生和 Web 共用 `shared/rust/contracts/src/cloud/deployment.rs` 解析能力。Rust Application 的 `ComputerDirectories` 分别判定两个目录。平台的灰度开关可以进一步收窄范围。本机是否允许入站访问不影响查询。
 - Next 只向已配置的后端读取公开文档，不转发登录信息，不接受跳转。只有两个内置 HTTPS API 的发现端点返回 404 时，才使用原生客户端的旧版默认值。其他失败返回 503。已收到明确配置的页面拒绝回退到旧版默认值。
+- 首屏读取配置最多等待 3 秒。独立的 `/api/deployment` 请求最多等待上游 10 秒，让慢连接可以恢复。页面保持可见且联网时，连续失败由 SWR 逐步延长重试间隔，成功后停止错误重试。用户也可直接重试。
 - 浏览器用同一份 WASM 复核刷新结果。处于旧版兼容状态的页面每分钟复查，收到明确配置后停止轮询。首次失败显示重试，刷新失败保留上次成功的配置并提示。服务关闭目录、目录查询失败、成功返回空列表分别展示。用户身份、组织授权和具体操作准入仍由相应服务核验。
 - `tests/ade/directory-discovery.test.tsx` 从部署响应验证到已登录侧栏。`node scripts/test-deployment-runtime.mjs` 验证独立生产包中服务端 WASM、配置读取和恢复。
 
