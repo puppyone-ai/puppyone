@@ -43,6 +43,8 @@ function waitingForCatalog(runtime: Runtime) {
 
 function resolveEntry(runtime: Runtime, personalComputers: PersonalComputerRow[], choice: ReturnType<typeof useChoice>) {
   const { machines, catalogSettled, personalComputersFailed, libraryState, machinesError } = runtime;
+  // No catalog verdict yet. Keep the saved target, but let the user see and retry the error.
+  if (runtime.discoveryFailed) return {};
   const { preferred, restoring } = choice;
   const device = personalComputers.find(item => 'device:' + item.deviceId === preferred);
   // Prepare a remembered device in parallel with the initial project query.

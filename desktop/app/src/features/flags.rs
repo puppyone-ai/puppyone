@@ -17,6 +17,7 @@
 use crate::features::cloud::account::capabilities;
 use crate::features::settings::PreferencesStore;
 use gpui::{App, Entity};
+use po_client::application::deployment::ComputerDirectories;
 
 pub fn account_available(cx: &App) -> bool {
     crate::features::cloud::account::available(cx)
@@ -29,7 +30,7 @@ pub fn payments_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> boo
         && preferences.read(cx).state.experimental.payments
 }
 pub fn cloud_compute_offered(cx: &App) -> bool {
-    capabilities(cx).cloud_computers
+    ComputerDirectories::offered(capabilities(cx)).cloud()
 }
 pub fn personal_screen_offered(cx: &App) -> bool {
     let caps = capabilities(cx);
@@ -38,7 +39,7 @@ pub fn personal_screen_offered(cx: &App) -> bool {
 pub fn cloud_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     let experimental = &preferences.read(cx).state.experimental;
     account_available(cx)
-        && capabilities(cx).cloud_computers
+        && cloud_compute_offered(cx)
         && (experimental.cloud_workspace || experimental.computer_mode)
 }
 pub fn cloud_screen_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
@@ -66,7 +67,9 @@ pub fn computer_mode_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -
 /// Account discovery does not require a running local Server, any folder,
 /// or the user's consent to receive connections on this computer.
 pub fn personal_computers_available(cx: &App) -> bool {
-    account_available(cx) && capabilities(cx).personal_computers && rollout(cx)
+    account_available(cx)
+        && ComputerDirectories::offered(capabilities(cx)).personal()
+        && rollout(cx)
 }
 
 #[cfg(not(test))]

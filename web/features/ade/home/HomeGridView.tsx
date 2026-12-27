@@ -1,7 +1,8 @@
 'use client';
 
-import { DeploymentFeature, useDeployment } from '@/contexts/Deployment';
-import { PersonalComputer, DirectoryRetry } from '../computer/PersonalComputer';
+import { DirectoryNotice, DirectoryRetry } from '../computer/DirectoryNotice';
+import { DeploymentFeature, useDeployment, useDirectoryStatus } from '@/contexts/Deployment';
+import { PersonalComputer } from '../computer/PersonalComputer';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGrid, List, Maximize2, Plus } from 'lucide-react';
@@ -247,6 +248,10 @@ function HomeGridEmptyOrRows({
   onRegisterGlass: (projectId: string, el: HTMLElement | null) => void;
 }) {
   const { t } = useAdeI18n();
+  const { state } = useDirectoryStatus();
+  const { cloudComputers } = useDeployment();
+  const { personalComputersFailed } = useAdeRuntime();
+  if (!machinesLoading && state !== 'ready' && machineRows.length === 0) return <DirectoryNotice />;
   if (machinesLoading && machineRows.length === 0) {
     return (
       <div className="ade-home-center-state">
@@ -265,6 +270,11 @@ function HomeGridEmptyOrRows({
     );
   }
   if (catalogSettled && machineRows.length === 0) {
+    // A personal inventory error has its own retry. It cannot prevent a
+    // confirmed empty Cloud directory from offering creation.
+    if (!cloudComputers) return personalComputersFailed ? null : (
+      <div className="ade-home-center-state">{t('sb.noMachines')}</div>
+    );
     return (
       <div className="ade-home-center-state">
         <h2 className="ade-home-empty-title">{t('home.emptyTitle')}</h2>

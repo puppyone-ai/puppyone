@@ -5,6 +5,7 @@ pub mod chat;
 pub mod computers;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod create_new;
+pub mod deployment;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod local_agent_ports;
 #[cfg(not(target_arch = "wasm32"))]

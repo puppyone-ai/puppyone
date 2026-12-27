@@ -194,7 +194,7 @@ pub(crate) fn clear(shared: &Shared) {
 
 pub(crate) fn refresh(shared: &Arc<Shared>) {
     let Some(binding) = binding(shared) else { return };
-    if !shared.capabilities().cloud_computers {
+    if !shared.directories().cloud() {
         let mut state = shared.places();
         state.generation += 1;
         state.spaces.clear();
@@ -336,7 +336,7 @@ pub(crate) fn create_computer(
     organization: Option<&str>,
 ) -> Result<String, crate::MobileError> {
     let failed = |reason: &str| crate::MobileError::Failed { reason: reason.into() };
-    if !shared.capabilities().cloud_computers {
+    if !shared.directories().cloud() {
         return Err(failed("Cloud computers are disabled on this deployment."));
     }
     let Some(binding) = binding(shared) else {

@@ -18,8 +18,8 @@ import React, {
 } from 'react';
 import { useTheme } from 'next-themes';
 import { ByoStore, ByoStoreContext } from '../byo/byoStore';
-import { usePersonalComputers } from './usePersonalComputers';
-import { authorizedComputers, buildMachineCatalog, type MachineRow } from './machineCatalog';
+import { useComputerCatalog } from './useComputerCatalog';
+import type { MachineRow } from './machineCatalog';
 import { MachineCreationController, type MachineCreateInput } from './machineCreation';
 import type { AdeHomeStore, AdeWorkspaceView, HomeDetailSurface, HomePresentationState } from './homeStore';
 import {
@@ -34,11 +34,8 @@ import { useAdeNavigation } from './useAdeNavigation';
 import { useAuth } from '@/contexts/AccountProvider';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { useCloudAppearanceSync } from './appearanceSync';
-import { refreshProjects, upsertProjectCache, useProjects } from '@/lib/hooks/useData';
-import {
-  deleteProject,
-  type ProjectInfo,
-} from '@/client/application/projects/catalog';
+import { refreshProjects } from '@/lib/hooks/useData';
+import { deleteProject } from '@/client/application/projects/catalog';
 import type { OrgMember, OrganizationInfo } from '@/client/application/projects/organizations';
 import type { AdeLibraryStore, AdeLibraryState } from './libraryStore';
 import type { AdeMachinePool, MachinePoolSnapshot } from './machinePool';
@@ -54,7 +51,7 @@ import type {
   SidebarStatusPriority,
   WorkbenchMemberPresence,
 } from '../types';
-import { adeT, useAdeI18n } from '../i18n';
+import { adeT } from '../i18n';
 
 export interface SpaceAccessInfo {
   orgId: string | null;
@@ -89,6 +86,7 @@ export interface AdeRuntimeContextValue {
   personalComputersLoading: boolean;
   machinesLoading: boolean;
   catalogSettled: boolean;
+  discoveryFailed: boolean;
   machinesError: string | null;
   refreshMachines: () => Promise<void>;
   activeMachine: CloudMachineCatalogItem | null;
@@ -193,22 +191,6 @@ function buildFallbackPresence(params: {
     activityBuckets: [],
     activeRuns: working ? 1 : 0,
   };
-}
-
-function useOrganizationProjects(org: OrganizationInfo | null, accountId: string | null) {
-  const { projects, isLoading, error, refresh } = useProjects(org?.id ?? null, accountId);
-  const visible = useMemo(
-    () => org && accountId ? authorizedComputers(projects, [org]) : [],
-    [accountId, org, projects],
-  );
-  // The response belongs to the original account and organization even if the
-  // user switched while the computer was booting.
-  const publishProject = useCallback((project: ProjectInfo) => {
-    if (!accountId || !org || project.org_id !== org.id) return;
-    void upsertProjectCache(org.id, project, accountId).catch(() => {});
-  }, [accountId, org]);
-
-  return { projects: visible, publishProject, isLoading, error, refresh };
 }
 
 function usePresenceHeartbeat(args: {
@@ -337,24 +319,6 @@ export function resolveSpaceAccess(
   };
 }
 
-function useVisibleCatalog({
-  projects, orgs, poolState, creation,
-}: {
-  projects: readonly ProjectInfo[];
-  orgs: readonly OrganizationInfo[];
-  poolState: MachinePoolSnapshot;
-  creation: AdeCreatingMachine | null;
-}) {
-  const personalLabel = useAdeI18n().t('sb.personal');
-  const { sessionsLoaded, sessionsLoading } = poolState;
-  return useMemo(
-    () => buildMachineCatalog({
-      projects, orgs, personalLabel, sessionsLoaded, sessionsLoading, creation,
-    }),
-    [projects, orgs, personalLabel, sessionsLoaded, sessionsLoading, creation],
-  );
-}
-
 function useAdeNotices() {
   const [notices, setNotices] = useState<AdeNotice[]>([]);
   const pushNotice = useCallback((message: string, tone: AdeNotice['tone'] = 'info') => {
@@ -449,21 +413,13 @@ export function AdeRuntimeProvider({
   initialSessionId?: string | null;
   children: ReactNode;
 }) {
-  const { personalComputers: personalEnabled, cloudComputers } = useDeployment();
+  const { cloudComputers } = useDeployment();
   const resolvedInitialView: AdeWorkspaceView = initialView ?? (initialProjectId ? 'computer' : 'home');
   const { session, userId, isAuthReady, signOut } = useAuth();
-  const { orgs, currentOrg, switchOrg, refreshOrgs, isLoading: orgsLoading, error: orgsError } =
-    useOrganization();
+  const organization = useOrganization();
+  const { orgs, currentOrg, switchOrg, refreshOrgs } = organization;
   const { resolvedTheme } = useTheme();
   const dark = resolvedTheme === 'dark';
-
-  const {
-    projects,
-    isLoading: projectsLoading,
-    error: projectsError,
-    refresh: refreshProjectList,
-    publishProject,
-  } = useOrganizationProjects(currentOrg, session && cloudComputers ? userId : null);
 
   // Scope stores by userId only so switching orgs/machines never wipes open streams/splits.
   const { library, pool, creations, home, screen } = useScopedAdeStores(userId, resolvedInitialView);
@@ -478,7 +434,6 @@ export function AdeRuntimeProvider({
     return controller;
   }, [creations, library, orgId, pool]);
   const catalog = useMemo(() => new ByoStore(project => pool.ensureAgentCompute(project)), [pool]);
-  useCloudAppearanceSync(library, projects);
 
   const accountLibrary = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot);
   const poolState = useSyncExternalStore(pool.subscribe, pool.getSnapshot, pool.getSnapshot);
@@ -503,19 +458,11 @@ export function AdeRuntimeProvider({
     setSearchRequestTick(t => t + 1);
   }, [library]);
 
-  const { personalComputers, failed: personalComputersFailed, loading: personalLoading, refresh: refreshComputers } =
-    usePersonalComputers(session && personalEnabled ? userId : null);
-  const { machines, machineRows: cloudRows } = useVisibleCatalog({
-    projects, orgs, poolState, creation: creatingMachine,
-  });
-  // A deep link may already render the named project. Publish its switcher
-  // separately, once the other source has rows (or confirms there are none).
-  const waitingForIcons = !overviewEnabled && personalLoading && !personalComputers.length && !!machines.length && !creatingMachine;
-  const machineRows = useMemo<MachineRow[]>(() => waitingForIcons ? [] : [
-    ...personalComputers.map(computer => ({ kind: 'personal' as const, key: `device:${userId}:${computer.deviceId}:${computer.registrationId}`, computer })),
-    ...cloudRows,
-  ], [cloudRows, personalComputers, userId, waitingForIcons]);
-  const catalogSettled = !projectsLoading && !orgsLoading;
+  const {
+    machines, machineRows, projects, personalComputersFailed, personalLoading,
+    discoveryFailed, catalogSettled, loading, machinesError, publishProject, refreshMachines, refreshProjectList,
+  } = useComputerCatalog(session ? userId : null, organization, poolState, creatingMachine);
+  useCloudAppearanceSync(library, projects);
   const visibleIds = useMemo(() => new Set(machines.map(m => m.id)), [machines]);
   const libraryState = useMemo(() => ({
     ...accountLibrary,
@@ -658,12 +605,6 @@ export function AdeRuntimeProvider({
     ],
   );
 
-  const refreshMachines = useCallback(async () => {
-    refreshComputers();
-    if (orgsError) await refreshOrgs();
-    else await refreshProjectList();
-  }, [refreshComputers, refreshProjectList, orgsError, refreshOrgs]);
-
   const deleteCloudMachine = useCallback(
     async (projectId: string) => {
       const targetOrgId = machines.find(m => m.id === projectId)?.orgId;
@@ -702,9 +643,10 @@ export function AdeRuntimeProvider({
       machineRows,
       personalComputersFailed,
       personalComputersLoading: personalLoading,
-      machinesLoading: !isAuthReady || !session || orgsLoading || projectsLoading || waitingForIcons,
+      machinesLoading: !isAuthReady || !session || loading,
+      discoveryFailed,
       catalogSettled: catalogSettled && !personalLoading,
-      machinesError: orgsError ?? projectsError ?? null,
+      machinesError,
       refreshMachines,
       activeMachine,
       activeCard,
@@ -744,10 +686,11 @@ export function AdeRuntimeProvider({
     }),
     [
       activeCard, activeMachine, catalogSettled, creatingMachine, currentOrg, dark, deleteCloudMachine,
+      discoveryFailed, loading, machinesError,
       dismissNotice, enterComputer, getIdentity, getMachineActivities, getMachineSummary, getPresence,
       getSessionStatus, getSpaceAccess, goHome, home, homeState, isAuthReady, library, libraryState,
       machines, machineRows, personalComputersFailed, personalLoading, newChatPickerOpen, newMachineOpen, cloudComputers, setNewMachineOpen, notices, openChatCard, openChatResource,
-      moveDraft, openNewChat, orgs, orgsError, orgsLoading, pool, poolState, projectsError, projectsLoading, waitingForIcons,
+      moveDraft, openNewChat, orgs, pool, poolState,
       pushNotice, refreshMachines, refreshOrgs, requestSidebarSearch, retryRouteSession, screen,
       screenState, creation, createMachine, searchRequestTick, session, settingsTab, signOut, switchOrg,
       userAvatarUrl, userEmail, userId, userName,

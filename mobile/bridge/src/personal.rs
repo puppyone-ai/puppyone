@@ -74,7 +74,7 @@ fn unavailable() -> MobileError {
 }
 
 pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerInfo>, MobileError> {
-    if !shared.capabilities().personal_computers {
+    if !shared.directories().personal() {
         return Ok(Vec::new());
     }
     let account = shared.broker.signed_in_binding().ok_or_else(unavailable)?;
@@ -171,7 +171,7 @@ pub(crate) fn snapshot(shared: &Arc<Shared>) -> MachineSnapshot {
     let binding = shared.broker.signed_in_binding();
     let access = shared.agents.current_access();
     let state = shared.places();
-    let enabled = shared.capabilities().personal_computers;
+    let enabled = shared.directories().personal();
     let personal = match (binding, access) {
         (Some(account), Some(access)) if enabled && state.belongs_to(&account) => {
             project(shared, &account, &access.servers, &state)

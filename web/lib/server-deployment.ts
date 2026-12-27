@@ -1,15 +1,31 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { discover_deployment, initSync } from '@/packages/client-wasm/client_core';
+import type { DeploymentSnapshot } from './deployment';
 import { getServerApiBaseUrl } from './server-env';
-import { readDeployment } from './deployment';
 
-export async function getServerDeployment() {
+let initialized = false;
+
+function project(base: string, status: number, body: string): DeploymentSnapshot | null {
+  if (!initialized) {
+    // The standalone server ships the exact module used by the browser.
+    initSync({ module: readFileSync(join(process.cwd(), 'packages/client-wasm/client_core_bg.wasm')) });
+    initialized = true;
+  }
+  const result = discover_deployment(base, status, body);
+  return result ? JSON.parse(result) : null;
+}
+
+export async function getServerDeployment(): Promise<DeploymentSnapshot | null> {
   try {
-    // Only the configured backend, no incoming cookies, headers or credential forwarding.
-    const endpoint = new URL('/.well-known/puppyone', getServerApiBaseUrl());
-    const result = await fetch(endpoint, {
+    // Only the configured backend. No incoming cookies, headers or credential forwarding.
+    const base = getServerApiBaseUrl();
+    const result = await fetch(new URL('/.well-known/puppyone', base), {
       cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(3000),
     });
-    if (!result.ok) return null;
-    return readDeployment(await result.json());
+    if (result.status === 200) return project(base, result.status, await result.text());
+    await result.body?.cancel();
+    return project(base, result.status, '');
   } catch {
     return null;
   }

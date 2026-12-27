@@ -1,11 +1,11 @@
 'use client';
 
+import { DirectoryNotice, DirectoryRetry } from '../computer/DirectoryNotice';
 import { DeploymentFeature } from '@/contexts/Deployment';
 import { overviewEnabled } from '../store/overview';
 import type { ComputerTarget } from '../computer/useComputerTarget';
 import { usePersonal } from '../personal/navigation';
 import { SidebarScroll } from './SidebarScroll';
-import { DirectoryRetry } from '../computer/PersonalComputer';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGrid, Plus, Search, SquarePen, X } from 'lucide-react';
@@ -197,7 +197,7 @@ function SidebarEmptyNotices({
 }) {
   const { t } = useAdeI18n();
   const { personalComputersLoading, personalComputersFailed } = useAdeRuntime();
-  if (machinesLoading && machinesCount === 0) {
+  if ((machinesLoading || personalComputersLoading) && machinesCount === 0) {
     return <AdeSidebarSkeleton />;
   }
   if (!machinesLoading && machinesError && machinesCount === 0) {
@@ -213,7 +213,7 @@ function SidebarEmptyNotices({
   if (!machinesLoading && !machinesError && machinesCount === 0) {
     return (
       <div className="ade-sidebar-empty">
-        {!personalComputersLoading && !personalComputersFailed && <span>{t('sb.noMachines')}</span>}
+        {!personalComputersFailed && <span>{t('sb.noMachines')}</span>}
         <DeploymentFeature name="cloudComputers">
           <button type="button" className="ade-inline-link" onClick={onNewMachine}>
             {t('sb.newMachinePlus')}
@@ -381,15 +381,17 @@ function SidebarScrollBody({
 
       <SidebarScroll scrollRef={scrollRef} sections={sections} onScroll={tree ? onScroll : undefined}>
         <DirectoryRetry />
-        <SidebarEmptyNotices
-          machinesCount={machineRows.length}
-          machinesLoading={machinesLoading}
-          machinesError={machinesError}
-          normalizedQuery={normalizedQuery}
-          hasAnySearchMatch={hasAnySearchMatch}
-          onRetry={() => void refreshMachines()}
-          onNewMachine={() => setNewMachineOpen(true)}
-        />
+        <DirectoryNotice>
+          <SidebarEmptyNotices
+            machinesCount={machineRows.length}
+            machinesLoading={machinesLoading}
+            machinesError={machinesError}
+            normalizedQuery={normalizedQuery}
+            hasAnySearchMatch={hasAnySearchMatch}
+            onRetry={() => void refreshMachines()}
+            onNewMachine={() => setNewMachineOpen(true)}
+          />
+        </DirectoryNotice>
 
         {sections && machineRows.length > 0 && (
           <SidebarSectionsLayout
@@ -628,7 +630,8 @@ export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
 
       {!personal && <HistoryStatus />}
 
-      {chosenLayout && !personal && <DirectoryRetry />}
+      {chosenLayout && <DirectoryNotice />}
+      {chosenLayout && <DirectoryRetry />}
       {chosenLayout === 'computer_grid' && (
         <SidebarComputerGridLayout
           {...sharedLayoutProps}

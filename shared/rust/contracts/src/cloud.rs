@@ -1,5 +1,7 @@
 //! Portable Cloud contract. Deciding whether a request can be replayed
 //! depends on its operation and idempotency key, never the UI or transport.
+pub mod deployment;
+
 use std::time::Duration;
 
 /// A request id accepted only as a plain token (`[A-Za-z0-9._:-]{1,128}`).

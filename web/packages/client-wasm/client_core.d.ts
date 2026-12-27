@@ -52,6 +52,8 @@ export class ScreenRecovery {
     transport(offer: string, webrtc_ready: boolean): string;
 }
 
+export function discover_deployment(base: string, status: number, raw: string): string | undefined;
+
 /**
  * A zero delay means the user must explicitly try again.
  */
@@ -71,6 +73,8 @@ export function personal_action(intent: string): string;
  * Receives an operation name and data, never an origin, protocol, or verb.
  */
 export function plan_operation(name: string, args: string, query: string): string;
+
+export function read_deployment_snapshot(raw: string): string | undefined;
 
 /**
  * A validated inventory can be shown for reselection after a hot unplug,
@@ -107,6 +111,7 @@ export interface InitOutput {
     readonly computerlist_retired: (a: number) => number;
     readonly computerlist_retryable: (a: number) => number;
     readonly computerlist_rows: (a: number, b: number) => void;
+    readonly discover_deployment: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly display_retry_delay_ms: (a: number, b: number) => number;
     readonly displayselection_confirm_session: (a: number, b: number, c: number, d: number) => void;
     readonly displayselection_control: (a: number) => number;
@@ -117,6 +122,7 @@ export interface InitOutput {
     readonly history_state: (a: number, b: number, c: number) => void;
     readonly personal_action: (a: number, b: number, c: number) => void;
     readonly plan_operation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly read_deployment_snapshot: (a: number, b: number, c: number) => void;
     readonly screen_inventory: (a: number, b: number, c: number) => void;
     readonly screenrecovery_after_loss: (a: number, b: number) => number;
     readonly screenrecovery_new: () => number;
