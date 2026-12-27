@@ -30,14 +30,22 @@ class Film{
   const div=(c,h='')=>{const d=document.createElement('div');d.className=c;d.innerHTML=h;root.appendChild(d);return d};
   this.veil=div('veil');this.hw=div('hw');this.words=div('words');this.pips=div('pips');div('lights','<i></i><i></i><i></i>');
   this.build();
-  root.onclick=e=>{const b=e.target.closest('[data-a]');b&&this.act(b.dataset.a,b.dataset.v)};
+  root.onclick=e=>{
+   const b=e.target.closest('[data-a]');
+   if(!b||b.disabled||this.dead)return;
+   const leaf=b.closest('.leaf');
+   if(leaf && leaf!==this.col?.el)return;
+   if(b.classList.contains('start')&&this.st.step!=='open')return;
+   if(b.dataset.a==='pip'&&!(this.st.step in PIP))return;
+   this.act(b.dataset.a,b.dataset.v)
+  };
   root.onkeydown=e=>{if(e.target.tagName==='INPUT'&&e.key==='Enter'){e.stopPropagation();if(e.target.dataset.k==='mail')this.act('add');else e.target.blur()}};
   root.oninput=e=>{if(e.target.dataset.k==='name')this.st.form.name=e.target.value};
   if(opt.from)this.jump(opt.from);
   if(this.st.step==='open'&&!opt.from)this.intro();else if(!opt.hold)this.go(this.st.step,1);
   if(!this.still){let last=performance.now();const loop=()=>{if(this.dead)return;const n=performance.now();this.frame(this.T+Math.min(.1,(n-last)/1000)*(opt.speed||1));last=n;requestAnimationFrame(loop)};loop()}
  }
- fresh(){return{step:'open',agents:[['claude','ready'],['codex','ready'],['antigravity','ready'],['cursor','signin']],more:['opencode','copilot','pi','hermes'],signed:false,other:false,cloud:null,from:'link',form:{k:'imacg3',c:'5c8a8a',name:'Bondi',ppl:[]}}}
+ fresh(){return{step:'open',agents:[],more:[],first:true,signed:false,other:false,cloud:null,from:'link',form:{k:'imacg3',c:'5c8a8a',name:'Bondi',ppl:[]}}}
  later(s,f){this.q.push({t:this.T+s,f})}
  on(h){return h===M?1:h===LAP?(this.st.other?1:0):h===CL?(this.st.cloud?1:0):0}
 
@@ -82,7 +90,7 @@ class Film{
   S('path',{d:rr(0,0,W,H,0),fill:'var(--canvas)'},pg);[0,1,2].forEach(i=>S('circle',{cx:20+i*12,cy:18,r:3.4,fill:'var(--i58)'},pg));put(pg,`M${sw} 0V${H}`,'--i58');
   const kind=(id,i)=>({claude:'doing',codex:'done',antigravity:'need'})[id]||['doing','done'][i%2];
   const rows=list.map(([id,st],i)=>{const q=grp(pg),y=36+i*43,ok=st==='ready',k=kind(id,i),hot=box(q,8,y,sw-16,39,7,null,'--sel');op(hot,0);op(pic(q,id,17,y+11,17),ok?1:.42);say(q,43,y+16.5,ok?t.job[id]:NAMES[id],{s:12.5,c:ok?'--tx':'--mut'});
-   say(q,43,y+31,ok?`${NAMES[id]} · ${t[k]}`:st==='none'?t.noinst:st==='signin'?t.notyet:st==='installed'||st==='unavailable'?t[st]:st==='signing'?t.signing:t.installing,{s:10.5,c:'--sub'});const ex=sw-23,ey=y+19.5;let spin;
+   say(q,43,y+31,ok?`${NAMES[id]} · ${t[k]}`:st==='none'?t.noinst:st==='signin'?t.notyet:t[st]?t[st]:st==='checking'?t.checking:t.installing,{s:10.5,c:'--sub'});const ex=sw-23,ey=y+19.5;let spin;
    if(ok&&k==='doing')spin=put(q,`M${ex} ${ey-5}A5 5 0 1 1 ${ex-5} ${ey}`,'--i154');else if(ok&&k==='done')glyph(q,'check',ex-6.5,ey-6.5,13,'--ok');else if(ok)S('circle',{cx:ex,cy:ey,r:3.6,fill:'var(--acc)'},q);return{q,hot,spin,ex,ey,id,ok,k}});
   const live=rows.filter(r=>r.ok),mx=sw,mw=W-sw,views=live.map(r=>{const q=grp(pg),v={q,r};pic(q,r.id,mx+16,12,15);say(q,mx+39,24,t.job[r.id],{s:12.5,w:500});const ask=t.jobQ[r.id]||t.job[r.id];pill(q,W-14-wide(ask,12.5)-24,52,ask,{s:12.5,p:12,r:11,f:'--bubble',w:400});
    const R=t.jobR[r.id],y=112;v.L=R?[]:[.78,.9,.66].map((f,i)=>[put(q,'M0 0','--i138'),y-4+i*19,(mw-40)*f]);if(R){v.a=say(q,mx+16,y,R[0],{s:12.5});const b=v.b=grp(q);if(r.k==='doing'){const ex=mx+22,ey=y+22;v.spin=put(b,`M${ex} ${ey-5}A5 5 0 1 1 ${ex-5} ${ey}`,'--i154');v.at=[ex,ey];say(b,mx+36,y+26.3,R[1],{s:12,c:'--mut'})}
@@ -129,7 +137,7 @@ class Film{
  shapeUp(){const f=this.st.step==='setup'?this.st.form:this.st.cloud||this.st.form,k=f.k+f.c+THEME,g=this.pick;if(g.key===k&&g.childNodes.length)return;g.key=k;g.innerHTML='';MARK[f.k].l.forEach(([d])=>S('path',{d,fill:'var(--canvas)'},g));MARK[f.k].l.forEach(([d])=>S('path',{d,class:'s',stroke:tint(f.c,dark()),style:'fill:var(--canvas);fill-rule:evenodd'},g))}
 
  /* ---------- words that fly with the board ---------- */
- write(step,k){if(this.col){this.old&&this.old.el.remove();this.old={el:this.col.el,d:{...this.cam},t0:this.T}}this.col=null;
+ write(step,k){if(this.col){this.old&&this.old.el.remove();this.col.el.inert=true;this.old={el:this.col.el,d:{...this.cam},t0:this.T}}this.col=null;
   if(!(step in PIP))return;const el=document.createElement('div');el.className='leaf';el.innerHTML=`<div class="col"><div>${this['col_'+step]()}</div></div>`;this.words.appendChild(el);this.col={el,d:camOf(AT[k]),pinned:false}}
  rewrite(){if(this.col)this.col.el.firstChild.firstChild.innerHTML=this['col_'+this.st.step]()}
  place(el,d){const c=this.cam,s=c.z/d.z;el.style.transform=`translate(${590-590*s+(d.x-c.x)*c.z}px,${380-380*s+(d.y-c.y)*c.z}px) scale(${s})`}
@@ -145,8 +153,7 @@ class Film{
   if(step==='open')run();
   else if(step==='agents'){const d=run();this.a0=this.T+d*.75}
   else if(step==='computers'){this.bub=this.T;const wait=near?.55:0,ride=()=>{const d=run({dur:2.9});this.ride=[this.T,d];this.later(d*.8,()=>{this.s0=this.T});this.later(d-.02,()=>{this.docked=1});this.later(d*.8+4.3,()=>{this.s1=this.T;this.fly('duo',{dur:1.9})})};wait?this.later(wait,ride):ride()}
-  else if(step==='wait'){const d=run();if(PREVIEW)this.later(d+1.3,()=>{s.signed=true;this.go(s.from)})}
-  else if(step==='link'){const d=run();if(PREVIEW&&!s.other)this.later(d+3.6,()=>{this.light(pts([0,0],[LAP.x,0],[LAP.x,LAP.y+LAP.hy]),1.1);this.later(.95,()=>{s.other=true;this.ink=this.T;this.rewrite();this.pipsUp();this.fly('got')})})}
+  else if(step==='wait'||step==='link')run();
   else if(step==='cloud'){const d=run();this.c0=this.c1=this.T+d*.62;this.later(d*.62,()=>this.shift())}
   else if(step==='setup')run();
   else if(step==='recap'){const d=run();if(s.other)this.light(pts([LAP.x,LAP.y],[LAP.x,0],[0,0]),.8,{wait:d-.35});if(s.cloud)this.light(pts([CL.x,CL.y],[CL.x,0],[0,0]),.8,{wait:d-.35});
@@ -162,13 +169,10 @@ class Film{
   else if(a==='pip')this.go(['agents',s.signed?'link':'computers','cloud'][v]);
   else if(a==='sign'){s.from=step==='cloud'?'setup':'link';this.go('wait')}
   else if(a==='new')this.go('setup');
-  else if(a==='create'){s.cloud={...s.form};this.go('recap')}
-  else if(a==='agent'){const g=s.agents.find(x=>x[0]===v),was=g[1];g[1]=was==='signin'?'signing':'installing';this.soft();this.later(1.5,()=>{g[1]='ready';this.soft()})}
-  else if(a==='get'){s.more=s.more.filter(x=>x!==v);const g=[v,'installing'];s.agents.push(g);this.soft();this.later(1.7,()=>{g[1]='ready';this.soft()})}
   else if(a==='copy'){this.copied=true;this.rewrite();this.later(1.6,()=>{this.copied=false;this.rewrite()})}
   else if(a==='shape'){const i=PICKS.indexOf(s.form.k),k=PICKS[(i+ +v+PICKS.length)%PICKS.length];if(MARK[s.form.k].n===s.form.name)s.form.name=MARK[k].n;s.form.k=k;this.shapeUp();this.rewrite()}
   else if(a==='color'){s.form.c=v;this.shapeUp();this.rewrite()}
-  else if(a==='add'){const q='[data-k=mail]',i=this.col.el.querySelector(q),m=(i.value||'').trim();if(/^\S+@\S+$/.test(m)&&s.form.ppl.length<3){s.form.ppl.push(m);this.people();this.rewrite();this.col.el.querySelector(q).focus()}else i.focus()}
+
  }
  repaint(){ // new language or theme: same moment, drawn again
   const s=this.st;this.crewKey='';this.appKey='';this.build();this.people();this.rewrite();this.pipsUp()}
@@ -176,19 +180,18 @@ class Film{
  pipsUp(){const s=this.st.step;this.pips.innerHTML=[0,1,2].map(i=>`<button data-a="pip" data-v="${i}" class="${PIP[s]===i?'on':''}" aria-label="${T().tabs[i+1]}"></button>`).join('');this.pips.style.pointerEvents=s in PIP?'':'none'}
  head(t,b){return`<h2>${t}</h2>${b?`<div class="say">${b}</div>`:''}`}
  btns(...b){return`<div class="acts">${b.map(([a,l,c])=>`<button class="btn ${c}" data-a="${a}">${l}</button>`).join('')}</div>`}
- col_agents(){const t=T(),s=this.st,none=!s.agents.length,top=['claude','codex','antigravity'];
+ col_agents(){const t=T(),s=this.st,none=!s.agents.length,top=s.more.slice(0,3);
   const end=(id,st)=>{
-   if(st==='ready'||st==='installed')return `<span class="end">${ic('check')}${t[st]}</span>`;
-   if(st==='signin'||st==='unavailable')return `<span class="end"><button class="btn small" data-a="agent" data-v="${id}">${t[st]}</button></span>`;
-   return `<span class="end"><i class="spin"></i>${st==='signing'?t.signing:t.installing}</span>`;
+   if(st==='ready')return `<span class="end">${ic('check')}${t[st]}</span>`;
+   if(st!=='installing'&&st!=='checking')return `<span class="end"><button class="btn small" data-a="agent" data-v="${id}">${t[st] || t.check}</button></span>`;
+   return `<span class="end"><i class="spin"></i>${st==='checking'?t.checking:t.installing}</span>`;
   };
   const row=(id,st)=>`<div class="row"><img class="logo ${st==='ready'?'':'off'}" src="${logo(id)}" alt=""><span class="nm">${NAMES[id]}</span>${end(id,st)}</div>`;
-  const get=id=>`<div class="row"><img class="logo" src="${logo(id)}" alt=""><span class="nm">${NAMES[id]}</span><span class="end"><button class="btn small" data-a="get" data-v="${id}">${t.install}</button></span></div>`;
+  const get=id=>`<div class="row"><img class="logo" src="${logo(id)}" alt=""><span class="nm">${NAMES[id]}</span><span class="end"><button class="btn small" data-a="get" data-v="${id}">${s.guided?.includes(id)?t.guide:t.install}</button></span></div>`;
   return this.head(t.aT,none||s.first?t.a0B:t.aB)+`<div class="rows">${s.first?top.map(id=>{const a=s.agents.find(x=>x[0]===id);return a?row(...a):get(id)}).join('')+s.agents.filter(a=>!top.includes(a[0])).map(a=>row(...a)).join(''):s.agents.map(a=>row(...a)).join('')}</div>`
-   +(s.more.length?`<div class="more"><span>${t.also}</span>${s.more.filter(id=>!s.first||!top.includes(id)).map(id=>`<button data-a="get" data-v="${id}" aria-label="${NAMES[id]}"><img src="${logo(id)}" alt=""><em>${NAMES[id]}</em></button>`).join('')}</div>`:'')
+   +(s.more.length>(s.first?top.length:0)?`<div class="more"><span>${t.also}</span>${s.more.filter(id=>!s.first||!top.includes(id)).map(id=>`<button data-a="get" data-v="${id}" aria-label="${NAMES[id]}"><img src="${logo(id)}" alt=""><em>${NAMES[id]}</em></button>`).join('')}</div>`:'')
    +this.btns(['next',none?t.later:t.next,none?'line':'solid'])}
  col_computers(){const t=T();return this.head(t.cT,'')+`<div class="pts">${t.pts.map(([i,n,d],k)=>`<div data-p="${k}">${ic(i)}<b>${n}</b><span>${d}</span></div>`).join('')}</div>`+this.btns(['sign',t.si,'solid'],['signup',t.su,'line'],['later',t.later,'ghost'])+`<div class="fine">${t.paid}</div>`}
- col_wait(){const t=T();return this.head(t.wT,t.wB)+`<div class="acts"><button class="btn line" data-a="reopen">${t.reopen}${ic('external-link')}</button><button class="btn ghost" data-a="back">${t.back}</button></div>`}
  col_link(){const t=T(),o=this.st.other,mk=(k,c)=>`<span style="width:20px;height:20px;flex:none;display:block">${markSvg(k,c,dark())}</span>`;
   return this.head(o?t.dT.replace('ThinkPad',()=>esc(this.st.peer||'ThinkPad')):t.lT,o?t.dB:t.lB)+`<div class="rows"><div class="row">${mk('macbook','5f6670')}<span class="nm">${t.mac}</span><span class="end">${ic('check')}${t.linked}</span></div>`
   +(o?`<div class="row">${mk('thinkpad','5d7d9c')}<span class="nm">${esc(this.st.peer||'ThinkPad')}</span>${this.st.peer?'':ic('os-win').replace('class="ic"','class="ic" style="width:12px;height:12px"')}<span class="end">${ic('check')}${t.linked}</span></div>`
@@ -199,9 +202,9 @@ class Film{
   return`<h2 class="plain">${t.nT}</h2><div class="pickr"><button data-a="shape" data-v="-1">${ic('chevron-left')}</button><span class="side">${markSvg(nb(-1),'5f6670',dark())}</span><span style="width:72px;height:72px;display:block">${markSvg(f.k,f.c,dark())}</span><span class="side">${markSvg(nb(1),'5f6670',dark())}</span><button data-a="shape" data-v="1">${ic('chevron-right')}</button></div>
   <input class="nameit" data-k="name" value="${esc(f.name)}" maxlength="24" aria-label="name"><div class="real">${MARK[f.k].real}</div>
   <div class="cols">${COLORS.map(c=>`<button data-a="color" data-v="${c}" class="${c===f.c?'on':''}" style="background:${tint(c,dark())}"></button>`).join('')}</div>
-  <div class="who">${t.who}<span class="ppl">${f.ppl.length?'':`<span style="margin-right:12px">${t.only}</span>`}${avatar(t.me,0)}${f.ppl.map((m,i)=>avatar(m[0].toUpperCase(),i+1)).join('')}</span></div>
+  <div class="who">${t.who}<span class="ppl">${f.ppl.length?'':`<span style="margin-right:12px">${t.only}</span>`}${avatar(t.me,0)}${f.ppl.map((m,i)=>`<button data-a="remove" data-v="${i}" title="${esc(t.remove+' '+m)}" aria-label="${esc(t.remove+' '+m)}">${avatar(m[0].toUpperCase(),i+1)}</button>`).join('')}</span></div>
   <div class="mailbox"><input data-k="mail" maxlength="254" placeholder="${t.mail}" type="text" spellcheck="false"><button class="btn small" style="box-shadow:none;color:var(--mut)" data-a="add">${t.add}</button></div>`
-  +this.btns(['create',t.create,'solid'],['back',t.back,'ghost'])+`<div class="fine">${t.nF}</div>`}
+  +this.btns(['create',f.ppl.length||!this.st.workspace?t.review:t.create,'solid'],['back',t.back,'ghost'])+`<div class="fine">${this.st.workspace?esc(this.st.workspace.name)+' · ':''}${t.nF}</div>`}
 
  /* ---------- every frame ---------- */
  tween(k,to,d=.6){const w=this.tweens[k]||(this.tweens[k]={v:to,a:to,b:to,t:-9});if(w.b!==to){w.a=w.v;w.b=to;w.t=this.T}return w.v=lerp(w.a,w.b,ramp(this.T,w.t,d))}
@@ -228,7 +231,7 @@ class Film{
   // names
   const label=(k,o,str)=>{const n=this.names[k];op(n.g,o);if(str&&n.s!==str){n.s=str;n.n.textContent=str}};const t=TEXT[LANG];label('mac',W<-50?1:ramp(T,3.2,.5));label('laptop',Math.max(lapOn,lapGhost)*wave(4.4),truth&&!s.other?t.other:(truth&&s.peer||'ThinkPad'));label('phone',Math.max(1-this.real,phg)*wave(3.4));label('cloud',Math.max(cloudOn,own)*wave(4.4)*Math.max(0,1-this.sky*2.5),step==='setup'?s.form.name:s.cloud&&ending?s.cloud.name:t.cloudpc);
   // words on the board
-  const sign=this.tween('sign',step==='open'||ending?1:0,.5);op(this.brandEl,sign*(W<-50?1:ramp(T,2.9,.7)));op(this.lineEl,sign*(W<-50?1:ramp(T,3.7,.8)));const go=step==='open'?(W<-50?1:ramp(T,4.7,.4)):Math.max(0,1-ramp(T,this.t0,.25));op(this.goEl,go);this.goEl.style.visibility=go<.05||ending?'hidden':'';this.hw.style.pointerEvents='none';
+  const sign=this.tween('sign',step==='open'||ending?1:0,.5);op(this.brandEl,sign*(W<-50?1:ramp(T,2.9,.7)));op(this.lineEl,sign*(W<-50?1:ramp(T,3.7,.8)));const go=step==='open'?(W<-50?1:ramp(T,4.7,.4)):Math.max(0,1-ramp(T,this.t0,.25));op(this.goEl,go);this.goEl.style.visibility=go<.05||ending?'hidden':'';this.goEl.inert=step!=='open';this.pips.inert=!(step in PIP);this.hw.style.pointerEvents='none';
   const C=this.col;if(C){const f=this.fl;if(!C.pinned){this.place(C.el,C.d);const e=f?f.ease(this.k):1;op(C.el,step==='computers'&&this.cam.z>5&&!f?0:f?ramp(e,.76,.22):1);if(!f&&this.at&&!(step==='computers'&&!this.docked&&this.s0>1e8&&this.at==='agents')){C.pinned=true;C.el.style.transform='';op(C.el,1);C.el.classList.add('on')}}}
   if(this.old){this.place(this.old.el,this.old.d);const o=1-ramp(T,this.old.t0,.3);op(this.old.el,o);if(o<=0){this.old.el.remove();this.old=null}}
   op(this.veil,this.tween('veil',C&&(C.pinned||this.fl&&this.k>.72)?1:0,.45));this.veil.style.width=this.tween('veilW',{pair:600,got:600,team:396}[this.at]||436,1.2)+'px';
@@ -272,7 +275,7 @@ class Film{
   const t=T(),s=this.st,c=s.cloud,tile=(h,x='')=>`<span class="tile ${x}">${h}</span>`,ag=(s.agents.find(a=>a[1]==='ready')||['builtin'])[0];
   return `<div class="sb"><div class="tiles">${tile(markSvg('macbook','5f6670',dark()),'on')}${s.other?tile(markSvg('thinkpad','5d7d9c',dark())):''}${c?tile(markSvg(c.k,c.c,dark())):''}${tile(ic('plus'))}</div><div class="hr"></div>
   <div class="t">${ic('os-apple')}${t.mac}<span class="ic dots">${ICON.ellipsis}</span><span class="r">${ic('square-pen')}</span></div><div class="c">${ic('chevron-down').replace('class="ic"','class="ic" style="width:14px;height:14px"')}${t.chats}<span class="r">${ic('plus')}${ic('search')}</span></div>
-  <div class="b">${s.signed&&!PREVIEW?avatar(t.me,0):s.signed?avatar('A',0)+`<span style="color:var(--tx)">${t.acct}</span>`+ic('chevron-down').replace('class="ic"','class="ic" style="width:12px;height:12px"'):ic('log-in')+t.signinS}<span class="r">${ic('settings')}</span></div></div>
+  <div class="b">${s.signed?avatar(t.me,0):ic('log-in')+t.signinS}<span class="r">${ic('settings')}</span></div></div>
   <div class="mn"><div class="corner">${markSvg('macbook','5f6670',dark())}</div><h1 class="rise">${t.today}</h1><div class="rise tray">${markSvg('macbook','5f6670',dark())}${t.mac}${ic('chevron-down')}</div>
   <div class="comp rise"><span class="ph">${t.ask}</span><span class="ic pl">${ICON.plus}</span><span class="ag"><img src="${logo(ag)}" alt="">${NAMES[ag]||'PuppyOne'}${ic('chevron-down')}</span><span class="sd">${ic('arrow-up')}</span></div><div class="term">${ic('terminal')}${t.term}</div></div>`;
  }

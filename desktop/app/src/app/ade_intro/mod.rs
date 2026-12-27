@@ -16,6 +16,7 @@ pub(super) enum Intro {
     Playing {
         board: Entity<WebFrame>,
         preview: bool,
+        login: Option<(String, Entity<crate::features::terminal::TerminalView>)>,
     },
     Done,
 }
@@ -48,7 +49,11 @@ pub(super) fn replay_key(key: &Keystroke) -> bool {
 impl Intro {
     pub(super) fn play(&mut self, preview: bool, window: &mut Window, cx: &mut Context<Shell>) {
         let board = board::create(preview, window, cx);
-        *self = Self::Playing { board, preview };
+        *self = Self::Playing {
+            board,
+            preview,
+            login: None,
+        };
         cx.notify();
     }
 
@@ -74,7 +79,7 @@ pub(super) fn page(
         let prefs = owner.prefs.store.read(cx);
         if prefs.loaded {
             let preview = cfg!(debug_assertions)
-                && std::env::var("PUPPYONE_INTRO_PREVIEW").as_deref() == Ok("1");
+                && std::env::var("PUPPYONE_INTRO_REPLAY").as_deref() == Ok("1");
             if owner.is_agent_view(cx)
                 && (preview
                     || prefs.state.experimental.always_onboarding
@@ -98,16 +103,16 @@ pub(super) fn page(
                 .child(board.clone()),
         ),
     };
-    let settings = owner.dialogs.read(cx).task() == Some(super::dialogs::Task::Settings);
+    let login = match &owner.intro {
+        Intro::Playing {
+            login: Some((_, term)),
+            ..
+        } => Some(term.clone()),
+        _ => None,
+    };
+    let overlay = login.is_some();
     use crate::web_host::{self, Overlay};
-    web_host::set_overlay(
-        window,
-        if settings {
-            Overlay::All
-        } else {
-            Overlay::None
-        },
-    );
+    web_host::set_overlay(window, if overlay { Overlay::All } else { Overlay::None });
     web_host::frame_drawn(window);
     let shell = cx.weak_entity();
     Some(on_shell_actions(
@@ -122,7 +127,7 @@ pub(super) fn page(
                 cx,
             ))
             .track_focus(&owner.frame.focus)
-            .when(!settings, |d| {
+            .when(!overlay, |d| {
                 d.capture_key_down(cx.listener(Shell::intro_key))
             })
             .children(board)
@@ -147,7 +152,28 @@ pub(super) fn page(
                     .child(title_bar::drag_area("ade-intro-drag").flex_1())
                     .children(window_controls::render(window, cx)),
             )
-            .when(settings, |d| d.child(owner.dialogs.clone())),
+            .when_some(login, |d, term| {
+                use crate::ui::components::Button;
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .pt(px(theme::HEADER))
+                        .flex()
+                        .flex_col()
+                        .bg(cx.palette().canvas)
+                        .child(div().flex_1().min_h_0().child(term))
+                        .child(
+                            div().flex().justify_end().p_3().child(
+                                Button::new("intro-check-login")
+                                    .label(crate::localization::t("puppytwo.picker.checkAgain"))
+                                    .on_click(
+                                        cx.listener(|s, _, w, cx| s.close_intro_login(w, cx)),
+                                    ),
+                            ),
+                        ),
+                )
+            }),
         move |command, w, cx| {
             let _ = shell.update(cx, |s, cx| s.command(command, w, cx));
         },

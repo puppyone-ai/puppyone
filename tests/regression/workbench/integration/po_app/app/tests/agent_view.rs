@@ -1592,6 +1592,163 @@ fn ade_intro_owns_the_window_until_the_final_camera_move(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn ade_intro_login_failure_retry_and_replay_share_the_account_broker(cx: &mut TestAppContext) {
+    use crate::features::cloud::account;
+    use po_client::cloud_access::account::{Status, sign_in_fixture};
+    let (view, cx) = setup_agent_view(cx);
+    let (broker, browser, control) = sign_in_fixture();
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed out", &|_, cx| {
+        account::status(cx) == Some(Status::SignedOut)
+    });
+    enter_ade_startup(&view, cx);
+    let send = |body: &str, cx: &mut VisualTestContext| {
+        view.update_in(cx, |s, w, cx| {
+            let ade_intro::Intro::Playing { board, .. } = &s.intro else {
+                panic!("intro must remain open")
+            };
+            s.intro_message(board.entity_id(), body, w, cx);
+        });
+    };
+    send(r#"{"action":"signIn"}"#, cx);
+    settle_cloud(&view, cx, "sign in", &|_, cx| {
+        account::signing_in(cx) && control.starts() == 1
+    });
+    send(r#"{"action":"signIn"}"#, cx);
+    assert_eq!(control.starts(), 1);
+    control.fail(po_client::cloud_access::account::Error::Unavailable);
+    settle_cloud(&view, cx, "login failed", &|_, cx| {
+        account::snapshot(cx).is_some_and(|s| s.status == Status::SignedOut && s.error.is_some())
+    });
+    send(r#"{"action":"status"}"#, cx);
+    // A replay is interactive too. It only suppresses writing the first-run preference.
+    view.update_in(cx, |s, w, cx| s.intro.play(true, w, cx));
+    draw(cx);
+    control.hold();
+    send(r#"{"action":"signUp"}"#, cx);
+    settle_cloud(&view, cx, "retry via registration", &|_, cx| {
+        account::signing_in(cx) && control.starts() == 2
+    });
+    control.complete("alice");
+    settle_cloud(&view, cx, "account accepted", &|_, cx| {
+        account::has_account(cx)
+    });
+    send(r#"{"action":"status"}"#, cx);
+    send(r#"{"action":"copy"}"#, cx);
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|i| i.text()))
+            .as_deref(),
+        Some("https://www.puppyone.ai/download")
+    );
+    send(r#"{"action":"finish"}"#, cx);
+    assert!(!view.read_with(cx, |s, cx| {
+        s.prefs.store.read(cx).state.ade_onboarding_completed
+    }));
+}
+
+#[gpui::test]
+fn ade_intro_opens_native_browser_login_and_signup(cx: &mut TestAppContext) {
+    use crate::features::cloud::account;
+    use po_client::cloud_access::account::{Status, account_fixture};
+    let (view, cx) = setup_agent_view(cx);
+    let (broker, browser) = account_fixture();
+    cx.update(|_, cx| account::install_fixture(broker.clone(), browser, cx));
+    cx.update(|_, cx| account::sign_out(cx));
+    enter_ade_startup(&view, cx);
+    for action in ["signIn", "signUp"] {
+        settle_cloud(&view, cx, "signed out", &|_, cx| {
+            account::status(cx) == Some(Status::SignedOut)
+        });
+        view.update_in(cx, |s, w, cx| {
+            let ade_intro::Intro::Playing { board, .. } = &s.intro else {
+                panic!("missing intro")
+            };
+            let body = serde_json::json!({"action":action}).to_string();
+            s.intro_message(board.entity_id(), &body, w, cx);
+        });
+        settle_cloud(&view, cx, "browser handoff", &|_, cx| {
+            account::snapshot(cx).is_some_and(|s| s.can_reopen)
+        });
+        cx.run_until_parked();
+        let url = url::Url::parse(&cx.opened_url().expect("desktop launched browser")).unwrap();
+        assert_eq!(url.path(), "/login");
+        assert_eq!(
+            url.query_pairs().any(|(k, v)| k == "mode" && v == "signup"),
+            action == "signUp"
+        );
+        assert!(
+            url.query_pairs()
+                .any(|(k, v)| k == "desktop_callback" && v.starts_with("http://127.0.0.1:"))
+        );
+        broker.cancel();
+    }
+}
+
+#[gpui::test]
+fn ade_intro_create_checks_workspace_and_submits_only_once(cx: &mut TestAppContext) {
+    use crate::features::cloud::{account, creation_organization};
+    use po_client::cloud_access::account::{Error, responding_account_fixture};
+    use std::sync::{Arc, Mutex};
+
+    let posts = Arc::new(Mutex::new(Vec::new()));
+    let requests = posts.clone();
+    let (broker, browser) = responding_account_fixture(Arc::new(move |req| {
+        let path = req.path.trim_end_matches('/');
+        if path.ends_with("/organizations") {
+            return Ok(serde_json::json!({"code":0, "data":[{
+                "id":"org-intro", "name":"Team", "can_create_projects":true,
+                "can_manage_space":true, "is_default":true
+            }]}));
+        }
+        if req.method == "POST" && path.ends_with("/projects") {
+            requests
+                .lock()
+                .unwrap()
+                .push(req.body.clone().unwrap_or_default());
+            return Err(Error::Response(403, None, Default::default()));
+        }
+        Ok(serde_json::json!({"code":0,"data":[]}))
+    }));
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    enter_ade_startup(&view, cx);
+    let id = view.update_in(cx, |s, w, cx| {
+        let ade_intro::Intro::Playing { board, .. } = &s.intro else {
+            panic!("missing intro")
+        };
+        let id = board.entity_id();
+        s.intro_message(id, r#"{"action":"prepareCloud"}"#, w, cx);
+        id
+    });
+    settle_cloud(&view, cx, "creation workspace", &|_, cx| {
+        creation_organization(cx).is_some_and(|org| org.id == "org-intro")
+    });
+    let send = |workspace: &str, cx: &mut VisualTestContext| {
+        let body = serde_json::json!({"action":"create", "draft":{
+            "workspace":workspace,"name":"From intro","color":"5c8a8a",
+            "shape":"imacg3","emails":[]
+        }})
+        .to_string();
+        view.update_in(cx, |s, w, cx| s.intro_message(id, &body, w, cx));
+    };
+    send("stale-org", cx);
+    assert!(view.read_with(cx, |s, _| s.intro.active()));
+    send("org-intro", cx);
+    send("org-intro", cx);
+    settle_cloud(&view, cx, "native create request", &|_, _| {
+        !posts.lock().unwrap().is_empty()
+    });
+    view.read_with(cx, |s, cx| {
+        assert!(!s.intro.active());
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("NewCloudMachine"));
+    });
+    let posts = posts.lock().unwrap();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0]["name"], "From intro");
+    assert_eq!(posts[0]["org_id"], "org-intro");
+}
+
+#[gpui::test]
 fn ade_intro_skips_secondary_windows_and_ide(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);
     assert!(!ade_intro::Intro::for_launch(false).active());

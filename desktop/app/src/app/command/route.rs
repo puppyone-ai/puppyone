@@ -562,10 +562,8 @@ impl Shell {
                 }
                 Command::Minimize => window.minimize_window(),
                 Command::Zoom => window.zoom_window(),
-                Command::Escape
-                    if self.dialogs.read(cx).task() == Some(super::super::dialogs::Task::Settings) =>
-                {
-                    self.dismiss_modal(window, cx)
+                Command::Escape if matches!(self.intro, ade_intro::Intro::Playing { login: Some(_), .. }) => {
+                    self.close_intro_login(window, cx)
                 }
                 Command::Escape if self.intro.previewing() => self.finish_intro(window, cx),
                 _ => {}

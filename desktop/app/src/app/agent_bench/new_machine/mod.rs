@@ -687,13 +687,15 @@ impl NewCloudMachine {
         cloud::account::has_account(cx) && crate::features::flags::personal_computers_available(cx)
     }
 
-    /// Keep creation and invitation approval on the normal native review pages.
+    /// Submit a solo computer only in the workspace identified on the form.
+    /// Sharing still goes through the native access review.
     pub(in crate::app) fn prefill_intro(
         &mut self,
         shape: &str,
         color: &str,
         name: &str,
         emails: &[String],
+        workspace: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -721,6 +723,8 @@ impl NewCloudMachine {
         if !emails.is_empty() && emails.len() <= 3 {
             sheet.invite_input.update(cx, |i, cx| i.set_text(&emails.join(", "), cx));
             self.open_access(window, cx);
+        } else if workspace.is_some() && sheet.organization_id.as_deref() == workspace {
+            self.submit(window, cx);
         }
         cx.notify();
     }

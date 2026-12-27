@@ -216,3 +216,7 @@ body{background:var(--canvas)}
 .win{border-radius:0;box-shadow:none}
 .lights{display:none}
 button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.notice{font-size:13px;line-height:19px;color:var(--mut);margin:12px 0;overflow-wrap:anywhere}
+.notice button{margin-left:8px;text-decoration:underline;color:var(--tx)}
+button:disabled{opacity:.5;cursor:default}
+.ppl button{display:inline-flex}
