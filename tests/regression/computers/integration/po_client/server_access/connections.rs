@@ -180,9 +180,16 @@ fn caller_setup_failure_does_not_revoke_a_folder_or_retry_the_read() {
             self.0.fetch_add(1, Ordering::SeqCst);
             Err(caller_failure(AuthError::Unavailable))
         }
-        fn revoke(&self, _: &str) -> Result<Value, ServerError> { unreachable!() }
-        fn origin(&self) -> url::Url { unreachable!() }
-        fn tunnel(&self, _: &url::Url) -> Result<Box<dyn Socket>, ServerError> { unreachable!() }
+        fn revoke(&self, _: &str) -> Result<Value, ServerError> {
+            unreachable!()
+        }
+        fn tunnel(
+            &self,
+            _: &TunnelTarget,
+            _: Option<&str>,
+        ) -> Result<Box<dyn Socket>, ServerError> {
+            unreachable!()
+        }
     }
 
     let cloud = Arc::new(RefusingCaller(AtomicUsize::new(0)));

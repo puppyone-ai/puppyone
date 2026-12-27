@@ -51,6 +51,65 @@ impl CertificateScope {
     }
 }
 
+/// The Server client selects a resource. Only the Gateway constructs and signs
+/// the matching byte tunnel, using the issuer's optional relay origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TunnelTarget {
+    Folder(String),
+    Computer(String),
+}
+
+impl TunnelTarget {
+    /// Resolve the wire address and its caller proof together. The account
+    /// transport still checks the selected origin against its deployment.
+    pub fn endpoint(
+        &self,
+        api: &str,
+        gateway: Option<&str>,
+    ) -> Result<(url::Url, String), ServerError> {
+        let invalid = || ServerError::new("tunnel_unavailable");
+        let api = url::Url::parse(api).map_err(|_| invalid())?;
+        let mut url = match gateway.filter(|v| !v.is_empty()) {
+            Some(origin) => url::Url::parse(origin).map_err(|_| invalid())?,
+            None => api.clone(),
+        };
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(invalid());
+        }
+        let scheme = match url.scheme() {
+            "https" | "wss" => "wss",
+            "http" | "ws" if api.scheme() == "http" => "ws",
+            _ => return Err(invalid()),
+        };
+        url.set_scheme(scheme).map_err(|_| invalid())?;
+        let id = match self {
+            Self::Folder(id) | Self::Computer(id) => id,
+        };
+        let canonical = uuid::Uuid::parse_str(id)
+            .map_err(|_| invalid())?
+            .to_string();
+        if !id.eq_ignore_ascii_case(&canonical) {
+            return Err(invalid());
+        }
+        let (path, proof) = match self {
+            Self::Folder(_) => (
+                format!("/api/v1/hosts/folders/{canonical}/tunnel"),
+                canonical,
+            ),
+            Self::Computer(_) => (
+                format!("/api/v1/hosts/devices/{canonical}/tunnel"),
+                format!("device-exec-v1:{canonical}"),
+            ),
+        };
+        url.set_path(&path);
+        Ok((url, proof))
+    }
+}
+
 /// What the Cloud does for the access side, as the signed-in account. Calls
 /// block; the service runs them off its runtime's workers.
 pub trait AccessGateway: Send + Sync {
@@ -84,9 +143,11 @@ pub trait AccessGateway: Send + Sync {
     }
     /// Signed revocation only. An earlier server may purge history on DELETE.
     fn revoke(&self, device: &str) -> Result<Value, ServerError>;
-    /// The origin a tunnel uses when the certificate names no gateway.
-    fn origin(&self) -> url::Url;
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, ServerError>;
+    fn tunnel(
+        &self,
+        target: &TunnelTarget,
+        gateway: Option<&str>,
+    ) -> Result<Box<dyn Socket>, ServerError>;
 }
 
 /// The tunnel's binary messages as a byte stream (`socketStream`).
@@ -128,3 +189,7 @@ pub fn bytes(socket: Box<dyn Socket>) -> tokio::io::DuplexStream {
     });
     near
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/regression/computers/unit/po_transport/relay.rs"]
+mod unit_tests;

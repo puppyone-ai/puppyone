@@ -611,11 +611,6 @@ def extract_from_rust_file(file_path: Path, rel_path: str) -> list[CallSite]:
     for fn_name, _params, body_offset, body in _extract_functions(clean):
         local_vars = _parse_local_bindings(body, helpers)
 
-        # The Host publishes via the person bridge, not the Client's ApiRequest.
-        for m in re.finditer(r'\bself\.api\(\s*"([A-Z]+)"\s*,\s*"(/hosts/[^"\n]+)"', body):
-            if m.group(1) in HTTP_METHODS:
-                add(m.group(1), m.group(2), body_offset + m.start())
-
         # Pattern 1: ApiRequest { ... } (supports Rust field shorthand like `path,`)
         for m in re.finditer(r"\bApiRequest\s*\{", body):
             end_b = find_matching_delim(body, m.end() - 1, "{", "}")
@@ -645,9 +640,9 @@ def extract_from_rust_file(file_path: Path, rel_path: str) -> list[CallSite]:
 
         # Pattern 2: self.send(Method::X, path, ...), self.call(Method::X, path, ...),
         #            request(reqwest::Method::X, path, ...), gateway.request(binding, Method::X, path, ...),
-        #            person.api("METHOD", path, ...) — supporting multiline `.` chains.
+        #            person.api("METHOD", path, ...), self.api("METHOD", path, ...) — supporting multiline `.` chains.
         call_pat = re.compile(
-            r"(?:self\s*\.\s*(?:send|call)|(?:\b\w+\s*\.\s*)?request|\bperson\s*\.\s*api)\s*\("
+            r"(?:self\s*\.\s*(?:send|call)|(?:\b\w+\s*\.\s*)?request|\b(?:self|person)\s*\.\s*api)\s*\("
         )
         for m in call_pat.finditer(body):
             open_p = m.end() - 1
@@ -1094,16 +1089,16 @@ def main(argv: list[str] | None = None) -> int:
             commit_sha=commit,
         )
 
-        # A regenerated manifest must never bless UI code that owns a route.
+        # Regeneration may not bless UI, Application or Server Access owning Cloud endpoints.
         misplaced = sorted({
             source
             for group in ("endpoints", "optional_endpoints", "websockets")
             for entry in extracted[group]
             for source in entry["sources"]
-            if source.startswith(("desktop/", "mobile/bridge/"))
+            if source.startswith(("desktop/", "mobile/bridge/", "client/src/application/", "client/src/server_access/"))
         })
         if misplaced:
-            print("Move Cloud routes from native UI to po-client:\n" + "\n".join(misplaced), file=sys.stderr)
+            print("Move Cloud routes to Cloud Access or its shared transport:\n" + "\n".join(misplaced), file=sys.stderr)
             return 1
 
     if args.generate:

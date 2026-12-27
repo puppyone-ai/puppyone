@@ -3,7 +3,7 @@
 //! and tunnels that end at a real Server SSH endpoint for a local directory.
 use po_transport::lines::ServerError;
 use super::protocol::Capability;
-use super::relay::{AccessGateway, Socket, bytes, runtime};
+use super::relay::{AccessGateway, Socket, TunnelTarget, bytes, runtime};
 use super::ssh::{new_key, public_line};
 use super::{
     files::{Folders, Grant},
@@ -230,10 +230,12 @@ impl AccessGateway for Fake {
     ) -> Result<Value, ServerError> {
         self.issue(device, public_key, format!("read-v1:{ACCOUNT}:{folder}"))
     }
-    fn origin(&self) -> url::Url {
-        url::Url::parse("https://api.puppyone.ai").unwrap()
-    }
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, ServerError> {
+    fn tunnel(
+        &self,
+        target: &TunnelTarget,
+        gateway: Option<&str>,
+    ) -> Result<Box<dyn Socket>, ServerError> {
+        let (url, _) = target.endpoint("https://api.puppyone.ai", gateway)?;
         self.tunnels.lock().unwrap().push(url.to_string());
         {
             let mut lose = self.lose.lock().unwrap();
@@ -243,8 +245,8 @@ impl AccessGateway for Fake {
             }
         }
         let refuse = *self.refuse.lock().unwrap();
-        let (ssh_endpoint, folder) =
-            if url.path() == format!("/api/v1/hosts/devices/{}/tunnel", self.device) {
+        let (ssh_endpoint, folder) = match target {
+            TunnelTarget::Computer(device) if device == &self.device => {
                 let id = self
                     .ssh_endpoint
                     .device_grant
@@ -257,14 +259,10 @@ impl AccessGateway for Fake {
                         .ok_or_else(|| ServerError::new("not_allowed"))?,
                     id,
                 )
-            } else {
-                let id = url
-                    .path()
-                    .strip_prefix("/api/v1/hosts/folders/")
-                    .and_then(|s| s.strip_suffix("/tunnel"))
-                    .ok_or_else(|| ServerError::new("folder_unavailable"))?;
-                (self.ssh_endpoint.clone(), id.to_owned())
-            };
+            }
+            TunnelTarget::Computer(_) => return Err(ServerError::new("folder_unavailable")),
+            TunnelTarget::Folder(id) => (self.ssh_endpoint.clone(), id.clone()),
+        };
         let (near, far) = tokio::io::duplex(256 * 1024);
         let client = runtime().block_on(async move {
             tokio::spawn(async move {

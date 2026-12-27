@@ -31,6 +31,9 @@ import re
 import sys
 import tomllib
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rust_paths  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 # The layers each guarded tree may reach by path.
@@ -228,11 +231,28 @@ def native_client_dependencies(root: Path, inherited: dict) -> list[str]:
     return problems
 
 
+def client_access_problems(root: Path) -> list[str]:
+    """Application composes capabilities. Neither native access module imports the other."""
+    client = root / "client"
+    problems = []
+    for layer, other in (("cloud_access", "server_access"), ("server_access", "cloud_access")):
+        for path in sorted((client / "src" / layer).rglob("*.rs")):
+            for ref in rust_paths.paths(client, path):
+                if ref[:2] == ["crate", other]:
+                    problems.append(
+                        f"{path.relative_to(root)}: {layer} imports {'::'.join(ref)}. "
+                        "Compose both operations in application or share their transport contract."
+                    )
+                    break
+    return problems
+
+
 def scan(root: Path = ROOT) -> list[str]:
     root_manifest = load(root / "Cargo.toml") if (root / "Cargo.toml").is_file() else {}
     inherited = root_manifest.get("workspace", {}).get("dependencies", {})
     desktop = desktop_crates(root)
     problems = native_client_dependencies(root, inherited)
+    problems.extend(client_access_problems(root))
     for layer, reach in REACH.items():
         manifests = [path for pattern in CRATES[layer] for path in root.glob(pattern)]
         for manifest_path in sorted(manifests):

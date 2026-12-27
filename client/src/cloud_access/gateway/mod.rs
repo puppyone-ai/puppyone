@@ -7,7 +7,7 @@ mod screen;
 pub(crate) use screen::personal_screen;
 use po_contracts::server::ServerError;
 use po_transport::relay::CertificateScope;
-pub use po_transport::relay::{AccessGateway, Socket};
+pub use po_transport::relay::{AccessGateway, Socket, TunnelTarget};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -66,36 +66,23 @@ impl AccessGateway for CloudGateway {
         }
         Ok(result)
     }
-    fn origin(&self) -> url::Url {
-        let api = url::Url::parse(self.binding.environment.api()).expect("validated API");
-        url::Url::parse(&api.origin().ascii_serialization()).expect("origin")
-    }
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, ServerError> {
-        let device_scope;
-        let folder = if let Some(id) = url
-            .path()
-            .strip_prefix("/api/v1/hosts/devices/")
-            .and_then(|p| p.strip_suffix("/tunnel"))
-        {
-            device_scope = format!("device-exec-v1:{id}");
-            &device_scope
-        } else {
-            url.path()
-                .strip_prefix("/api/v1/hosts/folders/")
-                .and_then(|rest| rest.strip_suffix("/tunnel"))
-                .unwrap_or("")
-        };
+    fn tunnel(
+        &self,
+        target: &TunnelTarget,
+        gateway: Option<&str>,
+    ) -> Result<Box<dyn Socket>, ServerError> {
+        let (url, scope) = target.endpoint(self.binding.environment.api(), gateway)?;
         let headers = crate::cloud_access::devices::status::caller_headers_for_account(
             &self.broker,
             &self.binding,
             "tunnel",
-            folder,
+            &scope,
             &self.cancel,
         )
         .map_err(caller_failure)?;
         let result =
             self.broker
-                .server_tunnel_with_headers(&self.binding, url, &headers, &self.cancel);
+                .server_tunnel_with_headers(&self.binding, &url, &headers, &self.cancel);
         if let Err(ref err) = result {
             crate::cloud_access::devices::status::note_signed_refusal(
                 &self.broker,

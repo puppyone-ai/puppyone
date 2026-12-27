@@ -309,8 +309,10 @@ fn ignored() {
             self.assertEqual(manifest["optional_endpoints"], [])
             self.assertEqual(len(manifest["endpoints"]), 1)
 
-    def test_regenerating_cannot_authorize_ui_business_calls(self):
+    def test_regenerating_cannot_authorize_cloud_routes_in_other_client_layers(self):
         for directory, code in [
+            ("client/src/application", 'fn direct() { self.api("GET", "/hosts", None); }'),
+            ("client/src/server_access", 'fn relay() { format!("/api/v1/hosts/devices/{id}/screen"); }'),
             ("desktop/app", 'fn direct() { self.api("POST", "/hosts/devices", Some(body)); }'),
             ("mobile/bridge", 'fn tunnel() { format!("/api/v1/hosts/devices/{}/tunnel", id); }'),
         ]:

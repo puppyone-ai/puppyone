@@ -15,7 +15,7 @@ use po_client::{
         protocol::Capability,
         connections::ServerConnections,
     },
-    cloud_access::gateway::{AccessGateway, Socket},
+    cloud_access::gateway::{AccessGateway, Socket, TunnelTarget},
     application::computers::parse_catalog,
 };
 use po_server_runtime::{
@@ -234,20 +234,24 @@ impl AccessGateway for Account {
     fn revoke(&self, _: &str) -> Result<Value, ServerError> {
         unreachable!()
     }
-    fn origin(&self) -> url::Url {
-        self.computers[0].origin()
-    }
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, ServerError> {
+    fn tunnel(
+        &self,
+        target: &TunnelTarget,
+        gateway: Option<&str>,
+    ) -> Result<Box<dyn Socket>, ServerError> {
         if self.tunnel_down.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(ServerError::new("tunnel_unavailable"));
         }
-        let folder = url.path_segments().unwrap().nth(4).unwrap();
+        let TunnelTarget::Folder(folder) = target else {
+            unreachable!()
+        };
+        let folder = folder.as_str();
         let i = if folder == NOTES {
             2
         } else {
             PROJECTS.iter().position(|id| *id == folder).unwrap()
         };
-        self.computers[i].tunnel(url)
+        self.computers[i].tunnel(target, gateway)
     }
 }
 

@@ -45,6 +45,31 @@ class CheckCoreDependenciesTests(unittest.TestCase):
                 path.write_text(text, encoding="utf-8")
             return MOD.scan(root)
 
+    def test_application_coordinates_cloud_and_server_access(self):
+        found = self.scan({
+            "client/src/application/screen/session.rs":
+                "use crate::{cloud_access::gateway, server_access::screen};",
+            "client/src/cloud_access/gateway/mod.rs":
+                "use crate::application::screen::ScreenFailure;",
+            "client/src/server_access/screen/mod.rs":
+                'use po_transport::auth::ServerTunnel; // crate::cloud_access::gateway\n'
+                'const ROUTE: &str = "crate::cloud_access::request";',
+        })
+        self.assertEqual(found, [])
+
+    def test_neither_access_module_can_import_its_sibling(self):
+        found = self.scan({
+            "client/src/server_access/screen/mod.rs":
+                "use crate::{application::screen, cloud_access::{gateway as relay}};",
+            "client/src/cloud_access/gateway/mod.rs":
+                "use super::super::server_access::connections;",
+            "client/src/cloud_access/gateway/screen.rs":
+                "fn open() { crate::server_access::screen::client(); }",
+        })
+        self.assertEqual(len(found), 3, found)
+        self.assertTrue(any("server_access imports crate::cloud_access" in e for e in found))
+        self.assertTrue(any("cloud_access imports crate::server_access" in e for e in found))
+
     def test_core_on_core_vendor_and_third_party_crates_passes(self) -> None:
         found = self.scan(
             {

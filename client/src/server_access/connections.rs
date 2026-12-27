@@ -26,7 +26,7 @@ pub use po_transport::relay::runtime;
 use crate::application::computers::{Device, RelayRoute, valid_id};
 #[cfg(test)]
 use crate::application::computers::parse_catalog;
-use po_transport::relay::{AccessGateway, CertificateScope, Socket, bytes};
+use po_transport::relay::{AccessGateway, CertificateScope, Socket, TunnelTarget, bytes};
 
 /// Waits for the tunnel's `ready`; a refusal arrives as `{type: "error", code}`.
 async fn ready(socket: &mut Box<dyn Socket>) -> Result<(), ServerError> {
@@ -388,23 +388,15 @@ impl ServerConnections {
                 return Err(ServerError::new("not_allowed"));
             }
         }
-        let base = issued["gateway_url"]
-            .as_str()
-            .filter(|v| !v.is_empty())
-            .and_then(|v| url::Url::parse(v).ok())
-            .unwrap_or_else(|| self.cloud.origin());
-        let path = if computer {
-            format!("/api/v1/hosts/devices/{}/tunnel", device.registration())
+        let gateway = issued["gateway_url"].as_str().map(str::to_owned);
+        let tunnel = if computer {
+            TunnelTarget::Computer(device.registration().to_owned())
         } else {
-            format!("/api/v1/hosts/folders/{folder}/tunnel")
+            TunnelTarget::Folder(folder.to_owned())
         };
-        let mut url = base
-            .join(&path)
-            .map_err(|_| ServerError::new("tunnel_unavailable"))?;
-        let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
-        url.set_scheme(scheme)
-            .map_err(|_| ServerError::new("tunnel_unavailable"))?;
-        let mut socket = self.blocking(move |cloud| cloud.tunnel(&url)).await?;
+        let mut socket = self
+            .blocking(move |cloud| cloud.tunnel(&tunnel, gateway.as_deref()))
+            .await?;
         ready(&mut socket).await?;
         let access = Access::connect(bytes(socket), folder, key, certificate, host_key).await?;
         Ok((access, scope))

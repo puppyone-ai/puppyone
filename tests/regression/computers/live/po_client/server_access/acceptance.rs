@@ -27,7 +27,7 @@ use super::{
     connections::{FolderEvent, ServerConnections, runtime},
 };
 use crate::{
-    cloud_access::gateway::{AccessGateway, Socket},
+    cloud_access::gateway::{AccessGateway, Socket, TunnelTarget},
     server_access::terminal::Output,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -276,21 +276,18 @@ impl AccessGateway for Access {
                 ..ServerError::new("folder_unavailable")
             })
     }
-    fn origin(&self) -> url::Url {
-        let api = url::Url::parse(&self.account.api).unwrap();
-        url::Url::parse(&api.origin().ascii_serialization()).unwrap()
-    }
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, ServerError> {
+    fn tunnel(
+        &self,
+        target: &TunnelTarget,
+        gateway: Option<&str>,
+    ) -> Result<Box<dyn Socket>, ServerError> {
+        let (url, scope) = target.endpoint(&self.account.api, gateway)?;
         let routes = crate::cloud_access::account::Routes::new().unwrap();
         let bearer = format!("version.bearer.{}", self.account.token);
-        let folder = url
-            .path()
-            .strip_prefix("/api/v1/hosts/folders/")
-            .and_then(|suffix| suffix.strip_suffix("/tunnel"))
-            .expect("tunnel folder");
-        let proof = self.headers("tunnel", folder);
+        assert!(matches!(target, TunnelTarget::Folder(_)));
+        let proof = self.headers("tunnel", &scope);
         let connect = routes.websocket(
-            url,
+            &url,
             Some(("version.v1", &bearer)),
             &proof,
             Duration::from_secs(20),
