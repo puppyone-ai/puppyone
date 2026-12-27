@@ -15,10 +15,12 @@ use crate::agent::contract::session_status::{ServerSessionState, SessionStatusOb
 use gpui::{App, AppContext, Context, Entity, Global};
 use po_client::cloud_access::account::{Broker, Cancellation, model::Binding};
 use po_client::{
+    application::computers::session_status::{
+        LocalSessionObservation, PublicationState, StatusTransport,
+    },
     cloud_access::devices::status::{
-        LocalSessionObservation, RemoteSessionState, SessionStatusPayload, StatusReporterCore,
-        StatusTransport, close_window_heartbeat, next_status_generation, renew_window_heartbeat,
-        report_session_snapshot, report_session_status,
+        RemoteSessionState, SessionStatusPayload, close_window_heartbeat, next_status_generation,
+        renew_window_heartbeat, report_session_snapshot, report_session_status,
     },
     server_access::connections::runtime,
 };
@@ -243,7 +245,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
             scope: worker_scope.clone(),
             cancel: worker_cancel.clone(),
         });
-        let core = Arc::new(Mutex::new(StatusReporterCore::with_generation(1)));
+        let core = Arc::new(Mutex::new(PublicationState::with_generation(1)));
         let elected = || {
             let mut guard = publisher.lock().unwrap();
             if !worker_scope
@@ -259,7 +261,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
                 };
                 *guard = Some(lease);
                 *core.lock().unwrap() =
-                    StatusReporterCore::with_generation(next_status_generation(&dir));
+                    PublicationState::with_generation(next_status_generation(&dir));
                 core.lock().unwrap().mark_needs_snapshot();
             }
             true
@@ -273,7 +275,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
             let remote_ui_tx_snap = remote_ui_tx.clone();
             move |handle: Arc<dyn StatusSource>,
                   scope: SharedAgentScope,
-                  core: Arc<Mutex<StatusReporterCore>>,
+                  core: Arc<Mutex<PublicationState>>,
                   transport: Arc<BrokerStatusTransport>,
                   remote: RemoteSessionTracker| {
                 let remote_ui_tx_snap = remote_ui_tx_snap.clone();

@@ -4,9 +4,12 @@
 use gpui::*;
 use po_client::cloud_access::account::{Broker, Cancellation, model::Binding};
 use po_client::{
+    application::computers::session_status::{
+        RemoteDeviceEntry, RemoteStatusStore, StatusNotification,
+    },
     cloud_access::devices::status::{
-        RemoteDeviceEntry, RemoteDeviceStatuses, RemoteSessionState, RemoteStatusStore,
-        ServerStatusStreamEvent, StatusNotification, fetch_statuses, stream_status_events,
+        RemoteDeviceStatuses, RemoteSessionState, ServerStatusStreamEvent, fetch_statuses,
+        stream_status_events,
     },
     server_access::connections::runtime,
 };

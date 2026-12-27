@@ -1,6 +1,6 @@
 use super::*;
-use crate::features::computers::server_connection::SharedFolder;
-use po_client::server_access::{
+use crate::server_access::local::SharedFolder;
+use crate::server_access::{
     access::{Execution, FolderAccess},
     identity::Owner,
 };
@@ -9,7 +9,7 @@ use po_client::server_access::{
 fn reporting_requires_a_live_matching_grant_and_a_working_sandbox() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let scope = SharedAgentScope::new();
+    let scope = SharedAgentScope::default();
     let mut status = LocalServerStatus {
         active: Some(Owner {
             account_id: "a".into(),
@@ -93,22 +93,22 @@ fn personal_server(root: PathBuf) -> LocalServerStatus {
 #[test]
 fn files_screen_files_does_not_republish_the_agent_inventory() {
     let root = tempfile::tempdir().unwrap();
-    let mut host = personal_server(root.path().to_path_buf());
-    let scope = SharedAgentScope::new();
+    let mut server = personal_server(root.path().to_path_buf());
+    let scope = SharedAgentScope::default();
     let mut changes = scope.subscribe();
-    scope.sync_from_status(Some(&host));
+    scope.sync_from_status(Some(&server));
     changes.try_recv().unwrap();
     for viewing in [true, false] {
-        host.screen_viewing = viewing;
-        host.screen_mode = Some("view".into());
-        scope.sync_from_status(Some(&host));
+        server.screen_viewing = viewing;
+        server.screen_mode = Some("view".into());
+        scope.sync_from_status(Some(&server));
         assert!(
             changes.try_recv().is_err(),
             "Screen changed the session inventory"
         );
     }
-    host.folders.clear();
-    scope.sync_from_status(Some(&host));
+    server.folders.clear();
+    scope.sync_from_status(Some(&server));
     changes
         .try_recv()
         .expect("removing an Agent grant must reconcile");
@@ -116,14 +116,14 @@ fn files_screen_files_does_not_republish_the_agent_inventory() {
 }
 
 #[test]
-fn personal_home_status_requires_a_matching_host_and_active_agent_grant() {
+fn personal_home_status_requires_a_matching_server_and_active_agent_grant() {
     let home = crate::platform::paths::home_dir();
-    let mut host = personal_server(home.clone());
-    let scope = SharedAgentScope::new();
-    scope.sync_from_status(Some(&host));
+    let mut server = personal_server(home.clone());
+    let scope = SharedAgentScope::default();
+    scope.sync_from_status(Some(&server));
     assert!(scope.resolve_shared_folder(&home).is_none());
-    host.folders[0].personal_home = true;
-    scope.sync_from_status(Some(&host));
+    server.folders[0].personal_home = true;
+    scope.sync_from_status(Some(&server));
     assert!(scope.matches_publisher("cnm", "https://api.example.com", "me"));
     assert!(!scope.matches_publisher("cnm", "https://api.example.com", "other"));
     assert!(!scope.matches_publisher("cnm", "https://other.example.com", "me"));
@@ -131,11 +131,11 @@ fn personal_home_status_requires_a_matching_host_and_active_agent_grant() {
         scope.resolve_shared_folder(&home),
         Some(("cnm".into(), "work".into()))
     );
-    host.personal_owner = false;
-    scope.sync_from_status(Some(&host));
+    server.personal_owner = false;
+    scope.sync_from_status(Some(&server));
     assert!(scope.resolve_shared_folder(&home).is_none());
-    host.personal_owner = true;
-    host.folders[0].execution.agent = false;
-    scope.sync_from_status(Some(&host));
+    server.personal_owner = true;
+    server.folders[0].execution.agent = false;
+    scope.sync_from_status(Some(&server));
     assert!(scope.resolve_shared_folder(&home).is_none());
 }

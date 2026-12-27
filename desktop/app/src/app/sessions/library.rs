@@ -914,7 +914,7 @@ impl Library {
     pub fn reconcile_remote_server_sessions(
         &mut self,
         device_id: &str,
-        sessions: &[po_client::cloud_access::devices::status::RemoteSessionEntry],
+        sessions: &[po_client::application::computers::session_status::RemoteSessionEntry],
         keep_missing: impl Fn(&str) -> bool,
     ) -> (bool, Vec<String>) {
         let dev_lower = device_id.to_lowercase();

@@ -46,7 +46,8 @@ fn remote_chat_marks_only_reflect_activity_and_unread_messages() {
 fn opening_a_remote_chat_does_not_erase_its_directory_identity() {
     use crate::agent::contract::session_port::SessionSummary;
     use crate::app::sessions::{Library, Machine, follow_tab};
-    use po_client::cloud_access::devices::status::{RemoteSessionEntry, RemoteSessionState};
+    use po_client::application::computers::session_status::RemoteSessionEntry;
+    use po_client::cloud_access::devices::status::RemoteSessionState;
     let mut library = Library::default();
     let status = RemoteSessionEntry {
         device_id: "studio".into(),
