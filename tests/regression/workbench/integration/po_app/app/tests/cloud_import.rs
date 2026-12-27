@@ -103,22 +103,22 @@ fn a_failed_cloud_import_offers_storage_only_on_a_fresh_owner_read_without_auto_
         let path = request.path.as_str();
         if path.ends_with("/projects/") {
             return Ok(serde_json::json!({"code":0,"data":[{
-                "id":"project-a", "org_id":"org-a", "name":"Cloud", "updated_at":"2026-10-01T00:00:00Z"
+                "id":"project-a", "org_id":"org-personal", "name":"Cloud", "updated_at":"2026-10-01T00:00:00Z"
             }]}));
         }
-        if path.ends_with("/organizations/org-a/access") {
+        if path.ends_with("/organizations/org-personal/access") {
             return Ok(
-                serde_json::json!({"org_id":"org-a","user_id":"alice","role":"owner","can_manage_billing":true}),
+                serde_json::json!({"org_id":"org-personal","user_id":"alice","role":"owner","can_manage_billing":true}),
             );
         }
-        if path.ends_with("/billing/organizations/org-a/usage") {
+        if path.ends_with("/billing/organizations/org-personal/usage") {
             let used = if usage.fetch_add(1, Ordering::SeqCst) == 0 {
                 99
             } else {
                 100
             };
             return Ok(
-                serde_json::json!({"runtime":{"org_id":"org-a"},"storage":{"logical_bytes":used, "limit_bytes":100}}),
+                serde_json::json!({"runtime":{"org_id":"org-personal"},"storage":{"logical_bytes":used, "limit_bytes":100}}),
             );
         }
         assert!(!path.contains("/checkout"));

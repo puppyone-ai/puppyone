@@ -7,6 +7,20 @@ use crate::cloud_access::{
 };
 use std::{sync::Arc, time::Duration};
 
+/// Only known memberships may narrow an existing list. Missing org IDs are
+/// legacy personal rows. A refusal (no memberships) withdraws those too.
+pub fn retain_projects(entries: &mut Vec<CloudEntry>, orgs: &[OrganizationMembership]) -> bool {
+    let before = entries.len();
+    entries.retain(|entry| {
+        !orgs.is_empty()
+            && entry
+                .org
+                .as_deref()
+                .is_none_or(|id| orgs.iter().any(|org| org.id == id))
+    });
+    entries.len() != before
+}
+
 pub fn projects_in(entries: &[CloudEntry], org: &str) -> Vec<CloudEntry> {
     entries
         .iter()

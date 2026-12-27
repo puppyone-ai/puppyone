@@ -50,6 +50,12 @@ impl DeploymentStatus {
         self.snapshot.is_none() && !self.stale
     }
 
+    /// A definitive Cloud withdrawal evicts persistent directory hints too.
+    /// Unknown or loading is not a withdrawal and cannot start a new read.
+    pub fn cloud_withdrawn(self) -> bool {
+        self.snapshot.is_some_and(|d| !d.directories.cloud())
+    }
+
     pub fn unavailable(self) -> bool {
         self.snapshot
             .map_or(self.stale, |s| s.source == Source::Denied)

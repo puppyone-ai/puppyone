@@ -53,9 +53,26 @@ pub struct OrganizationsDone {
 }
 
 impl OrganizationsDone {
+    fn retryable(&self) -> bool {
+        self.result.as_ref().is_err_and(|error| {
+            error.retryable() != Some(false)
+                && (matches!(
+                    error,
+                    services::Error::Unavailable | services::Error::Invalid(_)
+                ) || matches!(error.status_code(), Some(408 | 425 | 429 | 500..=599)))
+        })
+    }
+
     pub(crate) fn refused(&self) -> bool {
         self.result.as_ref().err().is_some_and(|error| super::directory_refused(error.status_code()))
     }
+}
+
+/// A refresh of the project list is needed only when a previously confirmed
+/// membership changed. A timeout never grants a previously withdrawn scope.
+pub struct OrganizationUpdate {
+    pub refresh_projects: bool,
+    pub retry: Option<u64>,
 }
 
 /// Effect returned by [`OrganizationStore::ensure`].
@@ -151,6 +168,9 @@ pub mod cache {
 pub struct OrganizationStore {
     /// `[api, user, generation]` of the session read for.
     authority: Option<String>,
+    /// Memberships have been confirmed or explicitly denied in this login.
+    /// A cache hit, or an initial transient failure, cannot establish a scope.
+    confirmed: bool,
     /// What that authority answered, and whether the last read failed.
     own: Option<(String, Vec<OrganizationMembership>, bool)>,
     /// `[api, user]`'s Cloud Machines as the account last saw them.
@@ -169,6 +189,7 @@ impl OrganizationStore {
     pub fn new(cache_dir: Option<PathBuf>) -> Self {
         Self {
             authority: None,
+            confirmed: false,
             own: None,
             cached: None,
             epoch: 0,
@@ -187,6 +208,7 @@ impl OrganizationStore {
         cache_dir: Option<PathBuf>,
     ) -> Self {
         Self {
+            confirmed: own.as_ref().is_some_and(|(_, _, failed)| !failed),
             authority,
             own,
             cached,
@@ -245,14 +267,17 @@ impl OrganizationStore {
         signed_out: bool,
         access: Option<(String, String, services::Client)>,
     ) -> OrganizationsStep {
-        if !enabled {
+        if !enabled && !signed_out {
             return OrganizationsStep::default();
         }
-        let Some((authority, scope, client)) = access else {
-            if signed_out && let Some(dir) = &self.cache_dir {
-                cache::clear(dir);
+        let Some((authority, scope, client)) = access.filter(|_| !signed_out) else {
+            if signed_out {
+                if let Some(dir) = &self.cache_dir {
+                    cache::clear(dir);
+                }
                 self.cached = None;
             }
+            self.confirmed = false;
             self.selection = None;
             if self.authority.take().is_some() {
                 self.own = None;
@@ -277,6 +302,11 @@ impl OrganizationStore {
                 .map(|spaces| (scope.clone(), spaces));
         }
         let same = self.authority.as_ref() == Some(&authority);
+        if !same {
+            self.confirmed = false;
+            self.reading = None;
+            self.own = None;
+        }
         self.authority = Some(authority.clone());
         let answered = self.own.as_ref().is_some_and(|o| o.0 == authority);
         let asking = self.reading.as_ref() == Some(&authority);
@@ -299,13 +329,43 @@ impl OrganizationStore {
         }
     }
 
+    /// Return an authoritative limit for project rows. Empty after a refusal,
+    /// and absent when there is only a cache or discovery is still pending.
+    pub fn project_memberships(&self) -> Option<&[OrganizationMembership]> {
+        self.confirmed.then(|| self.organizations())
+    }
+
+    pub fn retry_current(&self, revision: u64) -> bool {
+        self.epoch == revision && self.reading.is_none() && self.status() == Status::Error
+    }
+
+    pub fn apply(&mut self, done: OrganizationsDone) -> Option<OrganizationUpdate> {
+        let refresh_projects = self.project_memberships().is_some_and(|prior| {
+            done.result.as_ref().is_ok_and(|next| {
+                prior.len() != next.len()
+                    || prior
+                        .iter()
+                        .any(|row| !next.iter().any(|entry| entry.id == row.id))
+            })
+        });
+        let retry = done.retryable().then_some(done.epoch);
+        self.finish(done).then_some(OrganizationUpdate {
+            refresh_projects,
+            retry,
+        })
+    }
+
     /// Applies the outcome of a [`OrganizationsJob`]. Returns `true` when state
     /// changed and callers should notify listeners.
     pub fn finish(&mut self, done: OrganizationsDone) -> bool {
-        if self.epoch != done.epoch || self.authority.as_ref() != Some(&done.authority) {
+        if self.epoch != done.epoch
+            || self.authority.as_ref() != Some(&done.authority)
+            || self.reading.as_ref() != Some(&done.authority)
+        {
             return false;
         }
         self.reading = None;
+        self.confirmed |= done.result.is_ok() || done.refused();
         match done.result {
             Ok(spaces) => {
                 if let Some(dir) = &self.cache_dir {

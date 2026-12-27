@@ -183,11 +183,22 @@ fn active_organization_is_a_membership_not_a_creation_destination() {
     assert_eq!(store.active_organization().unwrap().id, "a");
     // Discovery normally provisions a missing default. Also cover an empty
     // authoritative response without the transport's default-space fallback.
-    assert!(store.finish(OrganizationsDone {
-        epoch: store.epoch,
-        authority: "three".into(),
-        scope: "account".into(),
-        result: Ok(Vec::new()),
-    }));
+    let job = store
+        .ensure(
+            true,
+            true,
+            true,
+            false,
+            Some((
+                "three".into(),
+                "account".into(),
+                client_returning(Ok(memberships)),
+            )),
+        )
+        .job
+        .unwrap();
+    let mut done = job.run();
+    done.result = Ok(Vec::new());
+    assert!(store.finish(done));
     assert!(store.active_organization().is_none());
 }

@@ -69,3 +69,66 @@ fn ensure_discover_finish_and_error_preserve_prior_machines() {
     assert_eq!(store.status(), Status::SignedOut);
     assert!(store.organizations().is_empty());
 }
+
+fn read(
+    store: &mut OrganizationStore,
+    owner: &str,
+    result: services::Result<Value>,
+) -> OrganizationsDone {
+    store
+        .ensure(
+            true,
+            true,
+            true,
+            false,
+            Some((
+                owner.into(),
+                "same-account".into(),
+                client_returning(result),
+            )),
+        )
+        .job
+        .unwrap()
+        .run()
+}
+
+fn directory() -> Value {
+    json!([{"id":"home", "name":"Home", "is_default":true, "can_create_projects":true}])
+}
+
+#[test]
+fn only_the_active_login_and_latest_membership_read_can_publish_or_retry() {
+    let mut store = OrganizationStore::new(None);
+    let retired = read(&mut store, "first", Ok(directory()));
+    let denied = read(&mut store, "first", Err(services::Error::Status(403)));
+    let update = store.apply(denied).unwrap();
+    assert_eq!(update.retry, None);
+    assert!(store.project_memberships().unwrap().is_empty());
+    assert!(store.apply(retired).is_none());
+    let unavailable = read(&mut store, "first", Err(services::Error::Status(503)));
+    let ticket = store.apply(unavailable).unwrap().retry.unwrap();
+    assert!(store.project_memberships().unwrap().is_empty());
+    assert!(store.retry_current(ticket));
+    let accepted = read(&mut store, "first", Ok(directory()));
+    assert!(!store.retry_current(ticket));
+    assert!(store.apply(accepted).unwrap().refresh_projects);
+    assert_eq!(store.project_memberships().unwrap().len(), 1);
+    let old = read(&mut store, "first", Ok(directory()));
+    store.ensure(false, false, false, true, None);
+    let next = read(&mut store, "second", Err(services::Error::Unavailable));
+    assert!(store.apply(old).is_none());
+    assert!(store.apply(next).unwrap().retry.is_some());
+    assert!(store.project_memberships().is_none());
+    assert!(store.organizations().is_empty());
+}
+
+#[test]
+fn a_late_membership_reply_cannot_repopulate_a_disabled_session() {
+    let mut store = OrganizationStore::new(None);
+    let blocked = read(&mut store, "session", Err(services::Error::Status(410)));
+    assert!(store.apply(blocked).unwrap().retry.is_none());
+    let old = read(&mut store, "session", Ok(directory()));
+    store.ensure(true, false, false, false, None);
+    assert!(!store.finish(old));
+    assert_eq!(store.status(), Status::SignedOut);
+}

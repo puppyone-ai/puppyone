@@ -250,13 +250,9 @@ impl CloudDirectory {
             self.access_epoch += 1;
         } else {
             // Even a project-list timeout may accompany the loss of a membership.
-            let orgs = self.memberships.organizations();
-            self.entries.retain(|entry| {
-                entry
-                    .org
-                    .as_deref()
-                    .is_none_or(|id| orgs.iter().any(|org| org.id == id))
-            });
+            if let Some(orgs) = self.memberships.project_memberships() {
+                super::projects::retain_projects(&mut self.entries, orgs);
+            }
         }
         if self.listed {
             self.leases.retain(|id, lease| {
