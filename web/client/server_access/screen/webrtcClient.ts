@@ -13,10 +13,12 @@
  */
 import { ticketSocket } from '../api';
 import { createPeer, peerSupported } from '../../browser/realtime';
-import { MAX_PENDING_ICE, relaysForScreen, screenPeerConfig } from './screenRelay';
+import { MAX_PENDING_ICE, recoverFirstPicture, relaysForScreen, screenPeerConfig } from './screenRelay';
 import type { RfbCommand } from './keys';
 import type { ScreenSessionTicket } from '../../application/screen/ticket';
-import { senderReport, type ScreenDiagnostics } from './diagnostics';
+import type { ScreenDiagnostics } from './diagnostics';
+import { observeVideoFrames } from './videoFrames';
+import { ScreenMeasurements } from './measurements';
 
 export const SIGNAL_PROTOCOL = 'puppyone.screen.signal.v1';
 export const FIRST_FRAME_TIMEOUT_MS = 12_000;
@@ -87,12 +89,9 @@ export class WebRtcScreenClient implements ScreenTransportClient {
   private firstFrame = false;
   private closed = false;
   private watchdog: ReturnType<typeof setTimeout>;
-  private frameLoop = 0;
-  private statsTimer: ReturnType<typeof setInterval> | null = null;
-  private sender?: { report: ScreenDiagnostics['sender']; at: number };
-  private measuredSince = 0;
-  private frameCount = 0;
-  private measuring = false;
+  private stopFrames?: () => void;
+  private readonly measurements: ScreenMeasurements;
+  private cancelStartup?: () => void;
 
   constructor(
     projectId: string,
@@ -118,6 +117,7 @@ export class WebRtcScreenClient implements ScreenTransportClient {
     this.watchdog = setTimeout(() => {
       if (!this.firstFrame) this.end('WebRTC timeout');
     }, FIRST_FRAME_TIMEOUT_MS);
+    this.measurements = new ScreenMeasurements(this.pc, this.dc, this.video, callbacks.onStats);
     this.wirePeer();
     this.wireSocket();
   }
@@ -136,27 +136,21 @@ export class WebRtcScreenClient implements ScreenTransportClient {
     this.pc.onconnectionstatechange = () => {
       if (this.closed) return;
       const state = this.pc.connectionState;
-      if (state === 'connected') this.sendText('{"t":"pli"}');
-      else if (state === 'failed' || state === 'disconnected') this.end(`WebRTC ${state}`);
+      if (state === 'failed' || state === 'disconnected') this.end(`WebRTC ${state}`);
     };
     this.pc.ontrack = event => {
       if (this.closed) return;
       const stream = event.streams[0] ?? new MediaStream([event.track]);
       this.video.srcObject = stream;
       void this.video.play().catch(() => {});
-      if (!this.frameLoop) this.startFrameLoop();
+      this.stopFrames ??= observeVideoFrames(this.video, () => this.renderFrame());
     };
     this.dc.onopen = () => {
       if (this.closed) return;
-      // Flush a resolution asked for before the channel opened, then ask for a key frame.
+      // Flush a resolution chosen before the channel opened.
       if (this.pendingResize) this.sendText(encodeInputCommand(this.pendingResize));
       this.pendingResize = null;
-      this.sendText('{"t":"pli"}');
-    };
-    this.dc.onmessage = event => {
-      if (this.closed) return;
-      const report = senderReport(event.data);
-      if (report) this.sender = { report, at: performance.now() };
+      this.cancelStartup ??= recoverFirstPicture(this.dc, () => this.firstFrame || this.closed);
     };
   }
 
@@ -228,75 +222,15 @@ export class WebRtcScreenClient implements ScreenTransportClient {
     }
   }
 
-  private startFrameLoop() {
-    const video = this.video as HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: () => void) => number;
-    };
-    let previousTime: number | undefined;
-    const onFrame = () => {
-      if (this.closed) return;
-      // Browsers without requestVideoFrameCallback may repaint the same
-      // picture repeatedly. Only count and copy a new video frame.
-      const fresh = Boolean(video.requestVideoFrameCallback) || previousTime !== video.currentTime;
-      if (fresh && video.videoWidth > 0 && video.videoHeight > 0) {
-        previousTime = video.currentTime;
-        if (!this.firstFrame) {
-          this.firstFrame = true;
-          clearTimeout(this.watchdog);
-          this.callbacks.onConnected(video.videoWidth, video.videoHeight);
-          this.startStats();
-        }
-        if (this.closed) return;
-        this.frameCount++;
-        this.callbacks.onVideoFrame(video);
-      }
-      schedule();
-    };
-    const schedule = () => {
-      if (this.closed) return;
-      if (video.requestVideoFrameCallback) this.frameLoop = video.requestVideoFrameCallback(onFrame);
-      else this.frameLoop = requestAnimationFrame(onFrame);
-    };
-    schedule();
-  }
-
-  private startStats() {
-    if (this.closed || !this.callbacks.onStats || this.statsTimer) return;
-    this.measuredSince = performance.now();
-    this.statsTimer = setInterval(() => void this.emitStats(), 1_000);
-  }
-
-  private async emitStats() {
-    if (this.closed || this.measuring) return;
-    this.measuring = true;
-    const now = performance.now();
-    const fps = Math.round(this.frameCount * 1000 / Math.max(1, now - this.measuredSince));
-    this.frameCount = 0;
-    this.measuredSince = now;
-    let rttMs: number | null = null;
-    try {
-      const report = await this.pc.getStats();
-      report.forEach(entry => {
-        const pair = entry as { type?: string; state?: string; nominated?: boolean; currentRoundTripTime?: number };
-        if (pair.type === 'candidate-pair' && pair.state === 'succeeded' && pair.nominated && pair.currentRoundTripTime != null) {
-          rttMs = Math.round(pair.currentRoundTripTime * 1000);
-        }
-      });
-    } catch {
-      // The frame count is usable even without ICE statistics.
-    } finally {
-      this.measuring = false;
+  private renderFrame() {
+    if (!this.firstFrame) {
+      this.firstFrame = true;
+      clearTimeout(this.watchdog);
+      this.callbacks.onConnected(this.video.videoWidth, this.video.videoHeight);
     }
     if (this.closed) return;
-    this.callbacks.onStats?.({
-      transport: 'webrtc',
-      fps,
-      rttMs,
-      sender: this.sender && performance.now() - this.sender.at <= 3000 ? this.sender.report : undefined,
-      encoding: 'H.264',
-      continuousUpdates: false,
-      fenceSupported: false,
-    });
+    this.measurements.frame();
+    this.callbacks.onVideoFrame(this.video);
   }
 
   private signal(msg: Record<string, unknown>) {
@@ -331,10 +265,9 @@ export class WebRtcScreenClient implements ScreenTransportClient {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.watchdog);
-    if (this.statsTimer) clearInterval(this.statsTimer);
-    const video = this.video as HTMLVideoElement & { cancelVideoFrameCallback?: (id: number) => void };
-    if (video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(this.frameLoop);
-    else cancelAnimationFrame(this.frameLoop);
+    this.cancelStartup?.();
+    this.measurements.close();
+    this.stopFrames?.();
     this.pendingIce.length = 0;
     this.pendingResize = null;
     try {

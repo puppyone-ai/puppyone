@@ -133,6 +133,7 @@ where
     F: FnOnce() + Send + 'static,
     S: H264Sink,
 {
+    let started_at = std::time::Instant::now();
     tokio::pin!(owner_closed);
     let personal = signal.requires_live_signaling();
     let (sig_tx, sig_rx) = signal.into_split();
@@ -222,9 +223,12 @@ where
         .await
         .map_err(|_| TransportError::Protocol)?;
     let (opened, mut ready) = tokio::sync::watch::channel(false);
+    let connected_once = Arc::new(AtomicBool::new(false));
+    let picture_ready = Arc::clone(&connected_once);
     let dc_for_open = Arc::downgrade(&dc);
     let resize_for_open = Arc::clone(&pending_resize);
     dc.on_open(Box::new(move || {
+        let picture_ready = Arc::clone(&picture_ready);
         let dc_for_open = dc_for_open.clone();
         let opened = opened.clone();
         let resize_for_open = Arc::clone(&resize_for_open);
@@ -233,7 +237,7 @@ where
                 return;
             };
             let _ = opened.send(true);
-            // Flush any resolution queued before SCTP opened, then request an immediate IDR.
+            // Flush any resolution queued before SCTP opened.
             let queued = resize_for_open.lock().unwrap().take();
             if let Some((width, height)) = queued {
                 let _ = dc_for_open
@@ -243,17 +247,38 @@ where
                     }))
                     .await;
             }
-            let _ = dc_for_open.send_text(r#"{"t":"pli"}"#).await;
+            // The sender starts with a key frame. Give it a chance to arrive
+            // before asking a slow or legacy peer for another large frame.
+            let channel = Arc::downgrade(&dc_for_open);
+            drop(dc_for_open);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            if !picture_ready.load(Ordering::Acquire)
+                && let Some(dc) = channel.upgrade()
+            {
+                let _ = dc.send_text(r#"{"t":"pli"}"#).await;
+            }
         })
     }));
-    let reports = metrics::SenderReports::default();
+    let reports = metrics::SenderReports::new(started_at);
+    let probe_dc = Arc::downgrade(&dc);
     let sender_reports = reports.clone();
     dc.on_message(Box::new(move |msg| {
-        sender_reports.receive(&msg.data, std::time::Instant::now());
+        if let Some(ping) = sender_reports.receive(&msg.data, std::time::Instant::now())
+            && let Some(dc) = probe_dc.upgrade()
+        {
+            // Never hold up incoming telemetry or queue behind a control burst.
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(Duration::from_millis(200), async {
+                    if dc.buffered_amount().await < 4096 {
+                        let _ = dc.send_text(ping).await;
+                    }
+                })
+                .await;
+            });
+        }
         Box::pin(async {})
     }));
 
-    let connected_once = Arc::new(AtomicBool::new(false));
     let on_connected = Arc::new(std::sync::Mutex::new(Some(on_connected)));
 
     let (end_tx, mut end_rx) = tokio::sync::mpsc::channel::<Result<(), TransportError>>(4);
@@ -291,11 +316,9 @@ where
 
     let state_end_tx = end_tx.clone();
     let state_conn_flag = Arc::clone(&connected_once);
-    let state_dc = Arc::clone(&dc);
     pc.on_peer_connection_state_change(Box::new(move |state| {
         let state_end_tx = state_end_tx.clone();
         let state_conn_flag = Arc::clone(&state_conn_flag);
-        let state_dc = Arc::clone(&state_dc);
         Box::pin(async move {
             let state_str = format!("{state:?}");
             crate::platform::diagnostics::note(
@@ -303,9 +326,6 @@ where
                 &[("state", &state_str)],
             );
             match state {
-                RTCPeerConnectionState::Connected => {
-                    let _ = state_dc.send_text(r#"{"t":"pli"}"#).await;
-                }
                 RTCPeerConnectionState::Failed | RTCPeerConnectionState::Disconnected => {
                     let err = if state_conn_flag.load(Ordering::Acquire) {
                         Err(TransportError::Closed)

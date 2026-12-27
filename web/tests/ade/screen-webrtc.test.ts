@@ -187,7 +187,7 @@ describe('Cloud Screen over WebRTC (desktop screen/transport/webrtc)', () => {
 
     client.sendCommand({ kind: 'resize', width: 1440, height: 900 });
     peer.channel.open();
-    expect(peer.channel.sent).toEqual(['{"t":"r","w":1440,"h":900}', '{"t":"pli"}']);
+    expect(peer.channel.sent).toEqual(['{"t":"r","w":1440,"h":900}']);
 
     peer.ontrack?.({ streams: [{ id: 's' }], track: {} });
     video.frame(1440, 900);
@@ -200,6 +200,24 @@ describe('Cloud Screen over WebRTC (desktop screen/transport/webrtc)', () => {
     expect(socket.sent.at(-1)).toEqual({ type: 'bye' });
     expect(peer.closed).toBe(true);
     expect(callbacks.onDisconnected).not.toHaveBeenCalled();
+  });
+
+  it('requests only a missing initial keyframe and cancels a pending request on close', async () => {
+    vi.useFakeTimers();
+    for (const state of ['active', 'closed', 'missing']) {
+      const { client, peer, video } = connect();
+      peer.channel.open();
+      if (state === 'active') {
+        peer.ontrack?.({ streams: [{}] });
+        video.frame(1024, 768);
+      }
+      if (state === 'closed') client.close();
+      await vi.advanceTimersByTimeAsync(399);
+      expect(peer.channel.sent).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(peer.channel.sent).toEqual(state === 'missing' ? ['{"t":"pli"}'] : []);
+      client.close();
+    }
   });
 
   it('gives up before the first frame on a streamer error, so the pane falls back to RFB', async () => {

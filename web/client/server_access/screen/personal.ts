@@ -1,7 +1,8 @@
+import { ScreenMeasurements } from './measurements';
 import { createPeer } from '../../browser/realtime';
 import type { DisplaySelection } from '@/packages/client-wasm/client_core';
 import { loadedClient, loadClient } from '@/client/bindings/runtime';
-import { MAX_PENDING_ICE, screenPeerConfig } from './screenRelay';
+import { MAX_PENDING_ICE, recoverFirstPicture, screenPeerConfig } from './screenRelay';
 
 export type Display = { id: string };
 export type Subscription = { id: string; display: string; previews: string[] };
@@ -64,13 +65,20 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
     peer = pc;
     pc.addTransceiver('video', { direction: 'recvonly' });
     const input = pc.createDataChannel('input');
-    const keyframe = () => {
-      if (!signal.aborted && input.readyState === 'open') input.send(JSON.stringify({ t: 'pli' }));
-    };
+    const measurements = new ScreenMeasurements(pc, input, video);
+    let cancelStartup: (() => void) | undefined;
+    let published = false;
+    signal.addEventListener('abort', () => {
+      cancelStartup?.();
+      measurements.close();
+    }, { once: true });
     const ready = () => {
       if (signal.aborted || input.readyState !== 'open') return;
-      keyframe();
-      if (allowed && pc.connectionState === 'connected') onInput?.(input);
+      cancelStartup ??= recoverFirstPicture(input, () => signal.aborted || (video.videoWidth > 0 && video.readyState >= 2));
+      if (allowed && !published && pc.connectionState === 'connected') {
+        published = true;
+        onInput?.(input);
+      }
     };
     input.onopen = ready;
     input.onclose = input.onerror = () => { if (!signal.aborted) fail('closed'); };
@@ -78,6 +86,7 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
       if (signal.aborted) return;
       video.srcObject = event.streams[0] ?? new MediaStream([event.track]);
       video.muted = true;
+      measurements.observeVideo();
       void video.play().catch(error => {
         if (!signal.aborted && error.name === 'NotAllowedError') blocked();
       });
@@ -87,6 +96,7 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
       clearTimeout(disconnect);
       if (pc.connectionState === 'failed') fail('relay');
       if (pc.connectionState === 'disconnected') {
+        published = false;
         if (allowed) onInput?.(undefined);
         disconnect = setTimeout(() => fail('relay'), 8000);
       }

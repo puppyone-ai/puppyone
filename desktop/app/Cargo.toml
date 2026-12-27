@@ -112,7 +112,7 @@ gpui-pre-apple = { version = "=0.3.9", features = ["font-kit"] }
 
 [dev-dependencies]
 po-server-runtime = { path = "../../server/runtime", features = ["test-support"] }
-puppyone-stream = { path = "../../server/modules/screen/stream" }
+puppyone-stream = { path = "../../server/modules/screen/stream", features = ["codec-probes"] }
 webrtc = "0.17"
 h264-reader = "0.10"
 openh264 = "0.9"

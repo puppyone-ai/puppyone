@@ -107,6 +107,7 @@ impl po_client::server_access::screen::stream::H264Sink for FrameSlot {
 
 #[cfg(any(test, not(target_os = "macos")))]
 mod software;
+pub(crate) mod trace;
 #[cfg(any(test, not(target_os = "macos")))]
 use software::CpuDecoder;
 

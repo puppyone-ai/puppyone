@@ -1,25 +1,22 @@
 //! Session lifecycle, 3× auto-reconnect, GPU surface swapping, and input
 //! forwarding for [`super::MachineScreen`].
-use super::{ActiveTransport, MachineScreen, StreamPhase, input::button_bit, ScreenCommand};
+use super::{ActiveTransport, MachineScreen, ScreenCommand, StreamPhase, input::button_bit};
 use crate::platform::{
     screen::{FramePayload, FrameSlot},
     views::screen::ScreenSurface,
 };
-use po_client::server_access::screen::stream::{TransportError, rfb, webrtc};
-use po_client::{
-    cloud_access::{
-        account::Cancellation,
-        computers::sandbox::SandboxSettings,
-    },
-    server_access::screen::ScreenClient,
-    application::screen::{
-        ConnectedScreen, ScreenFailure as ScreenConnectError, ScreenPort, ScreenRejection,
-        ScreenRecovery, ScreenTarget,
-    },
-};
 use gpui::{
     Bounds, ClipboardItem, Context, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollWheelEvent, Window, px,
+};
+use po_client::server_access::screen::stream::{TransportError, rfb, webrtc};
+use po_client::{
+    application::screen::{
+        ConnectedScreen, ScreenFailure as ScreenConnectError, ScreenPort, ScreenRecovery,
+        ScreenRejection, ScreenTarget,
+    },
+    cloud_access::{account::Cancellation, computers::sandbox::SandboxSettings},
+    server_access::screen::ScreenClient,
 };
 use std::time::{Duration, Instant};
 
@@ -271,6 +268,12 @@ impl MachineScreen {
                 let _ = this.update(cx, |s, cx| {
                     if s.generation == generation {
                         s.transport = Some(active_transport);
+                        s.stream_stats = Default::default();
+                        s.screen_trace = if is_webrtc {
+                            crate::platform::screen::trace::Trace::start()
+                        } else {
+                            None
+                        };
                         if is_webrtc {
                             s.fallback_note = None;
                         }
@@ -425,6 +428,12 @@ impl MachineScreen {
     }
 
     pub(super) fn present_payload(&mut self, payload: FramePayload, cx: &mut Context<Self>) {
+        let Some(surface) = ScreenSurface::from_payload(payload) else {
+            return;
+        };
+        if let Some(trace) = self.screen_trace.as_mut() {
+            trace.received();
+        }
         self.fps_frames = self.fps_frames.saturating_add(1);
         let now = Instant::now();
         let elapsed = now.saturating_duration_since(self.fps_window_start);
@@ -433,9 +442,6 @@ impl MachineScreen {
             self.fps_frames = 0;
             self.fps_window_start = now;
         }
-        let Some(surface) = ScreenSurface::from_payload(payload) else {
-            return;
-        };
         // VideoToolbox publishes the frame before the transport calls
         // on_connected. A static desktop may not send a second frame.
         let first_frame = self.phase == StreamPhase::Connecting;
@@ -499,6 +505,8 @@ impl MachineScreen {
         self.command_tx = None;
         self.capabilities = None;
         self.transport = None;
+        self.stream_stats = Default::default();
+        self.screen_trace = None;
         self.fallback_note = None;
         self.fps = 0;
         self.fps_frames = 0;

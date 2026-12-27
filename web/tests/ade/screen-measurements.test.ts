@@ -1,0 +1,126 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { observeVideoFrames } from '@/client/server_access/screen/videoFrames';
+import { ScreenMeasurements } from '@/client/server_access/screen/measurements';
+
+function setup(enabled = true) {
+  vi.useFakeTimers();
+  const dc = { readyState: 'open', bufferedAmount: 0, send: vi.fn(), onmessage: null as ((e: { data: string }) => void) | null };
+  const video = {
+    videoWidth: 1920, videoHeight: 1246, currentTime: 0,
+    requestVideoFrameCallback: vi.fn((_callback: () => void) => 17), cancelVideoFrameCallback: vi.fn(),
+  };
+  const peer = { getStats: vi.fn(async (): Promise<unknown> => new Map()) };
+  const sink = vi.fn();
+  const measurements = new ScreenMeasurements(peer as unknown as RTCPeerConnection, dc as unknown as RTCDataChannel,
+    video as unknown as HTMLVideoElement, enabled ? sink : undefined);
+  const send = (data: object) => dc.onmessage?.({ data: JSON.stringify(data) });
+  return { measurements, send, peer, dc, video, sink };
+}
+
+const report = { t: 's', br: 4000, w: 1920, h: 1246, fps: 22, fps_limit: 30, skipped: 3, probe: true };
+describe('screen measurements shared by Cloud and personal displays', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    sessionStorage.removeItem('puppyone.screen.diagnostics');
+  });
+
+  it('separates channel timing, ICE, decoder counters and actual video frames', async () => {
+    const { measurements, send, peer, dc, sink } = setup();
+    let step = 0;
+    peer.getStats.mockImplementation(async () => [
+      { type: 'candidate-pair', state: 'succeeded', nominated: true, currentRoundTripTime: 0.025 },
+      { type: 'inbound-rtp', kind: 'video', timestamp: ++step * 1000,
+        framesDecoded: step * 20, totalDecodeTime: step * 0.1, bytesReceived: step * 300_000 },
+    ]);
+    await vi.advanceTimersByTimeAsync(350);
+    measurements.frame();
+    send(report);
+    send(report);
+    expect(dc.send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(dc.send.mock.calls[0][0])).toEqual({ t: 'ping', n: 1 });
+    send({ t: 'pong', n: 2 });
+    await vi.advanceTimersByTimeAsync(30);
+    send({ t: 'pong', n: 1 });
+    await vi.advanceTimersByTimeAsync(970);
+    measurements.frame();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({
+      firstFrameMs: 350, inputRttMs: 30, rttMs: 25, fps: 1, decodedFps: 20, decodeUs: 5000,
+      receivedKbps: 2400, videoWidth: 1920, videoHeight: 1246,
+      sender: expect.objectContaining({ encoderFps: 22, fpsLimit: 30, width: 1920, height: 1246, skipped: 3 }),
+    }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sink.mock.calls.at(-1)?.[0].sender).toBeUndefined();
+    expect(sink.mock.calls.at(-1)?.[0].inputRttMs).toBeUndefined();
+    measurements.close();
+  });
+
+  it('does not probe older peers or queue behind real input', () => {
+    const { measurements, send, dc } = setup();
+    send({ ...report, probe: false });
+    send({ ...report, fps: -1 });
+    send({ ...report, secret: 'x'.repeat(1024) });
+    dc.bufferedAmount = 4096;
+    send(report);
+    expect(dc.send).not.toHaveBeenCalled();
+    measurements.close();
+    expect(dc.onmessage).toBeNull();
+  });
+
+  it('does not poll an unobserved personal preview, or log any raw peer details when enabled', async () => {
+    const off = setup(false);
+    off.measurements.observeVideo();
+    expect(off.dc.onmessage).toBeNull();
+    expect(off.video.requestVideoFrameCallback).not.toHaveBeenCalled();
+    off.measurements.close();
+    sessionStorage.setItem('puppyone.screen.diagnostics', '1');
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const active = setup(false);
+    active.measurements.observeVideo();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(info).not.toHaveBeenCalled();
+    const callback = () => active.video.requestVideoFrameCallback.mock.calls.at(-1)![0]();
+    callback();
+    callback(); // New frame callbacks can have the same rounded currentTime.
+    active.send({ ...report, credentials: 'sensitive' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(info).toHaveBeenCalledWith('screen.webrtc.sample', expect.objectContaining({ fps: 2, firstFrameMs: 1100 }));
+    expect(JSON.stringify(info.mock.calls)).not.toContain('sensitive');
+    active.measurements.close();
+    expect(active.video.cancelVideoFrameCallback).toHaveBeenCalledWith(17);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('deduplicates animation ticks in older browsers and stops inside a callback', async () => {
+    vi.useFakeTimers();
+    const video = { videoWidth: 640, videoHeight: 480, currentTime: 1 } as HTMLVideoElement;
+    const frame = vi.fn();
+    const stop = observeVideoFrames(video, frame);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(frame).toHaveBeenCalledTimes(1);
+    frame.mockImplementationOnce(stop);
+    video.currentTime = 2;
+    await vi.advanceTimersByTimeAsync(60);
+    expect(frame).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('drops an outstanding browser sample on close and resets on the next display', async () => {
+    const { measurements, send, peer, sink } = setup();
+    let finish!: () => void;
+    peer.getStats.mockImplementation(() => new Promise<unknown>(resolve => { finish = () => resolve(new Map()); }));
+    measurements.frame();
+    send(report);
+    await vi.advanceTimersByTimeAsync(1200);
+    measurements.close();
+    finish();
+    await Promise.resolve();
+    expect(sink).not.toHaveBeenCalled();
+    const next = setup();
+    next.measurements.frame();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(next.sink.mock.calls[0][0].sender).toBeUndefined();
+    next.measurements.close();
+  });
+});

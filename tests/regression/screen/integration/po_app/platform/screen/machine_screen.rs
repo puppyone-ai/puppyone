@@ -273,7 +273,12 @@ async fn personal_session(access: Access, expected: (u32, u32)) {
         loop {
             wake.recv().await.unwrap();
             let r = slot.stats();
-            if r.received_kbps > 0 && r.bitrate_kbps > 0 && r.decoded_fps > 0 && r.encoder_fps > 0 {
+            if r.received_kbps > 0
+                && r.bitrate_kbps > 0
+                && r.decoded_fps > 0
+                && r.encoder_fps > 0
+                && r.input_rtt_us.is_some()
+            {
                 break r;
             }
         }
@@ -286,6 +291,15 @@ async fn personal_session(access: Access, expected: (u32, u32)) {
         // The first one-second window can straddle a frame boundary.
         assert!(report.encoder_fps <= 7);
     }
+    assert_eq!(report.encoded_size, Some(expected));
+    assert!(report.first_decode_ms.is_some());
+    assert!(report.input_rtt_us.unwrap() < 3_000_000);
+    assert!(report.skipped_frames.is_some());
+    assert!(
+        report
+            .fps_limit
+            .is_some_and(|limit| limit <= if access == Access::Preview { 6 } else { 60 })
+    );
     assert!(report.encode_us > 0);
     assert!(report.write_us > 0);
     assert!(report.decode_us > 0);
@@ -303,3 +317,7 @@ async fn personal_session(access: Access, expected: (u32, u32)) {
     bridge.abort();
     relay.close().await.unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[path = "codecs.rs"]
+mod codecs;

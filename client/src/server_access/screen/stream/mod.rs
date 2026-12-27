@@ -24,6 +24,14 @@ pub struct StreamStats {
     pub loss_permille: u32,
     pub encoder_fps: u32,
     pub decoded_fps: u32,
+    /// Optional for older senders. These are encoded pixels, not window points.
+    pub encoded_size: Option<(u32, u32)>,
+    pub fps_limit: Option<u32>,
+    pub skipped_frames: Option<u32>,
+    /// Monotonic time from transport startup to first successful decode.
+    pub first_decode_ms: Option<u32>,
+    /// Ordered data channel round trip, independent of video and OS input.
+    pub input_rtt_us: Option<u32>,
     /// Per-frame averages. A zero value means not reported.
     pub capture_us: u32,
     pub encode_us: u32,

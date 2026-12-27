@@ -7,10 +7,21 @@ export interface ScreenDiagnostics {
   continuousUpdates: boolean;
   fenceSupported: boolean;
   sender?: SenderReport;
+  firstFrameMs?: number;
+  inputRttMs?: number;
+  videoWidth?: number;
+  videoHeight?: number;
+  receivedKbps?: number;
+  decodedFps?: number;
+  decodeUs?: number;
 }
 
 interface SenderReport {
   encoderFps: number;
+  width?: number;
+  height?: number;
+  fpsLimit?: number;
+  skipped?: number;
   targetKbps?: number;
   lossPermille?: number;
   captureUs?: number;
@@ -24,21 +35,30 @@ function counter(value: unknown, limit = 0xffffffff) {
 }
 
 /** The data channel is also used for input. Ignore unrelated and oversized messages. */
-export function senderReport(text: unknown): SenderReport | undefined {
+export function channelReport(text: unknown) {
   if (typeof text !== 'string' || text.length > 1024) return;
   try {
     const data = JSON.parse(text);
+    if (data?.t === 'pong') {
+      const n = counter(data.n);
+      if (n !== undefined) return { kind: 'pong' as const, n };
+    }
     if (data?.t !== 's') return;
     const encoderFps = counter(data.fps, 240);
     if (encoderFps === undefined) return;
-    return {
+    const report: SenderReport = {
       encoderFps,
+      width: counter(data.w, 65535) || undefined,
+      height: counter(data.h, 65535) || undefined,
+      fpsLimit: counter(data.fps_limit, 60) || undefined,
+      skipped: counter(data.skipped),
       targetKbps: counter(data.br),
       lossPermille: counter(data.loss, 1000),
       captureUs: counter(data.capture_us),
       encodeUs: counter(data.encode_us),
       writeUs: counter(data.write_us),
     };
+    return { kind: 'stats' as const, report, probe: data.probe === true };
   } catch {
     return;
   }
