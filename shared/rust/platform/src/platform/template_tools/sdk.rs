@@ -443,3 +443,12 @@ async fn fetch_part(
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/platform/integration/po_platform/creative_sdk.rs"]
 mod integration_tests;
+
+#[cfg(all(
+    test,
+    feature = "live-tests",
+    target_os = "macos",
+    target_arch = "aarch64"
+))]
+#[path = "../../../../../../tests/regression/platform/live/po_platform/creative_sdk.rs"]
+mod e2e_live_tests;
