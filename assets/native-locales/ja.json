@@ -1205,6 +1205,7 @@
   "puppytwo.machine.thisMac": "この Mac",
   "puppytwo.pane.close": "閉じる",
   "puppytwo.pane.closeTerminal": "ターミナルを閉じる",
+  "puppytwo.pane.copyChatId": "チャット ID をコピー",
   "puppytwo.pane.dragToMove": "ドラッグして移動",
   "puppytwo.pane.restartTerminal": "再起動",
   "puppytwo.pane.splitDown": "下に分割",

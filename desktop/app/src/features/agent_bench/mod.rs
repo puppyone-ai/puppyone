@@ -270,6 +270,7 @@ pub struct AgentBench {
     overflow: Option<Id>,
     /// The open tab or launcher context menu.
     context_menu: Option<menus::ContextMenu>,
+    copied_chat: Option<(String, Task<()>)>,
     wake: Wake,
     store_tx: mpsc::SyncSender<ResultEvent>,
     store_rx: mpsc::Receiver<ResultEvent>,
@@ -362,6 +363,7 @@ impl AgentBench {
             drag_split: None,
             overflow: None,
             context_menu: None,
+            copied_chat: None,
             header_focus: HashMap::new(),
             header_windows: HashMap::new(),
             header_motion: HashMap::new(),

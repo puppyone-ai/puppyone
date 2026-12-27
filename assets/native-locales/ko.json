@@ -1205,6 +1205,7 @@
   "puppytwo.machine.thisMac": "이 Mac",
   "puppytwo.pane.close": "닫기",
   "puppytwo.pane.closeTerminal": "터미널 닫기",
+  "puppytwo.pane.copyChatId": "채팅 ID 복사",
   "puppytwo.pane.dragToMove": "드래그하여 이동",
   "puppytwo.pane.restartTerminal": "다시 시작",
   "puppytwo.pane.splitDown": "아래로 분할",
