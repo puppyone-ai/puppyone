@@ -124,20 +124,33 @@ impl WindowPreferences {
     /// appearance.
     pub fn apply(&mut self, window: &mut Window, cx: &mut App) {
         let p = self.store.read(cx).state.clone();
-        self.dark = match p.theme_mode {
-            ThemeMode::Dark => true,
-            ThemeMode::Light => false,
-            ThemeMode::System => matches!(
-                window.appearance(),
-                WindowAppearance::Dark | WindowAppearance::VibrantDark
-            ),
+        let mut native = match p.theme_mode {
+            ThemeMode::Light => Some(WindowAppearance::Light),
+            ThemeMode::Dark => Some(WindowAppearance::Dark),
+            ThemeMode::System => None,
         };
         // Captures pin the appearance (`PUPPYONE_THEME=light|dark`).
         if let Ok(theme) = std::env::var("PUPPYONE_THEME")
             && std::env::var_os("PUPPYONE_SCREENSHOT").is_some()
         {
-            self.dark = theme != "light";
+            native = Some(if theme == "light" {
+                WindowAppearance::Light
+            } else {
+                WindowAppearance::Dark
+            });
         }
+        // AppKit uses the native appearance for inactive traffic lights.
+        // When clearing an override the window's cached value is one frame behind.
+        cx.set_window_appearance(native);
+        let appearance = match native {
+            Some(mode) => mode,
+            None if cfg!(target_os = "macos") => cx.window_appearance(),
+            None => window.appearance(),
+        };
+        self.dark = matches!(
+            appearance,
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
         let mut scale = p.text_scale;
         // Captures pin the text size (`PUPPYONE_TEXT_SCALE=small|medium|large`).
         if std::env::var_os("PUPPYONE_SCREENSHOT").is_some() {
