@@ -57,6 +57,16 @@ pub struct LocalServerEndpoint {
 }
 
 impl LocalServerEndpoint {
+    /// Use the same compatibility check for the chat window, directory and
+    /// title changes. The connection opens lazily on the caller's worker.
+    pub(crate) fn agent_client(&self, root: &Path) -> crate::features::session_ports::AgentClient {
+        crate::features::session_ports::AgentClient::local_socket(
+            self.data_dir.clone(),
+            root.to_string_lossy().into_owned(),
+            self.server_version.clone(),
+        )
+    }
+
     /// For background discovery after LocalServerConnection connected. LocalSocketTransport
     /// verifies this version on the worker when it opens the socket.
     pub(crate) fn expected() -> Self {

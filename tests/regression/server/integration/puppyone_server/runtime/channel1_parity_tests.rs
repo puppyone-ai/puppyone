@@ -383,7 +383,7 @@ fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome 
     let port = AgentClient::local_socket(
         data_dir.to_path_buf(),
         workspace.to_string_lossy().into_owned(),
-        Some(TEST_VERSION.to_owned()),
+        TEST_VERSION.to_owned(),
     );
     port.select_provider("codex");
     // Attach wake subscription to exercise Channel 1 v2 push events!
@@ -612,7 +612,7 @@ fn run_channel1_scenarios(data_dir: &Path, workspace: &Path) -> ScenarioOutcome 
     let port2 = AgentClient::local_socket(
         data_dir.to_path_buf(),
         workspace.to_string_lossy().into_owned(),
-        Some(TEST_VERSION.to_owned()),
+        TEST_VERSION.to_owned(),
     );
     let listed = port2.list_sessions(20).expect("list sessions on reopen");
     assert!(
@@ -737,7 +737,7 @@ fn a_turn_walks_its_workspace_once_each_way_and_the_receipt_does_not_wait() {
     let port = AgentClient::local_socket(
         data.clone(),
         workspace.to_string_lossy().into_owned(),
-        Some(TEST_VERSION.to_owned()),
+        TEST_VERSION.to_owned(),
     );
     port.select_provider("codex");
 

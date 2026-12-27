@@ -1,5 +1,5 @@
-//! The engine lives in the Host: a window never runs one outside tests and
-//! captures. Compatible builds share the Host.
+//! The engine lives in the Server: a window never runs one outside tests and
+//! captures. Compatible builds share the Server.
 use super::*;
 use core::prelude::v1::test;
 
@@ -40,7 +40,7 @@ fn there_is_no_switch_back_to_a_windows_own_engine() {
 
 /// Two UI releases attach to the same live engine.
 #[test]
-fn different_builds_share_a_compatible_host() {
+fn different_builds_share_a_compatible_server() {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let mut started = 0;
@@ -64,13 +64,25 @@ fn different_builds_share_a_compatible_host() {
         if let Ok(endpoint) = connect_at(&data_dir, "0.6.0", || {}) {
             break endpoint;
         }
-        assert!(std::time::Instant::now() < deadline, "the Host answers");
+        assert!(std::time::Instant::now() < deadline, "the Server answers");
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     assert_eq!(endpoint.server_version, "0.6.0");
     assert!(connect_at(&data_dir, "0.7.0", || started += 1).is_ok());
     assert_eq!(started, 1);
 
+    // The directory shares the same connection policy as chat even before
+    // any workspace is open or authorized for remote access.
+    let directory = {
+        let client = endpoint.agent_client(&data_dir);
+        client
+            .projects_for_grant(true, vec![])
+            .and_then(|(index, _)| {
+                client
+                    .sync_local_directory(vec![], 0)
+                    .map(|changes| (index, changes))
+            })
+    };
     let dir = po_server_runtime::process::state_dir(&data_dir);
     let app = loop {
         let connected = po_client::server_access::connections::runtime().block_on(
@@ -108,4 +120,8 @@ fn different_builds_share_a_compatible_host() {
     let _ = po_client::server_access::connections::runtime()
         .block_on(app.call("shutdown", serde_json::json!({})));
     assert_eq!(running.join().unwrap(), 0);
+    let (index, changes) = directory.expect("local directory through the running Server");
+    assert!(index.has_valid_membership());
+    assert!(index.sessions.is_empty());
+    assert!(changes.entries.is_empty());
 }

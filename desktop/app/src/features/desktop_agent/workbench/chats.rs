@@ -37,11 +37,11 @@ enum WindowLink {
 
 impl WindowLink {
     fn client_for_root(&self, root: &Path) -> AgentClient {
-        let folder_id = root.to_string_lossy().into_owned();
         match self {
             #[cfg(any(test, feature = "dev-capture"))]
             Self::InProcess(service) => {
                 let root_buf = root.to_path_buf();
+                let folder_id = root.to_string_lossy().into_owned();
                 AgentClient::duplex_service(
                     service.clone(),
                     folder_id.clone(),
@@ -50,11 +50,7 @@ impl WindowLink {
                     Some(folder_id),
                 )
             }
-            Self::Server(endpoint) => AgentClient::local_socket(
-                endpoint.data_dir.clone(),
-                folder_id,
-                Some(endpoint.server_version.clone()),
-            ),
+            Self::Server(endpoint) => endpoint.agent_client(root),
         }
     }
 }

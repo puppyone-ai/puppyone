@@ -122,11 +122,8 @@ fn the_local_channel1_port_passes_the_conformance_suite() {
     check_port(&Fixture {
         name: "local-channel1",
         make: Box::new(move || {
-            let port = AgentClient::local_socket(
-                ddir.clone(),
-                ws_str.clone(),
-                Some("0.7.0-local-test".into()),
-            );
+            let port =
+                AgentClient::local_socket(ddir.clone(), ws_str.clone(), "0.7.0-local-test".into());
             port.select_provider("codex");
             assert!(matches!(
                 port.command(SessionCommand::Discover { refresh: false })

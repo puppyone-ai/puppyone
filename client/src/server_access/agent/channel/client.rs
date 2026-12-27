@@ -57,15 +57,11 @@ pub trait Channel1Connector: Send + Sync + 'static {
 pub struct LocalSocketTransport {
     data_dir: PathBuf,
     workspace_root: String,
-    expected_server_version: Option<String>,
+    expected_server_version: String,
 }
 
 impl LocalSocketTransport {
-    pub fn new(
-        data_dir: PathBuf,
-        workspace_root: String,
-        expected_server_version: Option<String>,
-    ) -> Self {
+    pub fn new(data_dir: PathBuf, workspace_root: String, expected_server_version: String) -> Self {
         Self {
             data_dir,
             workspace_root,
@@ -81,9 +77,7 @@ impl Channel1Connector for LocalSocketTransport {
         let expected = self.expected_server_version.clone();
         Box::pin(async move {
             let (client, welcome) = connect_local_socket_with_welcome(&dir, &folder_id).await?;
-            if let Some(expected_version) = expected.as_deref()
-                && !welcome.compatible(expected_version)
-            {
+            if !welcome.compatible(&expected) {
                 return Err(SessionPortError::unavailable(
                     "PuppyOne Server is updating to match this App build. Try again in a moment.",
                 ));
@@ -431,7 +425,7 @@ impl AgentClient {
     pub fn local_socket(
         data_dir: PathBuf,
         workspace_root: String,
-        expected_server_version: Option<String>,
+        expected_server_version: String,
     ) -> Self {
         Self::from_connector(Arc::new(LocalSocketTransport::new(
             data_dir,

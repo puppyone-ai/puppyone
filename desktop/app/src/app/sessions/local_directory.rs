@@ -1,7 +1,7 @@
 //! The layout owns panes, not membership. Publish membership changes only;
 //! never replace the Server snapshot with the cards in one window.
 use super::*;
-use crate::features::session_ports::AgentClient;
+use crate::features::computers::{LocalServerEndpoint, engine_in_process};
 use po_contracts::agent::contract::chat_directory::{ChatKey, DirectoryChanges};
 
 #[derive(Default)]
@@ -59,7 +59,9 @@ impl LocalDirectory {
 
 impl Sessions {
     pub(super) fn start_directory(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) {
+        // Captures and tests run in-process with their own library. They do
+        // not start a Server or publish synthetic entries to a local socket.
+        if engine_in_process() {
             return;
         }
         self.directory.baseline = members(&self.library);
@@ -67,13 +69,8 @@ impl Sessions {
         self.directory.wake = Some(wake.clone());
         self.projects.entry(Machine::Local).or_default().wake = Some(wake);
         cx.spawn(async move |this, cx| {
-            let port = AgentClient::local_socket(
-                crate::platform::paths::server_data_dir(),
-                crate::platform::paths::home_dir()
-                    .to_string_lossy()
-                    .into_owned(),
-                None,
-            );
+            let port =
+                LocalServerEndpoint::expected().agent_client(&crate::platform::paths::home_dir());
             let mut revision = 0;
             loop {
                 let Ok((edits, projects)) = this.update(cx, |s, _| {

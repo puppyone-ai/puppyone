@@ -28,8 +28,7 @@ pub(crate) use bootstrap::adapt_installation_discovery_factory;
 #[cfg(any(test, feature = "dev-capture"))]
 pub(crate) use bootstrap::downcast_model_service;
 pub use bootstrap::install as install_server_bootstrap;
-#[cfg(any(test, feature = "dev-capture"))]
-pub use server_process::in_process as engine_in_process;
+pub(crate) use server_process::in_process as engine_in_process;
 pub use server_process::{
     LocalServerEndpoint, connect_window as connect_server_window, run as run_server,
     start as start_server, stop_for_update as stop_server_for_update,
