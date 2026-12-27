@@ -11,7 +11,7 @@ use super::{
     protocol::{Capability, Request},
     ssh::{Access, new_key, public_line},
 };
-use crate::cloud_access::account::Cancellation;
+use po_transport::auth::Cancellation;
 use futures_util::StreamExt;
 use serde_json::Value;
 use std::{
@@ -26,7 +26,7 @@ pub use po_transport::relay::runtime;
 use crate::application::computers::{Device, RelayRoute, valid_id};
 #[cfg(test)]
 use crate::application::computers::parse_catalog;
-use po_transport::relay::{AccessGateway, Socket, bytes};
+use po_transport::relay::{AccessGateway, CertificateScope, Socket, bytes};
 
 /// Waits for the tunnel's `ready`; a refusal arrives as `{type: "error", code}`.
 async fn ready(socket: &mut Box<dyn Socket>) -> Result<(), ServerError> {
@@ -348,7 +348,6 @@ impl ServerConnections {
         }
         let key = new_key();
         let (id, line) = (device.registration().to_owned(), public_line(&key));
-        use crate::cloud_access::authorization::CertificateScope;
         let scoped = target.map(|t| (folder.to_owned(), t.purpose));
         let issued = self
             .blocking(move |cloud| match scoped {

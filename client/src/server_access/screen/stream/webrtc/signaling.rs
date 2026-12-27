@@ -1,5 +1,5 @@
 //! NDJSON WebRTC signaling wire messages exchanged over `/workbench/screen/signal`.
-use crate::cloud_access::account::ScreenSender;
+use po_transport::auth::ScreenSender;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize)]

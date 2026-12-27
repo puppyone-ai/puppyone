@@ -9,10 +9,11 @@ use po_client::server_access::screen::stream::{TransportError, rfb, webrtc};
 use po_client::{
     cloud_access::{
         account::Cancellation,
-        computers::sandbox::{CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxSettings},
+        computers::sandbox::{CLOUD_SCREEN_RECONNECTS, SandboxSettings},
     },
-    server_access::screen::{
-        ScreenFailure as ScreenConnectError, ScreenClient, ScreenPort, ScreenRejection,
+    server_access::screen::ScreenClient,
+    application::screen::{
+        ConnectedScreen, ScreenFailure as ScreenConnectError, ScreenPort, ScreenRejection,
         ScreenTarget,
     },
 };
@@ -109,17 +110,17 @@ impl MachineScreen {
                 cx.notify();
                 return;
             };
-            client.target(broker, binding, self.display_id.clone())
+            ScreenTarget::personal(&client, broker, binding, self.display_id.clone())
         } else {
             match (self.local_port(cx), self.target.clone()) {
                 // Computer Mode's virtual desktop, not the user's own display.
-                (Some(port), _) => ScreenTarget::Local(port),
-                (None, Some(target)) if !self.is_local() => ScreenTarget::Cloud(target),
+                (Some(port), _) => ScreenTarget::local(port),
+                (None, Some(target)) if !self.is_local() => ScreenTarget::cloud(target),
                 _ => return,
             }
         };
         // Owned displays keep their size and select a display; they never fall back.
-        let personal = matches!(target, ScreenTarget::Personal { .. });
+        let personal = target.is_personal();
         self.failure = None;
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
@@ -157,6 +158,7 @@ impl MachineScreen {
                     .await;
                 let connected_screen = match opened {
                     Ok(session) => {
+                        target.pin_display(&session);
                         let active = this
                             .update(cx, |s, cx| {
                                 if s.generation != generation || !s.authorized(cx) {
@@ -165,12 +167,7 @@ impl MachineScreen {
                                 s.billing_requested = false;
                                 s.previews.targets = session.previews;
                                 if let Some(caps) = session.capabilities {
-                                    // Pin even the initial default display. A reordered
-                                    // list must not redirect a retry to another monitor.
-                                    if let ScreenTarget::Personal { display, .. } = &mut target {
-                                        *display = session.selected_display;
-                                        s.display_id = display.clone();
-                                    }
+                                    s.display_id = session.selected_display;
                                     s.capabilities = Some(caps);
                                 }
                                 true
@@ -215,7 +212,7 @@ impl MachineScreen {
                             if s.generation == generation {
                                 s.teardown_active_handles(cx);
                                 if !alternatives.is_empty() && s.authorized(cx) {
-                                    s.capabilities = Some(po_client::server_access::screen::ScreenCapabilities {
+                                    s.capabilities = Some(po_client::application::screen::ScreenCapabilities {
                                         displays: alternatives,
                                         control: false,
                                     });
@@ -251,7 +248,7 @@ impl MachineScreen {
                     });
                 }
 
-                let is_local = matches!(target, ScreenTarget::Local(_));
+                let is_local = target.is_local();
                 let is_webrtc = matches!(connected_screen, ConnectedScreen::WebRtc { .. });
                 let active_transport = if is_local {
                     ActiveTransport::LocalVnc

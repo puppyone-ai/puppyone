@@ -1,8 +1,7 @@
-//! A Cloud Computer's live screen, as data: the wire-level RFB and WebRTC
+//! A negotiated personal, virtual or Cloud screen: the wire-level RFB and WebRTC
 //! H.264 clients and the frames and input they exchange. Shared by desktop
 //! (which decodes H.264 via VideoToolbox and draws frames with GPUI) and the
-//! phone apps (which decode and draw natively); opening the stream itself is
-//! [`crate::cloud_access::computers::sandbox::SandboxTarget`].
+//! phone apps (which decode and draw natively). The caller supplies a live transport.
 pub mod keys;
 pub mod rfb;
 #[cfg(feature = "screen-webrtc")]

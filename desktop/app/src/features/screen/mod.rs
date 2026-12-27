@@ -112,8 +112,8 @@ pub struct MachineScreen {
     seen: std::collections::HashMap<po_client::application::computers::ConnectionTarget, Seen>,
     display_id: Option<String>,
     previews: previews::Previews,
-    capabilities: Option<po_client::server_access::screen::ScreenCapabilities>,
-    failure: Option<po_client::server_access::screen::ScreenFailure>,
+    capabilities: Option<po_client::application::screen::ScreenCapabilities>,
+    failure: Option<po_client::application::screen::ScreenFailure>,
     target: Option<SandboxTarget>,
     /// Computer Mode: the window's workspace folder, and the computer it is
     /// on this computer, when it is one.
@@ -637,7 +637,7 @@ impl MachineScreen {
         let blocked = self.screen_plan_required()
             || self.needs_hours()
             || self.last_error == Some(SandboxError::PlanRequired)
-            || self.failure == Some(po_client::server_access::screen::ScreenFailure::PlanRequired);
+            || self.failure == Some(po_client::application::screen::ScreenFailure::PlanRequired);
         if blocked {
             self.billing_requested = false;
             if flags::payments_enabled(&self.preferences, cx) {
@@ -1418,7 +1418,7 @@ impl MachineScreen {
     }
 
     pub(crate) fn needs_hours(&self) -> bool {
-        self.failure == Some(po_client::server_access::screen::ScreenFailure::HoursExhausted)
+        self.failure == Some(po_client::application::screen::ScreenFailure::HoursExhausted)
             || self.last_error == Some(SandboxError::HoursExhausted)
     }
     pub(crate) fn resume_paid_screen(

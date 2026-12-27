@@ -11,11 +11,11 @@ use po_client::application::account::wake_policy::{
 };
 use po_client::cloud_access::account::{Cancellation, LoginScope};
 use po_client::cloud_access::computers::sandbox::{
-    CLOUD_SCREEN_RECONNECTS, ConnectedScreen, SandboxError, SandboxTarget, ScreenAvailability,
+    CLOUD_SCREEN_RECONNECTS, SandboxError, SandboxTarget, ScreenAvailability,
 };
 use po_client::server_access::screen::stream::{FrameSink, ScreenCommand, ScreenFrame, keys, rfb};
 
-use po_client::server_access::screen::{ScreenFailure, ScreenPort, ScreenTarget};
+use po_client::application::screen::{ConnectedScreen, ScreenFailure, ScreenPort, ScreenTarget};
 
 mod personal;
 pub use personal::{VideoOutput, VideoSize};
@@ -304,8 +304,13 @@ async fn stream(inner: &Arc<Inner>, run: u64, target: SandboxTarget, cancel: Can
         if !inner.current(run) {
             return;
         }
-        inner.set(run, ScreenState::Opening { stage: String::new() });
-        let connect = ScreenTarget::Cloud(target.clone());
+        inner.set(
+            run,
+            ScreenState::Opening {
+                stage: String::new(),
+            },
+        );
+        let connect = ScreenTarget::cloud(target.clone());
         let connect_cancel = cancel.clone();
         // The mobile project renderer consumes raw frames. Negotiate RFB via
         // the common port until that surface supplies a video decoder.

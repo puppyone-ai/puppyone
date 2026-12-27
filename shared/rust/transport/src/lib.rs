@@ -12,6 +12,7 @@ pub mod lines;
 pub mod model_connections;
 pub mod profile;
 pub mod relay;
+pub mod screen;
 pub mod ssh;
 
 use po_contracts::{agent, text};

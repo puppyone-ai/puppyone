@@ -8,7 +8,7 @@ mod tight;
 mod zrle;
 
 use super::{FrameSink, ScreenCommand, TransportError};
-use crate::cloud_access::account::{ScreenReceiver, ScreenSender, ScreenSocket};
+use po_transport::auth::{ScreenReceiver, ScreenSender, ScreenSocket};
 use flate2::Decompress;
 use framebuffer::Framebuffer;
 use futures_util::{

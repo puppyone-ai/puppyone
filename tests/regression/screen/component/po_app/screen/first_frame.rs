@@ -65,7 +65,7 @@ async fn takeover_requires_a_live_authorized_target_and_respects_reduced_motion(
     cx: &mut TestAppContext,
 ) {
     use super::ScreenCommand;
-    use po_client::server_access::screen::ScreenCapabilities;
+    use po_client::application::screen::ScreenCapabilities;
     let (_, binding) = install_screen_account(cx).await;
     let (view, cx) = cx.add_window_view(|window, cx| {
         let preferences = cx.new(|cx| PreferencesStore::controlled(cx).0);
@@ -129,7 +129,7 @@ async fn reconnect_holds_one_read_only_picture_until_a_valid_frame_and_never_tra
     cx: &mut TestAppContext,
 ) {
     use super::{Glance, ScreenCommand};
-    use po_client::server_access::screen::{DisplayInfo, ScreenCapabilities};
+    use po_client::application::screen::{DisplayInfo, ScreenCapabilities};
     let (broker, binding) = install_screen_account(cx).await;
     let (view, cx) = cx.add_window_view(|window, cx| {
         let preferences = cx.new(|cx| PreferencesStore::controlled(cx).0);

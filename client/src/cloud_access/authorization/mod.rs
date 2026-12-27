@@ -3,24 +3,8 @@ use super::account::Error as AuthError;
 use super::{account::model::ApiRequest, gateway::CloudGateway};
 use crate::application::computers::valid_id;
 use po_contracts::server::ServerError;
-use serde_json::{json, Value};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CertificateScope {
-    Read,
-    ExecuteInFolder,
-    ExecuteOnComputer,
-}
-
-impl CertificateScope {
-    pub(crate) fn prefix(self) -> &'static str {
-        match self {
-            Self::Read => "read-v1",
-            Self::ExecuteInFolder => "exec-v1",
-            Self::ExecuteOnComputer => "device-exec-v1",
-        }
-    }
-}
+use po_transport::relay::CertificateScope;
+use serde_json::{Value, json};
 
 impl CloudGateway {
     pub(super) fn issue(

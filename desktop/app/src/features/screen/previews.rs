@@ -6,7 +6,7 @@ use crate::{
     theme::{self, visuals},
 };
 use gpui::{prelude::*, *};
-use po_client::{cloud_access::account::Cancellation, server_access::screen::ScreenPreview};
+use po_client::{cloud_access::account::Cancellation, application::screen::ScreenPreview};
 
 #[derive(Default)]
 pub(super) struct Previews {

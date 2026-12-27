@@ -11,7 +11,7 @@ mod signaling;
 mod turn_tls;
 
 use super::{H264Sink, ScreenCommand, TransportError};
-use crate::cloud_access::{account::ScreenSocket, computers::sandbox::IceServerSpec};
+use po_transport::{auth::ScreenSocket, screen::IceServerSpec};
 use signaling::{ClientSignal, ServerSignal, parse_server_signal, send_signal};
 use std::{
     sync::{

@@ -1,9 +1,8 @@
 //! Personal screens use the machine relay, not a project workspace.
 use super::*;
 use po_client::cloud_access::account::model::Binding;
-use po_client::cloud_access::computers::sandbox::ConnectedScreen;
 use po_client::server_access::screen::stream::{H264Decoder, H264Sink, StreamStats, webrtc};
-use po_client::server_access::screen::{ScreenClient, ScreenFailure, ScreenPort};
+use po_client::server_access::screen::ScreenClient;
 
 #[derive(uniffi::Record)]
 pub struct VideoSize {
@@ -136,7 +135,8 @@ pub(super) async fn stream(inner: Arc<Inner>, run: u64, cancel: Cancellation) {
         return inner.set(run, ScreenState::Unavailable);
     }
     let requested = peer.display.lock().unwrap().clone();
-    let target = peer.client.target(
+    let target = ScreenTarget::personal(
+        &peer.client,
         inner.shared.broker.clone(),
         peer.account.clone(),
         requested.clone(),

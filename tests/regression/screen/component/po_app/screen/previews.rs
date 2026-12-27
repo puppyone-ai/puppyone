@@ -3,7 +3,8 @@ use super::super::{
 };
 use super::{Cancellation, FramePayload, MachineScreen, Preview, Rect};
 use gpui::{AppContext, Task, TestAppContext, point, px};
-use po_client::server_access::screen::{DisplayInfo, ScreenCapabilities, stream::ScreenFrame};
+use po_client::application::screen::{DisplayInfo, ScreenCapabilities};
+use po_client::server_access::screen::stream::ScreenFrame;
 
 fn picture() -> FramePayload {
     FramePayload::Cpu(ScreenFrame {

@@ -31,7 +31,7 @@
   "../client/src/application/computers/registry.rs": "801d8c47b0b719225d47ad0dcf4ec4ce90ec5e17cce04e960a1dc7a6039d141c",
   "../client/src/application/mod.rs": "2ccd11a4d4967d1eac7a21c0feb55982598d76ec097eba67b5f79fffe2504941",
   "../client/src/application/requests.rs": "73e36f6de5a450745a71fa66db2528adc725d191855530d8bc048084dd9ece6c",
-  "../client/src/application/screen/mod.rs": "ea36223c81a0525ccecce386bcdc795c5aa2cf7f7c46c54b6ac1f7f43e3d84ac",
+  "../client/src/application/screen/mod.rs": "75c3348371f2db07e95ec29c84ba7ca8eb4c8761e262486f38470c9e1cd42ad8",
   "../client/src/cloud_access/billing/mod.rs": "02c5b4cff45613e28c58753dcb63f70425815b9e64deaeb90889d7f4c17a5d97",
   "../client/src/cloud_access/cache.rs": "368bb200e3ea7f4647c229039c2fa992794e8109ebb437af860162798d8eef91",
   "../client/src/cloud_access/catalog.rs": "6ac643e0b7e17ce7ae61393567dfe050c5d62b3adf21e0d3589c4246bcc02a60",

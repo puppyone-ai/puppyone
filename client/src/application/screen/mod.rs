@@ -156,6 +156,15 @@ impl ScreenCapabilities {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod session;
+#[cfg(not(target_arch = "wasm32"))]
+pub use session::{
+    ScreenFailure, ScreenPort, ScreenPreview, ScreenRejection, ScreenSession, ScreenTarget,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use po_transport::screen::{ConnectedScreen, IceServerSpec};
+
 #[cfg(test)]
 #[path = "../../../../tests/regression/screen/unit/po_client/application/screen/mod.rs"]
 mod unit_tests;

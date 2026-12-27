@@ -1,7 +1,7 @@
 use super::*;
 use po_client::server_access::screen::stream::ScreenCommand;
 use po_client::cloud_access::account::ScreenSocket;
-use po_client::cloud_access::computers::sandbox::IceServerSpec;
+use po_client::application::screen::IceServerSpec;
 use po_client::server_access::screen::stream::webrtc::{run_session_tokio, webrtc_runtime};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

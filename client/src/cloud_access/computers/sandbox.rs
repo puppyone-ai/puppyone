@@ -9,6 +9,7 @@ use crate::{
         model::{ApiRequest, Binding},
     },
 };
+use po_transport::screen::{ConnectedScreen, IceServerSpec};
 use reqwest::Method;
 use serde_json::{Map, Value};
 use std::sync::{Arc, Mutex};
@@ -17,25 +18,6 @@ pub const SCREEN_STREAM_FEATURE: &str = "screen_stream";
 pub const VNC_TRANSPORT: &str = "vnc";
 pub const WEBRTC_TRANSPORT: &str = "webrtc";
 pub const CLOUD_SCREEN_RECONNECTS: u32 = 3;
-
-/// Regional STUN / ephemeral HMAC TURN server specification advertised by
-/// `POST /workbench/screen/session`.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
-pub struct IceServerSpec {
-    pub urls: Vec<String>,
-    pub username: Option<String>,
-    pub credential: Option<String>,
-}
-
-/// Active negotiated screen transport handle returned by [`SandboxTarget::connect_screen_auto`].
-pub enum ConnectedScreen {
-    Vnc(ScreenSocket),
-    WebRtc {
-        signal: ScreenSocket,
-        ice_servers: Vec<IceServerSpec>,
-        region: Option<String>,
-    },
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SandboxSlot {

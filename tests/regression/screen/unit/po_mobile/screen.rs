@@ -76,7 +76,7 @@ fn make_screen(
 #[test]
 fn only_an_explicit_target_denial_reports_screen_off() {
     use po_client::cloud_access::account::Error;
-    use po_client::server_access::screen::ScreenFailure;
+    use po_client::application::screen::ScreenFailure;
     use super::personal::connection_failure;
 
     assert_eq!(connection_failure(ScreenFailure::Disabled), ScreenState::Off);

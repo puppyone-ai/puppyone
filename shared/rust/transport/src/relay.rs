@@ -33,6 +33,24 @@ impl<T> Socket for T where
 {
 }
 
+/// Wire scope shared by the certificate issuer and SSH handshakes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CertificateScope {
+    Read,
+    ExecuteInFolder,
+    ExecuteOnComputer,
+}
+
+impl CertificateScope {
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::Read => "read-v1",
+            Self::ExecuteInFolder => "exec-v1",
+            Self::ExecuteOnComputer => "device-exec-v1",
+        }
+    }
+}
+
 /// What the Cloud does for the access side, as the signed-in account. Calls
 /// block; the service runs them off its runtime's workers.
 pub trait AccessGateway: Send + Sync {

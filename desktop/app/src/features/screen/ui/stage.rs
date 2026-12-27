@@ -284,23 +284,23 @@ impl MachineScreen {
             let billing = matches!(
                 self.failure,
                 Some(
-                    po_client::server_access::screen::ScreenFailure::PlanRequired
-                        | po_client::server_access::screen::ScreenFailure::HoursExhausted
+                    po_client::application::screen::ScreenFailure::PlanRequired
+                        | po_client::application::screen::ScreenFailure::HoursExhausted
                 )
             ) && crate::features::flags::payments_enabled(&self.preferences, cx);
             live_viewport = live_viewport.child(monitor_notice(
                 "cloud-screen-failed-surface",
                 tr(match self.failure {
-                    Some(po_client::server_access::screen::ScreenFailure::PlanRequired) => {
+                    Some(po_client::application::screen::ScreenFailure::PlanRequired) => {
                         "hosts.screen.planRequired"
                     }
-                    Some(po_client::server_access::screen::ScreenFailure::HoursExhausted) => {
+                    Some(po_client::application::screen::ScreenFailure::HoursExhausted) => {
                         "cloud.message.workspace-hours-exhausted"
                     }
-                    Some(po_client::server_access::screen::ScreenFailure::Disabled) => {
+                    Some(po_client::application::screen::ScreenFailure::Disabled) => {
                         "hosts.screen.disabled"
                     }
-                    Some(po_client::server_access::screen::ScreenFailure::NoDesktop) => {
+                    Some(po_client::application::screen::ScreenFailure::NoDesktop) => {
                         if self
                             .capabilities
                             .as_ref()
@@ -311,10 +311,10 @@ impl MachineScreen {
                             "hosts.screen.noDesktop"
                         }
                     }
-                    Some(po_client::server_access::screen::ScreenFailure::Busy) => {
+                    Some(po_client::application::screen::ScreenFailure::Busy) => {
                         "hosts.screen.busy"
                     }
-                    Some(po_client::server_access::screen::ScreenFailure::Caller(error)) => {
+                    Some(po_client::application::screen::ScreenFailure::Caller(error)) => {
                         use po_client::{
                             server_access::files::Availability,
                             cloud_access::authorization::caller_failure,
@@ -323,7 +323,7 @@ impl MachineScreen {
                             .access_key()
                             .unwrap_or("hosts.access.registration")
                     }
-                    Some(po_client::server_access::screen::ScreenFailure::Signaling(error)) => {
+                    Some(po_client::application::screen::ScreenFailure::Signaling(error)) => {
                         use po_client::{
                             server_access::files::Availability,
                             cloud_access::authorization::auth_failure,
@@ -337,7 +337,7 @@ impl MachineScreen {
                                 _ => "hosts.access.network",
                             })
                     }
-                    Some(po_client::server_access::screen::ScreenFailure::Offline) => {
+                    Some(po_client::application::screen::ScreenFailure::Offline) => {
                         "hosts.screen.offline"
                     }
                     _ => "cloud.sandbox.screen.disconnected",

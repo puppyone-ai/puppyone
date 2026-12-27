@@ -118,7 +118,7 @@ async fn personal_session(access: Access, expected: (u32, u32)) {
         username: Some("viewer".into()),
         credential: Some("temporary".into()),
     };
-    let viewer_ice = po_client::cloud_access::computers::sandbox::IceServerSpec {
+    let viewer_ice = po_client::application::screen::IceServerSpec {
         urls: ice.urls.clone(),
         username: ice.username.clone(),
         credential: ice.credential.clone(),

@@ -25,8 +25,7 @@ pub fn storage(api: &str, account: &str, device: &str, folder: &str) -> Result<S
     // family (or loopback development) with nothing else in its address.
     let id = |value: &str| uuid::Uuid::parse_str(value).is_ok() && value.len() == 36;
     if !(id(account) && id(device) && id(folder))
-        || crate::cloud_access::account::model::Environment::new(api, "https://puppyone.ai")
-            .is_err()
+        || po_transport::auth::model::Environment::new(api, "https://puppyone.ai").is_err()
     {
         return Err(Error::from("Invalid remote folder"));
     }

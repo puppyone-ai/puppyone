@@ -7,7 +7,7 @@ use crate::application::computers::Operation;
 use russh::ChannelMsg;
 pub mod cli;
 
-use crate::cloud_access::authorization::CertificateScope;
+use po_transport::relay::CertificateScope;
 
 /// A choice made by the user. Names are for presentation only.
 #[derive(Clone, Debug, PartialEq, Eq)]

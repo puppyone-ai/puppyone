@@ -1,9 +1,12 @@
 //! Access to the Cloud relay as one authenticated account.
 use super::{
     account::{Broker, Cancellation, model::Binding},
-    authorization::{CertificateScope, auth_failure, caller_failure},
+    authorization::{auth_failure, caller_failure},
 };
+mod screen;
+pub(crate) use screen::personal_screen;
 use po_contracts::server::ServerError;
+use po_transport::relay::CertificateScope;
 pub use po_transport::relay::{AccessGateway, Socket};
 use serde_json::Value;
 use std::sync::Arc;

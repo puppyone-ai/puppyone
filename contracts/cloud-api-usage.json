@@ -413,7 +413,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "client/src/cloud_access/authorization/mod.rs:56"
+        "client/src/cloud_access/authorization/mod.rs:40"
       ]
     },
     {
@@ -728,7 +728,7 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench",
       "sources": [
-        "client/src/cloud_access/computers/sandbox.rs:283",
+        "client/src/cloud_access/computers/sandbox.rs:265",
         "client/src/cloud_access/workbench/mod.rs:72",
         "client/src/cloud_access/workbench/opening.rs:508",
         "client/src/cloud_access/workbench/opening.rs:531",
@@ -798,7 +798,7 @@
       "method": "PUT",
       "path": "/api/v1/projects/{param}/workbench/sandbox",
       "sources": [
-        "client/src/cloud_access/computers/sandbox.rs:345",
+        "client/src/cloud_access/computers/sandbox.rs:327",
         "client/src/cloud_access/projects/mod.rs:257"
       ]
     },
@@ -806,8 +806,8 @@
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/screen/session",
       "sources": [
-        "client/src/cloud_access/computers/sandbox.rs:452",
-        "client/src/cloud_access/computers/sandbox.rs:500"
+        "client/src/cloud_access/computers/sandbox.rs:434",
+        "client/src/cloud_access/computers/sandbox.rs:482"
       ]
     }
   ],
@@ -845,20 +845,20 @@
     {
       "path": "/api/v1/hosts/devices/{param}/screen",
       "sources": [
-        "client/src/server_access/screen/mod.rs:290"
+        "client/src/cloud_access/gateway/screen.rs:21"
       ]
     },
     {
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
-        "client/src/server_access/connections.rs:398",
+        "client/src/server_access/connections.rs:397",
         "server/runtime/src/testing.rs:247"
       ]
     },
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "client/src/server_access/connections.rs:400"
+        "client/src/server_access/connections.rs:399"
       ]
     },
     {
