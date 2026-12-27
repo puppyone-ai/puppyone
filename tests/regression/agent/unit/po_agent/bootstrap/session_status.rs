@@ -63,3 +63,22 @@ fn derives_exact_coarse_states_from_actor_control() {
         Some(ServerSessionState::Failed)
     );
 }
+
+#[test]
+fn session_origin_preserves_the_server_channel_ids_on_the_wire() {
+    // Mixed versions must agree without a new status field.
+    let mut observation: SessionStatusObservation = serde_json::from_value(json!({
+        "session_id": "example",
+        "workspace_root": "project",
+        "owner_window_id": 0x504f_484f_5354_u64,
+        "state": "running",
+        "revision": 2,
+        "occurred_at": "2026-12-27T00:00:00Z"
+    }))
+    .unwrap();
+    assert!(observation.is_remote_channel());
+    for local in [0x504f_4c48_0000_u64, 0x504f_4c48_0001_u64, 1] {
+        observation.owner_window_id = local;
+        assert!(!observation.is_remote_channel());
+    }
+}

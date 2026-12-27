@@ -15,8 +15,6 @@ mod tools;
 mod visibility;
 use po_client::cloud_access::devices::status::is_removed;
 #[allow(unused_imports)]
-pub use crate::agent::contract::session_status::HOST_VIRTUAL_WINDOW_ID;
-#[allow(unused_imports)]
 pub use status_feed::{ServerStatusFeed, global as server_status_feed, read as read_status_feed};
 #[allow(unused_imports)]
 pub use status_reporter::{

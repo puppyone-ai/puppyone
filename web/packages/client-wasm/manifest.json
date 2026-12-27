@@ -108,7 +108,7 @@
   "../shared/rust/contracts/src/agent/contract/session_port/stream.rs": "27021399cc6dc897d38e50658903c931467f3b07b78682eb18c3fede6ed78101",
   "../shared/rust/contracts/src/agent/contract/session_port/types.rs": "f7cb48fe9f117181174801b02d92f1613912d8ad58af3ab77454c65c8b45f0fa",
   "../shared/rust/contracts/src/agent/contract/session_port/wake.rs": "86079dc087d13edbec8a96411068098d49bd6cb3992b4f3f7cdca5019e4ddd00",
-  "../shared/rust/contracts/src/agent/contract/session_status.rs": "283e6b865a426f7712cfcd24370231ccf8326f089dbae6d891f7e9b2cdc7aecb",
+  "../shared/rust/contracts/src/agent/contract/session_status.rs": "487ba9c78e343fdd3638a61511d18fcd003e8d2157c5544c37e8bcd251bca480",
   "../shared/rust/contracts/src/agent/contract/types.rs": "5def466e91f3cbb497e4fac017e72b6feafde02b2b2ce46297199a27ce736486",
   "../shared/rust/contracts/src/agent/contract/validation.rs": "d5f14ec3368329bcfc6646bce67c85706e70bb0a8b418bde57834c434a4c1d46",
   "../shared/rust/contracts/src/agent/contract/workspace_resource_reference.rs": "d3dec58c572c377cd1a2cc641e1d1c758a5be74bf309bd107ddccbb69f42d5a8",

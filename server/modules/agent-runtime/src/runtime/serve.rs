@@ -14,9 +14,8 @@
 //!
 //! One engine per computer: a second Server for the same data directory
 //! finds the socket answered and leaves without starting anything.
-use super::agent_executor::{
-    CatalogRevision, HOST_VIRTUAL_WINDOW_ID, RemoteTurns, channel_services,
-};
+use super::agent_executor::{CatalogRevision, RemoteTurns, channel_services};
+use crate::agent::contract::session_status::REMOTE_CHANNEL_WINDOW_ID;
 use super::config::ServerConfig;
 #[cfg(test)]
 use super::config::KeyStorage;
@@ -233,7 +232,7 @@ fn tend_clis(
                 refresh: Some(true),
                 ..RuntimeQuery::default()
             });
-            let _ = runtime().block_on(engine.request(HOST_VIRTUAL_WINDOW_ID, look_again));
+            let _ = runtime().block_on(engine.request(REMOTE_CHANNEL_WINDOW_ID, look_again));
             revision.invalidate();
         }
     };

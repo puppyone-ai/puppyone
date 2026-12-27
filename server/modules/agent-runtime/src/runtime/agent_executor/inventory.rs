@@ -185,9 +185,8 @@ impl AgentEngineDriver {
             })
             .unwrap_or_default();
         let mut own_inspections: HashMap<String, RuntimeInspection> = HashMap::new();
-        if !other_ids.is_empty()
-            && let Ok(handle) = self.handle()
-        {
+        if !other_ids.is_empty() {
+            let handle = self.handle.clone();
             let window_id = self.window_id;
             let fetched = runtime().block_on(async move {
                 let mut tasks = Vec::with_capacity(other_ids.len());

@@ -313,6 +313,23 @@ def scan(root: Path = ROOT) -> list[str]:
                     problems.append(f"{where}: GPUI crate {package}")
                 elif package in desktop:
                     problems.append(f"{where}: desktop crate {package}")
+    problems.extend(engine_startup_problems(root))
+    return problems
+
+
+def engine_startup_problems(root: Path) -> list[str]:
+    """A Server owns one production engine. Every channel borrows its handle."""
+    entry = "server/modules/agent-runtime/src/runtime/serve.rs"
+    fixture = "desktop/app/src/features/session_ports/test_engine.rs"
+    problems: list[str] = []
+    for base in ("server/modules/agent-runtime/src", "server/runtime/src", "server/app/src", "desktop/app/src"):
+        for source in sorted((root / base).rglob("*.rs")):
+            rel = source.relative_to(root).as_posix()
+            if rel in {entry, fixture}:
+                continue
+            for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+                if re.search(r"\bstart_production_engine\b", line.split("//", 1)[0]):
+                    problems.append(f"{rel}:{number}: use the Server's existing Agent engine")
     return problems
 
 

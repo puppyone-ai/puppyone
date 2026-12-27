@@ -130,7 +130,7 @@ impl AgentService {
     }
 
     /// Registers or updates the shared folder roots accessible to a remote
-    /// proxy guest window (e.g. `HOST_VIRTUAL_WINDOW_ID`).
+    /// proxy guest window (e.g. `REMOTE_CHANNEL_WINDOW_ID`).
     pub fn register_remote_guest(
         &self,
         window_id: u64,

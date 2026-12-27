@@ -264,7 +264,7 @@ fn denies_execution_when_folder_root_is_missing_or_not_a_directory() {
 }
 
 #[test]
-fn discovers_providers_and_executes_multimodal_turn_over_russh_with_host_resolved_root() {
+fn discovers_providers_and_executes_multimodal_turn_over_russh_with_server_resolved_root() {
     let temp = tempfile::tempdir().unwrap();
     let shared_root = temp.path().join("granted-repo");
     std::fs::create_dir_all(&shared_root).unwrap();
@@ -371,7 +371,7 @@ fn forwards_approval_resolution_and_stop_to_runtime_driver_over_russh() {
 }
 
 #[test]
-fn maps_agent_projection_to_host_execution_output_preserving_media_and_approvals() {
+fn maps_agent_projection_to_server_execution_output_preserving_media_and_approvals() {
     let display = AgentDisplay::from_value(&json!({
         "schemaVersion": 1,
         "sessionState": "active",
@@ -1464,12 +1464,12 @@ fn remote_turn(turns: RemoteTurns) -> (DurableRunState, PathBuf, Option<PathBuf>
     std::fs::create_dir_all(&shared_root).unwrap();
     let root = crate::platform::paths::canonical_user_path(&shared_root).unwrap();
     let sandboxes = Sandboxes::default();
-    let host = start_observed_host(
+    let engine = start_observed_engine(
         temp.path().join("records/chats.sqlite"),
         false,
         sandboxes.clone(),
     );
-    let executor = build_remote_agent_executor_with_models(host.clone(), None, turns);
+    let executor = build_remote_agent_executor_with_models(engine.clone(), None, turns);
     let cloud = fake_with_agent_executor(root.clone(), executor);
     let servers = ServerConnections::new(cloud);
     let port = runtime()
@@ -1507,7 +1507,7 @@ fn remote_turn(turns: RemoteTurns) -> (DurableRunState, PathBuf, Option<PathBuf>
             apply_run_event(&mut run, &event);
         }
     }
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
     assert_eq!(
         sandboxes.lock().unwrap().len(),
         1,
@@ -1542,19 +1542,19 @@ fn a_cloud_computers_turn_runs_as_its_owner() {
     assert_eq!(sandbox, None);
 }
 
-/// A host whose Agent service records conversations into `db_path`. With
+/// A engine whose Agent service records conversations into `db_path`. With
 /// `resume_fails`, every native resume fails, so only the record can
 /// answer a read.
-fn start_recording_host(db_path: PathBuf, resume_fails: bool) -> AgentEngineHandle {
-    start_observed_host(db_path, resume_fails, Arc::default())
+fn start_recording_engine(db_path: PathBuf, resume_fails: bool) -> AgentEngineHandle {
+    start_observed_engine(db_path, resume_fails, Arc::default())
 }
 
 /// Each Agent that actually executes a turn, by its sandbox folder (none
 /// when it runs with its owner's access).
 type Sandboxes = Arc<Mutex<Vec<Option<PathBuf>>>>;
 
-/// [`start_recording_host`] that also notes each Agent's sandbox in `sandboxes`.
-fn start_observed_host(
+/// [`start_recording_engine`] that also notes each Agent's sandbox in `sandboxes`.
+fn start_observed_engine(
     db_path: PathBuf,
     resume_fails: bool,
     sandboxes: Sandboxes,
@@ -1596,7 +1596,7 @@ fn start_observed_host(
 
 /// Phase 3 of chat records (ADR-026): another computer reads a conversation
 /// from this computer's own `chats.sqlite`. The read starts no CLI here
-/// (every native resume fails on the restarted host), and the reading
+/// (every native resume fails on the restarted engine), and the reading
 /// computer keeps no copy.
 #[test]
 fn another_computer_reads_a_conversation_from_this_computers_records_without_its_cli() {
@@ -1608,11 +1608,11 @@ fn another_computer_reads_a_conversation_from_this_computers_records_without_its
     let db_path = temp.path().join("machine-a/agent-runtime/chats.sqlite");
 
     // On this computer (A), its own window records a conversation.
-    let host = start_recording_host(db_path.clone(), false);
-    host.open_window(1, Box::new(|_event: AgentEvent| {}));
-    host.authorize_roots(1, [root_str.clone()]);
+    let engine = start_recording_engine(db_path.clone(), false);
+    engine.open_window(1, Box::new(|_event: AgentEvent| {}));
+    engine.authorize_roots(1, [root_str.clone()]);
     let created = runtime()
-        .block_on(host.request(
+        .block_on(engine.request(
             1,
             AgentRequest::CreateSession(CreateSession {
                 root_path: root_str.clone(),
@@ -1626,7 +1626,7 @@ fn another_computer_reads_a_conversation_from_this_computers_records_without_its
     };
     let session_id = created.session.id.clone();
     runtime()
-        .block_on(host.request(
+        .block_on(engine.request(
             1,
             AgentRequest::StartTurn(StartTurn {
                 root_path: root_str.clone(),
@@ -1636,12 +1636,13 @@ fn another_computer_reads_a_conversation_from_this_computers_records_without_its
             }),
         ))
         .expect("turn");
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 
     // A restarts; its CLI can no longer resume anything. B connects.
-    let host = start_recording_host(db_path.clone(), true);
-    host.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, [root_str.clone()]);
-    let executor = build_window_agent_executor(host.clone());
+    let engine = start_recording_engine(db_path.clone(), true);
+    engine.configure_remote_guest(REMOTE_CHANNEL_WINDOW_ID, [root_str.clone()]);
+    let executor =
+        build_remote_agent_executor_with_models(engine.clone(), None, RemoteTurns::Guest);
     let cloud = fake_with_agent_executor(root.clone(), executor);
     let servers = ServerConnections::new(cloud);
     let port = runtime()
@@ -1663,7 +1664,7 @@ fn another_computer_reads_a_conversation_from_this_computers_records_without_its
         !runs[0].assistant_text.is_empty(),
         "the recorded answer comes back"
     );
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 
     // Only A keeps the record.
     let copies: Vec<PathBuf> = walk_files(temp.path())
@@ -1674,7 +1675,7 @@ fn another_computer_reads_a_conversation_from_this_computers_records_without_its
 }
 
 /// A project folder and a records file for a Host that restarts.
-fn restartable_host_dirs() -> (tempfile::TempDir, PathBuf, PathBuf) {
+fn restartable_server_dirs() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     std::fs::create_dir_all(&project).unwrap();
@@ -1683,12 +1684,12 @@ fn restartable_host_dirs() -> (tempfile::TempDir, PathBuf, PathBuf) {
     (temp, root, db_path)
 }
 
-/// This computer's own Channel 1 port onto `host`, as the app opens it.
+/// This computer's own Channel 1 port onto `engine`, as the app opens it.
 fn local_port(
-    host: &AgentEngineHandle,
+    engine: &AgentEngineHandle,
     root: &Path,
 ) -> po_client::server_access::agent::RemoteAgentSessionPort {
-    let executor = build_local_agent_executor_with_models(host.clone(), None);
+    let executor = build_local_agent_executor_with_models(engine.clone(), None);
     let servers = ServerConnections::new(fake_with_agent_executor(root.to_path_buf(), executor));
     runtime()
         .block_on(servers.agent_session(FOLDER))
@@ -1738,21 +1739,24 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
     use po_client::server_access::agent::AgentClient;
 
     for remote_first in [false, true] {
-        let (_temp, root, db) = restartable_host_dirs();
+        let (_temp, root, db) = restartable_server_dirs();
         let answers = Sandboxes::default();
-        let host = start_observed_host(db, false, answers.clone());
+        let engine = start_observed_engine(db, false, answers.clone());
         let local_root = root.clone();
         let local = AgentClient::duplex_service(
             Arc::new(AgentSessionService::new_local(
-                build_local_agent_executor_with_models(host.clone(), None),
+                build_local_agent_executor_with_models(engine.clone(), None),
             )),
             root.to_string_lossy().into_owned(),
             Arc::new(move |_| Some(local_root.clone())),
             MachineKind::Local,
             Some(root.to_string_lossy().into_owned()),
         );
-        let executor =
-            build_remote_agent_executor_with_models(host.clone(), None, RemoteTurns::PersonalOwner);
+        let executor = build_remote_agent_executor_with_models(
+            engine.clone(),
+            None,
+            RemoteTurns::PersonalOwner,
+        );
         let servers =
             ServerConnections::new(fake_with_agent_executor(root.clone(), executor.clone()));
         let remote = AgentClient::remote_ssh(servers, FOLDER.into(), "PC".into());
@@ -1785,23 +1789,28 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
         // The channel pair cannot substitute for a current root grant.
         executor.release_guest_root(&root);
         let attach_error = |dir: &Path| {
-            runtime().block_on(host.request(
-                HOST_VIRTUAL_WINDOW_ID,
-                AgentRequest::AttachSession(SessionTarget {
-                    root_path: dir.to_string_lossy().into_owned(),
-                    session_id: sid.clone(),
-                    instance_id: None,
-                }),
-            )).unwrap_err()
+            runtime()
+                .block_on(engine.request(
+                    REMOTE_CHANNEL_WINDOW_ID,
+                    AgentRequest::AttachSession(SessionTarget {
+                        root_path: dir.to_string_lossy().into_owned(),
+                        session_id: sid.clone(),
+                        instance_id: None,
+                    }),
+                ))
+                .unwrap_err()
         };
         let revoked = attach_error(&root);
         assert!(revoked.message.contains("open project"), "{revoked:?}");
         let other = tempfile::tempdir().unwrap();
-        host.authorize_roots(HOST_VIRTUAL_WINDOW_ID, [other.path().to_string_lossy().into_owned()]);
+        engine.authorize_roots(
+            REMOTE_CHANNEL_WINDOW_ID,
+            [other.path().to_string_lossy().into_owned()],
+        );
         let wrong = attach_error(other.path());
         assert!(wrong.message.contains("workspace"), "{wrong:?}");
         assert_eq!(local.get_runs(&sid).unwrap().len(), 2);
-        runtime().block_on(host.shutdown());
+        runtime().block_on(engine.shutdown());
     }
 }
 
@@ -1811,14 +1820,14 @@ fn personal_owner_and_local_channel_can_reopen_each_others_live_chats() {
 /// instead of reaching a session with no Agent process and failing at once.
 #[test]
 fn chat_title_rename_without_opening_survives_restart_and_next_turn() {
-    let (_temp, root, db_path) = restartable_host_dirs();
-    let host = start_recording_host(db_path.clone(), false);
-    let port = local_port(&host, &root);
+    let (_temp, root, db_path) = restartable_server_dirs();
+    let engine = start_recording_engine(db_path.clone(), false);
+    let port = local_port(&engine, &root);
     let sid = send_turn(&port, "title-1", None, "First question").session_id;
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 
-    let host = start_recording_host(db_path.clone(), false);
-    let port = local_port(&host, &root);
+    let engine = start_recording_engine(db_path.clone(), false);
+    let port = local_port(&engine, &root);
     assert!(port.rename_session(sid.clone(), "   ".into()).is_err());
     assert!(
         port.rename_session(sid.clone(), "bad\nname".into())
@@ -1845,10 +1854,10 @@ fn chat_title_rename_without_opening_survives_restart_and_next_turn() {
     );
     let reply = send_turn(&port, "title-2", Some(sid.clone()), "Second question");
     assert_eq!(reply.state, DurableRunState::Succeeded);
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 
-    let host = start_recording_host(db_path, false);
-    let port = local_port(&host, &root);
+    let engine = start_recording_engine(db_path, false);
+    let port = local_port(&engine, &root);
     let row = port
         .list_sessions(10)
         .unwrap()
@@ -1858,23 +1867,23 @@ fn chat_title_rename_without_opening_survives_restart_and_next_turn() {
     assert_eq!(row.title.as_deref(), Some("Final name"));
     assert_eq!(port.get_runs(&sid).unwrap().len(), 2);
     assert_eq!(port.status(Some(&sid)).record_title, row.title);
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
 #[test]
 fn a_follow_up_in_a_conversation_read_after_a_restart_continues_it() {
-    let (_temp, root, db_path) = restartable_host_dirs();
+    let (_temp, root, db_path) = restartable_server_dirs();
 
     // Before the restart: one finished turn, recorded.
-    let host = start_recording_host(db_path.clone(), false);
-    let first = send_turn(&local_port(&host, &root), "req-1", None, "Turn one");
+    let engine = start_recording_engine(db_path.clone(), false);
+    let first = send_turn(&local_port(&engine, &root), "req-1", None, "Turn one");
     assert_eq!(first.state, DurableRunState::Succeeded, "{first:?}");
     let session_id = first.session_id.clone();
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 
     // After it: the app reads the conversation, then follows up in it.
-    let host = start_recording_host(db_path, false);
-    let port = local_port(&host, &root);
+    let engine = start_recording_engine(db_path, false);
+    let port = local_port(&engine, &root);
     let read = port.get_runs(&session_id).expect("the conversation reads");
     assert_eq!(read.len(), 1, "{read:?}");
     let follow_up = send_turn(&port, "req-2", Some(session_id.clone()), "Turn two");
@@ -1887,21 +1896,21 @@ fn a_follow_up_in_a_conversation_read_after_a_restart_continues_it() {
     assert_eq!(follow_up.assistant_text, "Answer to Turn two");
     let runs = port.get_runs(&session_id).expect("read again");
     assert_eq!(runs.len(), 2, "both turns: {runs:?}");
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
 /// Bypass the tab's own guard: even a stale/older client cannot mislabel
 /// a receipt, switch an Agent, or start a replacement under an old ID.
 #[test]
 fn a_restart_keeps_the_recorded_binding_and_rejects_unknown_continuations() {
-    let (_temp, root, db) = restartable_host_dirs();
-    let host = start_recording_host(db.clone(), false);
-    let sid = send_turn(&local_port(&host, &root), "first", None, "hello").session_id;
-    runtime().block_on(host.shutdown());
+    let (_temp, root, db) = restartable_server_dirs();
+    let engine = start_recording_engine(db.clone(), false);
+    let sid = send_turn(&local_port(&engine, &root), "first", None, "hello").session_id;
+    runtime().block_on(engine.shutdown());
     let answers = Sandboxes::default();
-    let host = start_observed_host(db, false, answers.clone());
+    let engine = start_observed_engine(db, false, answers.clone());
     let service = Arc::new(crate::runtime::channel1::AgentSessionService::new(
-        build_window_agent_executor(host.clone()),
+        build_remote_agent_executor_with_models(engine.clone(), None, RemoteTurns::Guest),
     ));
     let in_folder = |root: PathBuf| {
         po_client::server_access::agent::AgentClient::duplex_service(
@@ -1981,22 +1990,23 @@ fn a_restart_keeps_the_recorded_binding_and_rejects_unknown_continuations() {
     assert_eq!(receipt.provider_id.as_deref(), Some("codex"));
     assert_eq!(receipt.session_id, sid);
     assert_eq!(port.list_sessions(10).unwrap().len(), 1);
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
 /// A follow-up that cannot reach the Agent says why: the conversation
 /// could not be resumed, in the engine's words, not only `Unavailable`.
 #[test]
 fn a_follow_up_that_cannot_reach_its_agent_says_why() {
-    let (_temp, root, db_path) = restartable_host_dirs();
-    let host = start_recording_host(db_path.clone(), false);
-    let first = send_turn(&local_port(&host, &root), "req-1", None, "Turn one");
-    runtime().block_on(host.shutdown());
+    let (_temp, root, db_path) = restartable_server_dirs();
+    let engine = start_recording_engine(db_path.clone(), false);
+    let first = send_turn(&local_port(&engine, &root), "req-1", None, "Turn one");
+    runtime().block_on(engine.shutdown());
 
-    // The restarted Host's CLI can no longer resume anything.
-    let host = start_recording_host(db_path, true);
-    let port = local_port(&host, &root);
-    port.get_runs(&first.session_id).expect("the conversation reads");
+    // The restarted Server's CLI can no longer resume anything.
+    let engine = start_recording_engine(db_path, true);
+    let port = local_port(&engine, &root);
+    port.get_runs(&first.session_id)
+        .expect("the conversation reads");
     let follow_up = send_turn(&port, "req-2", Some(first.session_id.clone()), "Turn two");
     assert_eq!(follow_up.state, DurableRunState::Failed);
     assert_eq!(follow_up.error_code.as_deref(), Some("Unavailable"));
@@ -2005,7 +2015,7 @@ fn a_follow_up_that_cannot_reach_its_agent_says_why() {
         Some("The native conversation is gone."),
         "the engine's own words"
     );
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
 /// A turn the Agent cannot finish says why: the run carries the Agent's
@@ -2013,11 +2023,11 @@ fn a_follow_up_that_cannot_reach_its_agent_says_why() {
 /// back after a restart still has them.
 #[test]
 fn a_turn_the_agent_cannot_finish_says_why_live_in_the_log_and_after_a_restart() {
-    let (_temp, root, db_path) = restartable_host_dirs();
+    let (_temp, root, db_path) = restartable_server_dirs();
     let why = "You've hit your usage limit. Try again at 6:00 PM.";
-    let host = start_recording_host(db_path.clone(), false);
+    let engine = start_recording_engine(db_path.clone(), false);
     let failed = send_turn(
-        &local_port(&host, &root),
+        &local_port(&engine, &root),
         "req-1",
         None,
         &format!("Please fail with: {why}"),
@@ -2032,16 +2042,20 @@ fn a_turn_the_agent_cannot_finish_says_why_live_in_the_log_and_after_a_restart()
                 && line["fields"]["reason"] == why),
         "in the log: {logged:?}"
     );
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 
-    let host = start_recording_host(db_path, false);
-    let runs = local_port(&host, &root)
+    let engine = start_recording_engine(db_path, false);
+    let runs = local_port(&engine, &root)
         .get_runs(&failed.session_id)
         .expect("the conversation reads");
     assert_eq!(runs.len(), 1, "{runs:?}");
     assert_eq!(runs[0].state, DurableRunState::Failed);
-    assert_eq!(runs[0].error_message.as_deref(), Some(why), "after a restart");
-    runtime().block_on(host.shutdown());
+    assert_eq!(
+        runs[0].error_message.as_deref(),
+        Some(why),
+        "after a restart"
+    );
+    runtime().block_on(engine.shutdown());
 }
 
 fn walk_files(dir: &Path) -> Vec<PathBuf> {
@@ -2228,11 +2242,11 @@ fn engine_driver_v2_ops_work_end_to_end_over_channel1() {
     let db_path = temp.path().join("host-data/chats.sqlite");
 
     // Create and record a session on the engine first.
-    let host = start_recording_host(db_path.clone(), false);
-    host.open_window(1, Box::new(|_event: AgentEvent| {}));
-    host.authorize_roots(1, [root_str.clone()]);
+    let engine = start_recording_engine(db_path.clone(), false);
+    engine.open_window(1, Box::new(|_event: AgentEvent| {}));
+    engine.authorize_roots(1, [root_str.clone()]);
     let created = runtime()
-        .block_on(host.request(
+        .block_on(engine.request(
             1,
             AgentRequest::CreateSession(CreateSession {
                 root_path: root_str.clone(),
@@ -2246,7 +2260,7 @@ fn engine_driver_v2_ops_work_end_to_end_over_channel1() {
     };
     let session_id = created.session.id.clone();
     runtime()
-        .block_on(host.request(
+        .block_on(engine.request(
             1,
             AgentRequest::StartTurn(StartTurn {
                 root_path: root_str.clone(),
@@ -2256,13 +2270,14 @@ fn engine_driver_v2_ops_work_end_to_end_over_channel1() {
             }),
         ))
         .expect("turn");
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 
-    // Restart host with real ModelConnectionService wired into executor.
-    let host = start_recording_host(db_path, true);
-    host.configure_remote_guest(HOST_VIRTUAL_WINDOW_ID, [root_str.clone()]);
+    // Restart engine with real ModelConnectionService wired into executor.
+    let engine = start_recording_engine(db_path, true);
+    engine.configure_remote_guest(REMOTE_CHANNEL_WINDOW_ID, [root_str.clone()]);
     let models = ModelConnectionService::new(temp.path().join("host-models"), None);
-    let executor = build_window_agent_executor_with_models(host.clone(), Some(models));
+    let executor =
+        build_remote_agent_executor_with_models(engine.clone(), Some(models), RemoteTurns::Guest);
     let cloud = fake_with_agent_executor(root.clone(), executor);
     let servers = ServerConnections::new(cloud);
     let client = runtime()
@@ -2349,10 +2364,10 @@ fn engine_driver_v2_ops_work_end_to_end_over_channel1() {
     assert!(terminated.load(Ordering::SeqCst));
 
     drop(own_lease);
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
-/// A Host whose Core hosts the `claude` and `codex` test runtimes; each
+/// A Server engine running the `claude` and `codex` test runtimes; each
 /// runtime discovery it runs is noted in `discoveries`.
 fn start_multi_runtime_engine(
     discoveries: crate::agent::application::tests::harness::Discoveries,
@@ -2390,8 +2405,11 @@ fn asking_one_agents_capabilities_inspects_that_agent_alone() {
         AgentSessionRequest as Request, AgentSessionResponse as Response,
     };
     let discoveries = crate::agent::application::tests::harness::Discoveries::default();
-    let host = start_multi_runtime_engine(discoveries.clone());
-    let service = AgentSessionService::new_local(build_window_agent_executor(host.clone()));
+    let engine = start_multi_runtime_engine(discoveries.clone());
+    let service = AgentSessionService::new_local(build_local_agent_executor_with_models(
+        engine.clone(),
+        None,
+    ));
     let ask = |runtime_id: Option<&str>, refresh: bool| {
         discoveries.lock().unwrap().clear();
         let request = Request::Capabilities {
@@ -2448,22 +2466,22 @@ fn asking_one_agents_capabilities_inspects_that_agent_alone() {
         );
         assert!(refused.is_err(), "{invalid:?}");
     }
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
 #[test]
-fn host_catalog_summary_refresh_and_invalidation_are_shared_across_principals() {
+fn server_catalog_summary_refresh_and_invalidation_are_shared_across_principals() {
     use crate::runtime::channel1::AgentSessionService;
     use po_client::server_access::agent_session::protocol::{
         AgentSessionRequest as Request, AgentSessionResponse as Response,
     };
     let discoveries = crate::agent::application::tests::harness::Discoveries::default();
-    let host = start_multi_runtime_engine(discoveries.clone());
+    let engine = start_multi_runtime_engine(discoveries.clone());
     let revision = CatalogRevision::default();
     let local =
-        AgentSessionService::new_local(local_executor(host.clone(), None, revision.clone()));
+        AgentSessionService::new_local(local_executor(engine.clone(), None, revision.clone()));
     let peer = AgentSessionService::new(remote_executor(
-        host.clone(),
+        engine.clone(),
         None,
         RemoteTurns::PersonalOwner,
         revision.clone(),
@@ -2507,7 +2525,7 @@ fn host_catalog_summary_refresh_and_invalidation_are_shared_across_principals() 
     discoveries.lock().unwrap().clear();
     list(&peer, AgentCatalogMode::Detailed, false);
     assert!(!discoveries.lock().unwrap().is_empty());
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
 #[test]

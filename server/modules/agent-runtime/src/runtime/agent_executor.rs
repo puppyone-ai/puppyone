@@ -40,14 +40,14 @@ use crate::runtime::channel1::{
     ServerExecutionOutput, ServerRunSink,
 };
 use base64::Engine as _;
-use po_providers::{AgentEngineHandle, AgentEngineOptions, start_production_engine};
+use po_providers::AgentEngineHandle;
 use po_server_runtime::agent_session::is_home_directory;
 use po_server_runtime::protocol::relative_path;
 use po_server_runtime::relay::runtime;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 
 mod bindings;
 mod inventory;
@@ -66,14 +66,11 @@ pub use run_projection::project_to_server_output;
 pub use subscriptions::{FeedControl, SessionFrameDispatcher};
 use subscriptions::{HandleFeedControl, confirmed_outcome};
 
-/// Virtual window ID used by the Window process's Channel 1 remote proxy when
-/// operating on `po-agent`'s single `AgentEngineHandle`.
-pub use crate::agent::contract::session_status::HOST_VIRTUAL_WINDOW_ID;
+use crate::agent::contract::session_status::REMOTE_CHANNEL_WINDOW_ID;
 
-/// Principal window ID used by the local computer's Channel 1 socket server so
-/// local desktop conversations are never classified as remote-initiated (and
-/// distinct from legacy `HostServer`'s `0x504f_4c48_0000` during coexistence).
-pub const LOCAL_HOST_PRINCIPAL_WINDOW: u64 = 0x504f_4c48_0001;
+/// Keep the local principal distinct from the remote Channel 1 endpoint
+/// and from the historical local window (0x504f_4c48_0000).
+const LOCAL_CHANNEL_WINDOW_ID: u64 = 0x504f_4c48_0001;
 
 /// Abstract server-side runtime driver seam separating [`RuntimeAgentExecutor`]'s
 /// folder-grant enforcement from [`AgentEngineHandle`]'s live process runtime (enabling
@@ -839,15 +836,12 @@ enum ChannelPrincipal {
     RemoteGuest,
 }
 
-/// Production [`ServerRuntimeDriver`] lazily starting `po-agent`'s real
-/// [`AgentEngineHandle`] inside `--puppyone-server` and streaming incremental
-/// `SessionFrame::Delta` patches directly into [`ServerRunSink`] with zero
-/// `ResumeSession` polling.
-pub struct AgentEngineDriver {
-    user_data_path: PathBuf,
-    app_version: String,
+/// One Channel 1 principal attached to the Server's existing engine.
+/// Only the Server composition root starts the engine. Authorization and
+/// subscriptions belong to the principal, never to the UI that connected.
+struct AgentEngineDriver {
     window_id: u64,
-    handle: OnceLock<Result<AgentEngineHandle, String>>,
+    handle: AgentEngineHandle,
     model_connections: Option<Arc<ModelConnectionService>>,
     managed_guest_roots: bool,
     authorized_roots: Mutex<HashSet<String>>,
@@ -859,94 +853,30 @@ pub struct AgentEngineDriver {
 }
 
 impl AgentEngineDriver {
-    #[allow(dead_code)]
-    pub fn new(user_data_path: PathBuf, app_version: String) -> Self {
-        Self {
-            user_data_path,
-            app_version,
-            window_id: HOST_VIRTUAL_WINDOW_ID,
-            handle: OnceLock::new(),
-            model_connections: None,
-            managed_guest_roots: false,
-            authorized_roots: Mutex::default(),
-            sessions: Mutex::default(),
-            staged_references: Mutex::default(),
-            catalog_revision: CatalogRevision::default(),
-            catalog_cache: inventory::CatalogCache::default(),
-            dispatcher: Arc::new(SessionFrameDispatcher::new()),
-        }
-    }
-
-    /// Creates a driver attached to an existing [`AgentEngineHandle`] without
-    /// starting a second Agent runtime. Its window is a remote guest limited
-    /// to the shared folders the Server's Channel 1 server resolved.
-    pub fn with_handle(handle: AgentEngineHandle) -> Self {
-        Self::with_handle_and_models(handle, None)
-    }
-
-    /// Creates a driver attached to an existing [`AgentEngineHandle`] and an
-    /// optional [`ModelConnectionService`] so Channel 1 v2 clients can read
-    /// secret-free model connections & managed compute status.
-    pub fn with_handle_and_models(
-        handle: AgentEngineHandle,
-        model_connections: Option<Arc<ModelConnectionService>>,
-    ) -> Self {
-        Self::with_window_and_models(handle, model_connections, ChannelPrincipal::RemoteGuest)
-    }
-
-    /// A verified personal or cloud owner can use the native Agent in
-    /// the exact workspace resolved by Channel 1, without a guest sandbox.
-    pub fn with_owner_handle_and_models(
-        handle: AgentEngineHandle,
-        model_connections: Option<Arc<ModelConnectionService>>,
-    ) -> Self {
-        Self::with_window_and_models(handle, model_connections, ChannelPrincipal::RemoteOwner)
-    }
-
-    /// Local-computer Channel 1 driver running under [`LOCAL_HOST_PRINCIPAL_WINDOW`]
-    /// and authorizing canonical local workspace roots directly on `handle`.
-    pub fn with_local_handle_and_models(
-        handle: AgentEngineHandle,
-        model_connections: Option<Arc<ModelConnectionService>>,
-    ) -> Self {
-        Self::with_window_and_models(handle, model_connections, ChannelPrincipal::Local)
-    }
-
-    fn with_window_and_models(
+    fn attach(
         handle: AgentEngineHandle,
         model_connections: Option<Arc<ModelConnectionService>>,
         principal: ChannelPrincipal,
-    ) -> Self {
-        Self::with_dispatcher(handle, model_connections, principal, Arc::default())
-    }
-
-    fn with_dispatcher(
-        handle: AgentEngineHandle,
-        model_connections: Option<Arc<ModelConnectionService>>,
-        principal: ChannelPrincipal,
+        catalog_revision: CatalogRevision,
         dispatcher: Arc<SessionFrameDispatcher>,
     ) -> Self {
         let (window_id, owner_peer) = match principal {
-            ChannelPrincipal::Local => (LOCAL_HOST_PRINCIPAL_WINDOW, Some(HOST_VIRTUAL_WINDOW_ID)),
+            ChannelPrincipal::Local => (LOCAL_CHANNEL_WINDOW_ID, Some(REMOTE_CHANNEL_WINDOW_ID)),
             ChannelPrincipal::RemoteOwner => {
-                (HOST_VIRTUAL_WINDOW_ID, Some(LOCAL_HOST_PRINCIPAL_WINDOW))
+                (REMOTE_CHANNEL_WINDOW_ID, Some(LOCAL_CHANNEL_WINDOW_ID))
             }
-            ChannelPrincipal::RemoteGuest => (HOST_VIRTUAL_WINDOW_ID, None),
+            ChannelPrincipal::RemoteGuest => (REMOTE_CHANNEL_WINDOW_ID, None),
         };
         Self::attach_virtual_window(&handle, window_id, owner_peer, &dispatcher);
-        let cell = OnceLock::new();
-        let _ = cell.set(Ok(handle));
         Self {
-            user_data_path: PathBuf::new(),
-            app_version: String::new(),
             window_id,
-            handle: cell,
+            handle,
             model_connections,
             managed_guest_roots: matches!(principal, ChannelPrincipal::RemoteGuest),
             authorized_roots: Mutex::default(),
             sessions: Mutex::default(),
             staged_references: Mutex::default(),
-            catalog_revision: CatalogRevision::default(),
+            catalog_revision,
             catalog_cache: inventory::CatalogCache::default(),
             dispatcher,
         }
@@ -981,31 +911,8 @@ impl AgentEngineDriver {
         );
     }
 
-    fn handle(&self) -> Result<AgentEngineHandle, SessionPortError> {
-        let result = self.handle.get_or_init(|| {
-            let options = AgentEngineOptions {
-                user_data_path: self.user_data_path.clone(),
-                app_version: self.app_version.clone(),
-                executable_path: std::env::current_exe()
-                    .ok()
-                    .map(|p| p.to_string_lossy().into_owned()),
-                ..AgentEngineOptions::default()
-            };
-            let handle = start_production_engine(options).map_err(|e| e.to_string())?;
-            Self::attach_virtual_window(&handle, self.window_id, None, &self.dispatcher);
-            Ok(handle)
-        });
-        match result {
-            Ok(handle) => Ok(handle.clone()),
-            Err(err) => Err(SessionPortError::unavailable(format!(
-                "Unable to start the Agent runtime: {err}"
-            ))),
-        }
-    }
-
     fn request(&self, req: AgentRequest) -> Result<AgentResponse, SessionPortError> {
-        let handle = self.handle()?;
-        let reply = runtime().block_on(handle.request(self.window_id, req));
+        let reply = runtime().block_on(self.handle.request(self.window_id, req));
         reply.map_err(engine_failure)
     }
 
@@ -1014,9 +921,11 @@ impl AgentEngineDriver {
         operation: AgentOperation,
         payload: Value,
     ) -> Result<Value, SessionPortError> {
-        let handle = self.handle()?;
-        let reply =
-            runtime().block_on(handle.request_transport(self.window_id, operation, payload));
+        let reply = runtime().block_on(self.handle.request_transport(
+            self.window_id,
+            operation,
+            payload,
+        ));
         match read_agent_operation_failure(&reply) {
             Ok(Some(failure_val)) => {
                 let failure: OperationFailure =
@@ -1044,19 +953,20 @@ impl AgentEngineDriver {
     /// may use exactly the roots it has been given, sandboxed to them.
     fn ensure_root_authorized(&self, root_path: &Path) -> Result<String, SessionPortError> {
         let root_str = root_path.to_string_lossy().into_owned();
-        let handle = self.handle()?;
         let mut set = self.authorized_roots.lock().unwrap();
         if set.insert(root_str.clone()) {
-            self.sync_roots(&handle, &set);
+            self.sync_roots(&set);
         }
         Ok(root_str)
     }
 
-    fn sync_roots(&self, handle: &AgentEngineHandle, roots: &HashSet<String>) {
+    fn sync_roots(&self, roots: &HashSet<String>) {
         if self.managed_guest_roots {
-            handle.configure_remote_guest(self.window_id, roots.iter().cloned());
+            self.handle
+                .configure_remote_guest(self.window_id, roots.iter().cloned());
         } else {
-            handle.authorize_roots(self.window_id, roots.iter().cloned());
+            self.handle
+                .authorize_roots(self.window_id, roots.iter().cloned());
         }
     }
 
@@ -1336,11 +1246,9 @@ impl ServerRuntimeDriver for AgentEngineDriver {
 
     fn release_guest_root(&self, root: &Path) {
         // Revocation applies to a remote owner as well as to a sandboxed guest.
-        if let Some(Ok(handle)) = self.handle.get() {
-            let mut set = self.authorized_roots.lock().unwrap();
-            if set.remove(root.to_string_lossy().as_ref()) {
-                self.sync_roots(handle, &set);
-            }
+        let mut set = self.authorized_roots.lock().unwrap();
+        if set.remove(root.to_string_lossy().as_ref()) {
+            self.sync_roots(&set);
         }
     }
 
@@ -2355,32 +2263,6 @@ pub fn engine_failure(failure: OperationFailure) -> SessionPortError {
     }
 }
 
-/// Composition-root factory constructing a standalone [`ServerAgentExecutor`] for
-/// `--puppyone-server` (retained for Phase 3; unused in Phase 1).
-#[allow(dead_code)]
-pub fn build_runtime_agent_executor(
-    user_data_path: PathBuf,
-    app_version: String,
-) -> Arc<dyn ServerAgentExecutor> {
-    let driver = Arc::new(AgentEngineDriver::new(user_data_path, app_version));
-    Arc::new(RuntimeAgentExecutor::new(driver))
-}
-
-/// Phase 1 Window-process factory constructing a [`ServerAgentExecutor`] backed
-/// by the Window process's single shared [`AgentEngineHandle`].
-pub fn build_window_agent_executor(handle: AgentEngineHandle) -> Arc<dyn ServerAgentExecutor> {
-    build_window_agent_executor_with_models(handle, None)
-}
-
-/// Server-process factory constructing a [`ServerAgentExecutor`] backed by the
-/// shared [`AgentEngineHandle`] and [`ModelConnectionService`].
-pub fn build_window_agent_executor_with_models(
-    handle: AgentEngineHandle,
-    model_connections: Option<Arc<ModelConnectionService>>,
-) -> Arc<dyn ServerAgentExecutor> {
-    build_remote_agent_executor_with_models(handle, model_connections, RemoteTurns::Guest)
-}
-
 /// Who turns arriving over Channel 1 (from another computer or the Cloud)
 /// run as on this Server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2417,14 +2299,13 @@ pub(super) fn channel_services(
     }
     let dispatcher = Arc::new(SessionFrameDispatcher::new());
     let driver = |principal| {
-        let mut driver = AgentEngineDriver::with_dispatcher(
+        Arc::new(AgentEngineDriver::attach(
             handle.clone(),
             models.clone(),
             principal,
+            revision.clone(),
             dispatcher.clone(),
-        );
-        driver.catalog_revision = revision.clone();
-        Arc::new(driver)
+        ))
     };
     AgentSessionService::paired_owners(
         Arc::new(RuntimeAgentExecutor::new_local(driver(
@@ -2446,26 +2327,30 @@ pub fn build_remote_agent_executor_with_models(
     remote_executor(handle, model_connections, turns, CatalogRevision::default())
 }
 
-pub(super) fn remote_executor(
+fn remote_executor(
     handle: AgentEngineHandle,
     model_connections: Option<Arc<ModelConnectionService>>,
     turns: RemoteTurns,
     revision: CatalogRevision,
 ) -> Arc<dyn ServerAgentExecutor> {
-    let mut driver = match turns {
-        RemoteTurns::Guest => AgentEngineDriver::with_handle_and_models(handle, model_connections),
-        RemoteTurns::Owner | RemoteTurns::PersonalOwner => {
-            AgentEngineDriver::with_owner_handle_and_models(handle, model_connections)
-        }
+    let principal = match turns {
+        RemoteTurns::Guest => ChannelPrincipal::RemoteGuest,
+        RemoteTurns::Owner | RemoteTurns::PersonalOwner => ChannelPrincipal::RemoteOwner,
     };
-    driver.catalog_revision = revision;
+    let driver = AgentEngineDriver::attach(
+        handle,
+        model_connections,
+        principal,
+        revision,
+        Arc::default(),
+    );
     let mut executor = RuntimeAgentExecutor::new(Arc::new(driver));
     executor.forbid_home = turns != RemoteTurns::PersonalOwner;
     Arc::new(executor)
 }
 
 /// Local-computer Channel 1 executor backed by the shared [`AgentEngineHandle`]
-/// and [`ModelConnectionService`], running under [`LOCAL_HOST_PRINCIPAL_WINDOW`]
+/// and [`ModelConnectionService`], running under [`LOCAL_CHANNEL_WINDOW_ID`]
 /// and permitting any canonical existing local directory.
 pub fn build_local_agent_executor_with_models(
     handle: AgentEngineHandle,
@@ -2474,13 +2359,18 @@ pub fn build_local_agent_executor_with_models(
     local_executor(handle, model_connections, CatalogRevision::default())
 }
 
-pub(super) fn local_executor(
+fn local_executor(
     handle: AgentEngineHandle,
     model_connections: Option<Arc<ModelConnectionService>>,
     revision: CatalogRevision,
 ) -> Arc<dyn ServerAgentExecutor> {
-    let mut driver = AgentEngineDriver::with_local_handle_and_models(handle, model_connections);
-    driver.catalog_revision = revision;
+    let driver = AgentEngineDriver::attach(
+        handle,
+        model_connections,
+        ChannelPrincipal::Local,
+        revision,
+        Arc::default(),
+    );
     Arc::new(RuntimeAgentExecutor::new_local(Arc::new(driver)))
 }
 

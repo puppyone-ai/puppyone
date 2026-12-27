@@ -7,9 +7,9 @@ use po_server_runtime::testing::fake_with_handler;
 use po_client::server_access::agent::AgentClient;
 use std::time::{Duration, Instant};
 
-fn pair(host: &AgentEngineHandle, root: &Path) -> ([AgentClient; 2], Arc<AgentSessionService>) {
+fn pair(engine: &AgentEngineHandle, root: &Path) -> ([AgentClient; 2], Arc<AgentSessionService>) {
     let (local, remote) = channel_services(
-        host.clone(),
+        engine.clone(),
         None,
         RemoteTurns::PersonalOwner,
         CatalogRevision::default(),
@@ -74,10 +74,10 @@ fn answers(tab: &AgentClient, sid: &str) -> Vec<String> {
 }
 
 fn recorded(root: &Path, db: &Path) -> String {
-    let host = start_recording_host(db.to_owned(), false);
-    let first = send_turn(&local_port(&host, root), "first", None, "First");
+    let engine = start_recording_engine(db.to_owned(), false);
+    let first = send_turn(&local_port(&engine, root), "first", None, "First");
     assert_eq!(first.state, DurableRunState::Succeeded);
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
     first.session_id
 }
 
@@ -85,7 +85,7 @@ fn recorded(root: &Path, db: &Path) -> String {
 fn personal_directory_shares_groups_without_changing_the_saved_execution_root() {
     use crate::agent::contract::chat_directory::{ProjectEdit, ProjectKind};
     use crate::agent::storage::chat_record_store::ChatRecordStore;
-    let (_tmp, home, db) = restartable_host_dirs();
+    let (_tmp, home, db) = restartable_server_dirs();
     let child = home.join("nested").join("project");
     let outside = home.with_file_name("project-sibling");
     std::fs::create_dir_all(&child).unwrap();
@@ -102,10 +102,10 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
         id
     };
     let calls = Sandboxes::default();
-    let host = start_observed_host(db.clone(), false, calls.clone());
+    let engine = start_observed_engine(db.clone(), false, calls.clone());
     let store = ChatRecordStore::open(db.clone());
     let (local, remote) = channel_services(
-        host.clone(),
+        engine.clone(),
         None,
         RemoteTurns::PersonalOwner,
         CatalogRevision::default(),
@@ -243,7 +243,7 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
             .any(|g| g.name == "Beta")
     );
     assert!(calls.lock().unwrap().is_empty());
-    let local = local_port(&host, &child);
+    let local = local_port(&engine, &child);
     peer.open_saved_session(&sid, Some("codex")).unwrap();
     assert_eq!(peer.get_runs(&sid).unwrap().len(), 1);
     let reply = send_turn(&peer, "continue", Some(sid.clone()), "Second");
@@ -260,17 +260,17 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
         first.sessions[0].project_id
     );
     assert_eq!(calls.lock().unwrap().len(), 1);
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
 #[test]
 fn either_owner_can_read_first_then_each_can_continue_the_same_record_after_restart() {
     for (read, write) in [(0, 1), (1, 0), (0, 0), (1, 1)] {
-        let (_tmp, root, db) = restartable_host_dirs();
+        let (_tmp, root, db) = restartable_server_dirs();
         let sid = recorded(&root, &db);
         let calls = Sandboxes::default();
-        let host = start_observed_host(db, false, calls.clone());
-        let (tabs, _) = pair(&host, &root);
+        let engine = start_observed_engine(db, false, calls.clone());
+        let (tabs, _) = pair(&engine, &root);
         for index in [read, 1 - read] {
             tabs[index].open_saved_session(&sid, Some("codex")).unwrap();
             assert_eq!(tabs[index].get_runs(&sid).unwrap().len(), 1);
@@ -301,17 +301,17 @@ fn either_owner_can_read_first_then_each_can_continue_the_same_record_after_rest
             denied.message.contains("owned by another window"),
             "{denied:?}"
         );
-        runtime().block_on(host.shutdown());
+        runtime().block_on(engine.shutdown());
     }
 }
 
 #[test]
 fn concurrent_cold_opens_and_replays_share_one_admission_without_changing_provider() {
-    let (_tmp, root, db) = restartable_host_dirs();
+    let (_tmp, root, db) = restartable_server_dirs();
     let sid = recorded(&root, &db);
     let calls = Sandboxes::default();
-    let host = start_observed_host(db, false, calls.clone());
-    let (tabs, _) = pair(&host, &root);
+    let engine = start_observed_engine(db, false, calls.clone());
+    let (tabs, _) = pair(&engine, &root);
     let barrier = std::sync::Barrier::new(2);
     let [first, second] = std::thread::scope(|scope| {
         tabs.each_ref()
@@ -342,14 +342,14 @@ fn concurrent_cold_opens_and_replays_share_one_admission_without_changing_provid
         SessionPortErrorCode::Conflict
     );
     assert_eq!(*calls.lock().unwrap(), vec![None]);
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
 #[test]
 fn other_views_discover_new_runs_show_failures_and_catch_up_after_detach() {
-    let (_tmp, root, db) = restartable_host_dirs();
-    let host = start_recording_host(db, false);
-    let ([local, peer], remote) = pair(&host, &root);
+    let (_tmp, root, db) = restartable_server_dirs();
+    let engine = start_recording_engine(db, false);
+    let ([local, peer], remote) = pair(&engine, &root);
     // A second SSH client, not a clone sharing the first one's display or socket.
     let phone = AgentClient::remote_ssh(
         ServerConnections::new(fake_with_handler(root.clone(), Some(remote))),
@@ -398,15 +398,15 @@ fn other_views_discover_new_runs_show_failures_and_catch_up_after_detach() {
     off();
     detach();
     rejoin();
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
 #[test]
 fn ordinary_submits_queue_instead_of_steering_and_controls_do_not_wait_behind_them() {
-    let (_tmp, root, db) = restartable_host_dirs();
+    let (_tmp, root, db) = restartable_server_dirs();
     let calls = Sandboxes::default();
-    let host = start_observed_host(db, false, calls.clone());
-    let ([local, peer], _) = pair(&host, &root);
+    let engine = start_observed_engine(db, false, calls.clone());
+    let ([local, peer], _) = pair(&engine, &root);
     local.select_provider("codex");
     let sid = send_turn(&local, "a", None, "A").session_id;
     peer.open_saved_session(&sid, Some("codex")).unwrap();
@@ -502,16 +502,16 @@ fn ordinary_submits_queue_instead_of_steering_and_controls_do_not_wait_behind_th
     );
     detach();
     leave();
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
 #[test]
 fn distinct_simultaneous_messages_share_one_bounded_queue_and_replays_do_not_consume_slots() {
     use crate::agent::application::turn::agent_turn_queue::MAX_QUEUED_TURNS;
-    let (_tmp, root, db) = restartable_host_dirs();
+    let (_tmp, root, db) = restartable_server_dirs();
     let calls = Sandboxes::default();
-    let host = start_observed_host(db, false, calls.clone());
-    let (tabs, _) = pair(&host, &root);
+    let engine = start_observed_engine(db, false, calls.clone());
+    let (tabs, _) = pair(&engine, &root);
     tabs[0].select_provider("codex");
     let sid = send_turn(&tabs[0], "a", None, "A").session_id;
     tabs[1].open_saved_session(&sid, Some("codex")).unwrap();
@@ -586,12 +586,12 @@ fn distinct_simultaneous_messages_share_one_bounded_queue_and_replays_do_not_con
             .is_some_and(|r| r.request_id == "overflow" && r.state == DurableRunState::Succeeded)
     });
     assert_eq!(order(&tabs[0]), order(&tabs[1]));
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }
 
 #[test]
 fn a_local_and_remote_approval_race_has_one_winner_and_one_shared_result() {
-    let (_tmp, root, _) = restartable_host_dirs();
+    let (_tmp, root, _) = restartable_server_dirs();
     let driver = || {
         Arc::new(RuntimeAgentExecutor::new_local(Arc::new(
             MockDriver::new(true),
@@ -657,10 +657,10 @@ fn a_local_and_remote_approval_race_has_one_winner_and_one_shared_result() {
 
 #[test]
 fn revoking_a_peer_cancels_only_its_waiting_work_not_the_local_turn() {
-    let (_tmp, root, db) = restartable_host_dirs();
+    let (_tmp, root, db) = restartable_server_dirs();
     let calls = Sandboxes::default();
-    let host = start_observed_host(db, false, calls.clone());
-    let ([local, peer], remote) = pair(&host, &root);
+    let engine = start_observed_engine(db, false, calls.clone());
+    let ([local, peer], remote) = pair(&engine, &root);
     let sid = send_turn(&local, "a", None, "A").session_id;
     peer.open_saved_session(&sid, Some("codex")).unwrap();
     let active = local.submit(prompt(&sid, "local", "endless")).unwrap();
@@ -685,5 +685,5 @@ fn revoking_a_peer_cancels_only_its_waiting_work_not_the_local_turn() {
         .control(&active.id, SessionControlAction::Stop)
         .unwrap();
     assert_eq!(calls.lock().unwrap().len(), 2);
-    runtime().block_on(host.shutdown());
+    runtime().block_on(engine.shutdown());
 }

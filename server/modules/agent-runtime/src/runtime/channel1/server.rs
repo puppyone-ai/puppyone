@@ -662,7 +662,7 @@ pub trait ServerAgentExecutor: Send + Sync {
     }
 
     /// Optional authoritative session catalog for `folder_root` (backed by the
-    /// Window process's `AgentEngineHandle`). Returning `Ok(None)` falls back to
+    /// Server's `AgentEngineHandle`). Returning `Ok(None)` falls back to
     /// `AgentSessionService`'s in-memory session index.
     fn list_sessions(
         &self,

@@ -11,9 +11,7 @@
 //! changes, Cloud sign-in/account refresh, and after any transient upload
 //! failure.
 use super::agent_scope::SharedAgentScope;
-use crate::agent::contract::session_status::{
-    HOST_VIRTUAL_WINDOW_ID, ServerSessionState, SessionStatusObservation,
-};
+use crate::agent::contract::session_status::{ServerSessionState, SessionStatusObservation};
 use gpui::{App, AppContext, Context, Entity, Global};
 use po_client::cloud_access::account::{Broker, Cancellation, model::Binding};
 use po_client::{
@@ -292,7 +290,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
                     };
                     let mut remote_changed = false;
                     for obs in &raw {
-                        if obs.owner_window_id == HOST_VIRTUAL_WINDOW_ID {
+                        if obs.is_remote_channel() {
                             remote.record_observation(obs);
                             remote_changed = true;
                         }
@@ -339,7 +337,7 @@ pub fn start_status_reporter(cx: &mut App, source: Arc<dyn StatusSource>, scope:
                     let Some(obs) = maybe_obs else {
                         break;
                     };
-                    if obs.owner_window_id == HOST_VIRTUAL_WINDOW_ID {
+                    if obs.is_remote_channel() {
                         worker_remote.record_observation(&obs);
                         let _ = remote_ui_tx.try_send(worker_remote.list());
                     }

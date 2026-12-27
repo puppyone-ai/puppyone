@@ -13,7 +13,7 @@ pub const STATUS_EVENT: &str = "sessionStatus";
 pub const STATUSES_METHOD: &str = "sessionStatuses";
 /// Virtual window ID used by the Server's remote Channel 1 proxy when operating
 /// on the Server's engine so locally-vs-remotely initiated sessions are distinct.
-pub const HOST_VIRTUAL_WINDOW_ID: u64 = 0x504f_484f_5354;
+pub const REMOTE_CHANNEL_WINDOW_ID: u64 = 0x504f_484f_5354;
 
 /// Coarse lifecycle state reported to the Cloud status plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -50,6 +50,14 @@ pub struct SessionStatusObservation {
     pub state: ServerSessionState,
     pub revision: u64,
     pub occurred_at: String,
+}
+
+impl SessionStatusObservation {
+    /// The Server's remote Channel 1 endpoint owns this session. This says
+    /// nothing about which external device originally opened it.
+    pub fn is_remote_channel(&self) -> bool {
+        self.owner_window_id == REMOTE_CHANNEL_WINDOW_ID
+    }
 }
 
 /// Derives the coarse [`ServerSessionState`] from a `SessionActor` control JSON

@@ -248,6 +248,23 @@ class CheckCoreDependenciesTests(unittest.TestCase):
         )
 
 
+    def test_server_channels_cannot_boot_another_agent_engine(self) -> None:
+        self.assertEqual(
+            self.scan({
+                "server/modules/agent-runtime/src/runtime/serve.rs": "start_production_engine(config);",
+                "server/modules/agent-runtime/src/runtime/agent_executor.rs":
+                    "// start_production_engine belongs to the Server\n"
+                    "use po_providers::{start_production_engine as boot};",
+                "desktop/app/src/features/session_ports/test_engine.rs": "start_production_engine(config);",
+                "desktop/app/src/features/computers/bootstrap.rs": "po_providers::start_production_engine(config);",
+            }),
+            [
+                "server/modules/agent-runtime/src/runtime/agent_executor.rs:2: use the Server's existing Agent engine",
+                "desktop/app/src/features/computers/bootstrap.rs:1: use the Server's existing Agent engine",
+            ],
+        )
+
+
 class EngineHasNoProductsTests(unittest.TestCase):
     def check(self, files: dict[str, str]) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
