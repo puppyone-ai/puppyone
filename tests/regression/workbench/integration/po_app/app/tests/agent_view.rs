@@ -9334,9 +9334,10 @@ fn native_pane_header_preserves_drag_context_split_and_close(cx: &mut TestAppCon
     assert!(cx.debug_bounds(key("menu")).is_none());
     let name = cx.debug_bounds(key("name")).unwrap();
     let title = point(name.left() + px(16.), name.center().y);
-    cx.simulate_mouse_move(title, None, Modifiers::none());
+    // The empty middle of the header reveals Copy along with split and close.
+    cx.simulate_mouse_move(chat_bar.center(), None, Modifiers::none());
     draw(cx);
-    let copy = cx.debug_bounds(key("copy-chat-id")).expect("hovering the chat title offers its ID");
+    let copy = cx.debug_bounds(key("copy-chat-id")).expect("hovering the header offers the chat ID");
     assert_eq!(copy.center().y, chat_bar.center().y);
     cx.simulate_click(copy.center(), Modifiers::none());
     cx.run_until_parked();
