@@ -325,7 +325,7 @@ impl AgentBenchLauncher {
             stopping: false,
             submitting: false,
             submittable: can_send,
-            inline_reply: false,
+            reply_edge: None,
         };
         let send_button = composer_primary_button(
             ("launcher-send", key_id),
