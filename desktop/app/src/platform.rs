@@ -6,6 +6,5 @@ pub(crate) mod cli_install;
 pub(crate) mod screen;
 pub(crate) mod views {
     pub(crate) mod capture;
-    pub(crate) mod cli_install;
-pub(crate) mod screen;
+    pub(crate) mod screen;
 }
