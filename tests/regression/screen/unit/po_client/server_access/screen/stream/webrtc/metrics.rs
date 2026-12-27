@@ -88,3 +88,38 @@ fn only_fresh_matched_probes_measure_the_input_channel() {
     assert_eq!(stale.encoded_size, None);
     assert_eq!(stale.first_decode_ms, Some(700));
 }
+
+#[test]
+fn only_a_coherent_explicit_pause_provides_bounded_preview_grace() {
+    let t = Instant::now();
+    let reports = SenderReports::new(t);
+    let second = Duration::from_secs(1);
+    let mut window = ReceiveWindow::default();
+    reports.receive(
+        br#"{"t":"s","br":400,"fps":1,"loss":0,"budget_kbps":0,"fps_limit":0}"#,
+        t,
+    );
+    assert_eq!(reports.preview_grace(t), None);
+    reports.receive(
+        br#"{"t":"s","br":0,"fps":0,"loss":0,"budget_kbps":0,"coalesced":2,"fps_limit":0}"#,
+        t,
+    );
+    assert_eq!(reports.preview_grace(t + second), Some(second * 14));
+    let stats = window.finish(&reports, t + second, second);
+    assert_eq!(stats.coalesced_frames, Some(2));
+    assert_eq!(stats.budget_kbps, Some(0));
+    assert_eq!(stats.first_decode_ms, None);
+    assert_eq!(
+        window.finish(&reports, t + second * 4, second).budget_kbps,
+        None
+    );
+    reports.receive(
+        br#"{"t":"s","br":400,"fps":2,"loss":0,"budget_kbps":240}"#,
+        t + second * 10,
+    );
+    assert_eq!(
+        window.finish(&reports, t + second * 11, second).budget_kbps,
+        Some(240)
+    );
+    assert_eq!(reports.preview_grace(t + second * 15), None);
+}

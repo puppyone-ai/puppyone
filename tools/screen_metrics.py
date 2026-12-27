@@ -21,6 +21,7 @@ EVENT = "screen.webrtc.sample"
 BROWSER = {
     "encoder_fps": "encoderFps", "fps_limit": "fpsLimit",
     "skipped": "skipped", "target_kbps": "targetKbps",
+    "coalesced": "coalesced", "budget_kbps": "budgetKbps",
     "sender_loss_permille": "lossPermille", "capture_us": "captureUs",
     "encode_us": "encodeUs", "write_us": "writeUs",
 }
@@ -28,8 +29,11 @@ VIEWER = {
     "decoded_fps": "decodedFps", "paint_fps": "fps",
     "received_kbps": "receivedKbps", "decode_us": "decodeUs",
     "ice_rtt_ms": "rttMs", "input_rtt_ms": "inputRttMs",
-    "first_frame_ms": "firstFrameMs",
+    "first_frame_ms": "firstFrameMs", "max_paint_gap_ms": "maxPaintGapMs",
 }
+# The WebRTC API returns cumulative counters. Preserve the last observation
+# per connection rather than summing samples or treating totals as rates.
+TOTALS = {"freeze_count": "freezeCount", "total_freezes_ms": "totalFreezesMs"}
 # Native loss accounts for the higher of sender feedback and local gaps.
 NATIVE = (set(BROWSER) | set(VIEWER)) - {
     "sender_loss_permille", "ice_rtt_ms", "first_frame_ms", "input_rtt_ms",
@@ -73,6 +77,7 @@ def sample(line):
                  [item.get("paintWidth"), item.get("paintHeight")]]
         metrics = {key: sender.get(field) for key, field in BROWSER.items()}
         metrics.update({key: item.get(field) for key, field in VIEWER.items()})
+        metrics.update({key: item.get(field) for key, field in TOTALS.items()})
     if not pixels(sizes[1]):
         return None
     return (source, stream), sizes, metrics
@@ -98,6 +103,7 @@ def summarize(lines):
     counts = Counter()
     sizes = defaultdict(lambda: defaultdict(Counter))
     windows = defaultdict(lambda: defaultdict(list))
+    totals = defaultdict(dict)
     for line in lines:
         parsed = sample(line)
         if parsed is None:
@@ -110,12 +116,16 @@ def summarize(lines):
         for key, value in metrics.items():
             if not valid(value) or (key.endswith("_us") and value == 0):
                 continue
+            if key in TOTALS:
+                totals[stream][key] = value
+                continue
             if key.startswith("first_") and windows[stream][key]:
                 continue
             windows[stream][key].append(value)
     return [
         {"viewer": key[0], "stream": key[1], "samples": counts[key],
          "pixels": dict(sizes[key]),
+         **({"totals": totals[key]} if totals[key] else {}),
          "measurements": {name: distribution(values)
                           for name, values in sorted(windows[key].items())}}
         for key in sorted(counts)

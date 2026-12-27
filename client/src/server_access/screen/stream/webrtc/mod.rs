@@ -79,6 +79,26 @@ where
     F: FnOnce() + Send + 'static,
     S: H264Sink,
 {
+    run_owned(signal, ice_servers, Some(cmd_rx), on_connected, sink).await
+}
+
+/// A secondary never allocates a command queue. Only an authenticated
+/// read-only subscription can use the paused-preview startup policy.
+pub(crate) async fn run_preview(
+    signal: ScreenSocket,
+    ice_servers: Vec<IceServerSpec>,
+    sink: impl H264Sink,
+) -> Result<(), TransportError> {
+    run_owned(signal, ice_servers, None, || {}, sink).await
+}
+
+async fn run_owned(
+    signal: ScreenSocket,
+    ice_servers: Vec<IceServerSpec>,
+    cmd_rx: Option<async_channel::Receiver<ScreenCommand>>,
+    on_connected: impl FnOnce() + Send + 'static,
+    sink: impl H264Sink,
+) -> Result<(), TransportError> {
     // Execute WebRTC PeerConnection on our dedicated Tokio multi-thread reactor
     // (GPUI's background executor is smol-based, whereas `webrtc-rs` requires Tokio).
     let (done_tx, done_rx) = async_channel::bounded::<Result<(), TransportError>>(1);
@@ -113,7 +133,7 @@ where
     run_until_closed(
         signal,
         ice_servers,
-        cmd_rx,
+        Some(cmd_rx),
         on_connected,
         sink,
         std::future::pending(),
@@ -124,7 +144,7 @@ where
 async fn run_until_closed<F, S>(
     signal: ScreenSocket,
     ice_servers: Vec<IceServerSpec>,
-    cmd_rx: async_channel::Receiver<ScreenCommand>,
+    cmd_rx: Option<async_channel::Receiver<ScreenCommand>>,
     on_connected: F,
     sink: S,
     owner_closed: impl std::future::Future<Output = ()>,
@@ -136,6 +156,7 @@ where
     let started_at = std::time::Instant::now();
     tokio::pin!(owner_closed);
     let personal = signal.requires_live_signaling();
+    let preview = personal && cmd_rx.is_none();
     let (sig_tx, sig_rx) = signal.into_split();
 
     let mut m = MediaEngine::default();
@@ -262,8 +283,25 @@ where
     let reports = metrics::SenderReports::new(started_at);
     let probe_dc = Arc::downgrade(&dc);
     let sender_reports = reports.clone();
+    let watchdog_reports = reports.clone();
+    let preview_sink = preview.then(|| sink.clone());
     dc.on_message(Box::new(move |msg| {
-        if let Some(ping) = sender_reports.receive(&msg.data, std::time::Instant::now())
+        let now = std::time::Instant::now();
+        let ping = sender_reports.receive(&msg.data, now);
+        // A suspended preview has no RTP to drive the receive window.
+        if let Some(sink) = preview_sink.as_ref()
+            && sender_reports.preview_grace(now).is_some()
+        {
+            let snapshot = metrics::ReceiveWindow::default().finish(
+                &sender_reports,
+                now,
+                Duration::from_secs(1),
+            );
+            if snapshot.budget_kbps == Some(0) {
+                sink.update_stats(snapshot);
+            }
+        }
+        if let Some(ping) = ping
             && let Some(dc) = probe_dc.upgrade()
         {
             // Never hold up incoming telemetry or queue behind a control burst.
@@ -456,6 +494,7 @@ where
     let resize_for_cmd = Arc::clone(&pending_resize);
     let cmd_end_tx = end_tx.clone();
     let cmd_task = tokio::spawn(async move {
+        let Some(cmd_rx) = cmd_rx else { return };
         while let Ok(cmd) = cmd_rx.recv().await {
             if let ScreenCommand::Resize { width, height } = cmd {
                 *resize_for_cmd.lock().unwrap() = Some((width, height));
@@ -501,6 +540,14 @@ where
             .await;
         }
         tokio::time::sleep_until(deadline).await;
+        // Silence alone cannot extend the deadline. Neither a primary
+        // nor a virtual desktop can opt into this through a wire message.
+        while preview && !watchdog_flag.load(Ordering::Acquire) {
+            let Some(grace) = watchdog_reports.preview_grace(std::time::Instant::now()) else {
+                break;
+            };
+            tokio::time::sleep(grace).await;
+        }
         if !watchdog_flag.load(Ordering::Acquire) {
             crate::platform::diagnostics::note(
                 "[cloud-screen][webrtc] first-frame watchdog expired",

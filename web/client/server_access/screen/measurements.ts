@@ -13,6 +13,8 @@ let nextStream = 0;
 export class ScreenMeasurements {
   private readonly started = performance.now();
   private firstFrameMs?: number;
+  private lastPaint?: number;
+  private maxPaintGapMs?: number;
   private frames = 0;
   private since = 0;
   private timer?: ReturnType<typeof setInterval>;
@@ -31,11 +33,12 @@ export class ScreenMeasurements {
     private readonly channel: RTCDataChannel,
     private readonly video: HTMLVideoElement,
     private readonly sink?: Sink,
+    private readonly onPreviewPause?: () => void,
   ) {
     let trace = false;
     try { trace = sessionStorage.getItem('puppyone.screen.diagnostics') === '1'; } catch { /* optional */ }
     this.trace = trace ? ++nextStream : 0;
-    if (sink || trace) channel.onmessage = event => this.receive(event.data);
+    if (sink || trace || onPreviewPause) channel.onmessage = event => this.receive(event.data);
   }
 
   private receive(data: unknown) {
@@ -50,6 +53,9 @@ export class ScreenMeasurements {
       if (ms >= 0 && ms < MAX_AGE) this.roundTrip = { ms: Math.round(ms * 10) / 10, at: now };
       return;
     }
+    if (message.report.budgetKbps === 0) this.onPreviewPause?.();
+    // Listening for preview suspension does not opt a viewer into diagnostics.
+    if (!this.sink && !this.trace) return;
     this.sender = { report: message.report, at: now };
     if (!message.probe || this.channel.readyState !== 'open' || this.channel.bufferedAmount >= 4096
       || (this.pending && now - this.pending.at < MAX_AGE)
@@ -63,8 +69,13 @@ export class ScreenMeasurements {
   /** The Cloud canvas already counts fresh video frames and calls frame directly. */
   frame() {
     if (this.closed || (!this.sink && !this.trace)) return;
+    const now = performance.now();
+    if (this.lastPaint !== undefined) {
+      this.maxPaintGapMs = Math.max(this.maxPaintGapMs ?? 0, now - this.lastPaint);
+    }
+    this.lastPaint = now;
     if (this.firstFrameMs === undefined) {
-      this.since = performance.now();
+      this.since = now;
       this.firstFrameMs = Math.round(this.since - this.started);
       this.timer = setInterval(() => void this.emit(), 1000);
     }
@@ -79,7 +90,11 @@ export class ScreenMeasurements {
   }
 
   private inbound(entry: RTCInboundRtpStreamStats, stats: ScreenDiagnostics) {
-    const { bytesReceived, framesDecoded, totalDecodeTime, timestamp } = entry;
+    const { bytesReceived, framesDecoded, totalDecodeTime, timestamp, freezeCount, totalFreezesDuration } = entry;
+    if (freezeCount != null && Number.isSafeInteger(freezeCount) && freezeCount >= 0) stats.freezeCount = freezeCount;
+    if (totalFreezesDuration != null && Number.isFinite(totalFreezesDuration) && totalFreezesDuration >= 0) {
+      stats.totalFreezesMs = Math.round(totalFreezesDuration * 1000);
+    }
     if (bytesReceived == null || framesDecoded == null || totalDecodeTime == null) return;
     const previous = this.previous;
     this.previous = { at: timestamp, bytes: bytesReceived, frames: framesDecoded, seconds: totalDecodeTime };
@@ -101,6 +116,8 @@ export class ScreenMeasurements {
       fps: Math.round(this.frames * 1000 / Math.max(1, now - this.since)), rttMs: null,
       videoWidth: this.video.videoWidth, videoHeight: this.video.videoHeight, firstFrameMs: this.firstFrameMs,
     };
+    if (this.maxPaintGapMs !== undefined) stats.maxPaintGapMs = Math.round(this.maxPaintGapMs);
+    this.maxPaintGapMs = undefined;
     // Personal screens are presented in this element. The hidden decoder
     // behind the Cloud canvas has no on-screen bounds to report.
     if (this.stopFrames && this.trace) {
@@ -140,6 +157,6 @@ export class ScreenMeasurements {
     this.closed = true;
     clearInterval(this.timer);
     this.stopFrames?.();
-    if (this.sink || this.trace) this.channel.onmessage = null;
+    if (this.sink || this.trace || this.onPreviewPause) this.channel.onmessage = null;
   }
 }

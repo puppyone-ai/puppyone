@@ -8,6 +8,11 @@ export interface ScreenDiagnostics {
   fenceSupported: boolean;
   sender?: SenderReport;
   firstFrameMs?: number;
+  /** Largest interval between distinct paints in the sample. Includes idle time. */
+  maxPaintGapMs?: number;
+  /** Cumulative receive counters when the browser provides them. */
+  freezeCount?: number;
+  totalFreezesMs?: number;
   inputRttMs?: number;
   videoWidth?: number;
   videoHeight?: number;
@@ -25,6 +30,9 @@ interface SenderReport {
   height?: number;
   fpsLimit?: number;
   skipped?: number;
+  coalesced?: number;
+  /** Zero is a supervised preview pause. Missing means no shared cap was reported. */
+  budgetKbps?: number;
   targetKbps?: number;
   lossPermille?: number;
   captureUs?: number;
@@ -49,12 +57,16 @@ export function channelReport(text: unknown) {
     if (data?.t !== 's') return;
     const encoderFps = counter(data.fps, 240);
     if (encoderFps === undefined) return;
+    const budgetKbps = counter(data.budget_kbps);
+    if (budgetKbps === 0 && (data.br !== 0 || data.fps_limit !== 0)) return;
     const report: SenderReport = {
       encoderFps,
       width: counter(data.w, 65535) || undefined,
       height: counter(data.h, 65535) || undefined,
       fpsLimit: counter(data.fps_limit, 60) || undefined,
       skipped: counter(data.skipped),
+      coalesced: counter(data.coalesced),
+      budgetKbps,
       targetKbps: counter(data.br),
       lossPermille: counter(data.loss, 1000),
       captureUs: counter(data.capture_us),

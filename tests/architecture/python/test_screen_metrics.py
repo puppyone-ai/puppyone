@@ -56,6 +56,23 @@ class ScreenMetrics(unittest.TestCase):
         self.assertEqual(m["encode_us"]["n"], 1)
         self.assertNotIn("received_kbps", m)
 
+    def test_wire_budget_and_paint_gaps_are_windows_but_freezes_are_totals(self):
+        b, a = metrics.summarize([
+            browser(maxPaintGapMs=160, freezeCount=1, totalFreezesMs=327,
+                    sender={"budgetKbps": 1600, "coalesced": 4}),
+            browser(maxPaintGapMs=533, freezeCount=1, totalFreezesMs=327,
+                    sender={"budgetKbps": 0, "coalesced": 0}),
+            browser(freezeCount=2, totalFreezesMs=702),
+            desktop(stream=2, budget_kbps=600, coalesced=0, max_paint_gap_ms=212),
+        ])
+        self.assertEqual(a["totals"], {"freeze_count": 2, "total_freezes_ms": 702})
+        self.assertNotIn("freeze_count", a["measurements"])
+        self.assertEqual(a["measurements"]["budget_kbps"]["median"], 800)
+        self.assertEqual(a["measurements"]["max_paint_gap_ms"]["p95"], 533)
+        self.assertNotIn("totals", b)
+        self.assertEqual(b["measurements"]["coalesced"]["p95"], 0)
+        self.assertEqual(b["measurements"]["max_paint_gap_ms"]["median"], 212)
+
     def test_unrelated_or_malformed_fields_cannot_escape_the_report(self):
         lines = ["junk", "screen.webrtc.sample null", "screen.webrtc.sample {",
                  desktop(stream=True), desktop(stream="machine"), desktop(decoded_px=[1]),

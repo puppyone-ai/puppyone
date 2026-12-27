@@ -37,7 +37,7 @@ pub fn dispatch() -> bool {
                 .enable_all()
                 .build()
             {
-                let _ = rt.block_on(crate::platform::serve(opts, mode));
+                let _ = rt.block_on(crate::platform::serve_supervised(opts, mode));
                 rt.shutdown_timeout(std::time::Duration::from_millis(250));
             }
         }

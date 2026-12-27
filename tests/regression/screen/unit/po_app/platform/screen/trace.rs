@@ -25,12 +25,15 @@ fn draw_counts_frames_once_and_keeps_pixels_separate_from_points() {
     trace.received();
     let report = draw(&trace, 1500).unwrap();
     assert_eq!(report["paint_fps"], 2);
+    assert!(first["max_paint_gap_ms"].is_null());
+    assert_eq!(report["max_paint_gap_ms"], 600);
     assert_eq!(report["encoded_px"], serde_json::json!([2560, 1662]));
     assert_eq!(report["paint_px"], serde_json::json!([1920, 1246]));
     let mut next = Trace::at(start + Duration::from_millis(1800));
     next.received();
     let switched = draw(&next, 2100).unwrap();
     assert_eq!(switched["first_paint_ms"], 300);
+    assert!(switched["max_paint_gap_ms"].is_null());
     assert_eq!(first["stream"], report["stream"]);
     assert_ne!(switched["stream"], first["stream"]);
     for unavailable in [

@@ -67,10 +67,14 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
     peer = pc;
     pc.addTransceiver('video', { direction: 'recvonly' });
     const input = pc.createDataChannel('input');
-    const measurements = new ScreenMeasurements(pc, input, video);
     let cancelStartup: (() => void) | undefined;
     let published = false;
     let firstPicture = false;
+    // Only an admitted secondary may defer its first-picture deadline.
+    // A fresh explicit suspension does not count as a picture or enable input.
+    const measurements = new ScreenMeasurements(pc, input, video, undefined, parent ? () => {
+      if (!signal.aborted && !firstPicture && pc.connectionState === 'connected') stage('video');
+    } : undefined);
     signal.addEventListener('abort', () => {
       cancelStartup?.();
       measurements.close();

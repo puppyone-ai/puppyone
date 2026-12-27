@@ -132,8 +132,7 @@ impl ScreenPreview {
         else {
             return Err(ScreenFailure::Failed);
         };
-        let (_hold, commands) = async_channel::bounded(1);
-        let stream = stream::webrtc::run_session(signal, ice_servers, commands, || {}, sink);
+        let stream = stream::webrtc::run_preview(signal, ice_servers, sink);
         match target.run_stream(&cancel, stream).await {
             Ok(()) => Ok(()),
             Err(stream::TransportError::Closed) if cancel.is_cancelled() => Ok(()),
