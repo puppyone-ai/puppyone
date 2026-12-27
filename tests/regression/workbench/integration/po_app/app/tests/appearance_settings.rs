@@ -485,6 +485,13 @@ fn appearance_preferences_apply_to_the_open_window(cx: &mut TestAppContext) {
             false,
             true,
         ),
+        // The test platform is light. Returning to System releases the dark override.
+        (
+            ThemeMode::System,
+            crate::typography::Scale::Medium,
+            false,
+            false,
+        ),
     ] {
         store.update(cx, |store, cx| {
             store.change(
