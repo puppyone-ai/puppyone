@@ -20,37 +20,9 @@ pub(crate) struct Resolved {
     folders: Vec<(String, Target)>,
 }
 
-impl Choice {
-    pub(super) fn snapshot(&self) -> ChatComputer {
-        ChatComputer {
-            account: self.account.clone(),
-            device: self.device.clone(),
-            registration: self.registration.clone(),
-            alias: self.alias.clone(),
-            reads: Vec::new(), // Legacy wire field. No file grants go to a turn.
-            commands: self.targets.iter().map(Target::folder_revision).collect(),
-        }
-    }
-}
-
 impl Peer {
-    // Rebuild from live targets only. Never accept a new registration, folder,
-    // revision or action just because the alias still matches.
     pub(super) fn restore(&self, saved: &ChatComputer) -> Option<Choice> {
-        if saved.commands.is_empty()
-            || self.status.is_some()
-            || self.account != saved.account
-            || self.id != saved.device
-            || self.registration != saved.registration
-            || self.alias != saved.alias
-        {
-            return None;
-        }
-        let mut choice = self.choice(None);
-        choice
-            .targets
-            .retain(|t| saved.commands.contains(&t.folder_revision()));
-        (choice.targets.len() == saved.commands.len()).then_some(choice)
+        self.choice(None).restore(saved)
     }
 }
 

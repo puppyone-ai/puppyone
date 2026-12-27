@@ -98,12 +98,9 @@ impl Global for AccountConnections {}
 /// Live operations must also use `current`, which checks login instance and epoch.
 pub(crate) fn saved_account_key(cx: &App) -> Option<String> {
     let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-    let key = serde_json::json!([binding.environment.api(), binding.user]);
-    Some(
-        blake3::hash(key.to_string().as_bytes())
-            .to_hex()
-            .to_string(),
-    )
+    Some(po_client::application::computers::commands::account_key(
+        binding.environment.api(), &binding.user,
+    ))
 }
 
 /// Use this for actions. Catalog refresh is asynchronous, so a previously

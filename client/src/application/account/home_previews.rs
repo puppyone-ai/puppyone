@@ -1,12 +1,9 @@
-//! Top-level asset previews (`useProjectPreviews.ts` and
-//! `selectProjectAssetPreviews` in `workspace-navigation-ipc.mjs`).
-//!
+//! Top-level asset previews on a computer.
 //! Up to three non-dot regular files from a project's root directory are ranked
 //! by preview priority (`html` → `md` → `csv` → `other`) and collated by name,
 //! so a project folder on Home shows a sheet printed for each kind inside it.
-use super::projects::collate;
-use crate::{features::cloud::CachedFilePreview, model::Node};
-use po_client::cloud_access::projects::TreeEntry;
+use super::home_details_store::CachedFilePreview;
+use crate::{cloud_access::projects::TreeEntry, model::Node};
 use std::path::Path;
 
 pub const MAX_PROJECT_PREVIEWS: usize = 3;
@@ -161,6 +158,46 @@ pub fn from_cached(items: &[CachedFilePreview]) -> Vec<ProjectAssetPreview> {
         .collect()
 }
 
+/// `Intl.Collator(locale, {numeric: true, sensitivity: "base"})`: case and
+/// accents fold, digit runs compare by value.
+pub fn collate(a: &str, b: &str) -> std::cmp::Ordering {
+    use unicode_normalization::UnicodeNormalization as _;
+    let fold = |s: &str| -> Vec<char> {
+        s.nfkd()
+            .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let (a, b) = (fold(a), fold(b));
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
+            let run = |s: &[char], mut k: usize| {
+                let start = k;
+                while k < s.len() && s[k].is_ascii_digit() {
+                    k += 1;
+                }
+                (s[start..k].iter().collect::<String>(), k)
+            };
+            let ((x, ni), (y, nj)) = (run(&a, i), run(&b, j));
+            let (x, y) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
+            let order = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
+            if order != std::cmp::Ordering::Equal {
+                return order;
+            }
+            (i, j) = (ni, nj);
+            continue;
+        }
+        let order = a[i].cmp(&b[j]);
+        if order != std::cmp::Ordering::Equal {
+            return order;
+        }
+        i += 1;
+        j += 1;
+    }
+    (a.len() - i).cmp(&(b.len() - j))
+}
+
 #[cfg(test)]
-#[path = "../../../../../tests/regression/workbench/integration/po_app/app/home/previews.rs"]
+#[path = "../../../../tests/regression/workbench/integration/po_client/application/account/home_previews.rs"]
 mod integration_tests;

@@ -30,6 +30,7 @@ use crate::features::cloud::{CloudAgents, CloudChats};
 use crate::features::settings::{Page, PreferencesStore};
 use crate::features::source_control::SourceControl;
 use gpui::{prelude::*, *};
+use po_client::application::workspace::publication::ReviewedLink;
 use po_client::cloud_access::livery::{LiverySpec, resolve_machine_livery};
 use po_client::cloud_access::organizations::OrganizationMembership;
 use po_client::cloud_access::opening::Failure;
@@ -119,7 +120,7 @@ pub(super) struct WindowCloud {
     pub(super) computer_sharing: Option<super::computer_sharing::ComputerSharing>,
     /// The open folder's one `puppyone` remote (`canDisconnectCloudLink`),
     /// read on a worker for the folder it names.
-    pub(super) cloud_remote: Option<(PathBuf, String)>,
+    pub(super) cloud_remote: Option<ReviewedLink>,
     /// The window's Git status: commits here the Cloud copy has not had.
     pub(super) source_control: Entity<SourceControl>,
     /// A Cloud opening that failed: the Project and why, while its
@@ -484,21 +485,12 @@ impl WindowCloud {
         };
         let task = cx.background_executor().spawn({
             let root = root.clone();
-            async move {
-                use po_client::cloud_access::projects::publication::git::{
-                    Cli, GitOps as _, Remote,
-                };
-                match (Cli { helper: None }).remote(&root) {
-                    Ok(Remote::Exact(url)) => Some(url),
-                    _ => None,
-                }
-            }
+            async move { ReviewedLink::read(&root) }
         });
         cx.spawn(async move |this, cx| {
-            let url = task.await;
+            let next = task.await;
             let _ = this.update(cx, |s, cx| {
                 if s.root().as_ref() == Some(&root) {
-                    let next = url.map(|url| (root, url));
                     if s.cloud_remote != next {
                         s.cloud_remote = next;
                         cx.notify();

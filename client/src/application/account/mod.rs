@@ -1,10 +1,17 @@
 pub mod appearance_outbox;
 pub mod billing_store;
 pub mod chat_apps_store;
+pub mod home_details;
 pub mod home_details_store;
+pub mod home_previews;
 pub mod organizations_store;
 pub mod wake_policy;
 pub mod workspace_agents_store;
+
+/// Only an explicit refusal or removal invalidates a previously visible resource.
+pub(crate) fn directory_refused(status: Option<u16>) -> bool {
+    matches!(status, Some(401 | 403 | 404 | 410))
+}
 
 pub use wake_policy::{
     ComputePlaneSnapshot, ComputeSurface, WakeDecision, WakeReason, decide_wake,

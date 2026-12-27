@@ -22,6 +22,13 @@ pub struct Target {
 }
 
 impl Target {
+    pub(crate) fn command_for(&self, device: &str, registration: &str) -> bool {
+        matches!(
+            self.purpose,
+            CertificateScope::ExecuteInFolder | CertificateScope::ExecuteOnComputer
+        ) && self.device == device && self.registration == registration
+    }
+
     pub fn folder_revision(&self) -> (String, i64) {
         if self.purpose == CertificateScope::ExecuteOnComputer {
             (format!("device:{}", self.folder), 1)

@@ -1,5 +1,4 @@
 use super::*;
-use core::prelude::v1::test;
 
 #[test]
 fn cloud_previews_rank_html_md_csv_other_and_skip_dotfiles_and_folders() {

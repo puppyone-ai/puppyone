@@ -19,15 +19,6 @@ pub fn inventory_request() -> ApiRequest {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn inventory(
-    gateway: std::sync::Arc<dyn super::gateway::AccessGateway>,
-) -> Result<Value, ServerError> {
-    tokio::task::spawn_blocking(move || gateway.catalog())
-        .await
-        .map_err(|_| ServerError::new("network_unavailable"))?
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 use super::{authorization::auth_failure, gateway::CloudGateway};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::application::computers::valid_id;

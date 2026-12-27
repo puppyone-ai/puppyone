@@ -152,45 +152,7 @@ pub(super) fn view_items(mut items: Vec<Item>, sort: HomepageSort, untitled: &st
     items
 }
 
-/// `Intl.Collator(locale, {numeric: true, sensitivity: "base"})`: case and
-/// accents fold, digit runs compare by value.
-pub(super) fn collate(a: &str, b: &str) -> std::cmp::Ordering {
-    use unicode_normalization::UnicodeNormalization as _;
-    let fold = |s: &str| -> Vec<char> {
-        s.nfkd()
-            .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
-    let (a, b) = (fold(a), fold(b));
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
-            let run = |s: &[char], mut k: usize| {
-                let start = k;
-                while k < s.len() && s[k].is_ascii_digit() {
-                    k += 1;
-                }
-                (s[start..k].iter().collect::<String>(), k)
-            };
-            let ((x, ni), (y, nj)) = (run(&a, i), run(&b, j));
-            let (x, y) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
-            let order = x.len().cmp(&y.len()).then_with(|| x.cmp(y));
-            if order != std::cmp::Ordering::Equal {
-                return order;
-            }
-            (i, j) = (ni, nj);
-            continue;
-        }
-        let order = a[i].cmp(&b[j]);
-        if order != std::cmp::Ordering::Equal {
-            return order;
-        }
-        i += 1;
-        j += 1;
-    }
-    (a.len() - i).cmp(&(b.len() - j))
-}
+use po_client::application::account::home_previews::collate;
 
 /// `settleShownDates`: a date learned after a project is on screen waits
 /// for the next visit, so projects move only when someone asked them to.

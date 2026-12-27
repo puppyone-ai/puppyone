@@ -1,6 +1,10 @@
 use super::Action;
 use po_platform::platform::{desktop, fs};
-use po_client::{cloud_access::{account::{Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities}, gateway::CloudGateway}, server_access::connections::ServerConnections};
+use po_client::{
+    application::computers::access::ComputerAccess,
+    cloud_access::account::{Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities},
+    server_access::connections::ServerConnections,
+};
 use std::{
     fs::{File, TryLockError},
     io::{Read, Write},
@@ -175,11 +179,9 @@ impl Session {
             .pin_computer_access(&account.binding)
             .map_err(|e| e.to_string())?;
         self.lock.take();
-        Ok(Some(ServerConnections::new(Arc::new(CloudGateway {
-            broker: self.broker.clone(),
-            binding: account.binding,
-            cancel: Default::default(),
-        }))))
+        ComputerAccess::command_connections(self.broker.clone(), account.binding)
+            .map(Some)
+            .ok_or_else(|| "Account changed. Retry the command.".into())
     }
 
     pub(super) fn current(&self) -> bool {

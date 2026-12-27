@@ -54,9 +54,31 @@ impl ComputerAccess {
         let gateway: Arc<dyn crate::cloud_access::gateway::AccessGateway> = Arc::new(gateway);
         #[cfg(any(test, feature = "test-support"))]
         let gateway = self.fixture.clone().unwrap_or(gateway);
-        let servers = ServerConnections::scoped(gateway, cancel);
+        let servers = ServerConnections::scoped(gateway, cancel, super::directory::load_inventory);
         self.login = Some((binding.clone(), servers.clone()));
         Some(servers)
+    }
+
+    /// A command has already pinned the broker's login. It owns this pool
+    /// until it exits and does not replace an interactive client's pool.
+    pub fn command_connections(
+        broker: Arc<Broker>,
+        binding: Binding,
+    ) -> Option<Arc<ServerConnections>> {
+        if broker.signed_in_binding().as_ref() != Some(&binding) {
+            return None;
+        }
+        let cancel = Cancellation::default();
+        let gateway = Arc::new(CloudGateway {
+            broker,
+            binding,
+            cancel: cancel.clone(),
+        });
+        Some(ServerConnections::scoped(
+            gateway,
+            cancel,
+            super::directory::load_inventory,
+        ))
     }
 
     /// Retire even if a task still holds a clone of the previous pool.
@@ -64,6 +86,19 @@ impl ComputerAccess {
         if let Some((_, servers)) = self.login.take() {
             servers.retire();
         }
+    }
+}
+
+// Test gateways supply only transport. Use the production inventory policy
+// for loopback SSH, CLI and provider tests, too.
+#[cfg(any(test, feature = "test-support"))]
+impl ServerConnections {
+    pub fn new(gateway: Arc<dyn crate::cloud_access::gateway::AccessGateway>) -> Arc<Self> {
+        Self::scoped(
+            gateway,
+            Cancellation::default(),
+            super::directory::load_inventory,
+        )
     }
 }
 

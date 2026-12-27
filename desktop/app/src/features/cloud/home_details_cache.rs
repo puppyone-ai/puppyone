@@ -5,7 +5,7 @@ use gpui::*;
 #[allow(unused_imports)]
 pub use po_client::application::account::home_details_store::{
     AGENTS_FOCUS_STALE_MS, AGENTS_STALE_MS, CachedCloudProjectDetails, CachedFilePreview,
-    CachedProjectAgent, DETAILS_CONCURRENCY, ERROR_BACKOFF_MS, HomeDetailsCore,
+    CachedProjectAgent, ERROR_BACKOFF_MS, HomeDetailsCore,
     PREVIEW_FOCUS_STALE_MS, PREVIEW_STALE_MS, ProjectFetchPlan, clear_disk_cache, fetch_plan,
     now_millis,
 };
@@ -91,25 +91,6 @@ impl HomeDetailsCache {
 
     pub fn prune_to_catalog(&mut self, known_ids: &HashSet<&str>, cx: &mut Context<Self>) {
         if self.core.prune_to_catalog(known_ids) {
-            cx.notify();
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn finish_fetch(
-        &mut self,
-        epoch: u64,
-        project_id: &str,
-        plan: ProjectFetchPlan,
-        previews: Option<(Vec<CachedFilePreview>, Option<i64>)>,
-        agents: Option<Vec<CachedProjectAgent>>,
-        now_ms: i64,
-        cx: &mut Context<Self>,
-    ) {
-        if self
-            .core
-            .finish_fetch(epoch, project_id, plan, previews, agents, now_ms)
-        {
             cx.notify();
         }
     }

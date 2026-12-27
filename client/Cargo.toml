@@ -34,6 +34,7 @@ uuid = { version = "1", features = ["js", "v4"] }
 po-transport = { path = "../shared/rust/transport" }
 po-platform = { path = "../shared/rust/platform" }
 async-channel = "2"
+unicode-normalization = "0.1"
 cap-std = "3.4"
 chrono = { version = "=0.4.45", default-features = false, features = ["std", "clock"] }
 encoding_rs = "=0.8.42"

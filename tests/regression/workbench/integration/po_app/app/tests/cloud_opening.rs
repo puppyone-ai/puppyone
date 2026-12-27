@@ -791,8 +791,8 @@ fn a_vanished_cloud_projects_link_is_ended_from_its_notice(cx: &mut TestAppConte
     view.read_with(cx, |s, cx| {
         assert!(s.has_dialog("CloudDisconnect", cx));
         assert_eq!(
-            s.cloud.read(cx).disconnect.as_ref().map(|d| d.url.as_str()),
-            Some(url)
+            s.cloud.read(cx).disconnect.as_ref().map(|d| d.review.clone()),
+            po_client::application::workspace::publication::ReviewedLink::read(&root)
         );
     });
     // A connection that changed after it was reviewed is not ended: the

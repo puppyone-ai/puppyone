@@ -47,7 +47,6 @@ gpui-component = { version = "=0.8.0", features = ["tree-sitter-css", "tree-sitt
 async-channel = "2"
 anyhow = "1"
 unicode-segmentation = "1"
-unicode-normalization = "0.1"
 unicode-linebreak = "0.1"
 serde = { version = "1", features = ["derive"] }
 # Agent contract data keeps JavaScript object key order (src/agent/contract).

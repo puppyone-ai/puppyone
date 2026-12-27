@@ -46,10 +46,10 @@ pub use chat_apps::{
 };
 #[allow(unused_imports)]
 pub use clients::personal_agent_client;
-pub use clients::{agents_client, billing_client, services_client};
+pub use clients::{billing_client, services_client};
 pub use home_details_cache::{
-    CachedFilePreview, CachedProjectAgent, DETAILS_CONCURRENCY, HomeDetailsCache,
-    global_home_details, now_millis as home_details_now_millis, read_home_details,
+    CachedFilePreview, CachedProjectAgent, HomeDetailsCache,
+    global_home_details, read_home_details,
 };
 pub use organizations::{
     CloudOrganizations, Status as MachinesStatus, active as active_organization,

@@ -11,6 +11,8 @@ pub use catalog::{Device, Folder, RelayRoute, parse_catalog};
 pub(crate) use catalog::valid_id;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cloud;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod commands;
 pub mod directory;
 pub mod identity;
 #[cfg(not(target_arch = "wasm32"))]
