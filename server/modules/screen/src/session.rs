@@ -1,12 +1,14 @@
 //! One primary subscription and optional read-only displays per Server connection.
 //! No folder, Agent or SSH authority
 //! enters the media session. A lost gateway lease must also stop a direct peer.
-use po_transport::identity::Owner;
+use crate::budget::{Participant, allocate};
 use po_server_ports::screen::{Events, Grant, Policy, ScreenServer};
+use po_transport::identity::Owner;
+use puppyone_stream::supervisor::{Limit, Report};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
@@ -48,8 +50,9 @@ fn emit(out: &Events, id: &str, data: Value) {
 #[derive(Default)]
 struct Group {
     primary: Option<String>,
-    displays: HashSet<String>,
+    displays: HashMap<String, Participant>,
     seat: Option<tokio::sync::SemaphorePermit<'static>>,
+    drained: Arc<tokio::sync::Notify>,
 }
 
 struct Subscription {
@@ -68,7 +71,7 @@ impl Subscription {
         control: bool,
     ) -> Result<Self, &'static str> {
         let mut state = group.lock().unwrap();
-        if state.displays.len() >= MAX_DISPLAYS || state.displays.contains(display) {
+        if state.displays.len() >= MAX_DISPLAYS || state.displays.contains_key(display) {
             return Err("busy");
         }
         if let Some(root) = parent {
@@ -82,7 +85,9 @@ impl Subscription {
             state.seat = Some(SEAT.try_acquire().map_err(|_| "busy")?);
             state.primary = Some(id.to_owned());
         }
-        state.displays.insert(display.to_owned());
+        state
+            .displays
+            .insert(display.to_owned(), Participant::new(parent.is_some()));
         drop(state);
         Ok(Self {
             group,
@@ -91,6 +96,35 @@ impl Subscription {
             secondary: parent.is_some(),
         })
     }
+    /// A display switch explicitly closes the previous primary. Only
+    /// that draining group may be waited on. A live viewer stays busy,
+    /// including on a different connector epoch.
+    async fn await_handoff(group: &Mutex<Group>) -> Result<(), &'static str> {
+        let drained = {
+            let state = group.lock().unwrap();
+            if state.primary.is_some() || state.displays.is_empty() {
+                return Ok(());
+            }
+            // Subscribe under the lock so the last child cannot signal
+            // between checking the group and creating the waiter.
+            state.drained.clone().notified_owned()
+        };
+        timeout(Duration::from_millis(1100), drained)
+            .await
+            .map_err(|_| "busy")
+    }
+
+    fn limit(&self) -> Limit {
+        let state = self.group.lock().unwrap();
+        allocate(&state.displays, self.secondary, Instant::now())
+    }
+
+    fn report(&self, sample: Report) {
+        if let Some(sender) = self.group.lock().unwrap().displays.get_mut(&self.display) {
+            sender.update(sample, Instant::now());
+        }
+    }
+
     fn current(&self) -> bool {
         self.group.lock().unwrap().primary.as_deref() == Some(self.primary.as_str())
     }
@@ -105,6 +139,7 @@ impl Drop for Subscription {
         state.displays.remove(&self.display);
         if state.displays.is_empty() {
             state.seat = None;
+            state.drained.notify_waiters();
         }
     }
 }
@@ -161,6 +196,12 @@ impl ScreenServer for Sessions {
             && (msg["type"] == "close" || tx.try_send(msg.clone()).is_err())
         {
             self.live.remove(id);
+            let mut state = self.group.lock().unwrap();
+            if state.primary.as_deref() == Some(id) {
+                // Retire previews immediately. The seat remains reserved
+                // until every corresponding helper has actually exited.
+                state.primary = None;
+            }
         }
     }
 }
@@ -226,6 +267,12 @@ async fn stream(
         .get("parent")
         .map(|v| v.as_str().ok_or("disabled"))
         .transpose()?;
+    if parent.is_none() {
+        Subscription::await_handoff(&group).await?;
+        if !valid() || rx.is_closed() || out.is_closed() {
+            return Err("disabled");
+        }
+    }
     let subscription = Subscription::reserve(group, id, display, parent, control)?;
     let mut child = helper("--puppyone-screen")?
         .arg(display)
@@ -241,9 +288,11 @@ async fn stream(
         .map_err(|_| "unavailable")?;
     let mut stdin = child.stdin.take().ok_or("unavailable")?;
     let mut lines = BufReader::new(child.stdout.take().ok_or("unavailable")?).lines();
+    let mut limit = subscription.limit();
+    let initial = serde_json::to_string(&limit).map_err(|_| "unavailable")?;
     let config = json!({"type":"config","ice_servers": open["ice_servers"]});
     stdin
-        .write_all(format!("{config}\n").as_bytes())
+        .write_all(format!("{initial}\n{config}\n").as_bytes())
         .await
         .map_err(|_| "unavailable")?;
     if !subscription.current() || !valid() || rx.is_closed() {
@@ -254,14 +303,27 @@ async fn stream(
     }
     emit(out, id, json!({"type":"opened"}));
     let mut check = tokio::time::interval(Duration::from_millis(250));
+    check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut renewed = Instant::now();
     let result = loop {
         if rx.is_closed() {
             break Ok(());
         }
         tokio::select! {
-            _=check.tick()=>if !subscription.current() || !valid() || rx.is_closed() || renewed.elapsed()>Duration::from_secs(20) || out.is_closed(){
-                break Err("disabled")
+            _ = check.tick() => {
+                if !subscription.current() || !valid() || rx.is_closed()
+                    || renewed.elapsed() > Duration::from_secs(20) || out.is_closed() {
+                    break Err("disabled")
+                }
+                let next = subscription.limit();
+                if next != limit {
+                    let Ok(line) = serde_json::to_string(&next) else {break Err("unavailable")};
+                    if !matches!(timeout(Duration::from_millis(200),
+                        stdin.write_all(format!("{line}\n").as_bytes())).await, Ok(Ok(()))) {
+                        break Err("unavailable")
+                    }
+                    limit = next;
+                }
             },
             msg=rx.recv()=>{
                 let Some(msg)=msg else {break Ok(())};
@@ -275,6 +337,11 @@ async fn stream(
             }
             line=lines.next_line()=>{
                 let Ok(Some(line))=line else {break Err("unavailable")};
+                // These samples never reach the viewer and cannot renew a lease.
+                if let Ok(report) = serde_json::from_str::<Report>(&line) {
+                    subscription.report(report);
+                    continue;
+                }
                 let Ok(msg)=serde_json::from_str::<Value>(&line) else{break Err("unavailable")};
                 if !matches!(msg["type"].as_str(),Some("answer"|"ice"|"ready")){break Err("unavailable")}
                 emit(out,id,msg);

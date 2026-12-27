@@ -28,6 +28,11 @@ pub struct StreamStats {
     pub encoded_size: Option<(u32, u32)>,
     pub fps_limit: Option<u32>,
     pub skipped_frames: Option<u32>,
+    /// Raw capture updates merged while a previous picture was in flight.
+    pub coalesced_frames: Option<u32>,
+    /// Wire allocation across displays, distinct from the codec target.
+    /// Zero suspends a read-only preview. Older or ungrouped senders omit it.
+    pub budget_kbps: Option<u32>,
     /// Monotonic time from transport startup to first successful decode.
     pub first_decode_ms: Option<u32>,
     /// Ordered data channel round trip, independent of video and OS input.

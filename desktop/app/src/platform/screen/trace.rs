@@ -12,6 +12,8 @@ use std::{
 struct State {
     last_frame: u64,
     first_paint_ms: Option<u64>,
+    last_paint: Option<Instant>,
+    max_paint_gap: Option<Duration>,
     since: Instant,
     count: u32,
 }
@@ -38,6 +40,8 @@ impl Trace {
             state: Rc::new(Cell::new(State {
                 last_frame: 0,
                 first_paint_ms: None,
+                last_paint: None,
+                max_paint_gap: None,
                 since: started,
                 count: 0,
             })),
@@ -84,6 +88,10 @@ impl PaintSample {
             return None;
         }
         state.last_frame = self.sequence;
+        if let Some(last) = state.last_paint.replace(now) {
+            let interval = now.saturating_duration_since(last);
+            state.max_paint_gap = Some(state.max_paint_gap.unwrap_or_default().max(interval));
+        }
         let first = state.first_paint_ms.is_none();
         if first {
             state.since = now;
@@ -98,6 +106,7 @@ impl PaintSample {
             return None;
         }
         let fps = (!first).then(|| (f64::from(state.count) / elapsed.as_secs_f64()).round() as u32);
+        let max_paint_gap_ms = state.max_paint_gap.take().map(|gap| gap.as_millis() as u64);
         state.count = 0;
         state.since = now;
         self.state.set(state);
@@ -108,6 +117,8 @@ impl PaintSample {
         Some(serde_json::json!({
             "stream": self.stream,
             "first_paint_ms":state.first_paint_ms,"first_decode_ms":s.first_decode_ms,
+            "max_paint_gap_ms": max_paint_gap_ms,
+            "budget_kbps":s.budget_kbps, "coalesced":s.coalesced_frames,
             "encoded_px":s.encoded_size, "decoded_px":self.decoded,
             "paint_px":[(w*scale).round() as u32,(h*scale).round() as u32],
             "fps_limit":s.fps_limit,"encoder_fps":sender.then_some(s.encoder_fps),"skipped":s.skipped_frames,

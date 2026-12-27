@@ -11,6 +11,8 @@ struct Sender {
     h: Option<u32>,
     fps_limit: Option<u32>,
     skipped: Option<u32>,
+    coalesced: Option<u32>,
+    budget_kbps: Option<u32>,
     #[serde(default)]
     probe: bool,
     br: u32,
@@ -42,6 +44,7 @@ struct ReportState {
     pending: Option<(u32, Instant)>,
     round_trip: Option<(Instant, u32)>,
     first_decode_ms: Option<u32>,
+    last_pause: Option<Instant>,
 }
 
 #[derive(Clone)]
@@ -67,6 +70,14 @@ impl SenderReports {
             .get_or_insert(elapsed.as_millis().min(u128::from(u32::MAX)) as u32);
     }
 
+    /// Only the preview watchdog can consume this grace period. It is
+    /// independent of connection readiness and of the Server's access lease.
+    pub(super) fn preview_grace(&self, now: Instant) -> Option<Duration> {
+        let last = self.state.lock().unwrap().last_pause?;
+        let grace = Duration::from_secs(15).saturating_sub(now.saturating_duration_since(last));
+        (!grace.is_zero()).then_some(grace)
+    }
+
     /// At most one small outstanding probe. No clock synchronization, input
     /// events or external server are necessary. Older senders do not opt in.
     pub(super) fn receive(&self, payload: &[u8], now: Instant) -> Option<String> {
@@ -79,6 +90,12 @@ impl SenderReports {
             Report::Stats(sender) => {
                 if sender.loss > 1000 || sender.fps > 240 {
                     return None;
+                }
+                if sender.budget_kbps == Some(0) {
+                    if sender.br != 0 || sender.fps_limit != Some(0) {
+                        return None;
+                    }
+                    state.last_pause = Some(now);
                 }
                 state.sender = Some((now, sender));
                 if sender.probe
@@ -165,6 +182,8 @@ impl ReceiveWindow {
                 .filter(|(w, h)| (1..=65_535).contains(w) && (1..=65_535).contains(h));
             snapshot.fps_limit = sender.fps_limit.filter(|fps| (1..=60).contains(fps));
             snapshot.skipped_frames = sender.skipped;
+            snapshot.coalesced_frames = sender.coalesced;
+            snapshot.budget_kbps = sender.budget_kbps;
             snapshot.capture_us = sender.capture_us;
             snapshot.encode_us = sender.encode_us;
             snapshot.write_us = sender.write_us;

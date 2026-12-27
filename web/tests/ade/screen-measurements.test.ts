@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { observeVideoFrames } from '@/client/server_access/screen/videoFrames';
 import { ScreenMeasurements } from '@/client/server_access/screen/measurements';
 
-function setup(enabled = true) {
+function setup(enabled = true, onPreviewPause?: () => void) {
   vi.useFakeTimers();
   const dc = { readyState: 'open', bufferedAmount: 0, send: vi.fn(), onmessage: null as ((e: { data: string }) => void) | null };
   const video = {
@@ -14,7 +14,7 @@ function setup(enabled = true) {
   const peer = { getStats: vi.fn(async (): Promise<unknown> => new Map()) };
   const sink = vi.fn();
   const measurements = new ScreenMeasurements(peer as unknown as RTCPeerConnection, dc as unknown as RTCDataChannel,
-    video as unknown as HTMLVideoElement, enabled ? sink : undefined);
+    video as unknown as HTMLVideoElement, enabled ? sink : undefined, onPreviewPause);
   const send = (data: object) => dc.onmessage?.({ data: JSON.stringify(data) });
   return { measurements, send, peer, dc, video, sink };
 }
@@ -33,12 +33,13 @@ describe('screen measurements shared by Cloud and personal displays', () => {
     peer.getStats.mockImplementation(async () => [
       { type: 'candidate-pair', state: 'succeeded', nominated: true, currentRoundTripTime: 0.025 },
       { type: 'inbound-rtp', kind: 'video', timestamp: ++step * 1000,
-        framesDecoded: step * 20, totalDecodeTime: step * 0.1, bytesReceived: step * 300_000 },
+        framesDecoded: step * 20, totalDecodeTime: step * 0.1, bytesReceived: step * 300_000,
+        freezeCount: 2, totalFreezesDuration: 0.793 },
     ]);
     await vi.advanceTimersByTimeAsync(350);
     measurements.frame();
     send(report);
-    send(report);
+    send({ ...report, budget_kbps: 1870, coalesced: 7 });
     expect(dc.send).toHaveBeenCalledTimes(1);
     expect(JSON.parse(dc.send.mock.calls[0][0])).toEqual({ t: 'ping', n: 1 });
     send({ t: 'pong', n: 2 });
@@ -48,14 +49,30 @@ describe('screen measurements shared by Cloud and personal displays', () => {
     measurements.frame();
     await vi.advanceTimersByTimeAsync(1000);
     expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({
-      firstFrameMs: 350, inputRttMs: 30, rttMs: 25, fps: 1, decodedFps: 20, decodeUs: 5000,
+      firstFrameMs: 350, maxPaintGapMs: 1000, freezeCount: 2, totalFreezesMs: 793, inputRttMs: 30, rttMs: 25, fps: 1, decodedFps: 20, decodeUs: 5000,
       receivedKbps: 2400, videoWidth: 1920, videoHeight: 1246,
-      sender: expect.objectContaining({ encoderFps: 22, fpsLimit: 30, width: 1920, height: 1246, skipped: 3 }),
+      sender: expect.objectContaining({ budgetKbps: 1870, coalesced: 7, encoderFps: 22, fpsLimit: 30, width: 1920, height: 1246, skipped: 3 }),
     }));
     await vi.advanceTimersByTimeAsync(2000);
     expect(sink.mock.calls.at(-1)?.[0].sender).toBeUndefined();
     expect(sink.mock.calls.at(-1)?.[0].inputRttMs).toBeUndefined();
     measurements.close();
+  });
+
+  it('keeps a silent preview pending only on explicit pauses without polling or reporting a frame', async () => {
+    const pause = vi.fn();
+    const { measurements, send, dc, peer } = setup(false, pause);
+    send(report);
+    send({ ...report, budget_kbps: 0 });
+    send({ ...report, budget_kbps: '0', br: 0, fps_limit: 0 });
+    expect(pause).not.toHaveBeenCalled();
+    send({ ...report, budget_kbps: 0, br: 0, fps_limit: 0 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(pause).toHaveBeenCalledOnce();
+    expect(dc.send).not.toHaveBeenCalled();
+    expect(peer.getStats).not.toHaveBeenCalled();
+    measurements.close();
+    expect(dc.onmessage).toBeNull();
   });
 
   it('does not probe older peers or queue behind real input', () => {
