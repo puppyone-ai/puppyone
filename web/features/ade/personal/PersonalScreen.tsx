@@ -3,7 +3,7 @@ import { ScreenSizeButton } from '../drawer/DrawerHeader';
 import { MousePointer2 } from 'lucide-react';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
 import {
-  displayRetryDelay, openScreen, type Display, type ScreenControl, type ScreenInput, type ScreenTarget as Target, type Subscription,
+  openScreen, type Display, type ScreenControl, type ScreenMode as Mode, type ScreenTarget as Target, type Subscription,
 } from '@/client/application/screen/personal';
 import { screenFailure, stages } from './screenStatus';
 import { PersonalSkeleton } from './PersonalSkeleton';
@@ -55,8 +55,6 @@ function useScreenSize() {
   return { surface, full, toggle };
 }
 
-type Mode = 'pending' | 'view' | 'ready' | 'active';
-
 function ControlButton({ mode, control }: {
   mode: Mode; control: React.MutableRefObject<ScreenControl | undefined>;
 }) {
@@ -89,83 +87,25 @@ function useScreenDisplay({ caller, registration, allowControl }: Target, displa
   const [subscription, setSubscription] = useState<Subscription>();
   const [displays, list] = useState<Display[]>([]);
   const [status, setStatus] = useState<Status>({ label: 'device.connecting' });
-  const busyRetries = useRef(0);
   const [attempt, retry] = useState(0);
   const control = useRef<ScreenControl>();
   const [mode, setMode] = useState<Mode>('pending');
   useEffect(() => {
-    setSubscription(undefined);
     const controller = new AbortController();
-    const { signal } = controller;
-    const element = video.current!;
-    let timer: ReturnType<typeof setTimeout>;
-    let frame = 0;
-    let visible = false;
-    const stop = (label: AdeMessageKey) => {
-      if (signal.aborted) return;
-      setStatus({ label, action: 'retry' });
-      controller.abort();
-    };
-    let reconnect: ReturnType<typeof setTimeout> | undefined;
-    const fail = (code: string) => {
-      if (signal.aborted) return;
-      // A display switch can reach the Server before the prior capture has closed.
-      const delay = code === 'busy' && !visible ? displayRetryDelay(pinned.current, busyRetries.current) : 0;
-      if (delay) {
-        busyRetries.current += 1;
-        controller.abort();
-        setStatus({ label: 'device.connecting' });
-        reconnect = setTimeout(() => retry(n => n + 1), delay);
-        return;
-      }
-      stop(screenFailure(code));
-    };
-    let channel: ScreenInput | null | undefined;
-    const input = (next: typeof channel) => {
-      if (next === channel && control.current) return;
-      control.current?.dispose();
-      control.current = undefined;
-      channel = next;
-      if (signal.aborted) return;
-      if (!visible || !next) {
-        setMode(next === null ? 'view' : 'pending');
-        return;
-      }
-      control.current = next(enabled => setMode(enabled ? 'active' : 'ready'));
-      setMode('ready');
-    };
-    setMode('pending');
-    const stage = (key: keyof typeof stages) => {
-      if (signal.aborted || visible) return;
-      clearTimeout(timer);
-      const { label, error, wait } = stages[key];
-      setStatus({ label });
-      timer = setTimeout(() => stop(error), wait);
-    };
-    const playing = () => {
-      if (signal.aborted || !element.videoWidth) return;
-      clearTimeout(timer);
-      busyRetries.current = 0;
-      visible = true;
-      input(channel);
-      setStatus(null);
-    };
-    const blocked = () => {
-      clearTimeout(timer);
-      setStatus({ label: 'device.screenPlay', action: 'play' });
-    };
-    // Keep the element rendered while negotiating. A hidden autoplay video
-    // can stall in a background tab. Reveal only after a decoded frame.
-    if (element.requestVideoFrameCallback) frame = element.requestVideoFrameCallback(playing);
-    else element.onplaying = playing;
-    signal.addEventListener('abort', () => {
-      clearTimeout(timer);
-      if (frame) element.cancelVideoFrameCallback(frame);
-      element.onplaying = null;
-    }, { once: true });
-    stage('signaling');
-    openScreen({ caller, registration, allowControl }, element, signal, pinned.current, {
-      stage, fail, blocked, input, parent, opened: setSubscription,
+    openScreen({ caller, registration, allowControl }, video.current!, controller.signal, pinned.current, {
+      parent,
+      stage(key) {
+        if (key === 'signaling') setSubscription(undefined);
+        setStatus({ label: stages[key] });
+      },
+      fail: code => setStatus({ label: screenFailure(code), action: 'retry' }),
+      blocked: () => setStatus({ label: 'device.screenPlay', action: 'play' }),
+      playing: () => setStatus(null),
+      control(next, lease) {
+        control.current = lease;
+        setMode(next);
+      },
+      opened: setSubscription,
       inventory(options, active) {
         list(options);
         if (active) {
@@ -174,10 +114,7 @@ function useScreenDisplay({ caller, registration, allowControl }: Target, displa
         }
       },
     });
-    return () => {
-      clearTimeout(reconnect);
-      controller.abort();
-    };
+    return () => controller.abort();
   }, [caller, registration, allowControl, parent, attempt]);
 
   const stage = (
@@ -238,7 +175,7 @@ function ScreenLayout({ target, display, choose, showAll, setShowAll, full, togg
       {(displays.length > 1 || missing) && <select aria-label={t('device.display')}
         value={missing ? '' : selected}
         onChange={event => choose(event.target.value)}>
-        {missing && <option disabled value="">{t('device.noDisplay')}</option>}
+        {missing && <option disabled value="">{t('device.chooseDisplay')}</option>}
         {displays.map(({ id }, index) => <option key={id} value={id}>{t('device.display')} {index + 1}</option>)}
       </select>}
       {group && <button type="button" className="ade-screen-tb-btn"

@@ -173,3 +173,23 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
     }
   };
 }
+
+/** Keep asynchronous negotiation messages ordered for this admission only. */
+export function attachViewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSignal, display: string,
+  options: Callbacks) {
+  const accept = viewer(ws, video, signal, display, options);
+  let queue = Promise.resolve();
+  ws.onmessage = event => {
+    queue = queue.then(async () => {
+      if (!signal.aborted) await accept(JSON.parse(event.data));
+    }).catch(error => { if (!signal.aborted) options.fail(error.message); });
+  };
+  ws.onclose = event => {
+    if (signal.aborted) return;
+    // Policy and authorization failures must never be treated as transport loss.
+    if (event.code === 4402) options.fail('desktop_plan_required');
+    else if (event.code === 4003) options.fail('offline');
+    else if (event.code === 1008 || event.code >= 4000) options.fail('denied');
+    else options.fail('closed');
+  };
+}

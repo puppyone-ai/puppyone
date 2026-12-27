@@ -165,6 +165,15 @@
   font-size: var(--po-ade-font-meta);
   pointer-events: none;
 }
+/* Give an odd primary the spare cell. A tall drawer has room to show
+   each landscape display at full drawer width, without changing peers. */
+@container (aspect-ratio >= 3/2) {
+  .po-server-displays[data-count="3"] > :first-child { grid-row: span 2; }
+}
 @container (aspect-ratio < 3/2) {
-  .po-server-displays[data-count="2"] > * { grid-column: 1 / -1; }
+  .po-server-displays[data-count="2"] > *,
+  .po-server-displays[data-count="3"] > :first-child { grid-column: 1 / -1; }
+}
+@container (aspect-ratio < 2/3) {
+  .po-server-displays > * { grid-column: 1 / -1; }
 }
