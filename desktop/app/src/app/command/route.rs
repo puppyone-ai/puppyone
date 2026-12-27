@@ -542,7 +542,6 @@ impl Shell {
             return;
         }
         // A live agent or terminal still needs its window-owned session.
-        #[cfg(any(target_os = "macos", windows))]
         if command == Command::Quit
             && !windows::quitting(cx)
             && crate::app::background::enabled(cx) == Some(true)

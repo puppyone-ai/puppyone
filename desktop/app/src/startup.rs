@@ -280,12 +280,10 @@ pub(crate) fn run() {
                 features::computers::start_server(cx);
             }
         }
-        #[cfg(any(target_os = "macos", windows))]
-        let login_launch = !cfg!(test) && !isolated && !background && !launched_by_cli
+        let login_launch = crate::platform::conventions::SUPPORTS_BACKGROUND_TRAY
+            && !cfg!(test) && !isolated && !background && !launched_by_cli
             && app::background::install(cx)
-            && std::env::args_os().skip(1).any(|arg| arg == po_server_runtime::process::BACKGROUND_ARGUMENT);
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let login_launch = false;
+            && std::env::args_os().skip(1).any(|arg| arg == crate::platform::conventions::BACKGROUND_ARGUMENT);
         // Captures paint a development build's analytics state without files.
         #[cfg(feature = "dev-capture")]
         if background {

@@ -996,7 +996,6 @@ impl LocalServerConnection {
     }
     /// Bind an explicit stop to the current peer. A replacement Server
     /// must never inherit a previous process's shutdown request.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn shutdown_on_quit(cx: &App) -> Option<Subscription> {
         let peer = read(cx)?.peer.clone().filter(|p| !p.is_closed())?;
         Some(cx.on_app_quit(move |_| {

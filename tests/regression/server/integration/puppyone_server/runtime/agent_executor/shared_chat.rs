@@ -115,8 +115,8 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
         local.with_fixture_directory(store.clone(), home.clone()),
         remote.with_fixture_directory(store, home.clone()),
     );
-    let (index, watch) = owner.projects(vec![]).unwrap();
-    let (first, _) = peer.projects(vec![]).unwrap();
+    let (index, watch) = owner.projects_for_test(vec![]).unwrap();
+    let (first, _) = peer.projects_for_test(vec![]).unwrap();
     assert_eq!(first.sessions.len(), 1);
     assert_eq!(first.sessions[0].id, sid);
     assert_eq!(first.projects[0].kind, ProjectKind::Workspace);
@@ -132,7 +132,7 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
     let wire = serde_json::to_string(&first).unwrap();
     assert!(!wire.contains(&private) && !wire.contains("nested"));
     assert!(
-        peer.projects(vec![ProjectEdit::Assign {
+        peer.projects_for_test(vec![ProjectEdit::Assign {
             session: private.clone(),
             project: None
         }])
@@ -151,7 +151,7 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
         FOLDER.into(),
         "folder".into(),
     );
-    let (single, _) = folder_peer.projects(vec![]).unwrap();
+    let (single, _) = folder_peer.projects_for_test(vec![]).unwrap();
     assert!(single.is_single_folder());
     assert_eq!(single.sessions.len(), 1);
     assert_eq!(single.sessions[0].id, sid);
@@ -163,7 +163,7 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
     assert!(service.project_changes(Some(&child)).is_none());
     assert!(
         folder_peer
-            .projects(vec![ProjectEdit::Create {
+            .projects_for_test(vec![ProjectEdit::Create {
                 id: uuid::Uuid::new_v4().to_string(),
                 name: "Denied".into(),
             }])
@@ -199,7 +199,7 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
     assert_eq!(peer.get_runs(&sid).unwrap().len(), 1);
     assert!(peer.get_runs(&private).is_err());
     let id = uuid::Uuid::new_v4().to_string();
-    peer.projects(vec![
+    peer.projects_for_test(vec![
         ProjectEdit::Create {
             id: id.clone(),
             name: "Alpha".into(),
@@ -211,13 +211,13 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
     ])
     .unwrap();
     // The full directory's edit changed neither this grant's revision nor its label.
-    assert_eq!(folder_peer.projects(vec![]).unwrap().0, single);
+    assert_eq!(folder_peer.projects_for_test(vec![]).unwrap().0, single);
     wait_until("owner receives the directory push", || {
         watch.has_changed().unwrap()
     });
     assert_eq!(
         owner
-            .projects(vec![])
+            .projects_for_test(vec![])
             .unwrap()
             .0
             .sessions
@@ -229,13 +229,13 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
         Some(&id)
     );
     owner
-        .projects(vec![ProjectEdit::Rename {
+        .projects_for_test(vec![ProjectEdit::Rename {
             id: id.clone(),
             name: "Beta".into(),
         }])
         .unwrap();
     assert!(
-        peer.projects(vec![])
+        peer.projects_for_test(vec![])
             .unwrap()
             .0
             .projects
@@ -249,7 +249,7 @@ fn personal_directory_shares_groups_without_changing_the_saved_execution_root() 
     let reply = send_turn(&peer, "continue", Some(sid.clone()), "Second");
     assert_eq!(reply.state, DurableRunState::Succeeded, "{reply:?}");
     assert_eq!(local.get_runs(&sid).unwrap().len(), 2);
-    let (restored, _) = owner.projects(vec![ProjectEdit::Remove { id }]).unwrap();
+    let (restored, _) = owner.projects_for_test(vec![ProjectEdit::Remove { id }]).unwrap();
     assert_eq!(
         restored
             .sessions

@@ -14,7 +14,6 @@ pub(crate) mod agent_bench;
 mod agent_sidebar;
 mod appearance;
 mod audience;
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) mod background;
 mod chrome;
 mod dev;
@@ -322,7 +321,6 @@ impl Shell {
         let bench = s.agent.bench.clone();
         views::install_agent_bench_top_chrome(&bench, &s.chrome, &s.agent.bench_top_state, is_agent, cx);
         cx.observe_in(&bench, window, |s, bench, w, cx| {
-            #[cfg(any(target_os = "macos", windows))]
             background::tasks_changed(cx);
             s.gate_editors(w, cx);
             if s.is_agent_view(cx) {
@@ -730,14 +728,8 @@ impl Render for Shell {
         let folder_notices = if !home && !opening { self.folder_notices(cx) } else { Default::default() };
         let layers = if is_agent {
             let preview_open = self.right_shows(Surface::Preview, cx);
-            let selected = self
-                .prefs
-                .store
-                .read(cx)
-                .state
-                .experimental
-                .workbench_template
-                .clone();
+            let preferences = self.prefs.store.read(cx);
+            let selected = preferences.state.experimental.workbench_template.clone();
             let template = self
                 .agent
                 .template_frame(selected.as_deref(), &frame, window, cx);

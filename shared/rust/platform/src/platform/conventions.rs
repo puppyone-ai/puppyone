@@ -4,6 +4,11 @@
 //! for any platform on any host.
 use super::os::Os;
 
+/// Start the desktop in its tray without opening a workspace.
+pub const BACKGROUND_ARGUMENT: &str = "--puppyone-background";
+pub const SUPPORTS_BACKGROUND_TRAY: bool = cfg!(any(target_os = "macos", windows));
+pub const USE_APP_WINDOW_APPEARANCE: bool = cfg!(target_os = "macos");
+
 /// Which side of the title bar carries window control buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowControlsSide {

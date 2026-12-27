@@ -9,6 +9,20 @@ mod win32;
 #[cfg(windows)]
 pub use win32::Tray;
 
+// Keep the application in its ordinary window lifecycle on platforms
+// without a native tray. Never claim installation succeeded on these hosts.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub struct Tray;
+
+#[cfg(not(any(target_os = "macos", windows)))]
+impl Tray {
+    pub fn install(_: &Menu, _: async_channel::Sender<Action>) -> Option<Self> {
+        None
+    }
+
+    pub fn update(&mut self, _: &Menu) {}
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Badge {
     Idle,
@@ -46,6 +60,7 @@ pub struct Menu {
 
 // Use the actual two-tone folder mark. In a menu bar template the dark
 // outline and facial details are transparent, showing the system material.
+#[cfg(any(target_os = "macos", windows))]
 fn icon(badge: Badge) -> Option<Vec<u8>> {
     use resvg::{
         tiny_skia::{Pixmap, Transform},
