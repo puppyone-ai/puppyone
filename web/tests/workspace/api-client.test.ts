@@ -44,6 +44,7 @@ it('reads the actual workspace JSON contract through authenticated transport', a
   const { workspaceStatus, createWorkspaceFiles } = await import('@/client/application/files/live');
   expect(await workspaceStatus('p')).toEqual({ workspace: null });
   expect(await workspaceStatus('p')).toEqual({ workspace });
+  expect(fetch.mock.calls[0][0]).toContain('workbench?status_only=true');
   const files = createWorkspaceFiles(workspace);
   expect((await files.listDir('p')).nodes[0].path).toBe('note.md');
   expect((await files.readFile('p', 'note.md')).content_text).toBe('saved');
