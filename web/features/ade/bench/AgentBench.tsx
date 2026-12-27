@@ -1,5 +1,6 @@
 'use client';
 
+import { DirectoryNotice } from '../computer/DirectoryNotice';
 import { DeploymentFeature } from '@/contexts/Deployment';
 import { overviewEnabled } from '../store/overview';
 import React, { useCallback, useRef, useState } from 'react';
@@ -203,6 +204,7 @@ export function ProjectPanes() {
           <div className="ade-launcher-spacer" />
           <div className="ade-empty-bench">
             <h1 className="ade-launcher-heading">{t('whatDoYouWant')}</h1>
+            {libraryState.sidebarCollapsed && machineRows.length === 0 && <DirectoryNotice />}
             {!machinesLoading && machineRows.length === 0 && (
               <DeploymentFeature name="cloudComputers">
                 <button

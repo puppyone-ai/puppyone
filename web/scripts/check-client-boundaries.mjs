@@ -48,7 +48,31 @@ function resolveModule(from, name) {
   return strip(path.replace(/^node_modules\//, ''));
 }
 
-function viewImport(from, target) {
+// A namespace, a lazy import or a star export can also expose the subscription.
+function importsValue(node, name) {
+  if (ts.isImportTypeNode(node) || node.importClause?.isTypeOnly || node.isTypeOnly) return false;
+  const selection = node.importClause?.namedBindings ?? node.exportClause;
+  if (!selection?.elements) return true;
+  return selection.elements.some(item => !item.isTypeOnly && (item.propertyName ?? item.name).text === name);
+}
+
+function directoryImport(from, target, node) {
+  const catalog = 'features/ade/store/useComputerCatalog';
+  const personal = 'features/ade/store/usePersonalComputers';
+  if (['lib/deployment', 'client/application/deployment'].includes(target) && from !== 'contexts/Deployment') {
+    return 'use the shared DeploymentProvider';
+  }
+  if (target === 'client/application/computers' && from !== personal && importsValue(node, 'watchPersonalComputers')) {
+    return 'personal inventory subscriptions belong to usePersonalComputers';
+  }
+  if (from === catalog) return;
+  if (target === personal || (from.startsWith('features/ade/') && target === 'lib/hooks/useData'
+      && importsValue(node, 'useProjects'))) return 'use the account-scoped computer catalog';
+}
+
+function viewImport(from, target, node) {
+  const directory = directoryImport(from, target, node);
+  if (directory) return directory;
   if (server.has(target) && !(from === 'app/layout' && target === 'lib/server-deployment')) {
     return 'server-only import';
   }
@@ -92,7 +116,7 @@ function checkImport(from, target, node) {
     if (from === 'packages/cloud-core/src/transport' && target === 'packages/client-wasm/operations'
         && node.importClause?.isTypeOnly) return;
     if (from.startsWith('packages/cloud-core/') && target.startsWith('packages/cloud-core/')) return;
-    return viewImport(from, target);
+    return viewImport(from, target, node);
   }
   if (from.startsWith(application) && ts.isExportDeclaration(node) && !node.isTypeOnly && sensitive.test(target)) {
     return 'do not export raw adapters';

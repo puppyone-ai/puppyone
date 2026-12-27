@@ -1,0 +1,149 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { SWRConfig, useSWRConfig } from 'swr';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mockPersonalComputers, mocks } from './shellFixtures';
+import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
+import { DeploymentProvider } from '@/contexts/Deployment';
+import { GET } from '@/app/api/deployment/route';
+import { getServerDeployment } from '@/lib/server-deployment';
+import * as data from '@/lib/hooks/useData';
+import * as http from '@/client/browser/http';
+
+const api = 'https://qubits-api.puppyone.ai';
+const config = (personal: boolean, cloud: boolean) => ({
+  schemaVersion: 1, capabilities: {
+    personalComputers: personal, cloudComputers: cloud, screenRelay: false, billing: false, inference: 'native',
+  },
+});
+const projects = vi.fn();
+const hosts = () => mocks.apiRaw.mock.calls.filter(([url]) => url === '/api/v1/hosts');
+const cloud = () => projects.mock.calls.filter(([url]) => url.startsWith('/api/v1/projects?'));
+const sidebar = () => within(screen.getByLabelText('Agent sidebar'));
+
+let revalidate: () => Promise<unknown>;
+function Workspace() {
+  const { mutate } = useSWRConfig();
+  revalidate = () => mutate('deployment-capabilities');
+  return <AdeWorkspaceShell />;
+}
+
+beforeEach(async () => {
+  mockPersonalComputers();
+  // Use the actual SWR keys, Application, Cloud Access, WASM and renderer.
+  // Only the two directory transports and signed-in identity are fixtures.
+  const actual = await vi.importActual<typeof data>('@/lib/hooks/useData');
+  vi.spyOn(data, 'useProjects').mockImplementation(actual.useProjects);
+  vi.spyOn(http, 'apiRequest').mockImplementation(projects.mockResolvedValue(mocks.projects));
+  vi.stubEnv('API_INTERNAL_URL', api);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+async function launch(status: number, document?: unknown) {
+  const upstream = vi.fn(async () => Response.json(document ?? {}, { status }));
+  vi.stubGlobal('fetch', (url: URL | string) => {
+    if (url === '/api/deployment') return GET();
+    if (String(url) === api + '/.well-known/puppyone') return upstream();
+    throw new Error('Unexpected transport');
+  });
+  const initial = await getServerDeployment();
+  render(<SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, dedupingInterval: 0 }}>
+    <DeploymentProvider initial={initial}><Workspace /></DeploymentProvider>
+  </SWRConfig>);
+  return upstream;
+}
+
+it('loads Windows, an offline Mac and a Cloud Computer when bundled discovery returns 404', async () => {
+  await launch(404);
+  await screen.findByRole('tab', { name: /Ding.*Online/ });
+  expect(sidebar().getByRole('tab', { name: /Mac.*Offline/ })).toBeTruthy();
+  expect(sidebar().getByRole('tab', { name: 'Alpha Machine' })).toBeTruthy();
+  expect(hosts()).toHaveLength(1);
+  expect(cloud()).toHaveLength(1);
+});
+
+it('never calls a failed deployment empty, even with a remembered device, and retries in place', async () => {
+  localStorage.setItem('puppyone.ade.computer.user-1', 'device:a0000000-0000-4000-8000-000000000001');
+  const upstream = await launch(503);
+  await screen.findByText(/check which computers/);
+  expect(sidebar().queryByText('No computers here yet.')).toBeNull();
+  expect(hosts()).toHaveLength(0);
+  expect(cloud()).toHaveLength(0);
+  upstream.mockImplementation(async () => Response.json(config(true, true)));
+  fireEvent.click(sidebar().getByRole('button', { name: 'Retry' }));
+  await screen.findByRole('tab', { name: /Ding.*Online/ });
+  expect(sidebar().getByRole('tab', { name: 'Alpha Machine' })).toBeTruthy();
+  expect(hosts()).toHaveLength(1);
+  expect(cloud()).toHaveLength(1);
+});
+
+it('keeps explicit restrictions when a later refresh returns 404', async () => {
+  const upstream = await launch(200, config(false, false));
+  await screen.findByText(/turned off for this service/);
+  expect(sidebar().queryByText('No computers here yet.')).toBeNull();
+  upstream.mockImplementation(async () => Response.json({}, { status: 404 }));
+  await act(async () => { await revalidate(); });
+  await screen.findByText(/last known settings/);
+  expect(hosts()).toHaveLength(0);
+  expect(cloud()).toHaveLength(0);
+});
+
+it('keeps a valid catalog on an outage and stops the personal subscription on explicit disable', async () => {
+  const upstream = await launch(200, config(true, false));
+  await screen.findByRole('tab', { name: /Ding.*Online/ });
+  const signal: AbortSignal = hosts()[0][1].signal;
+  expect(cloud()).toHaveLength(0);
+  upstream.mockImplementation(async () => Response.json({}, { status: 503 }));
+  await act(async () => { await revalidate(); });
+  await screen.findByText(/last known settings/);
+  expect(sidebar().getByRole('tab', { name: /Mac.*Offline/ })).toBeTruthy();
+  expect(signal.aborted).toBe(false);
+  upstream.mockImplementation(async () => Response.json(config(false, true)));
+  await act(async () => { await revalidate(); });
+  await waitFor(() => expect(signal.aborted).toBe(true));
+  await screen.findByRole('tab', { name: 'Alpha Machine' });
+  expect(sidebar().queryByRole('tab', { name: /Ding/ })).toBeNull();
+  expect(cloud()).toHaveLength(1);
+});
+
+it('shows the empty state only after successful empty inventories', async () => {
+  mocks.apiRaw.mockResolvedValue({ devices: [] });
+  projects.mockResolvedValue([]);
+  await launch(200, config(true, true));
+  await screen.findByText('No computers here yet.');
+  expect(hosts()).toHaveLength(1);
+  expect(cloud()).toHaveLength(1);
+});
+
+it('keeps personal computers and retries when the Cloud directory fails', async () => {
+  projects.mockRejectedValueOnce(Object.assign(new Error('unavailable'), { status: 503 }));
+  await launch(200, config(true, true));
+  await screen.findByRole('tab', { name: /Mac.*Offline/ });
+  fireEvent.click(sidebar().getByRole('button', { name: /load Cloud Computers.*Retry/ }));
+  await screen.findByRole('tab', { name: 'Alpha Machine' });
+  expect(sidebar().getByRole('tab', { name: /Ding.*Online/ })).toBeTruthy();
+  expect(cloud()).toHaveLength(2);
+});
+
+it('keeps Cloud Computers and retries when the personal directory fails', async () => {
+  mocks.apiRaw.mockRejectedValueOnce(Object.assign(new Error('unavailable'), { status: 503 }));
+  await launch(200, config(true, true));
+  await screen.findByRole('tab', { name: 'Alpha Machine' });
+  fireEvent.click(sidebar().getByRole('button', { name: /load your computers.*Retry/ }));
+  await screen.findByRole('tab', { name: /Ding.*Online/ });
+  expect(sidebar().getByRole('tab', { name: 'Alpha Machine' })).toBeTruthy();
+  expect(hosts()).toHaveLength(2);
+});
+
+it('adopts a published restriction after a rolling upgrade, even when a snapshot claims both sources', async () => {
+  const upstream = await launch(404);
+  await screen.findByRole('tab', { name: /Ding.*Online/ });
+  upstream.mockImplementation(async () => Response.json({ ...config(false, false), directories: 'both' }));
+  await act(async () => { await revalidate(); });
+  await screen.findByText(/turned off for this service/);
+  expect(sidebar().queryByRole('tab')).toBeNull();
+  expect(hosts()[0][1].signal.aborted).toBe(true);
+});

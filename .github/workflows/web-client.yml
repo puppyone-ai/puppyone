@@ -98,6 +98,7 @@ jobs:
           npm run build
           cp -R public .next/standalone/
           cp -R .next/static .next/standalone/.next/
+          node scripts/test-deployment-runtime.mjs
           HOSTNAME=127.0.0.1 PORT=3000 node .next/standalone/server.js &
           server=$!
           trap 'kill "$server" 2>/dev/null || true' EXIT

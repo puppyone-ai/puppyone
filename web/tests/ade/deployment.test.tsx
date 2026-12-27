@@ -1,8 +1,10 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { SWRConfig } from 'swr';
+import { GET } from '@/app/api/deployment/route';
 import { DeploymentFeature, DeploymentProvider } from '@/contexts/Deployment';
-import { readDeployment } from '@/lib/deployment';
 import { getServerDeployment } from '@/lib/server-deployment';
+import { refreshDeployment } from '@/client/application/deployment';
 
 const config = {
   schemaVersion: 1, capabilities: {
@@ -10,36 +12,75 @@ const config = {
     billing: false, inference: 'operator', screenRelay: true,
   },
 };
+const api = 'https://qubits-api.puppyone.ai';
+
+function backend(base: string, status: number, document: unknown = null) {
+  vi.stubEnv('API_INTERNAL_URL', base);
+  const request = vi.fn(async () => Response.json(document, { status }));
+  vi.stubGlobal('fetch', request);
+  return request;
+}
 
 afterEach(() => {
-  cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
 
-it('projects only public features from the configured API, never a redirect target', async () => {
-  vi.stubEnv('API_INTERNAL_URL', 'http://api:9090/api/v1');
-  const request = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
-    ...config, apiBase: 'https://other.invalid', capabilities: { ...config.capabilities, token: 'ignore' },
-  }) });
-  vi.stubGlobal('fetch', request);
-  expect(await getServerDeployment()).toEqual(config.capabilities);
-  expect(request.mock.calls[0][0].href).toBe('http://api:9090/.well-known/puppyone');
-  expect(request.mock.calls[0][1]).toMatchObject({ credentials: 'omit', redirect: 'error', cache: 'no-store' });
+it('only exposes Rust-projected public features from the configured API, never a redirect target', async () => {
+  const request = backend('http://api:9090/api/v1', 200, {
+    ...config, apiBase: api, source: 'legacy', capabilities: { ...config.capabilities, token: 'ignore' },
+  });
+  expect(await getServerDeployment()).toEqual({ ...config, source: 'published', directories: 'both' });
+  expect(request).toHaveBeenCalledWith(new URL('http://api:9090/.well-known/puppyone'), expect.objectContaining({
+    credentials: 'omit', redirect: 'error', cache: 'no-store',
+  }));
   request.mockRejectedValue(new Error('offline'));
   expect(await getServerDeployment()).toBeNull();
 });
 
-it('accepts older schema 1 clients and rejects malformed capability documents', () => {
-  const caps = { ...config.capabilities, cloudScreen: undefined, isolatedAgents: undefined };
-  expect(readDeployment({ ...config, capabilities: caps })?.cloudScreen).toBe(true);
-  expect(readDeployment({ ...config, capabilities: { ...caps, cloudComputers: false } })?.cloudScreen).toBe(false);
-  expect(readDeployment({ ...config, schemaVersion: 3 })).toBeNull();
-  expect(readDeployment({ ...config, capabilities: { ...caps, billing: 'false' } })).toBeNull();
+it.each([api, 'https://api.puppyone.ai/api/v1/'])('supports pre-discovery %s only on 404', async base => {
+  backend(base, 404);
+  const response = await GET();
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  const snapshot = await response.json();
+  expect(snapshot).toMatchObject({ source: 'legacy', directories: 'both' });
+  const request = backend('https://unused.invalid', 200, snapshot);
+  expect(await refreshDeployment()).toEqual(snapshot);
+  expect(request).toHaveBeenCalledWith('/api/deployment', expect.objectContaining({ credentials: 'omit' }));
+  await expect(refreshDeployment(true)).rejects.toThrow('missing');
 });
 
-it('keeps cloud creation and personal screen available in a headless deployment', () => {
-  render(<DeploymentProvider initial={readDeployment(config)}>
+it.each([
+  ['https://self-hosted.example', 404], ['https://qubits-api.puppyone.ai.example', 404],
+  ['http://api.puppyone.ai', 404], [api, 301], [api, 403], [api, 429], [api, 503], [api, 200],
+] as const)('does not infer support from %s returning %s', async (base, status) => {
+  vi.stubEnv('NEXT_PUBLIC_API_URL', api);
+  backend(base, status, { schemaVersion: 2, capabilities: config.capabilities });
+  const response = await GET();
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ schemaVersion: 1, capabilities: null });
+});
+
+it('accepts early schema 1 and rejects invalid switches and unknown versions', async () => {
+  const caps = { ...config.capabilities, cloudScreen: undefined, isolatedAgents: undefined };
+  backend(api, 200, { ...config, capabilities: caps });
+  expect((await getServerDeployment())?.capabilities.cloudScreen).toBe(true);
+  backend(api, 200, { ...config, capabilities: { ...caps, cloudComputers: false } });
+  expect(await getServerDeployment()).toMatchObject({
+    directories: 'personal', capabilities: { cloudScreen: false, isolatedAgents: false },
+  });
+  backend(api, 200, { ...config, schemaVersion: 3 });
+  expect(await getServerDeployment()).toBeNull();
+  backend(api, 200, { ...config, capabilities: { ...caps, billing: 'false' } });
+  expect(await getServerDeployment()).toBeNull();
+  await expect(refreshDeployment()).rejects.toThrow('unavailable');
+});
+
+it('keeps cloud creation and personal screen available in a headless deployment', async () => {
+  backend(api, 200, config);
+  render(<DeploymentProvider initial={await getServerDeployment()}>
     <DeploymentFeature name="cloudComputers">new computer</DeploymentFeature>
     <DeploymentFeature name="cloudScreen">cloud desktop</DeploymentFeature>
     <DeploymentFeature name="screenRelay">personal relay</DeploymentFeature>
@@ -49,4 +90,22 @@ it('keeps cloud creation and personal screen available in a headless deployment'
   expect(screen.queryByText('pay')).toBeNull();
   expect(document.body.textContent).toContain('new computer');
   expect(document.body.textContent).toContain('personal relay');
+});
+
+it('rechecks the initial legacy snapshot without waiting for a tab switch, then stops polling', async () => {
+  vi.useFakeTimers();
+  backend(api, 404);
+  const initial = await getServerDeployment();
+  const request = backend(api, 200, config);
+  render(<SWRConfig value={{ provider: () => new Map() }}>
+    <DeploymentProvider initial={initial}>
+      <DeploymentFeature name="cloudScreen">cloud desktop</DeploymentFeature>
+    </DeploymentProvider>
+  </SWRConfig>);
+  expect(screen.queryByText('cloud desktop')).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('cloud desktop')).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(request).toHaveBeenCalledTimes(1);
 });

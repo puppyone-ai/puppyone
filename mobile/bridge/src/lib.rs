@@ -120,6 +120,10 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    fn directories(&self) -> po_client::application::deployment::ComputerDirectories {
+        po_client::application::deployment::ComputerDirectories::offered(self.capabilities())
+    }
+
     fn capabilities(&self) -> auth::deployment::DeploymentCapabilities {
         *self.deployment.lock().unwrap()
     }

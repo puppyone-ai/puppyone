@@ -1,6 +1,6 @@
 # PuppyOne Web · Rust Client 绑定
 
-[工作台架构](../ARCHITECTURE.md)说明了共享规则、浏览器和 Server 的分工。这个独立 Cargo 工作区直接依赖 `po-client` 的 wasm32 构建，导出 Application 的目录、业务请求计划、个人会话、选屏和聊天回放。`../ssh-wasm/` 单独编译 SSH 传输。两者有各自的锁文件与生成目录。
+[工作台架构](../ARCHITECTURE.md)说明了共享规则、浏览器和 Server 的分工。这个独立 Cargo 工作区直接依赖 `po-client` 的 wasm32 构建，导出 Application 的部署能力、目录、业务请求计划、个人会话、选屏和聊天回放。`../ssh-wasm/` 单独编译 SSH 传输。两者有各自的锁文件与生成目录。
 
 ## 运行和验证
 
@@ -35,6 +35,8 @@ npm run test:unit -- tests/agent tests/ade
 
 | 函数 | 输入 | 返回 |
 | --- | --- | --- |
+| `discover_deployment` | Next 配置的 API、响应状态和公开文档 | 经过筛选的能力、配置来源、电脑目录范围。无法验证时无返回值 |
+| `read_deployment_snapshot` | 浏览器收到的同源配置 | 重新验证能力并推导目录范围，忽略响应中的目录提示 |
 | `plan_operation` | 类型化操作名、路径参数数组、查询参数 | Cloud 或 Server、传输种类、方法、路径与重试策略 |
 | `ComputerList` | 当前读取序号与云端目录或失败状态 | 可见设备、能力与刷新结果。拒绝迟到响应 |
 | `personal_action` | Agent 会话操作或受限文件操作 | 目标 SSH 子系统和协议消息 |
@@ -43,6 +45,8 @@ npm run test:unit -- tests/agent tests/ade
 | `history_state` | 规整后的 Server 状态 | 规范化状态，未知值由调用方选择默认值 |
 | `tool_cuts` | UTF-8 文本和按升序排列的字节偏移 | 可直接用于 JS 字符串切片的 UTF-16 下标，半个字符向前取整 |
 | `stream_plan` | 单个运行的游标、等长的序号和事件类型数组 | 忽略、应用文本、重置或补读快照，遇到补读立即停止 |
+
+Next 在启动目录读取同一份 `packages/client-wasm/client_core_bg.wasm`，通过 `initSync` 初始化服务端实例。独立构建须保留该文件。`scripts/test-deployment-runtime.mjs` 校验模块内容，并使用本地测试服务验证能力接口。实例只处理公开配置，不保存账号状态。
 
 浏览器按登录生命周期持有目录和选屏句柄，释放时调用 `free()`。Web 的长效账号凭据与签名私钥留在浏览器适配器内。操作计划不会向 React 暴露任意网络请求能力。只有上表最后四项纯计算支持兼容回放。模块加载失败时，登录、目录、业务请求和个人会话都停止。`tests/workspace/required-client.test.ts` 验证这一点。
 

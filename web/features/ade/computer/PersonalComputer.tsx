@@ -22,16 +22,6 @@ export function PersonalComputerMark({ computer, size = 18, inkOverride }: {
     size={size} inkOverride={inkOverride} />;
 }
 
-export function DirectoryRetry() {
-  const { t } = useAdeI18n();
-  const { personalComputersFailed, refreshMachines } = useAdeRuntime();
-  return personalComputersFailed ? (
-    <button type="button" className="ade-device-retry" onClick={() => void refreshMachines()}>
-      {t('device.retry')}
-    </button>
-  ) : null;
-}
-
 type Props = { computer: PersonalComputerRow; onOpenMenu?: (menu: ContextMenuState) => void } & (
   | { view: 'home' | 'mini'; width: number }
   | { view: 'grid' | 'rail' | 'row' | 'place' }

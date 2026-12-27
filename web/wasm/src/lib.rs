@@ -4,6 +4,7 @@ use wasm_bindgen::prelude::*;
 use po_client::application::chat::replay;
 
 mod computers;
+mod deployment;
 mod screen;
 
 /// Receives an operation name and data, never an origin, protocol, or verb.

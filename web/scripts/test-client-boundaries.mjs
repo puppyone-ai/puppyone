@@ -29,6 +29,13 @@ for (const code of useCases) {
 }
 
 const forbidden = [
+  [view, 'import { limitedDeployment } from "@/lib/deployment"'],
+  [view, 'export { refreshDeployment } from "@/client/application/deployment"'],
+  [view, 'import { watchPersonalComputers as subscribe } from "@/client/application/computers"'],
+  [view, 'import("@/client/application/computers")'],
+  [view, 'import { usePersonalComputers } from "@/features/ade/store/usePersonalComputers"'],
+  ['features/ade/store/adeRuntime.tsx', 'import { useProjects as cloud } from "@/lib/hooks/useData"'],
+  ['features/ade/sidebar/Menu.tsx', 'export * from "@/lib/hooks/useData"'],
   ['hooks/useData.ts', 'export * from "../client/browser/http";'],
   ['app/api/new/route.ts', 'fetch("/api/v1/hosts")'],
   ['app/auth/callback/route.ts', '"use client";'],
@@ -55,6 +62,11 @@ for (const [file, code] of forbidden) {
 
 test('allows typed actions, comments, DTOs, admitted adapters and exact server exceptions', () => {
   const allowed = [
+    [view, 'import { type PersonalComputerRow, lastOnlineTime } from "@/client/application/computers"'],
+    ['features/ade/store/usePersonalComputers.ts', 'import { watchPersonalComputers } from "@/client/application/computers"'],
+    ['features/ade/store/useComputerCatalog.ts', 'import { useProjects } from "@/lib/hooks/useData"'],
+    ['features/ade/store/adeRuntime.tsx', 'import { refreshProjects } from "@/lib/hooks/useData"'],
+    ['contexts/Deployment.tsx', 'import { refreshDeployment } from "@/client/application/deployment"'],
     [view, 'import { listDir } from "@/client/application/repository/published"; await listDir(project);'],
     [view, '// fetch("/api/v1/hosts")\nconst message = "WebSocket disconnected";'],
     ['client/server_access/screen/personal.ts', 'import { createPeer } from "../../browser/realtime";'],

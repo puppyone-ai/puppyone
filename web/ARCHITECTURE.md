@@ -33,6 +33,32 @@ PuppyOne Client
 3. `client/browser/` 持有账号 SDK、HTTP、分片上传和实时连接适配。退出账号令旧的请求、SSE、设备证明和预览失效。重复登录同一账号也要生成新的生命周期。只有纯对话显示逻辑可以回退到 TypeScript。WASM 不可用时无法建立新的业务请求。
 4. `app/api/`、OAuth 与邮箱确认的服务端回调、`middleware.ts`、服务端部署配置和 WebSocket Upgrade 单独验收。它们在 Next.js 服务端运行。展示已经签发的媒体地址允许浏览器原生分段播放。Office 预览只接收文件服务读出的数据。本地预览读取器拒绝网络地址。
 
+## 电脑目录与部署配置
+
+```text
+Next 首次渲染 ─┐
+              ├─ getServerDeployment → 配置的 API /.well-known/puppyone
+浏览器刷新 ────┘        │
+  deployment.read      ▼
+  /api/deployment   Rust WASM · Deployment::discover
+                       │ 公开配置、来源、可查询的目录
+                       ▼
+DeploymentProvider → Application · directoryOwners
+                       │ 当前登录
+                       ▼
+                useComputerCatalog
+                  ├─ 个人电脑 → ComputerList / computers.list
+                  └─ 云电脑   → 当前组织 / projects.list
+                       │
+                       ▼
+                工作区和侧栏共用的 machineRows
+```
+
+- 原生和 Web 共用 `shared/rust/contracts/src/cloud/deployment.rs` 解析能力。Rust Application 的 `ComputerDirectories` 分别判定两个目录。平台的灰度开关可以进一步收窄范围。本机是否允许入站访问不影响查询。
+- Next 只向已配置的后端读取公开文档，不转发登录信息，不接受跳转。只有两个内置 HTTPS API 的发现端点返回 404 时，才使用原生客户端的旧版默认值。其他失败返回 503。已收到明确配置的页面拒绝回退到旧版默认值。
+- 浏览器用同一份 WASM 复核刷新结果。处于旧版兼容状态的页面每分钟复查，收到明确配置后停止轮询。首次失败显示重试，刷新失败保留上次成功的配置并提示。服务关闭目录、目录查询失败、成功返回空列表分别展示。用户身份、组织授权和具体操作准入仍由相应服务核验。
+- `tests/ade/directory-discovery.test.tsx` 从部署响应验证到已登录侧栏。`node scripts/test-deployment-runtime.mjs` 验证独立生产包中服务端 WASM、配置读取和恢复。
+
 ## Web 工作区
 
 ```text
