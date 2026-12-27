@@ -1,7 +1,7 @@
 /**
  * Pure RFC 6143 RFB 3.8 framebuffer & encoding decoders (Raw, CopyRect, Zlib,
  * ZRLE, ExtendedDesktopSize) using native `DecompressionStream('deflate')`.
- * Exact 1:1 port of Rust `features/cloud/screen/rfb.rs`.
+ * Native counterpart: `client/src/server_access/screen/stream/rfb/`.
  */
 
 export const MAX_RFB_DIM = 8192;

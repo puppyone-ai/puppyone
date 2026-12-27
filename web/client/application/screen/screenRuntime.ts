@@ -3,11 +3,11 @@
 /**
  * Tab-scoped, account-scoped single-connection owner for Cloud Screen.
  *
- * Mirrors Rust `features/cloud/screen/{mod.rs, session.rs}` (@ 576c0776d / cafb38e56):
+ * Transport selection and first-frame recovery use `client/src/application/screen/playback.rs`.
  * - At most ONE active screen transport/decoder and ONE input lease per ADE tab.
  * - Home focused monitor, single-computer Screen drawer, and fullscreen lightbox
  *   borrow this exact runtime so moving the same authorized live computer across
- *   hosts never renegotiates or issues a second ticket.
+ *   views never renegotiates or issues a second ticket.
  * - Transport open !== valid first frame !== input control.
  * - Reconnects release all held keys/buttons BEFORE closing transport, may retain
  *   the last authorized picture read-only while reconnecting, and never auto-transfer
