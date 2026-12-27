@@ -3,6 +3,7 @@ from pathlib import Path
 import argparse
 import os
 import subprocess
+import sys
 
 
 def main():
@@ -55,8 +56,9 @@ def main():
 
     # This crate has its own lockfile for the Cloud mirror. A workspace
     # build links the library without running its tests.
+    probes = ["--features", "x11-probes"] if sys.platform == "linux" else []
     cargo("test", "--manifest-path", "server/modules/screen/stream/Cargo.toml",
-          "--target-dir", os.getenv("CARGO_TARGET_DIR", str(root / "target")))
+          "--target-dir", os.getenv("CARGO_TARGET_DIR", str(root / "target")), *probes)
 
     for profile in ("execute", "screen", "human-agent"):
         cargo("test", *standalone, profile)
