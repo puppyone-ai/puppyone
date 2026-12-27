@@ -58,6 +58,16 @@ try {
     schemaVersion: 1, source: 'published', directories: 'personal',
     capabilities: { ...flags, cloudScreen: false, isolatedAgents: false },
   });
+  for (const code of [401, 403, 410]) {
+    status = code;
+    const denied = await probe();
+    assert.equal(denied.status, 403);
+    const snapshot = await denied.json();
+    assert.equal(snapshot.source, 'denied');
+    assert.equal(snapshot.directories, 'disabled');
+    assert.equal(snapshot.capabilities.personalComputers, false);
+    assert.equal(snapshot.capabilities.cloudComputers, false);
+  }
   status = 404;
   assert.equal((await probe()).status, 503, 'A local deployment cannot inherit hosted capabilities');
   status = 200;

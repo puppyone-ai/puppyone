@@ -93,7 +93,7 @@ function peerAdapter(from, target, node) {
     && selection.elements.every(item => ['createPeer', 'peerSupported'].includes((item.propertyName ?? item.name).text));
 }
 
-function clientImport(from, target, node) {
+function clientDirection(from, target) {
   if (ui.test(target) || server.has(target)) return 'Client must not depend on views or Next server routes';
   const adapter = /^client\/(?:browser|bindings)\//.test(from);
   const access = /^client\/(?:server_access|cloud_access)(?:\/|$)/;
@@ -101,6 +101,12 @@ function clientImport(from, target, node) {
     return 'Application owns orchestration, pass the data or a scoped operation down';
   }
   if (adapter && access.test(target)) return 'adapters must not import Access';
+  if (access.test(from) && access.test(target) && target.split('/')[1] !== from.split('/')[1]) {
+    return 'Application coordinates services';
+  }
+}
+
+function accountImport(from, target, node) {
   if (target === 'client/cloud_access/account' && from !== 'client/application/account/index') {
     return 'account setup belongs to Application';
   }
@@ -112,6 +118,9 @@ function clientImport(from, target, node) {
       && (importsValue(node, 'initializeSignIn') || importsValue(node, 'signInMethods'))) {
     return 'login operations belong to the account adapter';
   }
+}
+
+function credentialImport(from, target, node) {
   if (target === 'client/bindings/loginLease' && from !== 'client/browser/credentials'
       && (importsValue(node, 'observeLogin') || importsValue(node, 'retireLogin'))) {
     return 'only the credential adapter may replace a login';
@@ -123,6 +132,9 @@ function clientImport(from, target, node) {
   if (target === 'client/browser/credentials' && !from.startsWith('client/browser/')) {
     return 'credentials stay in browser adapters';
   }
+}
+
+function transportImport(from, target, node) {
   if (/^client\/browser\/(?:http|transfers|realtime)$/.test(target)
       && !/^client\/(?:browser|bindings)\//.test(from)
       && !peerAdapter(from, target, node)) {
@@ -131,9 +143,13 @@ function clientImport(from, target, node) {
   if (from.startsWith(application) && /^client\/bindings\/(?:api|realtime|transfers|operations)$/.test(target)) {
     return 'select Cloud Access or Server Access first';
   }
-  if (access.test(from) && access.test(target) && target.split('/')[1] !== from.split('/')[1]) {
-    return 'Application coordinates services';
-  }
+}
+
+function clientImport(from, target, node) {
+  return clientDirection(from, target)
+    ?? accountImport(from, target, node)
+    ?? credentialImport(from, target, node)
+    ?? transportImport(from, target, node);
 }
 
 function checkImport(from, target, node) {
