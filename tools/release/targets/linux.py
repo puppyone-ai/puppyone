@@ -262,7 +262,13 @@ def package(args):
     appdir = stage_appdir(out / f'{stem}.AppDir', binary, release, cloud, policy)
     deb_root = stage_deb_root(out / f'{stem}.deb.staging', binary, release, cloud, policy, deb_arch=deb_arch)
     import native_ui
-    native_ui.stage(target, stamps, appdir / 'usr/bin', deb_root / 'usr/bin', skip_build=args.skip_build)
+    bins = (appdir / 'usr/bin', deb_root / 'usr/bin')
+    native_ui.stage(target, stamps, *bins, skip_build=args.skip_build)
+    if args.channel in identity.PUBLISHED_CHANNELS:
+        import creative_sdk
+        creative_sdk.detach(bins[0], out)
+        shutil.copyfile(bins[0] / creative_sdk.PARTS, bins[1] / creative_sdk.PARTS)
+        (bins[1] / native_ui.ARCHIVE).unlink()
 
     artifacts = []
     appimagetool = shutil.which('appimagetool')

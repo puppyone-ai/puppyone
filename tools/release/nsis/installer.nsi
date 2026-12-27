@@ -44,6 +44,9 @@ FunctionEnd
 Section "Install"
   Call StopInstalledProcesses
   SetOutPath "$INSTDIR"
+  ; An in-place upgrade must not keep an old embedded SDK.
+  Delete "$INSTDIR\native-ui-sdk.tar.gz"
+  Delete "$INSTDIR\native-ui-sdk.parts"
   File /r "${STAGE_DIR}\*.*"
 
   ; Create uninstaller

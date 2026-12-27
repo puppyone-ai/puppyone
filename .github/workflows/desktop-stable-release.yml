@@ -399,6 +399,18 @@ jobs:
             artifacts/desktop-release-bundle/SHA256SUMS
             artifacts/viewer-packs/*
 
+      - name: Verify detached Creative SDK
+        run: python3 -B tools/release/creative_sdk.py verify release/creative-sdk
+
+      - name: Upload matching Creative SDK parts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.release.outputs.artifact_name }}-creative-sdk
+          path: release/creative-sdk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload build-once stable release bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -796,6 +808,18 @@ jobs:
             artifacts/desktop-release-bundle/release.json
             artifacts/desktop-release-bundle/build-info.json
             artifacts/desktop-release-bundle/SHA256SUMS
+
+      - name: Verify detached Creative SDK
+        run: python3 -B tools/release/creative_sdk.py verify release/creative-sdk
+
+      - name: Upload matching Creative SDK parts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.release.outputs.artifact_name }}-windows-x64-creative-sdk
+          path: release/creative-sdk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload build-once Windows Stable release bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

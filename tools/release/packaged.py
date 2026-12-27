@@ -86,6 +86,11 @@ def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.v
     # Verify `desktop-cloud.json` is bundled and valid for published channels:
     # a missing or malformed file silently disables accounts and all billing.
     if channel in ('stable', 'internal'):
+        resources = contents / 'Resources'
+        if (resources / 'native-ui-sdk.tar.gz').exists() or not all(
+                (resources / name).is_file() for name in
+                ('native-ui-sdk.parts', 'native-ui-sdk.sha256', 'native-ui-rustc.txt')):
+            raise ValueError('Expected only Creative SDK pins in packaged app')
         cloud_path = contents / 'Resources/desktop-cloud.json'
         if not cloud_path.is_file():
             raise ValueError(f'{app.name} is missing Resources/desktop-cloud.json')

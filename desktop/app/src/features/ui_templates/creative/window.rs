@@ -72,7 +72,7 @@ pub(crate) fn open(
     let result = cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| {
             let mut s = Creative::new(prefs, window, cx);
-            s.load(fresh, window, cx);
+            s.enter(fresh, window, cx);
             s
         });
         cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
@@ -93,6 +93,7 @@ pub(super) struct Creative {
     pub prefs: Entity<PreferencesStore>,
     pub templates: Entity<TemplateStore>,
     pub draft: Option<Draft>,
+    pub(super) setup: Option<super::setup::Setup>,
     pub(super) chats: AgentChats,
     pub(super) installations: Vec<crate::agent::contract::local_installation::Installation>,
     pub chat: Option<UnifiedChatItem>,
@@ -106,7 +107,7 @@ pub(super) struct Creative {
     pub owns_preview: bool,
     pub initial: String,
     revision: u64,
-    _watch: Option<Task<()>>,
+    pub(super) _watch: Option<Task<()>>,
 }
 impl Creative {
     pub(super) fn new(
@@ -171,6 +172,7 @@ impl Creative {
             prefs,
             templates,
             draft: None,
+            setup: None,
             chat: None,
             chats: AgentChats::new(window.window_handle().window_id().as_u64()),
             installations: discovery.read(cx).inventory().installations,

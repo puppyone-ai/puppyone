@@ -227,7 +227,7 @@ fn internal_destination(channel: Channel, destination: &url::Url) -> bool {
         && destination.password().is_none()
 }
 
-fn client(
+pub(super) fn client(
     config: &Configuration,
     destination: &url::Url,
     timeout: Duration,

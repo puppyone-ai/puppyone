@@ -329,6 +329,9 @@ def package(args):
     )
     import native_ui
     native_ui.stage(target, stamps, stage_dir, skip_build=args.skip_build)
+    if args.channel in identity.PUBLISHED_CHANNELS:
+        import creative_sdk
+        creative_sdk.detach(stage_dir, out)
     if signing['signing']:
         sign_binary(stage_dir / EXECUTABLE, signing['signing'])
         sign_binary(stage_dir / 'computer.exe', signing['signing'])
