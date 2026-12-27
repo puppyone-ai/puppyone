@@ -306,14 +306,19 @@ impl Broker {
     pub fn restore(self: &Arc<Self>) {
         let broker = self.clone();
         let fence = self.control.fence();
-        if self
-            .update(&fence, |s| {
-                s.status = Status::Restoring;
-                s.error = None;
-            })
-            .is_err()
         {
-            return;
+            let mut state = self.state.lock().unwrap();
+            if fence.check().is_err()
+                || state.closing
+                || state.logout_pending
+                || state.status.establishing_login()
+                || state.status == Status::SigningOut
+            {
+                return;
+            }
+            state.status = Status::Restoring;
+            state.error = None;
+            self.publish(&state);
         }
         std::thread::spawn(move || {
             if let Err(error) = broker.restore_now(&fence) {
@@ -326,7 +331,7 @@ impl Broker {
         fence.check()?;
         self.reconcile_store(&mut serial, false)?;
         let credential = self.store.load()?;
-        let (binding, rejected) = {
+        let rejected = {
             let mut state = self.state.lock().unwrap();
             fence.check()?;
             let credential = credential.filter(|c| c.environment == state.environment);
@@ -344,25 +349,25 @@ impl Broker {
                 self.publish(&state);
                 return Err(Error::SessionChanged);
             }
-            let binding = credential.as_ref().map(|c| self.binding(&state, c));
             let rejected = state.session.as_ref().map(|s| s.access.clone());
             state.credential = credential;
-            if binding.is_none() {
+            if state.credential.is_none() {
                 state.session = None;
                 state.status = Status::SignedOut;
+                self.publish(&state);
+                return Ok(());
             }
             self.publish(&state);
-            (binding, rejected)
+            rejected
         };
         drop(serial);
-        if let Some(binding) = binding {
-            self.session_for(&binding, rejected.as_ref())?;
-            self.update(fence, |s| {
-                s.status = Status::Authenticated;
-                s.error = None;
-            })?;
-        }
-        Ok(())
+        // Only restoration can use the credential before the remote has
+        // validated it. A picker or catalog cannot borrow this login yet.
+        self.obtain_session(fence, rejected.as_ref())?;
+        self.update(fence, |s| {
+            s.status = Status::Authenticated;
+            s.error = None;
+        })
     }
     pub fn sign_in(self: &Arc<Self>) {
         self.sign_in_until(Instant::now() + Duration::from_secs(600));
@@ -563,10 +568,7 @@ impl Broker {
                 .credential
                 .as_ref()
                 .is_some_and(|c| c.user == binding.user)
-            || matches!(
-                state.status,
-                Status::SigningOut | Status::SigningIn | Status::StorageBlocked
-            )
+            || !state.status.permits_requests()
         {
             return Err(Error::SessionChanged);
         }
@@ -593,7 +595,10 @@ impl Broker {
     }
 
     fn session_for(&self, binding: &Binding, rejected: Option<&Secret>) -> Result<Session> {
-        let fence = self.authorized(binding)?;
+        self.obtain_session(&self.authorized(binding)?, rejected)
+    }
+
+    fn obtain_session(&self, fence: &Fence, rejected: Option<&Secret>) -> Result<Session> {
         let (flight, leader, credential) = {
             let mut state = self.state.lock().unwrap();
             fence.check()?;
@@ -612,41 +617,40 @@ impl Broker {
             } else {
                 let flight = Arc::new(Flight::new());
                 state.flight = Some(flight.clone());
-                state.status = Status::Refreshing;
+                if state.status != Status::Restoring {
+                    state.status = Status::Refreshing;
+                }
                 self.publish(&state);
                 (flight, true, credential)
             }
         };
         if leader {
-            let result = self
-                .remote
-                .refresh(&credential, &fence)
-                .and_then(|session| {
-                    fence.check()?;
-                    if session.credential.environment != credential.environment {
-                        return Err(Error::InvalidCredentials);
-                    }
-                    // `rotateGeneration`: the server renewed another account.
-                    // It is adopted, and every lease of the old one ends.
-                    let rotated = session.credential.user != credential.user;
-                    self.adopt(&session, &fence)?;
-                    if rotated {
-                        let mut state = self.state.lock().unwrap();
-                        state.epoch = self.control.advance();
-                        state.flight = None;
-                        state.initialized = false;
-                        self.publish(&state);
-                    }
-                    Ok(session)
-                });
+            let result = self.remote.refresh(&credential, fence).and_then(|session| {
+                fence.check()?;
+                if session.credential.environment != credential.environment {
+                    return Err(Error::InvalidCredentials);
+                }
+                // `rotateGeneration`: the server renewed another account.
+                // It is adopted, and every lease of the old one ends.
+                let rotated = session.credential.user != credential.user;
+                self.adopt(&session, fence)?;
+                if rotated {
+                    let mut state = self.state.lock().unwrap();
+                    state.epoch = self.control.advance();
+                    state.flight = None;
+                    state.initialized = false;
+                    self.publish(&state);
+                }
+                Ok(session)
+            });
             // Only this generation may clear credentials. A late 401 cannot
             // erase a replacement account or its durable credential.
             if result.as_ref().err() == Some(&Error::InvalidCredentials) && fence.check().is_ok() {
-                self.invalidate_credential(&fence);
+                self.invalidate_credential(fence);
             } else if let Err(error) = result {
-                self.fail(&fence, error);
+                self.fail(fence, error);
             }
-            let _ = self.update(&fence, |s| {
+            let _ = self.update(fence, |s| {
                 if s.flight.as_ref().is_some_and(|f| Arc::ptr_eq(f, &flight)) {
                     s.flight = None;
                 }
@@ -654,7 +658,7 @@ impl Broker {
             *flight.result.lock().unwrap() = Some(result);
             flight.ready.notify_all();
         }
-        flight.wait(&fence)
+        flight.wait(fence)
     }
     fn invalidate_credential(&self, fence: &Fence) {
         let mut mutation = self.mutations.lock().unwrap();

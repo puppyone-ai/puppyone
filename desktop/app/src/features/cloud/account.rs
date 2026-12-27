@@ -79,7 +79,11 @@ impl CloudAccount {
         cx: &mut Context<Self>,
     ) -> Self {
         let updates = broker.subscribe();
-        broker.restore();
+        // Only a fresh broker needs to load the saved login. Reattaching
+        // to a signed-in broker must not momentarily withdraw its binding.
+        if updates.borrow().status == Status::SignedOut {
+            broker.restore();
+        }
         Self::observe_broker(broker, browser, updates, cx)
     }
 
@@ -283,23 +287,13 @@ pub fn broker_and_binding(
     let current = broker.signed_in_binding()?;
     (displayed == &current).then(|| (broker.clone(), current))
 }
-/// Picker tests start with a fully authenticated account. The fixture signs
-/// in synchronously. Starting a second restore here could wake the GPUI test
-/// scheduler from a broker worker while it is publishing the new snapshot.
+/// Picker tests start with a fully authenticated account.
 #[cfg(test)]
 pub(crate) fn install_signed_in_fixture(cx: &mut App) {
     let (broker, browser) = po_client::cloud_access::account::account_fixture();
-    let updates = broker.subscribe();
-    {
-        let state = updates.borrow();
-        assert_eq!(
-            state.status,
-            po_client::cloud_access::account::Status::Authenticated
-        );
-        assert!(state.account.is_some());
-    }
-    let account = cx.new(|cx| CloudAccount::observe_broker(broker, browser, updates, cx));
-    cx.set_global(CloudAccountService(account));
+    install_fixture(broker, browser, cx);
+    assert_eq!(status(cx), Some(Status::Authenticated));
+    assert!(has_account(cx));
 }
 
 /// Tests and dev captures: sign this app in through a fixture broker.
@@ -424,13 +418,16 @@ pub fn sign_out(cx: &App) {
         service.0.read(cx).sign_out();
     }
 }
+/// The account is ready for computer discovery and authenticated UI.
+/// An email retained for display while login changes is insufficient.
 pub fn has_account(cx: &App) -> bool {
-    cx.try_global::<CloudAccountService>().is_some_and(|s| {
-        s.0.read(cx)
-            .snapshot
-            .as_ref()
-            .is_some_and(|v| v.account.is_some())
-    })
+    broker_and_binding(cx).is_some()
+}
+
+/// Retain the current view until the broker resolves the login transition.
+/// All requests still check the live broker through `broker_and_binding`.
+pub(crate) fn establishing_login(cx: &App) -> bool {
+    status(cx).is_some_and(Status::establishing_login)
 }
 pub fn close_ready(cx: &App) -> bool {
     cx.try_global::<CloudAccountService>()

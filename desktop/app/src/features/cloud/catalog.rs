@@ -385,7 +385,7 @@ impl CloudCatalog {
     }
 
     fn load(&mut self, enabled: bool, retry: bool, attempt: usize, cx: &mut Context<Self>) {
-        if enabled && crate::features::cloud::account::signing_in(cx) {
+        if enabled && crate::features::cloud::account::establishing_login(cx) {
             // Do not mark the pending generation as loaded. Keep the previous
             // snapshot for display only until sign-in completes or is cancelled.
             return;

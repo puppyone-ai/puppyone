@@ -99,7 +99,7 @@ impl CloudOrganizations {
     /// Reads the spaces for the signed-in account once per authority while
     /// `enabled` and `visible`; `retry` reads again.
     pub fn ensure(&mut self, enabled: bool, visible: bool, retry: bool, cx: &mut Context<Self>) {
-        if enabled && crate::features::cloud::account::signing_in(cx) {
+        if enabled && crate::features::cloud::account::establishing_login(cx) {
             return;
         }
         let account = crate::features::cloud::account::broker_and_binding(cx);

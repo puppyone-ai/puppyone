@@ -1095,6 +1095,8 @@ fn sign_out_disables_new_client_work_while_remote_revocation_is_in_flight() {
     *remote.logout_hook.lock().unwrap() = Some(Arc::new(move || held.block()));
     broker.sign_out();
     gate.entered();
+    // A scheduled retry must never interrupt revocation.
+    broker.restore();
     let during = snapshot(&broker);
     let offered = broker.signed_in_binding();
     gate.release();
@@ -1103,4 +1105,28 @@ fn sign_out_disables_new_client_work_while_remote_revocation_is_in_flight() {
     assert!(broker.check_binding(&original).is_err());
     assert!(offered.is_none(), "signing out must not lend a fresh login");
     assert!(broker.signed_in_binding().is_none());
+}
+
+#[test]
+fn restoring_an_installation_does_not_lend_its_unverified_identity_to_new_work() {
+    let (original, remote, store) = setup();
+    login(&original, "alice").unwrap();
+    let restored = Broker::new(env(), remote.clone(), store).0;
+    let gate = Arc::new(Gate::default());
+    let worker = gate.clone();
+    *remote.refresh_hook.lock().unwrap() = Some(Arc::new(move || worker.block()));
+    restored.restore();
+    gate.entered();
+    let restoring = snapshot(&restored);
+    restored.restore();
+    let during = restored.signed_in_binding();
+    let access = restored.check_binding(&restoring.account.as_ref().unwrap().binding);
+    gate.release();
+    assert_eq!(access, Err(Error::SessionChanged));
+    wait(|| snapshot(&restored).status == Status::Authenticated);
+    assert_eq!(restoring.account.unwrap().binding.user, "alice");
+    assert_eq!(restoring.status, Status::Restoring);
+    assert!(during.is_none());
+    assert_eq!(remote.refreshes.load(Ordering::SeqCst), 1);
+    assert_eq!(restored.signed_in_binding().unwrap().user, "alice");
 }

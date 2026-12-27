@@ -144,7 +144,7 @@ impl LocalServerConnection {
     /// The account changed: the Server borrows this one now. Signing out or
     /// another person stops sharing; a new session for the same person does not.
     pub fn sync_account(&mut self, cx: &mut Context<Self>) {
-        if crate::features::cloud::account::signing_in(cx) {
+        if crate::features::cloud::account::establishing_login(cx) {
             return;
         }
         super::status_reporter::sync_status_reporter_account(cx);
@@ -196,7 +196,8 @@ impl LocalServerConnection {
     /// Called from account/link changes and the catalog timer. One attempt
     /// per sign-in, with bounded retries on unavailable key stores or network.
     pub fn ensure_presence(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if crate::features::cloud::account::signing_in(cx) {
+        // Pending credentials delay announcements, never a local opt-out.
+        if enabled && crate::features::cloud::account::establishing_login(cx) {
             return;
         }
         self.sync_account(cx);

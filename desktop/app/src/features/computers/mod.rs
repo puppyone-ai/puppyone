@@ -136,7 +136,7 @@ pub fn catalog_notice(cx: &App) -> Option<&'static str> {
 
 /// The signed-in account's ServerConnections pool, or `None` when signed out.
 pub fn account_connections(cx: &mut App) -> Option<Arc<ServerConnections>> {
-    if crate::features::cloud::account::signing_in(cx) {
+    if crate::features::cloud::account::establishing_login(cx) {
         return None;
     }
     let (broker, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
@@ -185,7 +185,7 @@ pub fn discover(
 /// Reading the list alone must not announce a device or offer its home.
 pub fn refresh_computers(retry: bool, cx: &mut App) {
     let enabled = crate::features::flags::personal_computers_available(cx);
-    if enabled && crate::features::cloud::account::signing_in(cx) {
+    if enabled && crate::features::cloud::account::establishing_login(cx) {
         return;
     }
     let catalog = global(cx);
@@ -308,7 +308,7 @@ impl DesktopComputerDirectory {
     /// `visible`: once per session, again after [`REFRESH`], and at once on
     /// `retry`. Another account's connections end when it changes.
     pub fn ensure(&mut self, enabled: bool, visible: bool, retry: bool, cx: &mut Context<Self>) {
-        if enabled && crate::features::cloud::account::signing_in(cx) {
+        if enabled && crate::features::cloud::account::establishing_login(cx) {
             return;
         }
         let Some((broker, binding)) =

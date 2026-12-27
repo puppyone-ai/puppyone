@@ -113,3 +113,25 @@ fn disconnected_host_is_not_a_complete_empty_inventory() {
             .is_none()
     );
 }
+
+#[gpui::test]
+fn an_explicit_opt_out_takes_effect_while_login_is_being_revalidated(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::features::cloud::account;
+    cx.update(|cx| {
+        account::install_signed_in_fixture(cx);
+        for phase in [account::Status::Restoring, account::Status::SigningIn] {
+            account::account(cx).unwrap().update(cx, |state, _| {
+                state.snapshot.as_mut().unwrap().status = phase;
+            });
+            global(cx).update(cx, |connection, cx| {
+                connection.automatic.set_enabled(true);
+                connection.ensure_presence(false, cx);
+                assert!(!connection.automatic.enabled());
+                connection.ensure_presence(true, cx);
+                assert!(!connection.automatic.enabled());
+            });
+        }
+    });
+}

@@ -21,7 +21,7 @@
       "method": "GET",
       "path": "/api/v1/ai/balance",
       "sources": [
-        "shared/rust/transport/src/auth/service.rs:1061",
+        "shared/rust/transport/src/auth/service.rs:1065",
         "shared/rust/transport/src/model_connections/configuration.rs:365",
         "shared/rust/transport/src/model_connections/managed.rs:480"
       ]
@@ -237,7 +237,7 @@
       "path": "/api/v1/hosts",
       "sources": [
         "client/src/cloud_access/devices/mod.rs:12",
-        "shared/rust/transport/src/auth/service.rs:918"
+        "shared/rust/transport/src/auth/service.rs:922"
       ]
     },
     {
@@ -864,13 +864,13 @@
     {
       "path": "/api/v1/projects/{param}/workbench/screen/signal",
       "sources": [
-        "shared/rust/transport/src/auth/service.rs:1027"
+        "shared/rust/transport/src/auth/service.rs:1031"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/stream",
       "sources": [
-        "shared/rust/transport/src/auth/service.rs:980"
+        "shared/rust/transport/src/auth/service.rs:984"
       ]
     }
   ]

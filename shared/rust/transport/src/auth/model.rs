@@ -457,6 +457,17 @@ pub enum Status {
     SigningOut,
     StorageBlocked,
 }
+
+impl Status {
+    pub fn establishing_login(self) -> bool {
+        matches!(self, Self::Restoring | Self::SigningIn)
+    }
+
+    pub(super) fn permits_requests(self) -> bool {
+        matches!(self, Self::Authenticated | Self::Refreshing | Self::Offline)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {
     pub environment: Environment,
@@ -483,10 +494,7 @@ impl Snapshot {
     /// A snapshot can retain account information for display while authorizing
     /// a login or revoking it. Only an established identity can lend work.
     pub fn signed_in_binding(&self) -> Option<&Binding> {
-        if !matches!(
-            self.status,
-            Status::Authenticated | Status::Refreshing | Status::Offline
-        ) {
+        if !self.status.permits_requests() {
             return None;
         }
         let binding = &self.account.as_ref()?.binding;

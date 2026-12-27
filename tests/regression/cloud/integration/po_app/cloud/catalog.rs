@@ -443,3 +443,26 @@ fn verifying_access_keeps_projects_and_recovers_mac_windows_and_cloud(cx: &mut T
     assert!(cx.update(|cx| computers::current(cx).is_none()));
     broker.shutdown();
 }
+
+#[gpui::test]
+fn revalidating_a_saved_session_keeps_the_directory_without_starting_a_request(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud::account;
+    let f = fixture(cx);
+    f.script.answer(LISTING, Some(listing(&["first"])));
+    f.script
+        .answer(&commits("first"), Some(history("2026-05-01T10:00:00Z")));
+    ensure(&f, cx);
+    settle(cx, |cx| f.catalog.read(cx).fresh);
+    set_status(Status::Restoring, true, cx);
+    f.script.answer(LISTING, Some(listing(&["other"])));
+    f.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| account::has_account(cx)));
+    assert_eq!(ids(&f, cx).unwrap(), ["first"]);
+    set_status(Status::Authenticated, true, cx);
+    assert!(cx.update(|cx| account::has_account(cx)));
+    ensure(&f, cx);
+    assert_eq!(ids(&f, cx).unwrap(), ["first"]);
+}
