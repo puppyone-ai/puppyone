@@ -122,6 +122,7 @@ export async function createDesktopReleaseManifest({
         platformBuildNumber: identity.platformBuildNumber,
         builtAt: identity.builtAt,
         sourceDirty: identity.sourceDirty,
+        ...computerRollout(identity),
       },
       promotion: identity.channel === "stable"
         ? {
@@ -234,6 +235,7 @@ export function inspectDesktopReleaseManifest(manifest) {
           commitSha: manifest.commitSha,
           builtAt: manifest?.build?.builtAt,
           sourceDirty: manifest?.build?.sourceDirty,
+          ...computerRollout(manifest?.build),
         });
         if (createDesktopBuildTag(identity) !== manifest.tag) {
           errors.push("tag must match the canonical Build Identity tag");
@@ -578,6 +580,7 @@ export async function verifyDesktopReleaseBundle(bundleDirectory, expected = {})
       commitSha: manifest.commitSha,
       builtAt: manifest.build.builtAt,
       sourceDirty: manifest.build.sourceDirty,
+      ...computerRollout(manifest.build),
     };
     if (canonicalJson(buildInfo) !== canonicalJson(manifestIdentity)) {
       throw new Error("build-info.json does not match release.json Build Identity.");
@@ -752,4 +755,11 @@ function canonicalJson(value) {
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Preserve old manifest identities byte for byte when no rollout was recorded.
+function computerRollout(build) {
+  return build && Object.hasOwn(build, "personalComputersEnabled")
+    ? { personalComputersEnabled: build.personalComputersEnabled }
+    : {};
 }

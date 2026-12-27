@@ -41,6 +41,7 @@ enum Access {
     Checking,
     SignedOut,
     Revoked,
+    Unavailable,
     Ready,
 }
 
@@ -241,7 +242,19 @@ impl SettingsWorkspaceSurface {
         if state.access == Access::Revoked {
             content = content.child(access_note("hosts.settings.verifyHint"));
         }
+        if state.access == Access::Unavailable {
+            let prefs = self.preferences.clone();
+            content = content.child(
+                Button::new("retry-computer-discovery")
+                    .debug_selector(|| "retry-computer-discovery".into())
+                    .label(tr("common.action.retry"))
+                    .on_click(cx.listener(move |_, _, _, cx| computers::discover(&prefs, true, cx))),
+            );
+        }
         if state.available() {
+            if computers::read_link(cx).is_some_and(|link| !link.supports_automatic_access()) {
+                content = content.child(access_note("hosts.settings.separateProfile"));
+            }
             if crate::features::flags::personal_computers_available(cx)
                 && computers::read_link(cx)
                     .is_some_and(LocalServerConnection::supports_automatic_access)
@@ -298,10 +311,12 @@ impl SettingsWorkspaceSurface {
                 .child(commands(t, &state.name, enabled, blocked, cx));
         }
         if let Some(mode) = status.and_then(|s| s.screen_mode.as_deref()) {
-            let selector = screen_selector(mode, blocked, cx);
+            let screen_offered = crate::features::flags::personal_screen_offered(cx);
+            let selector = screen_selector(mode, blocked || !screen_offered, cx);
             let description = match mode {
                 "control" => "hosts.settings.controlHint",
                 "view" => "hosts.settings.viewHint",
+                _ if !screen_offered && state.available() => "hosts.settings.screenUnavailable",
                 _ if state.reason.is_none() && !state.registered => {
                     "hosts.settings.needsConnection"
                 }
@@ -681,10 +696,14 @@ impl LocalAccess {
             Access::Checking
         } else if computers::read(cx).is_some_and(|c| c.reauth) {
             Access::Revoked
-        } else if account::broker_and_binding(cx).is_some() {
-            Access::Ready
-        } else {
+        } else if account::broker_and_binding(cx).is_none() {
             Access::SignedOut
+        } else if account::deployment(cx).pending() {
+            Access::Checking
+        } else if !crate::features::flags::personal_computers_available(cx) {
+            Access::Unavailable
+        } else {
+            Access::Ready
         };
         let available = access == Access::Ready;
         let catalog = computers::read(cx).filter(|_| available);
@@ -719,6 +738,10 @@ impl LocalAccess {
             Access::Checking => Some("common.status.loading"),
             Access::SignedOut => Some("hosts.settings.signInLocal"),
             Access::Revoked => Some("hosts.settings.accessRevoked"),
+            Access::Unavailable if account::deployment(cx).snapshot.is_none() => {
+                Some("hosts.settings.discoveryFailed")
+            }
+            Access::Unavailable => Some("hosts.settings.personalUnavailable"),
             Access::Ready if restart => Some("hosts.settings.restart"),
             Access::Ready if reconnect => Some("hosts.settings.reconnectHint"),
             Access::Ready if outdated => Some("hosts.sharing.outdated"),

@@ -3,6 +3,10 @@ name: Desktop Stable Release
 on:
   workflow_dispatch:
     inputs:
+      personal_computers:
+        description: Include personal computer discovery on macOS and Windows. Local sharing still requires consent.
+        type: boolean
+        default: false
       promotion_source_tag:
         description: Exact installed and approved Internal candidate tag
         required: true
@@ -85,6 +89,7 @@ jobs:
     with:
       channel: stable
       platform: mac
+      personal_computers: ${{ inputs.personal_computers }}
       component: app
       built_at: ${{ needs.resolve.outputs.built_at }}
   mac-sdk:
@@ -93,6 +98,7 @@ jobs:
     with:
       channel: stable
       platform: mac
+      personal_computers: ${{ inputs.personal_computers }}
       component: sdk
       built_at: ${{ needs.resolve.outputs.built_at }}
   win-app:
@@ -102,6 +108,7 @@ jobs:
     with:
       channel: stable
       platform: win
+      personal_computers: ${{ inputs.personal_computers }}
       component: app
       built_at: ${{ needs.resolve.outputs.built_at }}
   win-sdk:
@@ -111,6 +118,7 @@ jobs:
     with:
       channel: stable
       platform: win
+      personal_computers: ${{ inputs.personal_computers }}
       component: sdk
       built_at: ${{ needs.resolve.outputs.built_at }}
 
@@ -133,6 +141,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       PUBLIC_DOWNLOAD_ORIGIN: https://downloads.puppyone.ai
+      PUPPYONE_HOST_DEVICES_ENABLED: ${{ inputs.personal_computers && '1' || '0' }}
       VITE_DESKTOP_CLOUD_API_URL: https://api.puppyone.ai/api/v1
       VITE_DESKTOP_CLOUD_WEB_URL: https://try.puppyone.ai
 
@@ -433,6 +442,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
       PUBLIC_DOWNLOAD_ORIGIN: https://downloads.puppyone.ai
       PYTHONUTF8: "1"
+      PUPPYONE_HOST_DEVICES_ENABLED: ${{ inputs.personal_computers && '1' || '0' }}
       VITE_DESKTOP_CLOUD_API_URL: https://api.puppyone.ai/api/v1
       VITE_DESKTOP_CLOUD_WEB_URL: https://try.puppyone.ai
 

@@ -244,6 +244,13 @@ def package(args):
     binary = target / 'release' / EXECUTABLE
     if not binary.is_file():
         raise SystemExit(f'Built Linux binary missing: {binary}')
+    if args.channel in identity.PUBLISHED_CHANNELS:
+        stamped = subprocess.run([str(binary), '--puppyone-build-identity'], capture_output=True,
+                                 text=True, check=True, timeout=60)
+        reported = json.loads(stamped.stdout)
+        if reported.get('version') != release['version'] or reported.get('channel') != args.channel:
+            raise SystemExit('Linux executable does not match the release identity')
+        identity.record_personal_computers(release, stamps, reported)
 
     if out.exists():
         shutil.rmtree(out)

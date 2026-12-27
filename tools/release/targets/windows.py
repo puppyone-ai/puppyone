@@ -299,6 +299,7 @@ def package(args):
         raise SystemExit(f'Built Windows binary missing: {binary}')
     stamped = subprocess.run([str(binary), '--puppyone-build-identity'], capture_output=True, text=True)
     stamped_json = json.loads(stamped.stdout or '{}') if stamped.returncode == 0 else {}
+    identity.record_personal_computers(release, stamps, stamped_json)
     if (
         stamped.returncode != 0
         or stamped_json.get('runtime') != 'gpui'

@@ -34,6 +34,19 @@ fn a_saved_choice_cannot_open_other_computers_past_the_release_gate(cx: &mut Tes
         crate::features::flags::close_personal_computers_rollout(cx);
         assert!(!crate::features::flags::personal_computers_available(cx));
         assert!(s.prefs.store.read(cx).state.automatic_computer_access);
+        let build = crate::features::build_info::executable_identity();
+        assert_eq!(build["personalComputersEnabled"], po_client::server_access::AVAILABLE);
+        assert_eq!(build["personalComputersEnabled"], option_env!("PUPPYONE_HOST_DEVICES_ENABLED") == Some("1"));
+        let report = crate::features::build_info::diagnostics(cx);
+        let (_, discovery) = report.rsplit_once("\nComputer discovery ").unwrap();
+        let details: serde_json::Value = serde_json::from_str(discovery).unwrap();
+        assert_eq!(details["personalDirectoryAvailable"], false);
+        assert_eq!(details["personalComputers"], true);
+        assert_eq!(details["deploymentSource"], "published");
+        assert_eq!(details["signedIn"], true);
+        let api = details["apiOrigin"].as_str().unwrap();
+        assert!(!api.contains('@') && !api.contains("/api/v1") && !api.contains('?'));
+        assert!(!discovery.contains("token") && !discovery.contains("email"));
     });
     cx.update(|_, cx| crate::features::flags::open_personal_computers_rollout(cx));
     view.update(cx, |s, cx| {

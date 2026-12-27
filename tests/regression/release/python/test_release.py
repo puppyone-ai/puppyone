@@ -73,6 +73,37 @@ class ReleaseIdentityTest(unittest.TestCase):
             dev = identity.release_identity('0.4.4', 'dev', COMMIT)
             self.assertNotIn(flag, identity.build_environment(dev))
 
+    def test_published_app_records_the_compiled_value_and_refuses_missing_or_mismatched_binaries(self):
+        key = 'personalComputersEnabled'
+        for channel in ('internal', 'stable'):
+            for target in ('mac', 'win', 'linux'):
+                for enabled in (False, True):
+                    release = identity.release_identity('0.4.4', channel, COMMIT, '3')
+                    with patch.dict(os.environ, {identity.PERSONAL_COMPUTERS_FLAG: str(int(enabled))}):
+                        stamps = identity.build_environment(release, target_os=target)
+                    for reported in ({}, {key: not enabled}, {key: int(enabled)}, {key: '1'}):
+                        with self.assertRaisesRegex(ValueError, 'computer build mismatch'):
+                            identity.record_personal_computers(release, stamps, reported)
+                        self.assertNotIn(key, release)
+                    identity.record_personal_computers(release, stamps, {key: enabled})
+                    self.assertIs(release[key], enabled)
+
+    def test_all_channel_components_and_assemblers_use_the_explicit_rollout(self):
+        workflows = Path(identity.__file__).resolve().parents[2] / '.github/workflows'
+        env = "PUPPYONE_HOST_DEVICES_ENABLED: ${{ inputs.personal_computers && '1' || '0' }}"
+        compile_job = (workflows / 'desktop-compile-component.yml').read_text()
+        self.assertIn('personal_computers:\n        type: boolean\n        required: true', compile_job)
+        self.assertIn(env, compile_job)
+        for name in ('desktop-stable-release.yml', 'desktop-internal-build.yml'):
+            text = (workflows / name).read_text()
+            self.assertIn('personal_computers:\n        description:', text)
+            self.assertIn('type: boolean\n        default: false', text.split('personal_computers:', 1)[1].split('\n\n', 1)[0])
+            components = text.split('uses: ./.github/workflows/desktop-compile-component.yml')[1:]
+            self.assertEqual(len(components), 4)
+            for call in components:
+                self.assertIn('personal_computers: ${{ inputs.personal_computers }}', call.split('built_at:', 1)[0])
+            self.assertEqual(text.count(env), 2)
+
     def test_stamps_name_every_coordinate_and_default_production_feeds(self):
         release = identity.release_identity('0.4.4', 'internal', COMMIT, '3', built_at='2026-11-14T00:00:00.000Z')
         stamps = identity.build_environment(release)

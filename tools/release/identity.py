@@ -127,6 +127,21 @@ def update_feed(value):
     return value.rstrip('/')
 
 
+PERSONAL_COMPUTERS_FLAG = 'PUPPYONE_HOST_DEVICES_ENABLED'
+
+
+def record_personal_computers(release, stamps, reported):
+    """Package only a binary built for the requested rollout, including a restored component."""
+    if release['channel'] not in PUBLISHED_CHANNELS:
+        return
+    requested = stamps.get(PERSONAL_COMPUTERS_FLAG)
+    actual = reported.get('personalComputersEnabled')
+    if requested not in ('0', '1') or actual is not (requested == '1'):
+        raise ValueError(f'Personal computer build mismatch (requested {requested!r}, executable {actual!r})')
+    release['personalComputersEnabled'] = actual
+    print(f'Verified personal computers = {actual} for {release["channel"]} {release["version"]}')
+
+
 def build_environment(release, feed=None, target_os='mac', arch='x64'):
     """The `PUPPYONE_BUILD_*` stamps `platform::build_identity` reads, and
     the update feed `platform::updates` reads (defaults to the channel's
@@ -143,7 +158,7 @@ def build_environment(release, feed=None, target_os='mac', arch='x64'):
     # Cargo source runs default to the Qubits rollout. Published packages
     # must still opt in explicitly, independent of .cargo/config.toml.
     if release['channel'] in PUBLISHED_CHANNELS:
-        flag = 'PUPPYONE_HOST_DEVICES_ENABLED'
+        flag = PERSONAL_COMPUTERS_FLAG
         stamps[flag] = '1' if os.environ.get(flag) == '1' else '0'
     if os_key == 'mac':
         stamps['MACOSX_DEPLOYMENT_TARGET'] = MINIMUM_SYSTEM_VERSION

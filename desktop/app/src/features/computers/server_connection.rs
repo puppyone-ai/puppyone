@@ -126,6 +126,9 @@ impl LocalServerConnection {
     /// Check again at the action boundary (a native dialog can outlive its
     /// login). A local stop or pause never requires a Cloud credential.
     fn may_share(&self, cx: &App) -> bool {
+        if !crate::features::flags::personal_computers_available(cx) {
+            return false;
+        }
         let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
             return false;
         };
@@ -256,7 +259,7 @@ impl LocalServerConnection {
 
     pub fn reconnect(&mut self, cx: &mut Context<Self>) {
         self.sync_account(cx);
-        if self.announcing || !self.needs_reconnect() {
+        if !crate::features::flags::personal_computers_available(cx) || self.announcing || !self.needs_reconnect() {
             return;
         }
         let Some((_, binding)) = self.account.lock().unwrap().clone() else {
@@ -1004,7 +1007,7 @@ impl LocalServerConnection {
             self.apply_screen_access(mode, true, cx);
             return;
         }
-        if !self.may_share(cx) {
+        if !self.may_share(cx) || !crate::features::flags::personal_screen_offered(cx) {
             return;
         }
         let request = self.screen_request;
@@ -1017,7 +1020,9 @@ impl LocalServerConnection {
         cx.spawn(async move |this, cx| {
             let granted = probe.await;
             let _ = this.update(cx, |s, cx| {
-                if request == s.screen_request && s.lent == account && s.may_share(cx) {
+                if request == s.screen_request && s.lent == account
+                    && s.may_share(cx) && crate::features::flags::personal_screen_offered(cx)
+                {
                     s.apply_screen_access(mode, granted, cx);
                 }
             });

@@ -10,6 +10,7 @@ import {
 } from "./release-support/desktop-release-metadata.mjs";
 import {
   assertStablePromotionCoordinates,
+  assertComputerRollout,
   selectStablePromotionSource,
 } from "./release-support/stable-promotion-policy.mjs";
 import { assertDesktopBuildInfo } from "../shared/desktop-build-identity.mjs";
@@ -51,6 +52,8 @@ try {
   ) {
     throw new Error("Internal build-info.json does not match the immutable release manifest.");
   }
+
+  assertComputerRollout(source, buildInfo, process.env.PUPPYONE_HOST_DEVICES_ENABLED);
 
   if (booleanOption(args, "verify-assets", true)) {
     await mapWithConcurrency(source.assets, 2, async (asset) => {

@@ -114,6 +114,7 @@ def main():
     binary = target / 'release' / bundle.EXECUTABLE
     stamped = subprocess.run([str(binary), '--puppyone-build-identity'], capture_output=True, text=True)
     stamped_json = json.loads(stamped.stdout or '{}') if stamped.returncode == 0 else {}
+    identity.record_personal_computers(release, stamps, stamped_json)
     if (stamped.returncode != 0
             or stamped_json.get('version') != release['version']
             or stamped_json.get('updateFeedUrl') != stamps.get('PUPPYONE_UPDATE_FEED_URL')):

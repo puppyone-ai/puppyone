@@ -12,7 +12,8 @@ import {
   mergeReleaseCatalog,
   verifyDesktopReleaseBundle,
 } from "../../../../scripts/release-support/desktop-release-metadata.mjs";
-import { resolveDesktopBuildIdentity } from "../../../../shared/desktop-build-identity.mjs";
+import { assertComputerRollout } from "../../../../scripts/release-support/stable-promotion-policy.mjs";
+import { assertDesktopBuildInfo, resolveDesktopBuildIdentity } from "../../../../shared/desktop-build-identity.mjs";
 import { assertMatchObject } from "./_assert.mjs";
 
 const temporaryDirectories = [];
@@ -220,7 +221,7 @@ describe("desktop release metadata", () => {
       assetPaths: internalAssets,
       authenticodeSigned: false,
       authenticodeTimestamped: false,
-      buildInfo: { ...releaseBuildInfo("internal", 5), runtime: "gpui" },
+      buildInfo: { ...releaseBuildInfo("internal", 5), runtime: "gpui", personalComputersEnabled: true },
       channel: "internal",
       prerelease: true,
       provenance: "pipeline",
@@ -231,6 +232,10 @@ describe("desktop release metadata", () => {
       version: "0.1.2-internal.5",
     });
     assert.deepEqual(inspectDesktopReleaseManifest(internalWinManifest), []);
+    assert.equal(internalWinManifest.build.personalComputersEnabled, true);
+    const invalid = structuredClone(internalWinManifest);
+    invalid.build.personalComputersEnabled = "1";
+    assert.ok(inspectDesktopReleaseManifest(invalid).some((s) => s.includes("personalComputersEnabled")));
   });
 
   it("allows a GitHub-backed internal release to be backfilled without a modern Terminal launcher", async () => {
@@ -437,3 +442,19 @@ function releaseBuildInfo(channel, buildNumber) {
     sourceDirty: false,
   });
 }
+
+it("binds stable device availability to the approved candidate without widening historical packages", () => {
+  const prior = { ...releaseBuildInfo("internal", 4), runtime: "gpui" };
+  assert.doesNotThrow(() => assertComputerRollout({ build: {} }, prior, "0"));
+  assert.throws(() => assertComputerRollout({ build: {} }, prior, "1"));
+  for (const enabled of [true, false]) {
+    const source = { build: { personalComputersEnabled: enabled } };
+    const info = assertDesktopBuildInfo({ ...prior, personalComputersEnabled: enabled });
+    assert.doesNotThrow(() => assertComputerRollout(source, info, enabled ? "1" : "0"));
+    assert.throws(() => assertComputerRollout(source, info, enabled ? "0" : "1"));
+    assert.throws(() => assertComputerRollout(source, info, "true"));
+    assert.throws(() => assertComputerRollout(source, prior, "0"));
+  }
+  assert.throws(() => assertDesktopBuildInfo({ ...prior, personalComputersEnabled: 0 }));
+  assert.throws(() => assertDesktopBuildInfo({ ...prior, runtime: "electron", personalComputersEnabled: true }));
+});
