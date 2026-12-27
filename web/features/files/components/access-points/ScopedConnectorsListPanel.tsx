@@ -80,8 +80,7 @@ interface Props {
   /**
    * Click handler for a third-party connector card. Cli + agent built-ins
    * are NOT routed through this — they're handled inline by
-   * ConnectMethodsBlock. Page-level wiring opens the sync_config detail
-   * panel for the clicked connector.
+   * ConnectMethodsBlock. Page-level wiring opens the selected access surface.
    */
   readonly onConnectorClick: (c: AccessSurface) => void;
   /**

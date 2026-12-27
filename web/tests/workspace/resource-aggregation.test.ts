@@ -52,12 +52,12 @@ describe('domain-qualified aggregate resource contracts', () => {
     expect(t.get).toHaveBeenCalledTimes(3);
   });
 
-  it('switches between bindings on the same path rather than toggling the previous binding closed', () => {
+  it('switches between MCP endpoints on the same path', () => {
     const session = createProjectSession();
-    session.getState().openPanel({ type: 'sync_config', nodeId: '', synchronizeBindingId: 'binding-1' });
-    session.getState().togglePanel({ type: 'sync_config', nodeId: '', synchronizeBindingId: 'binding-2' });
-    expect(session.getState().panel.synchronizeBindingId).toBe('binding-2');
-    session.getState().togglePanel({ type: 'sync_config', nodeId: '', synchronizeBindingId: 'binding-2' });
+    session.getState().openPanel({ type: 'mcp_config', nodeId: '', mcpEndpointId: 'endpoint-1' });
+    session.getState().togglePanel({ type: 'mcp_config', nodeId: '', mcpEndpointId: 'endpoint-2' });
+    expect(session.getState().panel.mcpEndpointId).toBe('endpoint-2');
+    session.getState().togglePanel({ type: 'mcp_config', nodeId: '', mcpEndpointId: 'endpoint-2' });
     expect(session.getState().panel.type).toBe('none');
   });
 });

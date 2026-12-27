@@ -310,7 +310,8 @@ describe('task refresh behavior', () => {
     expect(isTaskCompletionKey(['resource-dashboard', 'account-b', 'p'], 'account-a', target)).toBe(false);
     expect(isTaskCompletionKey(['resource-dashboard', 'account-a', 'p'], 'account-a', target)).toBe(true);
     expect(isTaskCompletionKey(['repo-identity', 'p'], 'account-a', target)).toBe(true);
-    expect(isTaskCompletionKey(['synchronize-status', 'p'], 'account-a', target)).toBe(true);
+    expect(isTaskCompletionKey(['synchronize-status', 'p'], 'account-a', target)).toBe(false);
+    expect(isTaskCompletionKey(['needs-action:risky-delete', 'p'], 'account-a', target)).toBe(true);
     expect(isTaskCompletionKey(['project-history', 'p'], 'account-a', target)).toBe(true);
     expect(isTaskCompletionKey('projects', 'account-a', target)).toBe(false);
   });

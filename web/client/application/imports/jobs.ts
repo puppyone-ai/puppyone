@@ -7,6 +7,19 @@
 
 import { json as sendJson } from '@/client/cloud_access/api';
 
+// Provider metadata describes one-time imports only. It cannot authorize a
+// connection or promise scheduled refresh.
+export interface ImportProviderSpec {
+  provider: string;
+  display_name: string;
+  icon: string | null;
+  icon_url?: string | null;
+}
+
+export function listImportProviders(): Promise<ImportProviderSpec[]> {
+  return sendJson<ImportProviderSpec[]>(['imports.providers']);
+}
+
 // === Types ===
 
 export type ImportType =

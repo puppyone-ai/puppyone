@@ -74,7 +74,7 @@ function DirectionGlyph({ direction }: { direction: 'inbound' | 'outbound' | 'bi
 // path shape per provider.  The host comes from NEXT_PUBLIC_API_URL
 // when set (build-time-baked backend host) and falls back to the
 // current page origin only when no env was provided — same pattern as
-// SyncDetailView / GetStartedPanel.
+// GetStartedPanel.
 function buildEndpointUrl(conn: DashboardEntrypoint, projectId: string): string | null {
   if (conn.resource_kind !== 'access' || conn.target.project_id !== projectId) return null;
 
@@ -235,7 +235,7 @@ export function AccessPointsListCard({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 13, fontWeight: 500, color: T.text2 }}>
-            Workflows
+            Access points
           </span>
           <CountBadge
             value={total}
@@ -257,7 +257,7 @@ export function AccessPointsListCard({
               fontSize: 12,
             }}
           >
-            No workflows configured.
+            No access points configured.
           </div>
         ) : (
           // Flex column with generous vertical gap rather than 1px
@@ -470,12 +470,10 @@ function ApListRow({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              openPanel(conn.resource_kind === 'synchronize'
-                ? { type: 'sync_config', synchronizeBindingId: conn.resource_id, nodeId: conn.path }
-                : { type: 'access_list', view: 'detail', accessEndpointId: conn.resource_id });
+              openPanel({ type: 'access_list', view: 'detail', accessEndpointId: conn.resource_id });
             }}
-            title="Open integration details"
-            aria-label="Open integration details"
+            title="Open access details"
+            aria-label="Open access details"
             style={{
               flexShrink: 0,
               marginLeft: 4,

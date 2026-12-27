@@ -1,11 +1,8 @@
 'use client';
 
-import type { Tool } from '@/client/application/access/mcp';
 import type { AccessSurface, RepoIdentity, RepositoryTarget, RepositoryView } from '@/client/application/access/repository';
 import { createContext, useContext } from 'react';
 
-export type { SynchronizeStatusItem as SyncStatusSync } from '@/client/application/imports/synchronize';
-import type { SynchronizeStatus } from '@/client/application/imports/synchronize';
 
 interface EntrypointBadgeMetadata {
   id: string;
@@ -16,16 +13,12 @@ interface EntrypointBadgeMetadata {
 }
 
 /** Product-level projection; the domain tag is never inferred from Provider. */
-export type EntrypointBadge = EntrypointBadgeMetadata & (
-  | { resourceKind: 'synchronize' }
-  | { resourceKind: 'access'; repositoryTarget?: RepositoryTarget }
-);
+export type EntrypointBadge = EntrypointBadgeMetadata & {
+  resourceKind: 'access';
+  repositoryTarget?: RepositoryTarget;
+};
 
 export interface DataLayoutContextValue {
-  syncStatusData: SynchronizeStatus | undefined;
-  mutateSyncStatus: () => Promise<any>;
-  projectTools: Tool[];
-  syncEndpoints: Map<string, Extract<EntrypointBadge, { resourceKind: 'synchronize' }>>;
   nodeEndpointMap: Map<string, EntrypointBadge[]>;
 
   /** Project-root repository plus true scoped repository views. */

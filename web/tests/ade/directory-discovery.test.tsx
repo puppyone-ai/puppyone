@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mockPersonalComputers, mocks } from './shellFixtures';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import { SWRGlobalProvider } from '@/app/SWRProvider';
+import { AccountQueries } from '@/contexts/AccountQueries';
 import { DeploymentProvider } from '@/contexts/Deployment';
 import { GET } from '@/app/api/deployment/route';
 import { getServerDeployment } from '@/lib/server-deployment';
@@ -54,7 +55,7 @@ async function launch(status: number, document?: unknown) {
   });
   const initial = await getServerDeployment();
   render(<SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, dedupingInterval: 0 }}>
-    <DeploymentProvider initial={initial}><Workspace /></DeploymentProvider>
+    <AccountQueries owner="user-1"><DeploymentProvider initial={initial}><Workspace /></DeploymentProvider></AccountQueries>
   </SWRConfig>);
   return upstream;
 }
@@ -188,7 +189,7 @@ it('recovers the Cloud list after a prolonged outage and reconnect without a man
   vi.useFakeTimers();
   try {
     render(<SWRConfig value={{ provider: () => new Map() }}><SWRGlobalProvider>
-      <DeploymentProvider initial={initial}><Workspace /></DeploymentProvider>
+      <AccountQueries owner="user-1"><DeploymentProvider initial={initial}><Workspace /></DeploymentProvider></AccountQueries>
     </SWRGlobalProvider></SWRConfig>);
     await act(async () => { await vi.advanceTimersByTimeAsync(100_000); });
     const before = cloud().length;

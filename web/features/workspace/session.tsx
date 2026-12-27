@@ -20,28 +20,18 @@ interface SessionValues {
 export type PanelType =
   | 'none'
   | 'version_history'
-  | 'sync_config'
-  | 'sync_create'
   | 'access_list'
   | 'workspace_chat'
-  | 'mcp_config'
-  | 'sandbox_config';
+  | 'mcp_config';
 
 export interface PanelState {
   type: PanelType;
   nodeId?: string;
   accessEndpointId?: string;
-  /** Exact binding selected from a Synchronize resource, not an Access ID. */
-  synchronizeBindingId?: string;
   agentId?: string;
   /** Deep link: open the Agent panel on this chat session. */
   sessionId?: string;
   mcpEndpointId?: string;
-  sandboxEndpointId?: string;
-  /** When opening sync_create from a scope's "AI Agent" default, set
-   *  this to 'chat' so the create panel skips the type-picker and lands
-   *  directly on the chat-agent form. */
-  agentTypePreselect?: 'chat';
   /** Drill-down state for the access_list panel: when set, the panel
    *  renders the detail view of *this specific scope* rather than the
    *  one matched against the current file-tree folder. Set by the
@@ -128,10 +118,8 @@ export const createProjectSession = () => createStore<ProjectSession>((set, get)
       cur.type === panel.type &&
       cur.nodeId === panel.nodeId &&
       cur.accessEndpointId === panel.accessEndpointId &&
-      cur.synchronizeBindingId === panel.synchronizeBindingId &&
       cur.agentId === panel.agentId &&
       cur.mcpEndpointId === panel.mcpEndpointId &&
-      cur.sandboxEndpointId === panel.sandboxEndpointId &&
       cur.selectedTargetKey === panel.selectedTargetKey &&
       cur.view === panel.view;
     set({ panel: isSame ? NONE : panel, panelNavigationGuard: null });

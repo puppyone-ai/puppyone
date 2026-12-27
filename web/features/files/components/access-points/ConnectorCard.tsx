@@ -24,7 +24,7 @@ import { useMemo, useState } from 'react';
  * cli + agent built-ins are NOT rendered here; ConnectMethodsBlock owns
  * those. This card just shows the provider icon, name, direction, status,
  * and bubbles the click up to the parent for routing into the
- * sync_config detail panel.
+ * access settings.
  */
 export function ConnectorCard({
   connector,

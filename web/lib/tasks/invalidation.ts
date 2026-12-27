@@ -10,8 +10,8 @@ export function isTaskCompletionKey(key: unknown, accountId: string, task: Pick<
   if (key[0] === 'resource-dashboard') return key[1] === accountId && key[2] === task.projectId;
   if (key[0] === 'tree' && task.folderPaths && !task.folderPaths.includes(key[2])) return false;
   return key[1] === task.projectId && [
-    'tree', 'table', 'project-history', 'project-history-overview',
-    'home-tree', 'repo-identity', 'synchronize-status',
+    'tree', 'table', 'project-history', 'needs-action:risky-delete', 'project-history-overview',
+    'home-tree', 'repo-identity',
   ].includes(key[0]);
 }
 

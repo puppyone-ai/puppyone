@@ -1,3 +1,4 @@
+import { QueryOwner } from '@/lib/hooks/queryOwner';
 import { useProjects } from '@/lib/hooks/useData';
 import { SWRGlobalProvider } from '@/app/SWRProvider';
 import { OrganizationProvider, useOrganization } from '@/contexts/OrganizationContext';
@@ -20,7 +21,9 @@ function List({ keyed }: { keyed: boolean }) {
 // Preserve the document's SWR cache, remount the org context as MainLayout does.
 function View({ keyed }: { keyed: boolean }) {
   return <SWRConfig value={{ provider: () => new Map() }}><SWRGlobalProvider>
-    <OrganizationProvider key={state.id}><List keyed={keyed} /></OrganizationProvider>
+    <QueryOwner.Provider value={state.id}>
+      <OrganizationProvider key={state.id}><List keyed={keyed} /></OrganizationProvider>
+    </QueryOwner.Provider>
   </SWRGlobalProvider></SWRConfig>;
 }
 
@@ -49,7 +52,7 @@ it('keeps the catalog closed when the selected account is missing or belongs to 
     const different = useProjects('same-org', 'alpha');
     return <div>{missing.status}/{different.status}</div>;
   }
-  render(<Disabled />);
+  render(<QueryOwner.Provider value={state.id}><Disabled /></QueryOwner.Provider>);
   expect(screen.getByText('idle/idle')).toBeTruthy();
   expect(state.load).not.toHaveBeenCalled();
 });

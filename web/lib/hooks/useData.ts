@@ -5,7 +5,7 @@
  */
 
 import useSWR from 'swr';
-import { useAuth } from '@/contexts/AccountProvider';
+import { useQueryOwner } from './queryOwner';
 import { useDirectory } from './useDirectory';
 import { projectKey, projectListKey } from '@/client/application/projects/directory';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
@@ -33,7 +33,7 @@ import {
   sortNodes,
   type NodeInfo,
 } from '@/client/application/repository/published';
-import { listSynchronizeProviders as getConnectorSpecs, type SynchronizeProviderSpec as ConnectorSpec } from '@/client/application/imports/synchronize';
+import { listImportProviders, type ImportProviderSpec } from '@/client/application/imports/jobs';
 
 // Shared immutable-by-convention fallback: effect dependencies must not
 // change identity merely because a disabled/pending query has no payload.
@@ -52,7 +52,7 @@ const defaultConfig = {
 // A caller can narrow the active account (e.g. when deployment discovery is
 // pending). It cannot select another account or issue a scope-less list read.
 export function useProjects(orgId: string | null | undefined, accountId?: string | null) {
-  const { userId } = useAuth();
+  const userId = useQueryOwner();
   const key = projectListKey(orgId, accountId === undefined || accountId === userId ? userId : null);
   const { data, error, mutate: revalidate } = useDirectory(key, () => getProjects(orgId ?? undefined));
   const status = readState(!!key, data, error);
@@ -75,7 +75,7 @@ export function useProjects(orgId: string | null | undefined, accountId?: string
  * organization's project list has finished hydrating.
  */
 export function useProject(projectId?: string | null) {
-  const { userId } = useAuth();
+  const userId = useQueryOwner();
   const { data, error, isLoading, mutate: revalidate } =
     useDirectory(projectKey(projectId, userId), () => getProject(projectId!));
 
@@ -282,12 +282,12 @@ export function useProjectTools(projectId: string | undefined) {
 }
 
 /**
- * Connector specs from backend (source of truth for sync providers)
+ * Import providers available in this deployment.
  */
-export function useConnectorSpecs() {
-  const { data, error, isLoading } = useSWR<ConnectorSpec[]>(
-    'connector-specs',
-    getConnectorSpecs,
+export function useImportProviders() {
+  const { data, error, isLoading } = useSWR<ImportProviderSpec[]>(
+    'import-providers',
+    listImportProviders,
     { ...defaultConfig, dedupingInterval: 300000 }
   );
 

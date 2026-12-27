@@ -170,7 +170,7 @@ export default function HomePage({
   }, [commits]);
 
   const connections = useMemo<DashboardEntrypoint[]>(() => {
-    return dashboard?.resources.map(dashboardEntrypoint) || [];
+    return dashboard?.resources.filter(resource => resource.resource_kind === 'access').map(dashboardEntrypoint) || [];
   }, [dashboard]);
 
   // Auto-complete onboarding steps based on real data

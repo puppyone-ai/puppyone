@@ -1,6 +1,6 @@
 import useSWR, { useSWRConfig } from 'swr';
 import { useMemo } from 'react';
-import { useAuth } from '@/contexts/AccountProvider';
+import { useQueryOwner } from './queryOwner';
 import {
   bindDirectory, includeProject, projectListKey, RejectedDirectory,
 } from '@/client/application/projects/directory';
@@ -29,7 +29,7 @@ export function useDirectory<T>(key: readonly string[] | null, read: () => Promi
 }
 
 export function useProjectMutations() {
-  const { userId } = useAuth();
+  const userId = useQueryOwner();
   const { mutate } = useSWRConfig();
   return useMemo(() => ({
     async refreshProjects(org: string | null | undefined) {

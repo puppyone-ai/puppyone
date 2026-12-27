@@ -10,7 +10,7 @@ import {
 } from 'react';
 
 import { getApiBase } from '@/features/files/components/access-points/labels';
-import type { AccessPanelNavigationGuard, EditorTarget } from '@/features/files/components/right-panel';
+import type { EditorTarget } from '@/features/files/components/right-panel';
 import { selectFilePanel, useProjectSession, useProjectSessionApi } from '@/features/workspace/session';
 import { canonicalProjectGitUrl } from '@/client/application/repository/gitRemote';
 import {
@@ -24,54 +24,33 @@ function normalizeAccessPath(path: string | null | undefined): string {
   return (path ?? '').trim().replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');
 }
 
-type SyncEndpointLike = {
-  resourceKind: 'synchronize';
-  id: string;
-};
-
 export function useDataPanelController({
   projectId,
-  currentFolderId,
   effectiveNodeId,
-  syncEndpoints,
   scopes,
   connectorsByTarget,
   mutateRepo,
   refreshAgents,
   setEditorTarget,
   setIsEditorFullScreen,
-  setHoverHighlightNodeId,
 }: {
   projectId: string;
-  currentFolderId: string | null;
   effectiveNodeId: string;
-  syncEndpoints: ReadonlyMap<string, SyncEndpointLike>;
   scopes: RepositoryView[];
   connectorsByTarget: Map<string, AccessSurface[]>;
   mutateRepo: () => Promise<unknown>;
   refreshAgents: () => Promise<unknown> | unknown;
   setEditorTarget: Dispatch<SetStateAction<EditorTarget | null>>;
   setIsEditorFullScreen: Dispatch<SetStateAction<boolean>>;
-  setHoverHighlightNodeId: Dispatch<SetStateAction<string | null>>;
 }) {
   const session = useProjectSessionApi();
   const panelState = useProjectSession(selectFilePanel);
   const openPanel = useProjectSession(state => state.openPanel);
   const closePanel = useProjectSession(state => state.closePanel);
-  const [accessPanelNavigationGuard, setAccessPanelNavigationGuard] =
-    useState<AccessPanelNavigationGuard | null>(null);
   const [accessOverviewOpen, setAccessOverviewOpen] = useState(false);
   const [quickAccessTargetKey, setQuickAccessTargetKey] = useState<string | null>(null);
   const [quickAccessScopeFallback, setQuickAccessScopeFallback] = useState<RepositoryView | null>(null);
   const [createAccessInitialPath, setCreateAccessInitialPath] = useState<string | null>(null);
-  const [syncCreateInitialPath, setSyncCreateInitialPath] = useState<string | null>(null);
-
-  const activeSyncNodeId = panelState.type === 'sync_config' ? panelState.nodeId ?? null : null;
-  const selectedBinding = activeSyncNodeId !== null ? syncEndpoints.get(activeSyncNodeId) : undefined;
-  const activeSyncId = panelState.type === 'sync_config'
-    ? panelState.synchronizeBindingId ?? (selectedBinding?.resourceKind === 'synchronize' ? selectedBinding.id : null)
-    : null;
-
   const rootScope = useMemo(() => matchRepositoryViewForPath('', scopes), [scopes]);
   const rootGitRemoteUrl = useMemo(() => {
     if (!rootScope) return null;
@@ -94,11 +73,10 @@ export function useDataPanelController({
   }, [mutateRepo, refreshAgents]);
 
   const closeRightPanel = useCallback(() => {
-    if (accessPanelNavigationGuard && !accessPanelNavigationGuard.canLeave()) return;
     setEditorTarget(null);
     setIsEditorFullScreen(false);
     closePanel();
-  }, [accessPanelNavigationGuard, closePanel, setEditorTarget, setIsEditorFullScreen]);
+  }, [closePanel, setEditorTarget, setIsEditorFullScreen]);
 
   const openVersionHistoryPanel = useCallback(() => {
     if (!effectiveNodeId) return;
@@ -106,12 +84,6 @@ export function useDataPanelController({
     setIsEditorFullScreen(false);
     openPanel({ type: 'version_history', nodeId: effectiveNodeId });
   }, [effectiveNodeId, openPanel, setEditorTarget, setIsEditorFullScreen]);
-
-  const openSyncCreatePanel = useCallback((targetScopePath?: string | null) => {
-    setEditorTarget(null);
-    setIsEditorFullScreen(false);
-    setSyncCreateInitialPath(normalizeAccessPath(targetScopePath ?? currentFolderId ?? ''));
-  }, [currentFolderId, setEditorTarget, setIsEditorFullScreen]);
 
   const openCreateAccessModal = useCallback((folderPath: string | null | undefined) => {
     setEditorTarget(null);
@@ -144,7 +116,6 @@ export function useDataPanelController({
   const openRootGitRemotePanel = useCallback(() => {
     setEditorTarget(null);
     setIsEditorFullScreen(false);
-    setHoverHighlightNodeId(null);
 
     if (rootScope) {
       openQuickAccessModal(rootScope);
@@ -156,7 +127,6 @@ export function useDataPanelController({
     openQuickAccessModal,
     rootScope,
     setEditorTarget,
-    setHoverHighlightNodeId,
     setIsEditorFullScreen,
   ]);
 
@@ -189,10 +159,6 @@ export function useDataPanelController({
     setCreateAccessInitialPath(null);
   }, []);
 
-  const closeSyncCreateModal = useCallback(() => {
-    setSyncCreateInitialPath(null);
-  }, []);
-
   const handleDataAccessCreated = useCallback(async (scope: RepositoryView) => {
     try {
       await refreshRepoAndAgents();
@@ -211,19 +177,13 @@ export function useDataPanelController({
     panelState,
     openPanel,
     closePanel,
-    setAccessPanelNavigationGuard,
-    activeSyncNodeId,
-    activeSyncId,
     rootGitRemoteUrl,
     accessOverviewOpen,
     quickAccessScope,
     quickAccessConnectors,
     createAccessInitialPath,
-    syncCreateInitialPath,
-    refreshRepoAndAgents,
     closeRightPanel,
     openVersionHistoryPanel,
-    openSyncCreatePanel,
     openRootGitRemotePanel,
     openShareWithAI,
     openAccessOverviewModal,
@@ -232,7 +192,6 @@ export function useDataPanelController({
     closeAccessOverviewModal,
     closeQuickAccessModal,
     closeCreateAccessModal,
-    closeSyncCreateModal,
     handleDataAccessCreated,
     openAccessFullSettings,
   };

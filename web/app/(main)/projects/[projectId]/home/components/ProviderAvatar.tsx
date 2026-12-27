@@ -1,6 +1,6 @@
 'use client';
 
-import { useConnectorSpecs } from '@/lib/hooks/useData';
+import { useImportProviders } from '@/lib/hooks/useData';
 import {
   getAccessProviderLabel,
   normalizeConnectorProvider,
@@ -20,7 +20,7 @@ export function ProviderAvatar({
   size?: number;
   icon?: string | null;
 }) {
-  const { specs } = useConnectorSpecs();
+  const { specs } = useImportProviders();
 
   if (provider === 'agent') {
     return (

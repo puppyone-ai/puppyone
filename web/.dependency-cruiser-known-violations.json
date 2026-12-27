@@ -1,23 +1,6 @@
 [
   {
     "type": "dependency",
-    "from": "web/components/agent/views/SyncDetailView.tsx",
-    "to": "web/features/files/components/PanelShell.tsx",
-    "unresolvedTo": "@/features/files/components/PanelShell",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "components-no-features"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "web/components/AppSidebar.tsx",
     "to": "web/features/history/components/items/index.ts",
     "unresolvedTo": "@/features/history/components/items",
