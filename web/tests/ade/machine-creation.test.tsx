@@ -1,5 +1,6 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { render } from './renderWithDeployment';
 import { mutate } from 'swr';
 import { QueryOwner } from '@/lib/hooks/queryOwner';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

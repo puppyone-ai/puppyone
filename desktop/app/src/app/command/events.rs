@@ -3360,7 +3360,9 @@ impl Shell {
     /// The window came forward or went behind.
     pub(in crate::app) fn window_activated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let active = window.is_window_active();
-        if !active {
+        if active {
+            crate::features::cloud::account::foreground(cx);
+        } else {
             self.agent.overview.cycling = false;
         }
         self.chrome.update(cx, |_, cx| cx.notify());

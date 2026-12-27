@@ -137,7 +137,7 @@ pub(crate) struct Sessions {
 fn sessions(shared: &Shared) -> std::sync::MutexGuard<'_, Sessions> {
     loop {
         let mut files = shared.files.lock().unwrap();
-        let login = shared.broker.signed_in_binding();
+        let login = shared.broker.signed_in_binding().filter(|_| shared.directories().cloud());
         if files.login == login {
             return files;
         }

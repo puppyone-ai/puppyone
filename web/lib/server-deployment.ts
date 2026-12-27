@@ -16,6 +16,27 @@ function project(base: string, status: number, body: string): DeploymentSnapshot
   return result ? JSON.parse(result) : null;
 }
 
+// Match the native metadata limit even when Content-Length is missing or
+// compressed. No credentials or upstream error bodies cross this adapter.
+async function readDocument(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let bytes = 0;
+  let text = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return text + decoder.decode();
+      bytes += value.byteLength;
+      if (bytes > 16 * 1024) return '';
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
+
 export async function getServerDeployment(phase: 'render' | 'refresh' = 'render'): Promise<DeploymentSnapshot | null> {
   try {
     // Only the configured backend. No incoming cookies, headers or credential forwarding.
@@ -26,7 +47,7 @@ export async function getServerDeployment(phase: 'render' | 'refresh' = 'render'
     const result = await fetch(new URL('/.well-known/puppyone', base), {
       cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(timeout),
     });
-    if (result.status === 200) return project(base, result.status, await result.text());
+    if (result.status === 200) return project(base, result.status, await readDocument(result));
     await result.body?.cancel();
     return project(base, result.status, '');
   } catch {

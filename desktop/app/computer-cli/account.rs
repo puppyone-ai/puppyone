@@ -75,10 +75,7 @@ impl Session {
         let (broker, browser) = Broker::native_computer(environment).map_err(|e| e.to_string())?;
         Ok(Self {
             broker,
-            capabilities: |env| {
-                env.discover_capabilities()
-                    .unwrap_or_else(|_| env.initial_capabilities())
-            },
+            capabilities: po_client::application::deployment::Deployment::probe_once,
             browser,
             lock: Some(lock),
             generation: Generation(path.join("login.id")),

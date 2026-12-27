@@ -13,7 +13,7 @@ fn public_account_projection_observes_restore_and_logout_without_a_native_vault(
     // Explicit renewal exercises the same asynchronous startup path even
     // though the fixture already owns an authenticated in-memory login.
     broker.restore();
-    let account = cx.new(|cx| CloudAccount::attach(broker, browser, cx));
+    let account = cx.new(|cx| CloudAccount::attach(broker, browser, DeploymentMonitor::fixture(DeploymentCapabilities::LEGACY), cx));
     cx.update(|cx| cx.set_global(CloudAccountService(account.clone())));
     for expected in [Status::Authenticated, Status::SignedOut] {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);

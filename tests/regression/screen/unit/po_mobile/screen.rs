@@ -41,7 +41,8 @@ fn make_screen(
     async_channel::Receiver<ScreenCommand>,
 ) {
     let shared = Arc::new(Shared {
-        deployment: std::sync::Mutex::new(
+        personal_connections: std::sync::Mutex::default(),
+        deployment: po_client::application::deployment::DeploymentMonitor::fixture(
             po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
@@ -101,7 +102,8 @@ fn only_an_explicit_target_denial_reports_screen_off() {
 fn open_requires_signed_in_account() {
     let (broker, _browser, _control) = sign_in_fixture();
     let shared = Arc::new(Shared {
-        deployment: std::sync::Mutex::new(
+        personal_connections: std::sync::Mutex::default(),
+        deployment: po_client::application::deployment::DeploymentMonitor::fixture(
             po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
@@ -472,10 +474,10 @@ fn no_decoder_cannot_make_a_personal_screen_use_a_cloud_ticket() {
         ),
         Err(MobileError::Configuration)
     ));
-    let mut flags = shared.deployment.lock().unwrap();
+    let mut flags = shared.capabilities();
     flags.cloud_screen = false;
     flags.screen_relay = false;
-    drop(flags);
+    shared.deployment.set_fixture(flags);
     for id in ["project", "device:registered"] {
         let result = open(
             shared,

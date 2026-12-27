@@ -139,8 +139,16 @@ impl Inner {
         Some((next, presented))
     }
 
+    fn offered(&self) -> bool {
+        let flags = self.shared.capabilities();
+        if self.personal.is_some() {
+            flags.personal_computers && flags.screen_relay
+        } else {
+            flags.cloud_computers && flags.cloud_screen
+        }
+    }
     fn active(&self) -> bool {
-        !self.closed.load(Ordering::Acquire) && self.login.is_current()
+        !self.closed.load(Ordering::Acquire) && self.login.is_current() && self.offered()
     }
     fn current(&self, run: u64) -> bool {
         self.active() && *self.run.lock().unwrap() == run
@@ -288,9 +296,17 @@ fn start(inner: &Arc<Inner>, reason: Option<WakeReason>, reopen: bool) {
             };
             playback::stream(&inner, run, target, cancel.clone()).await;
         };
+        let mut deployment = inner.shared.deployment.subscribe();
+        let withdrawn = async {
+            while inner.offered() && deployment.changed().await.is_ok() {}
+        };
         tokio::select! {
             biased;
             _ = cancel.cancelled() => {},
+            _ = withdrawn => {
+                inner.disconnect();
+                inner.events.changed();
+            },
             _ = inner.login.ended() => {
                 inner.disconnect();
                 inner.events.changed();

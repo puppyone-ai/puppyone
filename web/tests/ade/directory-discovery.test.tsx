@@ -113,6 +113,27 @@ it('keeps a valid catalog on an outage and stops the personal subscription on ex
   expect(cloud()).toHaveLength(1);
 });
 
+it('closes both directories on deployment denial and reopens only a freshly enabled source', async () => {
+  const upstream = await launch(200, config(true, true));
+  await screen.findByRole('tab', { name: /Ding.*Online/ });
+  const signal: AbortSignal = hosts()[0][1].signal;
+  for (const status of [403, 503, 404]) {
+    upstream.mockImplementation(async () => Response.json({}, { status }));
+    await act(async () => { await revalidate(); });
+    await screen.findByText(/check which computers/);
+    expect(signal.aborted).toBe(true);
+    expect(sidebar().queryByRole('tab', { name: /Ding|Mac|Alpha Machine/ })).toBeNull();
+    expect(hosts()).toHaveLength(1);
+    expect(cloud()).toHaveLength(1);
+  }
+  upstream.mockImplementation(async () => Response.json(config(true, false)));
+  await act(async () => { await revalidate(); });
+  await screen.findByRole('tab', { name: /Ding.*Online/ });
+  expect(hosts()).toHaveLength(2);
+  expect(cloud()).toHaveLength(1);
+  expect(sidebar().queryByRole('tab', { name: 'Alpha Machine' })).toBeNull();
+});
+
 it('shows the empty state only after successful empty inventories', async () => {
   mocks.apiRaw.mockResolvedValue({ devices: [] });
   projects.mockResolvedValue([]);

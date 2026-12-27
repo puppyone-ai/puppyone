@@ -168,12 +168,50 @@ pub fn get_json(url: &url::Url, authorization: &str, timeout: Duration) -> Optio
     })
 }
 impl Http {
-    pub(super) fn public_deployment(&self, url: url::Url, fence: &Fence) -> Result<Value> {
-        let request = self
-            .client(&url)
-            .get(url)
-            .header("Cache-Control", "no-store");
-        self.send_with_timeout(request, 16 * 1024, fence, Duration::from_secs(4))
+    pub(super) fn public_deployment(
+        &self,
+        url: url::Url,
+        fence: &Fence,
+    ) -> Result<(u16, Value)> {
+        let request = self.client(&url).get(url).header("Cache-Control", "no-store");
+        Self::fenced(fence, Duration::from_secs(4), async {
+            let response = request.send().await.map_err(|_| Error::Unavailable)?;
+            let status = response.status().as_u16();
+            // Public metadata has exactly one success status. A refusal is
+            // authoritative even if the error body is HTML or oversized.
+            let document = if status == 200 {
+                let body = Self::limited_body(response, 16 * 1024).await?;
+                serde_json::from_slice(&body).map_err(|_| Error::InvalidResponse)?
+            } else {
+                Value::Null
+            };
+            Ok((status, document))
+        })
+    }
+
+    async fn limited_body(
+        response: reqwest::Response,
+        limit: usize,
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+        if response.content_length().is_some_and(|n| n > limit as u64) {
+            return Err(Error::InvalidResponse);
+        }
+        let mut body = zeroize::Zeroizing::new(Vec::new());
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| {
+                if e.is_timeout() {
+                    Error::Timeout
+                } else {
+                    Error::Unavailable
+                }
+            })?;
+            if body.len().saturating_add(chunk.len()) > limit {
+                return Err(Error::InvalidResponse);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(body)
     }
 
     pub fn new() -> Result<Self> {
@@ -263,24 +301,7 @@ impl Http {
                 .get("x-request-id")
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned);
-            if response.content_length().is_some_and(|n| n > limit as u64) {
-                return Err(Error::InvalidResponse);
-            }
-            let mut body = zeroize::Zeroizing::new(Vec::new());
-            let mut stream = response.bytes_stream();
-            while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|e| {
-                    if e.is_timeout() {
-                        Error::Timeout
-                    } else {
-                        Error::Unavailable
-                    }
-                })?;
-                if body.len().saturating_add(chunk.len()) > limit {
-                    return Err(Error::InvalidResponse);
-                }
-                body.extend_from_slice(&chunk);
-            }
+            let body = Self::limited_body(response, limit).await?;
             fence.check()?;
             let value: Value = if status == 204 {
                 Value::Null

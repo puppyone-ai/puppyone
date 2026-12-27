@@ -19,7 +19,8 @@ export const limitedDeployment: DeploymentCapabilities = {
 /** Public projection emitted by the same Rust module in Next and the browser. */
 export type DeploymentSnapshot = {
   schemaVersion: 1;
-  source: 'published' | 'legacy';
+  source: 'published' | 'legacy' | 'denied';
+  refreshAfterMs: number;
   capabilities: DeploymentCapabilities;
   directories: 'both' | 'cloud' | 'personal' | 'disabled';
 };

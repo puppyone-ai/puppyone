@@ -167,6 +167,9 @@ pub fn discover(
     if catalog.read(cx).is_fixture() {
         return;
     }
+    if retry {
+        crate::features::cloud::account::retry_deployment(cx);
+    }
     let available = crate::features::flags::personal_computers_available(cx);
     let preferences = preferences.read(cx);
     let inbound = (preferences.loaded && preferences.error.is_none())

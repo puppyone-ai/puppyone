@@ -533,6 +533,9 @@ impl AgentsCore {
 /// The signed-in account's [`Access`] to its cloud computers: their Cloud
 /// status and the way to their ServerConnections.
 pub(crate) fn capture_access(shared: &Shared) -> Option<Access> {
+    if !shared.directories().cloud() {
+        return None;
+    }
     let binding = shared.broker.signed_in_binding()?;
     let client = computers::Client::new(Arc::new(services::BrokerTransport {
         broker: shared.broker.clone(),

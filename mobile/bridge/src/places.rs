@@ -200,7 +200,16 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
         state.spaces.clear();
         state.computers.clear();
         state.sessions.clear();
-        state.load = LoadState::Ready;
+        let discovery = shared.deployment.current();
+        state.load = if discovery.unavailable() {
+            LoadState::Failed {
+                message: "Couldn’t check which computers are available. Retry.".into(),
+            }
+        } else if discovery.snapshot.is_none() {
+            LoadState::Loading
+        } else {
+            LoadState::Ready
+        };
         drop(state);
         shared.events.changed(Change::Computers);
         return;
@@ -233,7 +242,7 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
         let projects_res =
             catalog::read_projects(&s.broker, &binding).map_err(|e| format!("{e:?}"));
         let mut p = s.places();
-        if p.generation != generation || self::binding(&s).as_ref() != Some(&binding) {
+        if p.generation != generation || !s.directories().cloud() || self::binding(&s).as_ref() != Some(&binding) {
             return;
         }
         if let Some(done) = machines_done {

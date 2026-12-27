@@ -1,9 +1,8 @@
 use super::*;
-use po_client::application::computers::cloud::Access;
+use po_client::application::computers::access::ComputerAccess;
 use po_contracts::agent::contract::session_port::{
     ProviderCapability, ProviderModelInfo, SessionPortError, SubmitTurn,
 };
-use po_client::server_access::connections::ServerConnections;
 use po_server_runtime::testing::{ACCOUNT, FOLDER, Fake, agent_peer, fake};
 
 fn choice(provider: &str) -> ServerAgentChoice {
@@ -29,7 +28,8 @@ fn phone(host: Arc<Fake>) -> Mobile {
         auth::responding_account_fixture(Arc::new(|_| Err(auth::Error::Http(404))));
     auth::sign_in_again(&broker, ACCOUNT);
     let shared = Arc::new(Shared {
-        deployment: std::sync::Mutex::new(
+        personal_connections: Mutex::new(ComputerAccess::fixture(host)),
+        deployment: po_client::application::deployment::DeploymentMonitor::fixture(
             po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
         ),
         broker,
@@ -38,13 +38,6 @@ fn phone(host: Arc<Fake>) -> Mobile {
         files: Mutex::default(),
         agents: agents::AgentsCore::new(Pace::FAST),
     });
-    let access = Access {
-        client: agents::capture_access(&shared).unwrap().client,
-        servers: ServerConnections::new(host),
-    };
-    shared
-        .agents
-        .set_access_provider(Arc::new(move || Some(access.clone())));
     Mobile { shared }
 }
 
@@ -433,4 +426,30 @@ fn a_new_folder_revision_cannot_reuse_a_previous_mobile_handle() {
             .is_ok()
     );
     assert!(cloud.tunnels.lock().unwrap().is_empty());
+}
+
+#[test]
+fn deployment_can_withdraw_either_directory_without_retiring_the_other_pool() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = fake(po_platform::platform::paths::canonical_user_path(dir.path()).unwrap());
+    let mobile = phone(host);
+    let shared = &mobile.shared;
+    let mut flags = shared.capabilities();
+    flags.cloud_computers = false;
+    shared.deployment.set_fixture(flags);
+    assert!(agents::capture_access(shared).is_none());
+    let computers = runtime::get().block_on(mobile.personal_computers()).unwrap();
+    let folder = computers[0].folders[0].handle.clone();
+    assert!(runtime::get().block_on(folder.clone().list_files(String::new())).is_ok());
+
+    flags.cloud_computers = true;
+    shared.deployment.set_fixture(flags);
+    let cloud = agents::capture_access(shared).unwrap().servers;
+    flags.personal_computers = false;
+    shared.deployment.set_fixture(flags);
+    assert!(mobile.machine_snapshot().personal.is_empty());
+    assert!(runtime::get().block_on(folder.list_files(String::new())).is_err());
+    mobile.refresh_personal();
+    assert!(Arc::ptr_eq(&cloud, &agents::capture_access(shared).unwrap().servers));
+    assert!(shared.personal_connections.lock().unwrap().binding().is_none());
 }

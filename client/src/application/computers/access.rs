@@ -12,9 +12,19 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct ComputerAccess {
     login: Option<(Binding, Arc<ServerConnections>)>,
+    #[cfg(any(test, feature = "test-support"))]
+    fixture: Option<Arc<dyn crate::cloud_access::gateway::AccessGateway>>,
 }
 
 impl ComputerAccess {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fixture(gateway: Arc<dyn crate::cloud_access::gateway::AccessGateway>) -> Self {
+        Self {
+            login: None,
+            fixture: Some(gateway),
+        }
+    }
+
     pub fn binding(&self) -> Option<&Binding> {
         self.login.as_ref().map(|(owner, _)| owner)
     }
@@ -41,7 +51,10 @@ impl ComputerAccess {
             binding: binding.clone(),
             cancel: cancel.clone(),
         };
-        let servers = ServerConnections::scoped(Arc::new(gateway), cancel);
+        let gateway: Arc<dyn crate::cloud_access::gateway::AccessGateway> = Arc::new(gateway);
+        #[cfg(any(test, feature = "test-support"))]
+        let gateway = self.fixture.clone().unwrap_or(gateway);
+        let servers = ServerConnections::scoped(gateway, cancel);
         self.login = Some((binding.clone(), servers.clone()));
         Some(servers)
     }

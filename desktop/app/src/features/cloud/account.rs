@@ -7,7 +7,7 @@
 //! other module names the global.
 use gpui::*;
 pub use po_client::cloud_access::account::Status;
-use po_client::cloud_access::account::deployment::DeploymentCapabilities;
+use po_client::application::deployment::{DeploymentCapabilities, DeploymentMonitor, DeploymentStatus};
 use po_client::cloud_access::account::{Broker, Environment, Error, Snapshot};
 use std::sync::Arc;
 
@@ -15,7 +15,7 @@ struct CloudAccountService(Entity<CloudAccount>);
 impl Global for CloudAccountService {}
 pub struct CloudAccount {
     pub snapshot: Option<Snapshot>,
-    capabilities: DeploymentCapabilities,
+    deployment: Option<DeploymentMonitor>,
     pub unavailable: Option<Error>,
     broker: Option<Arc<Broker>>,
     pub closing: bool,
@@ -25,18 +25,17 @@ pub struct CloudAccount {
 impl CloudAccount {
     fn new(enabled: bool, cx: &mut Context<Self>) -> Self {
         let configured = if enabled {
-            Environment::configured()
-                .and_then(|env| Broker::native(env.clone()).map(|pair| (env, pair)))
+            Environment::configured().and_then(Broker::native)
         } else {
             Err(Error::Unsupported)
         };
-        let (environment, (broker, browser)) = match configured {
+        let (broker, browser) = match configured {
             Ok(value) => value,
             Err(error) => {
                 return Self {
                     snapshot: None,
                     unavailable: Some(error),
-                    capabilities: DeploymentCapabilities::LOCAL,
+                    deployment: None,
                     broker: None,
                     closing: false,
                     close_ready: true,
@@ -44,38 +43,26 @@ impl CloudAccount {
                 };
             }
         };
-        let mut account = Self::attach(broker, browser, cx);
-        account.capabilities = environment.initial_capabilities();
+        let monitor = DeploymentMonitor::start(&broker);
+        let mut capabilities = monitor.subscribe();
         cx.spawn(async move |this, cx| {
-            // A disconnected launch must recover without forcing sign-out.
-            for delay in [0, 5, 30, 120] {
-                if delay > 0 {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_secs(delay))
-                        .await;
-                }
-                let env = environment.clone();
-                let result = cx
-                    .background_executor()
-                    .spawn(async move { env.discover_capabilities() })
-                    .await;
-                if let Ok(flags) = result {
-                    let _ = this.update(cx, |account, cx| {
-                        if flags != account.capabilities {
-                            account.capabilities = flags;
-                            cx.notify();
-                        }
-                    });
+            let mut previous = (None, DeploymentStatus::default());
+            while capabilities.changed().await.is_ok() {
+                let next = capabilities.borrow_and_update().clone();
+                if next != previous && this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
+                previous = next;
             }
         })
         .detach();
-        account
+        Self::attach(broker, browser, monitor, cx)
     }
+
     fn attach(
         broker: Arc<Broker>,
         browser: async_channel::Receiver<po_client::cloud_access::account::BrowserEvent>,
+        monitor: DeploymentMonitor,
         cx: &mut Context<Self>,
     ) -> Self {
         let updates = broker.subscribe();
@@ -84,13 +71,14 @@ impl CloudAccount {
         if updates.borrow().status == Status::SignedOut {
             broker.restore();
         }
-        Self::observe_broker(broker, browser, updates, cx)
+        Self::observe_broker(broker, browser, updates, monitor, cx)
     }
 
     fn observe_broker(
         broker: Arc<Broker>,
         browser: async_channel::Receiver<po_client::cloud_access::account::BrowserEvent>,
         mut updates: tokio::sync::watch::Receiver<Snapshot>,
+        monitor: DeploymentMonitor,
         cx: &mut Context<Self>,
     ) -> Self {
         let snapshot = Some(updates.borrow_and_update().clone());
@@ -155,7 +143,7 @@ impl CloudAccount {
         Self {
             snapshot,
             unavailable: None,
-            capabilities: DeploymentCapabilities::LEGACY,
+            deployment: Some(monitor),
             broker: Some(broker),
             closing: false,
             close_ready: false,
@@ -251,11 +239,32 @@ pub fn available(cx: &App) -> bool {
     cx.has_global::<CloudAccountService>()
 }
 /// Public deployment limits only. User preferences and server ACLs still apply.
-pub fn capabilities(cx: &App) -> DeploymentCapabilities {
+pub fn deployment(cx: &App) -> DeploymentStatus {
     account(cx)
-        .map(|account| account.read(cx).capabilities)
-        .unwrap_or(DeploymentCapabilities::LEGACY)
+        .and_then(|a| a.read(cx).deployment.as_ref().map(DeploymentMonitor::current))
+        .unwrap_or_default()
 }
+
+pub fn capabilities(cx: &App) -> DeploymentCapabilities {
+    deployment(cx).capabilities()
+}
+
+pub fn foreground(cx: &App) {
+    if let Some(account) = account(cx)
+        && let Some(monitor) = &account.read(cx).deployment
+    {
+        monitor.foreground();
+    }
+}
+
+pub fn retry_deployment(cx: &App) {
+    if let Some(account) = account(cx)
+        && let Some(monitor) = &account.read(cx).deployment
+    {
+        monitor.refresh();
+    }
+}
+
 /// The account's public snapshot, once the Broker has reported one.
 pub fn snapshot(cx: &App) -> Option<Snapshot> {
     cx.try_global::<CloudAccountService>()?
@@ -303,7 +312,7 @@ pub fn install_fixture(
     browser: async_channel::Receiver<po_client::cloud_access::account::BrowserEvent>,
     cx: &mut App,
 ) -> Entity<CloudAccount> {
-    let account = cx.new(|cx| CloudAccount::attach(broker, browser, cx));
+    let account = cx.new(|cx| CloudAccount::attach(broker, browser, DeploymentMonitor::fixture(DeploymentCapabilities::LEGACY), cx));
     cx.set_global(CloudAccountService(account.clone()));
     account
 }
@@ -446,7 +455,7 @@ pub fn prepare_close(cx: &mut App) -> Result<bool, Error> {
 pub fn install_offline(cx: &mut App) {
     let model = cx.new(|_| CloudAccount {
         snapshot: None,
-        capabilities: DeploymentCapabilities::LEGACY,
+        deployment: Some(DeploymentMonitor::fixture(DeploymentCapabilities::LEGACY)),
         unavailable: None,
         broker: None,
         closing: false,

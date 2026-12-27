@@ -1,22 +1,36 @@
 import type { DeploymentSnapshot } from '@/lib/deployment';
-import { loadClient } from '../bindings/runtime';
+import { loadClient, loadedClient } from '../bindings/runtime';
 import { publicData } from '../cloud_access/api';
 
 export type DirectoryState = 'loading' | 'unavailable' | 'disabled' | 'ready' | 'stale';
 
-export async function refreshDeployment(published = false): Promise<DeploymentSnapshot> {
-  const document = await publicData(['deployment.read']);
+// The browser sends neither credentials nor an API origin. Next projects
+// the configured upstream. Rust validates the projection and any transition.
+export async function refreshDeployment(previous?: DeploymentSnapshot | null): Promise<DeploymentSnapshot> {
   const client = await loadClient();
-  const projection = client.read_deployment_snapshot(JSON.stringify(document));
+  let raw = '';
+  let status = 200;
+  try {
+    raw = JSON.stringify(await publicData(['deployment.read']));
+  } catch (error) {
+    const code = (error as { status?: number } | null)?.status;
+    if (!code) throw error;
+    status = code;
+  }
+  const projection = client.read_deployment_snapshot(previous ? JSON.stringify(previous) : '', status, raw);
   if (!projection) throw new Error('Deployment configuration unavailable');
-  const next: DeploymentSnapshot = JSON.parse(projection);
-  // A later 404 must not undo explicit restrictions already received by this client.
-  if (published && next.source === 'legacy') throw new Error('Deployment configuration missing');
-  return next;
+  return JSON.parse(projection);
+}
+
+// No policy is synthesized while the module itself is unavailable. The
+// cache's ordinary retry interval governs the module-load retry.
+export function deploymentRetryDelay(attempt: number) {
+  return loadedClient()?.deployment_retry_after_ms(attempt);
 }
 
 export function directoryState(snapshot: DeploymentSnapshot | undefined, failed: boolean): DirectoryState {
   if (!snapshot) return failed ? 'unavailable' : 'loading';
+  if (snapshot.source === 'denied') return 'unavailable';
   if (failed) return 'stale';
   return snapshot.directories === 'disabled' ? 'disabled' : 'ready';
 }

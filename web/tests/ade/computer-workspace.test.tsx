@@ -1,8 +1,9 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { AdeLibraryStore } from '@/features/ade/store/libraryStore';
 import { mocks, host, mockPersonalComputers } from './shellFixtures';
+import { render } from './renderWithDeployment';
 import { session } from '../agent/fixtures';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import { setLeftSidebarLayout } from '@/lib/workspacePreferences';
