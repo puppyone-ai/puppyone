@@ -626,8 +626,7 @@ impl AgentSidebar {
             .into_any_element()
     }
 
-    /// One disclosure control for path groups and saved groups. Its hit area
-    /// stays in the layout when the pointer leaves the heading.
+    /// Keep the fold state visible even when the pointer leaves the heading.
     pub(super) fn group_disclosure(
         group: SharedString,
         label: impl Into<SharedString>,
@@ -640,9 +639,6 @@ impl AgentSidebar {
             .accessibility_label(label)
             .aria_expanded(!folded)
             .flex_shrink_0()
-            .opacity(0.)
-            .group_hover(group, |s| s.opacity(1.))
-            .focus_visible(|s| s.opacity(1.))
             .child(
                 Icon::new("chevron-right")
                     .rotate(frame.openness * std::f32::consts::FRAC_PI_2)
@@ -779,9 +775,9 @@ impl AgentSidebar {
             .w_full()
             .pt(px(top))
             .child(
-                row.child(label)
+                row.children(chevron)
+                    .child(label)
                     .children(inline_count)
-                    .children(chevron)
                     .child(div().flex_1())
                     .children(trailing)
                     .when(
