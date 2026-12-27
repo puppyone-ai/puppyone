@@ -112,6 +112,15 @@ impl Account {
             Err((status, text))
         }
     }
+    fn inventory(&self) -> Result<Value, ServerError> {
+        let request = crate::cloud_access::devices::inventory_request();
+        self.blocking(request.method.as_str(), &request.path, request.body)
+            .map_err(|(status, _)| ServerError {
+                status,
+                ..ServerError::new("directory_unavailable")
+            })
+    }
+
     fn blocking(
         &self,
         method: &str,
@@ -177,8 +186,10 @@ impl Drop for TestDevice {
 
 impl Access {
     fn registered() -> (Self, TestDevice) {
-        // Revoking a device retires its session. Each computer signs in separately.
-        let account = Arc::new(Account::sign_in());
+        Self::register(Arc::new(Account::sign_in()))
+    }
+
+    fn register(account: Arc<Account>) -> (Self, TestDevice) {
         let directory = tempfile::tempdir().unwrap();
         let identity = DeviceIdentity::new(
             directory.path().join("access.json"),
@@ -248,12 +259,7 @@ impl AccessGateway for Access {
             })
     }
     fn catalog(&self) -> Result<Value, ServerError> {
-        self.account
-            .blocking("GET", "/hosts", None)
-            .map_err(|(s, _)| ServerError {
-                status: s,
-                ..ServerError::new("folder_unavailable")
-            })
+        self.account.inventory()
     }
     fn certificate(&self, device: &str, public_key: &str) -> Result<Value, ServerError> {
         let path = format!("/hosts/devices/{device}/ssh-certificate");
@@ -382,6 +388,32 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
         }
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        use crate::application::computers::{PeerPresence, directory::ComputerDirectory, parse_catalog};
+
+        // B is signed in independently but has no registration, no keys, no
+        // shared directory and no local Server. A can still be discovered.
+        let controller = Arc::new(Account::sign_in());
+        let mut directory = ComputerDirectory::default();
+        let mut observe = |presence, folder: Option<&str>| {
+            let ticket = directory.begin().unwrap();
+            let devices = parse_catalog(&controller.inventory().unwrap()).unwrap();
+            assert_eq!(directory.finish(ticket, Ok(devices)), Some(false));
+            let peer = directory
+                .peers()
+                .find(|p| p.device.registration() == owner.device_id)
+                .expect("A must appear before B enables local access");
+            assert_eq!(peer.presence, presence);
+            assert_eq!(peer.reachable(), presence == PeerPresence::Online);
+            match folder {
+                None => assert!(peer.paths.is_empty()),
+                Some(id) => assert!(peer.paths.iter().any(|path| path.id == id)),
+            }
+        };
+        observe(PeerPresence::Offline, None);
+        step(
+            "B sees offline A with neither computer sharing folders",
+            started,
+        );
         let shared = host
             .registry_register(&owner.device_id, &folder, "accept-notes", true)
             .unwrap();
@@ -391,8 +423,10 @@ fn two_computers_share_a_folder_through_the_real_cloud() {
             host.status()["state"] == State::Online.as_str()
         });
         step("A online", started);
-        // Computer B: the access side.
-        let (access, _device) = Access::registered();
+        observe(PeerPresence::Online, Some(&folder_id));
+        step("B sees A online without registering this computer", started);
+        // Keep the subsequent compatibility test for a registered desktop.
+        let (access, _device) = Access::register(controller);
         let servers = ServerConnections::new(Arc::new(access));
         let devices = runtime().block_on(servers.catalog()).unwrap();
         let device = devices
