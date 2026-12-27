@@ -2,8 +2,8 @@
 //! leases. No login credentials, tokens or tool arguments live in the index.
 use super::{ComputerShell, Target, invoke};
 use crate::agent::contract::session_port::ComputerReferences;
-use crate::platform::process::{COMPUTER_CONTEXT_ENV, MANAGED_AGENT_ENV};
 use crate::application::computers::Device;
+use crate::platform::process::{COMPUTER_CONTEXT_ENV, MANAGED_AGENT_ENV};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
@@ -12,7 +12,7 @@ use std::{
 
 pub use crate::platform::computer_context::ChatSession;
 use crate::platform::computer_context::{INDEX, PREFIX};
-const UNAVAILABLE: &str = "No active Computer CLI context. No command was sent.";
+const UNAVAILABLE: &str = "No active PuppyOne CLI context. No command was sent.";
 
 pub struct Managed(Option<ComputerReferences>);
 
@@ -78,12 +78,26 @@ impl Managed {
             .map_err(|e| e.to_string())
     }
 
+    pub async fn inspect(&self, alias: &str) -> Result<Listing, String> {
+        self.list_selected(Some(alias))
+            .await?
+            .pop()
+            .ok_or_else(|| "Computer not selected for this chat.".into())
+    }
+
     pub async fn list(&self) -> Result<Vec<Listing>, String> {
+        self.list_selected(None).await
+    }
+
+    async fn list_selected(&self, alias: Option<&str>) -> Result<Vec<Listing>, String> {
         let Some(refs) = &self.0 else {
             return Ok(vec![]);
         };
         let mut rows = Vec::new();
         for r in refs.entries() {
+            if alias.is_some_and(|name| name != r.alias) {
+                continue;
+            }
             let mut buf = Vec::new();
             let mut err = Vec::new();
             let path = Path::new(&r.endpoint);
@@ -123,13 +137,7 @@ impl Listing {
             "linux" => "Linux",
             _ => "Unknown",
         };
-        let shell = match shell {
-            ComputerShell::Project => "sh",
-            ComputerShell::PowerShell => "PowerShell",
-            ComputerShell::Posix if os == "macOS" => "zsh",
-            ComputerShell::Posix => "sh",
-            ComputerShell::Multiple => "varies",
-        };
+        let shell = super::super::shell_name(platform, shell);
         Self {
             name: name.into(),
             os: os.into(),

@@ -182,7 +182,7 @@ pub fn caller_headers_for_account(
     };
     let name = crate::platform::environment::hostname();
     let name = if name.trim().is_empty() { "PuppyOne" } else { &name };
-    let cli_name = broker.computer_profile().map(|_| format!("{name} (Computer CLI)"));
+    let cli_name = broker.computer_profile().map(|_| format!("{name} (PuppyOne CLI)"));
     let name = cli_name.as_deref().unwrap_or(name);
     let mut refused = None;
     let owner = identity.register_client(&binding.user, name, platform, |body| {

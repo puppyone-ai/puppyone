@@ -621,7 +621,7 @@ pub fn run_chat_shell_command(
 ) -> Result<Vec<u8>, String> {
     let path = super::environment::search_path();
     let path = if computer_context.is_some() {
-        super::environment::computer_cli_path(&path).ok_or("Computer CLI unavailable")?
+        super::environment::computer_cli_path(&path).ok_or("PuppyOne CLI unavailable")?
     } else {
         path
     };

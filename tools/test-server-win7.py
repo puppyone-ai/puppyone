@@ -19,9 +19,9 @@ def verify(reply, marker):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("device", type=uuid.UUID, help="Exact personal Machine ID from computer ls")
+    parser.add_argument("device", type=uuid.UUID, help="Exact personal Machine ID from puppyone ls")
     parser.add_argument("output", type=Path, help="New PNG path on the controlling computer")
-    parser.add_argument("--computer", default="computer", help="PuppyOne Computer CLI executable")
+    parser.add_argument("--computer", default="puppyone", help="PuppyOne CLI executable")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("Choose a new output file")
@@ -29,7 +29,7 @@ def main():
     marker = "PuppyOne" + secrets.token_hex(6)
     script = probe.read_text(encoding="utf-8").replace("MARKER", marker)
     # Retain terminal stdin/stderr for the normal target and approval prompts.
-    result = subprocess.run([args.computer, "execute", str(args.device), script],
+    result = subprocess.run([args.computer, f"@{args.device}", "execute", script],
                             check=True, stdout=subprocess.PIPE)
     image = verify(result.stdout, marker)
     with args.output.open("xb") as file:

@@ -261,6 +261,9 @@ async fn chat_cli_lists_only_live_selections_and_never_borrows_another_chats_lea
     for hidden in ["po-turn-", "endpoint", "token", "registration", FOLDER] {
         assert!(!rendered.contains(hidden));
     }
+    assert!(load(&b).inspect("CNM").await.is_err());
+    assert!(load(&b).inspect("Ding").await.unwrap().id.is_none());
+    assert!(cloud.tunnels.lock().unwrap().is_empty());
     let rows = load(&b).list().await.unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].name, "Ding");

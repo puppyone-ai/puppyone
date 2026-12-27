@@ -1926,12 +1926,12 @@ fn computer_cli_uses_the_normal_shell_without_installing_a_second_tool() {
             assert!(config.get(key).is_none());
         }
         adapter
-            .start_turn(command(json!({"prompt":"computer execute CNM 'hostname'"})))
+            .start_turn(command(json!({"prompt":"puppyone '@CNM' execute 'hostname'"})))
             .await
             .unwrap();
         let first = &connection.requests_of("turn/start")[0];
         assert!(first.get("approvalPolicy").is_none());
-        assert!(first["input"].to_string().contains("computer execute CNM"));
+        assert!(first["input"].to_string().contains("puppyone '@CNM' execute"));
         adapter.dispose().await.unwrap();
     });
 }

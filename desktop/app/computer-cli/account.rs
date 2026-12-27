@@ -1,10 +1,12 @@
 use super::Action;
-use po_platform::platform::{desktop, fs};
 use po_client::{
     application::computers::access::ComputerAccess,
-    cloud_access::account::{Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities},
+    cloud_access::account::{
+        Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities,
+    },
     server_access::connections::ServerConnections,
 };
+use po_platform::platform::{desktop, fs};
 use std::{
     fs::{File, TryLockError},
     io::{Read, Write},
@@ -147,7 +149,7 @@ impl Session {
             if let Some(error) = result.error {
                 return Err(error.to_string());
             }
-            eprintln!("Signed out of Computer CLI.");
+            eprintln!("Signed out of PuppyOne CLI.");
             return Ok(None);
         }
         if matches!(action, Action::Login) && state.status == Status::SignedOut {
@@ -160,7 +162,15 @@ impl Session {
         let account = state
             .account
             .filter(|_| state.status == Status::Authenticated)
-            .ok_or("Run 'computer login' to sign in.")?;
+            .ok_or("not_authenticated: Run 'puppyone login' to sign in.")?;
+        if let Action::Whoami { json } = action {
+            if json {
+                println!("{}", serde_json::json!({"email": account.email}));
+            } else {
+                println!("{:?}", account.email);
+            }
+            return Ok(None);
+        }
         if matches!(action, Action::Login) {
             eprintln!("Signed in as {:?}.", account.email);
             return Ok(None);
@@ -172,7 +182,9 @@ impl Session {
             .await
             .map_err(|_| "Could not read deployment capabilities.".to_string())?;
         if !caps.personal_computers {
-            return Err("Personal computers are unavailable on this deployment.".into());
+            return Err(
+                "unavailable: Personal computers are unavailable on this deployment.".into(),
+            );
         }
         self.id = Some(self.generation.current().map_err(|e| e.to_string())?);
         self.broker
