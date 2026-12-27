@@ -249,21 +249,31 @@ async fn personal_session(access: Access, expected: (u32, u32)) {
         }
     }
     let first = start.elapsed();
-    let dims = match slot.take().unwrap() {
+    let dimensions = |payload| match payload {
         FramePayload::Cpu(frame) => (frame.width, frame.height),
         #[cfg(target_os = "macos")]
         FramePayload::Hardware(pixel) => pixel.dims(),
     };
+    let dims = dimensions(slot.take().unwrap());
     assert_eq!(dims, expected);
     eprintln!("first personal frame {dims:?} in {first:?}");
     // A view-only peer refuses control without tearing down the picture.
     for enabled in [true, false] {
         cmd.send(ScreenCommand::Control(enabled)).await.unwrap();
-        timeout(Duration::from_secs(3), wake.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(slot.take().is_some());
+        // A publish can replace the frame after recv but before take. Its
+        // queued wake then has no payload. As in the view, wait for a real
+        // frame, keeping a single deadline over all coalesced notifications.
+        let next = timeout(Duration::from_secs(3), async {
+            loop {
+                wake.recv().await.expect("frame channel closed");
+                if let Some(frame) = slot.take() {
+                    break dimensions(frame);
+                }
+            }
+        })
+        .await
+        .expect("no frame after the control request");
+        assert_eq!(next, expected);
         assert!(!client.is_finished());
     }
     // The sender and receiver measure separate parts of the pipeline.
