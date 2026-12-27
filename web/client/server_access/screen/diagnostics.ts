@@ -11,6 +11,9 @@ export interface ScreenDiagnostics {
   inputRttMs?: number;
   videoWidth?: number;
   videoHeight?: number;
+  /** Device pixels occupied by an aspect-fit video, excluding letterboxing. */
+  paintWidth?: number;
+  paintHeight?: number;
   receivedKbps?: number;
   decodedFps?: number;
   decodeUs?: number;

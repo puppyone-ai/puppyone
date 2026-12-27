@@ -7,6 +7,8 @@ function setup(enabled = true) {
   const dc = { readyState: 'open', bufferedAmount: 0, send: vi.fn(), onmessage: null as ((e: { data: string }) => void) | null };
   const video = {
     videoWidth: 1920, videoHeight: 1246, currentTime: 0,
+    ownerDocument: { defaultView: { devicePixelRatio: 2 } },
+    getBoundingClientRect: vi.fn(() => ({ width: 960, height: 960 })),
     requestVideoFrameCallback: vi.fn((_callback: () => void) => 17), cancelVideoFrameCallback: vi.fn(),
   };
   const peer = { getStats: vi.fn(async (): Promise<unknown> => new Map()) };
@@ -72,6 +74,7 @@ describe('screen measurements shared by Cloud and personal displays', () => {
     const off = setup(false);
     off.measurements.observeVideo();
     expect(off.dc.onmessage).toBeNull();
+    expect(off.video.getBoundingClientRect).not.toHaveBeenCalled();
     expect(off.video.requestVideoFrameCallback).not.toHaveBeenCalled();
     off.measurements.close();
     sessionStorage.setItem('puppyone.screen.diagnostics', '1');
@@ -85,7 +88,12 @@ describe('screen measurements shared by Cloud and personal displays', () => {
     callback(); // New frame callbacks can have the same rounded currentTime.
     active.send({ ...report, credentials: 'sensitive' });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(info).toHaveBeenCalledWith('screen.webrtc.sample', expect.objectContaining({ fps: 2, firstFrameMs: 1100 }));
+    expect(info).toHaveBeenCalledWith('screen.webrtc.sample', expect.objectContaining({
+      fps: 2, firstFrameMs: 1100, paintWidth: 1920, paintHeight: 1246,
+    }));
+    active.video.getBoundingClientRect.mockReturnValue({ width: 0, height: 0 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(info.mock.calls.at(-1)?.[1].paintWidth).toBeUndefined();
     expect(JSON.stringify(info.mock.calls)).not.toContain('sensitive');
     active.measurements.close();
     expect(active.video.cancelVideoFrameCallback).toHaveBeenCalledWith(17);

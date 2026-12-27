@@ -1,3 +1,4 @@
+import { waitForPicture } from './videoFrames';
 import { ScreenMeasurements } from './measurements';
 import { createPeer } from '../../browser/realtime';
 import type { DisplaySelection } from '@/packages/client-wasm/client_core';
@@ -22,6 +23,7 @@ export type Callbacks = {
   stage: (value: 'signaling' | 'relay' | 'video') => void;
   fail: (code: string) => void;
   blocked: () => void;
+  playing: () => void;
   // null means the Server only granted viewing. undefined suspends an existing lease.
   input?: (channel: RTCDataChannel | null | undefined) => void;
 };
@@ -29,7 +31,7 @@ export type Callbacks = {
 // The shared client selects the monitor and confirms the authenticated receipt.
 // Negotiating a control-capable lease does not enable input until the user explicitly takes control of a live frame.
 export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSignal, display: string,
-  { stage, fail, blocked, input: onInput, inventory, opened, parent, allowControl = true }: Callbacks) {
+  { stage, fail, blocked, playing, input: onInput, inventory, opened, parent, allowControl = true }: Callbacks) {
   let peer: RTCPeerConnection | undefined;
   let selection: DisplaySelection | undefined;
   let allowed = false;
@@ -68,13 +70,14 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
     const measurements = new ScreenMeasurements(pc, input, video);
     let cancelStartup: (() => void) | undefined;
     let published = false;
+    let firstPicture = false;
     signal.addEventListener('abort', () => {
       cancelStartup?.();
       measurements.close();
     }, { once: true });
     const ready = () => {
       if (signal.aborted || input.readyState !== 'open') return;
-      cancelStartup ??= recoverFirstPicture(input, () => signal.aborted || (video.videoWidth > 0 && video.readyState >= 2));
+      cancelStartup ??= recoverFirstPicture(input, () => signal.aborted || firstPicture);
       if (allowed && !published && pc.connectionState === 'connected') {
         published = true;
         onInput?.(input);
@@ -84,7 +87,12 @@ export function viewer(ws: WebSocket, video: HTMLVideoElement, signal: AbortSign
     input.onclose = input.onerror = () => { if (!signal.aborted) fail('closed'); };
     pc.ontrack = event => {
       if (signal.aborted) return;
-      video.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+      const stream = event.streams[0] ?? new MediaStream([event.track]);
+      video.srcObject = stream;
+      waitForPicture(video, stream, signal, () => {
+        firstPicture = true;
+        playing();
+      });
       video.muted = true;
       measurements.observeVideo();
       void video.play().catch(error => {

@@ -13,7 +13,6 @@ export type ScreenMode = 'pending' | 'view' | 'ready' | 'active';
 export type ScreenTarget = { caller: Caller; registration: string; allowControl?: boolean };
 type Options = Omit<Callbacks, 'input' | 'allowControl'> & {
   control: (mode: ScreenMode, value?: ScreenControl) => void;
-  playing: () => void;
 };
 
 const deadline = { signaling: 20000, relay: 65000, video: 15000 } as const;
@@ -44,7 +43,6 @@ export function openScreen(
     const controller = new AbortController();
     const signal = AbortSignal.any([lifetime, controller.signal]);
     let admitted = false;
-    let frame: number | undefined;
     let visible = false;
     let alternatives = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -90,20 +88,14 @@ export function openScreen(
 
     function stage(key: keyof typeof deadline) {
       if (signal.aborted || visible) return;
-      if (key === 'relay') {
-        // Only listen for frames after this attempt's grant. A late playing
-        // event from a retired stream must not reset the recovery budget.
-        admitted = true;
-        frame = video.requestVideoFrameCallback?.(playing);
-        if (frame === undefined) video.onplaying = playing;
-      }
+      if (key === 'relay') admitted = true;
       clearTimeout(timer);
       timer = setTimeout(() => fail(key), deadline[key]);
       options.stage(key);
     }
 
     function playing() {
-      if (signal.aborted || visible || !video.videoWidth) return;
+      if (signal.aborted || visible || !admitted) return;
       clearTimeout(timer);
       busyRetries = 0;
       visible = true;
@@ -113,8 +105,6 @@ export function openScreen(
 
     signal.addEventListener('abort', () => {
       clearTimeout(timer);
-      if (frame !== undefined) video.cancelVideoFrameCallback(frame);
-      video.onplaying = null;
       input(undefined);
       if (!cancelled.aborted) options.control('pending');
     }, { once: true });
@@ -125,7 +115,7 @@ export function openScreen(
       const ws = await openServerRelay(caller, 'screen', registration, signal);
       if (signal.aborted) return;
       attachViewer(ws, video, signal, pinned, {
-        ...options, allowControl, stage, fail, input,
+        ...options, allowControl, stage, fail, input, playing,
         blocked() {
           if (signal.aborted || visible) return;
           clearTimeout(timer);

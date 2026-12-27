@@ -12,7 +12,7 @@ function connect(display = '', parent?: string, allowControl = true) {
   const fail = vi.fn();
   const dc = { readyState: 'open', send: vi.fn(), onopen() {}, onclose() {} };
   const pc = {
-    connectionState: 'connecting', onconnectionstatechange() {},
+    connectionState: 'connecting', onconnectionstatechange() {}, ontrack(_event: { streams: object[] }) {},
     addTransceiver: vi.fn(), createDataChannel: () => dc,
     createOffer: async () => ({ sdp: 'offer' }), setLocalDescription: vi.fn(),
     setRemoteDescription: vi.fn(), addIceCandidate, close,
@@ -25,14 +25,21 @@ function connect(display = '', parent?: string, allowControl = true) {
       return pc;
     }
   });
+  const playing = vi.fn();
+  const video = {
+    videoWidth: 1920, videoHeight: 1080, readyState: 4, // stale dimensions from a previous display
+    srcObject: null as object | null, play: vi.fn(async () => {}),
+    requestVideoFrameCallback: vi.fn((_frame: () => void) => 17), cancelVideoFrameCallback: vi.fn(),
+  };
+  const track = () => pc.ontrack({ streams: [{}] });
   const socket = { send, readyState: WebSocket.OPEN } as unknown as WebSocket;
-  const receive = viewer(socket, {} as HTMLVideoElement, controller.signal, display, {
-    opened, parent, allowControl,
+  const receive = viewer(socket, video as unknown as HTMLVideoElement, controller.signal, display, {
+    opened, parent, allowControl, playing,
     stage: vi.fn(), blocked: vi.fn(), fail, input,
   });
   const sent = () => send.mock.calls.map(([value]) => JSON.parse(value));
   const start = () => receive({ type: 'session', ice_servers: [{ urls: 'turns:example.invalid' }] });
-  return { receive, sent, start, pc, controller, input, dc, fail, opened };
+  return { receive, sent, start, pc, controller, input, dc, fail, opened, video, track, playing };
 }
 
 describe('personal screen admission and relay startup', () => {
@@ -53,6 +60,43 @@ describe('personal screen admission and relay startup', () => {
     expect(pc.addIceCandidate).toHaveBeenCalledWith(expect.objectContaining({ candidate: 'remote' }));
     controller.abort();
     expect(pc.close).toHaveBeenCalledOnce();
+  });
+
+  it('ignores old dimensions and requests recovery until this track presents its own picture', async () => {
+    vi.useFakeTimers();
+    const c = connect();
+    await c.receive({ type: 'displays', ticket: 'token', displays: [{ id: 'one' }] });
+    await c.start();
+    c.dc.onopen();
+    expect(c.video.requestVideoFrameCallback).not.toHaveBeenCalled();
+    c.track();
+    await vi.advanceTimersByTimeAsync(410);
+    expect(c.playing).not.toHaveBeenCalled();
+    expect(c.dc.send).toHaveBeenCalledWith('{"t":"pli"}');
+    const frame = c.video.requestVideoFrameCallback.mock.calls[0][0];
+    frame();
+    frame();
+    expect(c.playing).toHaveBeenCalledOnce();
+    c.controller.abort();
+  });
+
+  it.each([true, false])('cancels recovery only after a live first picture or teardown (aborted=%s)', async aborted => {
+    vi.useFakeTimers();
+    const c = connect();
+    await c.receive({ type: 'displays', ticket: 'token', displays: [{ id: 'one' }] });
+    await c.start();
+    c.dc.onopen();
+    c.track();
+    const frame = c.video.requestVideoFrameCallback.mock.calls[0][0];
+    if (aborted) {
+      c.controller.abort();
+      expect(c.video.cancelVideoFrameCallback).toHaveBeenCalledWith(17);
+    }
+    frame();
+    await vi.advanceTimersByTimeAsync(410);
+    expect(c.playing).toHaveBeenCalledTimes(aborted ? 0 : 1);
+    expect(c.dc.send).not.toHaveBeenCalled();
+    c.controller.abort();
   });
 
   it('negotiates only the granted capability and leaves control off until explicit activation', async () => {

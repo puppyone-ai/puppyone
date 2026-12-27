@@ -28,3 +28,27 @@ export function observeVideoFrames(video: HTMLVideoElement, frame: () => void) {
     else cancelAnimationFrame(handle);
   };
 }
+
+/** Install after attaching this peer's track. An old video's dimensions or
+ * readyState alone must never enable control or suppress a recovery request. */
+export function waitForPicture(video: HTMLVideoElement, stream: MediaStream, signal: AbortSignal, ready: () => void) {
+  let stop: () => void;
+  const cancel = () => {
+    stop();
+    signal.removeEventListener('abort', cancel);
+  };
+  const frame = () => {
+    if (signal.aborted || video.srcObject !== stream || !video.videoWidth || !video.videoHeight) return;
+    cancel();
+    ready();
+  };
+  if (typeof video.requestVideoFrameCallback === 'function' && typeof video.cancelVideoFrameCallback === 'function') {
+    stop = observeVideoFrames(video, frame);
+  } else {
+    // A playing event on the newly attached stream is stronger than a
+    // requestAnimationFrame tick with the previous stream's dimensions.
+    video.addEventListener('playing', frame);
+    stop = () => video.removeEventListener('playing', frame);
+  }
+  signal.addEventListener('abort', cancel, { once: true });
+}

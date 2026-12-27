@@ -1,3 +1,4 @@
+import { fitRect } from './keys';
 import { observeVideoFrames } from './videoFrames';
 import { channelReport, type ScreenDiagnostics } from './diagnostics';
 
@@ -98,6 +99,17 @@ export class ScreenMeasurements {
       fps: Math.round(this.frames * 1000 / Math.max(1, now - this.since)), rttMs: null,
       videoWidth: this.video.videoWidth, videoHeight: this.video.videoHeight, firstFrameMs: this.firstFrameMs,
     };
+    // Personal screens are presented in this element. The hidden decoder
+    // behind the Cloud canvas has no on-screen bounds to report.
+    if (this.stopFrames && this.trace) {
+      const { width, height } = this.video.getBoundingClientRect();
+      const fit = fitRect(width, height, this.video.videoWidth, this.video.videoHeight);
+      const scale = this.video.ownerDocument.defaultView?.devicePixelRatio;
+      if (fit && scale && Number.isFinite(scale) && scale > 0) {
+        stats.paintWidth = Math.round(fit.width * scale);
+        stats.paintHeight = Math.round(fit.height * scale);
+      }
+    }
     this.frames = 0;
     this.since = now;
     try {
