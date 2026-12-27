@@ -212,3 +212,31 @@ fn response_creation_and_retry_are_local_to_the_directory_which_started_them() {
     assert!(left.rows().is_empty());
     assert!(left.lease("").is_none());
 }
+
+#[test]
+fn a_completed_creation_cannot_publish_from_a_cached_or_replaced_membership() {
+    for recover in [false, true] {
+        let (broker, login, membership, _) = setup();
+        let mut directory = CloudDirectory::new(None);
+        let refresh = |status, directory: &mut CloudDirectory| {
+            membership.store(status, Ordering::Relaxed);
+            let done = directory.begin(&broker, &login).unwrap().run();
+            directory.finish(done).unwrap();
+        };
+        refresh(200, &mut directory);
+        let result = directory
+            .prepare_create(&broker, &login, input(None))
+            .unwrap()
+            .run()
+            .unwrap();
+        refresh(503, &mut directory);
+        assert_eq!(directory.rows().len(), 1);
+        assert!(!directory.creation_available());
+        if recover {
+            refresh(200, &mut directory);
+            assert!(directory.creation_available());
+        }
+        assert!(directory.publish(result).is_none());
+        assert_eq!(directory.rows().len(), 1);
+    }
+}

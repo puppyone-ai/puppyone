@@ -8,7 +8,9 @@ use super::{
 use crate::application::{
     account::{
         home_details_store::now_millis,
-        organizations_store::{OrganizationStore, OrganizationsDone, OrganizationsJob, Status},
+        organizations_store::{
+            CreationScope, OrganizationStore, OrganizationsDone, OrganizationsJob, Status,
+        },
     },
     computers::identity::{ComputerIdentity, resolve_cloud_entries},
 };
@@ -310,7 +312,7 @@ impl CloudDirectory {
             .map_or(Destination::Default, Destination::Selected);
         let project = CreateProject::prepare(
             client,
-            self.organizations(),
+            &self.memberships,
             destination,
             input.name,
             input.operation,
@@ -328,6 +330,7 @@ impl CloudDirectory {
         if !Arc::ptr_eq(&self.owner, &result.owner)
             || self.login.as_ref() != Some(&result.login)
             || self.access_epoch != result.access_epoch
+            || !result.scope.current()
         {
             return None;
         }
@@ -359,6 +362,7 @@ pub struct Creation {
 }
 
 pub struct Created {
+    scope: CreationScope,
     owner: Arc<()>,
     login: Binding,
     entry: CloudEntry,
@@ -369,6 +373,7 @@ impl Creation {
     pub fn run(self) -> services::Result<Created> {
         let created = self.project.run()?;
         Ok(Created {
+            scope: self.project.scope(),
             owner: self.owner,
             login: self.login,
             access_epoch: self.access_epoch,

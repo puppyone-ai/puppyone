@@ -562,7 +562,7 @@ impl NewCloudMachine {
     }
 
     fn destinations(&self, cx: &App) -> Vec<OrganizationMembership> {
-        cloud::active_organization(cx)
+        cloud::creation_organization(cx)
             .cloned()
             .into_iter()
             .collect()
@@ -570,7 +570,9 @@ impl NewCloudMachine {
 
     fn sync_organizations(&mut self, cx: &mut Context<Self>) {
         let organizations = self.destinations(cx);
-        let active = organizations.first().map(|m| m.id.as_str());
+        // Retain the draft during a temporary outage. A cached label
+        // cannot make this organization a writable destination.
+        let active = cloud::active_organization(cx).map(|m| m.id.as_str());
         let authority = cloud::current_memberships(cx)
             .and_then(|m| m.authority())
             .map(str::to_owned);
@@ -643,8 +645,7 @@ impl NewCloudMachine {
                     return;
                 }
                 s.loading_members.remove(&org_id);
-                if cloud::active_organization(cx)
-                    .is_some_and(|org| org.id == org_id && org.can_create_projects)
+                if cloud::creation_organization(cx).is_some_and(|org| org.id == org_id)
                     && let Ok(members) = result
                 {
                     s.team_members.insert(org_id, members);
@@ -882,6 +883,20 @@ impl NewCloudMachine {
         }
     }
 
+    fn expire_creation(&mut self, attempt: u64, cx: &mut Context<Self>) {
+        self.catalog
+            .update(cx, |c, cx| c.clear_creating(attempt, cx));
+        if let Some(sheet) = self.sheet.as_mut().filter(|s| s.attempt == attempt) {
+            sheet.phase = Phase::Pick;
+            sheet.error = Some(tr("ade.newMachine.noSpaceAvailable").into());
+            if sheet.minimized {
+                sheet.minimized = false;
+                self.present_on_dialog_layer(cx);
+            }
+            cx.notify();
+        }
+    }
+
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let organizations = self.destinations(cx);
         let Some(sheet) = self.sheet.as_mut() else {
@@ -927,9 +942,16 @@ impl NewCloudMachine {
         let appearance = ComputerIdentity {
             name: None, shape, color, banner_color: None, banner: None,
         };
-        let Some(creation) = CreateProject::prepare(
-            client, &organizations, Destination::Selected(&space_id), &name, &op_id, Some(appearance),
-        ) else {
+        let Some(creation) = cloud::current_memberships(cx).and_then(|store| {
+            CreateProject::prepare(
+                client,
+                store,
+                Destination::Selected(&space_id),
+                &name,
+                &op_id,
+                Some(appearance),
+            )
+        }) else {
             sheet.error = Some(tr("ade.newMachine.noSpaceAvailable").into());
             cx.notify();
             return;
@@ -967,6 +989,7 @@ impl NewCloudMachine {
             scope.is_some()
                 && scope == crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b)
         };
+        let destination = creation.scope();
         let create_task = cx.background_executor().spawn(async move { creation.create_private() });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -1010,10 +1033,8 @@ impl NewCloudMachine {
             // on Step 1 (Getting a machine) until the cloud VM is actually provisioned.
             let still_active = this
                 .update(cx, |s, cx| {
-                    if !same_account(cx)
-                        || !cloud::current_memberships(cx)
-                            .is_some_and(|m| m.organizations().iter().any(|org| org.id == space_id))
-                    {
+                    if !same_account(cx) || !destination.current() {
+                        s.expire_creation(attempt, cx);
                         return false;
                     }
                     // Completing the submitted access policy belongs to the original
@@ -1062,7 +1083,8 @@ impl NewCloudMachine {
             // Refresh catalog & start Compute Plane provisioning; steps now track
             // real server `operation.phase` transitions via `observe_boot_connection`.
             let _ = this.update(cx, |s, cx| {
-                if !same_account(cx) {
+                if !same_account(cx) || !destination.current() {
+                    s.expire_creation(attempt, cx);
                     return;
                 }
                 s.catalog.update(cx, |c, cx| c.ensure(true, true, cx));

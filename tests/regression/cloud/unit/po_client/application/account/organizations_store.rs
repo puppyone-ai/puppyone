@@ -132,3 +132,37 @@ fn a_late_membership_reply_cannot_repopulate_a_disabled_session() {
     assert!(!store.finish(old));
     assert_eq!(store.status(), Status::SignedOut);
 }
+
+#[test]
+fn a_cached_org_is_for_navigation_only_and_same_login_reentry_needs_a_new_scope() {
+    let mut store = OrganizationStore::new(None);
+    let fresh = read(&mut store, "login", Ok(directory()));
+    assert!(store.finish(fresh));
+    let original = store.creation_scope("home").unwrap();
+    assert!(store.active_for_creation().is_some());
+    let unchanged = read(&mut store, "login", Ok(directory()));
+    assert!(store.finish(unchanged));
+    assert!(original.current());
+
+    let error = read(&mut store, "login", Err(services::Error::Status(503)));
+    assert!(store.finish(error));
+    assert_eq!(store.active_organization().unwrap().id, "home");
+    assert!(store.active_for_creation().is_none());
+    assert!(!original.current());
+    let rejoin = read(&mut store, "login", Ok(directory()));
+    assert!(store.finish(rejoin));
+    let returned = store.creation_scope("home").unwrap();
+    assert!(returned.current() && !original.current());
+
+    let mut unavailable = directory();
+    unavailable[0]["can_create_projects"] = json!(false);
+    let denied = read(&mut store, "login", Ok(unavailable));
+    assert!(store.finish(denied));
+    assert!(!returned.current());
+    let pending = read(&mut store, "other login", Ok(directory()));
+    assert!(store.active_organization().is_some());
+    assert!(store.active_for_creation().is_none());
+    assert!(store.finish(pending));
+    assert!(store.active_for_creation().is_some());
+    assert!(!returned.current());
+}

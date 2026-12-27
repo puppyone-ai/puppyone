@@ -415,7 +415,7 @@ impl Homepage {
         {
             return vec![];
         }
-        crate::features::cloud::active_organization(cx)
+        crate::features::cloud::creation_organization(cx)
             .map(|org| creatable_teams(std::slice::from_ref(org)))
             .unwrap_or_default()
     }
@@ -515,16 +515,24 @@ impl Homepage {
                 return;
             };
             let id = operation(&mut create.cloud_operation, &space, &name);
-            let Some(creation) = crate::features::cloud::active_organization(cx).and_then(|org| {
-                CloudProject::prepare(
-                    client, std::slice::from_ref(org), CloudDestination::Selected(&space), &name, &id, None,
-                )
-            }) else {
+            let Some(creation) =
+                crate::features::cloud::current_memberships(cx).and_then(|store| {
+                    CloudProject::prepare(
+                        client,
+                        store,
+                        CloudDestination::Selected(&space),
+                        &name,
+                        &id,
+                        None,
+                    )
+                })
+            else {
                 create.error = Some(tr("ade.newMachine.noSpaceAvailable").into());
                 cx.notify();
                 return;
             };
             let submitted = id.clone();
+            let destination = creation.scope();
             let scope = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b);
             let selected = space.clone();
             let desktop = offered && create.cloud_desktop;
@@ -550,6 +558,7 @@ impl Homepage {
                     }
                     create.submitting = false;
                     if !still_selected
+                        || !destination.current()
                         || scope.is_none()
                         || scope
                             != crate::features::cloud::account::broker_and_binding(cx)

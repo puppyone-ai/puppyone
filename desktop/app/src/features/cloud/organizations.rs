@@ -76,6 +76,14 @@ pub fn active(cx: &App) -> Option<&OrganizationMembership> {
     current(cx)?.active_organization()
 }
 
+/// The selector may show a cached label while creation is unavailable.
+pub fn creation_organization(cx: &App) -> Option<&OrganizationMembership> {
+    if !super::account::capabilities(cx).cloud_computers {
+        return None;
+    }
+    current(cx)?.active_for_creation()
+}
+
 pub fn switch(authority: &str, id: &str, cx: &mut App) -> bool {
     if current(cx).and_then(|m| m.authority()) != Some(authority) {
         return false;

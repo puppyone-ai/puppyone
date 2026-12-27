@@ -625,3 +625,25 @@ fn an_organization_refusal_before_first_render_also_revokes_disk_rows(cx: &mut T
     assert_eq!(ids(&f, cx), None);
     assert!(cache::catalog(f.dir.path(), &scope).is_none());
 }
+
+#[gpui::test]
+fn transient_membership_failure_keeps_the_label_but_forbids_new_computers(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    let orgs = cx.update(crate::features::cloud::global_machines);
+    for available in [true, false, true] {
+        f.script
+            .answer("/organizations/", available.then(|| memberships(false)));
+        orgs.update(cx, |o, cx| o.ensure(true, true, true, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(
+                crate::features::cloud::active_organization(cx).unwrap().id,
+                "home"
+            );
+            assert_eq!(
+                crate::features::cloud::creation_organization(cx).is_some(),
+                available
+            );
+        });
+    }
+}

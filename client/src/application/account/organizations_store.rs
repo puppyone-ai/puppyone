@@ -11,8 +11,9 @@ use crate::cloud_access::{
     organizations::{self, OrganizationMembership},
     services,
 };
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 /// `status` of [`OrganizationStore`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +165,24 @@ pub mod cache {
     }
 }
 
+/// Kept alive only by an uninterrupted, verified writable membership. A
+/// cached row can label the UI but cannot create a new scope. This is local
+/// cancellation, never a substitute for authorization by Cloud.
+#[derive(Clone)]
+pub struct CreationScope(Weak<()>);
+
+impl CreationScope {
+    pub fn current(&self) -> bool {
+        self.0.strong_count() != 0
+    }
+
+    pub(crate) fn check(&self) -> services::Result<()> {
+        self.current()
+            .then_some(())
+            .ok_or(services::Error::Invalid("membership"))
+    }
+}
+
 /// Sans-IO state machine for the signed-in account's Cloud Machines (Spaces).
 pub struct OrganizationStore {
     /// `[api, user, generation]` of the session read for.
@@ -171,6 +190,7 @@ pub struct OrganizationStore {
     /// Memberships have been confirmed or explicitly denied in this login.
     /// A cache hit, or an initial transient failure, cannot establish a scope.
     confirmed: bool,
+    creation: HashMap<String, Arc<()>>,
     /// What that authority answered, and whether the last read failed.
     own: Option<(String, Vec<OrganizationMembership>, bool)>,
     /// `[api, user]`'s Cloud Machines as the account last saw them.
@@ -190,6 +210,7 @@ impl OrganizationStore {
         Self {
             authority: None,
             confirmed: false,
+            creation: HashMap::new(),
             own: None,
             cached: None,
             epoch: 0,
@@ -207,7 +228,8 @@ impl OrganizationStore {
         epoch: u64,
         cache_dir: Option<PathBuf>,
     ) -> Self {
-        Self {
+        let mut store = Self {
+            creation: HashMap::new(),
             confirmed: own.as_ref().is_some_and(|(_, _, failed)| !failed),
             authority,
             own,
@@ -216,7 +238,9 @@ impl OrganizationStore {
             selection: None,
             reading: None,
             cache_dir,
-        }
+        };
+        store.reconcile_creation();
+        store
     }
 
     /// `[api, user]`: the account, across its sessions.
@@ -278,6 +302,7 @@ impl OrganizationStore {
                 self.cached = None;
             }
             self.confirmed = false;
+            self.creation.clear();
             self.selection = None;
             if self.authority.take().is_some() {
                 self.own = None;
@@ -304,6 +329,7 @@ impl OrganizationStore {
         let same = self.authority.as_ref() == Some(&authority);
         if !same {
             self.confirmed = false;
+            self.creation.clear();
             self.reading = None;
             self.own = None;
         }
@@ -396,7 +422,35 @@ impl OrganizationStore {
                 self.own = Some((done.authority, kept, true));
             }
         }
+        self.reconcile_creation();
         true
+    }
+
+    fn reconcile_creation(&mut self) {
+        let mut prior = std::mem::take(&mut self.creation);
+        if self.verified() {
+            let mut seen = std::collections::HashSet::new();
+            let mut current = HashMap::new();
+            for org in self.organizations() {
+                if !seen.insert(&org.id) {
+                    current.remove(&org.id);
+                } else if org.can_create_projects && !org.id.is_empty() {
+                    current.insert(org.id.clone(), prior.remove(&org.id).unwrap_or_default());
+                }
+            }
+            self.creation = current;
+        }
+    }
+
+    pub(crate) fn creation_scope(&self, id: &str) -> Option<CreationScope> {
+        self.creation
+            .get(id)
+            .map(|token| CreationScope(Arc::downgrade(token)))
+    }
+
+    pub fn active_for_creation(&self) -> Option<&OrganizationMembership> {
+        self.active_organization()
+            .filter(|org| self.creation.contains_key(&org.id))
     }
 
     fn preferences(&self) -> std::collections::BTreeMap<String, String> {
