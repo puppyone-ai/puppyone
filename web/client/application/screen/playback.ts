@@ -1,6 +1,6 @@
 import { loadedClient, type Client } from '../../bindings/runtime';
 import { supportsWebRtc } from '../../server_access/screen/webrtcClient';
-import type { ScreenSessionTicket } from './ticket';
+import type { ScreenSessionTicket } from '../../bindings/screenTicket';
 
 export type ScreenRecovery = InstanceType<Client['ScreenRecovery']>;
 

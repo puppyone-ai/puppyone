@@ -1,11 +1,11 @@
 import { loadClient, loadedClient } from '../../bindings/runtime';
 import { agentMessage, fileMessage } from '../../bindings/personal';
-import { currentLogin } from '../login';
+import { currentLogin } from '../../bindings/loginLease';
 import { openServerRelay } from './admission';
 import { type Caller, enroll, knownCaller, certificate } from '../../cloud_access/computerIdentity';
 import { connectServer, type ServerChannel } from '../../server_access/personal/connection';
-import type { Chat, Page, Provider, Run, RunEvent, Turn } from './types';
-export type { Turn } from './types';
+import type { Chat, Page, Provider, Run, RunEvent, Turn } from '../../bindings/personalTypes';
+export type { Turn } from '../../bindings/personalTypes';
 
 export { enroll, knownCaller, type Caller };
 type Entry = { name: string; size: number; kind: 'file' | 'directory'; modified_ns?: string };

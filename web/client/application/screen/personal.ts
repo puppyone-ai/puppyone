@@ -1,6 +1,6 @@
 import { loadClient, loadedClient } from '../../bindings/runtime';
 import { openServerRelay } from '../personal/admission';
-import { currentLogin } from '../login';
+import { currentLogin } from '../../bindings/loginLease';
 import type { Caller } from '../../cloud_access/computerIdentity';
 import { attachViewer, type Callbacks } from '../../server_access/screen/personal';
 import { bindScreenControl } from '../../server_access/screen/input';

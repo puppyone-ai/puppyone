@@ -1,5 +1,5 @@
 import { accountEnvironment } from './preferences';
-import { currentLogin } from './login';
+import { currentLogin } from '../bindings/loginLease';
 import { loadClient, loadedClient, type Client } from '../bindings/runtime';
 import { raw } from '../cloud_access/api';
 

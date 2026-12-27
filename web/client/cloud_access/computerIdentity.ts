@@ -1,4 +1,4 @@
-import { currentLogin, checkOwner } from '../application/login';
+import { currentLogin, checkOwner } from '../bindings/loginLease';
 import { deviceProof } from './api';
 
 type Identity = { publicKey: string; privateKey: CryptoKey; clientId?: string };

@@ -2,7 +2,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SharedMachineScreen } from '@/features/ade/screen/DrawerScreenPane';
-import { retireLogin } from '@/client/application/login';
+import { retireLogin } from '@/client/bindings/loginLease';
 import { AdeScreenRuntime } from '@/client/application/screen/screenRuntime';
 import type { AdeMachinePool } from '@/features/ade/store/machinePool';
 import type { ComputeState, WorkbenchSandboxInfo } from '@/features/ade/types';

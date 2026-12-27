@@ -1,4 +1,4 @@
-import { currentLogin, loginRevision } from '../login';
+import { currentLogin, loginRevision } from '../../bindings/loginLease';
 import { accountEnvironment } from '../preferences';
 import type { ProjectInfo } from './catalog';
 

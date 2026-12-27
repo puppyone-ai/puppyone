@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bindDirectory, includeProject, loginCacheKey, RejectedDirectory } from '@/client/application/projects/directory';
-import { observeLogin, retireLogin } from '@/client/application/login';
+import { observeLogin, retireLogin } from '@/client/bindings/loginLease';
 import { isTaskCompletionKey } from '@/lib/tasks/invalidation';
 
 describe('directory lifetime', () => {

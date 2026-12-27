@@ -14,7 +14,7 @@
  *   input control when fresh video resumes.
  * - Fullscreen is presentation-only and never sends a remote `resize`.
  */
-import { currentLogin } from '../login';
+import { currentLogin } from '../../bindings/loginLease';
 import { getErrorCode, getErrorStatus } from '@/client/application/agent/errors';
 import { adeT } from '@/client/application/localization/messages';
 import type { ComputeState, WorkbenchSandboxInfo } from '../cloudComputers/types';

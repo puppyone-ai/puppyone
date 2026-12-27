@@ -15,7 +15,7 @@ import { ticketSocket } from '../api';
 import { createPeer, peerSupported } from '../../browser/realtime';
 import { MAX_PENDING_ICE, recoverFirstPicture, relaysForScreen, screenPeerConfig } from './screenRelay';
 import type { RfbCommand } from './keys';
-import type { ScreenSessionTicket } from '../../application/screen/ticket';
+import type { ScreenSessionTicket } from '../../bindings/screenTicket';
 import type { ScreenDiagnostics } from './diagnostics';
 import { observeVideoFrames } from './videoFrames';
 import { ScreenMeasurements } from './measurements';

@@ -1,7 +1,6 @@
 import { admitAccount } from '../../bindings/account';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { DESKTOP_ATTEMPT_TTL_MS } from '@/client/application/account/login-intent';
-import { expiredSignInMessage, type DelegatedClient } from '@/client/application/account/delegated-client';
+import type { DelegatedTarget } from '../../bindings/account';
 
 type Attempt = { createdAt: number; proof: string };
 
@@ -11,23 +10,22 @@ type Attempt = { createdAt: number; proof: string };
  * resulting session is handed to the delegated client and then discarded.
  */
 export function createDelegatedContext({
-  client: delegated,
+  target,
   url,
   key,
-  state,
   storage,
   now = Date.now(),
   returning = false,
 }: {
-  client: DelegatedClient;
+  target: DelegatedTarget;
   url: string;
   key: string;
-  state: string;
   storage: Storage;
   now?: number;
   returning?: boolean;
 }) {
   admitAccount('account.delegated');
+  const { kind: delegated, state } = target;
   const namespace = `puppyone:${delegated}-auth:${state}`;
   const attemptKey = `${namespace}:attempt`;
   const authKey = `${namespace}:session`;
@@ -41,12 +39,12 @@ export function createDelegatedContext({
     attempt &&
     Number.isFinite(attempt.createdAt) &&
     now >= attempt.createdAt &&
-    now - attempt.createdAt < DESKTOP_ATTEMPT_TTL_MS &&
+    now - attempt.createdAt < target.attemptTTL &&
     /^[a-f0-9]{64}$/.test(attempt.proof);
   if (!valid) {
     if (returning || attempt) {
       clearTemporaryStorage(storage, namespace);
-      throw new Error(expiredSignInMessage(delegated));
+      throw new Error(target.expired);
     }
     const bytes = crypto.getRandomValues(new Uint8Array(32));
     attempt = {

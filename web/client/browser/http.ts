@@ -1,5 +1,5 @@
 import { accessToken, refreshToken, expireLogin } from './credentials';
-import { currentLogin, checkOwner } from '../application/login';
+import { currentLogin, checkOwner } from '../bindings/loginLease';
 import { createRequestScope, withAbort } from '@/lib/requestScope';
 import { API_BASE_URL } from '@/client/bindings/environment';
 import { scopedResponseBody } from '@/lib/responseStream';

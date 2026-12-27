@@ -287,7 +287,7 @@ it('opens only the admitted signed relay and closes it with the originating logi
   });
   auth.getSession.mockResolvedValue({ data: { session: { ...session, user: { id: 'owner' } } } });
   const { openRelay } = await import('@/client/bindings/realtime');
-  const { retireLogin } = await import('@/client/application/login');
+  const { retireLogin } = await import('@/client/bindings/loginLease');
   const request = { owner: 'owner', proof: 'po.example' };
   await openRelay(['screens.personal', 'target'], request, new AbortController().signal);
   const [url, protocols] = make.mock.calls[0];

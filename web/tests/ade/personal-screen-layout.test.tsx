@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { retireLogin } from '@/client/application/login';
+import { retireLogin } from '@/client/bindings/loginLease';
 import { PersonalScreen } from '@/features/ade/personal/PersonalScreen';
 import { openServerRelay } from '@/client/application/personal/admission';
 

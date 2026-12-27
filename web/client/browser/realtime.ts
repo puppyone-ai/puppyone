@@ -1,7 +1,7 @@
 import { API_BASE_URL } from '@/client/bindings/environment';
 import { accessToken } from './credentials';
 import { withAbort } from '@/lib/requestScope';
-import { checkOwner } from '../application/login';
+import { checkOwner } from '../bindings/loginLease';
 
 export type SocketFactory = (url: string, protocols: string[]) => WebSocket;
 export const openSocket: SocketFactory = (url, protocols) => new WebSocket(url, protocols);

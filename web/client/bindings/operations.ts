@@ -1,5 +1,5 @@
 import type { Operation } from '@/packages/client-wasm/operations';
-import { currentLogin } from '../application/login';
+import { currentLogin } from './loginLease';
 import { type Client, loadedClient, loadClient } from './runtime';
 
 export type { Operation };

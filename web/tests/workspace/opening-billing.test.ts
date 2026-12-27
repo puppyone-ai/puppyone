@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { retireLogin } from '@/client/application/login';
+import { retireLogin } from '@/client/bindings/loginLease';
 import { projectFiles } from '@/client/application/files/project';
 import { waitForCompute } from '@/features/ade/byo/byoTurn';
 import { createCloudWorkspaceSession } from '@/client/application/files/session';
