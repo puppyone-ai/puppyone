@@ -78,7 +78,7 @@ pub fn computer_cli_path(path: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
         dir = dir.parent()?;
     }
     if !dir
-        .join(format!("computer{}", std::env::consts::EXE_SUFFIX))
+        .join(format!("puppyone{}", std::env::consts::EXE_SUFFIX))
         .is_file()
     {
         return None;

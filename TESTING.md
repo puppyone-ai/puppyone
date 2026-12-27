@@ -55,7 +55,7 @@ compiled Rust updater probe. The probe rejects an incorrect digest, publisher an
 temporary installers, feed and public certificate have a run-bound digest and cannot enter publication.
 Retry a failed smoke job within its original run while the inputs are retained.
 
-Internal and Stable install their own product bytes and verify the application, Computer CLI, PDFium,
+Internal and Stable install their own product bytes and verify the application, PuppyOne CLI, PDFium,
 registration, launch and Server handshake. Stable also checks a manual upgrade from the previous public
 release using its GitHub SHA-256 and tag. A trapped Server, changed workspace or preferences, invalid
 installer or incomplete uninstall blocks publication. Unsigned releases require an explicit acknowledgement

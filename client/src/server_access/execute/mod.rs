@@ -1,8 +1,8 @@
 //! Computer CLI's access to a personal Server. The Desktop connection pool
 //! never lends this caller a channel or accepts its restricted connections.
 use super::{ServerError, connections::ServerConnections};
-use crate::application::computers::Device;
 use crate::agent::contract::session_port::ComputerShell;
+use crate::application::computers::Device;
 use crate::application::computers::Operation;
 use russh::ChannelMsg;
 pub mod cli;
@@ -21,12 +21,26 @@ pub struct Target {
     pub(super) purpose: CertificateScope,
 }
 
+fn shell_name(platform: &str, shell: ComputerShell) -> &'static str {
+    match shell {
+        ComputerShell::Project => "sh",
+        ComputerShell::PowerShell => "PowerShell",
+        ComputerShell::Posix if matches!(platform, "darwin" | "macos") => "zsh",
+        ComputerShell::Posix => "sh",
+        ComputerShell::Multiple => "varies",
+    }
+}
+
 impl Target {
+    pub(crate) fn shell_name(&self) -> String {
+        shell_name(&self.platform, self.shell).into()
+    }
     pub(crate) fn command_for(&self, device: &str, registration: &str) -> bool {
         matches!(
             self.purpose,
             CertificateScope::ExecuteInFolder | CertificateScope::ExecuteOnComputer
-        ) && self.device == device && self.registration == registration
+        ) && self.device == device
+            && self.registration == registration
     }
 
     pub fn folder_revision(&self) -> (String, i64) {

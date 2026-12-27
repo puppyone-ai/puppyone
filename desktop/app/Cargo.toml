@@ -11,7 +11,7 @@ name = "puppy-one-rust"
 path = "src/main.rs"
 
 [[bin]]
-name = "computer"
+name = "puppyone"
 path = "computer-cli/main.rs"
 
 [lib]

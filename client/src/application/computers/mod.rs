@@ -13,6 +13,8 @@ pub(crate) use catalog::valid_id;
 pub mod cloud;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod commands;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod remote_commands;
 pub mod directory;
 pub mod identity;
 #[cfg(not(target_arch = "wasm32"))]

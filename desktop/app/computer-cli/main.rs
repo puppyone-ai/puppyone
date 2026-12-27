@@ -3,23 +3,43 @@ mod account;
 mod commands;
 
 use commands::Action;
+use po_client::application::computers::remote_commands::Scope;
 use po_client::server_access::{AVAILABLE, connections::runtime, execute::cli};
 use std::io::{self, Write};
 
-const HELP: &str = "PuppyOne Computer CLI
+const HELP: &str = "PuppyOne CLI
 
-  computer login
-  computer logout
-  computer ls [--json]
-  computer execute COMPUTER 'COMMAND'
+  puppyone login
+  puppyone logout
+  puppyone whoami [--json]
+  puppyone ls [--json]
+  puppyone @COMPUTER inspect [--json]
+  puppyone @COMPUTER execute [--scope computer | --folder NAME_OR_ID] 'COMMAND'
 
-Quote COMMAND as one literal argument. The target runs it once in its own
-shell over the PuppyOne Cloud relay.
+Use an exact computer name or ID. Quote '@COMPUTER' in PowerShell.
+Pass COMMAND as one literal argument for the target shell. Each command
+runs once. Do not retry an unknown outcome. Personal terminals sign in
+separately from Desktop and confirm each command on this computer.
+Chat uses only selected aliases from puppyone ls and their assigned scope.
+Account commands and explicit scope changes are unavailable in Chat.";
 
-Chat uses only selected aliases from computer ls. Login and logout are
-unavailable in Chat. Personal terminals sign in separately from Desktop.
-Use an exact personal computer name or ID, choose a scope if prompted,
-and confirm each command on this computer (Zenity on Linux).";
+fn diagnostic(action: Action<'_>, reason: &str) -> String {
+    if matches!(
+        action,
+        Action::Whoami { json: true }
+            | Action::List { json: true }
+            | Action::Inspect { json: true, .. }
+    ) {
+        let code = reason
+            .split_once(": ")
+            .map(|(code, _)| code)
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+            .unwrap_or("cli_error");
+        serde_json::json!({"error":{"code":code,"message":reason}}).to_string()
+    } else {
+        format!("puppyone: {reason}")
+    }
+}
 
 fn main() {
     let args = std::env::args_os()
@@ -33,7 +53,7 @@ fn main() {
         }
         Some(Action::Version) => {
             println!(
-                "computer {}",
+                "puppyone {}",
                 option_env!("PUPPYONE_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
             );
             0
@@ -41,7 +61,7 @@ fn main() {
         Some(action) => match run(action) {
             Ok(code) => code as i32,
             Err(reason) => {
-                let _ = writeln!(io::stderr(), "computer: {reason}");
+                let _ = writeln!(io::stderr(), "{}", diagnostic(action, &reason));
                 125
             }
         },
@@ -64,17 +84,29 @@ fn run(action: Action<'_>) -> Result<u32, String> {
                     cli::write_list(&context.list().await?, json, &mut out)?;
                     Ok(0)
                 }
-                Action::Execute { computer, script } => {
+                Action::Inspect { computer, json } => {
+                    let row = context.inspect(computer).await?;
+                    commands::inspect(&row, None, json, &mut out)?;
+                    Ok(0)
+                }
+                Action::Execute {
+                    computer,
+                    script,
+                    scope: Scope::Auto,
+                } => {
                     context
                         .execute(computer, script, &mut out, &mut io::stderr())
                         .await
                 }
-                _ => Err("Sign-in and sign-out are unavailable in a managed chat.".into()),
+                Action::Execute { .. } => {
+                    Err("Explicit scope changes are unavailable in Chat.".into())
+                }
+                _ => Err("Account commands are unavailable in Chat.".into()),
             }
         });
     }
     if !AVAILABLE && !matches!(action, Action::Logout) {
-        return Err("Remote computers are unavailable in this build.".into());
+        return Err("unavailable: Remote computers are unavailable in this build.".into());
     }
     runtime().block_on(async {
         let mut session = account::Session::open().await?;
@@ -83,7 +115,7 @@ fn run(action: Action<'_>) -> Result<u32, String> {
                 let (mut out, mut err) = (io::stdout(), io::stderr());
                 tokio::select! {
                     biased;
-                    _ = session.revoked() => Err("Computer login ended. Any running command has an unknown outcome. Do not retry automatically.".into()),
+                    _ = session.revoked() => Err("outcome_unknown: PuppyOne login ended. Any running command has an unknown outcome. Do not retry automatically.".into()),
                     result = commands::execute(&servers, action, &mut out, &mut err, |details| {
                         session.current() && po_platform::platform::desktop::confirm_computer_command(details) && session.current()
                     }) => result,

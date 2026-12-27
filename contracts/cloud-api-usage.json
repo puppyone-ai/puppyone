@@ -370,15 +370,15 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "server/runtime/src/service.rs:1014",
-        "server/runtime/src/service.rs:1123"
+        "server/runtime/src/service.rs:1032",
+        "server/runtime/src/service.rs:1141"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "server/runtime/src/service.rs:1205"
+        "server/runtime/src/service.rs:1223"
       ]
     },
     {

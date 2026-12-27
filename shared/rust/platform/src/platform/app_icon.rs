@@ -166,9 +166,13 @@ fn materialize_dev_bundle(
     }
 
     // Keep the dev wrapper in sync with cargo builds, including atomic replacements.
-    let cli = macos_dir.join("computer");
-    if profile_dir.join("computer").is_file() && std::fs::symlink_metadata(&cli).is_err() {
-        let _ = std::os::unix::fs::symlink(Path::new("../../../computer"), cli);
+    let legacy = macos_dir.join("computer");
+    if std::fs::read_link(&legacy).is_ok_and(|dest|dest == Path::new("../../../computer")) {
+        let _ = std::fs::remove_file(legacy);
+    }
+    let cli = macos_dir.join("puppyone");
+    if profile_dir.join("puppyone").is_file() && std::fs::symlink_metadata(&cli).is_err() {
+        let _ = std::os::unix::fs::symlink(Path::new("../../../puppyone"), cli);
     }
 
     let cloud_link = resources_dir.join("desktop-cloud.json");

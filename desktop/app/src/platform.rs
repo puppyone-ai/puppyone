@@ -2,6 +2,7 @@
 //! remain available to the Client and Server without pulling in the UI.
 pub(crate) use po_platform::platform::*;
 
+pub(crate) mod cli_install;
 pub(crate) mod screen;
 pub(crate) mod views {
     pub(crate) mod capture;

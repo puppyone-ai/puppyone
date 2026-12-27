@@ -1,4 +1,4 @@
-//! Private per-turn transport behind Computer CLI. Only the owner of the
+//! Private per-turn transport behind PuppyOne CLI. Only the owner of the
 //! live lease can dispatch a command to the selected remote Server.
 mod session;
 use super::{ComputerShell, ServerConnections, Output, Target};
@@ -18,8 +18,8 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-/// Both the standalone binary and the private turn endpoint use this exact grammar.
-pub fn parse_execute(args: &[String]) -> Option<(&str, &str)> {
+/// Private IPC wire grammar. The public @target syntax is parsed at the CLI boundary.
+fn parse_execute(args: &[String]) -> Option<(&str, &str)> {
     let [op, name, script] = args else {
         return None;
     };
@@ -31,7 +31,7 @@ pub fn parse_execute(args: &[String]) -> Option<(&str, &str)> {
     .then_some((name.as_str(), script.as_str()))
 }
 
-pub(super) fn valid_command(script: &str) -> bool {
+pub fn valid_command(script: &str) -> bool {
     !script.trim().is_empty() && !script.contains('\0') && script.len() <= 65536
 }
 
@@ -293,7 +293,7 @@ async fn respond(
             frame(
                 stream,
                 STDERR,
-                format!("Usage: computer execute {alias} 'COMMAND'\n").as_bytes(),
+                format!("Usage: puppyone '@{alias}' execute 'COMMAND'\n").as_bytes(),
             )
             .await?;
             2
@@ -319,7 +319,7 @@ impl std::fmt::Display for InvocationError {
             Self::Local(err) => {
                 write!(
                     f,
-                    "Computer CLI could not connect locally ({err}). No command was sent."
+                    "PuppyOne CLI could not connect locally ({err}). No command was sent."
                 )?;
                 if err.kind() == io::ErrorKind::PermissionDenied {
                     write!(
@@ -329,7 +329,7 @@ impl std::fmt::Display for InvocationError {
                 }
                 Ok(())
             }
-            Self::Unconfirmed(err) => write!(f, "Computer CLI interrupted ({err}). {UNKNOWN}"),
+            Self::Unconfirmed(err) => write!(f, "PuppyOne CLI interrupted ({err}). {UNKNOWN}"),
         }
     }
 }

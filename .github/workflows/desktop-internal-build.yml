@@ -7,7 +7,7 @@ on:
       personal_computers:
         description: Include personal computer discovery on macOS and Windows. Local sharing still requires consent.
         type: boolean
-        default: false
+        default: true
       publish_release:
         description: Run protected live acceptance and publish Internal (off = rehearsal only, ineligible for Stable)
         type: boolean

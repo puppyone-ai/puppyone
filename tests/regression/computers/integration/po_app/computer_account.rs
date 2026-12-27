@@ -18,6 +18,7 @@ async fn login_lock_is_released_before_command_and_logout_revokes_all_generation
     let dir = tempfile::tempdir().unwrap();
     let (desktop, _) = account_fixture();
     let action = Action::Execute {
+        scope: Default::default(),
         computer: "Studio Mac",
         script: "pwd",
     };
@@ -50,6 +51,7 @@ async fn deployment_must_allow_personal_computers_before_cli_access() {
     session.capabilities = |_| DeploymentCapabilities::LOCAL;
     let result = session
         .authorize(Action::Execute {
+            scope: Default::default(),
             computer: "Studio",
             script: "pwd",
         })

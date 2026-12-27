@@ -6,7 +6,7 @@ on:
       personal_computers:
         description: Include personal computer discovery on macOS and Windows. Local sharing still requires consent.
         type: boolean
-        default: false
+        default: true
       promotion_source_tag:
         description: Exact installed and approved Internal candidate tag
         required: true

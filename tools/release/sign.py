@@ -136,7 +136,7 @@ def sign(target, identity, keychain_path=None):
     if target.suffix == '.app':
         frameworks = target / 'Contents/Frameworks'
         nested = sorted(frameworks.glob('*.dylib')) if frameworks.is_dir() else []
-        computer = target / 'Contents/MacOS/computer'
+        computer = target / 'Contents/MacOS/puppyone'
         if computer.is_file():
             sign(computer, identity, keychain_path)
     base = ['codesign', '--force']
@@ -148,7 +148,7 @@ def sign(target, identity, keychain_path=None):
         base += ['--sign', '-']
     for path in nested:
         _run(base + [str(path)])
-    runtime = ['--options', 'runtime'] if identity and (target.suffix in ('.app', '.dylib') or target.name == 'computer') else []
+    runtime = ['--options', 'runtime'] if identity and (target.suffix in ('.app', '.dylib') or target.name == 'puppyone') else []
     _run(base + runtime + [str(target)])
     _run(['codesign', '--verify', '--strict', '--verbose=2']
          + (['--deep'] if target.suffix == '.app' else []) + [str(target)])

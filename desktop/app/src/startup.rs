@@ -144,6 +144,9 @@ pub(crate) fn run() {
     ) {
         return;
     }
+    if !isolated {
+        platform::cli_install::on_launch();
+    }
     platform::text_rendering::match_product_font_smoothing();
     let application = gpui_kit::application().with_assets(assets::Assets);
     // Dock click with no window: the last active project (`activate`).

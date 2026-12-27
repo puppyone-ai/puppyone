@@ -192,9 +192,9 @@ class Delivery(unittest.TestCase):
             binary = folder / 'target/package/release/puppy-one-rust'
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b'compiled')
-            cli = binary.with_name('computer')
+            cli = binary.with_name('puppyone')
             cli.write_bytes(b'CLI')
-            self.assertIn('release/computer.exe', ci_components.payload_files('app', True))
+            self.assertIn('release/puppyone.exe', ci_components.payload_files('app', True))
             out = folder / 'out'
             env = dict(GITHUB_SHA='a'*40, GITHUB_REF='refs/tags/v0.6.2', GITHUB_EVENT_NAME='workflow_dispatch',
                        GITHUB_RUN_NUMBER='10', COMPONENT_TIMESTAMP='2026-12-18T10:00:00.000Z',
@@ -217,7 +217,7 @@ class Delivery(unittest.TestCase):
                     with patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
                         ci_components.component('app', False)
                 self.assertEqual(cli.read_bytes(), b'CLI')
-                (folder / 'stable-app/release/computer').write_bytes(b'changed')
+                (folder / 'stable-app/release/puppyone').write_bytes(b'changed')
                 with self.assertRaises(ValueError):
                     ci_components.component('app', False)
                 cargo.assert_called_once()
@@ -266,6 +266,7 @@ class Delivery(unittest.TestCase):
                     (out / f'puppyone-{cmd[-1].stem}-x64-setup.exe').write_bytes(b'fixture')
                 else:
                     self.assertEqual(cmd[0].name, 'csc.exe')
+                    Path(next(p[5:] for p in cmd if str(p).startswith("/out:"))).write_bytes(b"fixture")
             with patch.object(light_nsis.subprocess, 'run', side_effect=simulate):
                 light_nsis.prepare(root, out)
             self.assertEqual(sign.call_count, 4)
