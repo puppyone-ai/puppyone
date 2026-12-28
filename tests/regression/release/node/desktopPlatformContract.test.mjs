@@ -55,6 +55,7 @@ describe("Desktop platform contract", () => {
     assertMatchObject(createDesktopCiMatrix({ scope: "release", channel: "stable" }).include, [
       { id: "macos-arm64", participation: "required" },
       { id: "windows-x64", participation: "required" },
+      { id: "linux-x64", participation: "required" },
     ]);
   });
 });

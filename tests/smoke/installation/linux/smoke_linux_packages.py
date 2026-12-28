@@ -1,22 +1,10 @@
 #!/usr/bin/env python3
-"""End-to-end Linux `.deb` + `.AppImage` packaging, installation, PDFium layout,
-and headless launch + CLI Unix-socket handshake smoke test.
+"""Install and launch both Linux desktop formats under Xvfb.
 
-Intended for Linux CI (`ubuntu-22.04` and `ubuntu-24.04`):
-  1. Packages `.deb`, `.AppImage`, `SHA256SUMS.txt`, and `internal-linux.yml`
-     via `tools/release/package.py --target linux --channel internal`
-     (which builds `cargo build --release --locked` with `PUPPYONE_LINUX_RELEASE_MARKER`).
-  2. Verifies `SHA256SUMS.txt` checksums.
-  3. Installs the `.deb` via `sudo dpkg -i`, asserts `/usr/bin/puppy-one-rust`,
-     `/usr/lib/puppyone/libpdfium.so`, and `.desktop` entry exist, checks
-     `--puppyone-build-info`, launches under `xvfb-run` with `--puppyone-cli-launch`,
-     and verifies the CLI Unix-socket `hello` handshake + clean exit.
-  4. Removes the `.deb` via `sudo dpkg -r puppyone-internal`.
-  5. Verifies the `.AppImage` bundles `usr/lib/libpdfium.so`, runs
-     `--appimage-extract-and-run --puppyone-build-info`, launches under
-     `xvfb-run` with `--appimage-extract-and-run --puppyone-cli-launch`, and
-     verifies the CLI Unix-socket `hello` handshake + clean exit.
+By default CI builds a fixture. Release workflows pass the exact directory,
+channel and version they will upload, so no second compilation is possible.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -29,6 +17,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "tools/release"))
+import feed
+import identity
+
 
 
 def run(cmd, *, cwd=ROOT, env=None, check=True, capture=False, timeout=None):
@@ -79,7 +71,7 @@ def unix_socket_hello(data_dir: Path, timeout_s: float = 25.0) -> dict:
     raise TimeoutError(f"Timed out waiting for Linux CLI socket {sock_path}: {last_err}")
 
 
-def launch_and_verify_cli_hello(cmd: list[str], label: str, expected_version: str) -> None:
+def launch_and_verify_cli_hello(cmd: list[str], label: str, expected_version: str, channel: str) -> None:
     data_dir = Path(tempfile.mkdtemp(prefix="po-cli-", dir="/tmp"))
     try:
         env = {
@@ -103,7 +95,7 @@ def launch_and_verify_cli_hello(cmd: list[str], label: str, expected_version: st
             assert reply["ok"] is True, reply
             assert reply["protocol"] == 1, reply
             assert reply["app"]["version"] == expected_version, reply
-            assert reply["app"]["channel"] == "internal", reply
+            assert reply["app"]["channel"] == channel, reply
             out, err = proc.communicate(timeout=20)
             assert proc.returncode == 0, f"[{label}] exited {proc.returncode}: stdout={out} stderr={err}"
         finally:
@@ -117,106 +109,86 @@ def launch_and_verify_cli_hello(cmd: list[str], label: str, expected_version: st
         shutil.rmtree(data_dir, ignore_errors=True)
 
 
-def main() -> None:
+def verify_desktop(cmd, label, channel, version):
+    info = json.loads(run([*cmd, "--puppyone-build-identity"], capture=True, timeout=60).stdout)
+    assert info["runtime"] == "gpui", info
+    assert info["version"] == version, info
+    assert info["channel"] == channel, info
+    assert info["updateFeedUrl"] == identity.platform_feed(channel, "linux"), info
+    launch_and_verify_cli_hello(cmd, label, version, channel)
+
+    # Xvfb has no window manager or other apps. Require a mapped desktop
+    # window on this fresh display, not just a responsive background socket.
+    with tempfile.TemporaryDirectory(prefix="po-gui-") as data:
+        env = {**os.environ, "HOME": data, "XDG_RUNTIME_DIR": data,
+               "PUPPYONE_ISOLATED_HOST": "1", "PUPPYONE_RUST_DATA_DIR": data,
+               "LIBGL_ALWAYS_SOFTWARE": "1"}
+        env.pop("WAYLAND_DISPLAY", None)
+        run(["xvfb-run", "-a", "bash", "-ec", """
+            "$@" &
+            app=$!
+            trap 'kill "$app" 2>/dev/null || true' EXIT
+            timeout 60 xdotool search --sync --onlyvisible --maxdepth 1 --name '.+'
+            kill -0 "$app"
+        """, label, *cmd], env=env, timeout=75)
+
+
+def verify_packages(release_dir, channel, version, work):
+    stem = f"puppyone-{version}-linux-x64"
+    deb = release_dir / (stem + ".deb")
+    appimage = release_dir / (stem + ".AppImage")
+    run(["sha256sum", "-c", "SHA256SUMS.txt"], cwd=release_dir)
+    metadata = feed.parse((release_dir / f"{channel}-linux.yml").read_text(), target_os="linux")
+    assert metadata["version"] == version and metadata["path"] == appimage.name, metadata
+    assert {entry["url"]: (entry["sha512"], entry["size"]) for entry in metadata["files"]} == {
+        file.name: (feed.sha512(file), file.stat().st_size) for file in (appimage, deb)
+    }, metadata
+    desktop = identity.policy(channel)["id"] + ".desktop"
+    package = "puppyone" if channel == "stable" else "puppyone-internal"
+    assert run(["dpkg-deb", "-f", deb, "Package"], capture=True).stdout.strip() == package
+    run(["sudo", "dpkg", "-i", deb])
+    try:
+        assert Path("/usr/lib/puppyone/libpdfium.so").is_file()
+        entry = Path("/usr/share/applications") / desktop
+        assert "Exec=/usr/bin/puppy-one-rust %u" in entry.read_text()
+        verify_desktop(["/usr/bin/puppy-one-rust"], "deb", channel, version)
+    finally:
+        run(["sudo", "dpkg", "-r", package])
+    assert not Path("/usr/bin/puppy-one-rust").exists()
+
+    run([appimage, "--appimage-extract"], cwd=work)
+    root = work / "squashfs-root"
+    assert (root / "usr/lib/libpdfium.so").is_file()
+    assert "Exec=puppy-one-rust %u" in (root / desktop).read_text()
+    verify_desktop([str(appimage), "--appimage-extract-and-run"], "appimage", channel, version)
+    print("Linux .deb + .AppImage desktop and CLI smoke tests passed.", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-dir", type=Path)
+    parser.add_argument("--channel", choices=("internal", "stable"))
+    parser.add_argument("--version")
+    args = parser.parse_args()
+    if any(vars(args).values()) and not all(vars(args).values()):
+        parser.error("--release-dir, --channel and --version must be provided together")
     if sys.platform != "linux":
         raise SystemExit("smoke_linux_packages.py must run on Linux")
 
-    work = Path(tempfile.mkdtemp(prefix="puppyone-linux-smoke-"))
-    deb_installed = False
-    try:
-        pkg_env = {
+    with tempfile.TemporaryDirectory(prefix="puppyone-linux-smoke-") as tmp:
+        work = Path(tmp)
+        if args.release_dir:
+            verify_packages(args.release_dir.resolve(), args.channel, args.version, work)
+            return
+        run([
+            sys.executable, "tools/release/package.py", "--target", "linux", "--channel", "internal",
+            "--build-number", "100", "--base-version", "0.4.90", "--out", work / "out",
+        ], env={
             **os.environ,
-            "VITE_DESKTOP_CLOUD_API_URL": "https://api.puppyone.ai/api/v1",
-            "VITE_DESKTOP_CLOUD_WEB_URL": "https://puppyone.ai",
-        }
-        out_dir = work / "out"
-        run(
-            [
-                sys.executable,
-                "tools/release/package.py",
-                "--target",
-                "linux",
-                "--channel",
-                "internal",
-                "--build-number",
-                "100",
-                "--base-version",
-                "0.4.90",
-                "--update-feed-url",
-                "https://updates.puppyone.ai/desktop/internal/linux/latest",
-                "--out",
-                str(out_dir),
-            ],
-            env=pkg_env,
-        )
-
-        release_dir = out_dir / "internal"
-        expected_version = "0.4.90-internal.100"
-        deb_file = next(release_dir.glob("puppyone-*.deb"))
-        appimage_file = next(release_dir.glob("puppyone-*.AppImage"))
-        assert (release_dir / "internal-linux.yml").is_file(), "missing internal-linux.yml"
-        assert (release_dir / "SHA256SUMS.txt").is_file(), "missing SHA256SUMS.txt"
-
-        # Verify checksums.
-        run(["sha256sum", "-c", "SHA256SUMS.txt"], cwd=release_dir)
-
-        # 1. Install and smoke-test .deb package.
-        run(["sudo", "dpkg", "-i", str(deb_file)])
-        deb_installed = True
-        assert Path("/usr/bin/puppy-one-rust").is_file()
-        assert Path("/usr/lib/puppyone/libpdfium.so").is_file(), "PDFium missing in .deb install"
-        assert Path("/usr/share/applications/ai.puppyone.desktop.internal.desktop").is_file()
-
-        deb_info = json.loads(
-            run(
-                ["/usr/bin/puppy-one-rust", "--puppyone-build-identity"],
-                capture=True,
-                timeout=30,
-            ).stdout
-        )
-        print("[deb] build-identity:", deb_info, flush=True)
-        assert deb_info["runtime"] == "gpui", deb_info
-        assert deb_info["version"] == expected_version, deb_info
-        assert deb_info["channel"] == "internal", deb_info
-        assert deb_info["updateFeedUrl"] == "https://updates.puppyone.ai/desktop/internal/linux/latest", deb_info
-
-        launch_and_verify_cli_hello(["/usr/bin/puppy-one-rust"], "deb", expected_version)
-
-        run(["sudo", "dpkg", "-r", "puppyone-internal"])
-        deb_installed = False
-        assert not Path("/usr/bin/puppy-one-rust").exists()
-
-        # 2. Extract-inspect and smoke-test .AppImage.
-        extract_dir = work / "extracted"
-        extract_dir.mkdir(parents=True, exist_ok=True)
-        run([str(appimage_file), "--appimage-extract"], cwd=extract_dir)
-        assert (extract_dir / "squashfs-root" / "usr/lib/libpdfium.so").is_file(), (
-            "PDFium missing inside AppImage"
-        )
-
-        appimage_info = json.loads(
-            run(
-                [str(appimage_file), "--appimage-extract-and-run", "--puppyone-build-identity"],
-                capture=True,
-                timeout=30,
-            ).stdout
-        )
-        print("[appimage] build-identity:", appimage_info, flush=True)
-        assert appimage_info["runtime"] == "gpui", appimage_info
-        assert appimage_info["version"] == expected_version, appimage_info
-        assert appimage_info["channel"] == "internal", appimage_info
-        assert appimage_info["updateFeedUrl"] == "https://updates.puppyone.ai/desktop/internal/linux/latest", appimage_info
-
-        launch_and_verify_cli_hello(
-            [str(appimage_file), "--appimage-extract-and-run"],
-            "appimage",
-            expected_version,
-        )
-        print("Linux .deb + .AppImage full smoke test PASSED.", flush=True)
-    finally:
-        if deb_installed:
-            run(["sudo", "dpkg", "-r", "puppyone-internal"], check=False)
-        shutil.rmtree(work, ignore_errors=True)
+            "VITE_DESKTOP_CLOUD_API_URL": "https://qubits-api.puppyone.ai/api/v1",
+            "VITE_DESKTOP_CLOUD_WEB_URL": "https://qubits-try.puppyone.ai",
+        })
+        verify_packages(work / "out/internal", "internal", "0.4.90-internal.100", work)
 
 
 if __name__ == "__main__":

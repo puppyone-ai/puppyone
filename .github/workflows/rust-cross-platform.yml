@@ -359,45 +359,9 @@ jobs:
       - uses: ./.github/actions/rust-cache
         with:
           profile: package-${{ matrix.os }}
-      - name: Install Linux build, Xvfb, and Vulkan software runtime libraries
+      - uses: ./.github/actions/linux-packaging
+      - name: Verify PDF rendering (L4a e2e_native)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libwayland-dev \
-            libxcb1-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libvulkan-dev \
-            libfontconfig1-dev \
-            libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libxrandr-dev xvfb xauth x11-xserver-utils xdotool libasound2-dev \
-            libssl-dev \
-            xvfb \
-            xauth \
-            mesa-vulkan-drivers \
-            file
-      - name: Install appimagetool (FUSE-free wrapper)
-        run: |
-          sudo mkdir -p /usr/local/lib /usr/local/bin
-          sudo curl -fsSL -o /usr/local/lib/appimagetool-x86_64.AppImage \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          sudo chmod +x /usr/local/lib/appimagetool-x86_64.AppImage
-          sudo tee /usr/local/bin/appimagetool >/dev/null <<'EOF'
-          #!/bin/sh
-          exec env ARCH=x86_64 /usr/local/lib/appimagetool-x86_64.AppImage --appimage-extract-and-run "$@"
-          EOF
-          sudo chmod +x /usr/local/bin/appimagetool
-      - name: Install reviewed Rust toolchain
-        run: |
-          rustup toolchain install 1.97.1 --profile minimal
-          rustup override set 1.97.1
-          cargo fetch --locked
-      - name: Fetch pinned Linux PDFium and verify PDF rendering (L4a e2e_native)
-        run: |
-          python3 -B tools/fetch-pdfium.py --target linux-x64
           cargo test --locked -p po-platform --features native-probes --lib platform::pdf::e2e_native_tests::a_document_opens_and_renders_pages_when_the_engine_is_installed -- --exact --nocapture
       - name: Run Linux .deb and .AppImage build, install, and CLI handshake smoke test
         run: |

@@ -165,7 +165,7 @@ Desktop CD delivers verified installers. Windows unsigned builds require manual 
       │ freeze [full-ci]: a maintainer may start Desktop Internal Release in parallel
       ▼
 ======================================================================================
-④  Internal test build: macOS + Windows, on GitHub Releases, connected to staging,
+④  Internal test build: macOS + Windows + Linux, on GitHub Releases, connected to staging,
     for the team only
 ======================================================================================
       │ installed and used without problems: the owner approves qubits → main
@@ -191,8 +191,9 @@ Workflow files live in `.github/workflows/`.
 | `rust-cross-platform.yml` | Selected by the planner or triggered manually | Windows and Linux checks. Windows installation runs for candidates and installer changes. Linux packaging runs nightly, on package changes, on request or with the `ci:packages` PR label. |
 | `mobile-tests.yml` | Selected PRs, integration pushes, nightly or manual runs | Route iOS, Android and shared mobile Rust checks. On frozen pushes the desktop Build owns the affected Rust bridge checks. Native app tests run separately. |
 | `rust-editor-gates.yml` | Nightly or manual diagnostics | Measure frame costs and run long Markdown fuzzing. |
-| `desktop-internal-build.yml` (Desktop Internal Release) | Manual dispatch once the exact push is visible | Compile in parallel. Verify both installations and protected staging before attestation and publication. |
-| `desktop-stable-release.yml` (Desktop Stable Release) | Run by hand by the owner | Promotes the given internal build to a stable release: macOS signing and notarization, Windows packaging, upload to the update feed. Signing runs in the `desktop-signing` environment and needs the owner's approval |
+| `desktop-internal-build.yml` (Desktop Internal Release) | Manual dispatch once the exact push is visible | Compile in parallel. Verify all three installations and protected staging before attestation and publication. |
+| `desktop-stable-release.yml` (Desktop Stable Release) | Run by hand by the owner | Promote the approved Internal build, sign and notarize macOS, package Windows and Linux, and publish one verified release set. Signing runs in the `desktop-signing` environment and needs the owner's approval |
+| `desktop-linux-build.yml` | Called automatically by Internal and Stable | Build the x64 GPUI desktop once, test the packaged .deb and AppImage on Ubuntu, and hand off the verified bundle and Creative SDK without deployment credentials. |
 | `desktop-update-feed-monitor.yml` | Every 6 hours | Checks that the update feed is correct, so users can get the latest stable release |
 
 ### Run a release candidate
@@ -209,10 +210,16 @@ first-attempt acceptance. Retry failed jobs within the same run while the artifa
 
 Dispatch Internal on the same ref once the push is visible. The default rehearsal cannot be promoted.
 For publication enable `publish_release`. Check staging credentials and the Screen relay before compiling.
-Read-only jobs build app and SDK per platform. Windows packages and installs during acceptance. GitHub
-queues the macOS handoff behind acceptance and the job verifies the pinned push and receipt. Both
-installations and live checks must pass before attestation. Successful distribution of both bundles
+Read-only jobs build app and SDK per platform. Windows and Linux package and install during acceptance. GitHub
+queues the macOS handoff behind acceptance and the job verifies the pinned push and receipt. All three
+installations and live checks must pass before attestation. Successful distribution of all three bundles
 records the Internal tag and acceptance run number for Stable.
+
+Linux needs no extra dispatch or release switch. Both installers and `<channel>-linux.yml`
+must match the same version and source. The first Linux publication requires both the Linux
+catalog and latest pointer to be absent. Later runs must advance the published version.
+The Stable website manifest lists the AppImage under `linux-x64` and the Debian package under
+`linux-x64-deb`. Both use immutable download URLs.
 
 Stable compiles its own components from the approved main tag. Authenticode builds retain protected
 in-job compilation because the expected publisher is a build input. Signing and distribution remain

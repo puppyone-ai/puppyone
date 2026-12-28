@@ -7,6 +7,7 @@ import {
 import {
   parseDesktopUpdateFeedVerifierArguments,
 } from "../../../../scripts/verify-desktop-stable-update-feed.mjs";
+import { verifyLinuxStableUpdateFeed } from "../../../../scripts/verify-desktop-linux-update-feed.mjs";
 import { createSpy } from "./_assert.mjs";
 
 const VERSION = "1.2.3";
@@ -39,6 +40,22 @@ describe("Desktop Stable update feed verifier", () => {
       sha512: ZIP_SHA512,
       releaseDate: "2026-07-30T08:00:00.000Z",
     });
+  });
+
+  it("verifies the Linux AppImage and Debian package on the production update path", async () => {
+    const metadata = METADATA.replaceAll("PuppyOne-1.2.3-arm64.zip", "puppyone-1.2.3-linux-x64.AppImage")
+      .replaceAll("PuppyOne-1.2.3-arm64.dmg", "puppyone-1.2.3-linux-x64.deb");
+    const fake = createFeedFetch();
+    const fetchImpl = async (url, init) => {
+      assert.match(String(url), /\/desktop\/stable\/linux\/x64\/appimage\/latest\//);
+      if (String(url).endsWith("/stable-linux.yml")) return new Response(metadata);
+      return fake(String(url).replace(".AppImage", ".zip"), init);
+    };
+    const report = await verifyLinuxStableUpdateFeed(VERSION, fetchImpl);
+    assert.equal(report.reports[0].payloads.length, 2);
+    for (const bad of [metadata.replace(".deb", ".zip"), metadata.replaceAll(".AppImage", ".exe")]) {
+      assert.throws(() => parseDesktopUpdaterMetadata(bad, { platform: "linux" }), /both versioned/);
+    }
   });
 
   it("accepts the NSIS executable contract for Windows", () => {

@@ -101,7 +101,7 @@ function assertReleaseChannel(channel) {
   }
 }
 
-function assertCanonicalChannelVersion(value, channel, label) {
+export function assertCanonicalChannelVersion(value, channel, label) {
   if (typeof value !== "string" || value.trim() !== value || !value) {
     throw new Error(`${label} must be a canonical semantic version.`);
   }

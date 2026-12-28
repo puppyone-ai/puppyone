@@ -248,10 +248,10 @@ describe("cross-platform stable release workflow", () => {
     const workflow = readFileSync(
       new URL("../../../../.github/workflows/desktop-stable-release.yml", import.meta.url),
       "utf8",
-    ).replace("needs: [build-macos, build-windows, upgrade-windows]", "needs: build-macos");
+    ).replace("needs: [build-macos, build-windows, upgrade-windows, build-linux, attest-linux]", "needs: build-macos");
 
     expect(inspectStableReleaseWorkflow(workflow)).toContain(
-      "Stable publication must wait for both target builds and the actual product upgrade",
+      "Stable publication must wait for all target builds and the actual product upgrade",
     );
   });
 
@@ -294,11 +294,13 @@ describe("atomic Stable Release Set publisher", () => {
     const workflow = readFileSync(new URL("../../../../.github/workflows/desktop-stable-release-publish.yml", import.meta.url), "utf8")
       .replace(`run_release_targets ${task}`, task);
     expect(inspectAtomicStableReleasePublisherWorkflow(workflow)).toEqual(expect.arrayContaining([
-      expect.stringMatching(/must upload both targets concurrently/),
+      expect.stringMatching(/must upload all targets concurrently/),
     ]));
   });
 
   it.each([
+    ['--target "${LINUX_BUNDLE_DIRECTORY}" "${PUBLIC_UPDATE_ORIGIN}/${LINUX_LATEST_PREFIX}"', ""],
+    ['restore_catalog "${LINUX_CATALOG_KEY}"', ""],
     ['--target "${WINDOWS_BUNDLE_DIRECTORY}" "${PUBLIC_UPDATE_ORIGIN}/${WINDOWS_LATEST_PREFIX}"', ""],
     ["--include-aliases true", "--include-aliases false"],
     ["--concurrency 3", "--concurrency 12"],
@@ -309,7 +311,7 @@ describe("atomic Stable Release Set publisher", () => {
     expect(inspectAtomicStableReleasePublisherWorkflow(workflow).length).toBeGreaterThan(0);
   });
 
-  it("validates both targets before mutation and compensates incomplete commits", () => {
+  it("validates all targets before mutation and compensates incomplete commits", () => {
     const workflow = readFileSync(
       new URL("../../../../.github/workflows/desktop-stable-release-publish.yml", import.meta.url),
       "utf8",
@@ -331,7 +333,7 @@ describe("atomic Stable Release Set publisher", () => {
 
 describe("desktop release publisher workflow", () => {
   for (const [caller, publisher, jobs, inspect] of [
-    ["desktop-internal-build", "desktop-release-publish", ["publish", "publish-windows"], inspectInternalReleaseWorkflow],
+    ["desktop-internal-build", "desktop-release-publish", ["publish", "publish-windows", "publish-linux"], inspectInternalReleaseWorkflow],
     ["desktop-stable-release", "desktop-stable-release-publish", ["publish"], inspectStableReleaseWorkflow],
   ]) {
     it(`binds every environment secret explicitly for ${publisher} only`, () => {

@@ -50,17 +50,19 @@ def normalize_target_os(target_os='mac'):
 
 def platform_feed(channel, target_os='mac', arch='x64'):
     """The default HTTPS update feed directory for `channel` on `target_os`.
-    Matches `shared/desktop/distribution-contract.mjs` for macOS and Windows."""
+    Matches `shared/desktop/distribution-contract.mjs` for all desktop targets."""
     policy(channel)
     os_key = normalize_target_os(target_os)
     if channel == 'dev':
         return None
+    origin = 'https://updates.puppyone.ai' if channel == 'stable' else 'https://downloads.puppyone.ai'
     if os_key == 'win':
-        origin = 'https://updates.puppyone.ai' if channel == 'stable' else 'https://downloads.puppyone.ai'
         return f'{origin}/desktop/{channel}/windows/{arch}/nsis/latest'
-    if channel == 'internal':
-        return f'https://downloads.puppyone.ai/desktop/internal/{os_key}/latest'
-    return f'https://updates.puppyone.ai/desktop/stable/{os_key}/latest'
+    if os_key == 'linux':
+        return f'{origin}/desktop/{channel}/linux/{arch}/appimage/latest'
+    return f'{origin}/desktop/{channel}/mac/latest'
+
+
 BASE_VERSION = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$')
 COMMIT = re.compile(r'^[a-f0-9]{40}$')
 BUILD_NUMBER = re.compile(r'^[1-9]\d*$')

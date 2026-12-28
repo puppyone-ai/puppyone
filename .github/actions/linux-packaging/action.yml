@@ -1,0 +1,51 @@
+name: Linux desktop packaging dependencies
+description: Install native libraries, Rust and checksum-pinned x64 AppImage tooling
+runs:
+  using: composite
+  steps:
+    - name: Install Linux build, Xvfb, and Vulkan software runtime libraries
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          pkg-config \
+          libxkbcommon-dev \
+          libxkbcommon-x11-dev \
+          libwayland-dev \
+          libxcb1-dev \
+          libxcb-render0-dev \
+          libxcb-shape0-dev \
+          libxcb-xfixes0-dev \
+          libvulkan-dev \
+          libfontconfig1-dev \
+          libx264-dev libx11-dev libxext-dev libxtst-dev libxdamage-dev libxrandr-dev x11-xserver-utils xdotool libasound2-dev \
+          libssl-dev \
+          xvfb \
+          xauth \
+          mesa-vulkan-drivers \
+          file
+    - name: Install FUSE-free AppImage builder and runtime
+      shell: bash
+      run: |
+        set -euo pipefail
+        tools="$RUNNER_TEMP/appimage-tools"
+        mkdir -p "$tools"
+        cd "$tools"
+        curl -fsSL --retry 3 -o builder https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+        curl -fsSL --retry 3 -o runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+        echo 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  builder' | sha256sum -c -
+        echo '2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime' | sha256sum -c -
+        cat > appimagetool <<'EOF'
+        #!/bin/sh
+        tools="$(dirname "$0")"
+        exec env ARCH=x86_64 "$tools/builder" --appimage-extract-and-run --runtime-file "$tools/runtime" "$@"
+        EOF
+        chmod +x builder appimagetool
+        echo "$tools" >> "$GITHUB_PATH"
+    - name: Install reviewed Rust toolchain
+      shell: bash
+      run: |
+        rustup toolchain install 1.97.1 --profile minimal
+        rustup override set 1.97.1
+        cargo fetch --locked
+        python3 -B tools/fetch-pdfium.py --target linux-x64

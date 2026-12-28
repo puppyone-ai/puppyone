@@ -19,9 +19,10 @@ try {
   const expectedCommit = required(args, "commit");
   const macosBundle = resolvePath(required(args, "macos-bundle"));
   const windowsBundle = resolvePath(required(args, "windows-bundle"));
+  const linuxBundle = resolvePath(required(args, "linux-bundle"));
   const output = resolvePath(required(args, "output"));
 
-  const [{ manifest: macos }, { manifest: windows }] = await Promise.all([
+  const [{ manifest: macos }, { manifest: windows }, { manifest: linux }] = await Promise.all([
     verifyDesktopReleaseBundle(macosBundle, {
       channel: "stable",
       tag: expectedTag,
@@ -34,10 +35,17 @@ try {
       commitSha: expectedCommit,
       targetId: "windows-x64",
     }),
+    verifyDesktopReleaseBundle(linuxBundle, {
+      channel: "stable",
+      tag: expectedTag,
+      commitSha: expectedCommit,
+      targetId: "linux-x64",
+    }),
   ]);
 
   assertSharedReleaseIdentity(macos, windows);
-  assertUniqueAssetNames(macos, windows);
+  assertSharedReleaseIdentity(macos, linux);
+  assertUniqueAssetNames(macos, windows, linux);
 
   const releaseIdentity = {
     schemaVersion: 1,
@@ -71,6 +79,13 @@ try {
         bundleDirectory: windowsBundle,
         manifest: windows,
         security: windows.security,
+      }),
+      await createBundleDescriptor({
+        target: "linux-x64",
+        artifactName: required(args, "linux-artifact"),
+        bundleDirectory: linuxBundle,
+        manifest: linux,
+        security: linux.security,
       }),
     ],
   });
@@ -118,7 +133,7 @@ async function listFiles(directory, relative = "") {
   return files;
 }
 
-function assertSharedReleaseIdentity(macos, windows) {
+function assertSharedReleaseIdentity(macos, other) {
   const sharedPaths = [
     ["product"],
     ["channel"],
@@ -130,14 +145,15 @@ function assertSharedReleaseIdentity(macos, windows) {
     ["build", "id"],
     ["build", "builtAt"],
     ["build", "sourceDirty"],
+    ["build", "personalComputersEnabled"],
     ["promotion", "sourceChannel"],
     ["promotion", "sourceTag"],
     ["source", "repository"],
   ];
   for (const segments of sharedPaths) {
     const macosValue = readPath(macos, segments);
-    const windowsValue = readPath(windows, segments);
-    if (macosValue !== windowsValue) {
+    const otherValue = readPath(other, segments);
+    if (macosValue !== otherValue) {
       throw new Error(`Stable target bundles disagree on ${segments.join(".")}.`);
     }
   }

@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       personal_computers:
-        description: Include personal computer discovery on macOS and Windows. Local sharing still requires consent.
+        description: Include personal computer discovery in desktop builds. Local sharing still requires consent.
         type: boolean
         default: true
       publish_release:
@@ -128,6 +128,14 @@ jobs:
       platform: win
       personal_computers: ${{ inputs.personal_computers }}
       component: sdk
+      built_at: ${{ needs.freeze.outputs.built_at }}
+
+  build-linux:
+    needs: freeze
+    uses: ./.github/workflows/desktop-linux-build.yml
+    with:
+      channel: internal
+      personal_computers: ${{ inputs.personal_computers }}
       built_at: ${{ needs.freeze.outputs.built_at }}
 
   live:
@@ -726,8 +734,8 @@ jobs:
           retention-days: 30
 
   attest:
-    name: Attest verified Internal bundles after both installations and live acceptance
-    needs: [build, build-windows, live]
+    name: Attest verified Internal bundles after all three installations and live acceptance
+    needs: [build, build-windows, build-linux, live]
     if: inputs.publish_release && needs.live.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
@@ -741,7 +749,8 @@ jobs:
           MAC: ${{ needs.build.outputs.artifact_id }}
           PACKS: ${{ needs.build.outputs.viewer_id }}
           WINDOWS: ${{ needs.build-windows.outputs.artifact_id }}
-        run: '[[ "$MAC:$PACKS:$WINDOWS" =~ ^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$ ]]'
+          LINUX: ${{ needs.build-linux.outputs.artifact_id }}
+        run: '[[ "$MAC:$PACKS:$WINDOWS:$LINUX" =~ ^[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*:[1-9][0-9]*$ ]]'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           artifact-ids: ${{ needs.build.outputs.artifact_id }}
@@ -776,9 +785,23 @@ jobs:
             artifacts/windows-bundle/build-info.json
             artifacts/windows-bundle/SHA256SUMS
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.build-linux.outputs.artifact_id }}
+          merge-multiple: true
+          path: artifacts/linux-bundle
+      - name: Attest published Linux Internal binaries and checksums
+        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4
+        with:
+          subject-path: |
+            artifacts/linux-bundle/assets/*
+            artifacts/linux-bundle/release.json
+            artifacts/linux-bundle/build-info.json
+            artifacts/linux-bundle/SHA256SUMS
+
   publish:
     name: Publish GitHub and R2 release
-    needs: [build, build-windows, live, attest]
+    needs: [build, build-windows, build-linux, live, attest]
     if: inputs.publish_release && needs.live.result == 'success'
     permissions:
       contents: write
@@ -820,17 +843,41 @@ jobs:
       target_id: windows-x64
       verify_tag: false
 
+  publish-linux:
+    name: Publish Linux Internal release to GitHub draft and R2
+    needs: [build-linux, publish-windows]
+    if: ${{ inputs.publish_release }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop-release-publish.yml
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+      PUPPYONE_INTERNAL_RELEASE_TOKEN: ${{ secrets.PUPPYONE_INTERNAL_RELEASE_TOKEN }}
+      R2_INTERNAL_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+      R2_INTERNAL_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
+    with:
+      append_github_assets: true
+      artifact_name: ${{ needs.build-linux.outputs.artifact_name }}
+      generate_notes: false
+      release_name: ${{ needs.build-linux.outputs.release_name }}
+      release_tag: ${{ needs.build-linux.outputs.release_tag }}
+      target_id: linux-x64
+      verify_tag: false
+
   promotion-ready:
     name: Internal published · ${{ needs.build.outputs.release_tag }} · CI ${{ needs.freeze.outputs.run }}
-    needs: [freeze, build, build-windows, live, attest, publish, publish-windows]
+    needs: [freeze, build, build-windows, build-linux, live, attest, publish, publish-windows, publish-linux]
     if: inputs.publish_release && success()
     runs-on: ubuntu-24.04
     permissions: {}
     steps:
-      - name: Record the matching published pair for Stable
+      - name: Record the matching published targets for Stable
         env:
           MAC_TAG: ${{ needs.build.outputs.release_tag }}
           WINDOWS_TAG: ${{ needs.build-windows.outputs.release_tag }}
+          LINUX_TAG: ${{ needs.build-linux.outputs.release_tag }}
         run: |
-          [[ -n "$MAC_TAG" && "$MAC_TAG" == "$WINDOWS_TAG" ]]
-          echo "### $MAC_TAG · $GITHUB_SHA · both installations, live checks and distribution passed" >> "$GITHUB_STEP_SUMMARY"
+          [[ -n "$MAC_TAG" && "$MAC_TAG" == "$WINDOWS_TAG" && "$MAC_TAG" == "$LINUX_TAG" ]]
+          echo "### $MAC_TAG · $GITHUB_SHA · all three installations, live checks and distribution passed" >> "$GITHUB_STEP_SUMMARY"
