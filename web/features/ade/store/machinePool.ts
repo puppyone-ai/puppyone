@@ -494,9 +494,14 @@ export class AdeMachinePool {
     return ws && vmIsRunning(ws) ? ws.id : null;
   }
 
+  /** Passive settings reads join a status request, never a workbench wake. */
+  async readSandboxSettings(projectId: string): Promise<WorkbenchSandboxInfo | null> {
+    return (await this.readWorkbench(projectId))?.sandbox ?? null;
+  }
+
   /** Re-read access without waking or changing the machine, even when a ticket was denied. */
   async checkScreenAccess(projectId: string): Promise<boolean | undefined> {
-    const sandbox = (await this.readWorkbench(projectId))?.sandbox;
+    const sandbox = await this.readSandboxSettings(projectId);
     return sandbox?.desktop_entitled;
   }
 

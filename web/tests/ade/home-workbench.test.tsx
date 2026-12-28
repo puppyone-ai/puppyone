@@ -296,16 +296,19 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
     expect(screen.queryByText("u1's Workspace")).toBeNull();
     const footer = within(container.querySelector<HTMLElement>('.ade-sidebar-footer')!);
     fireEvent.click(footer.getByRole('button', { name: 'Personal' }));
+    expect(footer.queryByRole('menuitemradio')).toBeNull();
+    fireEvent.click(footer.getByRole('menuitem', { name: 'Switch workspace' }));
     expect(footer.getByRole('menuitemradio', { name: 'Personal', checked: true })).toBeTruthy();
     expect(footer.queryByText('All organizations')).toBeNull();
     expect(footer.getByText('Pro')).toBeTruthy();
-    expect(footer.getByText('Create organization')).toBeTruthy();
+    expect(footer.getByText('New workspace')).toBeTruthy();
     fireEvent.click(footer.getByRole('menuitemradio', { name: 'Space Y' }));
     await waitFor(() => expect(container.querySelector('[data-home-name="proj-b"]')).toBeTruthy());
     expect(container.querySelector('[data-home-name="proj-a"]')).toBeNull();
     expect(screen.queryByText('Chat A1')).toBeNull();
     expect(container.querySelector('[data-home-name="proj-b"]')!.textContent).toBe(PROJ_A.name);
     fireEvent.click(footer.getByRole('button', { name: 'Space Y' }));
+    fireEvent.click(footer.getByRole('menuitem', { name: 'Switch workspace' }));
     expect(footer.getByRole('menuitemradio', { name: 'Space Y', checked: true })).toBeTruthy();
     fireEvent.click(footer.getByRole('menuitemradio', { name: 'Personal' }));
     expect(container.querySelector('[data-home-name="proj-b"]')).toBeNull();
@@ -322,6 +325,7 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
     const add = header.getByRole('button', { name: 'Add computer…' });
     expect(header.getAllByRole('button')).toEqual([add]);
     fireEvent.click(container.querySelector('.ade-account-footer-btn')!);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Switch workspace' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Space Y' }));
     const grid = await header.findByRole('button', { name: 'Grid view' });
     const list = header.getByRole('button', { name: 'Single column' });
@@ -331,6 +335,7 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
     fireEvent.click(grid);
     expect(grid.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(container.querySelector('.ade-account-footer-btn')!);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Switch workspace' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Personal' }));
     fireEvent.click(await screen.findByText('Chat A1'));
     expect(container.querySelector('[data-in-end="true"] > .ade-home-header h1')?.textContent).toBe('All computers');
@@ -660,6 +665,7 @@ describe('Desktop navigation across Home and computers', () => {
     const footer = within(container.querySelector<HTMLElement>('.ade-sidebar-footer')!);
     const selectTeam = () => {
       fireEvent.click(footer.getByRole('button', { name: 'Personal' }));
+      fireEvent.click(footer.getByRole('menuitem', { name: 'Switch workspace' }));
       fireEvent.click(footer.getByRole('menuitemradio', { name: 'Space Y' }));
     };
     mocks.navigate.mockReturnValueOnce(false);

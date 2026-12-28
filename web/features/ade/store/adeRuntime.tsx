@@ -59,6 +59,9 @@ export interface SpaceAccessInfo {
   isSpaceOwner: boolean | null;
 }
 
+export type SettingsTab = 'general' | 'appearance' | 'computers' | 'agents' | 'models'
+  | 'plan' | 'members' | 'account' | 'integrations' | 'experimental' | 'about';
+
 export interface AdeRuntimeContextValue {
   library: AdeLibraryStore;
   libraryState: AdeLibraryState;
@@ -128,8 +131,8 @@ export interface AdeRuntimeContextValue {
   dismissNotice: (id: string) => void;
   searchRequestTick: number;
   requestSidebarSearch: () => void;
-  settingsTab: 'account' | 'appearance' | 'integrations' | 'experimental' | 'about' | null;
-  openSettings: (tab?: 'account' | 'appearance' | 'integrations' | 'experimental' | 'about') => void;
+  settingsTab: SettingsTab | null;
+  openSettings: (tab?: SettingsTab) => void;
   closeSettings: () => void;
   requestComputerDeletion: (machine: CloudMachineCatalogItem | null) => void;
   deleteTarget: CloudMachineCatalogItem | null;
@@ -451,9 +454,7 @@ export function AdeRuntimeProvider({
   const { notices, pushNotice, dismissNotice } = useAdeNotices();
   const [searchRequestTick, setSearchRequestTick] = useState(0);
   const [newChatPickerOpen, setNewChatPickerOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<
-    'account' | 'appearance' | 'integrations' | 'experimental' | 'about' | null
-  >(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
 
   const requestSidebarSearch = useCallback(() => {
     library.setSidebarCollapsed(false);
@@ -680,7 +681,7 @@ export function AdeRuntimeProvider({
       searchRequestTick,
       requestSidebarSearch,
       settingsTab,
-      openSettings: (tab = 'account') => setSettingsTab(tab),
+      openSettings: (tab = 'general') => setSettingsTab(tab),
       closeSettings: () => setSettingsTab(null),
       requestComputerDeletion, deleteTarget, confirmComputerDeletion,
     }),

@@ -1,5 +1,7 @@
 'use client';
 
+import { useSidebarComputers } from '../store/sidebarComputers';
+
 /**
  * The web sidebar's own chrome. A browser tab has no title bar and no traffic
  * lights, so the sidebar's 48px band carries the product mark and the
@@ -65,7 +67,8 @@ export function SidebarTopBar({ onCollapse }: { onCollapse: () => void }) {
 /** The hidden sidebar: mark (show control on hover), ✎, computer tiles, account. */
 export function CollapsedSidebarRail({ onExpand }: { onExpand?: () => void } = {}) {
   const { t } = useAdeI18n();
-  const { library, machineRows } = useAdeRuntime();
+  const machineRows = useSidebarComputers();
+  const { library } = useAdeRuntime();
   const newChat = useNewChat();
   const target = useComputerTarget();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);

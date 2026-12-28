@@ -200,6 +200,7 @@ export interface CloudMachineCatalogItem {
   /** Null means the directory did not supply a usable capability list. */
   canDelete: boolean | null;
   canManage: boolean;
+  canManageMembers?: boolean;
   /** `content.write`: files on this computer can be edited and saved. */
   canWrite: boolean;
   canRun: boolean;

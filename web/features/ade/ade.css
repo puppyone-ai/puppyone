@@ -1212,7 +1212,8 @@ button[aria-expanded='true'] > .ade-space-chevron {
 }
 
 .ade-account-footer-btn {
-  flex: 1;
+  flex: 0 0 32px;
+  justify-content: center;
   min-width: 0;
   height: 32px;
   padding: 0 6px;
@@ -1239,18 +1240,6 @@ button[aria-expanded='true'] > .ade-space-chevron {
   justify-content: center;
 }
 
-.ade-sidebar-footer[data-compact='true'] .ade-account-footer-btn {
-  flex: 0 0 32px;
-  padding: 0;
-  justify-content: center;
-}
-
-.ade-sidebar-footer[data-compact='true'] .ade-account-popover {
-  left: 10px;
-  right: auto;
-  width: 248px;
-}
-
 .ade-account-avatar {
   width: 20px;
   height: 20px;
@@ -1269,27 +1258,6 @@ button[aria-expanded='true'] > .ade-space-chevron {
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-.ade-account-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ade-account-footer-btn > svg {
-  flex-shrink: 0;
-  color: var(--po-ade-ink-tertiary);
-}
-
-.ade-account-popover {
-  max-height: calc(100dvh - 80px);
-  overflow-y: auto;
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 44px;
-  z-index: 60;
 }
 
 /* ── Shared Popover Menus (SurfaceFrame::menu, 32px rows, 6px radius) ───── */
@@ -6741,27 +6709,6 @@ body.ade-pane-resizing {
   right: calc(100% - 4px);
 }
 
-.ade-account-menu-header {
-  padding: 6px 10px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ade-account-menu-name {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--po-text);
-}
-
-.ade-account-menu-email {
-  font-size: 11px;
-  color: var(--po-text-subtle);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .ade-sidebar-tree-row[data-drop-position='into'] .ade-card-row {
   outline: 1.5px solid var(--po-ade-accent);
   background: color-mix(in srgb, var(--po-ade-accent) 10%, transparent);
@@ -6913,7 +6860,6 @@ body.ade-pane-resizing {
 .ade-computer-grid-tiles .ade-sidebar-top { margin-left: auto; padding: 0; height: 28px; }
 .ade-computer-grid-tiles .ade-sidebar-brand { display: none; }
 .ade-sidebar[data-layout='computer_grid'] .ade-sidebar-footer:not([data-compact]) { padding: 6px 8px; }
-.ade-sidebar[data-layout='computer_grid'] .ade-sidebar-footer:not([data-compact]) .ade-account-footer-btn { padding-inline: 8px; }
 .ade-sidebar[data-layout='computer_grid'] .ade-sidebar-footer .ade-chrome-toggle-btn { width: 32px; height: 32px; }
 .ade-sidebar[data-layout='computer_grid'] .ade-sidebar-footer > button:not(:hover) { color: var(--po-ade-sidebar-text); }
 

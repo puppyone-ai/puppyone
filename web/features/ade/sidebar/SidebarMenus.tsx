@@ -1,24 +1,17 @@
 'use client';
 
 import { DeploymentFeature } from '@/contexts/Deployment';
-import { setLeftSidebarLayout } from '@/lib/workspacePreferences';
-import { ADE_DRAWER_WIDTH, GRID_SIDEBAR_WIDTH } from '../store/libraryPersistence';
 
-import React, { useEffect, useRef, useState } from 'react';
-import { createOrganization } from '@/client/application/projects/organizations';
+import React from 'react';
 import {
   ArrowLeft,
-  Check,
-  ChevronDown,
   FolderInput,
   FolderOpen,
   Layers,
   LockKeyhole,
-  LogOut,
   Monitor,
   PanelLeft,
   RefreshCw,
-  Palette,
   Pencil,
   Plus,
   Settings,
@@ -31,11 +24,9 @@ import { usePersonal } from '../personal/navigation';
 import { DeleteComputerAction } from '../computer/CloudComputerDeletion';
 import { cloudScreenAccess } from '../computer/power';
 import { useAdeRuntime } from '../store/adeRuntime';
-import { spaceDisplayName } from '../store/machineCatalog';
 import { useAdeI18n } from '../i18n';
 import { AdeSubmenu } from '../menu/AdeSubmenu';
-import { AdeFloatingMenu, AdeMenu, useAdeMenuDismiss } from '../menu/AdeMenu';
-import { memberAvatarColor, memberAvatarInitial } from '../livery/liveryEngine';
+import { AdeFloatingMenu } from '../menu/AdeMenu';
 import { cardDisplayTitle, isCardBusy, type ContextMenuState } from './sidebarHelpers';
 import { AddToChatMenuItem } from '../chatApps/AddToChatMenuItem';
 import type { AddToChatTarget } from '../chatApps/AddToChatDialog';
@@ -49,238 +40,7 @@ export interface ShareConfirmTarget {
   title: string;
 }
 
-function AccountAvatar() {
-  const { userId, userEmail, userName, userAvatarUrl } = useAdeRuntime();
-  return (
-    <span
-      className="ade-account-avatar"
-      aria-hidden="true"
-      style={{
-        backgroundColor: userAvatarUrl ? 'transparent' : memberAvatarColor(userId ?? userEmail ?? 'user'),
-      }}
-    >
-      {userAvatarUrl ? (
-        <img src={userAvatarUrl} alt="" className="ade-account-avatar-img" />
-      ) : (
-        memberAvatarInitial(userName, userEmail)
-      )}
-    </span>
-  );
-}
-
-function planName(plan: string | undefined) {
-  if (['plus', 'personal', 'team_v2'].includes(plan ?? '')) return 'Pro';
-  if (['business', 'pro', 'team', 'enterprise_v2', 'enterprise'].includes(plan ?? '')) return 'Team';
-  return plan === 'free' ? 'Free' : null;
-}
-
-function NewOrganization({ select }: { select: (id: string) => void }) {
-  const { t } = useAdeI18n();
-  const { orgs, refreshOrgs } = useAdeRuntime();
-  const [name, setName] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const [created, setCreated] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  // Re-read membership before activating the new organization. Closing the
-  // menu while this is in flight must not change the user's selection later.
-  useEffect(() => {
-    if (created && orgs.some(org => org.id === created)) select(created);
-  }, [created, orgs, select]);
-
-  if (name === null) return (
-    <button type="button" role="menuitem" className="ade-menu-item" onClick={() => setName('')}>
-      <Plus size={14} /><span className="ade-menu-item-label">{t('sb.newOrg')}</span>
-    </button>
-  );
-  return (
-    <form className="ade-account-menu-header" onSubmit={async event => {
-      event.preventDefault();
-      if (!name.trim() || pending) return;
-      setPending(true);
-      setFailed(false);
-      try {
-        if (!created) setCreated((await createOrganization(name.trim())).id);
-        await refreshOrgs();
-      } catch {
-        setFailed(true);
-      } finally {
-        setPending(false);
-      }
-    }}>
-      <div className="ade-collab-input-row">
-        <input autoFocus className="ade-collab-email-input" value={name} disabled={pending || !!created}
-          aria-label={t('sb.orgName')} placeholder={t('sb.orgName')} onChange={e => setName(e.target.value)} />
-        <button type="submit" className="ade-btn ade-btn-secondary" disabled={!name.trim() || pending}>
-          {created ? t('sb.refreshOrg') : t('dr.create')}
-        </button>
-      </div>
-      {failed && <span role="alert">{t('sb.orgFailed')}</span>}
-    </form>
-  );
-}
-
-export function SidebarAccountFooter({
-  accountMenuOpen,
-  onToggleMenu,
-  onCloseMenu,
-  compact = false,
-}: {
-  accountMenuOpen: boolean;
-  onToggleMenu: () => void;
-  onCloseMenu: () => void;
-  /** The collapsed rail: the avatar alone, the menu opening to its right. */
-  compact?: boolean;
-}) {
-  const { t } = useAdeI18n();
-  const {
-    library,
-    userEmail,
-    userName,
-    signOut,
-    openSettings,
-  } = useAdeRuntime();
-  const footerRef = useRef<HTMLDivElement>(null);
-  useAdeMenuDismiss({ rootRef: footerRef, open: accountMenuOpen, onDismiss: onCloseMenu });
-  const { orgs, currentOrg, switchOrg, goHome, userId } = useAdeRuntime();
-  const selectedId = currentOrg?.id;
-  const accountLabel = currentOrg ? spaceDisplayName(currentOrg, t('sb.personal')) : t('sb.account');
-  const selectOrganization = (id: string) => {
-    onCloseMenu();
-    if (id !== selectedId && orgs.some(org => org.id === id) && goHome()) switchOrg(id);
-  };
-
-  return (
-    <div ref={footerRef} className="ade-sidebar-footer" data-compact={compact ? 'true' : undefined}>
-      <button
-        type="button"
-        className="ade-account-footer-btn"
-        aria-haspopup="menu"
-        aria-expanded={accountMenuOpen}
-        aria-label={compact ? accountLabel : undefined}
-        title={compact ? accountLabel : undefined}
-        onClick={onToggleMenu}
-      >
-        <AccountAvatar />
-        {!compact && <span className="ade-account-label">{accountLabel}</span>}
-        {!compact && <ChevronDown size={15} aria-hidden="true" />}
-      </button>
-      {!compact && (
-        <button
-          type="button"
-          className="ade-chrome-toggle-btn"
-          aria-label={t('sb.accountSettings')}
-          title={t('sb.accountSettings')}
-          onClick={() => {
-            onCloseMenu();
-            openSettings('account');
-          }}
-        >
-          <Settings size={15} strokeWidth={1.7} />
-        </button>
-      )}
-
-      {accountMenuOpen && (
-        <AdeMenu className="ade-account-popover" label={t('sb.account')}>
-          {(userEmail || userName) && (
-            <>
-              <div className="ade-account-menu-header">
-                {userName && <div className="ade-account-menu-name">{userName}</div>}
-                {userEmail && <div className="ade-account-menu-email">{userEmail}</div>}
-              </div>
-              <div className="ade-menu-divider" />
-            </>
-          )}
-          <div className="ade-menu-section-title">{t('sb.spaces')}</div>
-          {orgs.map(org => (
-            <button
-              key={org.id}
-              type="button"
-              role="menuitemradio"
-              aria-label={spaceDisplayName(org, t('sb.personal'))}
-              aria-checked={selectedId === org.id}
-              className="ade-menu-item"
-              onClick={() => selectOrganization(org.id)}
-            >
-              <Users size={14} strokeWidth={1.7} />
-              <span className="ade-menu-item-label">{spaceDisplayName(org, t('sb.personal'))}</span>
-              <DeploymentFeature name="billing">
-                <span className="ade-account-menu-email">{planName(org.billing_plan_id ?? undefined)}</span>
-              </DeploymentFeature>
-              {selectedId === org.id && <Check size={13} strokeWidth={2} />}
-            </button>
-          ))}
-          <NewOrganization key={userId} select={selectOrganization} />
-          <div className="ade-menu-divider" />
-          <button
-            type="button"
-            role="menuitem"
-            className="ade-menu-item"
-            onClick={() => {
-              onCloseMenu();
-              openSettings('experimental');
-            }}
-          >
-            <SlidersHorizontal size={14} strokeWidth={1.7} />
-            <span className="ade-menu-item-label">{t('sb.experimental')}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="ade-menu-item"
-            onClick={() => {
-              onCloseMenu();
-              setLeftSidebarLayout('computer_grid');
-              library.setSidebarWidth(GRID_SIDEBAR_WIDTH);
-              library.setDrawerWidth(ADE_DRAWER_WIDTH);
-              library.setSidebarCollapsed(false);
-            }}
-          >
-            <SlidersHorizontal size={14} strokeWidth={1.7} />
-            <span className="ade-menu-item-label">{t('sb.desktopLayout')}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="ade-menu-item"
-            onClick={() => {
-              onCloseMenu();
-              openSettings('appearance');
-            }}
-          >
-            <Palette size={14} strokeWidth={1.7} />
-            <span className="ade-menu-item-label">{t('sb.appearance')}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="ade-menu-item"
-            onClick={() => {
-              onCloseMenu();
-              openSettings('account');
-            }}
-          >
-            <Settings size={14} strokeWidth={1.7} />
-            <span className="ade-menu-item-label">{t('sb.accountSettings')}</span>
-          </button>
-          <div className="ade-menu-divider" />
-          <button
-            type="button"
-            role="menuitem"
-            className="ade-menu-item ade-menu-item-danger"
-            onClick={() => {
-              onCloseMenu();
-              void signOut();
-            }}
-          >
-            <LogOut size={14} strokeWidth={1.7} />
-            <span className="ade-menu-item-label">{t('signOut')}</span>
-          </button>
-        </AdeMenu>
-      )}
-    </div>
-  );
-}
+export { SidebarAccountFooter } from '../settings/AccountMenu';
 
 function SidebarCardContextMenu({
   card,
