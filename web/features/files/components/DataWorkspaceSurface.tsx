@@ -13,8 +13,8 @@ import { DataExplorerPane } from '@/features/files/components/explorer';
 import { DataPageRightPanel } from '@/features/files/components/right-panel';
 import { GridView } from '@/features/files/components/views';
 import { EmptyWorkspaceState } from '@/features/projects/components/EmptyWorkspaceState';
-import { useWorkspaceRegions } from '@/features/workspace/regions';
-import { useWorkspaceActions } from '@/features/workspace/responsive';
+import { useWorkspaceRegions } from '@/contexts/workspace/regions';
+import { useWorkspaceActions } from '@/contexts/workspace/responsive';
 import type { ComponentProps, CSSProperties, ReactNode } from 'react';
 
 type DataWorkspaceSurfaceProps = {

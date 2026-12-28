@@ -13,9 +13,8 @@ mod catalog;
 mod chat_apps;
 mod clients;
 mod home_details_cache;
-mod machines;
+mod organizations;
 mod repository;
-mod screen;
 mod workspace_agents;
 mod workspace_presence;
 
@@ -47,18 +46,19 @@ pub use chat_apps::{
 };
 #[allow(unused_imports)]
 pub use clients::personal_agent_client;
-pub use clients::{agents_client, billing_client, services_client};
+pub use clients::{billing_client, services_client};
 pub use home_details_cache::{
-    CachedFilePreview, CachedProjectAgent, DETAILS_CONCURRENCY, HomeDetailsCache,
-    global_home_details, now_millis as home_details_now_millis, read_home_details,
+    CachedFilePreview, CachedProjectAgent, HomeDetailsCache,
+    global_home_details, read_home_details,
 };
-pub use machines::{
-    CloudMachines, Status as MachinesStatus, active as active_organization,
-    current as current_memberships, global as global_machines, mark as machine_mark,
-    name as machine_name, read as global_machines_read, switch as switch_organization,
+pub use organizations::{
+    CloudOrganizations, Status as MachinesStatus, active as active_organization,
+    creation_organization, current as current_memberships, global as global_machines,
+    mark as machine_mark, name as machine_name, read as global_machines_read, selected_space,
+    switch as switch_organization,
 };
+pub use po_client::application::computers::cloud::management::Management;
 pub use repository::RepositoryCloud;
-pub use screen::{CloudScreen, CloudScreenEvent, Glance, ScreenLayout, ScreenState};
 #[cfg(test)]
 pub use workspace_agents::Invite;
 #[cfg(feature = "dev-capture")]
@@ -67,4 +67,4 @@ pub use workspace_agents::{CloudAgents, CopyStatus, InvitePhase, Opener, status 
 pub use workspace_presence::CloudPresence;
 
 #[cfg(test)]
-pub(crate) use catalog::projects_in;
+pub(crate) use po_client::application::computers::cloud::projects::projects_in;

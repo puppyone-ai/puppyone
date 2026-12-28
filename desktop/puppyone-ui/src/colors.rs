@@ -16,4 +16,4 @@ macro_rules! style_tokens {
         }
     }
 }
-include!("../../../core/theme/src/themes/roles.rs");
+include!("../../../shared/rust/theme/src/themes/roles.rs");

@@ -27,6 +27,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Verify committed website installers against both update feeds
+        run: node scripts/desktop-stable-pointer.mjs --verify
+
       - name: Verify every shipped Stable update feed
         id: update_feed
         run: node scripts/verify-desktop-stable-update-feed.mjs

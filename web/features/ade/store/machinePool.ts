@@ -1,11 +1,11 @@
 'use client';
 
-import { apiRawRequest } from '@/lib/apiClient';
+import { cloudWorkbench, type ComputerSettings } from '@/client/application/cloudComputers/workbench';
 import { adeT } from '../i18n';
-import { chatAppsApi } from '../chatApps/api';
-import { workspaceEndpoint, type LiveWorkspace } from '@/lib/workspaceFiles';
+import { chatAppsApi } from '@/client/application/agent/chatApps';
+import { type LiveWorkspace } from '@/client/application/files/live';
 import { ComputerWorkspace } from './computerWorkspace';
-import type { WebAgentClient } from '@/features/agent/runtime/client';
+import type { AgentClient } from '@/client/application/agent/client';
 import {
   pendingQuestion,
   type QuestionResolution,
@@ -14,7 +14,7 @@ import {
   type AgentRun,
   type AgentSession,
   type SessionVisibility,
-} from '@/features/agent/runtime/types';
+} from '@/client/application/agent/types';
 import type {
   AdeSessionRef,
   ComputeState,
@@ -44,9 +44,9 @@ import {
   type MachinePoolSnapshot,
   type WorkbenchStatusPayload,
 } from './machinePoolHelpers';
-import { createWorkbenchReader, fetchProjectSessionBundle, projectPresence, type PresencePayload, runSseObservationLoop, runWorkbenchWakeFlow, workspaceFromPayload } from './machinePoolNetwork';
+import { createWorkbenchReader, fetchProjectSessionBundle, projectPresence, runSseObservationLoop, runWorkbenchWakeFlow, workspaceFromPayload } from './machinePoolNetwork';
 import { controlFeedback, decisionKey, LiveApprovalQueue, questionKey, readSessionRuns, sendRunControl } from './machinePoolRun';
-import { parseCliAgentId, vmIsRunning, type CliProviderId } from '../byo/api';
+import { parseCliAgentId, vmIsRunning, type CliProviderId } from '@/client/application/cloudComputers/cli';
 import { startFailure } from '../byo/byoTurn';
 import { AgentAdmission, recoverReceipt } from './agentAdmission';
 
@@ -325,7 +325,7 @@ export class AdeMachinePool {
     this.patchTranscript(localSessionId, { error: null, retryable: undefined });
   }
 
-  /** Plane 1: Session sync via owner-only Host proxy — 0 sandbox wake, bounded concurrency (<=4), never loops on error. */
+  /** Plane 1: Session sync via owner-only Server proxy — 0 sandbox wake, bounded concurrency (<=4), never loops on error. */
   async syncMachineSessions(projectId: string, force = false): Promise<AgentSession[]> {
     const skip = () =>
       this.disposed || this.library.machineRemoved(projectId) ||
@@ -359,7 +359,7 @@ export class AdeMachinePool {
     return this.disposed || this.sseControllers.has(id) || current?.submitting || current?.resolving;
   }
 
-  /** Plane 1: 0ms SWR hydration + remote Host runs fetch + active SSE observation. */
+  /** Plane 1: 0ms SWR hydration + remote Server runs fetch + active SSE observation. */
   async loadSession(localSessionId: string, projectId: string, remoteSessionId: string) {
     // A pane remount is not a reconnect. A delayed history read must not replace live output.
     if (this.sessionBusy(localSessionId) || this.library.machineRemoved(projectId)) return;
@@ -480,21 +480,9 @@ export class AdeMachinePool {
   /** Activate or toggle Cloud Computer desktop screen settings (`PUT /workbench/sandbox`). */
   async updateSandboxSettings(
     projectId: string,
-    patch: {
-      desktop?: boolean;
-      screen_stream?: boolean;
-      isolated_agent_sandboxes?: boolean;
-      apply_now?: boolean;
-    },
+    patch: ComputerSettings,
   ): Promise<WorkbenchSandboxInfo> {
-    const sandbox = await apiRawRequest<WorkbenchSandboxInfo>(
-      `${workspaceEndpoint(projectId)}/sandbox`,
-      {
-        method: 'PUT',
-        body: JSON.stringify(patch),
-        timeoutMs: patch.apply_now ? 90_000 : undefined,
-      },
-    );
+    const sandbox = await cloudWorkbench.configure(projectId, patch);
     this.emit({
       sandbox: { ...this.snapshot.sandbox, [projectId]: sandbox },
     });
@@ -793,7 +781,7 @@ export class AdeMachinePool {
   }
 
   private async controlRun(
-    id: string, target: AgentRun, resolving: string, send: (client: WebAgentClient) => Promise<AgentRun>,
+    id: string, target: AgentRun, resolving: string, send: (client: AgentClient) => Promise<AgentRun>,
   ) {
     this.historyLoads.get(id)?.abort();
     this.patchTranscript(id, { resolving, loading: false, error: null, controlError: null });
@@ -874,9 +862,7 @@ export class AdeMachinePool {
   async heartbeatPresence(projectId: string, activePath: string | null = null, leaving = false) {
     if (this.presenceUnsupported) return;
     try {
-      const payload = await apiRawRequest<PresencePayload>(`${workspaceEndpoint(projectId)}/presence`, {
-        method: 'POST', body: JSON.stringify({ active_path: activePath, leaving }), keepalive: leaving,
-      });
+      const payload = await cloudWorkbench.presence(projectId, activePath, leaving);
       this.emit({ presence: { ...this.snapshot.presence, [projectId]: projectPresence(payload) } });
     } catch (error) {
       const status = getErrorStatus(error);

@@ -39,6 +39,7 @@ const BUILD_INFO_KEYS = Object.freeze([
   "commitSha",
   "builtAt",
   "sourceDirty",
+  "personalComputersEnabled",
 ]);
 
 // Compatibility façade for shipped schema-1 build-info.json and existing
@@ -88,6 +89,11 @@ export function inspectDesktopBuildInfo(value) {
   const errors = [];
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return ["build info must be an object"];
+  }
+  // Earlier GPUI packages and the Electron compatibility schema omit it.
+  if (Object.hasOwn(value, "personalComputersEnabled")
+    && (value.runtime !== "gpui" || typeof value.personalComputersEnabled !== "boolean")) {
+    errors.push("personalComputersEnabled must be a GPUI build boolean");
   }
   const unknownKeys = Object.keys(value).filter((key) => !BUILD_INFO_KEYS.includes(key));
   if (unknownKeys.length > 0) {

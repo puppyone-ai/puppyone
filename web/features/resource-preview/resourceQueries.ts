@@ -1,6 +1,6 @@
 import useSWR from 'swr';
-import { workspaceEntryPath } from '@puppyone/cloud-core';
-import { readWorkspaceResource, type ResourceEntry } from './resourceApi';
+import { workspaceEntryPath } from '@/client/application/repository/links';
+import { readWorkspaceResource, type ResourceEntry } from '@/client/application/repository/preview';
 
 /** Preview and tree subscribe to one identity-scoped read, including negative results. */
 export function useResource(userId: string, projectId: string, path: string | null, bytes?: string, cursor?: string) {

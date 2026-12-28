@@ -21,7 +21,7 @@ use crate::file_bench::workbench::runtime::FailedCloudOpen;
 use crate::model::Node;
 use crate::workspace;
 use crate::workspace::Workspace;
-use crate::workspace::machine::WorkspaceTarget;
+use po_client::application::computers::WorkspaceTarget;
 use gpui::{prelude::*, *};
 use std::{path::PathBuf, sync::Arc};
 
@@ -50,7 +50,7 @@ pub(super) struct WindowProject {
     /// The hosted Project this window opened (links, Share, History).
     pub cloud: Option<String>,
     /// The other computer's folder this window opened, and its name.
-    pub device: Option<(crate::workspace::cloud::catalog::RemoteFolder, String)>,
+    pub device: Option<(po_client::cloud_access::catalog::RemoteFolder, String)>,
     /// The account (user, session generation, API) the Cloud this window
     /// opened, prepares or keeps alive belongs to.
     pub authority: Option<String>,
@@ -108,7 +108,7 @@ pub(super) struct Pumped {
     /// A Cloud opening that failed: the Project and why.
     pub cloud_failure: Option<FailedCloudOpen>,
     /// Live server boot stage of an in-flight Cloud opening: `(project_id, stage)`.
-    pub cloud_boot_stage: Option<(String, crate::workspace::cloud::opening::BootStage)>,
+    pub cloud_boot_stage: Option<(String, po_client::cloud_access::opening::BootStage)>,
     /// A close a document could not finish (`finishInterceptedClose`).
     pub close_refused: bool,
     /// Resource operations that finished, by owner.
@@ -157,7 +157,7 @@ pub(super) struct ProjectLifecycle {
 
 /// `cloudSessionRestoring`: Cloud is on and its session is not known yet.
 fn session_restoring(cx: &App) -> bool {
-    use crate::cloud::auth::Status;
+    use po_client::cloud_access::account::Status;
     crate::features::cloud::account::available(cx)
         && matches!(
             crate::features::cloud::account::status(cx),
@@ -231,11 +231,11 @@ impl ProjectLifecycle {
     fn on_device(ws: &Workspace) -> bool {
         matches!(
             ws.target(),
-            Some(crate::workspace::machine::WorkspaceTarget::Remote { .. })
+            Some(po_client::application::computers::WorkspaceTarget::Remote { .. })
         )
     }
     /// The other computer's folder this window shows.
-    pub fn device(&self, cx: &App) -> Option<crate::workspace::cloud::catalog::RemoteFolder> {
+    pub fn device(&self, cx: &App) -> Option<po_client::cloud_access::catalog::RemoteFolder> {
         let ws = self.files(cx).workspace.as_ref()?;
         let (remote, _) = self.record.device.as_ref()?;
         ws.matches_remote(&remote.device, &remote.folder)
@@ -358,13 +358,13 @@ impl ProjectLifecycle {
                 && ws.matches_remote(&remote.device, &remote.folder)
                 && let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx)
             {
-                crate::features::hosts::remember(crate::features::hosts::Recent {
+                crate::features::computers::remember(crate::features::computers::Recent {
                     deployment: binding.environment.api().to_owned(),
                     account_id: binding.user.clone(),
                     device_id: remote.device,
                     folder_id: remote.folder,
                     name,
-                    host_name: remote.host,
+                    computer_name: remote.computer_name,
                     writable: remote.writable,
                 });
             }
@@ -693,11 +693,11 @@ impl ProjectLifecycle {
             return Err(crate::localization::t("cloud.message.project-sign-in-required").into());
         };
         let denied = || crate::localization::t("hosts.folder.denied").to_string();
-        let catalog = crate::features::hosts::current(cx).ok_or_else(denied)?;
+        let catalog = crate::features::computers::current(cx).ok_or_else(denied)?;
         let (remote, name) = catalog
             .remote_folder_for(device_id, Some(folder_id))
             .ok_or_else(denied)?;
-        let hosts = catalog.hosts().ok_or_else(denied)?;
+        let servers = catalog.servers().ok_or_else(denied)?;
         self.record.silent_switch = silent.then(|| WorkspaceTarget::Remote {
             device_id: remote.device.clone(),
             folder_id: remote.folder.clone(),
@@ -713,19 +713,19 @@ impl ProjectLifecycle {
         }
         self.awaiting_session = None;
         self.awaiting_session_silent = false;
-        let opened = crate::workspace::hosts::device::Opened {
+        let opened = po_client::server_access::files::Opened {
             api: binding.environment.api().to_owned(),
             account: binding.user.clone(),
             device: remote.device.clone(),
             folder: remote.folder.clone(),
             name: name.clone(),
-            host: remote.host.clone(),
+            computer_name: remote.computer_name.clone(),
             writable: remote.writable,
         };
         self.record.cloud = None;
         self.record.device = Some((remote, name));
         self.record.authority = super::cloud_authority::account_key(cx);
-        self.docs.update(cx, |d, _| d.open_device(hosts, opened));
+        self.docs.update(cx, |d, _| d.open_device(servers, opened));
         cx.notify();
         Ok(())
     }
@@ -796,14 +796,14 @@ impl ProjectLifecycle {
         let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) else {
             return false;
         };
-        if !crate::features::flags::host_devices_enabled(&self.preferences, cx)
-            || crate::features::hosts::current(cx).is_none()
+        if !crate::features::flags::personal_computers_available(cx)
+            || crate::features::computers::current(cx).is_none()
         {
             return false;
         }
         self.device_restore = false;
         let Some(last) =
-            crate::features::hosts::last_active(binding.environment.api(), &binding.user)
+            crate::features::computers::last_active(binding.environment.api(), &binding.user)
         else {
             return false;
         };
@@ -817,7 +817,7 @@ impl ProjectLifecycle {
             return;
         }
         if let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx) {
-            crate::features::hosts::forget_last_active(binding.environment.api(), &binding.user);
+            crate::features::computers::forget_last_active(binding.environment.api(), &binding.user);
         }
     }
     /// The hosted Project's authority under `current` (the account now, or

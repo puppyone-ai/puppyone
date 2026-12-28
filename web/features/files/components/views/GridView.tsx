@@ -3,7 +3,7 @@
 import { ItemActionMenu } from '@/components/ItemActionMenu';
 import { PageLoading } from '@/components/loading';
 import { CountBadge } from '@/components/ui/CountBadge';
-import { FilePreviewIcon } from '@/lib/fileIcons';
+import { FilePreviewIcon } from '@/components/files/FileIcons';
 import { useNodeDrop } from '@/lib/hooks/useNodeDrop';
 import { getNodeTypeConfig, getSyncSource, getSyncSourceIcon, isSyncedType, LockIcon } from '@/lib/nodeTypeConfig';
 import { useEffect, useRef, useState } from 'react';

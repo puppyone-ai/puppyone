@@ -1,5 +1,5 @@
-import type { OrganizationInfo } from '@/lib/organizationsApi';
-import { projectAllows, type ProjectInfo } from '@/lib/projectsApi';
+import type { OrganizationInfo } from '@/client/application/projects/organizations';
+import { projectAllows, type ProjectInfo } from '@/client/application/projects/catalog';
 import type { AdeCreatingMachine, CloudMachineCatalogItem } from '../types';
 
 export function spaceDisplayName(org: OrganizationInfo, personalLabel: string): string {
@@ -42,7 +42,7 @@ export function authorizedComputers(rows: readonly ProjectInfo[], orgs: readonly
 
 /** Only a catalog machine can be entered. A creation always opens its status instead. */
 export type MachineRow =
-  | { kind: 'personal'; key: string; host: import('./personalHosts').PersonalHost }
+  | { kind: 'personal'; key: string; computer: import('@/client/application/computers').PersonalComputerRow }
   | { kind: 'creation'; key: string; creation: AdeCreatingMachine }
   | { kind: 'machine'; key: string; machine: CloudMachineCatalogItem };
 

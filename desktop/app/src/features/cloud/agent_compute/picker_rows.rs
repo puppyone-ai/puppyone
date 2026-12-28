@@ -14,11 +14,11 @@ use crate::features::chat_session::session_menu::{
 use crate::features::cloud::agent::hosted_installation;
 use crate::localization::{Arg, t, tf};
 use gpui::*;
-use po_client::features::session_ports::cloud_computer::ComputerState;
+use po_client::application::computers::cloud::ComputerState;
 use std::rc::Rc;
 
 /// Visible Agents for a Cloud Computer's model picker: the hosted PuppyOne
-/// Agent first, then every CLI the computer's Host keeps, unless the server
+/// Agent first, then every CLI the computer's Server keeps, unless the server
 /// has no personal cloud computers (404/405).
 pub fn cloud_visible_installations(
     store: &ComputerAgentStore,
@@ -316,7 +316,7 @@ pub(super) fn build_cloud_menu_notice(
             selector: "cloud-computer-signing-in",
             ..Default::default()
         }),
-        Readiness::NoHost => Some(SessionMenuNotice {
+        Readiness::NoServer => Some(SessionMenuNotice {
             heading,
             message: t("cloud.computer.noHost").into(),
             is_error: true,

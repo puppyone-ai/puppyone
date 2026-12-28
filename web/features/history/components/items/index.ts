@@ -8,7 +8,4 @@
  * Adding a new plugin kind = add one ``import`` line here. The kind's
  * registration runs as a side effect; nothing else changes.
  */
-import '@/features/history/components/items/conflictKind';
-import '@/features/history/components/items/failedSyncKind';
-import '@/features/history/components/items/pendingReviewKind';
 import '@/features/history/components/items/riskyDeleteKind';

@@ -17,21 +17,21 @@ import {
   accessPointProfileSlug,
   buildGitSyncPrompt,
   buildTerminalCliPrompt,
-} from '@/lib/accessPointCliPrompt';
+} from '@/client/application/access/cli';
 import {
   getAccessProviderCardTitle,
   getAccessProviderMethodMeta,
   getAccessProviderPromptKind,
   isCliProvider,
   isGitRemoteProvider,
-} from '@/lib/accessProviderRegistry';
-import { canonicalGitUrlForTarget } from '@/lib/gitRemote';
+} from '@/client/application/access/providers';
+import { canonicalGitUrlForTarget } from '@/client/application/repository/gitRemote';
 import {
   repositoryViewKey,
   sortAccessSurfacesBuiltinFirst,
   type AccessSurface,
   type RepositoryView,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import { APP_Z_INDEX } from '@/lib/zIndex';
 import { ArrowLeft, BookOpen, ChevronRight, ExternalLink, Plus } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';

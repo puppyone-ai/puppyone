@@ -42,7 +42,7 @@ vi.mock('@/components/loading', () => ({
 
 import { GET as authCallbackGet } from '@/app/auth/callback/route';
 import LoginPage from '@/app/login/page';
-import { SupabaseAuthProvider } from '@/contexts/SupabaseAuthProvider';
+import { AccountProvider } from '@/contexts/AccountProvider';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -142,9 +142,9 @@ describe('OAuth cancel & error UI (/login)', () => {
 
     render(
       <StrictMode>
-        <SupabaseAuthProvider>
+        <AccountProvider>
           <LoginPage />
-        </SupabaseAuthProvider>
+        </AccountProvider>
       </StrictMode>
     );
 
@@ -157,9 +157,9 @@ describe('OAuth cancel & error UI (/login)', () => {
 
     render(
       <StrictMode>
-        <SupabaseAuthProvider>
+        <AccountProvider>
           <LoginPage />
-        </SupabaseAuthProvider>
+        </AccountProvider>
       </StrictMode>
     );
 
@@ -179,9 +179,9 @@ describe('OAuth cancel & error UI (/login)', () => {
 
       render(
         <StrictMode>
-          <SupabaseAuthProvider>
+          <AccountProvider>
             <LoginPage />
-          </SupabaseAuthProvider>
+          </AccountProvider>
         </StrictMode>
       );
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { FilePreviewIcon } from "../../file/fileIcons";
+import { readLocalPreview } from "../localPreview";
 import type { EditorViewerContext } from "../viewerTypes";
 
 export function ImageResourceViewer({ document, content, fileUrl, fileUrlLoading, fileUrlError }: EditorViewerContext) {
@@ -100,13 +101,7 @@ function PdfPreviewFrame({ url, title }: { url: string; title: string }) {
     setBlobUrl(null);
     setBlobError(null);
 
-    fetch(url)
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-        return response.blob();
-      })
+    readLocalPreview(url)
       .then((blob) => {
         const pdfBlob = blob.type === "application/pdf"
           ? blob

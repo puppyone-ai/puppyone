@@ -15,7 +15,7 @@ import subprocess
 from source_identity import source_hashes
 from test_runner import ROOT, CARGO, execute, run_gate
 
-PREFIX = 'workspace::hosts::e2e_live_tests::'
+PREFIX = 'server_access::e2e_live_tests::'
 SCRIPT = ROOT / 'tools/cloud-interop.mjs'
 
 
@@ -42,10 +42,10 @@ def built_workspace_binary(output):
             continue
         row = json.loads(line)
         if (row.get('reason') == 'compiler-artifact' and row.get('profile', {}).get('test')
-                and row.get('target', {}).get('name') == 'po_workspace' and row.get('executable')):
+                and row.get('target', {}).get('name') == 'po_client' and row.get('executable')):
             binaries.add(row['executable'])
     if len(binaries) != 1:
-        raise ValueError('Expected exactly one built po_workspace test executable')
+        raise ValueError('Expected exactly one built po_client test executable')
     return Path(binaries.pop())
 
 
@@ -73,9 +73,9 @@ def main():
     }
     passed = True
     if 'rust-host' in scope:
-        result = run_gate('cloud-interop-rust-host', [dict(package='po-workspace',
+        result = run_gate('cloud-interop-rust-host', [dict(package='po-client',
             features=['live-tests'],
-            test=PREFIX + 'a_folder_this_host_shares_opens_from_typescript', timeout=600)],
+            test=PREFIX + 'a_folder_this_server_shares_opens_from_typescript', timeout=600)],
             env=env, metadata=metadata)
         unchanged = reference_unchanged(ts, reference['commit'], tree)
         result['typescriptUnchangedDuringVerification'] = unchanged
@@ -89,7 +89,7 @@ def main():
         receipt.unlink(missing_ok=True)
         before = source_hashes()
         code, output = execute([CARGO, 'test', '--locked', '--offline', '--no-run',
-                                '-p', 'po-workspace', '--features', 'live-tests', '--message-format=json'], env=env, timeout=1200)
+                                '-p', 'po-client', '--features', 'live-tests', '--message-format=json'], env=env, timeout=1200)
         (out / 'build.log').write_text(output)
         binary_hash = None
         error = None

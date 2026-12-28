@@ -10,9 +10,9 @@ use crate::{
     agent::contract::local_installation::Installation,
     features::local_agents::{local_agent_chat_recipes, local_agent_id_for_agent_chat_runtime},
     platform::agent_activity::{host::Host, registration::Enrollment},
-    workspace::cloud::catalog::Item,
 };
 use gpui::{App, Context};
+use po_client::cloud_access::catalog::Item;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -335,7 +335,7 @@ impl Homepage {
         let personal_space = self
             .spaces
             .read(cx)
-            .machines()
+            .organizations()
             .iter()
             .find(|space| space.is_default)
             .map(|space| space.id.clone());
@@ -454,7 +454,7 @@ impl Homepage {
         let personal_space = self
             .spaces
             .read(cx)
-            .machines()
+            .organizations()
             .iter()
             .find(|space| space.is_default)
             .map(|space| space.id.as_str());
@@ -482,9 +482,6 @@ impl Homepage {
         on_focus: bool,
         cx: &mut Context<Self>,
     ) {
-        use crate::features::cloud::{
-            CachedProjectAgent, DETAILS_CONCURRENCY, home_details_now_millis as now_millis,
-        };
         if self.discovery.cloud_details_override {
             return;
         }
@@ -493,16 +490,17 @@ impl Homepage {
             && self.has_projects(cx)
             && crate::features::flags::cloud_enabled(&self.preferences, cx);
         let status = crate::features::cloud::account::status(cx);
-        let signed_out = status == Some(crate::cloud::auth::Status::SignedOut);
-        let offline = status == Some(crate::cloud::auth::Status::Offline);
-        let account_scope = crate::features::cloud::account::broker_and_binding(cx)
-            .filter(|_| enabled)
-            .map(|(_, b)| format!("{}:{}", b.environment.api(), b.user));
+        let signed_out = status == Some(po_client::cloud_access::account::Status::SignedOut);
+        let offline = status == Some(po_client::cloud_access::account::Status::Offline);
+        let account = crate::features::cloud::account::broker_and_binding(cx).filter(|_| enabled);
+        let account_scope = account.as_ref().map(|(_, binding)| {
+            crate::features::cloud::HomeDetailsCache::scope_key(binding.environment.api(), &binding.user)
+        });
 
         cache.update(cx, |c, cx| {
             c.ensure_scope(account_scope.as_deref(), signed_out, offline, cx);
         });
-        let Some(_) = account_scope else {
+        let Some((broker, binding)) = account else {
             if !self.discovery.cloud_previews.is_empty()
                 || !self.discovery.cloud_project_agents.is_empty()
                 || !self.discovery.cloud_agents.is_empty()
@@ -542,84 +540,21 @@ impl Homepage {
             return;
         }
 
-        let (Some(services), Some(agents_client)) = (
-            crate::features::cloud::services_client(cx),
-            crate::features::cloud::agents_client(cx),
-        ) else {
+        let Some(refresh) = cache.update(cx, |c, _| {
+            c.refresh_details(broker, binding, &targets, on_focus)
+        }) else {
             return;
         };
-
-        let now_ms = now_millis();
-        let (epoch, work) = cache.update(cx, |c, _| {
-            let epoch = c.epoch();
-            let work = c.plan_and_claim(&targets, now_ms, on_focus);
-            (epoch, work)
-        });
-        if work.is_empty() {
-            return;
+        for worker in refresh.workers {
+            cx.background_executor().spawn(async move { worker.run() }).detach();
         }
 
-        let (tx, rx) = async_channel::unbounded();
-        let workers = work.len().clamp(1, DETAILS_CONCURRENCY);
-        let queue = std::sync::Arc::new(std::sync::Mutex::new(work.into_iter()));
-        for _ in 0..workers {
-            let queue = queue.clone();
-            let tx = tx.clone();
-            let services = services.clone();
-            let agents_client = agents_client.clone();
-            cx.background_executor()
-                .spawn(async move {
-                    loop {
-                        let next = { queue.lock().unwrap().next() };
-                        let Some((project_id, modified, plan)) = next else {
-                            break;
-                        };
-                        let previews = if plan.fetch_previews {
-                            services.list_root_entries(&project_id).ok().map(|entries| {
-                                let selected = super::previews::select_cloud_previews(&entries);
-                                (super::previews::to_cached(&selected), modified)
-                            })
-                        } else {
-                            None
-                        };
-                        let agents = if plan.fetch_agents {
-                            agents_client.links(&project_id).ok().map(|inventory| {
-                                if inventory.connections.is_empty() {
-                                    return Vec::new();
-                                }
-                                let sessions = agents_client.sessions(&project_id).ok();
-                                let resolved = crate::workspace::cloud::agents::resolve(
-                                    &inventory.connections,
-                                    sessions.as_deref(),
-                                    now_millis(),
-                                );
-                                resolved
-                                    .into_iter()
-                                    .map(|ws_agent| CachedProjectAgent {
-                                        id: ws_agent.agent.id,
-                                        name: ws_agent.agent.name,
-                                        avatar: ws_agent.agent.avatar,
-                                        active: ws_agent.active,
-                                        last_active_at: ws_agent.last_active_at,
-                                    })
-                                    .collect()
-                            })
-                        } else {
-                            None
-                        };
-                        let _ = tx.send_blocking((project_id, plan, previews, agents));
-                    }
-                })
-                .detach();
-        }
-        drop(tx);
-
-        let cache_entity = cache.clone();
         cx.spawn(async move |this, cx| {
-            while let Ok((project_id, plan, previews, agents)) = rx.recv().await {
-                let finished_ms = now_millis();
-                cache_entity.update(cx, |c, cx| {
-                    c.finish_fetch(epoch, &project_id, plan, previews, agents, finished_ms, cx);
+            while let Ok(details) = refresh.results.recv().await {
+                cache.update(cx, |c, cx| {
+                    if c.apply_details(details) {
+                        cx.notify();
+                    }
                 });
                 let _ = this.update(cx, |s, cx| {
                     s.sync_cloud_details_from_cache(cx);

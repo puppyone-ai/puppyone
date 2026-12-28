@@ -277,9 +277,9 @@ impl<'a> PaneChrome<'a> {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let is_cloud_screen = front.is_none();
+        let is_machine_screen = front.is_none();
         let scrim = front.map(|front| header_scrim(front, cx));
-        let body = if is_cloud_screen {
+        let body = if is_machine_screen {
             div().size_full().pt(px(theme::HEADER)).child(content)
         } else {
             div().size_full().child(content)
@@ -359,7 +359,7 @@ impl<'a> PaneChrome<'a> {
     }
 }
 
-/// Resolves the live `CloudScreen` stage rectangle for this frame:
+/// Resolves the live `MachineScreen` stage rectangle for this frame:
 /// - IDE View (`!is_agent`): covers `editor_body` on the main canvas.
 /// - ADE View (`is_agent`): lives inside the right `ContextDrawer` body only
 ///   while the right drawer is visible on `Surface::Screen`.

@@ -2,8 +2,8 @@
 
 import { useAgent } from '@/contexts/AgentContext';
 import { AgentChatHeader } from '@/components/chat/AgentChatChrome';
-import { runActive } from '../runtime/types';
-import type { WebAgentController, AgentWorkspaceState } from '../runtime/controller';
+import { runActive } from '@/client/application/agent/types';
+import type { WebAgentController, AgentWorkspaceState } from '@/client/application/agent/controller';
 
 export function AgentRuntimeHeader({ controller, state, onSettings, onClose, onBack }: {
   controller: WebAgentController | null; state: AgentWorkspaceState;

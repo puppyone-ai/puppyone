@@ -13,20 +13,18 @@ const FIRST_PAINT_BUDGET: Duration = Duration::from_millis(4000);
 const SPACES_WAIT: Duration = Duration::from_millis(3000);
 
 impl Homepage {
-    /// `useHostCatalog`: the account's computers, while Other computers is
-    /// on and the page shows.
-    pub(in crate::app) fn read_hosts(&mut self, retry: bool, cx: &mut Context<Self>) {
-        let enabled = crate::features::flags::host_devices_enabled(&self.preferences, cx);
-        crate::features::hosts::discover(enabled, retry, cx);
+    /// The user's computers, independent of this computer's shared folders.
+    pub(in crate::app) fn read_computers(&mut self, retry: bool, cx: &mut Context<Self>) {
+        crate::features::computers::discover(&self.preferences, retry, cx);
     }
 
     /// This computer's own sharing (`HomepageComputers`): what it offers, its
     /// id among the account's computers, and whether a folder may be offered.
     pub(in crate::app::home) fn sync_sharing(&mut self, cx: &mut Context<Self>) {
-        let fixture = self.hosts.read(cx).is_fixture();
-        let on = fixture || crate::features::flags::host_devices_enabled(&self.preferences, cx);
+        let fixture = self.computer_directory.read(cx).is_fixture();
+        let on = fixture || crate::features::flags::personal_computers_available(cx);
         let account = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b.user);
-        let link = crate::features::hosts::host_link(cx);
+        let link = crate::features::computers::local_server(cx);
         if on {
             link.update(cx, |l, cx| {
                 l.sync_account(cx);
@@ -39,17 +37,13 @@ impl Homepage {
             .as_ref()
             .filter(|_| on)
             .map(|s| s.folders.iter().map(|f| f.folder_id.clone()).collect());
-        let hosts = self.hosts.read(cx);
-        self.other_computers = hosts
-            .others()
-            .filter(|_| on)
-            .map(|d| d.name.clone())
-            .collect();
-        self.shared_ids = own.or_else(|| hosts.offered_here().filter(|_| on && !hosts.error()));
+        let computer_directory = self.computer_directory.read(cx);
+        self.other_computers = computer_directory.others().map(|d| d.name.clone()).collect();
+        self.shared_ids = own.or_else(|| computer_directory.offered_here().filter(|_| on && !computer_directory.error()));
         self.local_share = on
             && account.is_some()
             && crate::platform::capabilities::Capabilities::probe()
-                .host_sharing
+                .computer_sharing
                 .is_available();
         self.presence = link.read(cx).status.as_ref().filter(|_| on).and_then(|s| {
             let key = if s.state == "outdated" {
@@ -82,17 +76,17 @@ impl Homepage {
 
     /// The folders my other computers offer, minus those this computer shares.
     pub(in crate::app::home) fn remote_items(&self, cx: &App) -> Vec<Item> {
-        if !crate::features::flags::host_devices_enabled(&self.preferences, cx)
-            && !self.hosts.read(cx).is_fixture()
+        if !crate::features::flags::personal_computers_available(cx)
+            && !self.computer_directory.read(cx).is_fixture()
         {
             return vec![];
         }
         let local: HashSet<String> = self
             .recent(cx)
             .iter()
-            .filter_map(|p| p.host_folder.clone())
+            .filter_map(|p| p.shared_folder_id.clone())
             .collect();
-        self.hosts.read(cx).remote_items(&local)
+        self.computer_directory.read(cx).remote_items(&local)
     }
 
     /// Hydrates remembered projects (modification time, canonical Cloud locator,
@@ -345,7 +339,7 @@ impl Homepage {
             busy: self.session.busy,
             can_manage: cloud,
             shared: &|item: &Item| {
-                item.host_folder
+                item.shared_folder_id
                     .as_ref()
                     .is_some_and(|id| self.shared_ids.as_ref().is_none_or(|ids| ids.contains(id)))
             },
@@ -389,7 +383,7 @@ impl Homepage {
         let item = items.iter().find(|i| i.id == id)?;
         let path = PathBuf::from(item.local_path.clone()?);
         let shared = item
-            .host_folder
+            .shared_folder_id
             .as_ref()
             .is_some_and(|f| self.shared_ids.as_ref().is_none_or(|ids| ids.contains(f)));
         let linked = item.linked.clone();
@@ -397,8 +391,8 @@ impl Homepage {
             open: Some(A::OpenCloud(l.id.clone())),
             ..Default::default()
         });
-        let devices = (self.local_share || (shared && item.host_folder.is_some())).then(|| {
-            let folder = item.host_folder.clone().unwrap_or_default();
+        let devices = (self.local_share || (shared && item.shared_folder_id.is_some())).then(|| {
+            let folder = item.shared_folder_id.clone().unwrap_or_default();
             Devices {
                 on: shared,
                 detail: shared
@@ -463,7 +457,7 @@ impl Homepage {
     pub(in crate::app::home) fn cloud_session_restoring(&self, cx: &App) -> bool {
         crate::features::flags::cloud_enabled(&self.preferences, cx)
             && crate::features::cloud::account::status(cx)
-                == Some(crate::cloud::auth::Status::Restoring)
+                == Some(po_client::cloud_access::account::Status::Restoring)
     }
 
     /// Tests: whether the list still waits for its first paint.
@@ -533,7 +527,6 @@ impl Homepage {
         } else {
             &[]
         };
-        let activity = &catalog.activity;
         let api = account.as_ref().map(|b| b.environment.api().to_owned());
         let hosted_git_origin = account
             .as_ref()
@@ -560,9 +553,9 @@ impl Homepage {
                         locator::is_trusted_git_origin(&l.origin, api, hosted_git_origin.as_deref())
                     })
                 }),
-                host_folder: p.host_folder.clone(),
+                shared_folder_id: p.shared_folder_id.clone(),
             })
             .collect();
-        catalog::build(&local, cloud, activity)
+        catalog::build(&local, cloud)
     }
 }

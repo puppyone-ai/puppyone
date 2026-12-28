@@ -2,7 +2,7 @@ import { hashLiveryString, resolveSpaceLivery, type LiveryFamily } from '../live
 import { liveryIsDark } from '../livery/liveryHelpers';
 import type { ComputerBanner, ComputerIdentity, ComputerShape } from '../types';
 import { adeT } from '../i18n';
-import type { ComputerMessageKey } from '../strings/computer';
+import type { ComputerMessageKey } from '@/client/application/localization/strings/computer';
 
 export interface ComputerShapeMeta {
   id: ComputerShape;

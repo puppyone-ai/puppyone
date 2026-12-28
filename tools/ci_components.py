@@ -56,7 +56,7 @@ def pin(verify):
 
 def payload_files(kind, windows):
     if kind == 'app':
-        return ['release/' + name + ('.exe' if windows else '') for name in ('puppy-one-rust', 'computer')]
+        return ['release/' + name + ('.exe' if windows else '') for name in ('puppy-one-rust', 'puppyone')]
     if kind != 'sdk':
         raise ValueError('unknown release component')
     return ['native-ui/' + f for f in (native_ui.ARCHIVE, 'native-ui-sdk.sha256', 'native-ui-rustc.txt')]

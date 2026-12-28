@@ -20,10 +20,8 @@ use crate::ui::components::{
     SettingsSection, SettingsSubsection, Spinner, Stepper,
 };
 use crate::ui::loading::{self, model::Shape};
-use crate::workspace::cloud::billing::Quote;
-use crate::workspace::cloud::pricing::{
-    self, CatalogView, PLAN_ORDER, PlanHolding, PlanId, PlanOffer,
-};
+use po_client::cloud_access::billing::Quote;
+use po_client::cloud_access::pricing::{self, CatalogView, PLAN_ORDER, PlanHolding, PlanId, PlanOffer};
 use gpui::{prelude::*, *};
 use gpui_kit::{
     base::{Disableable as _, h_flex, v_flex},
@@ -161,7 +159,7 @@ impl SettingsWorkspaceSurface {
         }
         let (signed_in, space) = self.plan_reader(cx);
         let restoring = crate::features::cloud::account::status(cx)
-            == Some(crate::cloud::auth::Status::Restoring);
+            == Some(po_client::cloud_access::account::Status::Restoring);
         let page = &self.plan_page;
         let org = page
             .context

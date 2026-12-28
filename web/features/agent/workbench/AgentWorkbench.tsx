@@ -1,9 +1,9 @@
 'use client';
 
+import { useWorkspaceCache } from '@/lib/hooks/useWorkspaceCache';
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { useAgent } from '@/contexts/AgentContext';
-import { refreshAllContentNodes, refreshProjectHistory } from '@/lib/hooks/useData';
 import { ChatRuntimeView } from '../components/ChatRuntimeView';
 import { AgentWorkbenchController, type WorkbenchTab, type WorkbenchState } from './controller';
 import { AgentWorkbenchHeader, panelId, tabId } from './AgentWorkbenchHeader';
@@ -46,10 +46,11 @@ export function Workbench({ store, active, tableData, currentAgentId, selectAgen
   onDataUpdate?: (data: unknown) => void; onConfigure?: () => void;
 }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const { refreshAllContentNodes, refreshProjectHistory } = useWorkspaceCache();
   const publication = useRef(onDataUpdate); publication.current = onDataUpdate;
   useEffect(() => active ? store.observe(() => {
     void refreshAllContentNodes(store.projectId); void refreshProjectHistory(store.projectId); publication.current?.(undefined);
-  }) : undefined, [store, active]);
+  }) : undefined, [store, active, refreshAllContentNodes, refreshProjectHistory]);
   const selected = state.tabs.find(tab => tab.id === state.activeId);
   useEffect(() => {
     if (active && selected?.kind === 'chat' && selected.agentId !== currentAgentId) selectAgent?.(selected.agentId);

@@ -24,7 +24,7 @@ REQUIRED = {
 
 APP = "desktop/app/src/"
 VISUAL_DIRS = ("features/chat_session/ui", "app/agent_sidebar", "app/agent_bench",
-               "features/agent_bench", "app/right_sidebar", "features/cloud/screen/ui",
+               "features/agent_bench", "app/right_sidebar", "features/screen/ui",
                "features/terminal", "app/overview")
 VISUAL_PREFIXES = tuple(APP + name + "/" for name in VISUAL_DIRS)
 VISUAL_LITERAL = re.compile(

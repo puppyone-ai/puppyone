@@ -1,17 +1,20 @@
 /** One deadline for auth, fetch, retry and body consumption. Caller cancellation
  * never cancels shared token refreshes, but stops this caller waiting for them. */
-export function createRequestScope(signal?: AbortSignal | null, timeoutMs = 30_000) {
+export function createRequestScope(signal?: AbortSignal | null, timeoutMs = 30_000, login?: AbortSignal) {
   const controller = new AbortController();
   const cancel = () => controller.abort(signal?.reason ?? new DOMException('Request cancelled', 'AbortError'));
   if (signal?.aborted) cancel();
   else signal?.addEventListener('abort', cancel, { once: true });
+  const changed = () => controller.abort(login?.reason ?? new DOMException('Signed out', 'AbortError'));
+  if (login?.aborted) changed();
+  else login?.addEventListener('abort', changed, { once: true });
   const timer = timeoutMs > 0 ? setTimeout(() => {
     controller.abort(new DOMException('Request deadline exceeded', 'TimeoutError'));
   }, timeoutMs) : undefined;
   return {
     signal: controller.signal,
     abort: (reason?: unknown) => controller.abort(reason),
-    dispose: () => { clearTimeout(timer); signal?.removeEventListener('abort', cancel); },
+    dispose: () => { clearTimeout(timer); signal?.removeEventListener('abort', cancel); login?.removeEventListener('abort', changed); },
   };
 }
 

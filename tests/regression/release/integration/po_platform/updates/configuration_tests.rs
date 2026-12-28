@@ -35,7 +35,7 @@ fn python_command() -> std::process::Command {
 fn actual_release_stamps_pin_both_macos_channels_and_ignore_runtime_overrides() {
     // Exercise the real packaging producer and the runtime consumer together.
     // Python is already required by the repository's local release gates.
-    let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/release");
+    let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/release");
     let output = python_command()
         .args([
             "-B",
@@ -130,7 +130,7 @@ print(json.dumps({channel: identity.build_environment(identity.release_identity(
 
 #[test]
 fn actual_release_stamps_pin_both_windows_channels_to_distribution_contract() {
-    let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/release");
+    let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/release");
     let output = python_command()
         .args([
             "-B",
@@ -354,5 +354,23 @@ fn preflight_rejections_are_ordered_and_never_inspect_signatures_when_disabled_e
                 .unwrap()
                 .contains(message)
         );
+    }
+}
+
+#[test]
+fn internal_credentials_stay_on_the_private_feed() {
+    let target = |channel, url| internal_destination(channel, &url::Url::parse(url).unwrap());
+    let feed = "https://downloads.puppyone.ai/desktop/internal/mac/latest/internal-mac.yml";
+    assert!(target(Channel::Internal, feed));
+    assert!(!target(Channel::Stable, feed));
+    assert!(!target(Channel::Dev, feed));
+    for url in [
+        "https://downloads.puppyone.ai/desktop/stable/mac/latest/file.zip",
+        "https://downloads.puppyone.ai/desktop/internal/../stable/file",
+        "https://downloads.puppyone.ai.attacker.invalid/desktop/internal/file",
+        "http://downloads.puppyone.ai/desktop/internal/file",
+        "https://downloads.puppyone.ai:8080/desktop/internal/file",
+    ] {
+        assert!(!target(Channel::Internal, url));
     }
 }

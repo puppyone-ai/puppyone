@@ -71,8 +71,8 @@ pub(super) enum DialogKey {
     CloudRecovery,
     /// `CloudWorkspaceAgentsDialog`: who is in a hosted project.
     Agents,
-    /// `HostFolderSharingDialog`: a folder here, for my other computers.
-    HostSharing,
+    /// `SharedFoldersDialog`: a folder here, for my other computers.
+    ComputerSharing,
     /// `CreateTeamDialog`: start a space.
     CreateSpace,
     /// ADE View's "New cloud machine" sheet (`ade-new-machine/v1.html`).
@@ -165,7 +165,7 @@ pub(super) enum DialogEvent {
     /// Settings › Computer updated a Cloud project's sandbox configuration.
     CloudSandboxChanged {
         project: String,
-        sandbox: crate::workspace::cloud::sandbox::CloudSandbox,
+        sandbox: po_client::cloud_access::computers::sandbox::CloudSandbox,
     },
     /// Settings › Computer updated a Cloud Computer's composer banner.
     CloudComputerBannerChanged {

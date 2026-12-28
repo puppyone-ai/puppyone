@@ -1,15 +1,15 @@
 'use client';
 
 import { useState } from 'react';
-import { WorkspaceLink } from '@/features/workspace/navigation';
-import { workspaceEntryPath } from '@puppyone/cloud-core';
-import { FileGlyphIcon } from '@/lib/fileIcons';
+import { WorkspaceLink } from '@/contexts/workspace/navigation';
+import { workspaceEntryPath } from '@/client/application/repository/links';
+import { FileGlyphIcon } from '@/components/files/FileIcons';
 import { TreeDisclosureMarker } from '@/components/ui/TreeDisclosureMarker';
 import { DirectoryLoadingState } from '@/components/loading/DirectoryLoadingState';
 import { ReadErrorState } from '@/components/loading/ReadErrorState';
 import { explorerRowStyle, explorerLabelStyle, explorerIconStyle, TreeIndentGuide } from '@/features/files/components/explorer/ExplorerRowChrome';
-import { useWorkspaceActions } from '@/features/workspace/responsive';
-import type { ResourceEntry } from './resourceApi';
+import { useWorkspaceActions } from '@/contexts/workspace/responsive';
+import type { ResourceEntry } from '@/client/application/repository/preview';
 import { useResource, entryIdentity, visibleEntries } from './resourceQueries';
 import styles from './resource-preview.module.css';
 

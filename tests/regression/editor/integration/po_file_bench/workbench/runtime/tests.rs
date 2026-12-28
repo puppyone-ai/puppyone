@@ -36,7 +36,7 @@ fn open(r: &mut Runtime, name: &str) {
 }
 fn snapshots(r: &mut Runtime, content: impl Fn(&str) -> String) {
     for (slot, message) in r.take_outgoing() {
-        if let HostMessage::Snapshot {
+        if let ServerMessage::Snapshot {
             request,
             freeze: true,
         } = message
@@ -118,7 +118,7 @@ fn resource_barrier_waits_for_composition_and_cannot_be_stolen_by_close() {
     )
     .unwrap();
     for (_, message) in r.take_outgoing() {
-        if let HostMessage::Snapshot {
+        if let ServerMessage::Snapshot {
             request,
             freeze: true,
         } = message
@@ -897,13 +897,13 @@ fn cancelling_a_window_close_thaws_all_retained_pending_snapshot_barriers() {
     assert_eq!(
         resumed
             .iter()
-            .filter(|(_, m)| matches!(m, HostMessage::Thaw))
+            .filter(|(_, m)| matches!(m, ServerMessage::Thaw))
             .count(),
         3
     );
     // Thawed in place: nothing is shown again, so no editor remounts.
     assert!(
-        resumed.iter().all(|(_, m)| matches!(m, HostMessage::Thaw)),
+        resumed.iter().all(|(_, m)| matches!(m, ServerMessage::Thaw)),
         "{resumed:?}"
     );
     assert!(!r.allow_quit);
@@ -924,7 +924,7 @@ fn cancelling_a_window_close_thaws_all_retained_pending_snapshot_barriers() {
     loop {
         r.poll(&Wake::default());
         if r.take_outgoing().iter().any(|(_, m)| {
-            matches!(m, HostMessage::Open { text, external: true, .. } if text == "changed after the cancelled close")
+            matches!(m, ServerMessage::Open { text, external: true, .. } if text == "changed after the cancelled close")
         }) {
             break;
         }
@@ -1052,7 +1052,7 @@ fn a_close_a_document_cannot_save_for_is_refused_until_abandoned() {
     );
     let answer = |r: &mut Runtime| {
         for (slot, message) in r.take_outgoing() {
-            if let HostMessage::Snapshot { request, .. } = message {
+            if let ServerMessage::Snapshot { request, .. } = message {
                 let id = r.slot(slot).unwrap().document.as_ref().unwrap().id.clone();
                 let text = Buffer::new("changed");
                 let reply = ClientMessage::Snapshot {
@@ -1204,7 +1204,7 @@ fn abandon_unsaved_persists_unflushable_draft_to_journal_and_reopen_recovers_it(
     let deadline = Instant::now() + Duration::from_secs(5);
     while !r.close_refused {
         for (slot, message) in r.take_outgoing() {
-            if let HostMessage::Snapshot { request, .. } = message {
+            if let ServerMessage::Snapshot { request, .. } = message {
                 r.client_for(
                     slot,
                     ClientMessage::Snapshot {
@@ -1238,7 +1238,7 @@ fn abandon_unsaved_persists_unflushable_draft_to_journal_and_reopen_recovers_it(
         .take_outgoing()
         .into_iter()
         .find_map(|(_, msg)| match msg {
-            HostMessage::Open { text, .. } => Some(text),
+            ServerMessage::Open { text, .. } => Some(text),
             _ => None,
         })
         .unwrap();

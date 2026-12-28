@@ -23,7 +23,9 @@ use crate::features::chat_session::domain::session_controls::{
 use crate::localization::t;
 use crate::theme::visuals;
 use crate::theme::{self, metric};
-use crate::ui::agent_brand_mark::{LauncherIdentity, launcher_icon, launcher_icon_at};
+use crate::ui::agent_brand_mark::{
+    AgentMark, LauncherIdentity, launcher_icon, launcher_icon_at, navigation_mark_with_ink,
+};
 use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{Icon, Menu, MenuItem, Spinner, tooltip};
 use crate::ui::form_input::TextInput;
@@ -250,18 +252,26 @@ pub fn trigger_summary(
     (model.unwrap_or_else(|| fallback.to_owned()), effort)
 }
 
+pub(crate) fn composer_mark(key: &str, reply: bool, t: &theme::Theme, ink: Rgba) -> Div {
+    let size = if reply { theme::ty().left.meta } else { 14. };
+    if reply && let Some(mark) = AgentMark::from_icon_key(key) {
+        return navigation_mark_with_ink(mark, size, t, ink);
+    }
+    launcher_icon_at(LauncherIdentity::brand(key), size, t.dark, ink, false)
+}
+
 fn trigger_button(
     id: impl Into<ElementId>,
     selector: SharedString,
     accessibility_label: String,
+    ink: Rgba,
     open: bool,
     disabled: bool,
     cx: &App,
-) -> (gpui_kit::base::Button, Rgba) {
+) -> gpui_kit::base::Button {
     let t = cx.palette();
     let m = theme::ty();
-    let ink = if open { t.text } else { t.ink_secondary() };
-    let button = gpui_kit::base::Button::new(id)
+    gpui_kit::base::Button::new(id)
         .debug_selector(move || selector.to_string())
         .accessibility_label(accessibility_label)
         .h(px(COMPOSER_ACTION))
@@ -278,8 +288,7 @@ fn trigger_button(
         .when(!disabled, |b| {
             b.cursor(theme::clickable_cursor())
                 .hover(move |s| s.bg(t.hover).text_color(t.text))
-        });
-    (button, ink)
+        })
 }
 
 /// Keep the Agent mark beside the model at both toolbar and footer sizes.
@@ -303,28 +312,27 @@ pub fn session_trigger(
         a11y = format!("{} — {}", a11y.trim_end(), t_needs_sign_in());
     }
     let badge_selector = format!("{selector}-attention");
-    let (button, ink) = trigger_button(id, selector, a11y, open, disabled, cx);
-    button
+    let ink = if open {
+        t.text
+    } else if reply {
+        t.ink_tertiary()
+    } else {
+        t.ink_secondary()
+    };
+    trigger_button(id, selector, a11y, ink, open, disabled, cx)
         .when(reply, |b| {
             b.h(px(REPLY_PICKER_HEIGHT))
                 .gap(px(visuals::spacing().tight))
                 .text_size(px(theme::ty().left.meta))
         })
         .when_some(icon_key, |b, key| {
-            let mark_size = if reply { theme::ty().left.meta } else { 14. };
             b.child(
                 div()
                     .relative()
                     .flex_shrink_0()
                     .child(
-                        launcher_icon_at(
-                            LauncherIdentity::brand(key),
-                            mark_size,
-                            t.dark,
-                            ink,
-                            false,
-                        )
-                        .when(open || attention, |d| d.opacity(1.)),
+                        composer_mark(key, reply, &t, ink)
+                            .when(open || attention, |d| d.opacity(1.)),
                     )
                     .when(attention, |d| {
                         d.child(
@@ -431,11 +439,7 @@ pub fn composer_frame(a: &AgentTheme, focused: bool) -> Div {
     v_flex()
         .w_full()
         .min_w_0()
-        .border_color(if focused {
-            a.composer_border_focus
-        } else {
-            a.composer_border
-        })
+        .border_color(a.composer_edge(focused))
         .bg(a.composer_surface)
 }
 

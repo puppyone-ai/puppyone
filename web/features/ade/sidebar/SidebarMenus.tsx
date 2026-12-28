@@ -1,10 +1,11 @@
 'use client';
 
+import { DeploymentFeature } from '@/contexts/Deployment';
 import { setLeftSidebarLayout } from '@/lib/workspacePreferences';
 import { ADE_DRAWER_WIDTH, GRID_SIDEBAR_WIDTH } from '../store/libraryPersistence';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { createOrganization } from '@/lib/organizationsApi';
+import { createOrganization } from '@/client/application/projects/organizations';
 import {
   ArrowLeft,
   Check,
@@ -202,7 +203,9 @@ export function SidebarAccountFooter({
             >
               <Users size={14} strokeWidth={1.7} />
               <span className="ade-menu-item-label">{spaceDisplayName(org, t('sb.personal'))}</span>
-              <span className="ade-account-menu-email">{planName(org.billing_plan_id ?? undefined)}</span>
+              <DeploymentFeature name="billing">
+                <span className="ade-account-menu-email">{planName(org.billing_plan_id ?? undefined)}</span>
+              </DeploymentFeature>
               {selectedId === org.id && <Check size={13} strokeWidth={2} />}
             </button>
           ))}
@@ -423,22 +426,22 @@ function SidebarCardContextMenu({
   );
 }
 
-function HostComputerMenu({ menu, onClose }: {
-  menu: Extract<ContextMenuState, { kind: 'host' }>;
+function PersonalComputerMenu({ menu, onClose }: {
+  menu: Extract<ContextMenuState, { kind: 'computer' }>;
   onClose: () => void;
 }) {
   const { t } = useAdeI18n();
   const { library, refreshMachines } = useAdeRuntime();
   const { active } = usePersonal();
-  if (!active || active.host.registrationId !== menu.registrationId) return null;
-  const offline = active.host.status === 'offline';
+  if (!active || active.computer.registrationId !== menu.registrationId) return null;
+  const offline = active.computer.status === 'offline';
   const item = (label: string, Icon: typeof FolderOpen, action: () => void) => (
     <button type="button" className="ade-menu-item" role="menuitem" onClick={() => { onClose(); action(); }}>
       <Icon size={14} strokeWidth={1.7} />
       <span className="ade-menu-item-label">{label}</span>
     </button>
   );
-  return <AdeFloatingMenu x={menu.x} y={menu.y} label={active.host.name} onDismiss={onClose}>
+  return <AdeFloatingMenu x={menu.x} y={menu.y} label={active.computer.name} onDismiss={onClose}>
     {item(t('sb.openFiles'), FolderOpen, () => active.reveal('files'))}
     {item(t('sb.openScreen'), Monitor, () => active.reveal('screen'))}
     <div className="ade-menu-divider" />
@@ -474,7 +477,7 @@ export function SidebarContextMenu({
 
   if (!menu) return null;
 
-  if (menu.kind === 'host') return <HostComputerMenu menu={menu} onClose={onClose} />;
+  if (menu.kind === 'computer') return <PersonalComputerMenu menu={menu} onClose={onClose} />;
   if (menu.kind === 'machine') {
     const machine = machines.find(m => m.id === menu.projectId);
     if (!machine) return null;
@@ -492,19 +495,21 @@ export function SidebarContextMenu({
           <FolderOpen size={14} strokeWidth={1.7} />
           <span className="ade-menu-item-label">{t('sb.openFiles')}</span>
         </button>
-        <button
-          type="button"
-          role="menuitem"
-          className="ade-menu-item"
-          disabled={!cloudScreenAccess(machine.canRun, poolState.sandbox[machine.id]).available}
-          onClick={() => {
-            enterComputer(machine.id, { openSurface: 'screen' });
-            onClose();
-          }}
-        >
-          <Monitor size={14} strokeWidth={1.7} />
-          <span className="ade-menu-item-label">{t('sb.openScreen')}</span>
-        </button>
+        <DeploymentFeature name="cloudScreen">
+          <button
+            type="button"
+            role="menuitem"
+            className="ade-menu-item"
+            disabled={!cloudScreenAccess(machine.canRun, poolState.sandbox[machine.id]).available}
+            onClick={() => {
+              enterComputer(machine.id, { openSurface: 'screen' });
+              onClose();
+            }}
+          >
+            <Monitor size={14} strokeWidth={1.7} />
+            <span className="ade-menu-item-label">{t('sb.openScreen')}</span>
+          </button>
+        </DeploymentFeature>
         <button
           type="button"
           role="menuitem"
@@ -550,18 +555,20 @@ export function SidebarContextMenu({
           <Layers size={14} strokeWidth={1.7} />
           <span className="ade-menu-item-label">{t('sb.newSpace')}</span>
         </button>
-        <button
-          type="button"
-          role="menuitem"
-          className="ade-menu-item"
-          onClick={() => {
-            setNewMachineOpen(true);
-            onClose();
-          }}
-        >
-          <Plus size={14} strokeWidth={1.7} />
-          <span className="ade-menu-item-label">{t('newCloudMachine')}</span>
-        </button>
+        <DeploymentFeature name="cloudComputers">
+          <button
+            type="button"
+            role="menuitem"
+            className="ade-menu-item"
+            onClick={() => {
+              setNewMachineOpen(true);
+              onClose();
+            }}
+          >
+            <Plus size={14} strokeWidth={1.7} />
+            <span className="ade-menu-item-label">{t('newCloudMachine')}</span>
+          </button>
+        </DeploymentFeature>
         <button
           type="button"
           role="menuitem"

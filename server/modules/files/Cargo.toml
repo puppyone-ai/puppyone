@@ -1,0 +1,24 @@
+[package]
+name = "po-server-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Server folder access and file sharing"
+
+[lib]
+doctest = false
+
+[dependencies]
+po-server-ports = { path = "../../runtime/ports" }
+po-transport = { path = "../../../shared/rust/transport" }
+po-platform = { path = "../../../shared/rust/platform" }
+serde = "1"
+serde_json = "1"
+base64 = "0.22"
+cap-std = "3.4"
+notify = { version = "=8.2.0", default-features = false, features = ["macos_fsevent"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"

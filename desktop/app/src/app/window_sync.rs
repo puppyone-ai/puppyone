@@ -140,5 +140,6 @@ fn schedule_screenshot_capture(
         ],
         pixels_per_point: window.scale_factor(),
     };
-    crate::capture::schedule(window, cx, path, &geometry).map_err(|e| e.to_string())
+    crate::platform::views::capture::schedule(window, cx, path, &geometry)
+        .map_err(|e| e.to_string())
 }

@@ -1,26 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, RotateCw } from 'lucide-react';
-import { entryToNodeInfo, type NodeInfo } from '@/lib/contentTreeApi';
+import { entryToNodeInfo, type NodeInfo } from '@/client/application/repository/published';
 import { useWorkspacePreferences } from '@/lib/workspacePreferences';
 import { DrawerBreadcrumbBar } from '../drawer/DrawerFilesExtras';
 import { FilesBody, FilesSubbar } from '../drawer/DrawerFilesViews';
 import { sortFileNodes } from '../drawer/drawerFilesOps';
 import { useAdeI18n } from '../i18n';
 import { useAdeRuntime } from '../store/adeRuntime';
-import { HostSkeleton } from './HostSkeleton';
-import { HostReads } from './hostResources';
+import { PersonalSkeleton } from './PersonalSkeleton';
+import { SessionReads } from '@/client/application/personal/resources';
 import { PersonalMarkdown } from './PersonalMarkdown';
-import type { HostConnection } from './connection';
+import type { PersonalSession } from '@/client/application/personal/session';
 
-type Entry = { name: string; size: number; kind: 'file' | 'directory'; modified_ns?: string };
-type Listing = { entries: Entry[]; incomplete?: boolean };
 const limit = 2 * 1024 * 1024;
 const ignore = () => {};
 
 // Only the signed folder channel can resolve personal paths. The shared views
 // get display metadata, never a cloud project ID or file mutation callbacks.
-async function readFolder(client: HostConnection, path: string) {
-  const result = await client.files<Listing>({ action: 'list', path });
+async function readFolder(client: PersonalSession, path: string) {
+  const result = await client.listFiles(path);
   if (!Array.isArray(result.entries)) throw new Error('invalid_listing');
   const entries = sortFileNodes(result.entries.map(item => {
     if (!item.name || item.name === '.' || item.name === '..' || item.name.includes('/')) {
@@ -38,7 +36,7 @@ async function readFolder(client: HostConnection, path: string) {
 }
 
 function Preview({ file, client, rootName, revision, onBack, onNavigate }: {
-  file: NodeInfo; client: HostConnection; rootName: string; revision: number;
+  file: NodeInfo; client: PersonalSession; rootName: string; revision: number;
   onBack: () => void; onNavigate: (path: string) => void;
 }) {
   const { t } = useAdeI18n();
@@ -54,11 +52,9 @@ function Preview({ file, client, rootName, revision, onBack, onNavigate }: {
     let live = true;
     fail(false);
     show(undefined);
-    void client.files<{ content_base64: string }>({ action: 'read', path: file.path }).then(result => {
+    void client.readPreview(file.path, limit).then(text => {
       if (!live) return;
-      const raw = atob(result.content_base64);
-      if (raw.length > limit || raw.includes('\0')) throw new Error();
-      show(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(raw, ch => ch.charCodeAt(0))));
+      show(text);
     }).catch(() => { if (live) fail(true); });
     return () => { live = false; };
   }, [file, client, attempt, revision]);
@@ -78,7 +74,7 @@ function Preview({ file, client, rootName, revision, onBack, onNavigate }: {
     <div className="personal-scroll">
       <article>
         {failed && t('device.preview')}
-        {!failed && text === undefined && <HostSkeleton kind="preview" />}
+        {!failed && text === undefined && <PersonalSkeleton kind="preview" />}
         {text !== undefined && (/\.(?:md|mdx|markdown)$/i.test(file.path)
           ? <PersonalMarkdown text={text} /> : <pre>{text}</pre>)}
       </article>
@@ -86,9 +82,9 @@ function Preview({ file, client, rootName, revision, onBack, onNavigate }: {
   </div>;
 }
 
-function useDirectory(client: HostConnection, path: string, revision: number) {
+function useDirectory(client: PersonalSession, path: string, revision: number) {
   const { cache, load } = useMemo(() => ({
-    cache: new HostReads<Awaited<ReturnType<typeof readFolder>>>(12),
+    cache: new SessionReads<Awaited<ReturnType<typeof readFolder>>>(12),
     load: (dir: string) => readFolder(client, dir),
   }), [client]);
   const [loaded, show] = useState<{ path: string; result: Awaited<ReturnType<typeof readFolder>> }>();
@@ -110,7 +106,7 @@ function useDirectory(client: HostConnection, path: string, revision: number) {
 export function PersonalFiles({ client, rootName, revision, file, select, query, search }: {
   file?: NodeInfo; select: (file?: NodeInfo) => void;
   query: string | null; search: (query: string | null) => void;
-  client: HostConnection; rootName: string; revision: number;
+  client: PersonalSession; rootName: string; revision: number;
 }) {
   const { t } = useAdeI18n();
   const { libraryState, dark } = useAdeRuntime();
@@ -146,7 +142,7 @@ export function PersonalFiles({ client, rootName, revision, file, select, query,
           onOpenNode={node => node.type === 'folder' ? navigate(node.path) : select(node)}
           onNodeContextMenu={ignore} onDropIntoFolder={ignore} onCreateFile={ignore}
           onCreateFolder={ignore} onUploadClick={ignore} />
-        {listing?.incomplete && <div className="po-host-partial" role="status">{t('device.partial')}</div>}
+        {listing?.incomplete && <div className="po-server-partial" role="status">{t('device.partial')}</div>}
       </div>
     </div>
     {file && <Preview file={file} client={client} rootName={rootName} revision={revision}

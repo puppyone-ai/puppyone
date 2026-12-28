@@ -30,7 +30,7 @@ import {
 import { createPortal } from 'react-dom';
 import { StatusIndicator } from '@/components/ui/StatusDot';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
 import { APP_Z_INDEX } from '@/lib/zIndex';
 import {
   getAccessProviderCardTitle,
@@ -38,7 +38,7 @@ import {
   isCliProvider,
   isMcpProvider,
   normalizeConnectorProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { T } from '@/features/access/lib/tokens';
 import {
   STATUS_LABEL,

@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import useSWR from 'swr';
 import Link from 'next/link';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
-import { accessRequest, readInvitation, invitationLink, type AccessRecord, type Registration } from './api';
+import { useAuth } from '@/contexts/AccountProvider';
+import { access, readInvitation, invitationLink, type AccessRecord, type Registration } from '@/client/application/access/invitations';
 import styles from './lifecycle.module.css';
 
 const pendingKey = 'puppyone.access-invitation';
@@ -68,7 +68,7 @@ function ApplicationStatus({ application }: { application: AccessRecord }) {
 
 function Applicant({ invitation, userId }: { invitation: string; userId: string }) {
   const { data: registrations, error: loadError } = useSWR(['access-registrations', userId],
-    () => accessRequest<Registration[]>('GET', '/api/v1/access/registrations'));
+    () => access.registrations());
   const [selected, setSelected] = useState('');
   const [application, setApplication] = useState<AccessRecord | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,7 +78,7 @@ function Applicant({ invitation, userId }: { invitation: string; userId: string 
   const active = registrations?.filter(record => record.state === 'active') ?? [];
   const client = active.find(record => record.id === selected)?.id ?? active[0]?.id;
   const { data: requests } = useSWR(application ? ['access-request', userId, application.registration_id] : null,
-    () => accessRequest<AccessRecord[]>('GET', `/api/v1/access/registrations/${application!.registration_id}/requests`),
+    () => access.requested(application!.registration_id!),
     { refreshInterval: (rows: AccessRecord[] | undefined) =>
       (rows?.find(record => record.id === application?.id)?.state ?? application?.state) === 'pending' ? 5000 : 0 });
   const current = requests?.find(record => record.id === application?.id) ?? application;
@@ -90,7 +90,7 @@ function Applicant({ invitation, userId }: { invitation: string; userId: string 
     if (!client || inFlight.current) return;
     inFlight.current = true; setBusy(true); setError('');
     try {
-      setApplication(await accessRequest<AccessRecord>('POST', '/api/v1/access/requests', {
+      setApplication(await access.apply({
         id: requestId.current, registration_id: client, invitation,
       }));
     } catch { setError('Could not apply. The invitation may have expired or been revoked.'); }

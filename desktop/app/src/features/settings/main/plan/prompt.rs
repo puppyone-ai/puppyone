@@ -12,12 +12,12 @@ use crate::features::{
     flags, model_connections as models,
     settings::{Page, SettingsEvent},
 };
-use crate::workspace::{
-    cloud::{
+use po_client::{
+    cloud_access::{
         billing::{self, Operation, Quote},
         pricing::{self, PlanId},
     },
-    machine::ConnectionTarget,
+    application::computers::ConnectionTarget,
 };
 use gpui::*;
 use std::rc::Rc;
@@ -213,7 +213,7 @@ impl Surface {
         flags::payments_enabled(&self.preferences, cx)
             && Some(&p.namespace) == namespace(cx).as_ref()
             && p.org.as_ref().is_none_or(|id| {
-                self.settings_machine(cx).is_some_and(|m| &m.id == id)
+                self.settings_organization(cx).is_some_and(|m| &m.id == id)
                     && self.plan_org().as_ref() == Some(id)
                     && match &p.intent {
                         Hours(project)
@@ -273,7 +273,7 @@ impl Surface {
         if !matches!(intent, Credit) {
             let Some(id) = org.as_ref() else { return };
             if self
-                .settings_machine(cx)
+                .settings_organization(cx)
                 .as_ref()
                 .is_none_or(|m| &m.id != id)
             {
@@ -291,7 +291,7 @@ impl Surface {
             Credit => {
                 let wallet = models::global_compute(cx);
                 if matches!(
-                    wallet.read(cx).top_up,
+                    wallet.read(cx).snapshot.top_up,
                     models::ComputeTopUp::Waiting | models::ComputeTopUp::NotYet
                 ) && wallet.read(cx).matches_account(cx)
                 {

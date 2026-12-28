@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl';
 import useSWR from 'swr';
 import { OrganizationPageShell } from '@/components/organization/OrganizationPageShell';
 import { SkeletonBlock } from '@/components/loading';
-import { getTemplateCatalog, type TemplateSummary } from '@/lib/templatesApi';
+import { getTemplateCatalog, type TemplateSummary } from '@/client/application/projects/templates';
 import { TemplateUseButton } from './TemplateUseButton';
 
 export function TemplateCatalogView() {

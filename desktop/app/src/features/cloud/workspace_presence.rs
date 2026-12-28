@@ -7,24 +7,20 @@
 //! back gracefully to organization members + signed-in self on servers that
 //! predate the `/workbench/presence` route (404 / 405).
 use crate::features::cloud::account;
-use crate::workspace::cloud::{
+use po_client::application::account::presence::ProjectPresence;
+use po_client::cloud_access::{
     livery::LiveryStarMember,
     presence::{self, WorkbenchMemberPresence, WorkbenchPresenceSnapshot},
-    services::{self, BrokerTransport, Client as ServicesClient},
 };
 use gpui::*;
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 
 struct Scope {
-    key: String,
-    project_id: String,
+    session: ProjectPresence,
     org_id: Option<String>,
-    user_id: String,
     email: Option<String>,
-    client: presence::Client,
-    services: ServicesClient,
 }
 
 pub struct CloudPresence {
@@ -37,7 +33,7 @@ pub struct CloudPresence {
     self_identity: Option<(String, String)>,
     active_path: Option<String>,
     visible: bool,
-    route_missing: bool,
+    request: u64,
     epoch: u64,
     poll: Option<Task<()>>,
 }
@@ -52,18 +48,18 @@ impl CloudPresence {
             self_identity: None,
             active_path: None,
             visible: true,
-            route_missing: false,
+            request: 0,
             epoch: 0,
             poll: None,
         }
     }
 
     pub fn project_id(&self) -> Option<&str> {
-        self.scope.as_ref().map(|s| s.project_id.as_str())
+        self.scope.as_ref().map(|s| s.session.project())
     }
 
     pub fn current_user_id(&self) -> Option<&str> {
-        self.scope.as_ref().map(|s| s.user_id.as_str())
+        self.scope.as_ref().map(|s| s.session.login().user.as_str())
     }
 
     pub fn cached_self_display_name(&self, user_id: &str) -> Option<&str> {
@@ -128,72 +124,44 @@ impl CloudPresence {
             let email = account::snapshot(cx)
                 .and_then(|s| s.account)
                 .map(|a| a.email);
-            let key = format!(
-                "{}\n{}\n{}\n{}",
-                binding.environment.api(),
-                binding.user,
-                binding.epoch,
-                pid
-            );
-            Some((
-                key,
-                pid.to_owned(),
-                org_id.map(str::to_owned),
-                email,
-                broker,
-                binding,
-            ))
+            Some((pid, broker, binding, email))
         });
 
-        let next_key = target.as_ref().map(|t| t.0.as_str());
-        let cur_key = self.scope.as_ref().map(|s| s.key.as_str());
-        if next_key != cur_key {
-            // Fire best-effort leaving heartbeat for the previous project.
-            if let Some(prev) = self.scope.take()
-                && !self.route_missing
-            {
-                let client = prev.client;
-                let pid = prev.project_id;
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ = client.heartbeat(&pid, None, true);
-                    })
-                    .detach();
+        let changed = match (&self.scope, &target) {
+            (Some(prev), Some((id, _, login, _))) => {
+                prev.session.login() != login || prev.session.project() != *id
+            }
+            (None, None) => false,
+            _ => true,
+        };
+        if changed {
+            if let Some(prev) = self.scope.take() {
+                if target.as_ref().is_none_or(|(_, _, login, _)| prev.session.login() != login) {
+                    self.self_identity = None;
+                }
+                cx.background_spawn(async move { prev.session.leave() }).detach();
             }
             self.poll = None;
             self.epoch += 1;
-            self.route_missing = false;
             self.members.clear();
             self.activity_buckets.clear();
             self.active_runs = 0;
             self.active_path = next_path;
-            self.scope = target.map(|(key, pid, org_id, email, broker, binding)| {
-                let user_id = binding.user.clone();
-                let transport: Arc<dyn services::Transport> = Arc::new(BrokerTransport {
-                    broker,
-                    binding,
-                    cancel: Default::default(),
-                });
-                Scope {
-                    key,
-                    project_id: pid,
-                    org_id,
-                    user_id,
-                    email,
-                    client: presence::Client::new(transport.clone()),
-                    services: ServicesClient::new(transport),
-                }
+            self.scope = target.map(|(id, broker, login, email)| Scope {
+                session: ProjectPresence::new(broker, login, id.to_owned()),
+                org_id: org_id.map(str::to_owned),
+                email,
             });
             if let Some(scope) = &self.scope {
                 // Seed immediate self presence so the UI shows a face on frame 1.
                 let cached_name = self
-                    .cached_self_display_name(&scope.user_id)
+                    .cached_self_display_name(&scope.session.login().user)
                     .map(str::to_owned);
                 self.members = presence::fallback_snapshot_with_name(
-                    &scope.project_id,
+                    scope.session.project(),
                     scope.org_id.as_deref(),
                     Vec::new(),
-                    &scope.user_id,
+                    &scope.session.login().user,
                     cached_name.as_deref(),
                     scope.email.as_deref(),
                 )
@@ -210,7 +178,6 @@ impl CloudPresence {
         let mut org_changed = false;
         if let Some(scope) = &mut self.scope
             && scope.org_id.as_deref() != org_id
-            && org_id.is_some()
         {
             scope.org_id = org_id.map(str::to_owned);
             org_changed = true;
@@ -251,67 +218,36 @@ impl CloudPresence {
             return;
         };
         let epoch = self.epoch;
-        let project_id = scope.project_id.clone();
-        let org_id = scope.org_id.clone();
-        let user_id = scope.user_id.clone();
-        let cached_display_name = self.cached_self_display_name(&user_id).map(str::to_owned);
+        self.request += 1;
+        let request = self.request;
+        let session = scope.session.clone();
+        let org = scope.org_id.clone();
+        let cached = self.cached_self_display_name(&session.login().user).map(str::to_owned);
         let email = scope.email.clone();
-        let active_path = self.active_path.clone();
-        let client = scope.client.clone();
-        let services = scope.services.clone();
-        let skip_presence = self.route_missing;
-
-        let task = cx.background_executor().spawn(async move {
-            if !skip_presence {
-                match client.heartbeat(&project_id, active_path.as_deref(), false) {
-                    Ok(snap) => return Ok((snap, false)),
-                    Err(err) if presence::Client::is_route_missing(&err) => {
-                        let org_members = org_id
-                            .as_deref()
-                            .and_then(|oid| services.members(oid).ok())
-                            .unwrap_or_default();
-                        let snap = presence::fallback_snapshot_with_name(
-                            &project_id,
-                            org_id.as_deref(),
-                            org_members,
-                            &user_id,
-                            cached_display_name.as_deref(),
-                            email.as_deref(),
-                        );
-                        return Ok((snap, true));
-                    }
-                    Err(err) => return Err(err),
-                }
-            }
-            let org_members = org_id
-                .as_deref()
-                .and_then(|oid| services.members(oid).ok())
-                .unwrap_or_default();
-            let snap = presence::fallback_snapshot_with_name(
-                &project_id,
-                org_id.as_deref(),
-                org_members,
-                &user_id,
-                cached_display_name.as_deref(),
-                email.as_deref(),
-            );
-            Ok((snap, true))
+        let path = self.active_path.clone();
+        let task = cx.background_spawn(async move {
+            session.refresh(org.as_deref(), path.as_deref(), cached.as_deref(), email.as_deref())
         });
-
         cx.spawn(async move |this, cx| {
-            if let Ok((snap, missing)) = task.await {
-                let _ = this.update(cx, |s, cx| {
-                    if s.epoch != epoch {
-                        return;
+            let result = task.await;
+            let _ = this.update(cx, |s, cx| {
+                if s.epoch != epoch || s.request != request {
+                    return;
+                }
+                if !s.scope.as_ref().is_some_and(|scope| {
+                    account::binding_is_current(cx, scope.session.login())
+                }) {
+                    return;
+                }
+                match result {
+                    Ok(snapshot) => s.apply_snapshot(snapshot, cx),
+                    Err(error) if ProjectPresence::withdraw(&error) => {
+                        s.apply_snapshot(WorkbenchPresenceSnapshot::default(), cx);
                     }
-                    if missing {
-                        s.route_missing = true;
-                    }
-                    s.apply_snapshot(snap, cx);
-                });
-            }
-        })
-        .detach();
+                    Err(_) => {}
+                }
+            });
+        }).detach();
     }
 
     fn apply_snapshot(&mut self, snap: WorkbenchPresenceSnapshot, cx: &mut Context<Self>) {

@@ -2,20 +2,21 @@
 //! layout shells over **borrowed** handles to the window's first-class Context
 //! and Agent cores:
 //! - [`FilesRightShell`] (`WorkspaceView::Files` and HTML File Mode): renders
-//!   `AgentBench`, `SourceControl`, `CloudHistory`, and `HostTools`.
+//!   `AgentBench`, `SourceControl`, `CloudHistory`, and `ComputerTools`.
 //! - [`ContextDrawer`] (`WorkspaceView::Agent`): renders the computer drawer
 //!   (`[Computer] …                         Screen | Files`) over
-//!   `Explorer`, `EditorArea`, `CloudScreen`, `SourceControl`, `CloudHistory`,
-//!   and `HostTools`.
+//!   `Explorer`, `EditorArea`, `MachineScreen`, `SourceControl`, `CloudHistory`,
+//!   and `ComputerTools`.
 //!
 //! [`RightSidebar`] owns **no** kernel entities (`AgentBench`, `Explorer`,
-//! `EditorArea`, `CloudScreen`, `SourceControl`, `CloudHistory`, `HostTools`
+//! `EditorArea`, `MachineScreen`, `SourceControl`, `CloudHistory`, `ComputerTools`
 //! all live as first-class cores on `Shell`). Whether the right column is open
 //! and how wide is owned by [`super::panes::PaneLayout`].
 mod browser;
 mod context_drawer;
 mod files_browser;
 mod files_shell;
+mod navigation;
 
 pub(in crate::app) use context_drawer::{ActiveComputerBadge, inspector_header_height};
 pub(in crate::app) use files_browser::{FilesBrowser, file_control, grid_row};
@@ -44,7 +45,7 @@ pub(super) enum Surface {
     Preview,
     /// Embedded live web browser preview (`BrowserPane`, opened by clicking URL chips in ADE Chat).
     Browser,
-    /// Live Cloud Computer / local Computer Mode desktop (`CloudScreen`, ADE View `Screen` resource).
+    /// Live Cloud Computer / local Computer Mode desktop (`MachineScreen`, ADE View `Screen` resource).
     Screen,
     /// Changes, or History inside it (`changes` / `history`).
     Git,
@@ -53,15 +54,15 @@ pub(super) enum Surface {
     /// Inline computer overview & settings tab (`Settings` in ADE Context Drawer).
     ComputerSettings,
     /// What runs on the other computer for its folder (`desktop-host-tools`).
-    HostTools,
+    ComputerTools,
 }
 
 impl Surface {
     /// Maps this right-column surface to the core wake-policy surface kind.
     pub(super) const fn compute_surface(
         self,
-    ) -> po_client::features::cloud::wake_policy::ComputeSurface {
-        use po_client::features::cloud::wake_policy::ComputeSurface;
+    ) -> po_client::application::account::wake_policy::ComputeSurface {
+        use po_client::application::account::wake_policy::ComputeSurface;
         match self {
             Self::Agent => ComputeSurface::ChatHistory,
             Self::Files => ComputeSurface::Files,
@@ -71,7 +72,7 @@ impl Surface {
             Self::Git => ComputeSurface::Git,
             Self::CloudHistory => ComputeSurface::CloudHistory,
             Self::ComputerSettings => ComputeSurface::Settings,
-            Self::HostTools => ComputeSurface::HostTools,
+            Self::ComputerTools => ComputeSurface::ComputerTools,
         }
     }
 
@@ -104,7 +105,10 @@ pub(super) enum SidebarEvent {
     /// A Changes operation failed, or its failure was dismissed.
     GitFailure,
     /// Permanent delete confirmation requested from a Cloud Computer's inline Settings.
-    DeleteCloudComputer { project_id: String, name: String },
+    DeleteCloudComputer {
+        management: crate::features::cloud::Management,
+        name: String,
+    },
     /// The Screen tab on Home's temporary file view points to the chat machine.
     FocusChatScreen,
     /// Drawer or History closed itself: the window takes the focus back.
@@ -178,6 +182,7 @@ pub(super) struct RightSidebar {
     files_surface: Surface,
     agent_right_open: bool,
     agent_surface: Surface,
+    navigation: navigation::DrawerNavigation,
     settings: Option<SettingsVisit>,
     /// Whether the window is currently showing Homepage.
     home_visible: bool,
@@ -218,7 +223,7 @@ impl RightSidebar {
                 bench.clone(),
                 context.source_control.clone(),
                 context.cloud_history.clone(),
-                context.host_tools.clone(),
+                context.computer_tools.clone(),
                 if is_agent {
                     Surface::Agent
                 } else {
@@ -264,7 +269,7 @@ impl RightSidebar {
             ContextDrawerEvent::ActivateScreen => {
                 s.reveal_screen(cx);
                 s.context
-                    .cloud_screen
+                    .machine_screen
                     .update(cx, |screen, cx| screen.install_screen_now(cx));
             }
             ContextDrawerEvent::OpenHistory => s.open_changes_or_history(cx),
@@ -278,9 +283,9 @@ impl RightSidebar {
             ContextDrawerEvent::OpenProjectSettings => {
                 cx.emit(SidebarEvent::OpenSettings(Page::Project))
             }
-            ContextDrawerEvent::DeleteCloudComputer { project_id, name } => {
+            ContextDrawerEvent::DeleteCloudComputer { management, name } => {
                 cx.emit(SidebarEvent::DeleteCloudComputer {
-                    project_id: project_id.clone(),
+                    management: management.clone(),
                     name: name.clone(),
                 });
             }
@@ -308,9 +313,9 @@ impl RightSidebar {
         .detach();
         cx.observe(&context.source_control, |_, _, cx| cx.notify())
             .detach();
-        cx.observe(&context.host_tools, |_, _, cx| cx.notify())
+        cx.observe(&context.computer_tools, |_, _, cx| cx.notify())
             .detach();
-        cx.observe(&context.cloud_screen, |s, _, cx| {
+        cx.observe(&context.machine_screen, |s, _, cx| {
             let fell_back = s.guard_screen_surface(cx);
             s.sync_screen_visibility(cx);
             if fell_back {
@@ -370,6 +375,7 @@ impl RightSidebar {
             files_surface: Surface::Agent,
             agent_right_open: if is_agent { initial_open } else { false },
             agent_surface: Surface::Files,
+            navigation: Default::default(),
             // A capture can start directly in Settings, before Sessions attaches.
             settings: (initial_surface == Surface::ComputerSettings).then_some(SettingsVisit {
                 machine: None,
@@ -403,14 +409,8 @@ impl RightSidebar {
         if let Some(visit) = &mut self.settings {
             visit.machine = Some(sessions.read(cx).active_machine());
         }
-        cx.observe(&sessions, |s, sessions, cx| {
-            if s.settings.as_ref().is_some_and(|visit| {
-                visit.machine.as_ref() != Some(sessions.read(cx).context().machine())
-            }) {
-                // Local and peer workspaces can both have no hosted project.
-                s.set_surface(Surface::Files, cx);
-                cx.notify();
-            }
+        cx.observe(&sessions, |s, _, cx| {
+            s.sync_destination(cx);
             s.notify_if_badge_changed(cx);
             // A peer and This Mac can both have no hosted workspace.
             if s.guard_screen_surface(cx) {
@@ -424,6 +424,7 @@ impl RightSidebar {
             .detach();
         self.context_drawer
             .update(cx, |d, cx| d.set_sessions(sessions, cloud_catalog, cx));
+        self.sync_destination(cx);
         self.last_badge = Some(self.active_computer_badge(None, false, cx));
     }
 
@@ -486,7 +487,7 @@ impl RightSidebar {
         self.context_drawer.read(cx).screen_tab_available(cx)
     }
     fn screen_live_available(&self, cx: &App) -> bool {
-        self.screen_tab_available(cx) && self.context.cloud_screen.read(cx).entry_available(cx)
+        self.screen_tab_available(cx) && self.context.machine_screen.read(cx).entry_available(cx)
     }
     pub fn viewing_screen(&self, cx: &App) -> bool {
         self.shows(Surface::Screen, cx)
@@ -540,20 +541,21 @@ impl RightSidebar {
             WorkspaceView::Agent => {
                 self.agent_right_open = currently_open;
                 self.agent_surface = match self.surface {
-                    Surface::Agent | Surface::HostTools => Surface::Files,
+                    Surface::Agent | Surface::ComputerTools => Surface::Files,
                     other => other,
                 };
-                if self.context.cloud_screen.read(cx).is_shown(cx) {
-                    self.context.cloud_screen.update(cx, |s, cx| s.close(cx));
+                if self.context.machine_screen.read(cx).is_shown(cx) {
+                    self.context.machine_screen.update(cx, |s, cx| s.close(cx));
                 }
             }
         }
         self.view = view;
         if view == WorkspaceView::Agent {
             self.surface = match self.agent_surface {
-                Surface::Agent | Surface::HostTools => Surface::Files,
+                Surface::Agent | Surface::ComputerTools => Surface::Files,
                 other => other,
             };
+            self.sync_destination(cx);
             self.guard_screen_surface(cx);
             self.set_open(self.agent_right_open, cx);
         } else {
@@ -637,9 +639,10 @@ impl RightSidebar {
         }
         // The template is owned by ContextDrawer. Home borrows only the monitor.
         self.context
-            .cloud_screen
+            .machine_screen
             .update(cx, |s, cx| s.present_in_home(open, cx));
         if !open {
+            self.sync_destination(cx);
             let fell_back = self.guard_screen_surface(cx);
             self.sync_shells(cx);
             // The existing sidebar observer reconciles visibility after the
@@ -650,7 +653,7 @@ impl RightSidebar {
         }
     }
 
-    /// Keeps the shared `CloudScreen` visibility aligned with the ADE View's
+    /// Keeps the shared `MachineScreen` visibility aligned with the ADE View's
     /// `Screen` resource tab (no-op in IDE View where Header owns the screen).
     fn sync_screen_visibility(&self, cx: &mut App) {
         if !self.is_agent_shell() || self.home_pane.is_some() {
@@ -659,12 +662,12 @@ impl RightSidebar {
         let remote = self.context_drawer.read(cx).remote_device(cx);
         let personal = remote.is_some();
         let project = self.host.read(cx).project.clone();
-        self.context.cloud_screen.update(cx, |s, cx| {
+        self.context.machine_screen.update(cx, |s, cx| {
             s.bind_personal(remote, cx);
             // The old file workspace can outlive its chat for a few events.
             // Never offer its screen under the incoming project's header.
             if !personal
-                && let Some(crate::workspace::machine::ConnectionTarget::Cloud(bound)) =
+                && let Some(po_client::application::computers::ConnectionTarget::Cloud(bound)) =
                     s.bound_machine()
                 && project.as_ref().is_some_and(|id| id != &bound)
             {
@@ -675,21 +678,21 @@ impl RightSidebar {
             && !self.home_visible
             && self.shows(Surface::Screen, cx)
             && self.screen_tab_available(cx)
-            && !self.context.cloud_screen.read(cx).has_target();
+            && !self.context.machine_screen.read(cx).has_target();
         let pending = project.filter(|_| connecting_cloud);
         self.context
-            .cloud_screen
+            .machine_screen
             .update(cx, |s, cx| s.set_pending_cloud_project(pending, cx));
         let wants_screen = !self.home_visible
             && self.shows(Surface::Screen, cx)
             && (self.screen_live_available(cx) || connecting_cloud);
-        let screen = self.context.cloud_screen.read(cx);
+        let screen = self.context.machine_screen.read(cx);
         if wants_screen {
             if !screen.is_shown(cx) {
-                self.context.cloud_screen.update(cx, |s, cx| s.show(cx));
+                self.context.machine_screen.update(cx, |s, cx| s.show(cx));
             }
         } else if screen.is_shown(cx) {
-            self.context.cloud_screen.update(cx, |s, cx| s.close(cx));
+            self.context.machine_screen.update(cx, |s, cx| s.close(cx));
         }
     }
 
@@ -726,7 +729,7 @@ impl RightSidebar {
     /// or `CloudHistory`).
     pub(super) fn needs_cloud_compute(&self, cx: &App) -> bool {
         self.is_agent_shell()
-            && po_client::features::cloud::wake_policy::surface_needs_compute(
+            && po_client::application::account::wake_policy::surface_needs_compute(
                 self.open(cx),
                 self.surface.compute_surface(),
             )
@@ -743,7 +746,7 @@ impl RightSidebar {
         }
         if let Some(pane) = self.home_pane {
             if open && pane != HomePane::Wall && self.surface != Surface::Screen {
-                self.context.cloud_screen.update(cx, |s, cx| {
+                self.context.machine_screen.update(cx, |s, cx| {
                     s.release_control(cx);
                     s.set_expanded(false, cx);
                 });
@@ -800,6 +803,7 @@ impl RightSidebar {
     /// Updates right-column metadata when a local or hosted workspace is entered.
     pub fn enter(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
         self.set_host(hosted_project, cx);
+        self.sync_destination(cx);
         self.guard_screen_surface(cx);
         self.sync_shells(cx);
         self.sync_bench_visibility(cx);
@@ -812,30 +816,12 @@ impl RightSidebar {
     /// Files skeleton reflect the target Machine, and exits any stale file
     /// `Preview` (or `Screen` when leaving a screen-capable Cloud Computer) back
     /// to `Surface::Files`.
-    pub fn begin_context_switch(
-        &mut self,
-        hosted_project: Option<String>,
-        workspace_changed: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn begin_context_switch(&mut self, hosted_project: Option<String>, cx: &mut Context<Self>) {
         if !self.is_agent_shell() {
             return;
         }
-        let machine_changed = self.set_host(hosted_project, cx);
-        if let Some(visit) = &mut self.settings
-            && (machine_changed || (workspace_changed && visit.source == Surface::Preview))
-        {
-            visit.source = Surface::Files;
-        }
-        // The file tree may still be cold when the user first opens a chat
-        // resource. Its attachment is not navigation away from that chat.
-        if !self.home_detail()
-            && (machine_changed || workspace_changed)
-            && self.surface == Surface::Preview
-        {
-            self.surface = Surface::Files;
-            self.agent_surface = Surface::Files;
-        }
+        self.set_host(hosted_project, cx);
+        self.sync_destination(cx);
         self.guard_screen_surface(cx);
         self.sync_shells(cx);
         self.sync_screen_visibility(cx);
@@ -872,6 +858,7 @@ impl RightSidebar {
 
     /// Opens the Agent-view right Context Drawer on Files (`Explorer`).
     pub fn open_files(&mut self, cx: &mut Context<Self>) {
+        self.remember_resource(Surface::Files, cx);
         self.set_surface(Surface::Files, cx);
         self.set_open(true, cx);
         if self.is_agent_shell() && self.context_drawer.read(cx).remote_device(cx).is_none() {
@@ -891,6 +878,7 @@ impl RightSidebar {
     /// Opens the Agent-view right Context Drawer on Preview (`EditorArea`),
     /// nested inside the `Files` resource tab.
     pub fn open_preview(&mut self, cx: &mut Context<Self>) {
+        self.remember_resource(Surface::Preview, cx);
         self.set_surface(Surface::Preview, cx);
         self.set_open(true, cx);
         if self.is_agent_shell() && self.context_drawer.read(cx).remote_device(cx).is_none() {
@@ -921,22 +909,16 @@ impl RightSidebar {
         self.reveal_screen(cx);
         if self.shows(Surface::Screen, cx) && self.screen_tab_available(cx) {
             self.context
-                .cloud_screen
+                .machine_screen
                 .update(cx, |s, cx| s.request_screen_access(cx));
         }
-    }
-
-    /// Keep the borrowed monitor mounted while the computer entry changes
-    /// the active chat. Do not resolve the previous chat's device here.
-    pub(in crate::app) fn accept_home_screen(&mut self, cx: &mut Context<Self>) {
-        self.set_surface(Surface::Screen, cx);
-        self.set_open(true, cx);
     }
 
     pub(in crate::app) fn reveal_screen(&mut self, cx: &mut Context<Self>) {
         if !self.screen_tab_available(cx) {
             return self.open_files(cx);
         }
+        self.remember_resource(Surface::Screen, cx);
         self.set_surface(Surface::Screen, cx);
         self.set_open(true, cx);
         self.sync_screen_visibility(cx);
@@ -952,8 +934,7 @@ impl RightSidebar {
 
     /// A resource from the previous machine is never a valid return target.
     pub(in crate::app) fn open_switched_computer_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings = None;
-        self.surface = Surface::Files;
+        self.sync_destination(cx);
         self.open_computer_settings(cx);
     }
 
@@ -971,7 +952,7 @@ impl RightSidebar {
             self.settings = Some(SettingsVisit {
                 machine,
                 source: match self.surface {
-                    Surface::ComputerSettings | Surface::Agent | Surface::HostTools => {
+                    Surface::ComputerSettings | Surface::Agent | Surface::ComputerTools => {
                         Surface::Files
                     }
                     other => other,
@@ -1125,35 +1106,36 @@ impl RightSidebar {
 
     /// A tool of the other computer's folder: close it when it shows, else
     /// show it (`DeviceFolderHeaderActions`).
-    pub fn toggle_host_tool(
+    pub fn toggle_computer_tool(
         &mut self,
-        tool: crate::features::hosts::Tool,
+        tool: crate::features::computers::Tool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.shows_host_tool(tool, cx) {
+        if self.shows_computer_tool(tool, cx) {
             return self.set_open(false, cx);
         }
         let shown = self
             .context
-            .host_tools
+            .computer_tools
             .update(cx, |h, cx| h.show(tool, window, cx));
         if shown {
             self.settings = None;
-            self.surface = Surface::HostTools;
+            self.surface = Surface::ComputerTools;
             self.sync_shells(cx);
             self.set_open(true, cx);
         }
         cx.notify();
     }
 
-    pub fn shows_host_tool(&self, tool: crate::features::hosts::Tool, cx: &App) -> bool {
-        self.shows(Surface::HostTools, cx) && self.context.host_tools.read(cx).tool == Some(tool)
+    pub fn shows_computer_tool(&self, tool: crate::features::computers::Tool, cx: &App) -> bool {
+        self.shows(Surface::ComputerTools, cx)
+            && self.context.computer_tools.read(cx).tool == Some(tool)
     }
 
     /// The other computer's folder left: its tools close with it.
-    pub fn leave_host_tools(&mut self, cx: &mut Context<Self>) {
-        if self.surface == Surface::HostTools {
+    pub fn leave_computer_tools(&mut self, cx: &mut Context<Self>) {
+        if self.surface == Surface::ComputerTools {
             self.set_open(false, cx);
             self.surface = if self.is_agent_shell() {
                 Surface::Files
@@ -1185,8 +1167,10 @@ impl RightSidebar {
 
     /// The keyboard, computer button and edge gesture reopen the same resource.
     fn reopen_drawer(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.surface, Surface::Preview | Surface::Browser) {
-            return self.open_screen(cx);
+        match self.surface {
+            Surface::Files | Surface::Preview | Surface::Browser => {}
+            Surface::Screen => return self.open_screen(cx),
+            _ => return self.open_files(cx),
         }
         self.set_open(true, cx);
         if self.needs_cloud_compute(cx) {
@@ -1202,7 +1186,7 @@ impl RightSidebar {
         if matches!(
             self.surface,
             Surface::CloudHistory
-                | Surface::HostTools
+                | Surface::ComputerTools
                 | Surface::Files
                 | Surface::Preview
                 | Surface::Browser
@@ -1247,7 +1231,7 @@ impl RightSidebar {
             Surface::Screen
             | Surface::CloudHistory
             | Surface::ComputerSettings
-            | Surface::HostTools => None,
+            | Surface::ComputerTools => None,
         }
     }
 

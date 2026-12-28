@@ -27,7 +27,7 @@ fn push_contract(index: &Value) -> Result<(), String> {
                 .or_default()
                 .push(row["args"].clone());
         }
-        if path == "core/workspace/src/cloud/publication/git.rs" {
+        if path == "client/src/cloud_access/projects/publication/git.rs" {
             for row in file["pushBindings"]
                 .as_array()
                 .unwrap()
@@ -40,15 +40,18 @@ fn push_contract(index: &Value) -> Result<(), String> {
     }
     let expected = std::collections::BTreeMap::from([
         (
-            "core/platform/src/platform/git.rs".into(),
+            "shared/rust/platform/src/platform/git.rs".into(),
             vec![
                 json!(["push"]),
                 json!(["push", {"borrow":{"path":"remote"}}, {"borrow":{"macro":"format","tokens":"\"{head}:refs/heads/{target}\""}}]),
             ],
         ),
-        ("core/workspace/src/workspace/hosts/git.rs".into(), vec![json!(["push"])]),
         (
-            "core/workspace/src/cloud/publication/git.rs".into(),
+            "server/modules/git/src/operations.rs".into(),
+            vec![json!(["push"])],
+        ),
+        (
+            "client/src/cloud_access/projects/publication/git.rs".into(),
             vec![
                 // `--progress` only asks Git to report the transfer.
                 json!(["-c", {"borrow":{"path":"header"}}, "push", "--porcelain", "--progress", {"borrow":{"path":"lease"}}, {"path":"url"}, {"borrow":{"path":"refspec"}}]),
@@ -74,7 +77,7 @@ fn push_contract(index: &Value) -> Result<(), String> {
 #[test]
 fn every_production_push_site_preserves_the_reviewed_non_overwrite_contract() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
+        .join("../../..")
         .canonicalize()
         .unwrap();
     // Exact gates execute libtest directly and may have no Rust tools on PATH.
@@ -116,9 +119,9 @@ fn every_production_push_site_preserves_the_reviewed_non_overwrite_contract() {
             files.push(json!({"path":"src/new_sender.rs","verificationOnly":false,"excluded":[],"pushes":[{"line":1,"args":["push"]}]}));
         } else {
             let path = if mutation == 3 {
-                "core/workspace/src/cloud/publication/git.rs"
+                "client/src/cloud_access/projects/publication/git.rs"
             } else {
-                "core/platform/src/platform/git.rs"
+                "shared/rust/platform/src/platform/git.rs"
             };
             let file = files.iter_mut().find(|f| f["path"] == path).unwrap();
             if mutation == 3 {

@@ -47,7 +47,7 @@ pub(in crate::web_host) struct HostState {
 }
 
 /// Per-frame LRU handle wrapping an evictable `HostState`.
-struct HostSlot {
+struct ServerSlot {
     window: u64,
     pinned: Cell<bool>,
     last_used: Cell<u64>,
@@ -55,7 +55,7 @@ struct HostSlot {
     state: RefCell<Option<Rc<HostState>>>,
 }
 
-impl HostSlot {
+impl ServerSlot {
     fn is_alive(&self) -> bool {
         self.state.borrow().is_some()
     }
@@ -134,7 +134,7 @@ impl HostState {
 
 thread_local! {
     pub(in crate::web_host) static HOSTS: RefCell<Vec<Weak<HostState>>> = const { RefCell::new(Vec::new()) };
-    static SLOTS: RefCell<Vec<Weak<HostSlot>>> = const { RefCell::new(Vec::new()) };
+    static SLOTS: RefCell<Vec<Weak<ServerSlot>>> = const { RefCell::new(Vec::new()) };
     static USE_CLOCK: Cell<u64> = const { Cell::new(0) };
     static WINDOW_SEQ: RefCell<HashMap<u64, u64>> = RefCell::new(Default::default());
     static PAINTED_IN_SEQ: RefCell<HashSet<u64>> = RefCell::new(Default::default());
@@ -230,7 +230,7 @@ fn enforce_window_cap(key: u64) {
     loop {
         let candidate = SLOTS.with(|slots| {
             slots.borrow_mut().retain(|w| w.strong_count() > 0);
-            let live: Vec<Rc<HostSlot>> = slots
+            let live: Vec<Rc<ServerSlot>> = slots
                 .borrow()
                 .iter()
                 .filter_map(Weak::upgrade)
@@ -266,7 +266,7 @@ fn enforce_window_cap(key: u64) {
 /// A WebView handle managed by the per-window LRU cap. Dropping it destroys
 /// the native view if still resident.
 pub struct WebHost {
-    slot: Rc<HostSlot>,
+    slot: Rc<ServerSlot>,
 }
 
 impl Drop for WebHost {
@@ -314,7 +314,7 @@ impl WebHost {
             occlusion_visible: Cell::new(true),
         });
         HOSTS.with(|h| h.borrow_mut().push(Rc::downgrade(&state)));
-        let slot = Rc::new(HostSlot {
+        let slot = Rc::new(ServerSlot {
             window: key,
             pinned: Cell::new(true),
             last_used: Cell::new(next_use_tick()),
@@ -383,7 +383,7 @@ impl WebHost {
             occlusion_visible: Cell::new(true),
         });
         HOSTS.with(|h| h.borrow_mut().push(Rc::downgrade(&state)));
-        let slot = Rc::new(HostSlot {
+        let slot = Rc::new(ServerSlot {
             window: key,
             pinned: Cell::new(pinned),
             last_used: Cell::new(next_use_tick()),

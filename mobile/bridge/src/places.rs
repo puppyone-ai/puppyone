@@ -4,11 +4,13 @@
 use std::sync::Arc;
 
 use po_platform::platform;
-use po_client::features::cloud::machines_store::{CloudMachinesCore, Status as MachinesStatus};
-use po_client::features::session_ports::cloud_computer::cloud_computer_agent;
-use po_workspace::cloud::auth::model::Binding;
-use po_workspace::workspace::cloud::{catalog, machines, services};
-use po_workspace::workspace::computer_identity::{ComputerIdentity, ComputerShape, resolve_cloud_entries};
+use po_client::application::computers::cloud::{
+    cloud_computer_agent,
+    directory::{CloudDirectory, NewComputer, Row},
+    projects::ListingFailure,
+};
+use po_client::cloud_access::account::{Cancellation, model::Binding};
+use po_client::cloud_access::{organizations, projects, services};
 
 use crate::{Change, Shared};
 
@@ -66,7 +68,7 @@ pub enum SessionActivity {
 }
 
 fn activity(raw: Option<&str>) -> Option<SessionActivity> {
-    use po_client::features::session_ports::cloud_computer::map_run_state;
+    use po_client::application::computers::cloud::map_run_state;
     use po_contracts::agent::contract::session_port::DurableRunState as Run;
     let state = raw?.trim().to_ascii_lowercase();
     if matches!(state.as_str(), "needs_answer" | "waiting_answer") {
@@ -111,37 +113,36 @@ struct SessionDirectory {
 }
 
 pub(crate) struct State {
-    pub peers: po_client::features::machine_directory::MachineDirectory,
+    login: Option<Binding>,
+    pub peers: po_client::application::computers::directory::ComputerDirectory,
     sessions: std::collections::HashMap<String, SessionDirectory>,
     pub load: LoadState,
     pub spaces: Vec<SpaceInfo>,
     pub computers: Vec<ComputerInfo>,
-    /// Shared core Cloud Machines state machine + disk cache (`cloud-spaces.v1.json`).
-    machines: CloudMachinesCore,
-    generation: u64,
+    cloud: CloudDirectory,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
+            login: None,
             peers: Default::default(),
             sessions: Default::default(),
             load: LoadState::default(),
             spaces: Vec::new(),
             computers: Vec::new(),
-            machines: CloudMachinesCore::new(Some(platform::data_dir().join("cloud"))),
-            generation: 0,
+            cloud: CloudDirectory::new(Some(platform::data_dir().join("cloud"))),
         }
     }
 }
 
-fn spaces_from_machines(list: &[machines::OrganizationMembership]) -> Vec<SpaceInfo> {
+fn spaces_from_organizations(list: &[organizations::OrganizationMembership], verified: bool) -> Vec<SpaceInfo> {
     list.iter()
         .map(|m| SpaceInfo {
             id: m.id.clone(),
             name: m.name.clone(),
             is_default: m.is_default,
-            can_create_projects: m.can_create_projects,
+            can_create_projects: verified && m.can_create_projects,
         })
         .collect()
 }
@@ -150,128 +151,165 @@ fn binding(shared: &Shared) -> Option<Binding> {
     shared.broker.signed_in_binding()
 }
 
+impl State {
+    pub(crate) fn belongs_to(&self, login: &Binding) -> bool {
+        self.login.as_ref() == Some(login)
+    }
+
+    fn reset(&mut self, login: Option<Binding>) {
+        if self.login.is_some() || login.is_none() { self.cloud.reset(); }
+        self.load = LoadState::Idle;
+        self.sessions.clear();
+        self.peers.reset();
+        self.spaces.clear();
+        self.computers.clear();
+        self.login = login;
+    }
+}
+
+impl Shared {
+    /// Bind each live operation to both a login and one admission of a project.
+    pub(crate) fn project_lease_for(&self, binding: &Binding, id: &str) -> Option<Cancellation> {
+        let mut p = self.places();
+        if !p.belongs_to(binding) || !self.directories().cloud() { return None; }
+        p.project_lease(id)
+    }
+
+    /// The account event arrives asynchronously. A synchronous snapshot or
+    /// file/screen request in that gap must never use the previous account.
+    pub(crate) fn places(&self) -> std::sync::MutexGuard<'_, State> {
+        let mut state = self.places.lock().unwrap();
+        let login = binding(self);
+        if state.login != login {
+            state.reset(login);
+        }
+        state
+    }
+}
+
 pub(crate) fn clear(shared: &Shared) {
-    let mut p = shared.places.lock().unwrap();
-    p.machines.ensure_for_binding(true, false, false, true, None);
-    let generation = p.generation + 1;
-    p.load = LoadState::Idle;
-    p.sessions.clear();
-    p.peers = Default::default();
-    p.spaces.clear();
-    p.computers.clear();
-    p.generation = generation;
-    drop(p);
+    shared.places.lock().unwrap().reset(binding(shared));
     shared.events.changed(Change::Computers);
 }
 
 pub(crate) fn refresh(shared: &Arc<Shared>) {
     let Some(binding) = binding(shared) else { return };
-    let (generation, machines_job) = {
-        let mut p = shared.places.lock().unwrap();
-        p.generation += 1;
+    if !shared.directories().cloud() {
+        let mut state = shared.places();
+        state.cloud.reset();
+        state.peers.retain_projects(|_| false);
+        state.spaces.clear();
+        state.computers.clear();
+        state.sessions.clear();
+        let discovery = shared.deployment.current();
+        state.load = if discovery.unavailable() {
+            LoadState::Failed {
+                message: "Couldn’t check which computers are available. Retry.".into(),
+            }
+        } else if discovery.snapshot.is_none() {
+            LoadState::Loading
+        } else {
+            LoadState::Ready
+        };
+        drop(state);
+        shared.events.changed(Change::Computers);
+        return;
+    }
+    let job = {
+        let mut p = shared.places();
+        if !p.belongs_to(&binding) { return; }
+        let Some(job) = p.cloud.begin(&shared.broker, &binding) else { return };
         p.load = LoadState::Loading;
-        let step = p.machines.ensure_for_binding(
-            true,
-            true,
-            true,
-            false,
-            Some((shared.broker.clone(), binding.clone())),
-        );
-        // Hydrate cached Spaces immediately from disk cache if available.
-        let cached = p.machines.machines();
-        if !cached.is_empty() {
-            p.spaces = spaces_from_machines(cached);
-        }
-        (p.generation, step.job)
+        p.spaces = spaces_from_organizations(p.cloud.organizations(), p.cloud.creation_available());
+        job
     };
     shared.events.changed(Change::Computers);
-    let s = shared.clone();
+    let weak = Arc::downgrade(shared);
     crate::runtime::get().spawn_blocking(move || {
-        let machines_done = machines_job.map(|job| job.run());
-        let projects_res = s
-            .broker
-            .request(&binding, &catalog::projects_request())
-            .map(|listing| catalog::parse_projects(&listing))
-            .map_err(|e| format!("{e:?}"));
-        let mut p = s.places.lock().unwrap();
-        if p.generation != generation || self::binding(&s).as_ref() != Some(&binding) {
-            return;
-        }
-        if let Some(done) = machines_done {
-            p.machines.finish(done);
-        }
-        let known_machines: Vec<machines::OrganizationMembership> = p.machines.machines().to_vec();
-        let spaces = spaces_from_machines(&known_machines);
-        let machines_failed =
-            p.machines.status() == MachinesStatus::Error && known_machines.is_empty();
-        match projects_res {
-            Ok(projects) if !machines_failed => {
-                let mut computers = build_computers(projects, &known_machines);
-                for computer in &mut computers {
-                    if let Some(old) = p.computers.iter().find(|c| c.id == computer.id) {
-                        computer.compute = old.compute;
-                    }
-                }
-                p.spaces = spaces;
-                p.sessions.retain(|id, _| computers.iter().any(|c| &c.id == id));
-                p.peers.retain_projects(|id| computers.iter().any(|c| c.id == id));
-                p.computers = computers;
-                p.load = LoadState::Ready;
-            }
-            Ok(_) => {
-                p.load = LoadState::Failed {
-                    message: "Unable to load Cloud Machines".into(),
-                };
-            }
-            Err(message) => {
-                if !spaces.is_empty() {
-                    p.spaces = spaces;
-                }
-                p.load = LoadState::Failed { message };
-            }
-        }
+        let response = job.run();
+        let Some(s) = weak.upgrade() else { return };
+        let mut p = s.places();
+        if !p.belongs_to(&binding) || !s.directories().cloud() { return; }
+        let Some(update) = p.cloud.finish(response) else { return };
+        let removed = p.reconcile(None);
+        p.load = match update.failure {
+            None => LoadState::Ready,
+            Some(ListingFailure::Denied) => LoadState::Failed {
+                message: "Cloud computer access was refused. Check your account and retry.".into(),
+            },
+            Some(_) => LoadState::Failed {
+                message: "Couldn’t refresh cloud computers. Retry.".into(),
+            },
+        };
         drop(p);
+        crate::files::directory_changed(&s, &binding);
+        if !s.places().belongs_to(&binding) { return; }
+        if update.failure == Some(ListingFailure::Denied) {
+            s.agents.clear_all();
+        } else {
+            s.agents.remove_projects(&removed);
+        }
+        for id in removed {
+            s.events.changed(Change::Sessions { computer_id: id });
+        }
         s.events.changed(Change::Computers);
+        if let Some(retry) = update.retry {
+            crate::runtime::get().spawn(async move {
+                tokio::time::sleep(retry.after).await;
+                let Some(s) = weak.upgrade() else { return };
+                if s.directories().cloud() && self::binding(&s).as_ref() == Some(&binding)
+                    && s.places().cloud.retry_current(&retry)
+                {
+                    refresh(&s);
+                }
+            });
+        }
     });
 }
 
-fn build_computers(
-    projects: Vec<catalog::CloudEntry>,
-    machines: &[machines::OrganizationMembership],
-) -> Vec<ComputerInfo> {
-    // The look each computer saved, then desktop's defaults for the rest.
-    let projects: Vec<_> = projects.into_iter().filter(|p| {
-        // Old authorized responses without an owner keep their original
-        // address. Never show an explicitly revoked organization.
-        p.org.as_ref().is_none_or(|org| machines.iter().any(|m| &m.id == org))
-    }).collect();
-    let identities = resolve_cloud_entries(&projects);
-    let mut computers: Vec<ComputerInfo> = projects
-        .into_iter()
-        .map(|p| {
-            let identity = identities
-                .get(&p.id)
-                .cloned()
-                .unwrap_or_else(|| ComputerIdentity::cloud_deterministic(&p.id));
-            let space = p.org.as_deref().and_then(|org| machines.iter().find(|m| m.id == org));
-            ComputerInfo {
-                shape: identity.shape.id().to_owned(),
-                color: services::format_hex_color(identity.color),
-                space_id: p.org.clone(),
-                space_name: space.map(|m| m.name.clone()),
-                updated_ms: p.updated,
-                compute: ComputeStatus::Unknown,
-                can_rename: p.can_rename,
-                can_delete: p.can_delete,
-                kind: ComputerKind::Cloud,
-                id: p.id,
-                name: p.name,
+impl State {
+    pub(crate) fn excludes(&self, id: &str) -> bool {
+        self.cloud.excludes(id)
+    }
+
+    pub(crate) fn project_lease(&mut self, id: &str) -> Option<Cancellation> {
+        self.cloud.lease(id)
+    }
+
+    fn reconcile(&mut self, created: Option<&str>) -> Vec<String> {
+        self.spaces = spaces_from_organizations(self.cloud.organizations(), self.cloud.creation_available());
+        let mut computers = build_computers(self.cloud.rows());
+        for computer in &mut computers {
+            if let Some(old) = self.computers.iter().find(|c| c.id == computer.id) {
+                computer.compute = old.compute;
+            } else if created == Some(&computer.id) {
+                computer.compute = ComputeStatus::Asleep;
             }
-        })
-        .collect();
-    // Latest first, as desktop's catalog lists them.
-    computers.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms).then_with(|| a.name.cmp(&b.name)));
-    computers
+        }
+        let removed = self.computers.iter()
+            .filter(|computer| self.cloud.excludes(&computer.id))
+            .map(|computer| computer.id.clone()).collect();
+        self.sessions.retain(|id, _| !self.cloud.excludes(id));
+        self.peers.retain_projects(|id| !self.cloud.excludes(id));
+        self.computers = computers;
+        removed
+    }
+}
+
+fn build_computers(rows: Vec<Row>) -> Vec<ComputerInfo> {
+    rows.into_iter().map(|Row { identity, organization, entry }| ComputerInfo {
+        shape: identity.shape.id().to_owned(),
+        color: projects::format_hex_color(identity.color),
+        space_id: entry.org,
+        space_name: organization,
+        updated_ms: entry.updated,
+        compute: ComputeStatus::Unknown,
+        can_rename: entry.can_rename,
+        can_delete: entry.can_delete,
+        kind: ComputerKind::Cloud,
+        id: entry.id,
+        name: entry.name,
+    }).collect()
 }
 
 /// Create one cloud computer in the selected organization. Legacy callers
@@ -288,77 +326,26 @@ pub(crate) fn create_computer(
     organization: Option<&str>,
 ) -> Result<String, crate::MobileError> {
     let failed = |reason: &str| crate::MobileError::Failed { reason: reason.into() };
+    if !shared.directories().cloud() {
+        return Err(failed("Cloud computers are disabled on this deployment."));
+    }
     let Some(binding) = binding(shared) else {
         return Err(failed("Sign in to make a cloud computer."));
     };
-    let space = {
-        let p = shared.places.lock().unwrap();
-        space_for_new(&p.spaces, organization).map(|s| (s.id.clone(), s.name.clone()))
-    };
-    let Some((space_id, space_name)) = space else {
-        return Err(failed("Choose an organization where you can create a cloud computer."));
-    };
-    let identity = ComputerIdentity {
-        name: None,
-        shape: ComputerShape::parse_id(shape).unwrap_or_default(),
-        color: services::parse_hex_color(color)
-            .unwrap_or_else(|| ComputerIdentity::cloud_deterministic(operation).color),
-        banner_color: None,
-        banner: None,
-    };
-    let client = services::Client::new(Arc::new(services::BrokerTransport {
-        broker: shared.broker.clone(),
-        binding: binding.clone(),
-        cancel: po_workspace::cloud::auth::Cancellation::default(),
-    }));
-    let project = client
-        .create_project_with_appearance(name, &space_id, operation, Some(&identity.to_cloud_appearance()))
-        .map_err(|e| failed(create_error(&e)))?;
-
-    let mut p = shared.places.lock().unwrap();
-    if self::binding(shared).as_ref() != Some(&binding) {
+    let creation = shared.places().cloud.prepare_create(
+        &shared.broker, &binding, NewComputer { name, shape, color, operation, organization },
+    ).ok_or_else(|| failed("Choose an organization where you can create a cloud computer."))?;
+    let result = creation.run().map_err(|e| failed(create_error(&e)))?;
+    let mut p = shared.places();
+    if !p.belongs_to(&binding) || !shared.directories().cloud() {
         return Err(failed("Account changed."));
     }
-    if !p.computers.iter().any(|c| c.id == project.id) {
-        p.computers.insert(
-            0,
-            ComputerInfo {
-                id: project.id.clone(),
-                name: project.name.clone(),
-                kind: ComputerKind::Cloud,
-                shape: identity.shape.id().to_owned(),
-                color: services::format_hex_color(identity.color),
-                space_id: Some(space_id),
-                space_name: Some(space_name),
-                updated_ms: Some(now_ms()),
-                compute: ComputeStatus::Asleep,
-                can_rename: project.can("project.settings.manage"),
-                can_delete: project.can("project.delete"),
-            },
-        );
-    }
+    let id = p.cloud.publish(result).ok_or_else(|| failed("Cloud computer access changed."))?;
+    p.reconcile(Some(&id));
     drop(p);
     shared.events.changed(Change::Computers);
     refresh(shared);
-    Ok(project.id)
-}
-
-/// Check the destination again at submission. Old bridge callers can use
-/// their default but can never fall through to an unrelated membership.
-fn space_for_new<'a>(spaces: &'a [SpaceInfo], requested: Option<&str>) -> Option<&'a SpaceInfo> {
-    let mut matches = spaces.iter().filter(|s| match requested {
-        Some(id) => !id.is_empty() && s.id == id,
-        None => s.is_default,
-    });
-    let space = matches.next()?;
-    (matches.next().is_none() && space.can_create_projects).then_some(space)
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default()
+    Ok(id)
 }
 
 /// What went wrong, in the words desktop's sheet uses.
@@ -372,15 +359,16 @@ fn create_error(error: &services::Error) -> &'static str {
     }
 }
 
-/// Directory reconciliation never probes CLIs or opens a Host. A burst of
+/// Directory reconciliation never probes CLIs or opens a Server. A burst of
 /// refreshes during a read requires exactly one subsequent read.
 pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
     if computer_id.starts_with("device:") { return; }
     let Some(account) = binding(shared) else { return };
-    let Some(access) = shared.agents.current_access() else { return };
+    let Some(lifetime) = shared.project_lease_for(&account, &computer_id) else { return };
+    let Some(access) = shared.agents.current_access(Some(&computer_id)) else { return };
     {
-        let mut p = shared.places.lock().unwrap();
-        if binding(shared).as_ref() != Some(&account) { return; }
+        let mut p = shared.places();
+        if !p.belongs_to(&account) || lifetime.is_cancelled() { return; }
         let slot = p.sessions.entry(computer_id.clone()).or_default();
         if slot.loading {
             slot.again = true;
@@ -391,30 +379,28 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
     shared.events.changed(Change::SessionLoading { computer_id: computer_id.clone() });
     let s = shared.clone();
     crate::runtime::get().spawn_blocking(move || loop {
-        let status = access.client.status(&computer_id);
-        let compute = match &status {
-            Ok(Some(wb)) if wb.is_running() => ComputeStatus::Running,
-            Ok(Some(wb)) if wb.is_waking() => ComputeStatus::Waking,
-            Ok(Some(wb)) if wb.operation_error().is_some() => ComputeStatus::Unknown,
-            Ok(_) => ComputeStatus::Asleep,
-            Err(_) => ComputeStatus::Unknown,
+        use po_client::application::computers::cloud::{ComputeStatus as Power, list_sessions, session_record_to_summary};
+        let listing = list_sessions(&access.client, &computer_id);
+        let compute = match listing.compute {
+            Power::Running => ComputeStatus::Running,
+            Power::Waking => ComputeStatus::Waking,
+            Power::Asleep => ComputeStatus::Asleep,
+            Power::Unknown => ComputeStatus::Unknown,
         };
-        let host = status.as_ref().ok().map(|wb| wb.as_ref().and_then(|w| w.host_device_id.clone()));
-        let result = status.and_then(|wb| {
-            match wb.and_then(|wb| wb.host_device_id) {
-                Some(device) => read_directory(&access.client, &computer_id, &device),
-                None => Ok(Vec::new()),
-            }
-        });
-        let mut p = s.places.lock().unwrap();
-        if binding(&s).as_ref() != Some(&account) { return; }
+        let result = listing.rows.map(|records| records.into_iter().filter_map(|record| {
+            let mut row = server_session_info(&computer_id, &session_record_to_summary(&record))?;
+            row.activity = activity(record.last_state.as_deref());
+            Some(row)
+        }).collect());
+        let mut p = s.places();
+        if !p.belongs_to(&account) || lifetime.is_cancelled() { return; }
         let Some(slot) = p.sessions.get_mut(&computer_id) else { return };
         // Never replace a good directory with an incomplete page or a network error.
-        let publish = result.is_ok();
-        if let Ok(rows) = result { slot.rows = rows; }
+        let publish = result.is_some();
+        if let Some(rows) = result { slot.rows = rows; }
         let again = std::mem::take(&mut slot.again);
         slot.loading = again;
-        let routes_changed = host.is_some_and(|id| p.peers.link(&computer_id, id));
+        let routes_changed = listing.registration.is_some_and(|id| p.peers.link(&computer_id, id));
         let changed = p.computers.iter_mut().find(|c| c.id == computer_id).is_some_and(|c| {
             std::mem::replace(&mut c.compute, compute) != compute
         });
@@ -429,46 +415,16 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
 }
 
 pub(crate) fn sessions_loading(shared: &Shared, computer_id: &str) -> bool {
-    shared.places.lock().unwrap().sessions.get(computer_id).is_some_and(|slot| slot.loading)
-}
-
-fn read_directory(
-    client: &po_workspace::workspace::cloud::agent_compute_api::Client,
-    id: &str,
-    device: &str,
-) -> services::Result<Vec<SessionInfo>> {
-    use po_client::features::session_ports::cloud_computer::session_record_to_summary;
-    let mut seen = std::collections::HashSet::new();
-    let mut rows = Vec::new();
-    const PAGE: usize = 100;
-    for offset in (0..).step_by(PAGE) {
-        let page = client.host_chat_page(device, PAGE, offset)?;
-        let previous = seen.len();
-        for record in &page {
-            if seen.insert(record.id.clone())
-                && record.archived_at.is_none()
-                && let Some(mut row) = host_session_info(id, &session_record_to_summary(record))
-            {
-                row.activity = activity(record.last_state.as_deref());
-                rows.push(row);
-            }
-        }
-        if page.len() < PAGE { break; }
-        if previous == seen.len() {
-            return Err(services::Error::Invalid("host chat directory cursor"));
-        }
-    }
-    rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    Ok(rows)
+    shared.places().sessions.get(computer_id).is_some_and(|slot| slot.loading)
 }
 
 pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
-    shared.places.lock().unwrap().sessions.get(computer_id)
+    shared.places().sessions.get(computer_id)
         .map(|slot| slot.rows.clone()).unwrap_or_default()
 }
 
-/// A chat kept by the cloud computer's Host (built-in PuppyOne Agent or CLI).
-pub(crate) fn host_session_info(
+/// A chat kept by the cloud computer's Server (built-in PuppyOne Agent or CLI).
+pub(crate) fn server_session_info(
     computer_id: &str,
     chat: &po_contracts::agent::contract::session_port::SessionSummary,
 ) -> Option<SessionInfo> {

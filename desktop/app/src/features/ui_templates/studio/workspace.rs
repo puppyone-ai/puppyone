@@ -41,6 +41,10 @@ impl Trial {
     }
 }
 
+pub(in crate::features::ui_templates) fn cache_dir() -> PathBuf {
+    paths::appearance_cache_dir().join("template-builder")
+}
+
 #[derive(Clone)]
 pub(super) struct Workspace {
     pub id: String,
@@ -52,7 +56,7 @@ impl Workspace {
         Self {
             id: id.to_owned(),
             config: super::super::appearance_dir(),
-            cache: paths::appearance_cache_dir().join("template-builder"),
+            cache: cache_dir(),
         }
     }
     pub fn source(&self) -> PathBuf {

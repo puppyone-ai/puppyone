@@ -23,18 +23,6 @@ export function normalizeReleaseUrlPrefix(value) {
   return url.href.replace(/\/+$/, "");
 }
 
-export function createAuthorizationHeaders(environment) {
-  const headers = {};
-  if (environment.PUPPYONE_INTERNAL_RELEASE_TOKEN) {
-    headers.Authorization = `Bearer ${environment.PUPPYONE_INTERNAL_RELEASE_TOKEN}`;
-  }
-  if (environment.CF_ACCESS_CLIENT_ID && environment.CF_ACCESS_CLIENT_SECRET) {
-    headers["CF-Access-Client-Id"] = environment.CF_ACCESS_CLIENT_ID;
-    headers["CF-Access-Client-Secret"] = environment.CF_ACCESS_CLIENT_SECRET;
-  }
-  return headers;
-}
-
 // Validate every local bundle before issuing ANY remote request. Reuse local
 // digests across origins, but verify every distinct public URL, including aliases.
 export async function collectRemoteReleaseEntries(targets, {

@@ -1,8 +1,8 @@
-import type { TreeEntry } from '@/lib/contentTreeApi';
-import type { DashboardResource } from '@puppyone/cloud-core';
+import type { TreeEntry } from '@/client/application/repository/published';
+import type { DashboardResource } from '@/client/application/projects/resources';
 
-export type { ResourceDashboard as ProjectDashboard } from '@puppyone/cloud-core';
-export { dashboardResourceKey } from '@puppyone/cloud-core';
+export type { ResourceDashboard as ProjectDashboard } from '@/client/application/projects/resources';
+export { dashboardResourceKey } from '@/client/application/projects/resources';
 export type ApDirection = 'inbound' | 'outbound' | 'bidirectional';
 
 /** Display enrichment only. Resource kind/ID/target remain authoritative. */

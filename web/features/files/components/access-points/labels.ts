@@ -3,8 +3,8 @@ import {
   getAccessProviderLabel,
   isAgentProvider,
   normalizeConnectorProvider,
-} from '@/lib/accessProviderRegistry';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
+} from '@/client/application/access/providers';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
 
 export function providerLabel(provider: string): string {
   return getAccessProviderLabel(provider);
@@ -43,7 +43,4 @@ export function accessSurfaceIcon(c: AccessSurface): Pick<EntrypointBadge, 'prov
   return { provider: iconProvider };
 }
 
-export function getApiBase(): string {
-  if (globalThis.window === undefined) return process.env.NEXT_PUBLIC_API_URL || '';
-  return process.env.NEXT_PUBLIC_API_URL || globalThis.location.origin;
-}
+export { getApiBase } from '@/client/application/access/links';

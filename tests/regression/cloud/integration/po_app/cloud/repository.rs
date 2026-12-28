@@ -30,16 +30,16 @@ fn settle(cx: &mut gpui::TestAppContext, mut done: impl FnMut(&mut gpui::TestApp
 fn a_hidden_window_defers_its_retries_until_it_is_visible(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let asked = Arc::new(AtomicUsize::new(0));
-    let responder: crate::cloud::auth::Responder = Arc::new({
+    let responder: po_client::cloud_access::account::Responder = Arc::new({
         let asked = asked.clone();
         move |request| {
             if request.path.ends_with("/repository-context") {
                 asked.fetch_add(1, Ordering::SeqCst);
             }
-            Err(crate::cloud::auth::Error::Http(503))
+            Err(po_client::cloud_access::account::Error::Http(503))
         }
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     cx.update(|cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle(cx, |cx| {
         cx.update(|cx| crate::features::cloud::account::has_account(cx))

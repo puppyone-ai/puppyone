@@ -30,7 +30,7 @@ lock-order fix in its test scheduler; the platform scheduler is unchanged.
 ## Other material
 
 - `unicode-segmentation`: MIT OR Apache-2.0; grapheme boundaries.
-- `core/theme/src/themes/builtin/` and `desktop/ui-templates/examples/`: built-in palettes and GPUI styles (product licence).
+- `shared/rust/theme/src/themes/builtin/` and `desktop/ui-templates/examples/`: built-in palettes and GPUI styles (product licence).
 - `rusty-leveldb` 4.0.2 (MIT) with `snap` (BSD-3-Clause) and `crc32c` (Apache-2.0 / MIT): reads the Electron product's `localStorage` once, for the first-launch preference import.
 - `tar` 0.4.46 (MIT / Apache-2.0) with `filetime` (MIT / Apache-2.0) and `flate2` 1.1 (MIT / Apache-2.0): read the reviewed Codex and Cursor CLI archives for Local Agent activation. The archives are validated and written by `src/platform/local_agent_setup/installer.rs`; the crate never unpacks them.
 - `hmac` 0.12 (MIT / Apache-2.0) over the existing `sha2`: the product's monthly-rotating anonymous analytics identifiers (`src/platform/telemetry/store.rs`).

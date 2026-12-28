@@ -5,7 +5,7 @@ extension Computer {
     /// Cloud Agents see the entire project; never turn a nested directory into a grant.
     func chatFile(_ path: [String], folder: Bool = false) -> (folder: String?, relativePath: String?)? {
         guard !path.isEmpty, path.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("/") }) else { return nil }
-        if isPersonalHost {
+        if isPersonalComputer {
             guard canSend(in: path.first), let root = path.first, folderLabels[root] != nil else { return nil }
             // The grant itself selects the workspace. Never send its ID as a mention.
             if path.count == 1 { return folder ? (root, nil) : nil }

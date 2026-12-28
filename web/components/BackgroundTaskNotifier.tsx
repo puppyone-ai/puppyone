@@ -1,22 +1,21 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
-import { batchGetETLTaskStatus } from '@/lib/etlApi';
+import { useAuth } from '@/contexts/AccountProvider';
+import { batchGetETLTaskStatus } from '@/client/application/imports/tasks';
 import { usePendingTasks, useTaskActions } from '@/contexts/TaskProvider';
 import { isPollable } from '@/lib/tasks/model';
 
 /** The single backend task poller: immediately, then every three seconds while
  * real file tasks are pending/processing. Upload/finalize remain client-owned. */
 export function BackgroundTaskNotifier() {
-  const { session } = useAuth();
+  const { userId } = useAuth();
   const tasks = usePendingTasks();
   const actions = useTaskActions();
-  const token = session?.access_token;
   const pollKey = JSON.stringify(tasks.filter(isPollable).map(task => [task.projectId, task.taskId]));
 
   useEffect(() => {
-    if (!token || pollKey === '[]') return;
+    if (!userId || pollKey === '[]') return;
     let disposed = false;
     let checking = false;
     const check = async () => {
@@ -25,7 +24,7 @@ export function BackgroundTaskNotifier() {
       if (!ids.length) return;
       checking = true;
       try {
-        const response = await batchGetETLTaskStatus(ids, token);
+        const response = await batchGetETLTaskStatus(ids);
         if (!disposed) actions.applyPoll(response.tasks);
       } catch (error) {
         console.error('Failed to check ETL task status:', error);
@@ -36,7 +35,7 @@ export function BackgroundTaskNotifier() {
     void check();
     const timer = setInterval(check, 3000);
     return () => { disposed = true; clearInterval(timer); };
-  }, [actions, pollKey, token]);
+  }, [actions, pollKey, userId]);
 
   const hasInFlight = tasks.some(task => task.status === 'uploading' || task.status === 'finalizing');
   useEffect(() => {

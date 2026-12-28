@@ -2,7 +2,7 @@
 //!
 //! Renders workspace-relative Markdown images and tool-viewed image strips
 //! through [`crate::workspace::Workspace::markdown_asset_bytes`] identically
-//! across Local, Remote Host (`russh`), and Cloud workspaces — with zero
+//! across Local, Remote computer (`russh`), and Cloud workspaces — with zero
 //! blocking I/O on the GPUI render thread and zero direct `std::fs` bypass.
 //!
 //! Also decodes inline base64 [`ActivityMedia`] payloads returned directly by
@@ -46,7 +46,7 @@ type AssetLoader = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 /// Abstract Channel 2 media source injected into `TranscriptInput` /
 /// `agent_markdown::RenderActions`.
 ///
-/// Works identically over LocalFS, Remote Host (`DeviceFolder` over `russh`),
+/// Works identically over LocalFS, Remote computer (`DeviceFolder` over `russh`),
 /// and Cloud (`Workspace::markdown_asset_bytes`), as well as mock in-memory
 /// loaders in unit tests.
 #[derive(Clone)]

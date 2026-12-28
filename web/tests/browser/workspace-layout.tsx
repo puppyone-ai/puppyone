@@ -1,9 +1,9 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ResponsiveWorkspaceProvider, useWorkspaceActions, useWorkspaceNavigation } from '@/features/workspace/responsive';
+import { ResponsiveWorkspaceProvider, useWorkspaceActions, useWorkspaceNavigation } from '@/contexts/workspace/responsive';
 import { WorkspaceLayoutFrame } from '@/features/workspace/WorkspaceLayoutFrame';
-import { createWorkspaceLayoutStore, useWorkspacePane } from '@/features/workspace/layoutStore';
-import { useWorkspaceRegions } from '@/features/workspace/regions';
+import { createWorkspaceLayoutStore, useWorkspacePane } from '@/contexts/workspace/layoutStore';
+import { useWorkspaceRegions } from '@/contexts/workspace/regions';
 import { ResponsiveDrawer } from '@/components/sidebar/ResponsiveDrawer';
 import { FileNavigationRegion } from '@/components/sidebar/FileNavigationRegion';
 import { WorkspaceFileColumn } from '@/components/sidebar/WorkspaceFileColumn';

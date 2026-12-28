@@ -1,0 +1,14 @@
+{
+  "name": "puppyone-internal-downloads",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "downloads.puppyone.ai/desktop/internal/*", "zone_name": "puppyone.ai" },
+    { "pattern": "updates.puppyone.ai/desktop/internal/*", "zone_name": "puppyone.ai" }
+  ],
+  "r2_buckets": [
+    { "binding": "INTERNAL", "bucket_name": "puppyone-desktop-internal" }
+  ]
+}

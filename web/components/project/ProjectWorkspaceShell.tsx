@@ -23,7 +23,7 @@ import {
 import { ProjectAuxiliaryActions } from './ProjectAuxiliaryActions';
 import { ProjectSettingsDialogFrame } from './ProjectSettingsDialogFrame';
 import { PageLoading } from '@/components/loading';
-import { useWorkspaceRegions } from '@/features/workspace/regions';
+import { useWorkspaceRegions } from '@/contexts/workspace/regions';
 
 const ProjectSettingsDialog = lazy(() => import('./ProjectSettingsDialog'));
 

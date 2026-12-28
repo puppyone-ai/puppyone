@@ -10,7 +10,7 @@ import { LockKeyhole, Search } from 'lucide-react';
 import { preopenedPage } from '../browserTab';
 import { useAdeI18n } from '../i18n';
 import { AdeSpinner } from '../loading/AdeLoadingMark';
-import type { SlackChannel } from './api';
+import type { SlackChannel } from '@/client/application/agent/chatApps';
 import { matchingChannels, seat, type ChatAddFlow, type ChatAddState } from './addFlow';
 import { CopyLine, ErrorLine, Hint, LapsedRow, PlatformMark, Step, WaitingRow } from './chatParts';
 

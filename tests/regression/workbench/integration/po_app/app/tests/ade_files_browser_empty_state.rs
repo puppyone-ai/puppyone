@@ -293,7 +293,7 @@ fn empty_cloud_responder(
     list_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     put_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     files: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>>,
-) -> crate::cloud::auth::Responder {
+) -> po_client::cloud_access::account::Responder {
     use base64::Engine as _;
     use sha2::Digest as _;
     use std::sync::atomic::Ordering;
@@ -343,13 +343,13 @@ fn empty_cloud_responder(
             return Ok(serde_json::json!({"entries": entries}));
         }
         if path.ends_with("/workbench/file") {
-            if request.method == reqwest::Method::PUT {
+            if request.method == http::Method::PUT {
                 put_calls.fetch_add(1, Ordering::SeqCst);
                 while hold_put.load(Ordering::SeqCst) {
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
                 if fail_put.load(Ordering::SeqCst) {
-                    return Err(crate::cloud::auth::Error::Http(500));
+                    return Err(po_client::cloud_access::account::Error::Http(500));
                 }
                 let body = request.body.as_ref().expect("PUT /file body");
                 let rel = body["path"].as_str().unwrap_or("Untitled.md").to_owned();
@@ -427,7 +427,10 @@ fn ade_files_browser_cloud_empty_state_shows_instant_spinner_creates_in_one_rtt_
     });
     let connected = Arc::new(AtomicBool::new(false));
     let (broker, browser, _live) =
-        crate::cloud::auth::responding_live_account_with_connection(responder, connected.clone());
+        po_client::cloud_access::account::responding_live_account_with_connection(
+            responder,
+            connected.clone(),
+        );
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "cloud catalog ready", &|s, cx| {
         account::has_account(cx)
@@ -562,7 +565,8 @@ fn ade_files_browser_cloud_create_error_breaks_immediately_without_triple_retry(
             p.change(|p| p.experimental.cloud_workspace = true, cx)
         });
     });
-    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(responder);
+    let (broker, browser, _live) =
+        po_client::cloud_access::account::responding_live_account_fixture(responder);
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "cloud catalog ready", &|s, cx| {
         account::has_account(cx)
@@ -628,7 +632,7 @@ fn ade_files_browser_cached_preview_target_queues_create_until_cloud_enters(
         put_calls.clone(),
         files.clone(),
     );
-    let responder: crate::cloud::auth::Responder = with_catalog(Arc::new({
+    let responder: po_client::cloud_access::account::Responder = with_catalog(Arc::new({
         let hold_wb = hold_workbench.clone();
         move |request| {
             if request.path.ends_with("/repository-context") || request.path.ends_with("/workbench")
@@ -654,7 +658,8 @@ fn ade_files_browser_cached_preview_target_queues_create_until_cloud_enters(
             p.change(|p| p.experimental.cloud_workspace = true, cx)
         });
     });
-    let (broker, browser, _live) = crate::cloud::auth::responding_live_account_fixture(responder);
+    let (broker, browser, _live) =
+        po_client::cloud_access::account::responding_live_account_fixture(responder);
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "cloud catalog ready", &|s, cx| {
         account::has_account(cx)

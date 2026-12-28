@@ -1,6 +1,8 @@
 'use client';
 
-import { PersonalComputer, DirectoryRetry } from '../computer/PersonalComputer';
+import { DirectoryNotice, DirectoryRetry } from '../computer/DirectoryNotice';
+import { DeploymentFeature, useDeployment, useDirectoryStatus } from '@/contexts/Deployment';
+import { PersonalComputer } from '../computer/PersonalComputer';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGrid, List, Maximize2, Plus } from 'lucide-react';
@@ -137,6 +139,7 @@ function MachineHomeCard({
     openChatCard,
   } = useAdeRuntime();
 
+  const { cloudScreen } = useDeployment();
   const identity = getIdentity(machine.id);
   const summary = getMachineSummary(machine.id);
   const narrowCard = inEndPane && width < 220;
@@ -144,7 +147,7 @@ function MachineHomeCard({
   const title = identity.name || machine.name;
   const qualifiedTitle = [title, machine.spaceLabel].filter(Boolean).join(' · ');
   const chatOpen = Boolean(homeState.chat);
-  const isChatOwner = chatOpen && homeState.chat?.projectId === machine.id;
+  const isChatOwner = homeState.chat?.projectId === machine.id;
   const isCursor = !chatOpen && homeState.cursorProjectId === machine.id;
   const waiting = summary.waiting > 0;
   const lastActiveMs = latestActivityAt ?? (machine.updatedAt ? Date.parse(machine.updatedAt) : null);
@@ -161,7 +164,7 @@ function MachineHomeCard({
       data-chat-owner={isChatOwner ? 'true' : 'false'}
       data-cursor={isCursor ? 'true' : 'false'}
     >
-      <button
+      {cloudScreen && <button
         ref={el => onRegisterGlass(machine.id, el)}
         type="button"
         className="ade-home-screen-btn"
@@ -175,7 +178,7 @@ function MachineHomeCard({
         <span className="ade-home-screen-zoom-badge" aria-hidden="true">
           <Maximize2 size={12} strokeWidth={1.8} />
         </span>
-      </button>
+      </button>}
 
       <div className="ade-home-card-caption">
         <button
@@ -245,6 +248,10 @@ function HomeGridEmptyOrRows({
   onRegisterGlass: (projectId: string, el: HTMLElement | null) => void;
 }) {
   const { t } = useAdeI18n();
+  const { state } = useDirectoryStatus();
+  const { cloudComputers } = useDeployment();
+  const { personalComputersFailed } = useAdeRuntime();
+  if (!machinesLoading && state !== 'ready' && machineRows.length === 0) return <DirectoryNotice />;
   if (machinesLoading && machineRows.length === 0) {
     return (
       <div className="ade-home-center-state">
@@ -263,14 +270,21 @@ function HomeGridEmptyOrRows({
     );
   }
   if (catalogSettled && machineRows.length === 0) {
+    // A personal inventory error has its own retry. It cannot prevent a
+    // confirmed empty Cloud directory from offering creation.
+    if (!cloudComputers) return personalComputersFailed ? null : (
+      <div className="ade-home-center-state">{t('sb.noMachines')}</div>
+    );
     return (
       <div className="ade-home-center-state">
         <h2 className="ade-home-empty-title">{t('home.emptyTitle')}</h2>
         <p className="ade-home-empty-detail">{t('home.emptyDetail')}</p>
-        <button type="button" className="ade-btn ade-btn-primary" onClick={onNewMachine}>
-          <Plus size={14} strokeWidth={2} />
-          <span>{t('newCloudMachine')}</span>
-        </button>
+        <DeploymentFeature name="cloudComputers">
+          <button type="button" className="ade-btn ade-btn-primary" onClick={onNewMachine}>
+            <Plus size={14} strokeWidth={2} />
+            <span>{t('newCloudMachine')}</span>
+          </button>
+        </DeploymentFeature>
       </div>
     );
   }
@@ -287,17 +301,19 @@ function HomeGridEmptyOrRows({
     >
       {rows.map((row, rowIdx) => (
         <div key={`row-${rowIdx}`} className="ade-home-grid-row" style={{ width: rowWidth, gap: metrics.gap }}>
-          {row.map(item =>
-            item.kind === 'creation' ? (
+          {row.map(item => {
+            if (item.kind === 'creation') return (
               <CreatingHomeCard
                 key={item.key}
                 creation={item.creation}
                 width={metrics.cardWidth}
                 onOpenStatus={onNewMachine}
               />
-            ) : item.kind === 'personal' ? (
-              <PersonalComputer key={item.key} host={item.host} view="home" width={metrics.cardWidth} />
-            ) : (
+            );
+            if (item.kind === 'personal') return (
+              <PersonalComputer key={item.key} computer={item.computer} view="home" width={metrics.cardWidth} />
+            );
+            return (
               <MachineHomeCard
                 key={item.key}
                 machine={item.machine}
@@ -306,8 +322,8 @@ function HomeGridEmptyOrRows({
                 onFocusScreen={onFocusScreen}
                 onRegisterGlass={onRegisterGlass}
               />
-            ),
-          )}
+            );
+          })}
         </div>
       ))}
     </div>
@@ -322,16 +338,18 @@ function HomeGridHeader({ showAddLabel }: { showAddLabel: boolean }) {
     <header className="ade-home-header">
       <h1 className="ade-home-header-title">{t('home.title')}</h1>
       <div className="ade-home-header-actions">
-        <button
-          type="button"
-          className="ade-home-add-btn"
-          aria-label={t('home.addComputer')}
-          title={showAddLabel ? undefined : t('home.addComputer')}
-          onClick={() => setNewMachineOpen(true)}
-        >
-          <Plus size={15} strokeWidth={1.7} />
-          {showAddLabel && <span>{t('home.addComputer')}</span>}
-        </button>
+        <DeploymentFeature name="cloudComputers">
+          <button
+            type="button"
+            className="ade-home-add-btn"
+            aria-label={t('home.addComputer')}
+            title={showAddLabel ? undefined : t('home.addComputer')}
+            onClick={() => setNewMachineOpen(true)}
+          >
+            <Plus size={15} strokeWidth={1.7} />
+            {showAddLabel && <span>{t('home.addComputer')}</span>}
+          </button>
+        </DeploymentFeature>
         {machines.length > 1 && (
           <div className="ade-home-layout-toggle" role="group" aria-label={t('home.title')}>
             <button
@@ -376,7 +394,7 @@ export function HomeGridView({
   const {
     home,
     homeState,
-    personalHostsLoading,
+    personalComputersLoading,
     machineRows,
     machinesLoading,
     catalogSettled,
@@ -472,7 +490,7 @@ export function HomeGridView({
       >
         <DirectoryRetry />
         <HomeGridEmptyOrRows
-          machinesLoading={machinesLoading || personalHostsLoading}
+          machinesLoading={machinesLoading || personalComputersLoading}
           machinesError={machinesError}
           catalogSettled={catalogSettled}
           machineRows={machineRows}

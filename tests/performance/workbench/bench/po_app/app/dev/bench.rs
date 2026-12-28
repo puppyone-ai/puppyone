@@ -42,7 +42,7 @@ fn window_frame_cost() {
             .docs
             .update(cx, |d, _| d.document = Some(document.clone()));
         s.session.docs.update(cx, |d, _| {
-            d.outgoing.push(crate::documents::HostMessage::Open {
+            d.outgoing.push(crate::documents::ServerMessage::Open {
                 id: document.id.clone(),
                 name: "bench.md".into(),
                 text: document.text.clone(),
@@ -119,7 +119,7 @@ fn pane_motion_frame_cost() {
             .docs
             .update(cx, |d, _| d.document = Some(document.clone()));
         s.session.docs.update(cx, |d, _| {
-            d.outgoing.push(crate::documents::HostMessage::Open {
+            d.outgoing.push(crate::documents::ServerMessage::Open {
                 id: document.id.clone(),
                 name: "bench.md".into(),
                 text: document.text.clone(),

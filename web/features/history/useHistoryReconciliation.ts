@@ -1,6 +1,6 @@
 'use client';
 
-import { useSessionValue } from '@/features/workspace/session';
+import { useSessionValue } from '@/contexts/workspace/session';
 import { useEffect } from 'react';
 
 interface HistorySnapshot {

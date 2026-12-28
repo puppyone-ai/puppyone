@@ -37,7 +37,7 @@ fn complete_with_cancel_aborts_active_http_stream_immediately() {
             model: "test-model".into(),
             ..Default::default()
         };
-        let cancel = crate::cloud::auth::Cancellation::default();
+        let cancel = po_transport::auth::Cancellation::default();
         let trigger = cancel.clone();
         let mut seen = String::new();
         let started = std::time::Instant::now();

@@ -47,12 +47,12 @@ def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.v
     if tag is not None:
         identity.check_release_tag(build_info, tag)
 
-    computer = contents / 'MacOS/computer'
+    computer = contents / 'MacOS/puppyone'
     if not computer.is_file() or not computer.stat().st_mode & 0o111:
-        raise ValueError('Missing executable Computer CLI')
+        raise ValueError('Missing executable PuppyOne CLI')
     cli = subprocess.run([str(computer), '--version'], capture_output=True, text=True, timeout=15)
-    if cli.returncode or cli.stdout.strip() != f'computer {version}':
-        raise ValueError('Computer CLI version does not match Desktop')
+    if cli.returncode or cli.stdout.strip() != f'puppyone {version}':
+        raise ValueError('PuppyOne CLI version does not match Desktop')
 
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
     expected = {
@@ -68,6 +68,10 @@ def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.v
             raise ValueError(f'Info.plist {key} is {info.get(key)!r}, not {value!r}')
 
     embedded = report(app)
+    if ('personalComputersEnabled' in build_info
+            and (not isinstance(build_info['personalComputersEnabled'], bool)
+                 or embedded.get('personalComputersEnabled') is not build_info['personalComputersEnabled'])):
+        raise ValueError('Executable personal computer availability differs from build-info.json')
     for key in SHARED:
         if embedded.get(key) != build_info.get(key):
             raise ValueError(f'The packaged executable reports {key} {embedded.get(key)!r}, '
@@ -82,6 +86,11 @@ def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.v
     # Verify `desktop-cloud.json` is bundled and valid for published channels:
     # a missing or malformed file silently disables accounts and all billing.
     if channel in ('stable', 'internal'):
+        resources = contents / 'Resources'
+        if (resources / 'native-ui-sdk.tar.gz').exists() or not all(
+                (resources / name).is_file() for name in
+                ('native-ui-sdk.parts', 'native-ui-sdk.sha256', 'native-ui-rustc.txt')):
+            raise ValueError('Expected only Creative SDK pins in packaged app')
         cloud_path = contents / 'Resources/desktop-cloud.json'
         if not cloud_path.is_file():
             raise ValueError(f'{app.name} is missing Resources/desktop-cloud.json')

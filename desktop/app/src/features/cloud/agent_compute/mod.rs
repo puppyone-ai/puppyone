@@ -1,6 +1,6 @@
 //! A cloud computer's own Agent CLIs in the window. What they are and how
-//! they get ready lives in core (`po_client::…::cloud_computer`): every new
-//! cloud computer runs a PuppyOne Host that keeps them installed, and each
+//! they get ready lives in `po_client::application::computers::cloud`: every new
+//! cloud computer runs a PuppyOne Server that keeps them installed, and each
 //! one signs in there in a terminal. Here are the window's parts:
 //! - [`store`]: the GPUI entity that drives core's [`ComputerAgents`];
 //! - [`status_row`]: draws the one status line under the composer;
@@ -21,7 +21,7 @@ pub use picker_rows::{
     cloud_session_menu, cloud_trigger_summary, cloud_visible_installations,
 };
 #[allow(unused_imports)]
-pub use po_client::features::session_ports::cloud_computer::{
+pub use po_client::application::computers::cloud::{
     AgentChoice, CloudComputerSessionPort, ComputerAgents, Readiness, SignIn, StatusAction,
     StatusRow, StatusTone, account_name, agent_icon_key, agent_label, built_in_agent, cloud_agent,
     cloud_agents, cloud_computer_agent, is_built_in_agent, plan_name,
@@ -61,7 +61,7 @@ pub fn cloud_agent_installation(agent: &str) -> Option<Installation> {
 }
 
 /// Keep the saved ID even for a legacy chat. Only a tab saved without an
-/// ID can open as a draft; the Host may decline to restore an old thread.
+/// ID can open as a draft; the Server may decline to restore an old thread.
 pub fn retained_computer_chat(
     runtime_id: Option<&str>,
     runtime: &str,

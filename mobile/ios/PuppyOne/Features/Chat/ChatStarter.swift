@@ -17,16 +17,16 @@ struct ChatStarter: View {
     /// Something to put in the box (a suggestion tapped on an empty computer); taken and cleared.
     var prefill: Binding<String?>?
     var sent: (String) -> Void
-    @State private var sheetPicker = HostAgentPicker()
+    @State private var sheetPicker = ServerAgentPicker()
     @State private var sendError: String?
-    private var picker: HostAgentPicker { draft?.picker ?? sheetPicker }
+    private var picker: ServerAgentPicker { draft?.picker ?? sheetPicker }
     private var registration: String? { place.flatMap { store.directory.computer($0.cid)?.registration } }
-    private var currentPick: HostAgentChoice? {
+    private var currentPick: ServerAgentChoice? {
         picker.matches(place, registration: registration) ? picker.choice : nil
     }
     @State private var agent: AgentKind = .puppy
     private var personal: Bool {
-        place.flatMap { store.directory.computer($0.cid) }?.isPersonalHost == true
+        place.flatMap { store.directory.computer($0.cid) }?.isPersonalComputer == true
     }
     @State private var model: String?
     @State private var effort: String?
@@ -226,7 +226,7 @@ struct ChatStarter: View {
 
     @ViewBuilder private var agentMenu: some View {
         if personal, let place {
-            HostAgentMenu(place: place, picker: picker)
+            ServerAgentMenu(place: place, picker: picker)
                 .id(place).id(registration)
         } else { cloudMenu }
     }

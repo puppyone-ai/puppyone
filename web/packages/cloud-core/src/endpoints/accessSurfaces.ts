@@ -80,7 +80,7 @@ export const BUILTIN_ACCESS_KINDS = BUILTIN_ACCESS_PROVIDER_IDS;
 
 function segment(value: string): string {
   if (typeof value !== 'string' || !value.trim()) throw new Error('An explicit Access resource ID is required');
-  return encodeURIComponent(value);
+  return value;
 }
 
 function validateTarget(target: RepositoryTarget, projectId: string): void {
@@ -125,10 +125,6 @@ function query(params: Record<string, string | undefined>, allowed: readonly str
 
 /** Canonical resource transport; no legacy URL, provider-field or identity fallback. */
 export function createAccessSurfacesApi(t: CloudTransport) {
-  const globalBase = '/api/v1/access/surfaces';
-  const projectBase = (projectId: string) => `/api/v1/projects/${segment(projectId)}/access/surfaces`;
-  const path = (projectId: string, id: string) => `${projectBase(projectId)}/${segment(id)}`;
-  const globalPath = (id: string) => `${globalBase}/${segment(id)}`;
   const inventory = (rows: AccessSurface[], projectId?: string) => {
     if (!Array.isArray(rows)) throw new Error('Access inventory is not an array');
     const seen = new Set<string>();
@@ -141,25 +137,25 @@ export function createAccessSurfacesApi(t: CloudTransport) {
   };
   return {
     async listAccessSurfaces(projectId: string, filter: { kind?: AccessKind; direction?: AccessDirection } = {}) {
-      return inventory(await t.get<AccessSurface[]>(projectBase(projectId) + query(filter, ['kind', 'direction'])), projectId);
+      return inventory(await t.request<AccessSurface[]>(['surfaces.forProject', segment(projectId)], { query: query(filter, ['kind', 'direction']) }), projectId);
     },
     async listAccessibleSurfaces(filter: { project_id?: string; kind?: AccessKind; status?: string } = {}) {
-      return inventory(await t.get<AccessSurface[]>(globalBase + query(filter, ['project_id', 'kind', 'status'])), filter.project_id);
+      return inventory(await t.request<AccessSurface[]>(['surfaces.list'], { query: query(filter, ['project_id', 'kind', 'status']) }), filter.project_id);
     },
     async getAccessSurface(id: string) {
-      return validateAccessSurface(await t.get<AccessSurface>(globalPath(id)), undefined, id);
+      return validateAccessSurface(await t.request<AccessSurface>(['surfaces.read', segment(id)]), undefined, id);
     },
-    listAccessSurfaceTypes: () => t.get<AccessSurfaceKind[]>(`${globalBase}/types`),
+    listAccessSurfaceTypes: () => t.request<AccessSurfaceKind[]>(['surfaces.types']),
     async createAccessSurface(projectId: string, body: AccessSurfaceCreate) {
       validateTarget(body.target, projectId);
-      const surface = validateAccessSurface(await t.post<AccessSurface>(projectBase(projectId), body), projectId);
+      const surface = validateAccessSurface(await t.request<AccessSurface>(['surfaces.add', segment(projectId)], { body }), projectId);
       if (surface.kind !== body.kind) throw new Error('Access creation returned another surface kind');
       requireSameTarget(surface.target, body.target);
       return surface;
     },
     async configureAccessSurface(body: AccessSurfaceConfigure) {
       segment(body.project_id);
-      const surface = await t.post<AccessSurfaceCreated>(globalBase, body);
+      const surface = await t.request<AccessSurfaceCreated>(['surfaces.create'], { body });
       if (typeof surface?.id !== 'string' || !surface.id.trim() || surface.project_id !== body.project_id || surface.kind !== body.kind) {
         throw new Error('Access creation returned inconsistent surface identities');
       }
@@ -168,31 +164,31 @@ export function createAccessSurfacesApi(t: CloudTransport) {
     },
     async enableTargetAccess(projectId: string, target: RepositoryTarget) {
       validateTarget(target, projectId);
-      const surfaces = inventory(await t.post<AccessSurface[]>(`${projectBase(projectId)}/enable-target`, { target }), projectId);
+      const surfaces = inventory(await t.request<AccessSurface[]>(['surfaces.enable', segment(projectId)], { body: { target } }), projectId);
       for (const surface of surfaces) requireSameTarget(surface.target, target);
       return surfaces;
     },
     async updateAccessSurface(projectId: string, id: string, body: AccessSurfaceUpdate) {
-      return validateAccessSurface(await t.patch<AccessSurface>(path(projectId, id), body), projectId, id);
+      return validateAccessSurface(await t.request<AccessSurface>(['surfaces.edit', segment(projectId), segment(id)], { body }), projectId, id);
     },
     async updateAccessSurfaceMetadata(id: string, body: Pick<AccessSurfaceUpdate, 'status' | 'trigger' | 'config'>) {
-      return validateAccessSurface(await t.patch<AccessSurface>(globalPath(id), body), undefined, id);
+      return validateAccessSurface(await t.request<AccessSurface>(['surfaces.update', segment(id)], { body }), undefined, id);
     },
     async renameAccessSurface(id: string, name: string) {
-      return validateAccessSurface(await t.patch<AccessSurface>(`${globalPath(id)}/rename`, { name }), undefined, id);
+      return validateAccessSurface(await t.request<AccessSurface>(['surfaces.rename', segment(id)], { body: { name } }), undefined, id);
     },
     async regenerateAccessSurfaceKey(id: string) {
-      const result = await t.post<AccessCredentialIssued>(`${globalPath(id)}/regenerate-key`, {});
+      const result = await t.request<AccessCredentialIssued>(['surfaces.regenerate', segment(id)], { body: {} });
       if (result?.access_surface_id !== id || typeof result.credential !== 'string' || !result.credential.trim()) throw new Error('Access credential returned an inconsistent surface identity');
       return result;
     },
-    async deleteAccessSurface(projectId: string, id: string): Promise<void> { await t.del(path(projectId, id)); },
-    async deleteConfiguredAccessSurface(id: string): Promise<void> { await t.del(globalPath(id)); },
+    async deleteAccessSurface(projectId: string, id: string): Promise<void> { await t.request(['surfaces.delete', segment(projectId), segment(id)]); },
+    async deleteConfiguredAccessSurface(id: string): Promise<void> { await t.request(['surfaces.remove', segment(id)]); },
     async activateAccessSurfaceAgent(projectId: string, id: string) {
-      return validateAccessSurface(await t.post<AccessSurface>(`${path(projectId, id)}/activate-agent`, {}), projectId, id);
+      return validateAccessSurface(await t.request<AccessSurface>(['surfaces.activate', segment(projectId), segment(id)], { body: {} }), projectId, id);
     },
-    async pauseAccessSurface(projectId: string, id: string): Promise<void> { await t.post(`${path(projectId, id)}/pause`, {}); },
-    async resumeAccessSurface(projectId: string, id: string): Promise<void> { await t.post(`${path(projectId, id)}/resume`, {}); },
+    async pauseAccessSurface(projectId: string, id: string): Promise<void> { await t.request(['surfaces.pause', segment(projectId), segment(id)], { body: {} }); },
+    async resumeAccessSurface(projectId: string, id: string): Promise<void> { await t.request(['surfaces.resume', segment(projectId), segment(id)], { body: {} }); },
   };
 }
 

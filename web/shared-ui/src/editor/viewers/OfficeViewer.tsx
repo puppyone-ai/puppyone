@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { readLocalPreview } from "../localPreview";
 import type { EditorViewerContext } from "../viewerTypes";
 
 type OfficeState =
@@ -53,9 +54,11 @@ const LEGACY_PRESENTATION_EXTENSIONS = new Set(["ppt", "pps"]);
 export function OfficeViewer({
   document,
   fileUrl,
+  fileBlob,
   fileUrlLoading,
   fileUrlError,
 }: EditorViewerContext) {
+  const input = fileBlob ?? fileUrl;
   const [state, setState] = useState<OfficeState>({ status: "idle" });
   const [activeSheet, setActiveSheet] = useState(0);
 
@@ -64,7 +67,7 @@ export function OfficeViewer({
   }, [document.path]);
 
   useEffect(() => {
-    if (!fileUrl) {
+    if (!input) {
       setState(fileUrlLoading ? { status: "loading" } : { status: "idle" });
       return undefined;
     }
@@ -72,7 +75,7 @@ export function OfficeViewer({
     let cancelled = false;
 
     setState({ status: "loading" });
-    loadOfficePreview(fileUrl, document.name)
+    loadOfficePreview(input, document.name)
       .then((result) => {
         if (!cancelled) setState({ status: "ready", result });
       })
@@ -88,17 +91,17 @@ export function OfficeViewer({
     return () => {
       cancelled = true;
     };
-  }, [document.name, fileUrl, fileUrlLoading]);
+  }, [document.name, input, fileUrlLoading]);
 
   if (fileUrlError) {
     return <div className="editor-state danger">Failed to load file: {fileUrlError}</div>;
   }
 
-  if ((fileUrlLoading || state.status === "loading") && !fileUrl) {
+  if ((fileUrlLoading || state.status === "loading") && !input) {
     return <div className="editor-state">Loading preview...</div>;
   }
 
-  if (!fileUrl && state.status !== "ready") {
+  if (!input && state.status !== "ready") {
     return <div className="editor-state">No preview available for this file.</div>;
   }
 
@@ -246,7 +249,7 @@ function OfficeEmptyState({ title, message }: { title: string; message: string }
   );
 }
 
-async function loadOfficePreview(fileUrl: string, filename: string): Promise<OfficePreviewResult> {
+async function loadOfficePreview(input: string | Blob, filename: string): Promise<OfficePreviewResult> {
   const extension = getExtension(filename);
 
   if (LEGACY_WORD_EXTENSIONS.has(extension)) {
@@ -263,7 +266,8 @@ async function loadOfficePreview(fileUrl: string, filename: string): Promise<Off
     };
   }
 
-  const arrayBuffer = await fetchArrayBuffer(fileUrl);
+  const bytes = typeof input === "string" ? await readLocalPreview(input) : input;
+  const arrayBuffer = await bytes.arrayBuffer();
 
   if (isWordExtension(extension)) return parseWordDocument(arrayBuffer);
   if (isSpreadsheetExtension(extension)) {
@@ -280,12 +284,6 @@ async function loadOfficePreview(fileUrl: string, filename: string): Promise<Off
     kind: "unsupported",
     message: "This Office format is not available in the lightweight preview.",
   };
-}
-
-async function fetchArrayBuffer(fileUrl: string): Promise<ArrayBuffer> {
-  const response = await fetch(fileUrl);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.arrayBuffer();
 }
 
 async function parseWordDocument(arrayBuffer: ArrayBuffer): Promise<OfficePreviewResult> {

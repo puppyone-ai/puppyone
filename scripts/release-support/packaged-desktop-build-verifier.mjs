@@ -14,6 +14,13 @@ import { getDesktopTargetDefinition } from "../desktop/targets/target-manifest.m
 import { verifyMacosAppIcon } from "../desktop/build/macos-app-icon.mjs";
 
 const run = promisify(execFile);
+
+function verifyComputerRollout(identity, stamped) {
+  if (Object.hasOwn(identity, "personalComputersEnabled")
+    && identity.personalComputersEnabled !== stamped?.personalComputersEnabled) {
+    throw new Error("Packaged executable differs from the personal computer rollout in Build Identity.");
+  }
+}
 const { parse: parsePlist } = plistPackage;
 
 export async function verifyPackagedDesktopBuild({
@@ -86,6 +93,7 @@ export async function verifyPackagedDesktopBuild({
       const executablePath = path.join(application.path, "Contents", "MacOS", executableName);
       const { stdout } = await run(executablePath, ["--puppyone-build-identity"]);
       const stamped = JSON.parse(stdout);
+      verifyComputerRollout(identity, stamped);
       if (stamped.runtime !== "gpui") {
         throw new Error(`${path.basename(application.path)} executable did not report gpui runtime.`);
       }
@@ -259,6 +267,7 @@ async function verifyPackagedWindowsBuild({
     }
 
     const stamped = await readExecutableIdentity(executablePath);
+    verifyComputerRollout(identity, stamped);
     if (stamped?.runtime !== "gpui") {
       throw new Error("Packaged Windows GPUI executable did not report gpui runtime.");
     }

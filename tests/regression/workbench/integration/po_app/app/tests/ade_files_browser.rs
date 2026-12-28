@@ -36,6 +36,7 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
     let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     let sub = root.join("dashboard");
     std::fs::create_dir(&sub).unwrap();
+    std::fs::write(sub.join("weekly-report-with-a-very-long-filename.md"), "# Report").unwrap();
     std::fs::write(root.join("README.md"), "# Workspace\n").unwrap();
     std::fs::write(
         sub.join("dashboard.html"),
@@ -275,6 +276,8 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
 
     // Click `dashboard.html` -> opens Surface::Preview keeping the exact same
     // Row 2 `<` `>` + `root › dashboard › dashboard.html` breadcrumb format.
+    let folder_path = cx.debug_bounds("ade-files-crumb:dashboard").unwrap();
+    let files_bar = cx.debug_bounds("ade-files-toolbar");
     let file_tile = cx
         .debug_bounds("ade-files-item:dashboard/dashboard.html")
         .unwrap()
@@ -310,6 +313,19 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
         "preview header keeps the full folder › file breadcrumb trail"
     );
 
+    let parent = cx.debug_bounds("ade-files-crumb:dashboard").unwrap();
+    let file = cx.debug_bounds("ade-files-crumb:dashboard/dashboard.html").unwrap();
+    let trail = cx.debug_bounds("context-preview-crumbs").unwrap();
+    assert_eq!(folder_path.size.height, parent.size.height, "path type stays stable");
+    assert_eq!(parent.size.height, file.size.height);
+    assert!(file.right() <= trail.right() + px(1.), "{file:?} outside {trail:?}");
+    if !custom {
+        let preview = cx.debug_bounds("context-preview-bar").unwrap();
+        assert_eq!(files_bar.unwrap().size.height, preview.size.height);
+        assert_eq!(back_btn, cx.debug_bounds("context-preview-back").unwrap().center());
+        assert_eq!(fwd_btn, cx.debug_bounds("context-preview-forward").unwrap().center());
+        assert_eq!(folder_path.center().y, parent.center().y);
+    }
     if custom {
         let panel = cx.debug_bounds("context-preview-bar").unwrap();
         let back = cx.debug_bounds("context-preview-back").unwrap();
@@ -356,6 +372,47 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
     });
     assert!(cx.debug_bounds("ade-files-item:README.md").is_some());
     assert!(cx.debug_bounds("ade-files-crumb:dashboard").is_none());
+
+    if !custom {
+        // At minimum drawer width a long leaf stays visible and all parents remain reachable.
+        view.update(cx, |s, cx| {
+            s.panes.update(cx, |p, cx| {
+                let mut stored = p.stored();
+                stored.right_width = 320.;
+                p.restore(stored, cx);
+            });
+        });
+        cx.run_until_parked();
+        draw(cx);
+        for target in ["ade-files-item:dashboard", "ade-files-item:dashboard/weekly-report-with-a-very-long-filename.md"] {
+            let pos = cx.debug_bounds(target).unwrap().center();
+            cx.simulate_click(pos, Modifiers::none());
+            cx.run_until_parked();
+            draw(cx);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while cx.debug_bounds("context-preview-bar").is_none() {
+            view.update_in(cx, |s, w, cx| s.receive(w, cx));
+            cx.run_until_parked();
+            draw(cx);
+            assert!(std::time::Instant::now() < deadline, "long filename did not open");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let file = cx.debug_bounds("ade-files-crumb:dashboard/weekly-report-with-a-very-long-filename.md").unwrap();
+        let path = cx.debug_bounds("context-preview-crumbs").unwrap();
+        let more = cx.debug_bounds("context-preview-crumb-ellipsis").expect("collapsed ancestors");
+        assert!(more.right() < file.left() && file.right() <= path.right() + px(1.));
+        assert_eq!(file.size.height, folder_path.size.height);
+        cx.simulate_click(more.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("ade-files-crumb-menu:root").is_some());
+        let folder = cx.debug_bounds("ade-files-crumb-menu:dashboard").unwrap();
+        cx.simulate_click(folder.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("ade-files-item:dashboard/dashboard.html").is_some());
+    }
 }
 
 /// The root crumb never repeats a name the drawer already shows above it.

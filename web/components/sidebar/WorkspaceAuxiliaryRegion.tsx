@@ -2,12 +2,12 @@
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ResizablePanel } from '@/components/RightAuxiliaryPanel/ResizablePanel';
-import { useFileDrawer, useWorkspaceNavigation } from '@/features/workspace/responsive';
-import { useWorkspaceLayout, useWorkspacePane } from '@/features/workspace/layoutStore';
-import { useWorkspaceRegions } from '@/features/workspace/regions';
-import { useSidebarOverlay } from '@/features/workspace/useSidebarOverlay';
-import { useSidebarSwipe } from '@/features/workspace/useSidebarSwipe';
-import { usePaneMotion } from '@/features/workspace/usePaneMotion';
+import { useFileDrawer, useWorkspaceNavigation } from '@/contexts/workspace/responsive';
+import { useWorkspaceLayout, useWorkspacePane } from '@/contexts/workspace/layoutStore';
+import { useWorkspaceRegions } from '@/contexts/workspace/regions';
+import { useSidebarOverlay } from '@/contexts/workspace/useSidebarOverlay';
+import { useSidebarSwipe } from '@/contexts/workspace/useSidebarSwipe';
+import { usePaneMotion } from '@/contexts/workspace/usePaneMotion';
 
 /** Layout/interaction subscriber; children are owned by the project session. */
 export function WorkspaceAuxiliaryRegion({ visible, label, trigger, onClose, children }: {

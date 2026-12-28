@@ -291,6 +291,9 @@ impl AgentSidebar {
         t: &Theme,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        if !crate::features::flags::cloud_setup_visible(cx) {
+            return div().id(id).hidden();
+        }
         let group = SharedString::from(id);
         self.tile_frame(group.clone(), id.into(), size, false, t)
             .group(group.clone())
@@ -1034,15 +1037,15 @@ impl AgentSidebar {
         let details = self.card_skin.visuals.components.sidebar.machine_details;
         let offline = m.remote_online == Some(false);
         let platform = match &m.machine {
-            Machine::Local => Some(crate::workspace::hosts::service::platform()),
-            Machine::Remote(device) => crate::features::hosts::current(cx)
+            Machine::Local => Some(po_client::server_access::local::platform()),
+            Machine::Remote(device) => crate::features::computers::current(cx)
                 .and_then(|c| c.other_device(device))
                 .map(|d| d.platform.as_str()),
             Machine::Cloud(_) => Some("linux"),
         };
         let os = system_icon(platform);
         let detail = match &m.machine {
-            Machine::Remote(device) => crate::features::hosts::current(cx).and_then(|catalog| {
+            Machine::Remote(device) => crate::features::computers::current(cx).and_then(|catalog| {
                 let host = catalog.other_device(device)?;
                 let summary = catalog.machine_detail(host, true);
                 let state = tr(if offline {
@@ -1190,7 +1193,7 @@ impl AgentSidebar {
                         }
                         cx.emit(AgentSidebarEvent::InspectComputer {
                             machine: inspect_machine.clone(),
-                            surface: InspectComputerSurface::Screen,
+                            surface: InspectComputerSurface::Switch,
                         });
                     }))
                     .child(
@@ -1259,7 +1262,7 @@ impl AgentSidebar {
             return heading;
         }
         let Some(detail) = m.remote_online.and_then(|online| {
-            let catalog = crate::features::hosts::current(cx)?;
+            let catalog = crate::features::computers::current(cx)?;
             Some(catalog.machine_detail(catalog.other_device(&m.key)?, online))
         }) else {
             return heading;

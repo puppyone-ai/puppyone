@@ -2,8 +2,8 @@ import { StrictMode, type ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useStructuredNodeData } from '@/features/files/hooks/useStructuredNodeData';
-import type { Tool } from '@/lib/mcpApi';
-import type { NodeInfo } from '@/lib/contentTreeApi';
+import type { Tool } from '@/client/application/access/mcp';
+import type { NodeInfo } from '@/client/application/repository/published';
 
 const query = vi.hoisted(() => ({
   loading: false,
@@ -19,7 +19,7 @@ vi.mock('@/lib/hooks/useData', () => ({
   refreshToolsByPath: vi.fn(),
   refreshProjectTools: vi.fn(),
 }));
-vi.mock('@/lib/mcpApi', () => ({ createTool: vi.fn(), deleteTool: vi.fn() }));
+vi.mock('@/client/application/access/mcp', () => ({ createTool: vi.fn(), deleteTool: vi.fn() }));
 
 const nodes: NodeInfo[] = [];
 const defaults = { projectId: 'project-a', activeNodeId: 'note.md', activeNodeType: 'markdown', activeFormatDefaultViewer: 'markdown', contentNodes: nodes };

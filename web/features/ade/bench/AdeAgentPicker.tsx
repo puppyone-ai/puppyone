@@ -14,11 +14,12 @@ import { Check, ChevronDown, RefreshCw, X } from 'lucide-react';
 import { AdeSpinner } from '../loading/AdeLoadingMark';
 import { useAdeI18n } from '../i18n';
 import { walkAdeMenu } from '../menu/AdeMenu';
-import { CLI_CATALOG, cliEntry, type CliProviderId, type CloudCliModel, type DiscoveredCli } from '../byo/api';
+import { CLI_CATALOG, cliEntry, type CliProviderId, type CloudCliModel, type DiscoveredCli } from '@/client/application/cloudComputers/cli';
 import { useByoStore, useByoProject } from '../byo/byoStore';
 import { byoErrorText } from '../byo/errors';
 import { cliReadiness, type ByoProjectState, type CliReadiness } from '../byo/readiness';
-import { HOSTED_MODELS, HOSTED_REASONING_EFFORTS, type ProjectAgentConfig } from './hostedAgents';
+import { useDeployment } from '@/contexts/Deployment';
+import { HOSTED_MODELS, HOSTED_REASONING_EFFORTS, type ProjectAgentConfig } from '@/client/application/agent/managed';
 import { AgentLauncherIcon } from '../agentMarks';
 
 type Translate = ReturnType<typeof useAdeI18n>['t'];
@@ -444,8 +445,12 @@ export function ComposerSessionMenu({
   const { t } = useAdeI18n();
   const byoStore = useByoStore();
   const project = useByoProject(projectId, open || providerKind === 'byo');
+  const { inference } = useDeployment();
+  // Outside managed inference, a sleeping Server has no model catalog to advertise.
   const view = sessionMenuView({
-    project,
+    project: inference !== 'managed' && !project.hostedModels
+      ? { ...project, hostedModels: [] }
+      : project,
     launcher,
     hostedAgents,
     byo: providerKind === 'byo' ? selectedCli : null,

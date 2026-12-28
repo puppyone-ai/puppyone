@@ -19,12 +19,10 @@ use crate::{
     theme::{self, FolderTone, Theme},
     ui::{
         appearance::ActiveAppearance as _,
-        components::{
-            FOLDER_HOME_GRID_SIZE, FOLDER_HOME_LIST_SIZE, FolderIcon, Icon, ProductIcon,
-        },
+        components::{FOLDER_HOME_GRID_SIZE, FOLDER_HOME_LIST_SIZE, FolderIcon, Icon, ProductIcon},
     },
-    workspace::cloud::catalog::Location,
 };
+use po_client::cloud_access::catalog::Location;
 use gpui::{prelude::*, *};
 use gpui_kit::component::Sizable as _;
 

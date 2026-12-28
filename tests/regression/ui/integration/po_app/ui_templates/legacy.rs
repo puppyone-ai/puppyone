@@ -29,7 +29,7 @@ fn kit() -> io::Result<Vec<u8>> {
         .next()
         .unwrap();
     let mut toml = format!(
-        "[workspace]\nmembers = [\"desktop/puppyone-ui\", \"desktop/ui-templates\", \"core/theme\"]\nresolver = \"3\"\n[workspace.package]{versions}\n[profile.dev]\ndebug = 0\n\n[patch.crates-io]\n"
+        "[workspace]\nmembers = [\"desktop/puppyone-ui\", \"desktop/ui-templates\", \"shared/rust/theme\"]\nresolver = \"3\"\n[workspace.package]{versions}\n[profile.dev]\ndebug = 0\n\n[patch.crates-io]\n"
     );
     for line in workspace
         .lines()
@@ -43,8 +43,8 @@ fn kit() -> io::Result<Vec<u8>> {
         "Cargo.lock",
         "LICENSE",
         "assets/ui-templates/official",
-        "core/theme/Cargo.toml",
-        "core/theme/src",
+        "shared/rust/theme/Cargo.toml",
+        "shared/rust/theme/src",
         "desktop/puppyone-ui",
         "desktop/ui-templates/Cargo.toml",
         "desktop/ui-templates/build.rs",

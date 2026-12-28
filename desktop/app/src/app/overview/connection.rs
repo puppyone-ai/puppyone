@@ -2,15 +2,9 @@
 //! Re-entering Home validates each bookmark independently; no transport or
 //! permission is stored in a bookmark.
 use super::*;
-use crate::{
-    cloud::auth::Cancellation,
-    features::{
-        cloud::{CloudScreen, account},
-        flags,
-        settings::PreferencesStore,
-    },
-    workspace::cloud::{Target, opening, sandbox::SandboxTarget},
-};
+use crate::features::{cloud::account, screen::MachineScreen, flags, settings::PreferencesStore};
+use po_client::application::computers::cloud::project::{CloudProject, ScreenLookup};
+use po_client::cloud_access::{account::Cancellation, computers::sandbox::SandboxTarget};
 
 pub(super) struct Lookup {
     cancel: Cancellation,
@@ -66,7 +60,7 @@ impl AgentCore {
 impl Overview {
     pub(in crate::app) fn bind_monitor(
         &mut self,
-        screen: &Entity<CloudScreen>,
+        screen: &Entity<MachineScreen>,
         preferences: &Entity<PreferencesStore>,
         workspace: Option<SandboxTarget>,
         cx: &mut Context<Shell>,
@@ -112,7 +106,7 @@ impl Overview {
         }
     }
 
-    /// Merely selecting a screen must never call `opening::prepare`.
+    /// Merely selecting a screen must never wake the workspace.
     pub(in crate::app) fn lookup_screen(
         &mut self,
         project: String,
@@ -136,20 +130,14 @@ impl Overview {
             let worker = request.clone();
             let target = cx
                 .background_spawn(async move {
-                    if wake {
-                        opening::prepare(
-                            broker.clone(),
-                            binding.clone(),
-                            Target::ProjectRoot {
-                                project_id: project.clone(),
-                            },
-                            &worker,
-                            false,
-                            |_| {},
-                        )
-                        .ok()?;
-                    }
-                    SandboxTarget::fetch(broker, binding, project, &worker).ok()
+                    let mode = if wake {
+                        ScreenLookup::Wake
+                    } else {
+                        ScreenLookup::Inspect
+                    };
+                    CloudProject::new(broker, binding, project, worker)
+                        .screen(mode)
+                        .ok()
                 })
                 .await;
             let _ = this.update(cx, |shell, cx| {

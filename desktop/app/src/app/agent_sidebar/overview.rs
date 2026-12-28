@@ -42,7 +42,7 @@ impl AgentSidebar {
         let Machine::Remote(device) = machine else {
             return cards.collect();
         };
-        let Some(host) = crate::features::hosts::current(cx).and_then(|c| c.other_device(device))
+        let Some(host) = crate::features::computers::current(cx).and_then(|c| c.other_device(device))
         else {
             return Vec::new();
         };

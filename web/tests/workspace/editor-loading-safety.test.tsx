@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { useEditorSaveSession } from '@/lib/hooks/useEditorSaveSession';
+import { useEditorSaveSession } from '@/features/files/hooks/useEditorSaveSession';
 
 it('cannot write a placeholder/failed load, but preserves the draft for recovery', async () => {
   const saveContent = vi.fn().mockResolvedValue(undefined);

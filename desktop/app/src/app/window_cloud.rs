@@ -22,18 +22,19 @@ use super::{
 };
 use crate::features::cloud::CloudCatalog;
 use crate::features::cloud::CloudPresence;
-use crate::features::cloud::CloudScreen;
-use crate::features::cloud::CloudScreenEvent;
+use crate::features::screen::MachineScreen;
+use crate::features::screen::ScreenEvent;
 use crate::features::cloud::RepositoryCloud;
-use crate::features::cloud::ScreenLayout;
+use crate::features::screen::ScreenLayout;
 use crate::features::cloud::{CloudAgents, CloudChats};
 use crate::features::settings::{Page, PreferencesStore};
 use crate::features::source_control::SourceControl;
-use crate::workspace::cloud::livery::{LiverySpec, resolve_machine_livery};
-use crate::workspace::cloud::machines::OrganizationMembership;
-use crate::workspace::cloud::opening::Failure;
-use crate::workspace::cloud::sandbox::{CloudSandbox, SandboxTarget};
 use gpui::{prelude::*, *};
+use po_client::application::workspace::publication::ReviewedLink;
+use po_client::cloud_access::livery::{LiverySpec, resolve_machine_livery};
+use po_client::cloud_access::organizations::OrganizationMembership;
+use po_client::cloud_access::opening::Failure;
+use po_client::cloud_access::computers::sandbox::{CloudSandbox, SandboxTarget};
 use std::path::{Path, PathBuf};
 
 pub(super) mod sign_in;
@@ -52,9 +53,9 @@ pub(super) enum CloudEvent {
     Error(String),
     /// `CreateTeamDialog` made this space.
     SpaceCreated(String),
-    /// `CloudScreen`'s `Wake it` action asked to wake and reopen the workspace.
+    /// `MachineScreen`'s `Wake it` action asked to wake and reopen the workspace.
     WakeWorkspace,
-    /// `CloudScreen` entered or left the main editor area.
+    /// `MachineScreen` entered or left the main editor area.
     ScreenVisibilityChanged,
     /// Open Settings directly on a OrganizationMembership's livery picker.
     OpenSpaceLivery(Option<String>),
@@ -85,7 +86,7 @@ pub(super) struct WindowCloud {
     /// The line just copied in the chat steps ("Copied").
     pub(super) chat_copied: Option<String>,
     /// Cloud Computer Screen (`CloudComputerScreen.tsx`).
-    pub screen: Entity<CloudScreen>,
+    pub screen: Entity<MachineScreen>,
     pub agents_anchor: AgentsAnchor,
     /// The Header's Agents list is open.
     pub(super) agents_panel: bool,
@@ -115,11 +116,11 @@ pub(super) struct WindowCloud {
     pub dismissed_notice: Option<String>,
     /// `CloudLinkDisconnectDialog`, while it is open.
     pub disconnect: Option<Disconnect>,
-    /// `HostFolderSharingDialog`, while it is open.
-    pub(super) host_sharing: Option<super::host_sharing::HostSharing>,
+    /// `SharedFoldersDialog`, while it is open.
+    pub(super) computer_sharing: Option<super::computer_sharing::ComputerSharing>,
     /// The open folder's one `puppyone` remote (`canDisconnectCloudLink`),
     /// read on a worker for the folder it names.
-    pub(super) cloud_remote: Option<(PathBuf, String)>,
+    pub(super) cloud_remote: Option<ReviewedLink>,
     /// The window's Git status: commits here the Cloud copy has not had.
     pub(super) source_control: Entity<SourceControl>,
     /// A Cloud opening that failed: the Project and why, while its
@@ -196,11 +197,11 @@ impl WindowCloud {
         let spaces = crate::features::cloud::global_machines(cx);
         cx.observe(&spaces, |_, _, cx| cx.notify()).detach();
         let chat_inputs = super::cloud_agents_ui::ChatInputs::new(window, cx);
-        let screen = cx.new(|cx| CloudScreen::new(preferences.clone(), window, cx));
-        cx.subscribe(&screen, |_, _, event: &CloudScreenEvent, cx| match event {
-            CloudScreenEvent::WakeWorkspace => cx.emit(CloudEvent::WakeWorkspace),
-            CloudScreenEvent::Billing => cx.emit(CloudEvent::ScreenBilling),
-            CloudScreenEvent::VisibilityChanged => cx.emit(CloudEvent::ScreenVisibilityChanged),
+        let screen = cx.new(|cx| MachineScreen::new(preferences.clone(), window, cx));
+        cx.subscribe(&screen, |_, _, event: &ScreenEvent, cx| match event {
+            ScreenEvent::WakeWorkspace => cx.emit(CloudEvent::WakeWorkspace),
+            ScreenEvent::Billing => cx.emit(CloudEvent::ScreenBilling),
+            ScreenEvent::VisibilityChanged => cx.emit(CloudEvent::ScreenVisibilityChanged),
         })
         .detach();
         cx.observe(&screen, |_, _, cx| cx.notify()).detach();
@@ -209,9 +210,9 @@ impl WindowCloud {
         // Cloud turned on or off, Share, the account: everything follows.
         cx.observe(&preferences, |s, _, cx| s.refresh(cx)).detach();
         crate::features::cloud::account::observe(window, cx, |s, _, cx| s.refresh(cx)).detach();
-        // What this computer's host shared or stopped is remembered with
+        // What this computer's Server shared or stopped is remembered with
         // the folder, and the window follows its sharing.
-        let link = crate::features::hosts::host_link(cx);
+        let link = crate::features::computers::local_server(cx);
         cx.observe(&link, |s, link, cx| {
             let marks = link.update(cx, |l, _| l.take_marks());
             if !marks.is_empty() {
@@ -273,7 +274,7 @@ impl WindowCloud {
             capture_hosted: false,
             dismissed_notice: None,
             disconnect: None,
-            host_sharing: None,
+            computer_sharing: None,
             cloud_remote: None,
             source_control,
             recovery: None,
@@ -311,8 +312,8 @@ impl WindowCloud {
             .filter(|n| !n.trim().is_empty())
             .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
-        self.open_host_sharing(
-            super::host_sharing::Target::Share { root: path, name },
+        self.open_computer_sharing(
+            super::computer_sharing::Target::Share { root: path, name },
             false,
             window,
             cx,
@@ -327,14 +328,14 @@ impl WindowCloud {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = crate::features::hosts::read_link(cx)
+        let name = crate::features::computers::read_link(cx)
             .and_then(|l| l.status.as_ref())
             .and_then(|s| s.folders.iter().find(|f| f.folder_id == folder))
             .map(|f| f.name.clone())
             .or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
-        self.open_host_sharing(
-            super::host_sharing::Target::Settings { folder, name },
+        self.open_computer_sharing(
+            super::computer_sharing::Target::Settings { folder, name },
             stop,
             window,
             cx,
@@ -415,7 +416,7 @@ impl WindowCloud {
         }?;
         let org_id = crate::features::cloud::owner_of(project, cx);
         let spaces = crate::features::cloud::global_machines_read(cx)
-            .map(|s| s.machines())
+            .map(|s| s.organizations())
             .unwrap_or(&[]);
         if let Some(org) = org_id.as_deref()
             && let Some(found) = spaces.iter().find(|s| s.id == org)
@@ -443,7 +444,7 @@ impl WindowCloud {
         let space = self.active_cloud_space(cx)?;
         let spec = resolve_machine_livery(&space.id, space.livery_family, space.livery_seed);
         let real_space = crate::features::cloud::global_machines_read(cx)
-            .is_some_and(|s| s.machines().iter().any(|sp| sp.id == space.id));
+            .is_some_and(|s| s.organizations().iter().any(|sp| sp.id == space.id));
         let label = if real_space {
             crate::features::cloud::machine_name(&space)
         } else {
@@ -484,23 +485,14 @@ impl WindowCloud {
         };
         let task = cx.background_executor().spawn({
             let root = root.clone();
-            async move {
-                use crate::cloud::publication::git::{Cli, GitOps as _, Remote};
-                match (Cli { helper: None }).remote(&root) {
-                    Ok(Remote::Exact(url)) => Some(url),
-                    _ => None,
-                }
-            }
+            async move { ReviewedLink::read(&root) }
         });
         cx.spawn(async move |this, cx| {
-            let url = task.await;
+            let next = task.await;
             let _ = this.update(cx, |s, cx| {
-                if s.root().as_ref() == Some(&root) {
-                    let next = url.map(|url| (root, url));
-                    if s.cloud_remote != next {
-                        s.cloud_remote = next;
-                        cx.notify();
-                    }
+                if s.root().as_ref() == Some(&root) && s.cloud_remote != next {
+                    s.cloud_remote = next;
+                    cx.notify();
                 }
             });
         })
@@ -525,7 +517,7 @@ impl WindowCloud {
     }
     /// `useHomepageCloudProjects`: load or revalidate the account catalog and
     /// Cloud Machines (`Personal Machine` / `Team Machine`).
-    pub fn refresh_catalog(&mut self, retry: bool, cx: &mut Context<Self>) {
+    pub fn refresh_computers(&mut self, retry: bool, cx: &mut Context<Self>) {
         let enabled = self.cloud_enabled(cx);
         self.catalog
             .update(cx, |c, cx| c.ensure(enabled, retry, cx));
@@ -623,10 +615,10 @@ impl WindowCloud {
                     .into_any_element()
             }),
             DialogKey::Agents => Some(self.agents_dialog(cx).into_any_element()),
-            DialogKey::HostSharing => self
-                .host_sharing
+            DialogKey::ComputerSharing => self
+                .computer_sharing
                 .is_some()
-                .then(|| self.host_sharing_dialog(cx).into_any_element()),
+                .then(|| self.computer_sharing_dialog(cx).into_any_element()),
             DialogKey::CreateSpace => self
                 .create_space
                 .as_ref()
@@ -650,7 +642,7 @@ impl WindowCloud {
             }
             DialogKey::CloudRecovery => self.close_cloud_recovery(cx),
             DialogKey::Agents => self.close_agents_dialog(window, cx),
-            DialogKey::HostSharing => self.close_host_sharing(cx),
+            DialogKey::ComputerSharing => self.close_computer_sharing(cx),
             DialogKey::CreateSpace => self.close_create_space(cx),
             DialogKey::SignIn => self.close_sign_in(window, cx),
             _ => {}
@@ -728,10 +720,7 @@ impl WindowCloud {
         let org = scope.org.clone();
         let user = scope.authority.user.clone();
         let read = cx.background_spawn(async move {
-            client
-                .access(&org)
-                .is_ok_and(|a| a.can_manage_billing && a.user_id == user)
-                && client.usage(&org).is_ok_and(|u| u.storage_full_for(&org))
+            po_client::application::account::billing_store::storage_full(&client, &org, &user)
         });
         cx.spawn(async move |this, cx| {
             if read.await {
@@ -912,7 +901,7 @@ impl WindowCloud {
             .zip(self.session.cloud_project.clone())
             .ok_or("Cloud link unavailable")
             .and_then(|((_, binding), project)| {
-                crate::workspace::cloud::locator::resource_url(
+                po_client::cloud_access::locator::resource_url(
                     binding.environment.web(),
                     &project,
                     &path.to_string_lossy(),

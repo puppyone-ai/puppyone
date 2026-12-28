@@ -15,10 +15,11 @@ use crate::ui::{
     components::{ComputerIdentity, ComputerShape},
     form_input::{InputEvent, TextInput},
 };
-use crate::workspace::cloud::{
-    machines::OrganizationMembership,
+use po_client::cloud_access::{
+    organizations::{OrganizationMembership, Member},
     opening::BootStage,
-    services::{Error as ServiceError, Member, MemberRole, ProjectUpdate},
+    services::Error as ServiceError,
+
 };
 use gpui::{prelude::*, *};
 use std::{
@@ -48,16 +49,9 @@ pub(in crate::app) enum NewCloudMachineEvent {
 }
 impl EventEmitter<NewCloudMachineEvent> for NewCloudMachine {}
 
-/// The selection is pinned by ID. A refresh can revoke it, never retarget it.
-fn destination<'a>(
-    organizations: &'a [OrganizationMembership],
-    selected: Option<&str>,
-) -> Option<&'a OrganizationMembership> {
-    let id = selected.filter(|id| !id.is_empty())?;
-    let mut matching = organizations.iter().filter(|org| org.id == id);
-    let org = matching.next()?;
-    (org.can_create_projects && matching.next().is_none()).then_some(org)
-}
+use po_client::application::computers::cloud::{
+    creation::{CreateProject, Destination}, projects::destination,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BootStep {
@@ -568,7 +562,7 @@ impl NewCloudMachine {
     }
 
     fn destinations(&self, cx: &App) -> Vec<OrganizationMembership> {
-        cloud::active_organization(cx)
+        cloud::creation_organization(cx)
             .cloned()
             .into_iter()
             .collect()
@@ -576,7 +570,9 @@ impl NewCloudMachine {
 
     fn sync_organizations(&mut self, cx: &mut Context<Self>) {
         let organizations = self.destinations(cx);
-        let active = organizations.first().map(|m| m.id.as_str());
+        // Retain the draft during a temporary outage. A cached label
+        // cannot make this organization a writable destination.
+        let active = cloud::active_organization(cx).map(|m| m.id.as_str());
         let authority = cloud::current_memberships(cx)
             .and_then(|m| m.authority())
             .map(str::to_owned);
@@ -631,17 +627,15 @@ impl NewCloudMachine {
         if self.team_members.contains_key(&org_id) || self.loading_members.contains(&org_id) {
             return;
         }
-        let Some(client) = crate::features::cloud::services_client(cx) else {
+        let Some(space) = cloud::selected_space(&org_id, cx) else {
             return;
         };
         let Some((_, binding)) = cloud::account::broker_and_binding(cx) else {
             return;
         };
         self.loading_members.insert(org_id.clone());
-        let id = org_id.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { client.members(&id) });
+        let worker = space.clone();
+        let task = cx.background_spawn(async move { worker.members() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
@@ -649,8 +643,8 @@ impl NewCloudMachine {
                     return;
                 }
                 s.loading_members.remove(&org_id);
-                if cloud::active_organization(cx)
-                    .is_some_and(|org| org.id == org_id && org.can_create_projects)
+                if space.current()
+                    && cloud::creation_organization(cx).is_some_and(|org| org.id == org_id)
                     && let Ok(members) = result
                 {
                     s.team_members.insert(org_id, members);
@@ -690,13 +684,7 @@ impl NewCloudMachine {
     }
 
     pub(super) fn can_connect_existing(&self, cx: &App) -> bool {
-        cloud::account::has_account(cx)
-            && self
-                .launcher
-                .read(cx)
-                .preferences
-                .as_ref()
-                .is_some_and(|prefs| crate::features::flags::host_devices_enabled(prefs, cx))
+        cloud::account::has_account(cx) && crate::features::flags::personal_computers_available(cx)
     }
 
     pub(super) fn open_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -894,6 +882,20 @@ impl NewCloudMachine {
         }
     }
 
+    fn expire_creation(&mut self, attempt: u64, cx: &mut Context<Self>) {
+        self.catalog
+            .update(cx, |c, cx| c.clear_creating(attempt, cx));
+        if let Some(sheet) = self.sheet.as_mut().filter(|s| s.attempt == attempt) {
+            sheet.phase = Phase::Pick;
+            sheet.error = Some(tr("ade.newMachine.noSpaceAvailable").into());
+            if sheet.minimized {
+                sheet.minimized = false;
+                self.present_on_dialog_layer(cx);
+            }
+            cx.notify();
+        }
+    }
+
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let organizations = self.destinations(cx);
         let Some(sheet) = self.sheet.as_mut() else {
@@ -936,6 +938,23 @@ impl NewCloudMachine {
 
         let shape = sheet.shape;
         let color = sheet.color;
+        let appearance = ComputerIdentity {
+            name: None, shape, color, banner_color: None, banner: None,
+        };
+        let Some(creation) = cloud::current_memberships(cx).and_then(|store| {
+            CreateProject::prepare(
+                client,
+                store,
+                Destination::Selected(&space_id),
+                &name,
+                &op_id,
+                Some(appearance),
+            )
+        }) else {
+            sheet.error = Some(tr("ade.newMachine.noSpaceAvailable").into());
+            cx.notify();
+            return;
+        };
         let attempt = sheet.attempt;
         let invited_user_ids: Vec<String> = sheet.invited_user_ids.iter().cloned().collect();
         let invited_emails = sheet.invited_emails.clone();
@@ -964,34 +983,16 @@ impl NewCloudMachine {
         cx.notify();
         self.start_boot_ticker(attempt, window, cx);
 
-        let initial_appearance = ComputerIdentity {
-            name: None,
-            shape,
-            color,
-            banner_color: None,
-            banner: None,
-        }
-        .to_cloud_appearance();
-        let client_create = client.clone();
-        let create_name = name.clone();
-        let create_space = space_id.clone();
         let scope = crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b);
         let same_account = move |cx: &App| {
             scope.is_some()
                 && scope == crate::features::cloud::account::broker_and_binding(cx).map(|(_, b)| b)
         };
-        let create_task = cx.background_executor().spawn(async move {
-            client_create.create_project_with_appearance(
-                &create_name,
-                &create_space,
-                &op_id,
-                Some(&initial_appearance),
-            )
-        });
+        let destination = creation.scope();
+        let create_task = cx.background_executor().spawn(async move { creation.create_private() });
 
         cx.spawn_in(window, async move |this, cx| {
-            let created = create_task.await;
-            let project = match created {
+            let project = match create_task.await {
                 Ok(project) => project,
                 Err(error) => {
                     let _ = this.update(cx, |s, cx| {
@@ -1018,7 +1019,7 @@ impl NewCloudMachine {
                 }
             };
 
-            let project_id = project.id.clone();
+            let project_id = project.id().to_owned();
             let identity = ComputerIdentity {
                 name: Some(name.clone()),
                 shape,
@@ -1031,10 +1032,8 @@ impl NewCloudMachine {
             // on Step 1 (Getting a machine) until the cloud VM is actually provisioned.
             let still_active = this
                 .update(cx, |s, cx| {
-                    if !same_account(cx)
-                        || !cloud::current_memberships(cx)
-                            .is_some_and(|m| m.machines().iter().any(|org| org.id == space_id))
-                    {
+                    if !same_account(cx) || !destination.current() {
+                        s.expire_creation(attempt, cx);
                         return false;
                     }
                     // Completing the submitted access policy belongs to the original
@@ -1075,43 +1074,16 @@ impl NewCloudMachine {
                 return;
             }
 
-            // The default organization can be shared, too. Configure privacy
-            // before granting access to any selected collaborators.
-            let access = {
-                let pid = project_id.clone();
-                let org_id = space_id.clone();
-                let user_ids = invited_user_ids.clone();
-                let emails = invited_emails.clone();
-                let client_share = client.clone();
-                cx.background_executor()
-                    .spawn(async move {
-                        let mut blocked = false;
-                        client_share.update_project(
-                            &pid,
-                            ProjectUpdate {
-                                visibility: Some("private"),
-                                ..Default::default()
-                            },
-                        )?;
-                        for uid in user_ids {
-                            blocked |= client_share
-                                .add_project_member(&pid, &uid, "editor")
-                                .is_err_and(|e| e.seat_purchase_required());
-                        }
-                        for email in emails {
-                            blocked |= client_share
-                                .invite(&org_id, &email, MemberRole::Member)
-                                .is_err_and(|e| e.seat_purchase_required());
-                        }
-                        Ok::<bool, ServiceError>(blocked)
-                    })
-                    .await
-            };
+            // Invite only the selected collaborators to the confirmed private project.
+            let access = cx.background_executor()
+                .spawn(async move { project.invite_selected(&invited_user_ids, &invited_emails) })
+                .await;
 
             // Refresh catalog & start Compute Plane provisioning; steps now track
             // real server `operation.phase` transitions via `observe_boot_connection`.
             let _ = this.update(cx, |s, cx| {
-                if !same_account(cx) {
+                if !same_account(cx) || !destination.current() {
+                    s.expire_creation(attempt, cx);
                     return;
                 }
                 s.catalog.update(cx, |c, cx| c.ensure(true, true, cx));
@@ -1121,7 +1093,7 @@ impl NewCloudMachine {
                 }) else {
                     if matches!(access, Ok(false))
                         && cloud::current_memberships(cx)
-                            .is_some_and(|m| m.machines().iter().any(|org| org.id == space_id))
+                            .is_some_and(|m| m.organizations().iter().any(|org| org.id == space_id))
                     {
                         cx.emit(NewCloudMachineEvent::BackgroundConnect(project_id));
                     }

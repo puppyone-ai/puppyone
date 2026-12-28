@@ -53,7 +53,6 @@ impl SettingsWorkspaceSurface {
             options
         });
         let build = crate::features::build_info::current();
-        let diagnostics = build.diagnostics;
         let channel = tr(build.channel_key);
         let version = build.version;
         let copied = self.is_copied("build-version");
@@ -80,7 +79,7 @@ impl SettingsWorkspaceSurface {
                     .w(px(28.))
                     .px(px(0.))
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        s.copy("build-version".into(), diagnostics.clone(), cx)
+                        s.copy("build-version".into(), crate::features::build_info::diagnostics(cx), cx)
                     })),
             );
         // `AutomaticUpdateDownloadSettingRow` and `DesktopUpdateSettingsRow`.
@@ -134,11 +133,27 @@ impl SettingsWorkspaceSurface {
                     }),
             )
         });
+        let background = crate::app::background::enabled(cx).map(|on| {
+            let prefs = self.preferences.clone();
+            let store = prefs.read(cx);
+            let disabled = !store.loaded || store.error.is_some();
+            let label = tr("native.tray.background");
+            SettingRow::new(label).control(
+                Switch::new("run-in-background", label)
+                    .tooltip(tr("native.tray.hint"))
+                    .checked(on)
+                    .disabled(disabled)
+                    .on_change(move |on, _, cx| {
+                        prefs.update(cx, |s, cx| s.change(|p| p.run_in_background = on, cx))
+                    }),
+            )
+        });
         SettingsSection::new(tr(Page::General.title()))
             .child(
                 SettingsList::new()
                     .lead(true)
                     .child(SettingRow::new(tr("settings.language.selectorLabel")).control(language))
+                    .children(background)
                     .child(SettingRow::new(tr("settings.general.version")).control(version_value))
                     .child(auto_download)
                     .children(updates),

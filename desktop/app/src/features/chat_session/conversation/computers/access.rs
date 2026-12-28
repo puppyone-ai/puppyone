@@ -2,55 +2,27 @@
 //! submitted turn first needs a command and has more than one choice.
 use super::{Choice, Peer};
 use super::{
-    DraftComputer, PromptMention, Target, UnifiedChatConversation, UnifiedSessionState, hosts,
+    DraftComputer, PromptMention, Target, UnifiedChatConversation, UnifiedSessionState, computers,
     local, mention, rows, t,
 };
 use crate::agent::contract::session_port::{ChatComputer, ComputerIntent};
 use crate::features::chat_session::session::ComputerSelection;
 use crate::localization::bidi_isolate;
-use crate::workspace::hosts::{computer::cli::CommandAccess, remote::Hosts};
+use po_client::server_access::{execute::cli::CommandAccess, connections::ServerConnections};
 use gpui::*;
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
 pub(crate) struct Resolved {
-    hosts: Arc<Hosts>,
+    servers: Arc<ServerConnections>,
     pub(crate) alias: String,
     label: String,
     folders: Vec<(String, Target)>,
 }
 
-impl Choice {
-    pub(super) fn snapshot(&self) -> ChatComputer {
-        ChatComputer {
-            account: self.account.clone(),
-            device: self.device.clone(),
-            registration: self.registration.clone(),
-            alias: self.alias.clone(),
-            reads: Vec::new(), // Legacy wire field. No file grants go to a turn.
-            commands: self.targets.iter().map(Target::folder_revision).collect(),
-        }
-    }
-}
-
 impl Peer {
-    // Rebuild from live targets only. Never accept a new registration, folder,
-    // revision or action just because the alias still matches.
     pub(super) fn restore(&self, saved: &ChatComputer) -> Option<Choice> {
-        if saved.commands.is_empty()
-            || self.status.is_some()
-            || self.account != saved.account
-            || self.id != saved.device
-            || self.registration != saved.registration
-            || self.alias != saved.alias
-        {
-            return None;
-        }
-        let mut choice = self.choice(None);
-        choice
-            .targets
-            .retain(|t| saved.commands.contains(&t.folder_revision()));
-        (choice.targets.len() == saved.commands.len()).then_some(choice)
+        self.choice(None).restore(saved)
     }
 }
 
@@ -162,8 +134,8 @@ impl DraftComputer {
     }
 
     fn resolve_choice(peer: &Peer, choice: &Choice, cx: &App) -> Result<Resolved, &'static str> {
-        let hosts = hosts::current(cx)
-            .and_then(|catalog| catalog.hosts())
+        let servers = computers::current(cx)
+            .and_then(|catalog| catalog.servers())
             .ok_or_else(|| t("agent.computer.unavailable"))?;
         let folders: Vec<_> = peer
             .folders
@@ -180,7 +152,7 @@ impl DraftComputer {
             return Err(t("agent.computer.unavailable"));
         }
         Ok(Resolved {
-            hosts,
+            servers,
             alias: choice.alias.clone(),
             label: peer.label.clone(),
             folders,
@@ -235,7 +207,7 @@ impl Resolved {
         };
         ComputerSelection {
             intent,
-            hosts: self.hosts,
+            servers: self.servers,
             access,
             alias: self.alias,
         }

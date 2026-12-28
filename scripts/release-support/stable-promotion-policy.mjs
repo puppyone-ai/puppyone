@@ -97,3 +97,19 @@ function parseCredentialFreeHttpsUrl(value, label) {
   }
   return url;
 }
+
+/** Do not expand a rollout beyond the verified Internal candidate. Older
+ * candidates have no evidence for enabling this capability. */
+export function assertComputerRollout(source, buildInfo, requested) {
+  const confirmed = source.build?.personalComputersEnabled;
+  if (confirmed !== buildInfo.personalComputersEnabled) {
+    throw new Error("Internal build-info and release manifest disagree on personal computer availability.");
+  }
+  if (requested === undefined) return;
+  if (requested !== "0" && requested !== "1") {
+    throw new Error("Personal computer rollout must be 0 or 1.");
+  }
+  if ((confirmed ?? false) !== (requested === "1")) {
+    throw new Error("Stable personal computer rollout must match its approved Internal candidate.");
+  }
+}

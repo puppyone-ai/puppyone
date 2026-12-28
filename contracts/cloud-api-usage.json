@@ -2,7 +2,10 @@
   "schema_version": 1,
   "client": "puppyone-desktop-and-mobile-rust",
   "scan_roots": [
-    "core",
+    "client",
+    "shared/rust",
+    "agent",
+    "server",
     "desktop",
     "mobile/bridge"
   ],
@@ -11,799 +14,798 @@
       "method": "POST",
       "path": "/api/v1/agent-links/connections/{param}/decision",
       "sources": [
-        "core/workspace/src/workspace/cloud/agents.rs:277"
+        "client/src/cloud_access/workspace_agents.rs:279"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/ai/balance",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:1012",
-        "core/workspace/src/workspace/model_connections/configuration.rs:365",
-        "core/workspace/src/workspace/model_connections/managed.rs:467",
-        "desktop/app/src/features/model_connections/managed/mod.rs:385"
+        "shared/rust/transport/src/auth/service.rs:1065",
+        "shared/rust/transport/src/model_connections/configuration.rs:365",
+        "shared/rust/transport/src/model_connections/managed.rs:480"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/ai/catalog",
       "sources": [
-        "core/workspace/src/workspace/model_connections/configuration.rs:355",
-        "core/workspace/src/workspace/model_connections/managed.rs:456",
-        "desktop/app/src/features/model_connections/managed/mod.rs:376"
+        "shared/rust/transport/src/model_connections/configuration.rs:355",
+        "shared/rust/transport/src/model_connections/managed.rs:469"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/ai/chat/completions",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:646"
+        "shared/rust/transport/src/auth/http.rs:681"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/ai/checkouts",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:549",
-        "desktop/app/src/features/model_connections/managed/mod.rs:565"
+        "shared/rust/transport/src/model_connections/managed.rs:563"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/ai/host/balance",
       "sources": [
-        "core/workspace/src/workspace/model_connections/host_access.rs:244"
+        "shared/rust/transport/src/model_connections/server_compute.rs:244"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/ai/host/chat/completions",
       "sources": [
-        "core/providers/src/agent/runtimes/puppyone_agent/model_client.rs:367"
+        "agent/providers/src/agent/runtimes/puppyone_agent/model_client.rs:367"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/ai/model-tokens",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:256"
+        "client/src/cloud_access/devices/registration.rs:40"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/ai/purchases/{param}",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:587"
+        "shared/rust/transport/src/model_connections/managed.rs:601"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/ai/trial",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:483",
-        "desktop/app/src/features/model_connections/managed/mod.rs:402"
+        "shared/rust/transport/src/model_connections/managed.rs:495"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/ai/usage/{param}",
       "sources": [
-        "core/workspace/src/workspace/model_connections/managed.rs:524",
-        "desktop/app/src/features/model_connections/managed/mod.rs:496"
+        "shared/rust/transport/src/model_connections/managed.rs:540"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/auth/config",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:303"
+        "shared/rust/transport/src/auth/http.rs:332"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/auth/default-space",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:668"
+        "client/src/cloud_access/organizations/mod.rs:202"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/auth/initialize",
       "sources": [
-        "core/workspace/src/cloud/auth/http.rs:498"
+        "shared/rust/transport/src/auth/http.rs:533"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/auth/personal-space",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:672"
+        "client/src/cloud_access/organizations/mod.rs:206"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/catalog",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:590"
+        "client/src/cloud_access/billing/mod.rs:590"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/billing/organizations/{param}/add-ons/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:641"
+        "client/src/cloud_access/billing/mod.rs:641"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/checkout",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:735"
+        "client/src/cloud_access/billing/mod.rs:735"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/operations",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:670"
+        "client/src/cloud_access/billing/mod.rs:670"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/operations/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:678"
+        "client/src/cloud_access/billing/mod.rs:678"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/plan/change",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:765"
+        "client/src/cloud_access/billing/mod.rs:765"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/plan/quote",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:686"
+        "client/src/cloud_access/billing/mod.rs:686"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/portal",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:801"
+        "client/src/cloud_access/billing/mod.rs:801"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/seats/change",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:765"
+        "client/src/cloud_access/billing/mod.rs:765"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/seats/quote",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:710"
+        "client/src/cloud_access/billing/mod.rs:710"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/subscription/cancel",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:775",
-        "core/workspace/src/workspace/cloud/billing.rs:788"
+        "client/src/cloud_access/billing/mod.rs:775",
+        "client/src/cloud_access/billing/mod.rs:788"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/summary",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:616"
+        "client/src/cloud_access/billing/mod.rs:616"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/usage",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:625"
+        "client/src/cloud_access/billing/mod.rs:625"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/content/{param}/commit-detail",
       "sources": [
-        "core/workspace/src/workspace/cloud/history.rs:142"
+        "client/src/cloud_access/history/mod.rs:149"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/content/{param}/commits",
       "sources": [
-        "core/workspace/src/workspace/cloud/history.rs:131",
-        "desktop/app/src/features/cloud/catalog.rs:572"
+        "client/src/cloud_access/history/mod.rs:138"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/content/{param}/ls",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:646"
+        "client/src/cloud_access/projects/mod.rs:326"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:869",
-        "core/workspace/src/workspace/hosts/remote.rs:494",
-        "desktop/app/src/features/hosts/link.rs:1201"
+        "client/src/cloud_access/devices/mod.rs:12",
+        "shared/rust/transport/src/auth/service.rs:922"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/clients",
       "sources": [
-        "core/workspace/src/workspace/hosts/clients.rs:58"
+        "client/src/cloud_access/devices/clients.rs:60"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/clients",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:181"
+        "client/src/cloud_access/devices/status.rs:189"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/clients/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/clients.rs:82"
+        "client/src/cloud_access/devices/clients.rs:84"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:66"
+        "server/runtime/src/service.rs:59"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/access/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:414"
+        "client/src/cloud_access/devices/mod.rs:46"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:322"
+        "client/src/cloud_access/computers/mod.rs:332"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions/{param}/events",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:347"
+        "client/src/cloud_access/computers/mod.rs:358"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/provider-sessions/{param}/{param}",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:323"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:323"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:307"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:307"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:358"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:358"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:242"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:242"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:173"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:173"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:163"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:163"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/archive",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:338"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:338"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/delete",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:348"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:348"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/events",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:261"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:261"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/chat-records/sessions/{param}/events",
       "sources": [
-        "core/agent/src/agent/storage/remote_chat_records.rs:216"
+        "agent/engine/src/agent/storage/remote_chat_records.rs:216"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/device-challenge",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:803"
+        "server/runtime/src/connector.rs:815"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1064",
-        "core/workspace/src/workspace/hosts/service.rs:1168"
+        "server/runtime/src/service.rs:1032",
+        "server/runtime/src/service.rs:1141"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "core/workspace/src/workspace/hosts/service.rs:1250"
+        "server/runtime/src/service.rs:1223"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "desktop/app/src/features/hosts/link.rs:1221"
+        "client/src/cloud_access/devices/registration.rs:26"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/hosts/devices/{param}/model-token",
+      "sources": [
+        "server/modules/agent-runtime/src/runtime/model_access.rs:138"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/hosts/devices/{param}/sessions/snapshot",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:338"
+        "client/src/cloud_access/devices/status.rs:331"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/sessions/status",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:313"
+        "client/src/cloud_access/devices/status.rs:306"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/ssh-certificate",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:472"
+        "client/src/cloud_access/authorization/mod.rs:40"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/window/heartbeat",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:387"
+        "client/src/cloud_access/devices/status.rs:380"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/hosts/devices/{param}/window/heartbeat",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:365"
+        "client/src/cloud_access/devices/status.rs:358"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/ssh-authority",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:833"
+        "server/runtime/src/connector.rs:845"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/statuses",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:404"
+        "client/src/cloud_access/devices/status.rs:397"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/statuses/stream",
       "sources": [
-        "core/workspace/src/workspace/hosts/status_client.rs:544"
+        "client/src/cloud_access/devices/status.rs:537"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/organizations/",
       "sources": [
-        "core/workspace/src/cloud/publication/api.rs:323",
-        "core/workspace/src/workspace/cloud/billing.rs:662",
-        "core/workspace/src/workspace/cloud/services.rs:660"
+        "client/src/cloud_access/billing/mod.rs:662",
+        "client/src/cloud_access/organizations/mod.rs:192",
+        "client/src/cloud_access/projects/publication/api.rs:323"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:551"
+        "client/src/cloud_access/organizations/mod.rs:88"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/organizations/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:567",
-        "core/workspace/src/workspace/cloud/services.rs:579"
+        "client/src/cloud_access/organizations/mod.rs:104",
+        "client/src/cloud_access/organizations/mod.rs:116"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/organizations/{param}/access",
       "sources": [
-        "core/workspace/src/workspace/cloud/billing.rs:604"
+        "client/src/cloud_access/billing/mod.rs:604"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/{param}/invite",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:604"
+        "client/src/cloud_access/organizations/mod.rs:151"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/organizations/{param}/members",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:593"
+        "client/src/cloud_access/organizations/mod.rs:130"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/organizations/{param}/members/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:629"
+        "client/src/cloud_access/organizations/mod.rs:176"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/organizations/{param}/members/{param}/role",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:619"
+        "client/src/cloud_access/organizations/mod.rs:166"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/organizations/{param}/ownership/transfer",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:634"
+        "client/src/cloud_access/organizations/mod.rs:181"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/",
       "sources": [
-        "core/workspace/src/workspace/cloud/catalog.rs:73"
+        "client/src/cloud_access/catalog.rs:78"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/",
       "sources": [
-        "core/workspace/src/cloud/publication/api.rs:208",
-        "core/workspace/src/workspace/cloud/services.rs:455",
-        "core/workspace/src/workspace/cloud/services.rs:464"
+        "client/src/cloud_access/projects/mod.rs:221",
+        "client/src/cloud_access/projects/mod.rs:230",
+        "client/src/cloud_access/projects/publication/api.rs:208"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:542"
+        "client/src/cloud_access/projects/mod.rs:319"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:420"
+        "client/src/cloud_access/projects/mod.rs:177"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/projects/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:503"
+        "client/src/cloud_access/projects/mod.rs:270"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/projects/{param}/access/grants/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/agents.rs:270"
+        "client/src/cloud_access/workspace_agents.rs:272"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/access/sessions",
       "sources": [
-        "core/workspace/src/workspace/cloud/agents.rs:261"
+        "client/src/cloud_access/workspace_agents.rs:263"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/agent-compute/catalog",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:282"
+        "client/src/cloud_access/computers/mod.rs:285"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/agent-links",
       "sources": [
-        "core/workspace/src/workspace/cloud/agents.rs:257"
+        "client/src/cloud_access/workspace_agents.rs:258"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/agent-links",
       "sources": [
-        "core/workspace/src/workspace/cloud/agents.rs:239"
+        "client/src/cloud_access/workspace_agents.rs:239"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/chat-apps",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:439"
+        "client/src/cloud_access/chat_apps.rs:439"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/chat-apps/connections",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:491"
+        "client/src/cloud_access/chat_apps.rs:491"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/chat-apps/connections/{param}/channels",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:502"
+        "client/src/cloud_access/chat_apps.rs:502"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/chat-apps/conversations",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:521"
+        "client/src/cloud_access/chat_apps.rs:521"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:549"
+        "client/src/cloud_access/chat_apps.rs:549"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:537"
+        "client/src/cloud_access/chat_apps.rs:537"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}/decision",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:531"
+        "client/src/cloud_access/chat_apps.rs:531"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/chat-apps/conversations/{param}/owner",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:545"
+        "client/src/cloud_access/chat_apps.rs:545"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/chat-apps/links",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:480"
+        "client/src/cloud_access/chat_apps.rs:480"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/chat-apps/links/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:484"
+        "client/src/cloud_access/chat_apps.rs:484"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/chat-apps/sessions",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:213",
-        "core/workspace/src/workspace/cloud/chat_apps.rs:443",
-        "core/workspace/src/workspace/cloud/chat_apps.rs:447"
+        "client/src/cloud_access/chat_apps.rs:443",
+        "client/src/cloud_access/chat_apps.rs:447",
+        "client/src/cloud_access/computers/mod.rs:216"
       ]
     },
     {
       "method": "PATCH",
       "path": "/api/v1/projects/{param}/chat-apps/sessions/{param}/sync",
       "sources": [
-        "core/workspace/src/workspace/cloud/chat_apps.rs:463"
+        "client/src/cloud_access/chat_apps.rs:463"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/git-credentials",
       "sources": [
-        "core/workspace/src/cloud/publication/api.rs:226"
+        "client/src/cloud_access/projects/publication/api.rs:226"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/projects/{param}/git-credentials/{param}",
       "sources": [
-        "core/workspace/src/cloud/publication/api.rs:280"
+        "client/src/cloud_access/projects/publication/api.rs:280"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/initialization/abandon",
       "sources": [
-        "core/workspace/src/cloud/publication/api.rs:299"
+        "client/src/cloud_access/projects/publication/api.rs:299"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/members",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:511"
+        "client/src/cloud_access/projects/mod.rs:278"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/members",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:530"
+        "client/src/cloud_access/projects/mod.rs:307"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/projects/{param}/members/{param}",
       "sources": [
-        "core/workspace/src/workspace/cloud/services.rs:522"
+        "client/src/cloud_access/projects/mod.rs:294"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/repository-context",
       "sources": [
-        "core/workspace/src/workspace/cloud/mod.rs:146"
+        "client/src/cloud_access/workbench/mod.rs:123"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench",
       "sources": [
-        "core/workspace/src/workspace/cloud/agents.rs:234",
-        "core/workspace/src/workspace/cloud/mod.rs:95",
-        "core/workspace/src/workspace/cloud/opening.rs:507",
-        "core/workspace/src/workspace/cloud/opening.rs:530",
-        "core/workspace/src/workspace/cloud/opening.rs:597",
-        "core/workspace/src/workspace/cloud/sandbox.rs:280"
+        "client/src/cloud_access/computers/sandbox.rs:267",
+        "client/src/cloud_access/workbench/mod.rs:72",
+        "client/src/cloud_access/workbench/opening.rs:508",
+        "client/src/cloud_access/workbench/opening.rs:531",
+        "client/src/cloud_access/workbench/opening.rs:598",
+        "client/src/cloud_access/workspace_agents.rs:234"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench",
       "sources": [
-        "core/workspace/src/workspace/cloud/opening.rs:569"
+        "client/src/cloud_access/workbench/opening.rs:570"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/events",
       "sources": [
-        "core/workspace/src/workspace/cloud/events.rs:189"
+        "client/src/cloud_access/workbench/events.rs:190"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/file",
       "sources": [
-        "core/workspace/src/workspace/cloud/client.rs:266"
+        "client/src/cloud_access/workbench/client.rs:269"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/projects/{param}/workbench/file",
       "sources": [
-        "core/workspace/src/workspace/cloud/client.rs:285",
-        "core/workspace/src/workspace/cloud/client.rs:311"
+        "client/src/cloud_access/workbench/client.rs:288",
+        "client/src/cloud_access/workbench/client.rs:314"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/files",
       "sources": [
-        "core/workspace/src/workspace/cloud/client.rs:203",
-        "core/workspace/src/workspace/cloud/client.rs:240"
+        "client/src/cloud_access/workbench/client.rs:206",
+        "client/src/cloud_access/workbench/client.rs:243"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/files",
       "sources": [
-        "core/workspace/src/workspace/cloud/client.rs:379"
+        "client/src/cloud_access/workbench/client.rs:382"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/personal-agent",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:244"
+        "client/src/cloud_access/computers/mod.rs:247"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/personal-agent/open",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:261"
+        "client/src/cloud_access/computers/mod.rs:264"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/projects/{param}/workbench/sandbox",
       "sources": [
-        "core/workspace/src/workspace/cloud/sandbox.rs:342",
-        "core/workspace/src/workspace/cloud/services.rs:495"
+        "client/src/cloud_access/computers/sandbox.rs:329",
+        "client/src/cloud_access/projects/mod.rs:262"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/screen/session",
       "sources": [
-        "core/workspace/src/workspace/cloud/sandbox.rs:449",
-        "core/workspace/src/workspace/cloud/sandbox.rs:497"
+        "client/src/cloud_access/computers/sandbox.rs:432"
       ]
     }
   ],
@@ -812,21 +814,21 @@
       "method": "PUT",
       "path": "/api/v1/hosts/mobile-push",
       "sources": [
-        "core/workspace/src/workspace/cloud/agent_compute_api.rs:200"
+        "client/src/cloud_access/computers/mod.rs:203"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/presence",
       "sources": [
-        "core/workspace/src/workspace/cloud/presence.rs:102"
+        "client/src/cloud_access/presence.rs:103"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/presence",
       "sources": [
-        "core/workspace/src/workspace/cloud/presence.rs:129"
+        "client/src/cloud_access/presence.rs:130"
       ]
     }
   ],
@@ -834,39 +836,38 @@
     {
       "path": "/api/v1/hosts/devices/{param}/connect",
       "sources": [
-        "core/workspace/src/workspace/hosts/connector.rs:119",
-        "core/workspace/src/workspace/hosts/connector.rs:129"
+        "server/runtime/src/connector.rs:119",
+        "server/runtime/src/connector.rs:129"
       ]
     },
     {
       "path": "/api/v1/hosts/devices/{param}/screen",
       "sources": [
-        "core/workspace/src/workspace/screen.rs:100"
+        "client/src/cloud_access/gateway/screen.rs:21"
       ]
     },
     {
       "path": "/api/v1/hosts/devices/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:904",
-        "core/workspace/src/workspace/hosts/testing.rs:235"
+        "shared/rust/transport/src/relay.rs:104"
       ]
     },
     {
       "path": "/api/v1/hosts/folders/{param}/tunnel",
       "sources": [
-        "core/workspace/src/workspace/hosts/remote.rs:906"
+        "shared/rust/transport/src/relay.rs:100"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/signal",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:978"
+        "shared/rust/transport/src/auth/service.rs:1031"
       ]
     },
     {
       "path": "/api/v1/projects/{param}/workbench/screen/stream",
       "sources": [
-        "core/workspace/src/cloud/auth/service.rs:931"
+        "shared/rust/transport/src/auth/service.rs:984"
       ]
     }
   ]

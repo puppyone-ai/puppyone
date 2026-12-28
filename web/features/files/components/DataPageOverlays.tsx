@@ -16,7 +16,6 @@ interface DataPageOverlaysProps {
   // `accessOnly` rendering — flat list of providers / agents /
   // endpoints, no Create Blank / Upload sections.  Same menu
   // instance, different layout based on intent.
-  createMenuAccessOnly: boolean;
   createMenuRef: RefObject<HTMLDivElement>;
   createMenuActions: DataCreateMenuActions;
 }
@@ -25,7 +24,6 @@ export function DataPageOverlays({
   toast,
   createMenuOpen,
   createMenuPosition,
-  createMenuAccessOnly,
   createMenuRef,
   createMenuActions,
 }: DataPageOverlaysProps) {
@@ -76,25 +74,12 @@ export function DataPageOverlays({
             x={createMenuPosition.x}
             y={createMenuPosition.y}
             anchorLeft={createMenuPosition.anchorLeft}
-            accessOnly={createMenuAccessOnly}
             onClose={createMenuActions.onClose}
             onCreateFolder={createMenuActions.onCreateFolder}
             onCreateBlankJson={createMenuActions.onCreateBlankJson}
             onCreateBlankMarkdown={createMenuActions.onCreateBlankMarkdown}
             onImportFromFiles={createMenuActions.onImportFromFiles}
             onImportFromUrl={createMenuActions.onImportFromUrl}
-            onImportFromSaas={createMenuActions.onImportFromSaas}
-            onImportNotion={createMenuActions.onImportNotion}
-            onConnectGitHub={createMenuActions.onConnectGitHub}
-            onImportGmail={createMenuActions.onImportGmail}
-            onImportDocs={createMenuActions.onImportDocs}
-            onImportCalendar={createMenuActions.onImportCalendar}
-            onImportSheets={createMenuActions.onImportSheets}
-            onConnectSupabase={createMenuActions.onConnectSupabase}
-            onImportSearchConsole={createMenuActions.onImportSearchConsole}
-            onCreateAgent={createMenuActions.onCreateAgent}
-            onCreateMcp={createMenuActions.onCreateMcp}
-            onCreateSandbox={createMenuActions.onCreateSandbox}
           />
         </div>
       )}

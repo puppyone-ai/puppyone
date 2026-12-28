@@ -207,7 +207,7 @@ impl Homepage {
                 let descriptor = broker
                     .template_download(&binding, &url, &release, &Default::default())
                     .map_err(|error| match error {
-                        crate::cloud::auth::Error::Http(_) => {
+                        po_client::cloud_access::account::Error::Http(_) => {
                             "Template authorization failed. Please sign in again.".to_owned()
                         }
                         _ => SIGNED_OUT.to_owned(),
@@ -275,7 +275,7 @@ impl Homepage {
         let busy = import.submitting || import.destination.choosing;
         let needs_sign_in = self.template_needs_sign_in(cx);
         let signing_in = crate::features::cloud::account::status(cx)
-            == Some(crate::cloud::auth::Status::SigningIn);
+            == Some(po_client::cloud_access::account::Status::SigningIn);
         let note = |text: String| {
             div()
                 .text_size(px(ty.meta))

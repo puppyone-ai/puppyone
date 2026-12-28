@@ -543,7 +543,7 @@ fn official_workbench_templates_match_the_checked_in_gpui_builders() {
         compare!("context_drawer/settings", layout, ComputerSettings);
     }
     {
-        compare!("context_drawer/host_tools", layout, HostTools);
+        compare!("context_drawer/host_tools", layout, ComputerTools);
     }
     compare!("terminal", theme, TerminalTheme);
     {
@@ -885,11 +885,11 @@ fn drawer_layouts_validate_real_control_ownership_and_multiplicity() {
             settings_page().child(delete_computer()),
         ),
         (
-            Region::HostTools,
+            Region::ComputerTools,
             host_tools_page().child(tool_tabs()).child(tool_viewport()),
         ),
         (
-            Region::HostTools,
+            Region::ComputerTools,
             host_tools_page()
                 .child(native_body())
                 .hover_bg(rgb(0xffffff)),

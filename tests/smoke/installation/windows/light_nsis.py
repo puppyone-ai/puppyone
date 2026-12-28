@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,7 @@ def prepare(work, out):
             subprocess.run([compiler, '/nologo', '/target:exe', '/platform:x64',
                             f'/out:{exe}', code], check=True, timeout=45)
             windows.sign_binary(exe, signing)
+            shutil.copy2(exe, stage / 'puppyone.exe')
             installer = out / f'puppyone-{version}-x64-setup.exe'
             script = windows.render_nsis(work / f'{version}.nsi', release={'version': version},
                                          policy=POLICY, stage_dir=stage, out_installer=installer)
@@ -48,7 +50,20 @@ def prepare(work, out):
         smoke.remove_ci_signing_cert(thumbprint)
 
 
+def user_path():
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, 'Environment') as key:
+        try:
+            return winreg.QueryValueEx(key, 'Path')
+        except FileNotFoundError:
+            return ('', None)
+
+
 def verify_version(app, version):
+    if user_path()[0].lower().split(';').count(str(app.parent).lower()) != 1:
+        raise ValueError('Expected a single per-user CLI path')
+    if subprocess.check_output([app.with_name('puppyone.exe')], text=True, timeout=15).strip() != version:
+        raise ValueError('Unexpected bundled CLI version')
     value = subprocess.check_output([app], text=True, timeout=15).strip()
     if value != version or not all(smoke.check_hkcu_key_exists(k) for k in KEYS):
         raise ValueError('wrong installed program or missing NSIS registration')
@@ -63,6 +78,7 @@ def exercise(folder):
     uninstaller = directory / 'Uninstall.exe'
     if directory.exists() or any(smoke.check_hkcu_key_exists(k) for k in KEYS):
         raise ValueError('a clean disposable Windows runner is required')
+    before = user_path()
     thumbprint = smoke.trust_pair(folder)
     try:
         try:
@@ -76,6 +92,8 @@ def exercise(folder):
                 smoke.wait_for_file(directory, should_exist=False)
         if directory.exists() or any(smoke.check_hkcu_key_exists(k) for k in KEYS):
             raise ValueError('NSIS uninstall left files or registry keys')
+        if user_path() != before:
+            raise ValueError('Uninstall changed unrelated PATH entries')
     finally:
         smoke.remove_ci_signing_cert(thumbprint)
 

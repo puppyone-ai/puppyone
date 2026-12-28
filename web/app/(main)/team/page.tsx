@@ -9,7 +9,7 @@ import {
   getInvitations,
   revokeInvitation,
   type OrgInvitation,
-} from '@/lib/organizationsApi';
+} from '@/client/application/projects/organizations';
 import { PageLoading, Dots, SkeletonBlock } from '@/components/loading';
 import { OrganizationPageShell } from '@/components/organization/OrganizationPageShell';
 import { ActivityIconButton } from '@/components/ActivityIconButton';

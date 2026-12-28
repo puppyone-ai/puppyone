@@ -1,6 +1,6 @@
 'use client';
 
-import { useWorkspaceRouter } from '@/features/workspace/navigation';
+import { useWorkspaceRouter } from '@/contexts/workspace/navigation';
 
 import React, {
   useState,
@@ -15,7 +15,7 @@ import {
   submitImport,
   supportsCrawlOptions,
   type CrawlOptions,
-} from '../../../../lib/importApi';
+} from '@/client/application/imports/jobs';
 import CrawlOptionsPanel from '../../../CrawlOptionsPanel';
 
 interface ImportModalProps {

@@ -1,17 +1,16 @@
 'use client';
-import { useProjectSession } from '@/features/workspace/session';
+import { useProjectSession } from '@/contexts/workspace/session';
 
-import { use, useMemo, useEffect, useState } from 'react';
-import { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
-import { useOnboarding } from '@/lib/hooks/useOnboarding';
-import { getResourceDashboard } from '@/lib/resourceDashboardApi';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { use, useMemo, useEffect, useRef, useState } from 'react';
+import { useWorkspaceRouter as useRouter } from '@/contexts/workspace/navigation';
+import { useOnboarding } from '@/contexts/OnboardingContext.tsx';
+import { getResourceDashboard } from '@/client/application/projects/dashboard';
+import { useAuth } from '@/contexts/AccountProvider';
 import { dashboardEntrypoint } from './lib/types';
 import useSWR from 'swr';
-import { treeList, getProjectHistory, sortNodes } from '@/lib/contentTreeApi';
+import { treeList, sortNodes } from '@/client/application/repository/published';
 
 import { T } from './lib/tokens';
-import { formatRelative } from './lib/format';
 import type {
   ProjectDashboard,
   DashboardEntrypoint,
@@ -19,28 +18,13 @@ import type {
 } from './lib/types';
 
 import { TreeRows, type RowVariant } from './components/TreeRows';
-import { HistoryCard } from './components/HistoryCard';
 import { GetStartedPanel } from './components/GetStartedPanel';
 import { ApChip } from './components/ApChip';
 import { ProjectPageLoadingShell } from '@/components/loading';
 import { ProjectGitHealthBadge } from '@/components/ProjectGitHealthBadge';
 import { CountBadge } from '@/components/ui/CountBadge';
 
-// ConnectionsCanvas (the old xyflow wiring board) used to mount here.
-// Home now surfaces Access Points directly under the Data card via
-// AccessPointsListCard — that's a denser, copy-driven surface that
-// replaces the supplementary graph view (which was already collapsed
-// by default and rarely opened in practice).  ConnectionsCanvas.tsx
-// itself stays in the tree for now in case we want to bring the graph
-// back as a toggle on the AP card; this just stops importing it from
-// /home, so the bundle that ships for this route no longer pulls in
-// xyflow / @xyflow/react.
-
-// Vitals-strip interpunct separator.  A single `·` glyph rendered in
-// the faint `text4` token with a small horizontal rhythm so the strip
-// reads as one inline sentence ("Active · 59bc58e5 · 6 commits · …")
-// rather than five disconnected tokens.  Local helper because the
-// strip is the only consumer.
+// Separator between project status, history and access points.
 function Sep() {
   return (
     <span
@@ -57,45 +41,6 @@ function Sep() {
     </span>
   );
 }
-
-// HomePage layout — two structural bands, deliberately not jumbled
-// together into a single multitasking surface.
-//
-//   1.  HEADER          : project identity + at-a-glance vitals.
-//                         Title, project ID, status dot, commit
-//                         count, AP count, last-updated relative
-//                         time.  Just enough to answer "what is this
-//                         project, is it healthy, and is anyone
-//                         touching it?" — no charts, no commit list,
-//                         no AP cards.
-//
-//   2.  TWO-COLUMN BAND : the project's contents + activity.
-//                         LEFT  — Data card (file tree, the
-//                                 project's actual payload) STACKED
-//                                 over the ConnectionsCanvas (xyflow
-//                                 wiring board showing which APs
-//                                 attach to which scopes).  Both
-//                                 share the wide left column because
-//                                 they're two complementary views of
-//                                 the same thing — the Data card
-//                                 answers "what files exist", the
-//                                 canvas answers "and which APs are
-//                                 wired to those files".  Stacking
-//                                 them keeps the relationship local
-//                                 instead of forcing a long visual
-//                                 leap to a separate band.
-//                         RIGHT — stacked HistoryCard +
-//                                 AccessPointsCard.  The right rail
-//                                 is the "who cares about this
-//                                 project" column: history = past
-//                                 activity, APs = active hooks.
-//
-// The shape mirrors GitHub's repo home (header / contents) — a
-// layout users have an eight-year mental model for — while the
-// canvas adds the one piece GitHub doesn't have: a manipulable
-// system-level view of how data and access points wire together,
-// nestled directly under its parent Data card so the relationship
-// reads as "supplementary" not "separate band".
 
 export default function HomePage({
   params,
@@ -130,9 +75,17 @@ export default function HomePage({
     },
   );
 
+  // SWR owns initial loads and key changes. Only refresh an already mounted
+  // dashboard when this same login advances to a new session revision.
+  const revision = session?.revision;
+  const previous = useRef<{ userId: string; projectId: string; revision: typeof revision } | null>(null);
   useEffect(() => {
-    if (userId && isAuthReady) void mutateDashboard();
-  }, [userId, isAuthReady, session?.access_token, mutateDashboard]);
+    const last = previous.current;
+    previous.current = userId && isAuthReady ? { userId, projectId, revision } : null;
+    if (isAuthReady && last && last.userId === userId && last.projectId === projectId && last.revision !== revision) {
+      void mutateDashboard();
+    }
+  }, [userId, projectId, isAuthReady, revision, mutateDashboard]);
 
   const { data: treeEntries, mutate: mutateTree } = useSWR(
     projectId ? ['home-tree', projectId] : null,
@@ -140,37 +93,8 @@ export default function HomePage({
     { revalidateOnFocus: false },
   );
 
-  const { data: historyData } = useSWR(
-    projectId ? ['project-history-overview', projectId] : null,
-    () => getProjectHistory(projectId, 50),
-    { revalidateOnFocus: false },
-  );
-
-  const commits = historyData?.commits || [];
-  const latestCommit = commits.length > 0 ? commits[commits.length - 1] : null;
-
-  // 30-day commit cadence for the HistoryCard sparkline.  Bucket dates
-  // are right-anchored at today so the sparkline always reads "what's
-  // happened in the last month, ending now".
-  const commitBuckets = useMemo(() => {
-    const buckets: { date: string; count: number }[] = [];
-    const now = new Date();
-    for (let i = 29; i >= 0; i--) {
-      const d = new Date(now);
-      d.setDate(d.getDate() - i);
-      buckets.push({ date: d.toISOString().slice(0, 10), count: 0 });
-    }
-    commits.forEach((c) => {
-      if (!c.created_at) return;
-      const day = c.created_at.slice(0, 10);
-      const bucket = buckets.find((b) => b.date === day);
-      if (bucket) bucket.count++;
-    });
-    return buckets;
-  }, [commits]);
-
   const connections = useMemo<DashboardEntrypoint[]>(() => {
-    return dashboard?.resources.map(dashboardEntrypoint) || [];
+    return dashboard?.resources.filter(resource => resource.resource_kind === 'access').map(dashboardEntrypoint) || [];
   }, [dashboard]);
 
   // Auto-complete onboarding steps based on real data
@@ -462,11 +386,7 @@ export default function HomePage({
               page so users carry over their existing mental model:
                 Row 1   : title (compact 28px, top-anchored — not a
                           poster-sized headline)
-                Row 2   : vitals strip — status dot + Active, short
-                          commit hash, N commits, N access points, last
-                          updated relative time, all separated by `·`
-                          interpuncts (not the wide 28px column gaps the
-                          previous draft used)
+                Row 2   : status, history link and access points
                 Row 3   : full project UUID + copy button on its own
                           line, mono + faint — visually subordinate to
                           the title and vitals because most users will
@@ -539,52 +459,13 @@ export default function HomePage({
                 </span>
               </span>
 
-              {/* Short commit hash — same idea as `git log --oneline`'s
-                  abbreviated SHA.  Falls back to "—" when there is
-                  no history yet so the strip's rhythm doesn't
-                  collapse to two cells. */}
-              <Sep />
-              <span
-                style={{
-                  fontFamily: T.fontMono,
-                  fontSize: 13,
-                  color: latestCommit ? T.text2 : T.text3,
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-                title={latestCommit?.commit_id || 'No commits yet'}
-              >
-                {latestCommit?.commit_id?.slice(0, 8) ?? '—'}
-              </span>
-
               <Sep />
               <button
+                type="button"
                 onClick={() => router.push(`/projects/${projectId}/changes`)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  height: 30,
-                  padding: 0,
-                  cursor: 'pointer',
-                  fontFamily: T.fontSans,
-                  color: T.text3,
-                  fontSize: 13,
-                  display: 'inline-flex',
-                  alignItems: 'baseline',
-                  gap: 4,
-                }}
+                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: T.text2, fontSize: 13 }}
               >
-                <span
-                  style={{
-                    color: commits.length > 0 ? T.text2 : T.text3,
-                    fontVariantNumeric: 'tabular-nums',
-                    fontWeight: 500,
-                  }}
-                >
-                  {commits.length}
-                </span>
-                <span>
-                  {commits.length === 1 ? 'commit' : 'commits'}
-                </span>
+                View history
               </button>
 
               <Sep />
@@ -618,14 +499,6 @@ export default function HomePage({
                 </span>
               </button>
 
-              {latestCommit && (
-                <>
-                  <Sep />
-                  <span>
-                    {formatRelative(latestCommit.created_at)}
-                  </span>
-                </>
-              )}
             </div>
 
             {/* Row 3 — full project UUID with copy button, mono and
@@ -710,60 +583,9 @@ export default function HomePage({
           ) : (
             <>
           {/* ============================================================
-              BAND 2 — TWO-COLUMN.
-                LEFT  (flex 1) — Data card.  Just the file tree;
-                                the AP / wiring view used to live
-                                here too but moved to the right rail
-                                so the page reads left → right as
-                                "data → external connections" (data
-                                is the project's *content*, AP is
-                                its external *exposure*; spatially
-                                pairing them across columns is the
-                                most direct visual representation of
-                                that "data flows out via these
-                                endpoints" relationship).
-                RIGHT (280px) — Access Points + History stacked.
-                                Access Points goes first because the
-                                user's typical work is "look at
-                                Data, then act on it via an AP";
-                                History sits below as supporting
-                                time-series context.
-              32px gap between columns; 16px gap between stacked
-              cards within each column.
+              Project data. History loads only on the Changes page.
               ============================================================ */}
-
-          <div
-            style={{
-              display: 'flex',
-              // 32px gap (was 24) gives the right rail a clear breathing
-              // room from the Data card — at 24px the two sections
-              // visually fused into one wide block.
-              gap: 32,
-              alignItems: 'flex-start',
-              marginTop: 48,
-            }}
-          >
-            {/* LEFT COLUMN — Data card stacked over the
-                ConnectionsCanvas.  Both share this column because
-                they're complementary views of the same thing: the
-                Data card answers "what files exist?", the canvas
-                answers "and which APs are wired to them?".  16px
-                gap matches the right rail's stack rhythm. */}
-            <div
-              style={{
-                flex: 1,
-                minWidth: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                // Wider vertical gap between the Data card and the
-                // Connections canvas below.  16 read as "stacked
-                // siblings" — same band, two rows; 24 reads as
-                // "primary card, then supplementary band" which is
-                // the actual hierarchy: Data IS the page, Connections
-                // is a relational annotation hanging off the bottom.
-                gap: 24,
-              }}
-            >
+          <div style={{ marginTop: 48, minWidth: 0 }}>
               {/* Data card — inlined here because (a) it composes a
                   fairly local use of TreeRows + accessByPath + the
                   existing project store, and (b) pulling it into
@@ -1002,38 +824,6 @@ export default function HomePage({
               </div>
             </div>
 
-            </div>
-
-            {/* RIGHT — stacked rail.  Now hosts AccessPointsListCard
-                + HistoryCard, in that order.  The reorder is a
-                spatial-semantic move: the page reads left → right
-                as "data → external connections", so the AP block
-                has to sit *to the right of* Data, not below it.
-                With AP underneath Data the visual chain was broken
-                — the user had to scroll down + back up to map
-                which row maps to which AP — and the right rail
-                was busy holding History alone, which doesn't need
-                that much space.  Now: Data | (AP + History).
-                Width was 280 — kept, even though AP pulled in,
-                because AccessPointsListCard reflows internally to
-                a vertical CopyableLine layout when the parent is
-                narrow. */}
-            <div
-              style={{
-                width: 280,
-                flexShrink: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 16,
-              }}
-            >
-              <HistoryCard
-                projectId={projectId}
-                router={router}
-                commits={commits}
-                buckets={commitBuckets}
-              />
-            </div>
           </div>
             </>
           )}

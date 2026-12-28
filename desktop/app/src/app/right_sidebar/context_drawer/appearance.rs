@@ -12,10 +12,10 @@ use crate::{
         },
         livery::LiverySurface,
     },
-    workspace::cloud::livery::{
-        LiveryFamily, LiverySpec, format_livery_serial, livery_is_dark, reroll_livery_seed,
-        resolve_machine_livery,
-    },
+};
+use po_client::cloud_access::livery::{
+    LiveryFamily, LiverySpec, format_livery_serial, livery_is_dark, reroll_livery_seed,
+    resolve_machine_livery,
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{

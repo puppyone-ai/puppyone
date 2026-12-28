@@ -1,9 +1,11 @@
 'use client';
 
+import { DeploymentFeature } from '@/contexts/Deployment';
 import { overviewEnabled } from '../store/overview';
 import { HomeNavTile } from './HomeNavTile';
 export { HomeNavTile } from './HomeNavTile';
 import { PersonalSessions } from '../personal/PersonalSessions';
+import { SidebarScroll } from './SidebarScroll';
 import { SessionGroup } from './SessionList';
 import { UnavailableCloudTiles } from '../personal/StartupSidebar';
 import { PersonalComputer } from '../computer/PersonalComputer';
@@ -24,7 +26,7 @@ import React, { useMemo, useState } from 'react';
 import { ChevronUp, Plus } from 'lucide-react';
 import { useWorkspacePreferences } from '@/lib/workspacePreferences';
 import { ComputerTab } from '../computer/ComputerTab';
-import type { PersonalHost } from '../store/personalHosts';
+import type { PersonalComputerRow } from '@/client/application/computers';
 import { useComputerTarget } from '../computer/useComputerTarget';
 import { ComputerHeader } from './ComputerHeader';
 import { ComputerMark } from '../computer/ComputerMark';
@@ -295,12 +297,12 @@ function useSectionToggles() {
 // ------------------------------------------------------------ Sections & Two-line
 
 /** Rust `build_machine_sections_layout` (Sections and Two-line). */
-export function HostSection({ host, options, twoLine, compact }: {
-  host: PersonalHost; options: SidebarSessionProps; twoLine?: boolean; compact?: boolean;
+export function PersonalSection({ computer, options, twoLine, compact }: {
+  computer: PersonalComputerRow; options: SidebarSessionProps; twoLine?: boolean; compact?: boolean;
 }) {
   const { target, normalizedQuery, openMenu, onOpenMenu, closeSearch } = options;
-  if (target?.kind !== 'personal' || target.workspace.host.registrationId !== host.registrationId) {
-    return host.name.toLowerCase().includes(normalizedQuery) ? <PersonalComputer host={host} view="row" /> : null;
+  if (target?.kind !== 'personal' || target.workspace.computer.registrationId !== computer.registrationId) {
+    return computer.name.toLowerCase().includes(normalizedQuery) ? <PersonalComputer computer={computer} view="row" /> : null;
   }
   const { newChat } = target;
   return <div className="ade-session-list">
@@ -321,7 +323,7 @@ export function SidebarSectionsLayout(props: SidebarSessionProps & { twoLine: bo
 
   const shown = machineRows.filter(row => {
     if (!query || row.kind === 'creation') return true;
-    if (row.kind === 'personal') return props.target?.kind === 'personal' || row.host.name.toLowerCase().includes(query);
+    if (row.kind === 'personal') return props.target?.kind === 'personal' || row.computer.name.toLowerCase().includes(query);
     const { machine } = row;
     const spaces = libraryState.spaces.filter(s => s.projectId === machine.id);
     return libraryState.cards.some(
@@ -343,7 +345,7 @@ export function SidebarSectionsLayout(props: SidebarSessionProps & { twoLine: bo
   return (
     <div className="ade-sections-layout">
       {shown.map((row, index) => {
-        if (row.kind === 'personal') return <HostSection key={row.key} host={row.host} options={props}
+        if (row.kind === 'personal') return <PersonalSection key={row.key} computer={row.computer} options={props}
           twoLine={props.twoLine} compact={options.compactTwoLine} />;
         if (row.kind === 'creation') return <CreatingMachineRow key={row.key} creating={row.creation} />;
         const { machine } = row;
@@ -452,16 +454,18 @@ export function AddComputerTile({ kind }: { kind: 'grid' | 'rail' }) {
   const { t } = useAdeI18n();
   const { setNewMachineOpen } = useAdeRuntime();
   return (
-    <button
-      type="button"
-      className="ade-computer-tile ade-computer-tile-add"
-      data-kind={kind}
-      title={t('newCloudMachine')}
-      aria-label={t('newCloudMachine')}
-      onClick={() => setNewMachineOpen(true)}
-    >
-      <Plus size={15} strokeWidth={1.8} />
-    </button>
+    <DeploymentFeature name="cloudComputers">
+      <button
+        type="button"
+        className="ade-computer-tile ade-computer-tile-add"
+        data-kind={kind}
+        title={t('newCloudMachine')}
+        aria-label={t('newCloudMachine')}
+        onClick={() => setNewMachineOpen(true)}
+      >
+        <Plus size={15} strokeWidth={1.8} />
+      </button>
+    </DeploymentFeature>
   );
 }
 
@@ -479,7 +483,7 @@ export function ComputerTiles({ kind, onOpenMenu }: {
       {overviewEnabled && !devicesFirst && <HomeNavTile kind={kind} />}
       {machineRows.map(row => {
         if (row.kind === 'creation') return <CreatingComputerTile key={row.key} kind={kind} creatingMachine={row.creation} />;
-        if (row.kind === 'personal') return <PersonalComputer key={row.key} host={row.host} view={kind} onOpenMenu={onOpenMenu} />;
+        if (row.kind === 'personal') return <PersonalComputer key={row.key} computer={row.computer} view={kind} onOpenMenu={onOpenMenu} />;
         return (
           <ComputerTile
             key={row.key}
@@ -504,7 +508,6 @@ export interface ChosenLayoutSlots {
   /** The search field, shown under the header while open. */
   search: React.ReactNode;
   scrollRef: React.RefObject<HTMLDivElement>;
-  onScroll: () => void;
 }
 
 /** Cloud sessions in the shared single-computer column. */
@@ -649,14 +652,14 @@ function ComputerColumn({ inRail, props }: { inRail: boolean; props: ComputerCol
       more={target.menu && { target: target.menu, open: openMenu, onToggle: onOpenMenu }} />}
     {inHome && <ComputerHeader name={t('home.title')} onNewChat={() => openNewChat()} />}
     {props.search}
-    <div key={target?.key ?? 'home'} ref={props.scrollRef}
-      className="ade-sidebar-scroll ade-session-list" onScroll={props.onScroll}>
+    <SidebarScroll key={target?.key ?? 'home'} scrollRef={props.scrollRef}
+      sessions underControls={!!target && !props.search}>
       {inHome && <HomeCrossComputerList rowStyle={rowStyle} inRail={inRail} props={props} />}
       {target?.kind === 'personal' && <PersonalSessions workspace={target.workspace}
         query={props.normalizedQuery} twoLine={rowStyle === 'twoLine'} compact={inRail} onNewChat={onNewChat} />}
       {target?.kind === 'cloud' && <ChosenComputerList machine={target.machine}
         rowStyle={rowStyle} inRail={inRail} props={props} onNewChat={onNewChat} />}
-    </div>
+    </SidebarScroll>
   </>;
 }
 

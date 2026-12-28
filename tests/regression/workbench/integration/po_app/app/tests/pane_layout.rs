@@ -315,7 +315,7 @@ fn the_cached_panes_render_again_only_when_they_change(cx: &mut TestAppContext) 
             .docs
             .update(cx, |d, _| d.document = Some(document.clone()));
         s.session.docs.update(cx, |d, _| {
-            d.outgoing.push(crate::documents::HostMessage::Open {
+            d.outgoing.push(crate::documents::ServerMessage::Open {
                 id: document.id.clone(),
                 name: "long.md".into(),
                 text: document.text.clone(),

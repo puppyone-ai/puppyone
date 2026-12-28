@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import { WorkspaceAuxiliaryRegion } from '@/components/sidebar/WorkspaceAuxiliaryRegion';
 import { ProjectChatPanel } from '@/features/agent/components/ProjectChatPanel';
 import { PageLoading } from '@/components/loading';
-import { useProjectSession } from '@/features/workspace/session';
+import { useProjectSession } from '@/contexts/workspace/session';
 
 const ProjectAccessPanel = dynamic(
   () => import('./ProjectAccessPanel').then(module => ({ default: module.ProjectAccessPanel })),

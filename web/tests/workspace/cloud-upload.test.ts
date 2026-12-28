@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createCloudWorkspaceFiles } from '@/features/cloud-files/workspaceFiles';
-import type { CloudWorkspaceSession } from '@/features/cloud-files/workspaceSession';
+import { createCloudWorkspaceFiles } from '@/client/application/files/workspace';
+import type { CloudWorkspaceSession } from '@/client/application/files/session';
 
 vi.mock('@puppyone/shared-ui', () => ({ getFileSemanticKind: () => 'file' }));
 
@@ -16,7 +16,8 @@ describe('Cloud computer upload', () => {
     const workspace = {
       ensure: async () => ({ generation: 'one' }),
       forgetOpening: vi.fn(),
-      request: async (url: string, options: RequestInit) => {
+      request: async (action: string, url: string, options: RequestInit) => {
+        expect(action).toBe('workspace.write');
         expect(url).toContain('generation=one');
         const body = JSON.parse(options.body as string);
         offsets.push(body.offset);

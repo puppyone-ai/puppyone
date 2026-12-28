@@ -196,7 +196,7 @@ impl UnifiedChatConversation {
             (&self.chat_sync_provider, chat.session.session_id.as_deref())
         {
             transcript.chat_run_origins = provider(sid, cx).1;
-            // Host assigns the submission ID; recorded Agent turns have a
+            // Server assigns the submission ID; recorded Agent turns have a
             // distinct turn ID. Resolve the alias only inside this session.
             for message in &chat.agent.projection.messages {
                 if let (Some(turn), Some(submission)) = (&message.turn_id, &message.submission_id)

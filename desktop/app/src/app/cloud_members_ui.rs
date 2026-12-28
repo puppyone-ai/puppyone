@@ -13,8 +13,8 @@ use crate::ui::{
     components::{Icon, SurfaceFrame, tooltip},
     livery::{livery_plate, livery_rgba},
 };
-use crate::workspace::cloud::livery::resolve_livery_accent;
-use crate::workspace::cloud::presence::WorkbenchMemberPresence;
+use po_client::cloud_access::livery::resolve_livery_accent;
+use po_client::cloud_access::presence::WorkbenchMemberPresence;
 use gpui::{prelude::*, *};
 use crate::ui::motion::{Loop, LoopExt};
 use gpui_kit::{

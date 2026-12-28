@@ -3,7 +3,7 @@
 import { HISTORY_GRAPH_WIDTH, HISTORY_LINE_X, HISTORY_ROW_HEIGHT, HISTORY_ROW_ITEM_HEIGHT, HISTORY_ROW_MARGIN_Y, formatOperatorLabel, formatTimeShort, getTrackInfo, parseOperator } from '@/features/history/historyPresentation';
 import {
   type VersionCommitInfo
-} from '@/lib/contentTreeApi';
+} from '@/client/application/repository/published';
 import { SIDEBAR_ROW_TYPOGRAPHY } from '@/lib/uiTypography';
 import { useRef, useState } from 'react';
 

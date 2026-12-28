@@ -72,7 +72,7 @@ pub(crate) fn open(
     let result = cx.open_window(options, move |window, cx| {
         let view = cx.new(|cx| {
             let mut s = Creative::new(prefs, window, cx);
-            s.load(fresh, window, cx);
+            s.enter(fresh, window, cx);
             s
         });
         cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
@@ -93,6 +93,7 @@ pub(super) struct Creative {
     pub prefs: Entity<PreferencesStore>,
     pub templates: Entity<TemplateStore>,
     pub draft: Option<Draft>,
+    pub(super) setup: Option<super::setup::Setup>,
     pub(super) chats: AgentChats,
     pub(super) installations: Vec<crate::agent::contract::local_installation::Installation>,
     pub chat: Option<UnifiedChatItem>,
@@ -106,7 +107,7 @@ pub(super) struct Creative {
     pub owns_preview: bool,
     pub initial: String,
     revision: u64,
-    _watch: Option<Task<()>>,
+    pub(super) _watch: Option<Task<()>>,
 }
 impl Creative {
     pub(super) fn new(
@@ -171,6 +172,7 @@ impl Creative {
             prefs,
             templates,
             draft: None,
+            setup: None,
             chat: None,
             chats: AgentChats::new(window.window_handle().window_id().as_u64()),
             installations: discovery.read(cx).inventory().installations,
@@ -210,8 +212,8 @@ impl Creative {
                     std::env::var_os("PUPPYONE_SCREENSHOT"),
                     std::env::var("PUPPYONE_CAPTURE_CREATIVE"),
                 ) {
-                    crate::capture::send_to_back(window);
-                    crate::capture::pump_frames(window, cx);
+                    crate::platform::views::capture::send_to_back(window);
+                    crate::platform::views::capture::pump_frames(window, cx);
                     let item = UnifiedChatItem::visual_fixture(panel == "chat", window, cx);
                     item.conversation()
                         .update(cx, |chat, cx| chat.present_creative(window, cx));
@@ -224,7 +226,8 @@ impl Creative {
                     };
                     s.styles.expanded = panel == "color" || panel == "palette";
                     s.show(state, window, cx);
-                    let _ = crate::capture::schedule(window, cx, path.into(), &panel);
+                    let _ =
+                        crate::platform::views::capture::schedule(window, cx, path.into(), &panel);
                 } else {
                     s.start_chat(window, cx);
                 }

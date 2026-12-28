@@ -30,7 +30,7 @@ impl ComposerView {
     pub(super) fn render_leading(
         &self,
         view: &ComposerInput,
-        _a: &AgentTheme,
+        reply_edge: Option<Rgba>,
         cx: &mut Context<Self>,
     ) -> [Option<AnyElement>; 3] {
         let mut items = [None, None, None];
@@ -46,7 +46,7 @@ impl ComposerView {
                 .with_size(px(COMPOSER_ACTION))
                 .size(px(COMPOSER_ACTION))
                 .rounded(px(metric::CONTROL_RADIUS))
-                .color(cx.palette().ink_secondary())
+                .color(reply_edge.unwrap_or_else(|| cx.palette().ink_secondary()))
                 .when_some(
                     self.skin
                         .root(po_ui_templates::surface::Region::Composer)
@@ -129,6 +129,7 @@ impl ComposerView {
         &self,
         view: &ComposerInput,
         a: &AgentTheme,
+        reply_edge: Option<Rgba>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // Keep Stop for an empty draft. An accepted follow-up always asks
@@ -152,7 +153,7 @@ impl ComposerView {
             stopping: view.stopping,
             submitting: view.submitting,
             submittable: view.submittable,
-            inline_reply: self.inline_reply(),
+            reply_edge,
         };
         composer_primary_button(
             "agent-panel-primary",

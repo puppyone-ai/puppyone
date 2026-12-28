@@ -9,7 +9,7 @@ use crate::agent::contract::{
     },
 };
 use crate::features::{desktop_agent::AgentChats, settings::AgentRoutePreference};
-use crate::workspace::hosts::agent_session::{
+use po_client::server_access::agent_session::{
     Channel1Handler,
     protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
 };
@@ -22,9 +22,9 @@ use std::{
 const RUNTIMES: [&str; 3] = ["codex", "claude", "cursor"];
 
 #[derive(Default)]
-struct Host(Mutex<Vec<SubmitTurn>>);
+struct TestAgentService(Mutex<Vec<SubmitTurn>>);
 
-impl Channel1Handler for Host {
+impl Channel1Handler for TestAgentService {
     fn handle_with_root(
         &self,
         _: &str,
@@ -90,13 +90,15 @@ impl Channel1Handler for Host {
 }
 
 #[test]
-fn creative_host_lists_agents_before_a_runtime_is_selected() {
+fn creative_agent_service_lists_agents_before_a_runtime_is_selected() {
     let request = Request::Capabilities {
         runtime_id: None,
         refresh: false,
         catalog: None,
     };
-    let response = Host::default().handle_with_root("", None, request).unwrap();
+    let response = TestAgentService::default()
+        .handle_with_root("", None, request)
+        .unwrap();
     let Response::Capabilities { capabilities } = response else {
         panic!("expected a provider catalog");
     };
@@ -144,7 +146,7 @@ fn an_external_style_change_opens_the_saved_folder_not_another_builtin_draft(
         store.update(cx, |s, _| s.keep_creative(item));
         wear(&personal.id, &prefs, cx);
         editor.update(cx, |s, cx| {
-            s.chats = AgentChats::with_test_host(Arc::new(Host::default()));
+            s.chats = AgentChats::with_test_engine(Arc::new(TestAgentService::default()));
             s.follow_selection(win, cx);
         });
     });
@@ -169,7 +171,7 @@ fn an_external_style_change_opens_the_saved_folder_not_another_builtin_draft(
 #[gpui::test]
 fn creative_switches_agents_and_sends_the_model_chosen_in_the_menu(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
-    let host = Arc::new(Host::default());
+    let host = Arc::new(TestAgentService::default());
     let (editor, prefs, _, id) = editor_test(cx, tmp.path());
     let handle = cx.update(|cx| cx.windows()[0]);
     let w = &mut VisualTestContext::from_window(handle, cx);
@@ -198,7 +200,7 @@ fn creative_switches_agents_and_sends_the_model_chosen_in_the_menu(cx: &mut Test
             )
         });
         editor.update(cx, |s, cx| {
-            s.chats = AgentChats::with_test_host(host.clone());
+            s.chats = AgentChats::with_test_engine(host.clone());
             s.installations = RUNTIMES
                 .into_iter()
                 .map(|id| Installation {
@@ -286,7 +288,7 @@ fn creative_switches_agents_and_sends_the_model_chosen_in_the_menu(cx: &mut Test
     wait(w, |w| w.debug_bounds("agent-unified-picker:Opus").is_some());
     w.simulate_keystrokes("escape");
     click(w, "agent-composer-action");
-    // The Host announces the session and acknowledges the queued draft in
+    // The TestAgentService announces the session and acknowledges the queued draft in
     // separate events. Wait for both before inspecting the committed turn.
     wait(w, |w| {
         w.update(|_, cx| editor.read(cx).draft.as_ref().unwrap().session.is_some())

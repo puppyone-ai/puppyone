@@ -351,7 +351,7 @@ impl Homepage {
     pub(in crate::app::home) fn linked_cloud_button(
         &self,
         index: usize,
-        linked: crate::workspace::cloud::catalog::Linked,
+        linked: po_client::cloud_access::catalog::Linked,
         compact: bool,
         is_stop: bool,
         busy: bool,

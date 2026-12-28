@@ -73,6 +73,36 @@ class ReleaseIdentityTest(unittest.TestCase):
             dev = identity.release_identity('0.4.4', 'dev', COMMIT)
             self.assertNotIn(flag, identity.build_environment(dev))
 
+    def test_published_app_records_the_compiled_value_and_refuses_missing_or_mismatched_binaries(self):
+        key = 'personalComputersEnabled'
+        for channel in ('internal', 'stable'):
+            for target in ('mac', 'win', 'linux'):
+                for enabled in (False, True):
+                    release = identity.release_identity('0.4.4', channel, COMMIT, '3')
+                    with patch.dict(os.environ, {identity.PERSONAL_COMPUTERS_FLAG: str(int(enabled))}):
+                        stamps = identity.build_environment(release, target_os=target)
+                    for reported in ({}, {key: not enabled}, {key: int(enabled)}, {key: '1'}):
+                        with self.assertRaisesRegex(ValueError, 'computer build mismatch'):
+                            identity.record_personal_computers(release, stamps, reported)
+                        self.assertNotIn(key, release)
+                    identity.record_personal_computers(release, stamps, {key: enabled})
+                    self.assertIs(release[key], enabled)
+
+    def test_all_channel_components_and_assemblers_use_the_explicit_rollout(self):
+        workflows = Path(identity.__file__).resolve().parents[2] / '.github/workflows'
+        env = "PUPPYONE_HOST_DEVICES_ENABLED: ${{ inputs.personal_computers && '1' || '0' }}"
+        compile_job = (workflows / 'desktop-compile-component.yml').read_text()
+        self.assertIn('personal_computers:\n        type: boolean\n        required: true', compile_job)
+        self.assertIn(env, compile_job)
+        for name in ('desktop-stable-release.yml', 'desktop-internal-build.yml'):
+            text = (workflows / name).read_text()
+            self.assertRegex(text, r'(?m)^      personal_computers:\n        description: .+\n        type: boolean\n        default: true$')
+            components = text.split('uses: ./.github/workflows/desktop-compile-component.yml')[1:]
+            self.assertEqual(len(components), 4)
+            for call in components:
+                self.assertIn('personal_computers: ${{ inputs.personal_computers }}', call.split('built_at:', 1)[0])
+            self.assertEqual(text.count(env), 2)
+
     def test_stamps_name_every_coordinate_and_default_production_feeds(self):
         release = identity.release_identity('0.4.4', 'internal', COMMIT, '3', built_at='2026-11-14T00:00:00.000Z')
         stamps = identity.build_environment(release)
@@ -402,7 +432,7 @@ class WindowsTargetTest(unittest.TestCase):
             root = Path(tmp)
             fake_exe = root / 'puppy-one-rust.exe'
             fake_exe.write_bytes(b'MZ-binary')
-            (root / 'computer.exe').write_bytes(b'MZ-cli')
+            (root / 'puppyone.exe').write_bytes(b'MZ-cli')
             fake_pdfium_root = root / 'pdfium'
             (fake_pdfium_root / 'bin').mkdir(parents=True)
             fake_dll = fake_pdfium_root / 'bin/pdfium.dll'
@@ -442,12 +472,16 @@ class WindowsTargetTest(unittest.TestCase):
             self.assertIn('Call StopInstalledProcesses', rendered)
             self.assertIn('Call un.StopInstalledProcesses', rendered)
             self.assertIn('Section "Uninstall"', rendered)
+            self.assertIn('!insertmacro CliPath Install', rendered)
+            self.assertIn('!insertmacro CliPath Remove', rendered)
+            self.assertIn('WM_SETTINGCHANGE', rendered)
+            self.assertIn('cli-path.ps1', rendered)
 
             archive = windows_target.archive_zip(stage_dir, root / 'puppyone-win.zip')
             with zipfile.ZipFile(archive) as zf:
                 names = set(zf.namelist())
                 self.assertIn('puppy-one-rust.exe', names)
-                self.assertEqual(zf.read('computer.exe'), b'MZ-cli')
+                self.assertEqual(zf.read('puppyone.exe'), b'MZ-cli')
                 self.assertIn('pdfium.dll', names)
                 self.assertIn('resources/build-info.json', names)
 
@@ -472,9 +506,9 @@ class LinuxTargetTest(unittest.TestCase):
             root = Path(tmp)
             fake_bin = root / 'puppy-one-rust'
             fake_bin.write_bytes(b'\x7fELF-binary')
-            with self.assertRaisesRegex(SystemExit, 'Missing Computer CLI'):
-                bundle.stage_computer(fake_bin, root / 'out')
-            (root / 'computer').write_bytes(b'cli')
+            with self.assertRaisesRegex(SystemExit, 'Missing PuppyOne CLI'):
+                bundle.stage_cli(fake_bin, root / 'out')
+            (root / 'puppyone').write_bytes(b'cli')
             fake_pdfium_root = root / 'pdfium'
             (fake_pdfium_root / 'lib').mkdir(parents=True)
             fake_so = fake_pdfium_root / 'lib/libpdfium.so'
@@ -485,8 +519,8 @@ class LinuxTargetTest(unittest.TestCase):
                 root / 'PuppyOne.AppDir', fake_bin, release, cloud, policy, pdfium=fake_so
             )
             self.assertTrue((appdir / 'AppRun').is_file())
-            self.assertIn('--computer', (appdir / 'AppRun').read_text())
-            self.assertEqual((appdir / 'usr/bin/computer').read_bytes(), b'cli')
+            self.assertIn('--cli', (appdir / 'AppRun').read_text())
+            self.assertEqual((appdir / 'usr/bin/puppyone').read_bytes(), b'cli')
             self.assertTrue((appdir / 'usr/bin/puppy-one-rust').is_file())
             self.assertTrue((appdir / 'usr/lib/libpdfium.so').is_file())
             desktop_text = (appdir / f'{policy["id"]}.desktop').read_text(encoding='utf-8')
@@ -500,7 +534,7 @@ class LinuxTargetTest(unittest.TestCase):
             self.assertIn('Version: 0.4.5-internal.4', control)
             self.assertIn('Architecture: amd64', control)
             self.assertTrue((deb_root / 'usr/lib/puppyone/libpdfium.so').is_file())
-            self.assertEqual((deb_root / 'usr/bin/computer').read_bytes(), b'cli')
+            self.assertEqual((deb_root / 'usr/bin/puppyone').read_bytes(), b'cli')
 
             checksums = linux_target.write_checksums(root, [fake_bin])
             self.assertIn('puppy-one-rust', checksums.read_text(encoding='utf-8'))
@@ -563,6 +597,8 @@ class PackagedBuildTest(unittest.TestCase):
         resources.mkdir(parents=True)
         executable.parent.mkdir(parents=True)
         (resources / 'build-info.json').write_bytes(identity.build_info(build))
+        for name in ('native-ui-sdk.parts', 'native-ui-sdk.sha256', 'native-ui-rustc.txt'):
+            (resources / name).write_text('test')
         cloud_api = 'https://api.puppyone.ai/api/v1' if channel == 'stable' else 'https://qubits-api.puppyone.ai/api/v1'
         cloud_web = 'https://try.puppyone.ai' if channel == 'stable' else 'https://qubits-try.puppyone.ai'
         (resources / 'desktop-cloud.json').write_text(
@@ -575,8 +611,8 @@ class PackagedBuildTest(unittest.TestCase):
         # The executable reports what it was stamped with, as the real one does.
         executable.write_text(f"#!/bin/sh\ncat <<'JSON'\n{json.dumps(reported)}\nJSON\n")
         executable.chmod(executable.stat().st_mode | stat.S_IEXEC)
-        cli = executable.with_name('computer')
-        cli.write_text(f'#!/bin/sh\necho "computer {build["version"]}"\n')
+        cli = executable.with_name('puppyone')
+        cli.write_text(f'#!/bin/sh\necho "puppyone {build["version"]}"\n')
         cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
         with (app / 'Contents/Info.plist').open('wb') as f:
             plistlib.dump(identity.info_plist(build, [], {}), f)
@@ -587,15 +623,28 @@ class PackagedBuildTest(unittest.TestCase):
         feed.write(out, channel, build['version'], [archive], released=build['builtAt'])
         return app, build
 
+    def test_no_sdk_payload_in_published_app(self):
+        with tempfile.TemporaryDirectory() as out:
+            app, _ = self.release(out)
+            resources = app / 'Contents/Resources'
+            archive = resources / 'native-ui-sdk.tar.gz'
+            archive.write_bytes(b'stale')
+            with self.assertRaisesRegex(ValueError, 'SDK pins'):
+                packaged.verify_macos(out, 'internal', verify_icon=lambda *_: None)
+            archive.unlink()
+            (resources / 'native-ui-sdk.parts').unlink()
+            with self.assertRaisesRegex(ValueError, 'SDK pins'):
+                packaged.verify_macos(out, 'internal', verify_icon=lambda *_: None)
+
     def test_reject_mismatched_and_missing_computer(self):
         with tempfile.TemporaryDirectory() as out:
             app, _ = self.release(out)
-            cli = app / 'Contents/MacOS/computer'
-            cli.write_text('#!/bin/sh\necho "computer obsolete"\n')
-            with self.assertRaisesRegex(ValueError, 'Computer CLI version'):
+            cli = app / 'Contents/MacOS/puppyone'
+            cli.write_text('#!/bin/sh\necho "puppyone obsolete"\n')
+            with self.assertRaisesRegex(ValueError, 'PuppyOne CLI version'):
                 packaged.verify_macos(out, 'internal', verify_icon=lambda a, c: None)
             cli.unlink()
-            with self.assertRaisesRegex(ValueError, 'Missing executable Computer CLI'):
+            with self.assertRaisesRegex(ValueError, 'Missing executable PuppyOne CLI'):
                 packaged.verify_macos(out, 'internal', verify_icon=lambda a, c: None)
 
     def test_the_app_its_executable_its_feed_and_the_artifacts_name_one_build(self):

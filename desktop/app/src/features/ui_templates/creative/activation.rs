@@ -280,21 +280,35 @@ fn select(id: &str, prefs: &Entity<PreferencesStore>, restoring: bool, cx: &mut 
                     }
                     match result {
                         Ok(Launch::Ready(window)) => activate(item.clone(), *window, &prefs, cx),
-                        Ok(Launch::Confirm(signature)) if !restoring => {
+                        Ok(Launch::Confirm(signature, needs)) if !restoring => {
                             front(handle, cx);
-                            let details = format!(
+                            let mut details = format!(
                                 "{}\n\n{}\n{}",
                                 tr("creative.runNotice"),
                                 item.name,
                                 release.source().display()
                             );
+                            if let Some(need) = needs {
+                                details.push_str(&format!(
+                                    "\n\n{}\n{}",
+                                    tr("creative.setup"),
+                                    super::setup::summary(need)
+                                ));
+                            }
                             if let Some(Ok(reply)) = handle.map(|h| {
                                 h.update(cx, |_, w, cx| {
                                     w.prompt(
                                         PromptLevel::Warning,
                                         tr("creative.use"),
                                         Some(&details),
-                                        &[tr("creative.cancel"), tr("creative.use")],
+                                        &[
+                                            tr("creative.cancel"),
+                                            if needs.is_some() {
+                                                tr("creative.enable")
+                                            } else {
+                                                tr("creative.use")
+                                            },
+                                        ],
                                         cx,
                                     )
                                 })
@@ -303,7 +317,7 @@ fn select(id: &str, prefs: &Entity<PreferencesStore>, restoring: bool, cx: &mut 
                             }
                             failed(&item, &prefs, false, None, cx);
                         }
-                        Ok(Launch::Confirm(_)) => failed(
+                        Ok(Launch::Confirm(..)) => failed(
                             &item,
                             &prefs,
                             true,

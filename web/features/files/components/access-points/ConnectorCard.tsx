@@ -15,7 +15,7 @@ import {
   COLOR_FG_DIM,
 } from '@/features/files/components/access-points/tokens';
 import type { ProviderIconLookup } from '@/features/files/components/access-points/types';
-import type { AccessSurface } from '@/lib/repoApi';
+import type { AccessSurface } from '@/client/application/access/repository';
 import { useMemo, useState } from 'react';
 
 /**
@@ -24,7 +24,7 @@ import { useMemo, useState } from 'react';
  * cli + agent built-ins are NOT rendered here; ConnectMethodsBlock owns
  * those. This card just shows the provider icon, name, direction, status,
  * and bubbles the click up to the parent for routing into the
- * sync_config detail panel.
+ * access settings.
  */
 export function ConnectorCard({
   connector,

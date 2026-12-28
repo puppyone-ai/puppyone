@@ -14,7 +14,7 @@ fn plan_navigation_keeps_price_reachable_without_a_project_and_follows_cloud() {
         ..Default::default()
     };
     assert_eq!(pages(&foot(on).items), [Page::Account, Page::Plan]);
-    assert!(!available(Page::Host, on));
+    assert!(!available(Page::CloudHosting, on));
     let payments_off = Visibility {
         payments_enabled: false,
         ..on
@@ -109,7 +109,7 @@ fn the_directory_puts_agents_first_and_scopes_files_and_git_to_ide_view() {
     assert!(!available(Page::Files, ade));
     assert!(!available(Page::CreateNew, ade));
     assert!(!available(Page::Project, ade));
-    assert!(!available(Page::Host, ade));
+    assert!(!available(Page::CloudHosting, ade));
     assert!(!available(Page::Privacy, ade));
     assert!(!available(Page::Typography, ade));
     assert!(!available(Page::Integrations, ade));
@@ -123,7 +123,7 @@ fn the_directory_puts_agents_first_and_scopes_files_and_git_to_ide_view() {
         ide_view: false,
         local_workspace: true,
         other_app_imports: false,
-        host_devices: true,
+        personal_computers: true,
         cloud_enabled: true,
         payments_enabled: true,
         account_available: true,
@@ -178,7 +178,7 @@ fn the_directory_puts_agents_first_and_scopes_files_and_git_to_ide_view() {
             Page::Files,
             Page::OtherAppImports,
             Page::Project,
-            Page::Host,
+            Page::CloudHosting,
             Page::Git
         ]
     );

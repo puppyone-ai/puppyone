@@ -3,7 +3,7 @@
 //! A document host is retained until an explicit, successfully drained close.
 use super::catalog::{Input, Workbench, resource_key};
 use crate::{
-    documents::{ClientMessage, Documents, HostMessage, Intent},
+    documents::{ClientMessage, Documents, ServerMessage, Intent},
     model::Node,
     wake::Wake,
     workspace,
@@ -91,7 +91,7 @@ pub struct FailedCloudOpen {
     pub action_generation: Option<u64>,
     pub authority: crate::documents::AuthorityKey,
     pub project: String,
-    pub failure: crate::workspace::cloud::opening::Failure,
+    pub failure: po_client::cloud_access::opening::Failure,
 }
 
 #[derive(Default)]

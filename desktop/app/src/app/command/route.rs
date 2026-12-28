@@ -375,14 +375,14 @@ impl Shell {
             return;
         }
         let screen = self.cloud.read(cx).screen.read(cx);
-        let handoff =
-            screen.home_monitor_ready(cx) && screen.bound_machine().as_ref() == Some(machine);
+        let handoff = self.sidebar.read(cx).will_show_screen(machine, cx)
+            && screen.home_monitor_ready(cx)
+            && screen.bound_machine().as_ref() == Some(machine);
         if handoff {
             // Do not bind the old chat's workspace between Home and the
             // destination drawer, even if Chat A was beside Screen B.
             self.agent.overview.leave();
             self.sync_home_visibility(cx);
-            self.sidebar.update(cx, |s, cx| s.accept_home_screen(cx));
         } else {
             self.dismiss_overview(cx);
         }
@@ -390,16 +390,13 @@ impl Shell {
             self.agent_sidebar_event(
                 &AgentSidebarEvent::InspectComputer {
                     machine: machine.clone(),
-                    surface: InspectComputerSurface::Screen,
+                    surface: InspectComputerSurface::Switch,
                 },
                 window,
                 cx,
             );
         } else {
             // Keep this exact draft, workspace and stream when returning.
-            if !self.right_shows(Surface::Screen, cx) {
-                self.sidebar.update(cx, |s, cx| s.open_screen(cx));
-            }
             if self.agent.sessions.read(cx).shown().is_some() {
                 self.agent
                     .bench
@@ -528,7 +525,7 @@ impl Shell {
                     self.agent_sidebar_event(
                         &agent_sidebar::AgentSidebarEvent::InspectComputer {
                             machine: m,
-                            surface: agent_sidebar::InspectComputerSurface::Screen,
+                            surface: agent_sidebar::InspectComputerSurface::Switch,
                         },
                         window,
                         cx,
@@ -542,6 +539,15 @@ impl Shell {
         crate::platform::watchdog::activity("shell.command");
         if command == Command::QuitApp {
             windows::quit_all(cx);
+            return;
+        }
+        // A live agent or terminal still needs its window-owned session.
+        if command == Command::Quit
+            && !windows::quitting(cx)
+            && crate::app::background::enabled(cx) == Some(true)
+            && self.agent.bench.read(cx).has_running(cx)
+        {
+            window.minimize_window();
             return;
         }
         // Menu commands also arrive without a focused view. Never pass them
@@ -750,7 +756,7 @@ impl Shell {
                         if command == Command::Undo {
                             d.dismiss_local_overwrite_notice();
                         }
-                        d.outgoing.push(crate::documents::HostMessage::History {
+                        d.outgoing.push(crate::documents::ServerMessage::History {
                             id,
                             redo: command == Command::Redo,
                         })

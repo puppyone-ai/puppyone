@@ -15,7 +15,7 @@ const PUBLISHED_FIXTURES: &[SchemaFixture] = &[
     SchemaFixture {
         version: 1,
         sql: include_str!(
-            "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v1.sql"
+            "../../../../../../agent/engine/src/agent/storage/fixtures/chat_records_v1.sql"
         ),
         expected_session_id: "fixture-v1-session-1",
         expected_event_count: 7,
@@ -23,7 +23,7 @@ const PUBLISHED_FIXTURES: &[SchemaFixture] = &[
     SchemaFixture {
         version: 2,
         sql: include_str!(
-            "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v2.sql"
+            "../../../../../../agent/engine/src/agent/storage/fixtures/chat_records_v2.sql"
         ),
         expected_session_id: "fixture-v1-session-1",
         expected_event_count: 7,
@@ -32,11 +32,11 @@ const PUBLISHED_FIXTURES: &[SchemaFixture] = &[
         version: 3,
         sql: concat!(
             include_str!(
-                "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v2.sql"
+                "../../../../../../agent/engine/src/agent/storage/fixtures/chat_records_v2.sql"
             ),
             "\n",
             include_str!(
-                "../../../../../../core/agent/src/agent/storage/fixtures/chat_records_v3.sql"
+                "../../../../../../agent/engine/src/agent/storage/fixtures/chat_records_v3.sql"
             ),
         ),
         expected_session_id: "fixture-v1-session-1",

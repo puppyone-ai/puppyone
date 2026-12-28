@@ -71,8 +71,8 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
 
     val selectedCid = place?.first
     val personal = selectedCid?.let { store.computer(it)?.personal } == true
-    val host = remember(place, selectedCid?.let { store.computer(it)?.registration }) { HostPicker() }
-    if (personal) ObserveHostAgents(store, place, host)
+    val host = remember(place, selectedCid?.let { store.computer(it)?.registration }) { ServerPicker() }
+    if (personal) ObserveServerAgents(store, place, host)
     LaunchedEffect(selectedCid) {
         if (!personal && !store.isSample && selectedCid != null) {
             store.probeAgents(selectedCid)
@@ -186,7 +186,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                             }
                             DropdownMenu(agentMenu, { agentMenu = false }) {
                                 if (personal) {
-                                    HostAgentItems(host) { agentMenu = false }
+                                    ServerAgentItems(host) { agentMenu = false }
                                 } else if (store.isSample) {
                                     store.agents(selectedCid).forEach { a ->
                                         if (a.models.size > 1) a.models.forEach { m ->

@@ -106,7 +106,7 @@ fn settings_page(section: &str) -> Option<Page> {
         "local-agents" | "agent-hooks" | "agent-activation" => Page::LocalAgents,
         "model-connections" => Page::ModelConnections,
         "local-project" => Page::Project,
-        "cloud" => Page::Host,
+        "cloud" => Page::CloudHosting,
         "git" | "git-remotes" => Page::Git,
         "files" => Page::Files,
         _ => return None,
@@ -178,7 +178,7 @@ impl Lab {
                 editor.workbench = true;
                 editor.gate(false, dark, window, cx);
                 editor.receive(
-                    &crate::documents::HostMessage::OpenResource {
+                    &crate::documents::ServerMessage::OpenResource {
                         id: format!("reference:{name}"),
                         name: name.to_owned(),
                         path,
@@ -198,7 +198,7 @@ impl Lab {
                 editor.workbench = true;
                 editor.gate(false, dark, window, cx);
                 editor.receive(
-                    &crate::documents::HostMessage::Open {
+                    &crate::documents::ServerMessage::Open {
                         id: format!("reference:{name}"),
                         name: name.to_owned(),
                         text: text.to_owned(),
@@ -272,7 +272,7 @@ impl Lab {
                         view.lab_home_projects(shell, window, cx);
                     }
                     if shell.starts_with("cloud-screen") {
-                        view.lab_cloud_screen(shell, cx);
+                        view.lab_machine_screen(shell, cx);
                     }
                     view
                 });
@@ -353,7 +353,7 @@ impl Render for Lab {
                     .ok()
                     .and_then(|lab| lab.strip_prefix("shell-").map(str::to_owned))
                     .filter(|case| case.starts_with("cloud-screen"))
-                    .is_none_or(|case| shell.read(cx).lab_cloud_screen_ready(&case, cx)),
+                    .is_none_or(|case| shell.read(cx).lab_machine_screen_ready(&case, cx)),
                 _ => true,
             };
         // Wait for palettes and typeset drawings instead of capturing a
@@ -374,8 +374,12 @@ impl Render for Lab {
                 "pixelsPerPoint": window.scale_factor(),
                 "assetsReady": assets_ready,
             });
-            if let Err(error) = crate::capture::schedule(window, cx, PathBuf::from(path), &geometry)
-            {
+            if let Err(error) = crate::platform::views::capture::schedule(
+                window,
+                cx,
+                PathBuf::from(path),
+                &geometry,
+            ) {
                 po_platform::diagnosticln!("Lab capture failed: {error:#}");
             }
         }

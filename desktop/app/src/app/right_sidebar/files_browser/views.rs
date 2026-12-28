@@ -1,7 +1,7 @@
 //! Stateless presentation helpers for the ADE View `Files` browser following
 //! `ade-drawer-cleanup/v3.1.html` (streamlined so low-frequency view switching
 //! lives inside `···` and `Settings`):
-//! - Row 2 (38px nav bar): `<` Back / `>` Forward, interactive folder path
+//! - Row 2 (path bar): `<` Back / `>` Forward, interactive folder path
 //!   breadcrumbs (collapsing deep trails into a clickable `…` ancestor menu),
 //!   and inline search (the drawer header opens the field in Row 2).
 //! - `Icons` (Grid) view using canonical `48×48` v1.2.3 tactile skeuomorphic
@@ -12,9 +12,9 @@
 //! - Recursive search result list showing each match's parent folder path on
 //!   the right.
 use super::{
-    FilesBrowser,
+    FilesBrowser, PathAction, PathSurface,
     items::{file_control, grid_tile_visuals},
-    state::{collapse_breadcrumbs, format_modified_date},
+    state::format_modified_date,
 };
 use crate::features::ui_templates as parts;
 use crate::theme::visuals;
@@ -25,8 +25,7 @@ use crate::{
     ui::{
         appearance::ActiveAppearance as _,
         components::{
-            ComputerIdentity, FileTileIcon, Icon, MenuItem, MenuVariant, PopoverMenu, ProductIcon,
-            TilePose, spin_period_secs,
+            ComputerIdentity, FileTileIcon, Icon, TilePose, spin_period_secs,
         },
         loading::LoadingMark,
         resource_drag::ResourceDrag,
@@ -194,7 +193,7 @@ impl FilesBrowser {
             && let crate::app::sessions::Machine::Remote(device) =
                 sessions.read(cx).active_machine()
         {
-            return crate::features::hosts::current(cx)
+            return crate::features::computers::current(cx)
                 .and_then(|catalog| {
                     catalog
                         .other_device(&device)
@@ -259,18 +258,9 @@ impl FilesBrowser {
         let drawer_metrics = visuals::drawer();
         let t = cx.palette();
         let ty = theme::ty();
-        let (crumb_size, crumb_line) = self
-            .skin
-            .resolve_drawer()
-            .reading
-            .map(|reading| reading.at(theme::scale().index()))
-            .map_or((ty.left.content, ty.left.line_height), |d| {
-                (d.list_name, d.list_line_height)
-            });
         let tree_mode = view_mode == AdeFilesView::Tree;
         let colors = t.drawer_colors();
         let hover_bg = colors.hover;
-        let sep_color = colors.separator;
 
         let can_back = !tree_mode && self.nav.can_back();
         let can_fwd = !tree_mode && (self.nav.can_forward() || self.forward_file.is_some());
@@ -368,156 +358,23 @@ impl FilesBrowser {
         } else {
             self.nav.breadcrumbs()
         };
-        let collapsed = collapse_breadcrumbs(&root_name, &crumbs, 3);
-        let quiet_root = self.root_repeats_header(cx);
-
-        let mut trail = h_flex()
-            .id("ade-files-crumbs")
-            .debug_selector(|| "ade-files-crumbs".into())
-            .flex_1()
-            .min_w_0()
-            .ml(px(visuals::spacing().tight))
-            .overflow_hidden()
-            .items_center()
-            .gap(px(visuals::spacing().mark));
-
-        if !collapsed.hidden.is_empty() {
-            let hidden_ancestors = collapsed.hidden;
-            let host = cx.weak_entity();
-            let ellipsis_trigger = gpui_kit::base::Button::new("ade-files-crumb-ellipsis")
-                .debug_selector(|| "ade-files-crumb-ellipsis".into())
-                .h(px(drawer_metrics.controls.compact))
-                .px(px(visuals::spacing().compact))
-                .flex_none()
-                .rounded(px(visuals::corners().control))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(crumb_size))
-                .line_height(px(crumb_line))
-                .text_color(t.muted)
-                .cursor(theme::clickable_cursor())
-                .when(self.crumbs_menu_open, |d| d.bg(hover_bg).text_color(t.text))
-                .hover(move |s| s.bg(hover_bg).text_color(t.text))
-                .child("…");
-            let ellipsis_menu = PopoverMenu::new("ade-files-crumb-ellipsis-menu")
-                .anchor(Anchor::TopLeft)
-                .offset(px(visuals::spacing().tight))
-                .open(self.crumbs_menu_open)
-                .on_open_change({
-                    let host = host.clone();
-                    move |opened, _, cx| {
-                        let _ = host.update(cx, |s, cx| {
-                            if s.crumbs_menu_open != *opened {
-                                s.crumbs_menu_open = *opened;
-                                cx.notify();
-                            }
-                        });
+        let host = cx.weak_entity();
+        let trail = self.path_trail(
+            &root_name,
+            &crumbs,
+            PathSurface::Folder,
+            self.crumbs_menu_open,
+            cx,
+            move |action, cx| {
+                let _ = host.update(cx, |s, cx| match action {
+                    PathAction::Menu(open) => {
+                        s.crumbs_menu_open = open;
+                        cx.notify();
                     }
-                })
-                .trigger(ellipsis_trigger)
-                .menu(move |menu, _, _| {
-                    let mut menu = menu
-                        .variant(MenuVariant::SidebarAction)
-                        .min_w(px(drawer_metrics.widths.crumb_menu))
-                        .keyboard_navigation();
-                    for (label, path) in &hidden_ancestors {
-                        let host = host.clone();
-                        let path = path.clone();
-                        let selector = if path.as_os_str().is_empty() {
-                            "ade-files-crumb-menu:root".to_owned()
-                        } else {
-                            format!(
-                                "ade-files-crumb-menu:{}",
-                                super::state::selector_path(&path)
-                            )
-                        };
-                        menu = menu.item(
-                            MenuItem::new(label.clone())
-                                .selector(selector)
-                                .product_icon(ProductIcon::Folder)
-                                .on_click(move |_, cx| {
-                                    let _ = host.update(cx, |s, cx| {
-                                        s.crumbs_menu_open = false;
-                                        s.navigate_to(path.clone(), cx);
-                                    });
-                                }),
-                        );
-                    }
-                    menu
+                    PathAction::Folder(path) => s.navigate_to(path, cx),
                 });
-            trail = trail.child(ellipsis_menu).child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(crumb_size))
-                    .line_height(px(crumb_line))
-                    .text_color(sep_color)
-                    .child("›"),
-            );
-        }
-
-        let last_idx = collapsed.visible.len().saturating_sub(1);
-        for (idx, (label, path)) in collapsed.visible.into_iter().enumerate() {
-            if idx > 0 {
-                trail = trail.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(crumb_size))
-                        .line_height(px(crumb_line))
-                        .text_color(sep_color)
-                        .child("›"),
-                );
-            }
-            let is_here = idx == last_idx;
-            let is_root = path.as_os_str().is_empty();
-            let selector = if is_root {
-                "ade-files-crumb:root".to_owned()
-            } else {
-                format!("ade-files-crumb:{}", super::state::selector_path(&path))
-            };
-            let id = if is_root {
-                ElementId::Name("ade-files-crumb-root".into())
-            } else {
-                ElementId::NamedInteger("ade-files-crumb".into(), idx as u64)
-            };
-            let house = is_root && quiet_root;
-            let content = if house {
-                super::root_crumb_mark("ade-files-crumb-root", label, t.muted, t.text)
-            } else {
-                label.into_any_element()
-            };
-            trail = trail.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || selector.clone())
-                    .when(house, |d| d.group("ade-files-crumb-root"))
-                    .min_w(px(drawer_metrics.controls.compact))
-                    .when(is_here, |d| {
-                        d.flex_shrink_0().max_w(px(drawer_metrics.widths.file_name))
-                    })
-                    .when(!is_here, |d| {
-                        d.flex_shrink(1.).max_w(px(drawer_metrics.widths.crumb))
-                    })
-                    .truncate()
-                    .px(px(visuals::spacing().compact))
-                    .py(px(visuals::spacing().stroke))
-                    .rounded(px(visuals::corners().control))
-                    .text_size(px(crumb_size))
-                    .line_height(px(crumb_line))
-                    .font_weight(if is_here {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if is_here { t.text } else { t.muted })
-                    .cursor(theme::clickable_cursor())
-                    .hover(move |s| s.bg(hover_bg).text_color(t.text))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.navigate_to(path.clone(), cx);
-                    }))
-                    .child(content),
-            );
-        }
+            },
+        );
 
         let search_btn = || Self::search_button(cx.entity(), cx);
         let root = self.skin.root(Region::Files);

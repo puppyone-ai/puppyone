@@ -12,7 +12,7 @@ fn macos_service_names_match_upgrade_contract_verbatim() {
         "PuppyOne Cloud Git credential"
     );
     assert_eq!(
-        Namespace::HostDeviceKey.service_name(),
+        Namespace::ServerDeviceKey.service_name(),
         "PuppyOne Host Device Key"
     );
     assert_eq!(

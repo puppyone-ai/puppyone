@@ -9,17 +9,11 @@ import { parseArgs } from 'node:util';
 import { chatgptMask, navigationMask, raster, themedKnot } from './provider-marks/artwork.mjs';
 import { mobileCatalog } from './provider-marks/mobile.mjs';
 
-const { values: { check, 'cloud-web': cloud } } = parseArgs({
-  options: { check: { type: 'boolean' }, 'cloud-web': { type: 'string' } },
+const { values: { check } } = parseArgs({
+  options: { check: { type: 'boolean' } },
 });
 const root = resolve(import.meta.dirname, '..');
 const web = join(root, 'web');
-const targets = [web];
-if (cloud) {
-  const path = resolve(cloud);
-  if (!existsSync(join(path, 'features/ade/agentMarks.tsx'))) throw new Error('Expected the Cloud frontend directory');
-  targets.push(path);
-}
 const outputs = new Map();
 function emit(file, content) {
   const bytes = Buffer.from(content);
@@ -86,8 +80,10 @@ publish('public/assets/icons/agents/lobe-icons-license.txt', license);
 const json = value => JSON.stringify(value, null, 2) + '\n';
 publish('generated/provider-marks.json', json(catalog));
 mobileCatalog(catalog, png, mobile);
+// The app notification icon keeps its own artwork when the built-in Agent changes.
+const notification = new URL('./provider-marks/android-notification.svg', import.meta.url);
 mobile('mobile/android/app/src/main/res/drawable-nodpi/ic_stat_puppy.png',
-  png(catalog.marks[catalog.keys.hosted].navigation.light));
+  raster(notification.pathname, readFileSync(notification)));
 
 const webFiles = {};
 for (const [file, bytes] of outputs) {
@@ -96,11 +92,6 @@ for (const [file, bytes] of outputs) {
   webFiles[rel] = createHash('sha256').update(bytes).digest('hex');
 }
 publish('generated/provider-files.json', json(webFiles));
-if (cloud) {
-  for (const path of [...Object.keys(webFiles), 'generated/provider-files.json']) {
-    emit(join(targets[1], path), outputs.get(join(web, path)));
-  }
-}
 
 const stale = [];
 function checkExtras(folder, match = () => true) {
@@ -110,9 +101,7 @@ function checkExtras(folder, match = () => true) {
     if (file.isFile() && file.name !== '.DS_Store' && match(relative(folder, path).split(sep).join('/')) && !outputs.has(path)) stale.push(path);
   }
 }
-for (const dir of targets) {
-  for (const path of ['public/icons/agents', 'public/assets/icons/agents']) checkExtras(join(dir, path));
-}
+for (const path of ['public/icons/agents', 'public/assets/icons/agents']) checkExtras(join(web, path));
 checkExtras(join(root, 'mobile/ios/Shared/Marks.xcassets'), p => p.startsWith('agent-'));
 checkExtras(join(root, 'mobile/android/app/src/main/res'), p => /^drawable[^/]*\/(agent_|ic_stat_puppy\.)/.test(p));
 if (stale.length) throw new Error('Obsolete provider files. Review and remove:\n' + stale.join('\n'));

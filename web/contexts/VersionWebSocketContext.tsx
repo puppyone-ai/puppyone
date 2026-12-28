@@ -36,7 +36,7 @@ import {
   type VersionNotification,
   type VersionNotificationHandler,
   subscribeVersionNotifications,
-} from '@/lib/versionWebSocketClient';
+} from '@/client/application/repository/changes';
 
 interface VersionWebSocketContextValue {
   projectId: string;

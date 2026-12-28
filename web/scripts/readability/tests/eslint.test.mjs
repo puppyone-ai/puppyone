@@ -13,7 +13,7 @@ const mutation = [
   ...Array.from({ length: 805 }, (_, index) => `export const value${index} = ${index};`),
 ].join('\n');
 
-for (const source of ['frontend/lib/mutation.ts', 'packages/example/src/mutation.ts']) {
+for (const source of ['web/lib/mutation.ts', 'packages/example/src/mutation.ts']) {
   test(`all six rules reject new violations in ${source}`, t => {
     const path = fixture(t);
     write(path, source, mutation);
@@ -26,7 +26,7 @@ for (const source of ['frontend/lib/mutation.ts', 'packages/example/src/mutation
 
 test('native suppression allows the recorded count, rejects growth and requires pruning', t => {
   const path = fixture(t);
-  const source = 'frontend/lib/existing.ts';
+  const source = 'web/lib/existing.ts';
   const violation = 'export const first = true ? (false ? 1 : 2) : 3;';
   write(path, source, violation);
   assert.equal(gate(path, 'run-eslint', '--suppress-all').status, 0);
@@ -40,12 +40,12 @@ test('native suppression allows the recorded count, rejects growth and requires 
   assert.notEqual(stale.status, 0, stale.output);
   assert.match(stale.output, /prune-suppressions/);
   assert.equal(gate(path, 'run-eslint', '--prune-suppressions').status, 0);
-  assert.deepEqual(JSON.parse(readFileSync(`${path}/frontend/eslint-suppressions.json`, 'utf8')), {});
+  assert.deepEqual(JSON.parse(readFileSync(`${path}/web/eslint-suppressions.json`, 'utf8')), {});
 });
 
 test('existing React hook and Next rules remain enabled', t => {
   const path = fixture(t);
-  write(path, 'frontend/app/page.tsx', `
+  write(path, 'web/app/page.tsx', `
     import { useState } from 'react';
     export default function Page({ active }) {
       if (active) useState(0);

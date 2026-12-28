@@ -3,16 +3,17 @@
 use super::*;
 use crate::{
     app::command::Escape,
-    cloud::auth::model::Binding,
-    features::cloud::{account, services_client},
     ui::components::{Button, ButtonVariant, SurfaceFrame},
-    workspace::cloud::services::{Client, Error, Member},
 };
 use gpui_kit::base::{POPUP_PRIORITY, Positioner};
+use po_client::{
+    application::computers::cloud::management::{AccessList, Change, Management},
+    cloud_access::organizations::Member,
+};
 
 pub(super) struct AccessPanel {
     project: CloudEntry,
-    binding: Binding,
+    management: Management,
     at: Point<Pixels>,
     focus: FocusHandle,
     state: AccessState,
@@ -24,63 +25,24 @@ enum AccessState {
     Failed,
 }
 
-struct AccessList {
-    members: Vec<Member>,
-    candidates: Option<Vec<Member>>,
-    organization_wide: bool,
-}
-
-#[derive(Clone)]
-enum Change {
-    Grant(Member),
-    Remove(Member),
-}
-
-impl AccessList {
-    fn load(client: &Client, id: &str, org: Option<&str>, me: &str) -> Result<Self, Error> {
-        let project = client.project(id)?;
-        if !project.can("project.member.manage") {
-            return Err(Error::Invalid("project.member.manage"));
-        }
-        let members = client.project_members(id)?;
-        let organization_wide = project.visibility.as_deref() == Some("org");
-        let candidates = if organization_wide {
-            Some(Vec::new())
-        } else {
-            org.and_then(|org| client.members(org).ok())
-                .map(|mut list| {
-                    list.retain(|m| {
-                        m.user_id != me && !members.iter().any(|a| a.user_id == m.user_id)
-                    });
-                    list.sort_by_cached_key(|m| m.label().to_lowercase());
-                    list
-                })
-        };
-        Ok(Self {
-            members,
-            candidates,
-            organization_wide,
-        })
-    }
-}
-
 impl AgentSidebar {
     pub(super) fn open_access(
         &mut self,
         entry: &CloudEntry,
+        management: Management,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
-        let Some((_, binding)) = account::broker_and_binding(cx) else {
+        if self.catalog.read(cx).management(&entry.id, cx).as_ref() != Some(&management) {
             return;
-        };
+        }
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         self.access = Some(AccessPanel {
             project: entry.clone(),
-            binding,
+            management,
             at,
             focus,
             state: AccessState::Failed,
@@ -90,17 +52,13 @@ impl AgentSidebar {
 
     pub(super) fn access_current(&self, cx: &App) -> bool {
         self.access.as_ref().is_some_and(|panel| {
-            account::binding_is_current(cx, &panel.binding)
+            panel.management.can_manage_members()
                 && self
                     .catalog
                     .read(cx)
-                    .visible_projects(cx)
-                    .iter()
-                    .any(|entry| {
-                        entry.id == panel.project.id
-                            && entry.org == panel.project.org
-                            && entry.can_manage_members
-                    })
+                    .management(&panel.project.id, cx)
+                    .as_ref()
+                    == Some(&panel.management)
         })
     }
 
@@ -118,35 +76,19 @@ impl AgentSidebar {
             (_, true) | (AccessState::Loading(_), _) => return,
             _ => None,
         };
-        let Some(client) = services_client(cx) else {
-            panel.state = AccessState::Failed;
-            cx.notify();
-            return;
-        };
-        let id = panel.project.id.clone();
-        let org = panel.project.org.clone();
-        let binding = panel.binding.clone();
-        let user = binding.user.clone();
-        let request = cx.background_executor().spawn(async move {
-            match change {
-                Some(Change::Grant(person)) => {
-                    client.add_project_member(&id, &person.user_id, "editor")?
-                }
-                Some(Change::Remove(person)) => {
-                    client.remove_project_member(&id, &person.user_id)?
-                }
-                None => {}
-            }
-            AccessList::load(&client, &id, org.as_deref(), &user)
-        });
+        let management = panel.management.clone();
+        let worker = management.clone();
+        let request = cx
+            .background_executor()
+            .spawn(async move { worker.access(change) });
         // Dropping the panel cancels its completion, including on a fast reopen.
         panel.state = AccessState::Loading(cx.spawn(async move |this, cx| {
             let result = request.await;
             let _ = this.update(cx, |s, cx| {
-                if !account::binding_is_current(cx, &binding) {
-                    return;
-                }
-                if let Some(panel) = &mut s.access {
+                if s.access_current(cx)
+                    && let Some(panel) = &mut s.access
+                    && panel.management == management
+                {
                     panel.state = match result {
                         Ok(list) => AccessState::Ready(list, None),
                         Err(_) => AccessState::Failed,
@@ -306,20 +248,17 @@ impl AgentSidebar {
                         "viewer" => tr("native.space.role.viewer"),
                         _ => &m.role,
                     };
-                    let remove = (!list.organization_wide
-                        && m.user_id != panel.binding.user
-                        && matches!(m.role.as_str(), "editor" | "viewer"))
-                    .then(|| Change::Remove(m.clone()));
+                    let remove = list.may_remove(m).then(|| Change::Remove(m.clone()));
                     body = body.child(self.access_row(m, Some(role), remove, cx));
                 }
                 match &list.candidates {
-                    Some(list) if !list.is_empty() => {
+                    Some(candidates) if !candidates.is_empty() => {
                         body = body.child(caption(tr("puppytwo.computer.teammates")));
-                        for m in list {
+                        for m in candidates {
                             body = body.child(self.access_row(
                                 m,
                                 None,
-                                Some(Change::Grant(m.clone())),
+                                list.may_grant(m).then(|| Change::Grant(m.clone())),
                                 cx,
                             ));
                         }

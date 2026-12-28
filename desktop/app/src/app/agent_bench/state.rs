@@ -431,7 +431,7 @@ pub(super) struct LauncherPageState {
     pub members_trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Last rendered online Cloud members for this tab, kept briefly so
     /// switching back to `This Mac` fades the right-side user avatar out smoothly.
-    pub last_members: Vec<crate::workspace::cloud::presence::WorkbenchMemberPresence>,
+    pub last_members: Vec<po_client::cloud_access::presence::WorkbenchMemberPresence>,
     /// Generation bumped each time the right-side avatar group begins fading out.
     pub members_exit_gen: u64,
     /// Start instant of the active fade-out ghost (cleared once elapsed).

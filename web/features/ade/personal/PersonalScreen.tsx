@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ScreenSizeButton } from '../drawer/DrawerHeader';
 import { MousePointer2 } from 'lucide-react';
 import { useAdeI18n, type AdeMessageKey } from '../i18n';
-import { type Caller, hostSocket } from './identity';
-import { type Display, screenFailure, stages, viewer } from './screenViewer';
-import { HostSkeleton } from './HostSkeleton';
-import { bindScreenControl } from './screenControl';
+import {
+  openScreen, type Display, type ScreenControl, type ScreenMode as Mode, type ScreenTarget as Target, type Subscription,
+} from '@/client/application/screen/personal';
+import { screenFailure, stages } from './screenStatus';
+import { PersonalSkeleton } from './PersonalSkeleton';
 
 type Status = { label: AdeMessageKey; action?: 'play' | 'retry' } | null;
 
@@ -54,10 +55,8 @@ function useScreenSize() {
   return { surface, full, toggle };
 }
 
-type Mode = 'pending' | 'view' | 'ready' | 'active';
-
 function ControlButton({ mode, control }: {
-  mode: Mode; control: React.MutableRefObject<ReturnType<typeof bindScreenControl> | undefined>;
+  mode: Mode; control: React.MutableRefObject<ScreenControl | undefined>;
 }) {
   const { t } = useAdeI18n();
   if (mode === 'pending') return <span />;
@@ -74,106 +73,57 @@ function ControlButton({ mode, control }: {
   </button>;
 }
 
-export function PersonalScreen({ caller, registration }: { caller: Caller; registration: string }) {
+
+export function PersonalScreen(props: Target) {
+  return <ScreenGroup key={JSON.stringify([props.caller.owner, props.caller.clientId, props.registration])} {...props} />;
+}
+
+// Every preview gets a separate ticket and peer. Only the primary binds input.
+function useScreenDisplay({ caller, registration, allowControl }: Target, display: string, parent?: string) {
   const { t } = useAdeI18n();
   const video = useRef<HTMLVideoElement>(null);
-  const { surface, full, toggle } = useScreenSize();
-  const [display, choose] = useState('');
+  const pinned = useRef(display);
+  const [selected, setSelected] = useState(display);
+  const [subscription, setSubscription] = useState<Subscription>();
   const [displays, list] = useState<Display[]>([]);
   const [status, setStatus] = useState<Status>({ label: 'device.connecting' });
   const [attempt, retry] = useState(0);
-  const control = useRef<ReturnType<typeof bindScreenControl>>();
+  const control = useRef<ScreenControl>();
   const [mode, setMode] = useState<Mode>('pending');
   useEffect(() => {
     const controller = new AbortController();
-    const { signal } = controller;
-    const element = video.current!;
-    let timer: ReturnType<typeof setTimeout>;
-    let frame = 0;
-    let visible = false;
-    const stop = (label: AdeMessageKey) => {
-      if (signal.aborted) return;
-      setStatus({ label, action: 'retry' });
-      controller.abort();
-    };
-    const fail = (code: string) => stop(screenFailure(code));
-    let channel: RTCDataChannel | null | undefined;
-    const input = (next: typeof channel) => {
-      if (next === channel && control.current) return;
-      control.current?.dispose();
-      control.current = undefined;
-      channel = next;
-      if (signal.aborted) return;
-      if (!visible || !next) {
-        setMode(next === null ? 'view' : 'pending');
-        return;
-      }
-      control.current = bindScreenControl(element, next, enabled => setMode(enabled ? 'active' : 'ready'),
-        () => fail('closed'));
-      setMode('ready');
-    };
-    setMode('pending');
-    const stage = (key: keyof typeof stages) => {
-      if (signal.aborted || visible) return;
-      clearTimeout(timer);
-      const { label, error, wait } = stages[key];
-      setStatus({ label });
-      timer = setTimeout(() => stop(error), wait);
-    };
-    const playing = () => {
-      if (signal.aborted || !element.videoWidth) return;
-      clearTimeout(timer);
-      visible = true;
-      input(channel);
-      setStatus(null);
-    };
-    const blocked = () => {
-      clearTimeout(timer);
-      setStatus({ label: 'device.screenPlay', action: 'play' });
-    };
-    // Keep the element rendered while negotiating. A hidden autoplay video
-    // can stall in a background tab. Reveal only after a decoded frame.
-    if (element.requestVideoFrameCallback) frame = element.requestVideoFrameCallback(playing);
-    else element.onplaying = playing;
-    signal.addEventListener('abort', () => {
-      clearTimeout(timer);
-      if (frame) element.cancelVideoFrameCallback(frame);
-      element.onplaying = null;
-    }, { once: true });
-    stage('signaling');
-    void hostSocket(caller, 'screen', registration, signal).then(ws => {
-      if (signal.aborted) return;
-      const accept = viewer(ws, element, signal, display, { stage, fail, blocked, input });
-      ws.onclose = () => fail('closed');
-      let queue = Promise.resolve();
-      ws.onmessage = event => {
-        queue = queue.then(async () => {
-          const options = await accept(JSON.parse(event.data));
-          if (!signal.aborted && options) list(options);
-        }).catch(error => fail(error.message));
-      };
-    }).catch(() => fail('closed'));
+    openScreen({ caller, registration, allowControl }, video.current!, controller.signal, pinned.current, {
+      parent,
+      stage(key) {
+        if (key === 'signaling') setSubscription(undefined);
+        setStatus({ label: stages[key] });
+      },
+      fail: code => setStatus({ label: screenFailure(code), action: 'retry' }),
+      blocked: () => setStatus({ label: 'device.screenPlay', action: 'play' }),
+      playing: () => setStatus(null),
+      control(next, lease) {
+        control.current = lease;
+        setMode(next);
+      },
+      opened: setSubscription,
+      inventory(options, active) {
+        list(options);
+        if (active) {
+          pinned.current = active;
+          setSelected(active);
+        }
+      },
+    });
     return () => controller.abort();
-  }, [caller, registration, display, attempt]);
+  }, [caller, registration, allowControl, parent, attempt]);
 
-  return <div className="personal-video" ref={surface}>
-    <div className="ade-drawer-subbar">
-      <ControlButton mode={status ? 'pending' : mode} control={control} />
-      {displays.length > 1 && <select aria-label={t('device.display')}
-        value={displays.find(item => item.id === display)?.id || displays[0].id}
-        onChange={event => choose(event.target.value)}>
-        {displays.map(({ id }, index) => <option key={id} value={id}>{t('device.display')} {index + 1}</option>)}
-      </select>}
-      {(document.fullscreenEnabled || 'showPopover' in HTMLElement.prototype) &&
-        <ScreenSizeButton personal expanded={full} ready={!status} onToggle={() => void toggle()}
-          label={t(full ? 'device.screenExit' : 'device.screenFull')} />}
-    </div>
-    <div className="po-host-video-stage" data-mode={status ? 'pending' : mode}>
+  const stage = (
+    <div className="po-server-video-stage" data-mode={status ? 'pending' : mode}>
       <video ref={video} muted playsInline autoPlay tabIndex={-1}
         aria-label={t('dr.screen')} style={{ opacity: status ? 0 : 1 }} />
-      {!status && mode === 'ready' && <span className="po-host-control-hint">{t('device.screenControlHint')}</span>}
+      {!status && mode === 'ready' && <span className="po-server-control-hint">{t('device.screenControlHint')}</span>}
       {status && <div role="status" className="personal-center">
-        {!status.action && <HostSkeleton kind="screen" />}
+        {!status.action && <PersonalSkeleton kind="screen" />}
         {status.action !== 'play' && t(status.label)}
         {status.action && <button className="ade-inline-link" onClick={() => {
           if (status.action === 'play') void video.current?.play().catch(() => retry(n => n + 1));
@@ -181,5 +131,65 @@ export function PersonalScreen({ caller, registration }: { caller: Caller; regis
         }}>{t(status.action === 'play' ? 'device.screenPlay' : 'device.again')}</button>}
       </div>}
     </div>
+  );
+  return { stage, displays, selected, subscription, status, mode, control };
+}
+
+function Preview({ target, display, parent, index, choose }: {
+  target: Target; display: string; parent: string; index: number; choose: (id: string) => void;
+}) {
+  const { t } = useAdeI18n();
+  const { stage, status } = useScreenDisplay(target, display, parent);
+  return <div className="po-server-preview">
+    {stage}
+    {!status && <button type="button" className="po-server-focus-display"
+      aria-label={`${t('device.focusDisplay')} ${index + 1}`}
+      onClick={() => choose(display)} />}
+    <small>{t('device.display')} {index + 1} · {t('device.viewOnly')}</small>
   </div>;
+}
+
+function ScreenGroup(target: Target) {
+  const [display, choose] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  // Keep the fullscreen element mounted when replacing all peers.
+  const { surface, full, toggle } = useScreenSize();
+  return <div className="personal-video" ref={surface}>
+    <ScreenLayout key={display} target={target} {...{ display, choose, showAll, setShowAll, full, toggle }} />
+  </div>;
+}
+
+function ScreenLayout({ target, display, choose, showAll, setShowAll, full, toggle }: {
+  full: boolean; toggle: () => Promise<void>;
+  target: Target; display: string; choose: (id: string) => void;
+  showAll: boolean; setShowAll: React.Dispatch<React.SetStateAction<boolean>>;
+}) {
+  const { t } = useAdeI18n();
+  const { stage, displays, selected, subscription, status, mode, control } = useScreenDisplay(target, display);
+  const missing = !!selected && displays.length > 0 && !displays.some(d => d.id === selected);
+  const group = !status && subscription?.display === selected ? subscription : undefined;
+  const previews = showAll ? group?.previews ?? [] : [];
+  return <>
+    <div className="ade-drawer-subbar">
+      <ControlButton mode={status ? 'pending' : mode} control={control} />
+      {(displays.length > 1 || missing) && <select aria-label={t('device.display')}
+        value={missing ? '' : selected}
+        onChange={event => choose(event.target.value)}>
+        {missing && <option disabled value="">{t('device.chooseDisplay')}</option>}
+        {displays.map(({ id }, index) => <option key={id} value={id}>{t('device.display')} {index + 1}</option>)}
+      </select>}
+      {group && <button type="button" className="ade-screen-tb-btn"
+        aria-pressed={showAll} onClick={() => setShowAll(value => !value)}>
+        {t(showAll ? 'device.singleDisplay' : 'device.allDisplays')}
+      </button>}
+      {(document.fullscreenEnabled || 'showPopover' in HTMLElement.prototype) &&
+        <ScreenSizeButton personal expanded={full} ready={!status} onToggle={() => void toggle()}
+          label={t(full ? 'device.screenExit' : 'device.screenFull')} />}
+    </div>
+    <div className="po-server-displays" data-count={1 + previews.length}>
+      {stage}
+      {group && previews.map(id => <Preview key={group.id + ':' + id}
+        target={target} display={id} parent={group.id} choose={choose} index={displays.findIndex(d => d.id === id)} />)}
+    </div>
+  </>;
 }

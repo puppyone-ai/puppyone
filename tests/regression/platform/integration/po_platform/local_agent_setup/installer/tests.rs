@@ -819,7 +819,7 @@ fn the_artifact_http_policy_rejects_redirects_and_does_not_retain_response_cooki
     use std::process::{Command, Stdio};
     let dir = tempfile::tempdir().unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/activation-download-tls/server.py");
+        .join("../../../fixtures/activation-download-tls/server.py");
     let mut command = Command::new("python3");
     command
         .arg(fixture)

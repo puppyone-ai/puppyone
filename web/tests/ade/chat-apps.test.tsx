@@ -8,7 +8,7 @@ import {
   type ChatAppsApi,
   type ChatsOverview,
   type SlackChannels,
-} from '@/features/ade/chatApps/api';
+} from '@/client/application/agent/chatApps';
 import { ChatAddFlow, matchingChannels, seat, WAIT_MS } from '@/features/ade/chatApps/addFlow';
 import { AddToChatDialog } from '@/features/ade/chatApps/AddToChatDialog';
 import { SlackIntegration } from '@/features/ade/chatApps/SlackIntegration';
@@ -17,7 +17,7 @@ import { forgetPlatformsForTest, rememberPlatforms } from '@/features/ade/chatAp
 import { resetWorkspacePreferencesForTests, setAdeLanguage } from '@/lib/workspacePreferences';
 
 const api = vi.hoisted(() => ({ raw: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: api.raw }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: api.raw }));
 
 const SLACK_WS = { id: 'w1', platform: 'slack', display_name: 'Acme', status: 'active', linked_me: true } as const;
 
@@ -104,7 +104,7 @@ describe('chat apps API (desktop workspace/cloud/chat_apps.rs)', () => {
 
   it('binds a Slack channel with the chosen rule and the window language', async () => {
     api.raw.mockResolvedValueOnce(chat());
-    const { chatAppsApi } = await import('@/features/ade/chatApps/api');
+    const { chatAppsApi } = await import('@/client/application/agent/chatApps');
     await chatAppsApi.bind('p1', 'w1', 'C1', 'members', 'zh-CN');
     expect(api.raw).toHaveBeenCalledWith('/api/v1/projects/p1/chat-apps/conversations', {
       method: 'POST',

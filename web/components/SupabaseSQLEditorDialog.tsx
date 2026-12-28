@@ -1,14 +1,14 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useEntrypointRequestContext } from '../lib/hooks/useEntrypointRequestContext';
+import { useEntrypointRequestContext } from '../hooks/useEntrypointRequestContext';
 import {
   listImportDatabaseTables,
   previewImportDatabaseTable,
   saveImportDatabaseTable,
   type ImportDatabaseTable,
   type ImportDatabasePreview,
-} from '../lib/importDatabaseApi';
+} from '../client/application/imports/database';
 import { Dots, PageLoading } from './loading';
 import { ActivityIconButton } from './ActivityIconButton';
 

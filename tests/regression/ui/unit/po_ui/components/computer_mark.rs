@@ -3,8 +3,8 @@ use super::{
     ShapeLayer, build_shape_layers,
 };
 use crate::theme;
-use crate::workspace::cloud::livery::{LiveryFamily, resolve_machine_livery};
 use gpui::{Point, point, px};
+use po_client::cloud_access::livery::{LiveryFamily, resolve_machine_livery};
 use std::collections::HashSet;
 
 #[test]

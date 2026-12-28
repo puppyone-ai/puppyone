@@ -2,7 +2,7 @@
 //! pane menu, running its entries, and find routing.
 use super::DocumentEditor;
 use crate::{
-    documents::{ClientMessage, HostMessage},
+    documents::{ClientMessage, ServerMessage},
     file_bench::{
         viewers::markdown::MarkdownExtension,
         workbench::{
@@ -58,7 +58,7 @@ fn setup_with<'a>(
         .detach()
     });
     view.update(cx, |v, _| v.set_workspace(workspace));
-    let open = HostMessage::Open {
+    let open = ServerMessage::Open {
         id: id.into(),
         name: name.into(),
         text: text.into(),
@@ -173,7 +173,7 @@ fn csv_pane_menu_stays_scoped_to_clicked_pane_across_two_csv_panes(cx: &mut Test
         })
         .detach();
     });
-    let open_right = HostMessage::Open {
+    let open_right = ServerMessage::Open {
         id: "csv-pane-right".into(),
         name: "right.csv".into(),
         text: "Name,Score\nAda,1\n".into(),
@@ -412,7 +412,7 @@ fn a_snapshot_waits_for_the_composition_and_resumes_when_it_ends(cx: &mut TestAp
         dirty(&messages).is_empty(),
         "provisional text is not reported"
     );
-    let snapshot = HostMessage::Snapshot {
+    let snapshot = ServerMessage::Snapshot {
         request: 7,
         freeze: true,
     };
@@ -447,7 +447,7 @@ fn a_snapshot_waits_for_the_composition_and_resumes_when_it_ends(cx: &mut TestAp
 #[gpui::test]
 fn the_registry_picks_each_documents_surface(cx: &mut TestAppContext) {
     let (view, messages, cx) = setup(cx, "notes.md", "# Title\n");
-    let open = |view: &Entity<DocumentEditor>, cx: &mut VisualTestContext, message: HostMessage| {
+    let open = |view: &Entity<DocumentEditor>, cx: &mut VisualTestContext, message: ServerMessage| {
         view.update_in(cx, |v, w, cx| v.receive(&message, w, cx))
     };
     view.update(cx, |v, _| {
@@ -458,7 +458,7 @@ fn the_registry_picks_each_documents_surface(cx: &mut TestAppContext) {
     let replies = open(
         &view,
         cx,
-        HostMessage::OpenResource {
+        ServerMessage::OpenResource {
             id: "img".into(),
             name: "assets/logo.png".into(),
             path: crate::workspace::testing::preview("logo.png"),
@@ -478,7 +478,7 @@ fn the_registry_picks_each_documents_surface(cx: &mut TestAppContext) {
     let replies = open(
         &view,
         cx,
-        HostMessage::Snapshot {
+        ServerMessage::Snapshot {
             request: 3,
             freeze: true,
         },
@@ -488,7 +488,7 @@ fn the_registry_picks_each_documents_surface(cx: &mut TestAppContext) {
     open(
         &view,
         cx,
-        HostMessage::OpenResource {
+        ServerMessage::OpenResource {
             id: "bin".into(),
             name: "model.qqqq".into(),
             path: crate::workspace::testing::preview("model.qqqq"),
@@ -503,7 +503,7 @@ fn the_registry_picks_each_documents_surface(cx: &mut TestAppContext) {
     open(
         &view,
         cx,
-        HostMessage::OpenResource {
+        ServerMessage::OpenResource {
             id: "pdf".into(),
             name: "paper.pdf".into(),
             path: crate::workspace::testing::preview("paper.pdf"),
@@ -516,7 +516,7 @@ fn the_registry_picks_each_documents_surface(cx: &mut TestAppContext) {
     open(
         &view,
         cx,
-        HostMessage::Open {
+        ServerMessage::Open {
             id: "rs".into(),
             name: "src/main.rs".into(),
             text: "fn main() {}\n".into(),
@@ -557,7 +557,7 @@ fn code_snapshot_defers_during_ime_and_freezes_until_thawed(cx: &mut TestAppCont
         e.replace_and_mark_text_in_range(None, "ni", Some(2..2), w, cx)
     });
     cx.run_until_parked();
-    let snapshot = HostMessage::Snapshot {
+    let snapshot = ServerMessage::Snapshot {
         request: 21,
         freeze: true,
     };
@@ -588,7 +588,7 @@ fn code_snapshot_defers_during_ime_and_freezes_until_thawed(cx: &mut TestAppCont
         e.replace_text_in_range(None, "blocked", w, cx)
     });
     view.update(cx, |v, cx| assert_eq!(v.text(cx).as_deref(), Some("ni")));
-    view.update_in(cx, |v, w, cx| v.receive(&HostMessage::Thaw, w, cx));
+    view.update_in(cx, |v, w, cx| v.receive(&ServerMessage::Thaw, w, cx));
     editor.update_in(cx, |e, w, cx| e.replace_text_in_range(None, "好", w, cx));
     cx.run_until_parked();
     view.update(cx, |v, cx| assert_eq!(v.text(cx).as_deref(), Some("ni好")));
@@ -639,7 +639,7 @@ fn installed_packs_render_placeholder_documents_through_the_host_port(cx: &mut T
     use crate::file_bench::registry::packs::{ExtensionHost, Snapshot, route::tests::pack};
     let (view, _, cx) = setup(cx, "notes.md", "# Title\n");
     let open = |view: &Entity<DocumentEditor>, cx: &mut VisualTestContext, id: &str, name: &str| {
-        let message = HostMessage::OpenResource {
+        let message = ServerMessage::OpenResource {
             id: id.into(),
             name: name.into(),
             path: crate::workspace::testing::preview(name),
@@ -677,7 +677,7 @@ fn installed_packs_render_placeholder_documents_through_the_host_port(cx: &mut T
     let models = crate::file_bench::document_session::models::DocumentModels::default();
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::Context {
+            &ServerMessage::Context {
                 id: "2".into(),
                 context: crate::file_bench::registry::DocumentContext {
                     source_kind: crate::file_bench::registry::SourceKind::Local,
@@ -694,7 +694,7 @@ fn installed_packs_render_placeholder_documents_through_the_host_port(cx: &mut T
     // A preset viewer always wins.
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::Open {
+            &ServerMessage::Open {
                 id: "3".into(),
                 name: "readme.md".into(),
                 text: "# x\n".into(),
@@ -729,7 +729,7 @@ fn json_shows_formatted_but_saves_only_after_an_edit(cx: &mut TestAppContext) {
     let snapshot = |view: &Entity<DocumentEditor>, cx: &mut VisualTestContext, request| {
         view.update_in(cx, |v, w, cx| {
             v.receive(
-                &HostMessage::Snapshot {
+                &ServerMessage::Snapshot {
                     request,
                     freeze: false,
                 },
@@ -751,7 +751,7 @@ fn json_shows_formatted_but_saves_only_after_an_edit(cx: &mut TestAppContext) {
     // The same document re-sent (after a save elsewhere) keeps the view.
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::Open {
+            &ServerMessage::Open {
                 id: "doc-1".into(),
                 name: "data/sample.json".into(),
                 text: raw.into(),
@@ -1011,7 +1011,7 @@ fn a_new_extension_moves_the_working_copy_to_its_viewer(cx: &mut TestAppContext)
     // Same viewer (plain text to TypeScript): surface and history stay.
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::Rebind {
+            &ServerMessage::Rebind {
                 id: "doc-1".into(),
                 name: "notes/draft.ts".into(),
                 resource: None,
@@ -1033,7 +1033,7 @@ fn a_new_extension_moves_the_working_copy_to_its_viewer(cx: &mut TestAppContext)
     // Markdown: its own viewer over the unsaved text, still dirty.
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::Rebind {
+            &ServerMessage::Rebind {
                 id: "doc-1".into(),
                 name: "notes/draft.md".into(),
                 resource: None,
@@ -1065,7 +1065,7 @@ fn rebind_to_json_viewer_normalizes_display_and_preserves_raw_until_edited(
     let (view, _, cx) = setup(cx, "notes/raw.txt", raw);
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::Rebind {
+            &ServerMessage::Rebind {
                 id: "doc-1".into(),
                 name: "notes/raw.json".into(),
                 resource: None,
@@ -1094,7 +1094,7 @@ fn mixed_line_ending_policy_freezes_editor_shows_banner_and_emits_normalize(
     let (view, messages, cx) = setup(cx, "notes/mixed.md", "one\ntwo\n");
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::Policy {
+            &ServerMessage::Policy {
                 id: "doc-1".into(),
                 lossy_readonly: false,
                 requires_line_ending_normalization: true,
@@ -1134,7 +1134,7 @@ fn mixed_line_ending_policy_freezes_editor_shows_banner_and_emits_normalize(
     // Receiving thawed Policy unlocks editing and hides the banner.
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::Policy {
+            &ServerMessage::Policy {
                 id: "doc-1".into(),
                 lossy_readonly: false,
                 requires_line_ending_normalization: false,
@@ -1174,10 +1174,10 @@ fn external_minimal_diff_reconcile_is_undoable_to_prior_draft(cx: &mut TestAppCo
     view.update(cx, |v, cx| {
         assert_eq!(v.text(cx).as_deref(), Some("mine line1\nline2\n"));
     });
-    // Disk overwrite arrives via HostMessage::Open { external: true }.
+    // Disk overwrite arrives via ServerMessage::Open { external: true }.
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::Open {
+            &ServerMessage::Open {
                 id: "doc-1".into(),
                 name: "notes.md".into(),
                 text: "disk line1\nline2\n".into(),
@@ -1192,10 +1192,10 @@ fn external_minimal_diff_reconcile_is_undoable_to_prior_draft(cx: &mut TestAppCo
     view.update(cx, |v, cx| {
         assert_eq!(v.text(cx).as_deref(), Some("disk line1\nline2\n"));
     });
-    // Pressing Undo (`HostMessage::History { redo: false }`) restores "mine line1\nline2\n"!
+    // Pressing Undo (`ServerMessage::History { redo: false }`) restores "mine line1\nline2\n"!
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::History {
+            &ServerMessage::History {
                 id: "doc-1".into(),
                 redo: false,
             },
@@ -1223,7 +1223,7 @@ fn rg02_rg03_oversized_opens_in_pane_card_and_large_text_locks_readonly_banner(
     let (view, _, cx) = setup_with(cx, "doc-over", Some(ws), "notes.md", "hi");
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::Oversized {
+            &ServerMessage::Oversized {
                 id: "over-local".into(),
                 name: "giant.pdf".into(),
                 size_bytes: 700 * 1024 * 1024,
@@ -1258,7 +1258,7 @@ fn rg02_rg03_oversized_opens_in_pane_card_and_large_text_locks_readonly_banner(
     view.update_in(cx, |v, w, cx| {
         v.set_workspace(Some(cloud_ws));
         v.receive(
-            &HostMessage::Context {
+            &ServerMessage::Context {
                 id: "over-cloud".into(),
                 context: crate::file_bench::registry::DocumentContext {
                     source_kind: crate::file_bench::registry::SourceKind::Cloud,
@@ -1269,7 +1269,7 @@ fn rg02_rg03_oversized_opens_in_pane_card_and_large_text_locks_readonly_banner(
             cx,
         );
         v.receive(
-            &HostMessage::Oversized {
+            &ServerMessage::Oversized {
                 id: "over-cloud".into(),
                 name: "cloud-video.mp4".into(),
                 size_bytes: 3 * 1024 * 1024 * 1024,
@@ -1298,7 +1298,7 @@ fn rg02_rg03_oversized_opens_in_pane_card_and_large_text_locks_readonly_banner(
     view.update_in(cx, |v, w, cx| {
         v.set_workspace(None);
         v.receive(
-            &HostMessage::Open {
+            &ServerMessage::Open {
                 id: "large-txt".into(),
                 name: "trace.md".into(),
                 text: "bounded read-only log\n".into(),
@@ -1309,7 +1309,7 @@ fn rg02_rg03_oversized_opens_in_pane_card_and_large_text_locks_readonly_banner(
             cx,
         );
         v.receive(
-            &HostMessage::ReadOnlyLarge {
+            &ServerMessage::ReadOnlyLarge {
                 id: "large-txt".into(),
                 size_bytes: 20 * 1024 * 1024,
                 edit_limit_bytes: 16 * 1024 * 1024,
@@ -1350,7 +1350,7 @@ fn an_unknown_document_stays_on_the_honest_placeholder(cx: &mut TestAppContext) 
     let (view, _, cx) = setup(cx, "notes.md", "# hi\n");
     view.update_in(cx, |v, w, cx| {
         v.receive(
-            &HostMessage::Context {
+            &ServerMessage::Context {
                 id: "glb".into(),
                 context: crate::file_bench::registry::DocumentContext {
                     source_kind: crate::file_bench::registry::SourceKind::Local,
@@ -1361,7 +1361,7 @@ fn an_unknown_document_stays_on_the_honest_placeholder(cx: &mut TestAppContext) 
             cx,
         );
         v.receive(
-            &HostMessage::OpenResource {
+            &ServerMessage::OpenResource {
                 id: "glb".into(),
                 name: "assets/scene.glb".into(),
                 path: crate::workspace::testing::preview("scene.glb"),
@@ -1418,7 +1418,7 @@ fn rg10_rg11_instance_context_drops_on_close_and_cloud_source_blocks_external_pa
         std::sync::Arc::new(|_| Some(vec![1, 2, 3]));
     assert_eq!(std::sync::Arc::strong_count(&reader_arc), 1);
 
-    let ctx_msg = HostMessage::Context {
+    let ctx_msg = ServerMessage::Context {
         id: "ctx-doc".into(),
         context: DocumentContext {
             folder: None,
@@ -1437,7 +1437,7 @@ fn rg10_rg11_instance_context_drops_on_close_and_cloud_source_blocks_external_pa
     view.update_in(cx, |v, w, cx| {
         v.receive(&ctx_msg, w, cx);
         v.receive(
-            &HostMessage::Open {
+            &ServerMessage::Open {
                 id: "ctx-doc".into(),
                 name: "sub/doc.md".into(),
                 text: "![img](a.png)\n".into(),
@@ -1452,9 +1452,9 @@ fn rg10_rg11_instance_context_drops_on_close_and_cloud_source_blocks_external_pa
     // Held by active_context + MarkdownExtension on the open surface (> 1).
     assert!(std::sync::Arc::strong_count(&reader_arc) >= 2);
 
-    // Closing the document (`HostMessage::Clear`) deterministically drops all references!
+    // Closing the document (`ServerMessage::Clear`) deterministically drops all references!
     view.update_in(cx, |v, w, cx| {
-        v.receive(&HostMessage::Clear, w, cx);
+        v.receive(&ServerMessage::Clear, w, cx);
     });
     cx.run_until_parked();
     assert_eq!(
@@ -1488,7 +1488,7 @@ fn rg10_rg11_instance_context_drops_on_close_and_cloud_source_blocks_external_pa
             }),
         }));
         v.receive(
-            &HostMessage::OpenResource {
+            &ServerMessage::OpenResource {
                 id: "cloud-glb".into(),
                 name: "scene.glb".into(),
                 path: cloud_res,
@@ -1812,7 +1812,7 @@ fn opening_markdown_in_host_avoids_frame_one_renotify_and_uses_content_language(
     });
 
     let (view, cx) = cx.add_window_view(|_, cx| DocumentEditor::new(cx));
-    let open = HostMessage::Open {
+    let open = ServerMessage::Open {
         id: "md-first-frame".into(),
         name: "notes.md".into(),
         text: "# 架构笔记\n\n- 用户访谈集齐十个\n- 修复首帧跳动问题\n".into(),
@@ -2000,7 +2000,7 @@ fn image_surface_survives_host_gate_toggles_without_faulting(cx: &mut TestAppCon
     let resource = ws.resource(std::path::Path::new("logo.png")).unwrap();
 
     let (view, _messages, cx) = setup_with(cx, "doc-init", Some(ws.clone()), "init.txt", "");
-    let open_img = HostMessage::OpenResource {
+    let open_img = ServerMessage::OpenResource {
         id: "img-gate".into(),
         name: "logo.png".into(),
         path: resource,
@@ -2050,7 +2050,7 @@ fn host_gate_toggles_pause_and_resume_animated_image_surface(cx: &mut TestAppCon
         w.activate_window();
         cx.set_reduce_motion(false);
     });
-    let open_gif = HostMessage::OpenResource {
+    let open_gif = ServerMessage::OpenResource {
         id: "gif-gate".into(),
         name: "spin.gif".into(),
         path: resource,

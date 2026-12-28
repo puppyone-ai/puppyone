@@ -8,16 +8,16 @@
  * 1498-1505, 1622-1653, 1671-1694, 1994-2000 in the legacy file).
  */
 
-import type { AccessSurface } from '@/lib/repoApi';
+import type { AccessSurface } from '@/client/application/access/repository';
 import {
   getAccessProviderFixedTypeLine,
   getAccessProviderGroup,
   getAccessProviderLabel,
   getAccessProviderTypeLineLabel,
   isGitRemoteProvider,
-} from '@/lib/accessProviderRegistry';
-import type { NodeInfo } from '@/lib/contentTreeApi';
-import { accessPointProfileSlug } from '@/lib/accessPointCliPrompt';
+} from '@/client/application/access/providers';
+import type { NodeInfo } from '@/client/application/repository/published';
+import { accessPointProfileSlug } from '@/client/application/access/cli';
 import {
   type ConnectorGroupKey,
 } from '@/features/access/lib/constants';
@@ -56,10 +56,7 @@ export function timeAgo(iso: string | null): string {
   return `${Math.floor(secs / 86400)}d ago`;
 }
 
-export function getApiBase(): string {
-  if (globalThis.window === undefined) return process.env.NEXT_PUBLIC_API_URL || '';
-  return process.env.NEXT_PUBLIC_API_URL || globalThis.location.origin;
-}
+export { getApiBase } from '@/client/application/access/links';
 
 export function scopePathToDataUrl(projectId: string, scopePath: string): string {
   const segments = scopePath.split('/').filter(Boolean);

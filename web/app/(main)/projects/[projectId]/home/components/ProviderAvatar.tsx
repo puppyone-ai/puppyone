@@ -1,10 +1,10 @@
 'use client';
 
-import { useConnectorSpecs } from '@/lib/hooks/useData';
+import { useImportProviders } from '@/lib/hooks/useData';
 import {
   getAccessProviderLabel,
   normalizeConnectorProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { resolveProviderIconUrl } from '@/lib/providerIcons';
 import { PROVIDER_COLORS } from '../lib/constants';
 import { parseAgentIcon } from '../lib/format';
@@ -20,7 +20,7 @@ export function ProviderAvatar({
   size?: number;
   icon?: string | null;
 }) {
-  const { specs } = useConnectorSpecs();
+  const { specs } = useImportProviders();
 
   if (provider === 'agent') {
     return (

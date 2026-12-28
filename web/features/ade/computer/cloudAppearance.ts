@@ -8,7 +8,7 @@
  * the desktop's deterministic look from `blake3(project_id)`, so both apps
  * draw them the same without writing anything.
  */
-import type { ProjectAppearance } from '@/lib/projectsApi';
+import type { ProjectAppearance } from '@/client/application/projects/catalog';
 import { isLiveryFamily, resolveSpaceLivery } from '../livery/liveryEngine';
 import type { ComputerBanner, ComputerIdentity, ComputerShape } from '../types';
 import { blake3Short } from './blake3';

@@ -15,7 +15,7 @@ fn a_linked_folder_opens_its_cloud_project_in_the_same_window(cx: &mut TestAppCo
     // The opening is held until the Header has been read while it opens.
     let hold = std::sync::Arc::new(AtomicBool::new(false));
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new({
+    let responder: po_client::cloud_access::account::Responder = std::sync::Arc::new({
         let hold = hold.clone();
         move |request| {
             while hold.load(Ordering::SeqCst) && request.path.contains("/workbench") {
@@ -103,7 +103,7 @@ fn a_linked_folder_opens_its_cloud_project_in_the_same_window(cx: &mut TestAppCo
 fn signing_out_revokes_the_hosted_selection_and_returns_home(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(cloud_project_responder());
+        po_client::cloud_access::account::responding_account_fixture(cloud_project_responder());
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -163,8 +163,9 @@ fn revoking_a_hosted_project_in_ade_does_not_open_ide_home(cx: &mut TestAppConte
             p.state.first_run_sign_in_completed = true;
         });
     });
-    let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(
+        with_catalog(cloud_project_responder()),
+    );
     let account =
         cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "signed in", &|_, cx| {
@@ -193,13 +194,13 @@ fn revoking_a_hosted_project_in_ade_does_not_open_ide_home(cx: &mut TestAppConte
 fn turning_cloud_off_cancels_an_opening_in_flight(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     // A responder that never answers the root read keeps the opening going.
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(|request| {
+    let responder: po_client::cloud_access::account::Responder = std::sync::Arc::new(|request| {
         if request.path.ends_with("/workbench/files") {
             std::thread::sleep(std::time::Duration::from_millis(400));
         }
         cloud_project_responder()(request)
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -238,14 +239,16 @@ fn the_same_cloud_target_joins_its_pending_opening(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     let roots = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = roots.clone();
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
-        if request.path.ends_with("/repository-context") {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            std::thread::sleep(std::time::Duration::from_millis(150));
-        }
-        cloud_project_responder()(request)
-    });
-    let (broker, browser, _) = crate::cloud::auth::responding_live_account_fixture(responder);
+    let responder: po_client::cloud_access::account::Responder =
+        std::sync::Arc::new(move |request| {
+            if request.path.ends_with("/repository-context") {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+            cloud_project_responder()(request)
+        });
+    let (broker, browser, _) =
+        po_client::cloud_access::account::responding_live_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -288,13 +291,14 @@ fn a_project_that_keeps_losing_its_lease_reopens_once_then_offers_retry(cx: &mut
     // as the Project is open.
     let roots = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = roots.clone();
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
-        if request.path.ends_with("/repository-context") {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }
-        cloud_project_responder()(request)
-    });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let responder: po_client::cloud_access::account::Responder =
+        std::sync::Arc::new(move |request| {
+            if request.path.ends_with("/repository-context") {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            cloud_project_responder()(request)
+        });
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -396,7 +400,7 @@ fn opening_a_retained_computer_refused_for_hours_shows_billing_instead_of_recove
         }
         Ok(reply)
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -427,14 +431,14 @@ fn a_quiet_reopen_refused_for_hours_offers_review_without_waking_again(cx: &mut 
     let starts = Arc::new(AtomicUsize::new(0));
     let calls = starts.clone();
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+    let responder: po_client::cloud_access::account::Responder = Arc::new(move |request| {
         if request.path.ends_with("/projects/") {
             return Ok(serde_json::json!({"code":0,"data":[{
-                "id":"project-a", "org_id":"org-a", "name":"Cloud", "updated_at":"2026-10-01T00:00:00Z"
+                "id":"project-a", "org_id":"org-personal", "name":"Cloud", "updated_at":"2026-10-01T00:00:00Z"
             }]}));
         }
         if request.path.ends_with("/workbench") && calls.fetch_add(1, Ordering::SeqCst) > 0 {
-            return Err(crate::cloud::auth::Error::Response(
+            return Err(po_client::cloud_access::account::Error::Response(
                 402,
                 Some("workbench_hours_exhausted"),
                 Default::default(),
@@ -443,7 +447,7 @@ fn a_quiet_reopen_refused_for_hours_offers_review_without_waking_again(cx: &mut 
         base(request)
     });
     // The fixture has no event stream: the first lease ends immediately.
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -486,7 +490,7 @@ fn a_replaced_workspace_reopens_quietly_and_keeps_its_document(cx: &mut TestAppC
     use std::sync::atomic::{AtomicUsize, Ordering};
     let (view, cx) = setup(cx);
     let roots = std::sync::Arc::new(AtomicUsize::new(0));
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new({
+    let responder: po_client::cloud_access::account::Responder = std::sync::Arc::new({
         let roots = roots.clone();
         move |request| {
             let path = request.path.as_str();
@@ -499,7 +503,8 @@ fn a_replaced_workspace_reopens_quietly_and_keeps_its_document(cx: &mut TestAppC
             cloud_project_responder()(request)
         }
     });
-    let (broker, browser, replace) = crate::cloud::auth::responding_live_account_fixture(responder);
+    let (broker, browser, replace) =
+        po_client::cloud_access::account::responding_live_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -558,7 +563,7 @@ fn a_file_asked_for_while_reconnecting_opens_once_the_project_is_back(cx: &mut T
     let (view, cx) = setup(cx);
     // The reopen is held until the file has been asked for.
     let hold = std::sync::Arc::new(AtomicBool::new(false));
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new({
+    let responder: po_client::cloud_access::account::Responder = std::sync::Arc::new({
         let hold = hold.clone();
         move |request| {
             let path = request.path.as_str();
@@ -573,7 +578,8 @@ fn a_file_asked_for_while_reconnecting_opens_once_the_project_is_back(cx: &mut T
             cloud_project_responder()(request)
         }
     });
-    let (broker, browser, replace) = crate::cloud::auth::responding_live_account_fixture(responder);
+    let (broker, browser, replace) =
+        po_client::cloud_access::account::responding_live_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -617,19 +623,21 @@ fn a_failed_opening_offers_its_recovery_and_retry_repeats_that_opening(cx: &mut 
     let (view, cx) = setup(cx);
     let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = attempts.clone();
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
-        if request.path.ends_with("/repository-context")
-            && counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
-        {
-            return Err(crate::cloud::auth::Error::Response(
-                503,
-                None,
-                Default::default(),
-            ));
-        }
-        cloud_project_responder()(request)
-    });
-    let (broker, browser, _) = crate::cloud::auth::responding_live_account_fixture(responder);
+    let responder: po_client::cloud_access::account::Responder =
+        std::sync::Arc::new(move |request| {
+            if request.path.ends_with("/repository-context")
+                && counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+            {
+                return Err(po_client::cloud_access::account::Error::Response(
+                    503,
+                    None,
+                    Default::default(),
+                ));
+            }
+            cloud_project_responder()(request)
+        });
+    let (broker, browser, _) =
+        po_client::cloud_access::account::responding_live_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -677,7 +685,7 @@ fn a_failed_opening_offers_its_recovery_and_retry_repeats_that_opening(cx: &mut 
         assert_eq!(failure.status, Some(503));
         assert!(matches!(
             failure.recovery,
-            crate::workspace::cloud::opening::Recovery::Retry
+            po_client::cloud_access::opening::Recovery::Retry
         ));
         cx.notify();
     });
@@ -713,15 +721,16 @@ fn a_vanished_cloud_projects_link_is_ended_from_its_notice(cx: &mut TestAppConte
     git(&["remote", "add", "puppyone", url]);
     let authorizations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = authorizations.clone();
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
-        if request.path.ends_with("/repository-context") {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            return Err(crate::cloud::auth::Error::Http(404));
-        }
-        cloud_project_responder()(request)
-    });
+    let responder: po_client::cloud_access::account::Responder =
+        std::sync::Arc::new(move |request| {
+            if request.path.ends_with("/repository-context") {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return Err(po_client::cloud_access::account::Error::Http(404));
+            }
+            cloud_project_responder()(request)
+        });
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -762,7 +771,7 @@ fn a_vanished_cloud_projects_link_is_ended_from_its_notice(cx: &mut TestAppConte
     settle(&view, cx, "the missing association", &|s, cx| {
         matches!(
             s.cloud.read(cx).repository.read(cx).context,
-            crate::workspace::cloud::repository::Context::NotFound { .. }
+            po_client::cloud_access::repository::Context::NotFound { .. }
         )
     });
     // The place states the missing link; it can be ended instead.
@@ -782,8 +791,8 @@ fn a_vanished_cloud_projects_link_is_ended_from_its_notice(cx: &mut TestAppConte
     view.read_with(cx, |s, cx| {
         assert!(s.has_dialog("CloudDisconnect", cx));
         assert_eq!(
-            s.cloud.read(cx).disconnect.as_ref().map(|d| d.url.as_str()),
-            Some(url)
+            s.cloud.read(cx).disconnect.as_ref().map(|d| d.review.clone()),
+            po_client::application::workspace::publication::ReviewedLink::read(&root)
         );
     });
     // A connection that changed after it was reviewed is not ended: the
@@ -812,7 +821,7 @@ fn a_vanished_cloud_projects_link_is_ended_from_its_notice(cx: &mut TestAppConte
     settle(&view, cx, "the local detach", &|s, cx| {
         matches!(
             s.cloud.read(cx).repository.read(cx).context,
-            crate::workspace::cloud::repository::Context::LocalOnly
+            po_client::cloud_access::repository::Context::LocalOnly
         ) && !s.has_dialog("CloudDisconnect", cx)
     });
     // Only the folder's Git connection went; the files stay.
@@ -830,14 +839,14 @@ fn a_refused_association_leaves_the_account_catalog_usable(cx: &mut TestAppConte
     let base = cloud_project_responder();
     let responder = with_catalog(std::sync::Arc::new(move |request| {
         if request.path.ends_with("/repository-context") {
-            return Err(crate::cloud::auth::Error::Http(403));
+            return Err(po_client::cloud_access::account::Error::Http(403));
         }
         base(request)
     }));
     let (view, cx, Linked { root, _temp, .. }) = linked_checkout(cx, responder);
     settle_cloud(&view, cx, "the refusal", &|s, cx| {
         s.cloud.read(cx).repository.read(cx).context
-            == crate::workspace::cloud::repository::Context::NotAuthorized
+            == po_client::cloud_access::repository::Context::NotAuthorized
     });
     // The catalog still loads and lists the Cloud Project (merged by the
     // checkout's trusted locator, not by the refused authorization).
@@ -853,7 +862,7 @@ fn a_refused_association_leaves_the_account_catalog_usable(cx: &mut TestAppConte
         assert_eq!(
             s.cloud.read(cx).catalog.read(cx).state,
             crate::features::cloud::CatalogState::Ready(vec![
-                crate::workspace::cloud::catalog::CloudEntry {
+                po_client::cloud_access::catalog::CloudEntry {
                     id: "project-a".into(),
                     name: "Fixture Cloud".into(),
                     org: Some("org-personal".into()),
@@ -873,7 +882,7 @@ fn a_failed_cloud_opening_keeps_the_folder_open_with_its_recovery(cx: &mut TestA
     let base = cloud_project_responder();
     let responder = with_catalog(std::sync::Arc::new(move |request| {
         if request.path.ends_with("/workbench/files") {
-            return Err(crate::cloud::auth::Error::Http(503));
+            return Err(po_client::cloud_access::account::Error::Http(503));
         }
         base(request)
     }));
@@ -918,13 +927,13 @@ fn a_catalog_reload_keeps_an_open_failure_and_retry_reopens_that_project(cx: &mu
         let failing = failing.clone();
         std::sync::Arc::new(move |request| {
             if failing.load(Ordering::SeqCst) && request.path.ends_with("/workbench/files") {
-                return Err(crate::cloud::auth::Error::Http(503));
+                return Err(po_client::cloud_access::account::Error::Http(503));
             }
             base(request)
         })
     });
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     // Turning Cloud on loads the catalog.
     view.update(cx, |s, cx| {
@@ -979,7 +988,7 @@ fn a_catalog_reload_keeps_an_open_failure_and_retry_reopens_that_project(cx: &mu
 fn signing_out_after_a_link_gates_the_header_and_signing_in_finds_the_same_project(
     cx: &mut TestAppContext,
 ) {
-    use crate::workspace::cloud::repository::{CloudState, Context};
+    use po_client::cloud_access::repository::{CloudState, Context};
     let (view, cx, Linked { relogin, _temp, .. }) =
         linked_checkout(cx, with_catalog(cloud_project_responder()));
     settle_cloud(&view, cx, "the association", &|s, cx| {
@@ -1017,8 +1026,8 @@ fn signing_out_after_a_link_gates_the_header_and_signing_in_finds_the_same_proje
 /// with the product's code and action; the failure never navigates.
 #[gpui::test]
 fn injected_opening_failures_reach_the_recovery_with_the_product_code(cx: &mut TestAppContext) {
-    use crate::cloud::auth::{Error, ServiceCode};
-    use crate::workspace::cloud::opening::Recovery;
+    use po_client::cloud_access::account::{Error, ServiceCode};
+    use po_client::cloud_access::opening::Recovery;
     let cases: Vec<(&str, Error, &str, Recovery)> = vec![
         (
             "/workbench",
@@ -1151,13 +1160,15 @@ fn injected_opening_failures_reach_the_recovery_with_the_product_code(cx: &mut T
     for (suffix, error, _, _) in &cases {
         let base = cloud_project_responder();
         let (suffix, error) = (*suffix, *error);
-        let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
-            if request.path.ends_with(suffix) {
-                return Err(error);
-            }
-            base(request)
-        });
-        let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+        let responder: po_client::cloud_access::account::Responder =
+            std::sync::Arc::new(move |request| {
+                if request.path.ends_with(suffix) {
+                    return Err(error);
+                }
+                base(request)
+            });
+        let (broker, browser) =
+            po_client::cloud_access::account::responding_account_fixture(responder);
         cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
         settle_cloud(&view, cx, "sign-in", &|_, cx| {
             crate::features::cloud::account::has_account(cx)
@@ -1186,22 +1197,23 @@ fn a_workspace_replaced_while_opening_is_opened_again_once(cx: &mut TestAppConte
     let replaced = std::sync::Arc::new(AtomicUsize::new(0));
     let counted = replaced.clone();
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
-        if request.path.ends_with("/workbench") && counted.fetch_add(1, Ordering::SeqCst) == 0 {
-            return Err(crate::cloud::auth::Error::Service(
-                409,
-                crate::cloud::auth::ServiceCode::NotRunning,
-            ));
-        }
-        base(request)
-    });
+    let responder: po_client::cloud_access::account::Responder =
+        std::sync::Arc::new(move |request| {
+            if request.path.ends_with("/workbench") && counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(po_client::cloud_access::account::Error::Service(
+                    409,
+                    po_client::cloud_access::account::ServiceCode::NotRunning,
+                ));
+            }
+            base(request)
+        });
     let (view, cx) = setup(cx);
     view.update(cx, |s, cx| {
         s.prefs
             .store
             .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "sign-in", &|_, cx| {
         crate::features::cloud::account::has_account(cx)
@@ -1218,29 +1230,30 @@ fn a_workspace_replaced_while_opening_is_opened_again_once(cx: &mut TestAppConte
 /// message, with Copy details; and one local log line naming no project.
 #[gpui::test]
 fn a_failed_opening_names_its_code_and_request_for_a_report(cx: &mut TestAppContext) {
-    use crate::cloud::auth::{Error, model::Diagnostic};
+    use po_client::cloud_access::account::{Error, model::Diagnostic};
     let diagnostic = Diagnostic::read(
         &serde_json::json!({"data": {"code": "workbench_disk_lost", "retryable": true}}),
         Some("01234567-89ab-4def-8123-456789abcdef"),
     );
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
-        if request.path.ends_with("/workbench") {
-            return Err(Error::Response(
-                503,
-                Some("workbench_disk_lost"),
-                diagnostic,
-            ));
-        }
-        base(request)
-    });
+    let responder: po_client::cloud_access::account::Responder =
+        std::sync::Arc::new(move |request| {
+            if request.path.ends_with("/workbench") {
+                return Err(Error::Response(
+                    503,
+                    Some("workbench_disk_lost"),
+                    diagnostic,
+                ));
+            }
+            base(request)
+        });
     let (view, cx) = setup(cx);
     view.update(cx, |s, cx| {
         s.prefs
             .store
             .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "sign-in", &|_, cx| {
         crate::features::cloud::account::has_account(cx)
@@ -1288,7 +1301,7 @@ fn a_failed_opening_names_its_code_and_request_for_a_report(cx: &mut TestAppCont
 fn open_post_and_root_files_failures_surface_diagnostics_in_recovery_dialog(
     cx: &mut TestAppContext,
 ) {
-    use crate::cloud::auth::{Error, model::Diagnostic};
+    use po_client::cloud_access::account::{Error, model::Diagnostic};
     let (view, cx) = setup(cx);
     view.update(cx, |s, cx| {
         s.prefs
@@ -1302,35 +1315,37 @@ fn open_post_and_root_files_failures_surface_diagnostics_in_recovery_dialog(
             Some(req_id),
         );
         let base = cloud_project_responder();
-        let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
-            if stage == "open" && request.path.ends_with("/workbench") {
-                if request.method == reqwest::Method::GET {
-                    return Ok(serde_json::json!({
-                        "workspace": {
-                            "id": "workspace-a",
-                            "project_id": "project-a",
-                            "generation": "9bb16f54-dfe9-4d26-8c68-c7b1ae97d859",
-                            "state": "paused",
-                            "operation": null
-                        }
-                    }));
+        let responder: po_client::cloud_access::account::Responder =
+            std::sync::Arc::new(move |request| {
+                if stage == "open" && request.path.ends_with("/workbench") {
+                    if request.method == http::Method::GET {
+                        return Ok(serde_json::json!({
+                            "workspace": {
+                                "id": "workspace-a",
+                                "project_id": "project-a",
+                                "generation": "9bb16f54-dfe9-4d26-8c68-c7b1ae97d859",
+                                "state": "paused",
+                                "operation": null
+                            }
+                        }));
+                    }
+                    return Err(Error::Response(
+                        503,
+                        Some("workbench_preparing"),
+                        diagnostic,
+                    ));
                 }
-                return Err(Error::Response(
-                    503,
-                    Some("workbench_preparing"),
-                    diagnostic,
-                ));
-            }
-            if stage == "files" && request.path.ends_with("/workbench/files") {
-                return Err(Error::Response(
-                    503,
-                    Some("workbench_preparing"),
-                    diagnostic,
-                ));
-            }
-            base(request)
-        });
-        let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+                if stage == "files" && request.path.ends_with("/workbench/files") {
+                    return Err(Error::Response(
+                        503,
+                        Some("workbench_preparing"),
+                        diagnostic,
+                    ));
+                }
+                base(request)
+            });
+        let (broker, browser) =
+            po_client::cloud_access::account::responding_account_fixture(responder);
         cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
         settle_cloud(&view, cx, "sign-in", &|_, cx| {
             crate::features::cloud::account::has_account(cx)
@@ -1369,10 +1384,10 @@ fn open_post_and_root_files_failures_surface_diagnostics_in_recovery_dialog(
 /// session is known to be gone; never if the person went elsewhere first.
 #[gpui::test]
 fn opening_a_cloud_project_waits_for_the_restoring_session(cx: &mut TestAppContext) {
-    use crate::cloud::auth::Status;
+    use po_client::cloud_access::account::Status;
     let (view, cx) = setup(cx);
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(cloud_project_responder());
+        po_client::cloud_access::account::responding_account_fixture(cloud_project_responder());
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -1470,7 +1485,7 @@ fn a_scope_checkout_is_linked_to_its_project_but_never_opens_it(cx: &mut TestApp
     use std::sync::{Arc, Mutex};
     let asked = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
     let base = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new({
+    let responder: po_client::cloud_access::account::Responder = Arc::new({
         let asked = asked.clone();
         move |request| {
             if request.path.ends_with("/repository-context") {
@@ -1503,7 +1518,7 @@ fn a_scope_checkout_is_linked_to_its_project_but_never_opens_it(cx: &mut TestApp
     view.read_with(cx, |s, cx| {
         assert_eq!(
             s.cloud.read(cx).repository.read(cx).context,
-            crate::workspace::cloud::repository::Context::Resolved {
+            po_client::cloud_access::repository::Context::Resolved {
                 project: "project-a".into(),
                 name: "Notes".into(),
                 scope: Some("docs".into()),

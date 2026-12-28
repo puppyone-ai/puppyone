@@ -8,7 +8,7 @@ use core::prelude::v1::test;
 fn the_homepage_lists_a_linked_folder_and_its_cloud_project_as_two_entries(
     cx: &mut TestAppContext,
 ) {
-    use crate::workspace::cloud::catalog::Location;
+    use po_client::cloud_access::catalog::Location;
     let temp = tempfile::tempdir().unwrap();
     let linked = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("linked");
     let plain = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("plain");
@@ -34,7 +34,7 @@ fn the_homepage_lists_a_linked_folder_and_its_cloud_project_as_two_entries(
         "http://127.0.0.1:18080/git/project-a.git",
     ]);
     let project = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
+    let responder: po_client::cloud_access::account::Responder = std::sync::Arc::new(move |request| {
         if request.path.ends_with("/projects/") {
             return Ok(serde_json::json!({"code": 0, "data": [
                 {"id": "project-a", "name": "Fixture Cloud", "org_id": "org-personal", "updated_at": "2026-01-01T00:00:00Z",
@@ -48,7 +48,7 @@ fn the_homepage_lists_a_linked_folder_and_its_cloud_project_as_two_entries(
         project(request)
     });
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, _| {
             p.state.experimental.cloud_workspace = true;
@@ -85,7 +85,7 @@ fn the_homepage_lists_a_linked_folder_and_its_cloud_project_as_two_entries(
     let folder = items.iter().find(|i| i.label == "linked").unwrap();
     assert_eq!(
         folder.linked,
-        Some(crate::workspace::cloud::catalog::Linked {
+        Some(po_client::cloud_access::catalog::Linked {
             id: "project-a".into(),
             name: "Fixture Cloud".into()
         })
@@ -202,7 +202,7 @@ fn a_cloud_entry_renames_and_deletes_its_project(cx: &mut TestAppContext) {
     // The server's one Project: its name, or gone.
     let server = std::sync::Arc::new(std::sync::Mutex::new(Some(String::from("Fixture Cloud"))));
     let seen = requests.clone();
-    let responder: crate::cloud::auth::Responder = std::sync::Arc::new(move |request| {
+    let responder: po_client::cloud_access::account::Responder = std::sync::Arc::new(move |request| {
         seen.lock()
             .unwrap()
             .push(format!("{} {}", request.method, request.path));
@@ -234,7 +234,7 @@ fn a_cloud_entry_renames_and_deletes_its_project(cx: &mut TestAppContext) {
         })
     });
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -321,21 +321,99 @@ fn a_cloud_entry_renames_and_deletes_its_project(cx: &mut TestAppContext) {
     assert!(requests.iter().any(|r| r == "DELETE /projects/project-a"));
 }
 #[gpui::test]
+fn deleting_a_computer_cannot_follow_a_different_login_into_the_same_organization(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud::account;
+    use po_client::cloud_access::account::{model::ApiRequest, responding_account_fixture};
+    use std::sync::{Arc, Mutex};
+
+    let (view, cx) = setup(cx);
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let login = |label: &'static str| {
+        let writes = writes.clone();
+        responding_account_fixture(Arc::new(move |request: &ApiRequest| {
+            if request.method.as_str() == "DELETE" {
+                writes.lock().unwrap().push(label);
+            }
+            Ok(match request.path.as_str() {
+                "/organizations/" => serde_json::json!({"data":[{
+                    "id":"org-personal", "name":"Organization", "is_default":true,
+                    "can_create_projects":false
+                }]}),
+                "/projects/" => serde_json::json!({"data":[{
+                    "id":"project-a","name":label,"org_id":"org-personal",
+                    "capabilities":["project.delete","project.settings.manage"]
+                }]}),
+                _ => serde_json::json!({}),
+            })
+        }))
+    };
+    view.update(cx, |s, cx| {
+        s.prefs
+            .store
+            .update(cx, |p, _| p.state.experimental.cloud_workspace = true);
+    });
+    let actions = view.read_with(cx, |s, cx| s.chrome.read(cx).project_actions.clone());
+    for label in ["First", "Second"] {
+        let (broker, browser) = login(label);
+        cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+        settle_cloud(&view, cx, "account login", &|_, cx| {
+            account::has_account(cx)
+        });
+        view.update(cx, |s, cx| s.refresh_cloud_catalog(true, cx));
+        settle_cloud(&view, cx, "verified project", &|s, cx| {
+            s.cloud
+                .read(cx)
+                .catalog
+                .read(cx)
+                .visible_projects(cx)
+                .iter()
+                .any(|row| row.name == label && row.can_delete)
+        });
+        if label == "First" {
+            view.update_in(cx, |s, window, cx| {
+                let access = s
+                    .cloud
+                    .read(cx)
+                    .catalog
+                    .read(cx)
+                    .management("project-a", cx)
+                    .unwrap();
+                actions.update(cx, |a, cx| {
+                    a.ask_confirm_cloud_computer(access, label.into(), window, cx)
+                });
+                assert!(actions.read(cx).confirm.is_some());
+            });
+        }
+    }
+    view.update_in(cx, |_, window, cx| {
+        assert!(
+            actions.read(cx).confirm.is_none(),
+            "the old dialog was retired"
+        );
+        actions.update(cx, |a, cx| a.confirm_project_change(window, cx));
+    });
+    draw(cx);
+    assert!(writes.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
 fn first_run_offers_sign_in_once_on_an_empty_launch(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
     // A signed-out account (a restored session would complete the first
     // run as soon as it is seen).
-    let (broker, browser) = crate::cloud::auth::account_fixture();
+    let (broker, browser) = po_client::cloud_access::account::account_fixture();
     broker.sign_out();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
-    while broker.subscribe().borrow().status != crate::cloud::auth::Status::SignedOut {
+    while broker.subscribe().borrow().status != po_client::cloud_access::account::Status::SignedOut {
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let account =
         cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "the signed-out account", &|_, cx| {
-        crate::features::cloud::account::status(cx) == Some(crate::cloud::auth::Status::SignedOut)
+        crate::features::cloud::account::status(cx) == Some(po_client::cloud_access::account::Status::SignedOut)
     });
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
@@ -381,10 +459,10 @@ fn first_run_remembers_a_sign_in_or_a_project_for_good(cx: &mut TestAppContext) 
     let (view, cx) = setup(cx);
     launch_with_cloud(&view, cx);
     assert!(!first_run(&view, cx));
-    let (broker, browser, control) = crate::cloud::auth::sign_in_fixture();
+    let (broker, browser, control) = po_client::cloud_access::account::sign_in_fixture();
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "the signed-out account", &|_, cx| {
-        account::status(cx) == Some(crate::cloud::auth::Status::SignedOut)
+        account::status(cx) == Some(po_client::cloud_access::account::Status::SignedOut)
     });
     assert!(first_run(&view, cx));
     control.complete("alice");
@@ -428,11 +506,11 @@ fn first_run_remembers_a_sign_in_or_a_project_for_good(cx: &mut TestAppContext) 
 fn first_run_waits_on_the_browser_and_continues_locally_after_an_error(cx: &mut TestAppContext) {
     use crate::features::cloud::account;
     let (view, cx) = setup(cx);
-    let (broker, browser, control) = crate::cloud::auth::sign_in_fixture();
+    let (broker, browser, control) = po_client::cloud_access::account::sign_in_fixture();
     let login = broker.subscribe();
     cx.update(|_, cx| account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "the signed-out account", &|_, cx| {
-        account::status(cx) == Some(crate::cloud::auth::Status::SignedOut)
+        account::status(cx) == Some(po_client::cloud_access::account::Status::SignedOut)
     });
     launch_with_cloud(&view, cx);
     assert!(first_run(&view, cx));
@@ -447,7 +525,7 @@ fn first_run_waits_on_the_browser_and_continues_locally_after_an_error(cx: &mut 
     let sign_in = cx.debug_bounds("first-run-sign-in").unwrap();
     cx.simulate_click(sign_in.center(), Modifiers::none());
     settle_cloud(&view, cx, "the handoff", &|_, cx| {
-        account::status(cx) == Some(crate::cloud::auth::Status::SigningIn)
+        account::status(cx) == Some(po_client::cloud_access::account::Status::SigningIn)
     });
     assert!(cx.debug_bounds("first-run-waiting").is_some());
     settle_cloud(&view, cx, "initial provider lookup", &|_, _| control.starts() == 1);
@@ -459,10 +537,10 @@ fn first_run_waits_on_the_browser_and_continues_locally_after_an_error(cx: &mut 
     cx.simulate_click(sign_in.center(), Modifiers::none());
     assert_eq!(login.borrow().epoch, epoch);
     assert_eq!(control.starts(), 1);
-    control.fail(crate::cloud::auth::Error::Unavailable);
+    control.fail(po_client::cloud_access::account::Error::Unavailable);
     settle_cloud(&view, cx, "the error", &|_, cx| {
         account::snapshot(cx)
-            .is_some_and(|s| s.status == crate::cloud::auth::Status::SignedOut && s.error.is_some())
+            .is_some_and(|s| s.status == po_client::cloud_access::account::Status::SignedOut && s.error.is_some())
     });
     assert!(cx.debug_bounds("first-run-error").is_some());
     assert!(cx.debug_bounds("first-run-waiting").is_none());
@@ -472,13 +550,13 @@ fn first_run_waits_on_the_browser_and_continues_locally_after_an_error(cx: &mut 
     let sign_in = cx.debug_bounds("first-run-sign-in").unwrap();
     cx.simulate_click(sign_in.center(), Modifiers::none());
     settle_cloud(&view, cx, "retry after failure", &|_, cx| {
-        control.starts() == 2 && account::status(cx) == Some(crate::cloud::auth::Status::SigningIn)
+        control.starts() == 2 && account::status(cx) == Some(po_client::cloud_access::account::Status::SigningIn)
     });
     assert_ne!(login.borrow().epoch, epoch);
-    control.fail(crate::cloud::auth::Error::Unavailable);
+    control.fail(po_client::cloud_access::account::Error::Unavailable);
     settle_cloud(&view, cx, "retry failure", &|_, cx| {
         account::snapshot(cx)
-            .is_some_and(|s| s.status == crate::cloud::auth::Status::SignedOut && s.error.is_some())
+            .is_some_and(|s| s.status == po_client::cloud_access::account::Status::SignedOut && s.error.is_some())
     });
     let local = cx.debug_bounds("first-run-continue").unwrap();
     cx.simulate_click(local.center(), Modifiers::none());
@@ -997,7 +1075,7 @@ fn the_last_catalog_stands_in_until_the_fresh_one_and_leaves_on_sign_out(cx: &mu
         })
     });
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -1040,7 +1118,8 @@ fn the_last_catalog_stands_in_until_the_fresh_one_and_leaves_on_sign_out(cx: &mu
     // Signing out removes the names.
     cx.update(|_, cx| crate::features::cloud::account::sign_out(cx));
     settle_cloud(&view, cx, "the signed-out account", &|_, cx| {
-        !crate::features::cloud::account::has_account(cx)
+        crate::features::cloud::account::status(cx)
+            == Some(crate::features::cloud::account::Status::SignedOut)
     });
     // The fixture account was installed after the window, so the shell
     // does not observe it; the app's account change refreshes the catalog.
@@ -1461,10 +1540,10 @@ fn going_home_holds_only_the_list_until_its_dates_or_the_budget(cx: &mut TestApp
 /// but a person signing in later holds it again, never past the budget.
 #[gpui::test]
 fn the_first_homepage_waits_for_the_session_and_the_whole_list(cx: &mut TestAppContext) {
-    use crate::cloud::auth::Status;
+    use po_client::cloud_access::account::Status;
     let (view, cx) = setup(cx);
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(with_catalog(cloud_project_responder()));
+        po_client::cloud_access::account::responding_account_fixture(with_catalog(cloud_project_responder()));
     let account =
         cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "the account", &|_, cx| {

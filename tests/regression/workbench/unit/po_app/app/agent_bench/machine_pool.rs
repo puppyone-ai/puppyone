@@ -49,9 +49,10 @@ fn clear_all_drops_every_machine_state_on_sign_out() {
 
 #[test]
 fn control_plane_and_compute_plane_remain_decoupled_and_upgrade_in_place() {
-    let responder: crate::cloud::auth::Responder =
+    let responder: po_client::cloud_access::account::Responder =
         Arc::new(|_| Ok(serde_json::json!({"data": []})));
-    let (broker, _browser, _live) = crate::cloud::auth::responding_live_account_fixture(responder);
+    let (broker, _browser, _live) =
+        po_client::cloud_access::account::responding_live_account_fixture(responder);
     let binding = broker.signed_in_binding().expect("fixture binding");
     let mut pool = MachinePool::default();
 

@@ -1,20 +1,11 @@
 use super::*;
+#[path = "../../../../architecture/native/source_roots.rs"]
+mod source_roots;
 /// Every literal icon name passed to the shared icon helpers must resolve.
 #[test]
 fn referenced_icons_exist() {
     let mut missing = vec![];
-    // Every crate's src/ (core/*/src and desktop/*/src).
-    let sources_root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-    let mut stack: Vec<_> = ["core", "desktop"]
-        .iter()
-        .flat_map(|layer| {
-            std::fs::read_dir(sources_root.join(layer))
-                .unwrap()
-                .flatten()
-        })
-        .map(|krate| krate.path().join("src"))
-        .filter(|src| src.is_dir())
-        .collect();
+    let mut stack = source_roots::native_source_roots();
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();

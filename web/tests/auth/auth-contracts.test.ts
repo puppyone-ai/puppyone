@@ -1,11 +1,12 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { safeNext, readLoginIntent, loginReturnPath, oauthCallbackUrl } from '@/features/auth/login-intent';
-import { createLoginCoordinator } from '@/features/auth/login-coordinator';
-import { desktopCallbackTarget } from '@/features/auth/supabase/desktop-callback';
-import { allowedWebsiteOrigins, websiteCallbackTarget } from '@/features/auth/supabase/website-callback';
+import { safeNext, readLoginIntent, loginReturnPath, oauthCallbackUrl } from '@/client/application/account/login-intent';
+import { retireLogin } from '@/client/bindings/loginLease';
+import { openAccount } from '@/client/application/account';
+import { desktopCallbackTarget } from '@/client/application/account/desktop-callback';
+import { allowedWebsiteOrigins, websiteCallbackTarget } from '@/client/application/account/website-callback';
 
-const mocks = vi.hoisted(() => ({ server: vi.fn(), exchange: vi.fn(), setCookie: vi.fn() }));
-vi.mock('@supabase/ssr', () => ({ createServerClient: mocks.server }));
+const mocks = vi.hoisted(() => ({ server: vi.fn(), browser: vi.fn(), exchange: vi.fn(), setCookie: vi.fn() }));
+vi.mock('@supabase/ssr', () => ({ createServerClient: mocks.server, createBrowserClient: mocks.browser }));
 vi.mock('next/headers', () => ({
   cookies: async () => ({ getAll: () => [], set: mocks.setCookie }),
 }));
@@ -24,7 +25,7 @@ const session = { access_token: 'access', refresh_token: 'refresh', user: { id: 
 beforeEach(() => {
   mocks.server.mockReturnValue({ auth: { exchangeCodeForSession: mocks.exchange } });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 it.each([
   '//evil.test',
@@ -127,17 +128,73 @@ it('Web OAuth callback exchanges once, initializes and returns to invite', async
   expect(response.headers.get('location')).toBe('https://web.example.test/invite/abc');
   expect(mocks.exchange).toHaveBeenCalledOnce();
   expect(fetcher.mock.calls).toHaveLength(1);
+  expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/auth\/initialize$/), expect.objectContaining({
+    headers: { Authorization: `Bearer ${session.access_token}` },
+  }));
 });
 
 it('parallel Web completion initializes once without any Desktop handoff', async () => {
   const fetcher = vi.fn(async (_url: RequestInfo | URL) => Response.json({ data: {} }));
-  const coordinator = createLoginCoordinator({
-    client: { auth: { getSession: async () => ({ data: { session } }) } } as any,
-    intent: { kind: 'web', next: '/invite/one' }, fetcher,
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://auth.example.test');
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'public-key');
+  mocks.browser.mockReturnValue({
+    auth: { getSession: async () => ({ data: { session } }), onAuthStateChange: vi.fn() },
   });
+  const coordinator = await openAccount(new URL('https://web.test/login?next=/invite/one'), sessionStorage);
   expect(await Promise.all([coordinator.finish(), coordinator.finish(), coordinator.finish()])).toEqual(['/invite/one', '/invite/one', '/invite/one']);
   expect(fetcher).toHaveBeenCalledOnce();
   expect(fetcher.mock.calls[0][0]).toBe('/api/backend/api/v1/auth/initialize');
+});
+
+it('isolates destinations and in-flight completion across same-page login changes', async () => {
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://auth.example.test');
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'public-key');
+  mocks.browser.mockReturnValue({
+    auth: { getSession: async () => ({ data: { session } }), onAuthStateChange: vi.fn() },
+  });
+  const account = await openAccount(new URL('https://web.test/login'), sessionStorage);
+  let finish!: (response: Response) => void;
+  const delayed = new Promise<Response>(resolve => { finish = resolve; });
+  const destination = (id: string) => Response.json({ data: { demo_project_id: id } });
+  const request = vi.fn().mockResolvedValueOnce(destination('first'))
+    .mockReturnValueOnce(delayed).mockResolvedValueOnce(destination('last'));
+  vi.stubGlobal('fetch', request);
+  expect(await account.finish()).toBe('/projects/first/data');
+  retireLogin();
+  const second = account.finish();
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  retireLogin();
+  expect(await account.finish()).toBe('/projects/last/data');
+  finish(destination('stale'));
+  await expect(second).rejects.toMatchObject({ name: 'AbortError' });
+  expect(await account.finish()).toBe('/projects/last/data');
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it('exposes only admitted providers and a credential-free account profile', async () => {
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://auth.example.test');
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'public-key');
+  vi.stubEnv('NEXT_PUBLIC_AUTH_EMAIL_ONLY', 'false');
+  const oauth = vi.fn(async () => ({ error: null }));
+  mocks.browser.mockReturnValue({
+    auth: { getSession: async () => ({ data: { session } }), onAuthStateChange: vi.fn(), signInWithOAuth: oauth },
+  });
+  const account = await openAccount(new URL('https://web.test/login'), sessionStorage);
+  const request = vi.fn(async () => Response.json({ data: { providers: ['google', 'google', 'unknown'] } }));
+  vi.stubGlobal('fetch', request);
+  const initial = await account.initialize();
+  initial.push('github');
+  expect(request).not.toHaveBeenCalled();
+  const providers = await account.discoverProviders();
+  expect(providers).toEqual(['email', 'google']);
+  providers.push('github');
+  await expect(account.signInWithProvider('github')).rejects.toThrow('unavailable');
+  expect(oauth).not.toHaveBeenCalled();
+  await account.signInWithProvider('google');
+  expect(oauth).toHaveBeenCalledOnce();
+  expect(account).not.toHaveProperty('beginOAuth');
+  expect(await account.session()).toEqual({ user: { id: 'user', user_metadata: {} }, revision: expect.any(Number) });
 });
 
 it('never relays a code to localhost, only to the IPv4 loopback Desktop listens on', () => {

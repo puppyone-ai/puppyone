@@ -4,7 +4,7 @@ import Observation
 /// A draft belongs to one computer, even while the tab that renders it is absent.
 @MainActor @Observable
 final class ComputerDraft {
-    let picker = HostAgentPicker()
+    let picker = ServerAgentPicker()
     var folder: String?
     var chat = ""
     var references: [String] = [] {
@@ -74,15 +74,15 @@ extension AppStore {
     func reconcilePlaces(_ next: [Computer]) {
         for old in directory.computers {
             let computer = next.first { $0.id == old.id }
-            let replaced = old.isPersonalHost && old.registration != computer?.registration
-            if old.isPersonalHost && (replaced || computer?.status.isUp != true || computer?.paused == true) {
+            let replaced = old.isPersonalComputer && old.registration != computer?.registration
+            if old.isPersonalComputer && (replaced || computer?.status.isUp != true || computer?.paused == true) {
                 workspaces[old.id]?.chats.draft.picker.stop(clear: true)
                 workspaces[old.id]?.closeScreen()
             }
             let removed = computer == nil || replaced
             let removedPaths = Set(old.folderLabels.keys).subtracting(computer?.folderLabels.keys.map { $0 } ?? [])
             let removedGrants = Set(old.folders).subtracting(computer?.folders ?? [])
-            guard removed || (old.isPersonalHost && (!removedPaths.isEmpty || !removedGrants.isEmpty)) else { continue }
+            guard removed || (old.isPersonalComputer && (!removedPaths.isEmpty || !removedGrants.isEmpty)) else { continue }
             let invalid = Set(directory.chats(on: old.id).filter { chat in
                 removed || chat.f.map(removedGrants.contains) == true
             }.map(\.id))
@@ -132,7 +132,7 @@ extension AppStore {
     /// Only the visible Chats page contacts this personal Host. Check the grant on both sides of the read.
     func loadPersonalChats(_ computer: Computer, folder: String) async throws {
         try Task.checkCancellation()
-        guard let service = backend as? any PersonalHistory, signedIn, !signingOut, computer.isPersonalHost,
+        guard let service = backend as? any PersonalHistory, signedIn, !signingOut, computer.isPersonalComputer,
               computer.canSend(in: folder), let live = directory.computer(computer.id),
               live.registration == computer.registration, live.canSend(in: folder) else { throw ServiceUnavailable() }
         let chats = workspace(computer.id).chats

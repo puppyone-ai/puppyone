@@ -15,9 +15,9 @@ fn computer_hint_is_provider_neutral_and_contains_no_private_arguments() {
     let (sent, refs) = provider_prompt(original, &request).unwrap();
     assert!(sent.starts_with(original));
     for wanted in [
-        "computer ls --json",
-        "computer execute CNM 'COMMAND'",
-        "computer execute Ding 'COMMAND'",
+        "puppyone ls --json",
+        "puppyone '@CNM' execute 'COMMAND'",
+        "puppyone '@Ding' execute 'COMMAND'",
         "PowerShell",
         "one-time approval",
         "before dispatch",

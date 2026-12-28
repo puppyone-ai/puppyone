@@ -13,7 +13,7 @@ final class ChatModel: Identifiable {
     var model: String?
     var replyModelLabel: String?
     var effort: String?
-    var hostMode: String?
+    var serverMode: String?
     var t: String
     var tm: String
     var st: ChatState
@@ -22,7 +22,7 @@ final class ChatModel: Identifiable {
     /// Retained on the Host for history, without a sidebar membership.
     var historyOnly = false
     /// A display group cannot replace the folder grant (`f`) for files, sends or restore.
-    var hostProject: (id: String, name: String, rank: Int, position: Int)?
+    var serverProject: (id: String, name: String, rank: Int, position: Int)?
     var previewText: String
     var alwaysAllow: Bool
     var sessionId: String?

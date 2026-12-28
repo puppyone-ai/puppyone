@@ -1,7 +1,7 @@
 'use client';
 
 import { EDITOR_LEAVE_MESSAGE } from '@/features/files/navigationGuard';
-import { useNavigationGuard } from '@/features/workspace/navigation';
+import { useNavigationGuard } from '@/contexts/workspace/navigation';
 import { useEffect } from 'react';
 
 export function useEditorSaveGuards({

@@ -82,7 +82,7 @@ fn agent_state_from_status(
         selectable: Some(true),
         ..RuntimeReadiness::default()
     };
-    // Reuse the same Host projection as the launcher's picker so a bound
+    // Reuse the same Server projection as the launcher's picker so a bound
     // chat keeps the selected runtime's models, reasoning levels and modes.
     let advertised = super::domain::runtime_inventory::runtime_inventory(
         &snapshot.capabilities,
@@ -272,7 +272,7 @@ fn status_decides(
         && !snapshot.waiting_question();
     view.composer_placeholder = if running
         && snapshot.capabilities.machine_kind
-            == crate::agent::contract::session_port::MachineKind::RemoteHost
+            == crate::agent::contract::session_port::MachineKind::RemoteComputer
         && !snapshot.capabilities.supports_queue
     {
         t("hosts.agent.remoteRunningHint").into()

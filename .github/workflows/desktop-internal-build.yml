@@ -4,6 +4,10 @@ run-name: Internal · ${{ inputs.publish_release && 'Publish with live acceptanc
 on:
   workflow_dispatch:
     inputs:
+      personal_computers:
+        description: Include personal computer discovery on macOS and Windows. Local sharing still requires consent.
+        type: boolean
+        default: true
       publish_release:
         description: Run protected live acceptance and publish Internal (off = rehearsal only, ineligible for Stable)
         type: boolean
@@ -45,6 +49,7 @@ jobs:
           fi
 
   freeze:
+    environment: desktop-internal-read
     needs: staging-preflight
     if: >-
       !cancelled() && (needs.staging-preflight.result == 'success' ||
@@ -75,8 +80,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.22.3
-      - name: Check Internal version before compiling
+      - name: Verify Internal release version moves forward
         env:
+          PUPPYONE_INTERNAL_RELEASE_TOKEN: ${{ secrets.PUPPYONE_INTERNAL_RELEASE_TOKEN }}
           BUILT_AT: ${{ steps.identity.outputs.built_at }}
         run: |
           node scripts/prepare-desktop-build.mjs --channel internal --build-number "$GITHUB_RUN_NUMBER" \
@@ -93,6 +99,7 @@ jobs:
     with:
       channel: internal
       platform: mac
+      personal_computers: ${{ inputs.personal_computers }}
       component: app
       built_at: ${{ needs.freeze.outputs.built_at }}
   mac-sdk:
@@ -101,6 +108,7 @@ jobs:
     with:
       channel: internal
       platform: mac
+      personal_computers: ${{ inputs.personal_computers }}
       component: sdk
       built_at: ${{ needs.freeze.outputs.built_at }}
   win-app:
@@ -109,6 +117,7 @@ jobs:
     with:
       channel: internal
       platform: win
+      personal_computers: ${{ inputs.personal_computers }}
       component: app
       built_at: ${{ needs.freeze.outputs.built_at }}
   win-sdk:
@@ -117,6 +126,7 @@ jobs:
     with:
       channel: internal
       platform: win
+      personal_computers: ${{ inputs.personal_computers }}
       component: sdk
       built_at: ${{ needs.freeze.outputs.built_at }}
 
@@ -218,6 +228,7 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       PUBLIC_DOWNLOAD_ORIGIN: https://downloads.puppyone.ai
       # Internal builds pair with the Qubits staging Cloud; Stable pairs with production.
+      PUPPYONE_HOST_DEVICES_ENABLED: ${{ inputs.personal_computers && '1' || '0' }}
       VITE_DESKTOP_CLOUD_API_URL: https://qubits-api.puppyone.ai/api/v1
       VITE_DESKTOP_CLOUD_WEB_URL: https://qubits-try.puppyone.ai
 
@@ -249,12 +260,6 @@ jobs:
 
       - name: Install locked dependencies
         run: npm ci
-
-      - name: Verify Internal release version moves forward
-        run: >-
-          node scripts/verify-desktop-release-version.mjs
-          --channel internal
-          --candidate-version "${{ steps.release.outputs.version }}"
 
       - name: Test shared release-infrastructure and Rust release tooling
         run: |
@@ -403,10 +408,8 @@ jobs:
             echo
             echo "This build is not Developer ID signed or notarized. Use it for technical preview testing only."
             echo
-            echo "Terminal preview command:"
-            echo '```bash'
-            echo "npm exec --yes --package=${PUBLIC_DOWNLOAD_ORIGIN}/desktop/internal/mac/${RELEASE_TAG}/${PREVIEW_PACKAGE} -- puppyone-preview"
-            echo '```'
+            echo "Download ${PREVIEW_PACKAGE} with your Internal read grant, then run:"
+            echo "npm exec --yes --package=./${PREVIEW_PACKAGE} -- puppyone-preview"
           } > artifacts/release-notes.md
 
       - name: Create self-describing release bundle
@@ -454,6 +457,18 @@ jobs:
             --tag "${RELEASE_TAG}" \
             --commit "${GITHUB_SHA}"
 
+      - name: Verify detached Creative SDK
+        run: python3 -B tools/release/creative_sdk.py verify release/creative-sdk
+
+      - name: Upload matching Creative SDK parts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.release.outputs.artifact_name }}-creative-sdk
+          path: release/creative-sdk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload build-once release bundle
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -491,6 +506,7 @@ jobs:
       PUBLIC_DOWNLOAD_ORIGIN: https://downloads.puppyone.ai
       PYTHONUTF8: "1"
       # Internal builds pair with the Qubits staging Cloud; Stable pairs with production.
+      PUPPYONE_HOST_DEVICES_ENABLED: ${{ inputs.personal_computers && '1' || '0' }}
       VITE_DESKTOP_CLOUD_API_URL: https://qubits-api.puppyone.ai/api/v1
       VITE_DESKTOP_CLOUD_WEB_URL: https://qubits-try.puppyone.ai
 
@@ -688,6 +704,18 @@ jobs:
           --commit "$env:GITHUB_SHA"
           --target windows-x64
 
+      - name: Verify detached Creative SDK
+        run: python3 -B tools/release/creative_sdk.py verify release/creative-sdk
+
+      - name: Upload matching Creative SDK parts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.release.outputs.artifact_name }}-windows-x64-creative-sdk
+          path: release/creative-sdk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload build-once Windows Internal release bundle
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -755,17 +783,19 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/desktop-release-publish.yml
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+      PUPPYONE_INTERNAL_RELEASE_TOKEN: ${{ secrets.PUPPYONE_INTERNAL_RELEASE_TOKEN }}
+      R2_INTERNAL_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+      R2_INTERNAL_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
     with:
       artifact_name: ${{ needs.build.outputs.artifact_name }}
-      channel: internal
-      deployment_environment: desktop-internal
       generate_notes: false
-      prerelease: true
-      publish_github_release: false
       release_name: ${{ needs.build.outputs.release_name }}
       release_tag: ${{ needs.build.outputs.release_tag }}
       verify_tag: false
-    secrets: inherit
 
   publish-windows:
     name: Publish Windows Internal release to GitHub draft and R2
@@ -774,19 +804,21 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/desktop-release-publish.yml
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+      PUPPYONE_INTERNAL_RELEASE_TOKEN: ${{ secrets.PUPPYONE_INTERNAL_RELEASE_TOKEN }}
+      R2_INTERNAL_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+      R2_INTERNAL_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
     with:
       append_github_assets: true
       artifact_name: ${{ needs.build-windows.outputs.artifact_name }}
-      channel: internal
-      deployment_environment: desktop-internal
       generate_notes: false
-      prerelease: true
-      publish_github_release: false
       release_name: ${{ needs.build-windows.outputs.release_name }}
       release_tag: ${{ needs.build-windows.outputs.release_tag }}
       target_id: windows-x64
       verify_tag: false
-    secrets: inherit
 
   promotion-ready:
     name: Internal published · ${{ needs.build.outputs.release_tag }} · CI ${{ needs.freeze.outputs.run }}

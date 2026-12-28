@@ -1,11 +1,11 @@
 /**
- * Cloud CLI conversation projections backed by the cloud computer's PuppyOne Host
+ * Cloud CLI conversation projections backed by the cloud computer's PuppyOne Server
  * (`/api/v1/projects/{project_id}/host/sessions`, step 17c).
  */
-import { projectChatHistoryToRuns } from '@/features/agent/runtime/chatHistory';
-import { WebAgentClient } from '@/features/agent/runtime/client';
-import type { AgentRun } from '@/features/agent/runtime/types';
-import { parseCliAgentId, type CliProviderId } from './api';
+import { projectChatHistoryToRuns } from '@/client/application/agent/chatHistory';
+import { AgentClient } from '@/client/application/agent/client';
+import type { AgentRun } from '@/client/application/agent/types';
+import { parseCliAgentId, type CliProviderId } from '@/client/application/cloudComputers/cli';
 
 export const BYO_SESSION_PREFIX = 'byo-session-';
 
@@ -13,7 +13,7 @@ export function isByoSessionId(id: string | null | undefined): boolean {
   return Boolean(id && id.startsWith(BYO_SESSION_PREFIX));
 }
 
-export interface HostChatSummary {
+export interface AgentChatSummary {
   sessionId: string;
   cli: CliProviderId;
   title: string;
@@ -53,12 +53,12 @@ export function terminalStateOf(runs: readonly AgentRun[]): string {
   }
 }
 
-/** Lists this member's cloud-CLI sessions from the cloud computer's Host. */
-export async function listByoSessions(projectId: string): Promise<HostChatSummary[]> {
+/** Lists this member's cloud-CLI sessions from the cloud computer's Server. */
+export async function listByoSessions(projectId: string): Promise<AgentChatSummary[]> {
   try {
-    const client = new WebAgentClient(projectId);
+    const client = new AgentClient(projectId);
     const sessions = await client.projectSessions();
-    const out: HostChatSummary[] = [];
+    const out: AgentChatSummary[] = [];
     for (const row of sessions) {
       const cli = parseCliAgentId(row.provider_id ?? row.agent_id);
       if (!cli) continue;
@@ -82,7 +82,7 @@ export async function listByoSessions(projectId: string): Promise<HostChatSummar
 /** Loads persisted events for one cloud-CLI session without waking the cloud computer (step 17g). */
 export async function getByoSession(projectId: string, sessionId: string): Promise<ByoSessionRecord | null> {
   try {
-    const client = new WebAgentClient(projectId);
+    const client = new AgentClient(projectId);
     const history = await client.sessionEvents(sessionId, 0);
     const runs = projectChatHistoryToRuns(projectId, '', history);
     const first = runs[0];

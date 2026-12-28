@@ -65,11 +65,16 @@ def keys(channel):
             rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{policy['id']}")
 
 
-def installed(folder, data, channel, version, commit):
+def installed(folder, data, channel, version, commit, *, baseline=False):
     exe = folder / 'puppy-one-rust.exe'
     require_identity(exe, channel, version, commit)
-    if not all((folder / f).is_file() for f in ('pdfium.dll', 'Uninstall.exe', 'native-ui-sdk.tar.gz')):
+    if not all((folder / f).is_file() for f in ('pdfium.dll', 'Uninstall.exe')):
         raise ValueError('missing installed payload')
+    if not baseline:
+        if (folder / 'native-ui-sdk.tar.gz').exists() or not all(
+                (folder / name).is_file() for name in
+                ('native-ui-sdk.parts', 'native-ui-sdk.sha256', 'native-ui-rustc.txt')):
+            raise ValueError('missing Creative SDK pins or stale embedded SDK')
     scheme, registration = keys(channel)
     reg = smoke.winreg
     for key, name, value in [(registration, 'DisplayVersion', version),
@@ -150,7 +155,7 @@ def upgrade(work, baseline, bundle, version, commit, *, automatic=False):
         publisher = signed_source(old, new, bundle, version)
     data = work / 'profile'
     smoke.run([old, '/S'], timeout=180)
-    installed(folder, data, 'stable', proof['version'], proof['commit'])
+    installed(folder, data, 'stable', proof['version'], proof['commit'], baseline=True)
     preserved = {data / 'desktop-update-preferences.json':
                  b'{"schemaVersion":1,"automaticallyDownloadUpdates":false}',
                  data / 'workspace' / 'notes.md': 'Upgrade test: 用户数据\n'.encode()}

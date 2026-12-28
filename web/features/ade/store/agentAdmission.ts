@@ -1,11 +1,11 @@
 import type { ComputerWorkspace } from './computerWorkspace';
-import type { WebAgentClient } from '@/features/agent/runtime/client';
-import { AgentProtocolError } from '@/features/agent/runtime/types';
+import type { AgentClient } from '@/client/application/agent/client';
+import { AgentProtocolError } from '@/client/application/agent/types';
 import { AgentComputeGate, startFailure } from '../byo/byoTurn';
-import { getAgentComputeStatus, parseCliAgentId, vmIsRunning } from '../byo/api';
+import { getAgentComputeStatus, parseCliAgentId, vmIsRunning } from '@/client/application/cloudComputers/cli';
 import { adeT } from '../i18n';
 import type { ComputeState } from '../types';
-import { isMissingReceipt } from '@/features/agent/runtime/errors';
+import { isMissingReceipt } from '@/client/application/agent/errors';
 import { isWorkbenchStaleError, turnPayload, type SubmissionAttempt } from './machinePoolHelpers';
 
 /** Admission is distinct from execution. Only an explicit pre-admission stale refusal can retry here. */
@@ -66,7 +66,7 @@ export function providerMatches(expected: string, received: string) {
   return canonical(expected) === canonical(received);
 }
 
-export async function recoverReceipt(client: WebAgentClient, attempt: Pick<SubmissionAttempt, 'remoteSessionId' | 'requestId'>,
+export async function recoverReceipt(client: AgentClient, attempt: Pick<SubmissionAttempt, 'remoteSessionId' | 'requestId'>,
   provider?: string | null) {
   try {
     const run = await client.receipt(attempt.requestId);

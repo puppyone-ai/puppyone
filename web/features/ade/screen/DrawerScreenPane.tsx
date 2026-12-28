@@ -2,13 +2,13 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAdeRuntime } from '../store/adeRuntime';
-import { useOptionalWorkspaceNavigation } from '@/features/workspace/navigation';
-import { domButtonBit, mapPointer, type ScreenInputState } from './keys';
+import { useOptionalWorkspaceNavigation } from '@/contexts/workspace/navigation';
+import { domButtonBit, mapPointer, type ScreenInputState } from '@/client/application/screen/screenRuntime';
 import { ScreenActivateView, ScreenOverlayNotices, ScreenToolbar } from './ScreenChrome';
 import {
   AdeScreenRuntime,
   deriveScreenGateFlags,
-} from './screenRuntime';
+} from '@/client/application/screen/screenRuntime';
 import { useAdeI18n } from '../i18n';
 
 const COMPACT_TOOLBAR_WIDTH = 380;
@@ -221,7 +221,7 @@ function useScreenHostEffects(args: {
   const { projectId, screen, screenState, paneRef, canvasRef, stageRef, onMeasureDisplay } = args;
   const [compactToolbar, setCompactToolbar] = useState(false);
 
-  useEffect(() => screen.bindHost(projectId), [projectId, screen]);
+  useEffect(() => screen.bindViewer(projectId), [projectId, screen]);
 
   useEffect(() => {
     const el = canvasRef.current;

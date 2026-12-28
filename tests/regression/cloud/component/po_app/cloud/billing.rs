@@ -1,14 +1,14 @@
 use super::*;
-use crate::cloud::auth::model::ApiRequest;
-use crate::workspace::cloud::{billing, services::Error};
 use core::prelude::v1::test;
+use po_client::cloud_access::account::model::ApiRequest;
+use po_client::cloud_access::{billing, services::Error};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
 type Answer = Arc<dyn Fn(&str) -> Result<Value, Error> + Send + Sync>;
 
 struct Server(Mutex<Vec<String>>, Answer);
-impl crate::workspace::cloud::services::Transport for Server {
+impl po_client::cloud_access::services::Transport for Server {
     fn request(&self, request: ApiRequest) -> Result<Value, Error> {
         self.0.lock().unwrap().push(request.path.clone());
         (self.1)(&request.path)

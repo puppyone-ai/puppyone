@@ -12,14 +12,15 @@
 //! here can be ended from its notice (`CloudLinkDisconnectDialog`).
 use super::window_cloud::{CloudEvent, WindowCloud};
 use super::*;
-use crate::workspace::cloud::catalog::Item;
+use po_client::application::workspace::publication::ReviewedLink;
+use po_client::cloud_access::catalog::Item;
 use crate::{
     localization::{t as tr, tf},
     ui::components::{
         Button, ButtonVariant, Dialog, FloatingNotice, Icon, NoticeAction, NoticeTone, ProductIcon,
     },
-    workspace::cloud::repository::Context as Association,
 };
+use po_client::cloud_access::repository::Context as Association;
 use gpui_kit::{base::Disableable as _, component::Sizable as _};
 
 /// What a local folder's Cloud association means for the person.
@@ -133,7 +134,7 @@ pub(super) struct PlaceMenu {
     pub address: Option<Address>,
     /// The space that holds a Cloud project, once the account's catalog
     /// names it; the Header then names the space.
-    pub space: Option<crate::workspace::cloud::machines::OrganizationMembership>,
+    pub space: Option<po_client::cloud_access::organizations::OrganizationMembership>,
     /// The open local folder's Cloud link: what it means, and whether this
     /// app can end it.
     pub link: Option<(Notice, bool)>,
@@ -142,7 +143,7 @@ pub(super) struct PlaceMenu {
 pub(super) fn resolve(
     place: Place,
     address: Option<Address>,
-    space: Option<crate::workspace::cloud::machines::OrganizationMembership>,
+    space: Option<po_client::cloud_access::organizations::OrganizationMembership>,
     cloud_enabled: bool,
     notice: Option<Notice>,
     disconnectable: bool,
@@ -331,10 +332,10 @@ impl WindowCloud {
         // `DeviceFolderHeader`: the computer it lives on, and what that
         // computer allows.
         if let Some(remote) = &self.session().device {
-            let host = remote.host.clone();
+            let computer_name = remote.computer_name.clone();
             return Some(PlaceMenu {
                 place: Place::Computer,
-                label: Some(host.clone()),
+                label: Some(computer_name.clone()),
                 detail: Some(
                     tr(if remote.writable {
                         "hosts.catalog.editable"
@@ -344,8 +345,8 @@ impl WindowCloud {
                     .to_owned(),
                 ),
                 address: Some(Address {
-                    short: host.clone(),
-                    full: host,
+                    short: computer_name.clone(),
+                    full: computer_name,
                 }),
                 space: None,
                 link: None,
@@ -355,11 +356,11 @@ impl WindowCloud {
         let hosted = self.hosted();
         let spaces = crate::features::cloud::global_machines_read(cx)
             .filter(|_| cloud)
-            .map(|s| s.machines().to_vec())
+            .map(|s| s.organizations().to_vec())
             .unwrap_or_default();
         let (place, address, space) = match &hosted {
             Some(project) => {
-                let space = crate::workspace::cloud::machines::project_machine(
+                let space = po_client::cloud_access::organizations::project_organization(
                     &spaces,
                     Some(project.as_str()),
                     items,
@@ -606,11 +607,11 @@ impl WindowCloud {
             && self
                 .cloud_remote
                 .as_ref()
-                .is_some_and(|(root, _)| Some(root) == self.root().as_ref())
+                .is_some_and(|link| self.root().is_some_and(|root| link.matches(&root)))
     }
     /// Opens `CloudLinkDisconnectDialog` on the remote as it was reviewed.
     pub(super) fn open_disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, url)) = self.cloud_remote.clone() else {
+        let Some(review) = self.cloud_remote.clone() else {
             return;
         };
         if !self.disconnectable(cx) {
@@ -621,15 +622,10 @@ impl WindowCloud {
             _ => None,
         };
         self.show_popover(None, cx);
-        let remotes = self
-            .root()
-            .map(|root| crate::cloud::publication::git::reviewed_remotes(&root))
-            .unwrap_or_default();
         self.disconnect = Some(Disconnect {
             project_name,
             unsent: self.unsent(cx),
-            url,
-            remotes,
+            review,
             busy: false,
             failed: false,
         });
@@ -645,32 +641,37 @@ impl WindowCloud {
     /// remote is still the one reviewed. The Cloud project and the files
     /// stay; the folder is then an ordinary local project.
     pub(super) fn confirm_disconnect(&mut self, cx: &mut Context<Self>) {
-        let (Some(root), Some((url, remotes))) = (
-            self.root(),
-            self.disconnect
-                .as_ref()
-                .map(|d| (d.url.clone(), d.remotes.clone())),
-        ) else {
+        let (Some(root), Some(dialog)) = (self.root(), self.disconnect.as_mut()) else {
             return;
         };
-        if let Some(d) = self.disconnect.as_mut() {
-            if d.busy {
-                return;
-            }
-            d.busy = true;
-            d.failed = false;
+        if dialog.busy {
+            return;
         }
+        if self.cloud_remote.as_ref() != Some(&dialog.review) || !dialog.review.matches(&root) {
+            dialog.failed = true;
+            cx.notify();
+            return;
+        }
+        dialog.busy = true;
+        dialog.failed = false;
+        let review = dialog.review.clone();
         cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async move { crate::cloud::publication::git::detach(&root, &url, &remotes) });
+        let task = cx.background_executor().spawn({
+            let review = review.clone();
+            async move { review.disconnect(&root) }
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |s, cx| {
+                if !s.disconnect.as_ref().is_some_and(|d| d.busy && d.review == review) {
+                    return;
+                }
                 match result {
                     Ok(()) => {
                         s.close_disconnect(cx);
-                        s.cloud_remote = None;
+                        if s.cloud_remote.as_ref() == Some(&review) {
+                            s.cloud_remote = None;
+                        }
                         s.repository.update(cx, |r, cx| r.retry(cx));
                     }
                     Err(_) => {
@@ -763,10 +764,7 @@ pub(super) struct Disconnect {
     pub project_name: Option<String>,
     /// Commits here that the Cloud project has not had.
     pub unsent: u32,
-    /// The `puppyone` remote's URL, compared again under the lock.
-    pub url: String,
-    /// Every remote as reviewed; the link ends only while they are unchanged.
-    pub remotes: crate::cloud::publication::git::Reviewed,
+    pub review: ReviewedLink,
     pub busy: bool,
     pub failed: bool,
 }

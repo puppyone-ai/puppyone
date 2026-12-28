@@ -1,7 +1,7 @@
 //! Pure-Rust authority tests for `ModelConnectionService`:
 //! managed compute trial/failure/context_window, split config vs security
 //! generations, active lease revocation, tool-capability gating, and
-//! `AgentHost` automatic `RuntimeReadinessStore` invalidation.
+//! `AgentEngine` automatic `RuntimeReadinessStore` invalidation.
 use super::{
     ComputeAccount, ServiceComputeAccount,
     configuration::{self, Auth, Driver, ModelConnection, SourceKind},
@@ -12,8 +12,8 @@ use super::{
     wallet::{ErrorCode, Reason, UsageStatus},
 };
 use crate::agent::contract::protocol::{AgentRequest, AgentResponse, RuntimeQuery};
-use crate::cloud::auth::model::{Binding, Environment};
-use crate::{AgentHostOptions, start_production_host};
+use po_transport::auth::model::{Binding, Environment};
+use crate::{AgentEngineOptions, start_production_engine};
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::{
@@ -303,7 +303,7 @@ fn custom_connections_require_tool_evidence_and_preserve_leases_across_rename() 
 }
 
 #[test]
-fn agent_host_automatically_invalidates_builtin_readiness_when_wallet_becomes_ready() {
+fn engine_automatically_invalidates_builtin_readiness_when_wallet_becomes_ready() {
     let dir = tempfile::tempdir().unwrap();
     let gw = ScriptedGateway::new(1_000_000, 0);
     let service = ModelConnectionService::with_gateway(
@@ -312,7 +312,7 @@ fn agent_host_automatically_invalidates_builtin_readiness_when_wallet_becomes_re
         Some(gw),
         Duration::from_secs(5),
     );
-    let host = start_production_host(AgentHostOptions {
+    let host = start_production_engine(AgentEngineOptions {
         user_data_path: dir.path().to_path_buf(),
         model_connections: Some(service.clone()),
         compute_account: None,
@@ -994,12 +994,12 @@ fn metadata_requests_run_two_at_a_time_and_a_waiting_one_can_be_cancelled() {
     );
 }
 
-/// The App and its Host read the same data directory: what the App saves,
-/// removes or verifies, and switching Payments, tick its Host changes; the
-/// Host reads them again. A connection whose security changed loses its
+/// The App and its Server read the same data directory: what the App saves,
+/// removes or verifies, and switching Payments, tick its Server changes; the
+/// Server reads them again. A connection whose security changed loses its
 /// catalog there, and one removed is gone.
 #[test]
-fn a_host_reads_again_what_the_app_changed() {
+fn a_server_reads_again_what_the_app_changed() {
     let dir = tempfile::tempdir().unwrap();
     let app = ModelConnectionService::with_gateway(
         dir.path().to_path_buf(),
@@ -1013,7 +1013,7 @@ fn a_host_reads_again_what_the_app_changed() {
         None,
         Duration::from_secs(5),
     );
-    let changes = app.host_changes();
+    let changes = app.server_changes();
     let ticks = || *changes.borrow();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)

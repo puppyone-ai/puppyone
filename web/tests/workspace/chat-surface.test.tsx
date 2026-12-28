@@ -4,7 +4,7 @@ import { AgentChatHeader } from '@/components/chat/AgentChatChrome';
 import ChatInputArea from '@/components/chat/ChatInputArea';
 import { ChatRuntimeView } from '@/features/agent/components/ChatRuntimeView';
 import { makeRun, eventResponse } from '../agent/fixtures';
-import type { AgentRun } from '@/features/agent/runtime/types';
+import type { AgentRun } from '@/client/application/agent/types';
 
 const chat = vi.hoisted(() => ({
   sessions: [] as { id: string; title: string; agent_id: string; mode: null; created_at: string; updated_at: string }[],
@@ -17,9 +17,9 @@ vi.mock('@/contexts/AgentContext', () => ({ useAgent: () => ({
   currentAgentId: 'agent-1', savedAgents: [{ id: 'agent-1', name: 'Project Agent', type: 'chat', resources: [] }],
   selectedCapabilities: chat.capabilities, draftResources: [], updateAgentInfo: chat.updateAgentInfo, setDraftResources: chat.setDraftResources,
 }) }));
-vi.mock('@/lib/hooks/useOnboarding', () => ({ useOnboarding: () => ({ completeStep: vi.fn() }) }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => ({ userId: 'user-1', isAuthReady: true }) }));
-vi.mock('@/lib/apiClient', () => ({ apiRequest: chat.request, apiRawRequest: chat.request, apiStreamRequest: chat.stream }));
+vi.mock('@/contexts/OnboardingContext.tsx', () => ({ useOnboarding: () => ({ completeStep: vi.fn() }) }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: 'user-1', isAuthReady: true }) }));
+vi.mock('@/client/browser/http', () => ({ apiRequest: chat.request, apiRawRequest: chat.request, apiStreamRequest: chat.stream }));
 vi.mock('@/lib/hooks/useData', () => ({ refreshAllContentNodes: vi.fn(), refreshProjectHistory: vi.fn() }));
 
 beforeEach(() => {

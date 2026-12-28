@@ -1,12 +1,12 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { ProjectInfo } from '@/lib/projectsApi';
+import type { ProjectInfo } from '@/client/application/projects/catalog';
 import { useCloudAppearanceSync } from '@/features/ade/store/appearanceSync';
 import { AdeLibraryStore } from '@/features/ade/store/libraryStore';
 
 const api = vi.hoisted(() => ({ update: vi.fn() }));
-vi.mock('@/lib/projectsApi', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/lib/projectsApi')>()),
+vi.mock('@/client/application/projects/catalog', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/client/application/projects/catalog')>()),
   updateProject: api.update,
 }));
 

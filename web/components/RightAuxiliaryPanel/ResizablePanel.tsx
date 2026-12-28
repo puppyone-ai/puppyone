@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import styles from './ResizablePanel.module.css';
-import type { PaneMotion } from '@/features/workspace/usePaneMotion';
+import type { PaneMotion } from '@/contexts/workspace/usePaneMotion';
 
 interface ResizablePanelProps {
   children: React.ReactNode;

@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import useSWR, {mutate} from 'swr';
-import { getErrorCode } from '@/features/agent/runtime/errors';
-import { billingMessage } from '@/features/cloud-files/openingFailure';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
-import { apiRawRequest, apiStreamRequest } from '@/lib/apiClient';
-import { createWorkspaceFiles, publishedFiles, workspaceEndpoint, workspaceStatus } from '@/lib/workspaceFiles';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import useSWR, {useSWRConfig} from 'swr';
+import { getErrorCode } from '@/client/application/agent/errors';
+import { billingMessage } from '@/client/application/files/openingFailure';
+import { useAuth } from '@/contexts/AccountProvider';
+import { observeWorkspace, resumeWorkspace } from '@/client/application/workspace';
+import { createWorkspaceFiles, publishedFiles, workspaceStatus, type LiveWorkspace } from '@/client/application/files/live';
 import { WorkspaceFilesContext as Context } from '@/lib/hooks/useWorkspaceFiles';
 
 function workspaceMessage(state: string) {
@@ -19,6 +19,9 @@ function workspaceMessage(state: string) {
 async function readEvents(response: Response, signal: AbortSignal, event: (text: string) => boolean) {
   if (!response.ok || !response.body) throw new Error('Workspace updates unavailable');
   const reader = response.body.getReader(), decoder = new TextDecoder();
+  // Cloud sends a heartbeat every ten seconds. Recover from silent sockets too.
+  const expire = () => { void reader.cancel().catch(() => {}); };
+  let timeout = setTimeout(expire, 25_000);
   let buffered = '';
   try {
     while (!signal.aborted) {
@@ -30,16 +33,32 @@ async function readEvents(response: Response, signal: AbortSignal, event: (text:
       while ((end = buffered.indexOf('\n\n')) >= 0) {
         const frame = buffered.slice(0, end); buffered = buffered.slice(end + 2);
         if (!event(frame)) return;
+        clearTimeout(timeout);
+        timeout = setTimeout(expire, 25_000);
       }
     }
-  } finally { await reader.cancel().catch(() => {}); }
+  } finally {
+    clearTimeout(timeout);
+    await reader.cancel().catch(() => {});
+  }
 }
 
 export function WorkspaceFilesProvider({projectId, children}: {projectId: string; children: ReactNode}) {
   const {userId} = useAuth();
+  const {mutate} = useSWRConfig();
+  const [liveStream, setLiveStream] = useState<string | null>(null);
   const key = userId ? ['live-workspace', userId, projectId] : null;
+  const refreshInterval = useCallback((value?: {workspace: LiveWorkspace | null}) => {
+    const row = value?.workspace;
+    const healthy = row?.project_id === projectId && row.state === 'running'
+      && !row.operation?.pending && !row.operation?.error
+      && liveStream === `${userId}:${row.id}:${row.generation}`;
+    return healthy ? 30_000 : 3_000;
+  }, [userId, projectId, liveStream]);
   const {data, error, mutate: refresh} = useSWR(key, () => workspaceStatus(projectId), {
-    refreshInterval: 3000, revalidateOnFocus: true, keepPreviousData: false,
+    refreshInterval,
+    revalidateOnFocus: true, keepPreviousData: false,
+    refreshWhenHidden: false, refreshWhenOffline: false,
   });
   const workspace = data?.workspace ?? null;
   const [revision, setRevision] = useState(0);
@@ -60,25 +79,37 @@ export function WorkspaceFilesProvider({projectId, children}: {projectId: string
       setRevision(value => value + 1);
       void mutate(key => Array.isArray(key) && ['tree', 'table'].includes(key[0]) && key[1] === projectId);
     };
+    let failures = 0;
     const connect = async () => {
+      let received = false;
       try {
-        const query = new URLSearchParams({generation});
-        const response = await apiStreamRequest(`${workspaceEndpoint(projectId)}/events?${query}`, {signal: controller.signal});
+        const response = await observeWorkspace(projectId, generation, controller.signal);
         await readEvents(response, controller.signal, frame => {
+          if (controller.signal.aborted || frame.startsWith('event: unavailable')) return false;
+          if (!received) {
+            received = true;
+            failures = 0;
+            setLiveStream(identity);
+          }
           if (frame.startsWith('event: change')) invalidate();
-          if (frame.startsWith('event: unavailable')) { void refresh(); return false; }
           return true;
         });
-      } catch { if (!controller.signal.aborted) void refresh(); }
-      if (!controller.signal.aborted) retry = setTimeout(() => { void connect(); }, 3000);
+      } catch {
+        // Failed handshakes and clean EOF both return to fast polling.
+      }
+      if (controller.signal.aborted) return;
+      setLiveStream(null);
+      if (!failures && !document.hidden && navigator.onLine !== false) void refresh();
+      const delay = Math.min(30_000, 3000 * 2 ** Math.min(failures++, 4));
+      retry = setTimeout(() => { void connect(); }, delay);
     };
     void connect();
-    return () => { controller.abort(); clearTimeout(retry); };
-  }, [identity, generation, running, projectId, refresh]);
+    return () => { controller.abort(); clearTimeout(retry); setLiveStream(null); };
+  }, [identity, generation, running, projectId, refresh, mutate]);
 
   async function resume() {
     setOpening(true); setOpenError(undefined);
-    try { await apiRawRequest(workspaceEndpoint(projectId), {method: 'POST', timeoutMs: 180000}); await refresh(); }
+    try { await resumeWorkspace(projectId); await refresh(); }
     catch (error) { setOpenError(billingMessage(getErrorCode(error)) ?? (error instanceof Error ? error.message : String(error))); }
     finally { setOpening(false); }
   }

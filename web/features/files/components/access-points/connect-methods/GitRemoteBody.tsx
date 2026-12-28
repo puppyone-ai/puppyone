@@ -5,8 +5,8 @@ import { Disclosure } from '@/features/files/components/access-points/connect-me
 import { GitCredentialIssuePanel } from '@/features/files/components/access-points/connect-methods/GitCredentialIssuePanel';
 import { NumberedStep } from '@/features/files/components/access-points/connect-methods/NumberedStep';
 import { PromptBlock } from '@/features/files/components/access-points/connect-methods/PromptBlock';
-import { buildGitSyncPrompt } from '@/lib/accessPointCliPrompt';
-import type { RepositoryTarget } from '@puppyone/cloud-core';
+import { buildGitSyncPrompt } from '@/client/application/access/cli';
+import type { RepositoryTarget } from '@/client/application/access/targets';
 
 export function GitRemoteBody({
   connectorId,

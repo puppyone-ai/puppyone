@@ -16,7 +16,7 @@ UPDATE = ('platform::updates::installer::windows::e2e_native_tests::'
           'windows_local_feed_update_smoke_installs_signed_nsis_installer')
 TARGETS = {
     'chat': ('puppy-one-rust', 'desktop/app', ['-p', 'po-app', '--bin', 'puppy-one-rust', '--features', 'dev-capture']),
-    'windows-update': ('po_platform', 'core/platform', ['-p', 'po-platform', '--lib', '--features', 'native-probes']),
+    'windows-update': ('po_platform', 'shared/rust/platform', ['-p', 'po-platform', '--lib', '--features', 'native-probes']),
 }
 
 

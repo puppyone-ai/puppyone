@@ -2,10 +2,10 @@
 
 import { use, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { returnToFiles } from '@/features/workspace/navigation/routes';
+import { returnToFiles } from '@/contexts/workspace/navigation/routes';
 import { PageLoading } from '@/components/loading';
 import { useOpenProjectSettings } from '@/components/project/ProjectWorkspaceShell';
-import { useSessionValue } from '@/features/workspace/session';
+import { useSessionValue } from '@/contexts/workspace/session';
 
 /** Old settings bookmarks open the dialog over Files, not a separate project view. */
 export default function ProjectSettingsRoute({ params }: {

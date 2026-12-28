@@ -54,8 +54,10 @@ it('primes existing text, unfolds growth and settles without clipping on resize 
   const view = render(prose(true));
   const box = view.container.firstElementChild as HTMLElement;
   measure(80);
+  expect(box.style.maxHeight).toBe('80px');
   expect(box.style.height).toBe('');
   measure(200);
+  expect(box.style.maxHeight).toBe('');
   expect(box.style.height).toBe('80px');
   act(() => vi.advanceTimersByTime(80));
   expect(parseFloat(box.style.height)).toBeGreaterThan(80);
@@ -66,6 +68,7 @@ it('primes existing text, unfolds growth and settles without clipping on resize 
   view.rerender(prose(false));
   act(() => vi.advanceTimersByTime(365));
   expect(box.style.height).toBe('');
+  expect(box.style.maxHeight).toBe('');
   expect(box.style.maskImage).toBe('');
   expect(disconnect).toHaveBeenCalled();
 });

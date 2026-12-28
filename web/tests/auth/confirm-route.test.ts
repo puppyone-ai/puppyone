@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   cookieGetAll: vi.fn(() => []),
 }));
 
-vi.mock('@/features/auth/supabase/server-client', () => ({
+vi.mock('@/app/auth/_shared/serverClient', () => ({
   createAuthServerClient: mocks.createAuthServerClient,
 }));
 

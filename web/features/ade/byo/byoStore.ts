@@ -1,12 +1,12 @@
 /**
  * Per cloud computer: which CLIs are installed and signed in, read from the
- * cloud computer's PuppyOne Host capabilities endpoint (step 17c).
+ * cloud computer's PuppyOne Server capabilities endpoint (step 17c).
  *
  * Sign-in for cloud CLIs happens in the PuppyOne Desktop App's terminal;
- * web ADE reflects Host capability status and refreshes on demand.
+ * web ADE reflects Server capability status and refreshes on demand.
  */
 import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
-import { cloudCliCatalog, discoverAgents, type CliProviderId, type DiscoveredCli } from './api';
+import { cloudCliCatalog, discoverAgents, type CliProviderId, type DiscoveredCli } from '@/client/application/cloudComputers/cli';
 import { EMPTY_BYO_PROJECT, type ByoProjectState } from './readiness';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));

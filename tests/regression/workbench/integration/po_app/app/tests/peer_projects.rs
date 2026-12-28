@@ -1,19 +1,25 @@
-//! Three independent Host endpoints. Each window selects the other two from
+//! Three independent Server endpoints. Each window selects the other two from
 //! the real sidebar. Both channels cross the same in-memory gateway and SSH.
 use super::*;
 use crate::agent::contract::session_port::{
     DurableRun, DurableRunState, MachineCapabilities, ProviderCapability, SessionPortError,
     SessionSummary, SubmitTurn,
 };
-use crate::workspace::hosts::{
-    agent_session::{
-        Channel1Handler,
-        protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
+use po_client::{
+    server_access::{
+        agent_session::{
+            Channel1Handler,
+            protocol::{AgentSessionRequest as Request, AgentSessionResponse as Response},
+        },
+        ServerError,
+        protocol::Capability,
+        connections::ServerConnections,
     },
+    cloud_access::gateway::{AccessGateway, Socket, TunnelTarget},
+    application::computers::parse_catalog,
+};
+use po_server_runtime::{
     files::{Folders, Grant},
-    lines::HostError,
-    protocol::Capability,
-    remote::{Cloud, Hosts, Socket, parse_catalog},
     testing::{ACCOUNT, Fake, fake_computer},
 };
 use core::prelude::v1::test;
@@ -98,11 +104,11 @@ impl Channel1Handler for Computer {
                 if self.no_agents.load(std::sync::atomic::Ordering::SeqCst) =>
             {
                 Response::Capabilities {
-                    capabilities: MachineCapabilities::remote_host(vec![]),
+                    capabilities: MachineCapabilities::remote_computer(vec![]),
                 }
             }
             Request::Capabilities { .. } => Response::Capabilities {
-                capabilities: MachineCapabilities::remote_host(vec![
+                capabilities: MachineCapabilities::remote_computer(vec![
                     ProviderCapability::from_catalog("first", "First", None, vec![], vec![]),
                     ProviderCapability::from_catalog(
                         format!("on-{}", self.index),
@@ -217,31 +223,35 @@ struct Account {
     computers: Vec<Arc<Fake>>,
     endpoints: Vec<Arc<Computer>>,
 }
-impl Cloud for Account {
-    fn catalog(&self) -> Result<Value, HostError> {
+impl AccessGateway for Account {
+    fn catalog(&self) -> Result<Value, ServerError> {
         Ok(self.catalog.clone())
     }
-    fn certificate(&self, device: &str, key: &str) -> Result<Value, HostError> {
+    fn certificate(&self, device: &str, key: &str) -> Result<Value, ServerError> {
         let i = REGISTRATIONS.iter().position(|id| *id == device).unwrap();
         self.computers[i].certificate(device, key)
     }
-    fn revoke(&self, _: &str) -> Result<Value, HostError> {
+    fn revoke(&self, _: &str) -> Result<Value, ServerError> {
         unreachable!()
     }
-    fn origin(&self) -> url::Url {
-        self.computers[0].origin()
-    }
-    fn tunnel(&self, url: &url::Url) -> Result<Box<dyn Socket>, HostError> {
+    fn tunnel(
+        &self,
+        target: &TunnelTarget,
+        gateway: Option<&str>,
+    ) -> Result<Box<dyn Socket>, ServerError> {
         if self.tunnel_down.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(HostError::new("tunnel_unavailable"));
+            return Err(ServerError::new("tunnel_unavailable"));
         }
-        let folder = url.path_segments().unwrap().nth(4).unwrap();
+        let TunnelTarget::Folder(folder) = target else {
+            unreachable!()
+        };
+        let folder = folder.as_str();
         let i = if folder == NOTES {
             2
         } else {
             PROJECTS.iter().position(|id| *id == folder).unwrap()
         };
-        self.computers[i].tunnel(url)
+        self.computers[i].tunnel(target, gateway)
     }
 }
 
@@ -338,15 +348,15 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
     let temp = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
     let fleet = account(&root);
-    let hosts = Hosts::new(fleet.clone());
+    let servers = ServerConnections::new(fleet.clone());
     let (view, cx) = setup(cx);
     cx.update(|_, cx| {
         cx.set_reduce_motion(true);
-        crate::features::flags::open_host_devices_rollout(cx);
+        crate::features::flags::open_personal_computers_rollout(cx);
     });
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(cloud_project_responder());
-    crate::cloud::auth::relogin(&broker, ACCOUNT);
+        po_client::cloud_access::account::responding_account_fixture(cloud_project_responder());
+    po_client::cloud_access::account::relogin(&broker, ACCOUNT);
     view.update(cx, |s, cx| {
         s.session
             .project
@@ -355,7 +365,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
             p.state.experimental.left_sidebar_layout =
                 crate::features::settings::LeftSidebarLayout::ComputerGrid;
             p.state.experimental.cloud_workspace = false;
-            p.state.experimental.host_devices = true;
+            p.state.automatic_computer_access = true;
         });
     });
     command(
@@ -368,8 +378,8 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         crate::features::cloud::account::has_account(cx)
     });
     cx.update(|_, cx| {
-        crate::features::hosts::global(cx).update(cx, |c, cx| {
-            c.install(hosts.clone(), parse_catalog(&fleet.catalog).unwrap(), cx);
+        crate::features::computers::global(cx).update(cx, |c, cx| {
+            c.install(servers.clone(), parse_catalog(&fleet.catalog).unwrap(), cx);
             c.install_fixture(&fleet.catalog, REGISTRATIONS[here], cx);
         })
     });
@@ -395,7 +405,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
     ];
     assert!(cx.debug_bounds(TILE[here]).is_none());
     view.read_with(cx, |_, cx| {
-        let catalog = crate::features::hosts::current(cx).unwrap();
+        let catalog = crate::features::computers::current(cx).unwrap();
         assert_eq!(catalog.others().count(), 2);
         let labels: std::collections::HashSet<_> =
             catalog.others().map(|d| catalog.device_label(d)).collect();
@@ -482,7 +492,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
     if discovery {
         let update = |cx: &mut VisualTestContext, data: &Value| {
             cx.update(|_, cx| {
-                crate::features::hosts::global(cx).update(cx, |c, cx| {
+                crate::features::computers::global(cx).update(cx, |c, cx| {
                     c.install_fixture(data, REGISTRATIONS[here], cx);
                     cx.notify();
                 });
@@ -596,7 +606,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         for remote in [1, 2] {
             for hidden in [true, false] {
                 cx.update(|_, cx| {
-                    crate::features::hosts::global(cx).update(cx, |c, cx| {
+                    crate::features::computers::global(cx).update(cx, |c, cx| {
                         c.set_sidebar_hidden(DEVICES[here], true, cx);
                         assert!(!c.sidebar_hidden(DEVICES[here]));
                         c.set_sidebar_hidden(DEVICES[remote], hidden, cx);
@@ -638,7 +648,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         assert!(cx.debug_bounds(TILE[2]).is_none(), "cloud alias");
         view.read_with(cx, |_, cx| {
             assert_eq!(
-                crate::features::hosts::current(cx)
+                crate::features::computers::current(cx)
                     .unwrap()
                     .others()
                     .count(),
@@ -654,7 +664,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
                 assert!(!s.agent.sessions.read(cx).chat_visible(cx));
                 assert!(s.explorer.session.read(cx).workspace().is_none());
                 assert_eq!(
-                    crate::features::hosts::machine_notice(DEVICES[1], cx),
+                    crate::features::computers::machine_notice(DEVICES[1], cx),
                     message
                 );
             });
@@ -738,7 +748,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         pending["devices"][2]["folders"] = json!([]);
         update(cx, &pending);
         click(cx, TILE[2]);
-        // This thread exists only in the Windows Host's durable history.
+        // This thread exists only in the Windows Server's durable history.
         // The Mac has neither a saved card nor a live status for it.
         fleet.endpoints[2].history.lock().unwrap().push(SessionSummary {
             id: "saved-on-windows".into(),
@@ -788,7 +798,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         for tab in ["inspector-tab-screen", "inspector-tab-files"] {
             click(cx, tab);
             cx.update(|_, cx| {
-                crate::features::hosts::host_status_feed(cx).update(cx, |feed, cx| {
+                crate::features::computers::server_status_feed(cx).update(cx, |feed, cx| {
                     feed.mark_seen(DEVICES[2], "saved-on-windows", cx);
                 });
             });
@@ -820,7 +830,12 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
         click(cx, TILE[2]);
         verify(2, PROJECTS[2], cx);
         assert!(cx.debug_bounds("inspector-tab-screen").is_some());
+        view.read_with(cx, |s, cx| assert!(s.sidebar.read(cx).viewing_screen(cx)));
         assert_eq!(check_history(cx, "machine switch"), saved);
+        view.update(cx, |s, cx| s.sidebar.update(cx, |sb, cx| sb.collapse(cx)));
+        update(cx, &reconnecting);
+        update(cx, &ready);
+        view.read_with(cx, |s, cx| assert!(!s.panes.read(cx).right().open));
         return;
     }
     if here == 0 {
@@ -887,8 +902,8 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
                 badge.location
             );
         });
-        assert!(hosts.display_path(DEVICES[here], folder).is_none());
-        let shared = hosts
+        assert!(servers.display_path(DEVICES[here], folder).is_none());
+        let shared = servers
             .display_path(device, folder)
             .expect("authorized root hint");
         assert!(shared.ends_with(folder), "{shared}");
@@ -907,6 +922,10 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
             click(cx, "agent-sidebar-inspect-settings");
             assert!(cx.debug_bounds("inspector-settings-appearance").is_none());
             click(cx, "inspector-settings-back");
+            if !view.read_with(cx, |s, cx| s.sidebar.read(cx).open(cx)) {
+                command(&view, cx, Command::ToggleRightSidebar);
+                draw(cx);
+            }
             click(cx, "inspector-tab-files");
             click(cx, NOTES_CHOICE);
             verify(i, NOTES, cx);
@@ -983,7 +1002,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
             ] {
                 click(cx, tab);
                 cx.update(|_, cx| {
-                    crate::features::hosts::host_status_feed(cx).update(cx, |feed, cx| {
+                    crate::features::computers::server_status_feed(cx).update(cx, |feed, cx| {
                         feed.mark_seen(device, "same-session", cx);
                     });
                 });
@@ -1095,7 +1114,7 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
                 .unwrap()
                 .remove(0);
             cx.update(|_, cx| {
-                crate::features::hosts::global(cx).update(cx, |c, cx| {
+                crate::features::computers::global(cx).update(cx, |c, cx| {
                     c.install_fixture(&reduced, REGISTRATIONS[here], cx);
                     cx.notify();
                 });
@@ -1120,21 +1139,21 @@ fn check_access(here: usize, discovery: bool, outage: bool, cx: &mut TestAppCont
 }
 
 #[test]
-fn retained_snapshots_never_wait_for_an_unresponsive_remote_host() {
+fn retained_snapshots_never_wait_for_an_unresponsive_remote_server() {
     use crate::agent::contract::session_port::{AgentSessionPort, ProviderCapability};
     use crate::features::chat_session::UnifiedSessionController;
     use crate::features::session_ports::LazyRemoteAgentSessionPort;
     use crate::wake::Wake;
-    use crate::workspace::hosts::testing::{FOLDER, fake_with_handler};
+    use po_server_runtime::testing::{FOLDER, fake_with_handler};
     use std::sync::{Mutex, mpsc};
     use std::time::Duration;
 
-    struct SlowHost {
+    struct SlowServer {
         requests: mpsc::Sender<()>,
         release: Mutex<mpsc::Receiver<()>>,
     }
 
-    impl Channel1Handler for SlowHost {
+    impl Channel1Handler for SlowServer {
         fn handle_with_root(
             &self,
             _: &str,
@@ -1151,7 +1170,7 @@ fn retained_snapshots_never_wait_for_an_unresponsive_remote_host() {
                 .recv_timeout(Duration::from_secs(5))
                 .unwrap();
             let provider = ProviderCapability::from_catalog("codex", "Codex", None, vec![], vec![]);
-            let caps = MachineCapabilities::remote_host(vec![provider]);
+            let caps = MachineCapabilities::remote_computer(vec![provider]);
             Ok(Response::Capabilities { capabilities: caps })
         }
     }
@@ -1159,13 +1178,13 @@ fn retained_snapshots_never_wait_for_an_unresponsive_remote_host() {
     let (requests, seen) = mpsc::channel();
     let (allow, release) = mpsc::channel();
     let dir = tempfile::tempdir().unwrap();
-    let handler = SlowHost {
+    let handler = SlowServer {
         requests,
         release: Mutex::new(release),
     };
     let peer = fake_with_handler(dir.path().into(), Some(Arc::new(handler)));
     let port = Arc::new(LazyRemoteAgentSessionPort::new(
-        Hosts::new(peer),
+        ServerConnections::new(peer),
         FOLDER.into(),
         "Slow PC".into(),
     ));
@@ -1194,4 +1213,67 @@ fn retained_snapshots_never_wait_for_an_unresponsive_remote_host() {
     assert_eq!(port.capabilities().providers[0].id, "codex");
     assert!(seen.try_recv().is_err(), "only one discovery per cold port");
     unsubscribe();
+}
+
+#[test]
+fn browsing_a_peer_does_not_read_its_first_file_and_manual_refusals_stay_in_the_pane() {
+    use po_client::server_access::{
+        connections::ServerConnections, files::Opened, protocol::MAX_FILE_BYTES,
+    };
+    use po_file_bench::{documents::Intent, file_bench::workbench::runtime::Runtime};
+    use po_server_runtime::testing::{ACCOUNT, DEVICE, FOLDER, fake};
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    // Match the Server's stored grant, including Windows verbatim-prefix handling.
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
+    let name = "NTUSER.DAT";
+    std::fs::File::create(root.join(name))
+        .unwrap()
+        .set_len(MAX_FILE_BYTES + 1)
+        .unwrap();
+    std::fs::write(root.join("notes.txt"), "notes").unwrap();
+    let mut files = Runtime::default();
+    files.starting_file = true;
+    let wake = Default::default();
+    files.open_device(
+        ServerConnections::new(fake(root)),
+        Opened {
+            api: "https://api.puppyone.ai/api/v1".into(),
+            account: ACCOUNT.into(),
+            device: DEVICE.into(),
+            folder: FOLDER.into(),
+            name: "Home".into(),
+            computer_name: "Office PC".into(),
+            writable: true,
+        },
+        &wake,
+    );
+    let settle = |files: &mut Runtime| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            files.poll(&wake);
+            assert!(files.error.is_none(), "window dialog: {:?}", files.error);
+            if !files.busy() {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    settle(&mut files);
+    // The startup decision runs on the poll following workspace attachment.
+    settle(&mut files);
+    assert!(files.workspace.is_some());
+    assert_eq!(files.retained_slots(), [0]);
+
+    files.begin(Intent::OpenFile(name.into()), &wake);
+    settle(&mut files);
+    let failure = files.read_failure(files.active_slot()).unwrap();
+    assert_eq!(failure.path, std::path::Path::new(name));
+    assert!(failure.error.contains(&(MAX_FILE_BYTES / (1024 * 1024)).to_string()));
+    assert!(!failure.error.contains("unsupported_file"));
+    files.begin(Intent::OpenFile("notes.txt".into()), &wake);
+    settle(&mut files);
+    assert_eq!(files.opened().unwrap().1, std::path::Path::new("notes.txt"));
 }

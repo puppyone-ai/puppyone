@@ -134,10 +134,10 @@ jobs:
     with:
       snapshot: ${{ needs.fast-gate.outputs.snapshot }}
 
-  host:
+  server:
     needs: fast-gate
-    if: fromJSON(needs.fast-gate.outputs.plan).host
-    uses: ./.github/workflows/host-tests.yml
+    if: fromJSON(needs.fast-gate.outputs.plan).server
+    uses: ./.github/workflows/server-tests.yml
     with:
       snapshot: ${{ needs.fast-gate.outputs.snapshot }}
 
@@ -223,6 +223,11 @@ jobs:
           QUICK_SCOPE: ${{ fromJSON(needs.fast-gate.outputs.plan).quick_scope }}
           PR_PACKAGES: ${{ toJSON(fromJSON(needs.fast-gate.outputs.plan).pr_packages) }}
         run: python3 -B tools/ci_quick.py
+      - name: Test the standalone Screen Server engine on macOS
+        if: matrix.section == 'workspace'
+        run: |
+          cargo fetch --locked --manifest-path server/modules/screen/stream/Cargo.toml
+          cargo test --locked --offline --manifest-path server/modules/screen/stream/Cargo.toml --target-dir target
       - name: Check macOS compilation without capture and with test features
         if: matrix.section == 'native'
         run: |
@@ -269,10 +274,10 @@ jobs:
 
   receipt:
     name: Assemble desktop verification receipt
-    needs: [fast-gate, macos, cross-platform, mobile, host, diagnostics]
+    needs: [fast-gate, macos, cross-platform, mobile, server, diagnostics]
     if: >-
       always() && needs.fast-gate.result == 'success' &&
-      needs.host.result == (fromJSON(needs.fast-gate.outputs.plan).host && 'success' || 'skipped') &&
+      needs.server.result == (fromJSON(needs.fast-gate.outputs.plan).server && 'success' || 'skipped') &&
       needs.mobile.result == (fromJSON(needs.fast-gate.outputs.plan).mobile && 'success' || 'skipped') &&
       needs.diagnostics.result == (fromJSON(needs.fast-gate.outputs.plan).diagnostics && 'success' || 'skipped') &&
       fromJSON(needs.fast-gate.outputs.plan).receipt &&
@@ -375,7 +380,7 @@ jobs:
 
   build:
     name: Build
-    needs: [fast-gate, macos, cross-platform, mobile, host, diagnostics, receipt]
+    needs: [fast-gate, macos, cross-platform, mobile, server, diagnostics, receipt]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -390,7 +395,7 @@ jobs:
   audit:
     name: Frozen qubits morning report
     if: always() && github.event_name == 'schedule'
-    needs: [fast-gate, macos, cross-platform, mobile, host, diagnostics, receipt, flaky-quarantine, build]
+    needs: [fast-gate, macos, cross-platform, mobile, server, diagnostics, receipt, flaky-quarantine, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

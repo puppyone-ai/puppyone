@@ -1,1 +1,1 @@
-export { accessPointProfileSlug as profileSlug } from '@/lib/accessPointCliPrompt';
+export { accessPointProfileSlug as profileSlug } from '@/client/application/access/cli';

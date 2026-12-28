@@ -1,8 +1,10 @@
 'use client';
 
+import { useProjectMutations } from '@/lib/hooks/useDirectory';
+import { useDeployment } from '@/contexts/Deployment';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useWorkspaceRouter as useRouter } from '@/contexts/workspace/navigation';
+import { useAuth } from '@/contexts/AccountProvider';
 import {
   getGithubStatus,
   disconnectGithub,
@@ -20,9 +22,8 @@ import {
   disconnectGoogleDocs,
   openOAuthPopup,
   type SaasType,
-} from '../lib/oauthApi';
-import { refreshProjects } from '../lib/hooks/useData';
-import { instantiateTemplate } from '../lib/templatesApi';
+} from '../client/application/imports/oauth';
+import { instantiateTemplate } from '../client/application/projects/templates';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { PageLoading, SkeletonBlock } from './loading';
 import { ThemeToggle } from './theme/ThemeToggle';
@@ -173,8 +174,10 @@ export default function UserMenuPanel({
   chatIntegration,
 }: UserMenuPanelProps) {
   const mobilePanelRef = useRef<HTMLDivElement>(null);
+  const { billing } = useDeployment();
   const router = useRouter();
   const { session, signOut, isAuthReady } = useAuth();
+  const { refreshProjects } = useProjectMutations();
   const { currentOrg } = useOrganization();
   const [isRendered, setIsRendered] = React.useState(false);
   const [animateIn, setAnimateIn] = React.useState(false);
@@ -430,7 +433,7 @@ export default function UserMenuPanel({
     } finally {
       setStarterRepoLoading(false);
     }
-  }, [currentOrg?.id, onClose, router, starterRepoLoading]);
+  }, [refreshProjects, currentOrg?.id, onClose, router, starterRepoLoading]);
 
   const closeDisconnectModal = () => {
     setDisconnectConfirmation({ visible: false, platformId: null });
@@ -993,7 +996,7 @@ export default function UserMenuPanel({
                   </div>
                   {[
                     { label: 'Spaces', path: '/team' },
-                    { label: 'Billing', path: '/billing' },
+                    ...(billing ? [{ label: 'Billing', path: '/billing' }] : []),
                     { label: 'Templates', path: '/templates' },
                   ].map(item => (
                     <button
@@ -1036,7 +1039,7 @@ export default function UserMenuPanel({
                     Plan label uses the same overline/value pattern as
                     the project dashboard cards (small caps-ish label,
                     larger value). */}
-                <div
+                {billing && <div
                   style={{
                     border: `1px solid ${T.cardBorder}`,
                     borderRadius: 10,
@@ -1114,7 +1117,7 @@ export default function UserMenuPanel({
                       </button>
                     </div>
                   </div>
-                </div>
+                </div>}
               </div>
             )}
 

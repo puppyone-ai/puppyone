@@ -1,7 +1,7 @@
 import { fireEvent } from '@testing-library/react';
 import type { EditorView } from '@codemirror/view';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { preserveMarkdownScroll } from '@/features/files/editor/preserveMarkdownScroll';
+import { preserveMarkdownScroll } from '@/lib/preserveMarkdownScroll';
 
 let resize: () => void;
 const disconnect = vi.fn();

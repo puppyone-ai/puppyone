@@ -10,4 +10,5 @@ web/public/assets/icons/integrations/notion.svg -text
 web/public/icons/notion.svg -text
 web/public/icons/pdf.svg -text
 
-web/packages/chat-wasm/*.wasm binary
+web/packages/client-wasm/*.wasm binary
+web/packages/ssh-wasm/*.wasm binary

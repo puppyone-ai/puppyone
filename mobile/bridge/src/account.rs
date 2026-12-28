@@ -7,7 +7,7 @@ use std::sync::Arc;
 use po_platform::platform::credentials::{self, CredentialStore, Namespace};
 use po_platform::platform::unsupported::Availability;
 use po_platform::platform::os::Os;
-use po_workspace::cloud::auth::{self as auth, BrowserEvent, Status};
+use po_client::cloud_access::account::{self as auth, BrowserEvent, Status};
 
 use crate::{Change, SecureStore, Shared};
 
@@ -47,41 +47,69 @@ pub(crate) fn view(shared: &Shared) -> AccountInfo {
     AccountInfo { state, email: s.account.map(|a| a.email), error: s.error.map(|e| auth::error_message(e, Some(s.status), Os::Other).to_owned()) }
 }
 
-/// Follows the Broker: every snapshot is an account change; signing in loads
-/// the account's places; each sign-in page the Broker asks for goes to the app.
+/// Pull-to-refresh interrupts the Application timer. The deployment feed
+/// notifies both inventories after the shared probe completes.
+pub(crate) fn refresh_computers(shared: &Arc<Shared>) {
+    if shared.broker.signed_in_binding().is_some() && !shared.deployment.refresh() {
+        refresh_directories(shared);
+    }
+}
+
+fn refresh_directories(shared: &Arc<Shared>) {
+    if !shared.directories().cloud() {
+        crate::files::account_changed(shared);
+        shared.agents.clear_all();
+    }
+    crate::places::refresh(shared);
+    crate::personal::refresh(shared);
+}
+
+/// Track both watches together. A deployment arriving during a login switch
+/// cannot repopulate the old account or race the new account's reset.
 pub(crate) fn start(shared: &Arc<Shared>, browser: async_channel::Receiver<BrowserEvent>) {
     let rt = crate::runtime::get();
-    let s = shared.clone();
+    let owner = Arc::downgrade(shared);
     let mut updates = shared.broker.subscribe();
+    let mut deployment = shared.deployment.subscribe();
     rt.spawn(async move {
         let mut previous = None;
+        let mut account_changed = true;
         loop {
-            let status = updates.borrow_and_update().status;
-            let signed_in = matches!(status, Status::Authenticated | Status::Refreshing | Status::Offline);
-            if status != Status::SigningIn {
-                s.events.changed(Change::CloseBrowser);
+            let Some(s) = owner.upgrade() else { break };
+            let (status, binding) = {
+                let account = updates.borrow_and_update();
+                (account.status, account.signed_in_binding().cloned())
+            };
+            let switched = previous != binding;
+            if account_changed || switched {
+                if status != Status::SigningIn {
+                    s.events.changed(Change::CloseBrowser);
+                }
+                if previous.is_some() && switched {
+                    crate::places::clear(&s);
+                    s.personal_connections.lock().unwrap().clear();
+                    crate::files::account_changed(&s);
+                    s.agents.clear_all();
+                    s.events.changed(Change::AccountReset);
+                }
+                s.events.changed(Change::Account);
             }
-            let binding = signed_in.then(|| s.broker.signed_in_binding()).flatten();
-            if previous.is_some() && previous != binding {
-                crate::places::clear(&s);
-                crate::files::clear(&s);
-                s.agents.clear_all();
-                s.events.changed(Change::AccountReset);
-            }
-            s.events.changed(Change::Account);
-            if binding.is_some() && binding != previous {
-                crate::places::refresh(&s);
-                crate::personal::refresh(&s);
+            let refreshed = deployment.borrow_and_update().has_changed() || !account_changed;
+            if binding.is_some() && (switched || refreshed) {
+                refresh_directories(&s);
             }
             previous = binding;
-            if updates.changed().await.is_err() {
-                break;
-            }
+            drop(s);
+            account_changed = tokio::select! {
+                result = updates.changed() => if result.is_err() { break } else { true },
+                result = deployment.changed() => if result.is_err() { break } else { false },
+            };
         }
     });
-    let s = shared.clone();
+    let owner = Arc::downgrade(shared);
     rt.spawn(async move {
         while let Ok(event) = browser.recv().await {
+            let Some(s) = owner.upgrade() else { break };
             if s.broker.browser_current(&event) {
                 s.events.changed(Change::OpenUrl { url: event.url.clone() });
             }

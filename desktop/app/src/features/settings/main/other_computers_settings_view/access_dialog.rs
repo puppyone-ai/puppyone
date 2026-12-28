@@ -2,7 +2,7 @@
 //! Nothing is granted until the local user explicitly confirms.
 use super::{SettingsEvent, SettingsWorkspaceSurface, access_description, rule};
 use crate::{
-    features::{cloud::account, hosts},
+    features::{cloud::account, computers},
     localization::{bidi_isolate, t as tr, tf},
     theme::{self, Theme},
     ui::{
@@ -25,7 +25,7 @@ pub(super) enum Action {
 
 #[derive(PartialEq)]
 struct Grant {
-    binding: crate::cloud::auth::model::Binding,
+    binding: po_client::cloud_access::account::model::Binding,
     device: String,
     previous_screen: Option<String>,
 }
@@ -39,9 +39,9 @@ impl Grant {
             return None;
         }
         let (_, binding) = account::broker_and_binding(cx)?;
-        let catalog = hosts::current(cx)?;
+        let catalog = computers::current(cx)?;
         let device = catalog.this_device()?;
-        let link = hosts::read_link(cx)?;
+        let link = computers::read_link(cx)?;
         let status = link.status.as_ref()?;
         if catalog.reauth
             || catalog.restart_required
@@ -75,7 +75,7 @@ pub(in crate::features::settings) struct AccessDialog {
 }
 
 pub(super) fn mention_text(t: Theme, key: &'static str, name: &str) -> StyledText {
-    let tag = format!("@{}", hosts::mention_alias(name));
+    let tag = format!("@{}", computers::mention_alias(name));
     let text = tf(key, &[("mention", bidi_isolate(&tag).into())]);
     let ranges = text.find(&tag).map(|start| {
         (
@@ -119,8 +119,8 @@ impl SettingsWorkspaceSurface {
         let allow = dialog.grant.is_some() && dialog.grant == Grant::current(action, cx);
         self.dismiss_access_dialog(cx);
         if allow {
-            hosts::host_link(cx).update(cx, |link, cx| match action {
-                Action::Commands => link.set_device_exec(true, cx),
+            computers::local_server(cx).update(cx, |link, cx| match action {
+                Action::Commands => link.set_computer_execution(true, cx),
                 Action::Control => link.set_screen_access("control", cx),
                 Action::Examples => {}
             });

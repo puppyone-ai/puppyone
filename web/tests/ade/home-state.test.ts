@@ -7,7 +7,7 @@ import {
   projectMachineActivities,
 } from '@/features/ade/store/machineActivity';
 import type { AdeCard, CloudMachineCatalogItem, TranscriptSessionState } from '@/features/ade/types';
-import type { AgentRun } from '@/features/agent/runtime/types';
+import type { AgentRun } from '@/client/application/agent/types';
 import { leafNode } from '@/features/ade/store/paneTree';
 
 function makeMachine(id: string): CloudMachineCatalogItem {

@@ -8,7 +8,7 @@ Inputs:
   npm run generate:providers     shared Agent marks
   assets/release/puppy-app-image.png
   assets/library/file-tiles/*    the desktop's file icons
-  core/workspace/src/workspace/computer_identity.rs  each Hall-of-Fame computer's real name and year, and the
+  client/src/application/computers/identity.rs  each Hall-of-Fame computer's real name and year, and the
                                  order a new cloud computer is offered in (CLOUD_PICKER_ORDER)
   Material Symbols (Outlined, 24 px), downloaded into mobile/tools/.cache/ms
 
@@ -45,7 +45,7 @@ lock arrow_forward visibility undo palette storage location_on sync screenshot_m
 
 def hall_of_fame():
     """Each shape's real name and year, and CLOUD_PICKER_ORDER, as core's ComputerShape says them."""
-    src = (REPO / 'core/workspace/src/workspace/computer_identity.rs').read_text()
+    src = (REPO / 'client/src/application/computers/identity.rs').read_text()
 
     def match_block(fn):
         body = re.search(rf'pub const fn {fn}\(self\)[^{{]*\{{\s*match self \{{(.*?)\n        \}}', src, re.S).group(1)

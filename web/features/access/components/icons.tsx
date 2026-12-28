@@ -18,7 +18,7 @@ import {
   isCliProvider,
   isGitRemoteProvider,
   normalizeConnectorProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { resolveProviderIconUrl } from '@/lib/providerIcons';
 
 export function ProviderIcon({

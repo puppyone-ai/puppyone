@@ -1,5 +1,6 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { render } from './renderWithDeployment';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DrawerFilesBrowser } from '@/features/ade/drawer/DrawerFilesBrowser';
 import { SidebarContextMenu } from '@/features/ade/sidebar/SidebarMenus';

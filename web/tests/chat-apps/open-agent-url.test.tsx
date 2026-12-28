@@ -2,7 +2,7 @@ import { renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
 const openPanel = vi.fn();
-vi.mock('@/features/workspace/session', () => ({ useProjectSession: (select: any) => select({ openPanel }) }));
+vi.mock('@/contexts/workspace/session', () => ({ useProjectSession: (select: any) => select({ openPanel }) }));
 import { useOpenAgentFromUrl } from '@/features/chat-apps/useOpenAgentFromUrl';
 
 it('opens the Agent panel on the session from the URL', () => {

@@ -280,7 +280,7 @@ fn switch_during_submit(cx: &mut TestAppContext, refused: bool) {
     cx.simulate_keystrokes("enter");
     draw(cx);
     assert!(chat.ctrl.snapshot().submitting);
-    let next = Machine::new(MachineCapabilities::remote_host(vec![]), None);
+    let next = Machine::new(MachineCapabilities::remote_computer(vec![]), None);
     chat.ctrl.switch_port(next.clone());
     draw(cx);
     let submitting = chat.ctrl.snapshot().submitting;

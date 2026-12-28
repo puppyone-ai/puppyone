@@ -5,7 +5,7 @@ import { Clock } from 'lucide-react';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useAdeI18n } from '../i18n';
 import { compactTime } from '../sidebar/sidebarHelpers';
-import type { ScreenGlance } from '../screen/screenRuntime';
+import type { ScreenGlance } from '@/client/application/screen/screenRuntime';
 
 function resolveGlanceNotice(
   glance: ScreenGlance,

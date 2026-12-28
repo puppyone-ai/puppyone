@@ -1,5 +1,5 @@
 [package]
-name = "puppyone-web-chat"
+name = "puppyone-web-client"
 edition = "2024"
 version = "0.1.0"
 publish = false
@@ -11,6 +11,8 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+po-client = { path = "../../client" }
+serde_json = "1"
 wasm-bindgen = "=0.2.129"
 
 [profile.release]
@@ -19,3 +21,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Keep resolution of po-client's native-only SSH dependency consistent with
+# the workspace even though the browser adapter has its own build.
+[patch.crates-io]
+russh = { path = "../../vendor/russh" }

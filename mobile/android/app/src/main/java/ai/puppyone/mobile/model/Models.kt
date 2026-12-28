@@ -102,11 +102,11 @@ data class Turn(
 enum class ChatState { DONE, WORKING, APPROVAL, QUEUED, DRAFT }
 
 // Presentation only. Chat.f remains the original grant for every operation.
-data class HostProject(val id: String, val name: String, val rank: Int, val position: Int)
+data class ServerProject(val id: String, val name: String, val rank: Int, val position: Int)
 
-internal fun List<Chat>.hostGroups(): List<List<Chat>> =
-    sortedWith(compareBy<Chat>({ it.f }, { it.hostProject?.rank ?: -1 }, { it.hostProject?.position ?: -1 }))
-        .groupBy { it.f to it.hostProject?.id }.values.toList()
+internal fun List<Chat>.serverGroups(): List<List<Chat>> =
+    sortedWith(compareBy<Chat>({ it.f }, { it.serverProject?.rank ?: -1 }, { it.serverProject?.position ?: -1 }))
+        .groupBy { it.f to it.serverProject?.id }.values.toList()
 
 data class Chat(
     val id: String, val c: String, val f: String?, val a: String, val model: String?, val t: String, val tm: String,
@@ -123,8 +123,8 @@ data class Chat(
     val teammate: Boolean = false,
     /** Why the last action failed, as the core says it. */
     val error: String? = null,
-    val hostMode: String? = null,
-    val hostProject: HostProject? = null,
+    val serverMode: String? = null,
+    val serverProject: ServerProject? = null,
 ) {
     companion object
     val agent get() = Agent.of(a)

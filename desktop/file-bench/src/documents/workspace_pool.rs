@@ -12,7 +12,7 @@
 //!   account switch, or auth epoch change misses automatically and clears the pool.
 //! - Callers verify `!ws.lost()` before adopting a pooled host; invalidated
 //!   leases evict immediately so the next open cleanly re-prepares.
-use crate::cloud::auth::model::Binding;
+use po_client::cloud_access::account::model::Binding;
 use std::collections::{HashMap, VecDeque};
 
 /// Default LRU cap for warm Cloud workspaces retained per window.

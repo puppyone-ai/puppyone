@@ -55,7 +55,7 @@ export function createResourceDashboardApi(t: CloudTransport) {
   return {
     async getResourceDashboard(projectId: string): Promise<ResourceDashboard> {
       if (!projectId.trim()) throw new Error('An explicit Dashboard Project ID is required');
-      return validateResourceDashboard(await t.get<ResourceDashboard>(`/api/v1/projects/${encodeURIComponent(projectId)}/dashboard/resources`), projectId);
+      return validateResourceDashboard(await t.request<ResourceDashboard>(['resources.dashboard', projectId]), projectId);
     },
   };
 }

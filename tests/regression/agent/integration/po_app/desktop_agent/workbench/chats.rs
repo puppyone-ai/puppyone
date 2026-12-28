@@ -4,25 +4,25 @@ use crate::features::session_ports::install_for_test;
 use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 use po_agent::agent::application::agent_requests::AgentRequests;
 use po_agent::agent::application::tests::harness::{HarnessOptions, create_service_harness};
-use po_agent::agent::host::agent_host::{
-    AgentHostHandle, AgentHostServices, window_root_authorizer,
+use po_agent::agent::bootstrap::engine::{
+    AgentEngineHandle, AgentEngineServices, window_root_authorizer,
 };
 use std::rc::Rc;
 
 impl AgentChats {
-    /// Exercise the real per-folder client against a controlled Channel 1 host.
-    pub(crate) fn with_test_host(host: std::sync::Arc<dyn super::Channel1Handler>) -> Self {
+    /// Exercise the real per-folder client against a controlled Channel 1 service.
+    pub(crate) fn with_test_engine(service: std::sync::Arc<dyn super::Channel1Handler>) -> Self {
         Self {
-            link: Some(super::WindowLink::InProcess(host)),
+            link: Some(super::WindowLink::InProcess(service)),
             ..Self::new(1)
         }
     }
 }
 
-fn start_host() -> AgentHostHandle {
-    AgentHostHandle::start(Box::new(|roots| {
+fn start_server() -> AgentEngineHandle {
+    AgentEngineHandle::start(Box::new(|roots| {
         let harness = create_service_harness(HarnessOptions::default());
-        Ok(AgentHostServices {
+        Ok(AgentEngineServices {
             requests: AgentRequests {
                 agent_service: Rc::new(harness.service.clone()),
                 local_agent_inventory: None,
@@ -38,7 +38,7 @@ fn start_host() -> AgentHostHandle {
     .expect("host")
 }
 
-/// Lets the host thread answer until `done` holds.
+/// Lets the engine thread answer until `done` holds.
 fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
     for _ in 0..400 {
         cx.run_until_parked();
@@ -55,7 +55,7 @@ fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> b
 #[gpui::test]
 fn a_chat_prepared_ahead_takes_the_first_prompt(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    let host = start_host();
+    let host = start_server();
     let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let one = crate::platform::paths::canonical_user_path(one.path()).unwrap();
     let two = crate::platform::paths::canonical_user_path(two.path()).unwrap();
@@ -112,7 +112,7 @@ fn a_chat_prepared_ahead_takes_the_first_prompt(cx: &mut TestAppContext) {
 #[gpui::test]
 fn html_file_mode_context_stages_workspace_file_png_and_prompt(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    let host = start_host();
+    let host = start_server();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     std::fs::write(root.join("index.html"), "<h1>Hello</h1>").unwrap();

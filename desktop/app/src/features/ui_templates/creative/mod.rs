@@ -168,6 +168,7 @@ pub(crate) fn current(p: &Preferences) -> &str {
 }
 
 mod popup;
+mod setup;
 mod styles;
 mod view;
 mod window;

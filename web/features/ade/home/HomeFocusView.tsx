@@ -158,7 +158,7 @@ export function HomeFocusView({
           >
             {others.map(row => {
               if (row.kind === 'personal') {
-                return <PersonalComputer key={row.key} host={row.host} view="mini" width={stripLayout.tileWidth} />;
+                return <PersonalComputer key={row.key} computer={row.computer} view="mini" width={stripLayout.tileWidth} />;
               }
               if (row.kind === 'creation') {
                 return (

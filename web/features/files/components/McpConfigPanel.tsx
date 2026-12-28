@@ -1,5 +1,6 @@
 'use client';
 
+import { mcpProxyUrl } from '@/client/application/access/links';
 import { PageLoading } from '@/components/loading';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { PanelShell } from '@/features/files/components/PanelShell';
@@ -71,11 +72,8 @@ export function McpConfigPanel({ endpoint, onClose, onBack }: McpConfigPanelProp
   // we hand to MCP clients must point at the backend host, not the
   // Next.js frontend origin. NEXT_PUBLIC_API_URL is the canonical
   // backend URL set at build time.
-  const apiBase = typeof window !== 'undefined'
-    ? (process.env.NEXT_PUBLIC_API_URL || window.location.origin)
-    : '';
   // Prefer the backend-issued canonical URL; fall back to deriving it.
-  const serverUrl = endpoint.server_url || `${apiBase}/api/v1/mcp/proxy`;
+  const serverUrl = endpoint.server_url || mcpProxyUrl();
   const targetLabel = endpoint.accesses.length > 0
     ? endpoint.accesses[0].path
     : 'Workspace';

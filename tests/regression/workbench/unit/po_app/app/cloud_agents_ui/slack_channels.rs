@@ -1,6 +1,6 @@
 use super::*;
-use crate::workspace::cloud::chat_apps::Bound;
 use core::prelude::v1::test;
+use po_client::cloud_access::chat_apps::Bound;
 
 fn channel(name: &str, bound: Option<(bool, &str)>) -> SlackChannel {
     SlackChannel {

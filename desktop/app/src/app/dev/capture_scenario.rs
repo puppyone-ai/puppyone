@@ -123,7 +123,7 @@ enum Step {
     SignIn,
     /// `hosts-fixture`: the owner's other computers of
     /// `#homepage-computers-visual-smoke`, this one sharing three folders.
-    HostsFixture,
+    ComputersFixture,
     /// `updates-fixture:<preview>`: the update service in one state.
     UpdatesFixture(String),
     /// `plan-fixture:<state>`: Settings › Plan as `#cloud-plans-visual-smoke`
@@ -137,7 +137,7 @@ enum Step {
     /// `cloud-offline`: an available account with Cloud on, nothing behind it.
     CloudOffline,
     /// `host-share:<absolute path>`: the sharing dialog for that folder.
-    HostShare(PathBuf),
+    SharedDirectory(PathBuf),
     HomeHover(usize),
     HomeActions(usize),
     /// `template`: a template link's card (with `PUPPYONE_TEMPLATE_LAB`).
@@ -306,13 +306,13 @@ fn parse(text: &str) -> VecDeque<Step> {
                 }
                 "home-list" => Step::HomeList,
                 "sign-in" => Step::SignIn,
-                "hosts-fixture" => Step::HostsFixture,
+                "hosts-fixture" => Step::ComputersFixture,
                 "plan-fixture" => Step::PlanFixture(arg.to_string()),
                 "billing-fixture" => Step::BillingFixture(arg.to_string()),
                 "settings-fixture" => Step::SettingsFixture(arg.to_string()),
                 "cloud-offline" => Step::CloudOffline,
                 "updates-fixture" => Step::UpdatesFixture(arg.to_string()),
-                "host-share" => Step::HostShare(path()),
+                "host-share" => Step::SharedDirectory(path()),
                 "home-hover" => Step::HomeHover(arg.trim().parse().ok()?),
                 "home-actions" => Step::HomeActions(arg.trim().parse().ok()?),
                 "template" => Step::Template,
@@ -841,17 +841,18 @@ impl Shell {
                         "state":"active", "revision":1, "capabilities":["folder.read"]}]
                 }]});
                 let response = catalog.clone();
-                let (broker, browser) = crate::cloud::auth::responding_account_fixture(
-                    std::sync::Arc::new(move |request| {
-                        if request.path.starts_with("/hosts") {
-                            Ok(response.clone())
-                        } else {
-                            Ok(serde_json::json!({"code": 0, "data": []}))
-                        }
-                    }),
-                );
+                let (broker, browser) =
+                    po_client::cloud_access::account::responding_account_fixture(
+                        std::sync::Arc::new(move |request| {
+                            if request.path.starts_with("/hosts") {
+                                Ok(response.clone())
+                            } else {
+                                Ok(serde_json::json!({"code": 0, "data": []}))
+                            }
+                        }),
+                    );
                 crate::features::cloud::account::install_fixture(broker, browser, cx);
-                crate::features::hosts::global(cx).update(cx, |h, cx| {
+                crate::features::computers::global(cx).update(cx, |h, cx| {
                     h.ensure(true, false, false, cx);
                     h.install_fixture(&catalog, "11111111-1111-4111-8111-111111111111", cx);
                     cx.notify();
@@ -883,7 +884,7 @@ impl Shell {
                     .sidebar
                     .update(cx, |s, cx| s.lab_search(&words, window, cx));
             }
-            Step::HostsFixture => {
+            Step::ComputersFixture => {
                 const THIS: &str = "11111111-1111-4111-8111-111111111111";
                 let folder = |id: &str, name: &str, write: bool| {
                     let mut capabilities = vec!["folder.read"];
@@ -908,7 +909,7 @@ impl Shell {
                     {"id": "44444444-4444-4444-8444-444444444444", "name": "home-server", "online": true,
                         "state": "active", "folders": []},
                 ]});
-                crate::features::hosts::global(cx).update(cx, |h, cx| {
+                crate::features::computers::global(cx).update(cx, |h, cx| {
                     h.install_fixture(&catalog, THIS, cx);
                     cx.notify();
                 });
@@ -1050,7 +1051,7 @@ impl Shell {
                 let case = case.clone();
                 self.lab_settings(&case, cx);
             }
-            Step::HostShare(path) => {
+            Step::SharedDirectory(path) => {
                 let path = path.clone();
                 self.cloud
                     .update(cx, |c, cx| c.request_device_sharing(path, window, cx));
@@ -1127,8 +1128,8 @@ impl Shell {
                 chats.update(cx, |c, cx| c.capture_slack_fail(reason, cx));
             }
             Step::ChatCardFixture(variant) => {
-                use crate::workspace::cloud::agent::Session as CloudSession;
-                use crate::workspace::cloud::chat_apps::{ChatSessions, Platform, SessionLink};
+                use po_client::cloud_access::chat_metadata::Session as CloudSession;
+                use po_client::cloud_access::chat_apps::{ChatSessions, Platform, SessionLink};
                 self.command(
                     Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
                     window,
@@ -1248,7 +1249,7 @@ impl Shell {
             }
             Step::AgentsAdd(place) => {
                 use crate::app::cloud_agents_ui::AddTarget;
-                use crate::workspace::cloud::chat_apps::Platform;
+                use po_client::cloud_access::chat_apps::Platform;
                 let cloud = self.cloud.read(cx);
                 if !cloud.agents.read(cx).manageable || !cloud.chats.read(cx).available() {
                     return false;

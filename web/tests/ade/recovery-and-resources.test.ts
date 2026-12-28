@@ -5,7 +5,7 @@ import { loadPersistedDrafts, loadPersistedSwrCache } from '@/features/ade/store
 import { makeRun, session } from '../agent/fixtures';
 
 const api = vi.hoisted(() => ({ raw: vi.fn(), stream: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: api.raw, apiStreamRequest: api.stream }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: api.raw, apiStreamRequest: api.stream }));
 const project = 'project-1';
 const workspace = (state: string, project_id = project) => ({ workspace: { id: 'wb', generation: '1', project_id, state } });
 const agent = (state: string, pid = project) => ({ personal_agent: workspace(state, pid).workspace });

@@ -4,6 +4,22 @@ use crate::features::agent_bench::RetainedItem;
 use core::prelude::v1::test;
 
 #[test]
+fn group_chevron_is_visible_without_hover_in_both_fold_states() {
+    let motion = motion::SidebarMotion::default();
+    for folded in [false, true] {
+        let mut button = AgentSidebar::group_disclosure(
+            "home".into(),
+            "Chats",
+            folded,
+            motion.frame("home", !folded),
+            15.,
+            gpui::rgb(0),
+        );
+        assert!(button.style().opacity.unwrap_or(1.) > 0.);
+    }
+}
+
+#[test]
 fn directory_counts_threads_in_their_own_project_and_excludes_terminals_and_drafts() {
     let home = crate::platform::paths::home_dir();
     let root = home.join("Vault");

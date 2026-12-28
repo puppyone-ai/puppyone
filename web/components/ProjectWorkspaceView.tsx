@@ -7,7 +7,7 @@ import {
   updateTableData,
   type TableInfo,
   type ProjectInfo,
-} from '../lib/projectsApi';
+} from '../client/application/projects/catalog';
 import dynamic from 'next/dynamic';
 import { EditorLoadingSurface } from './loading';
 const TableDiscreteEditor = dynamic(() => import('./editors/table/TableDiscreteEditor'), {
@@ -17,8 +17,8 @@ const MonacoJsonEditor = dynamic(() => import('./editors/code/MonacoJsonEditor')
   ssr: false, loading: () => <EditorLoadingSurface />,
 });
 import type { EditorType } from './ProjectsHeader';
-import type { ProjectTableJSON } from '../lib/projectData';
-import { type McpToolPermissions } from '../lib/mcpApi';
+import type { ProjectTableJSON } from '../client/application/projects/samples';
+import { type McpToolPermissions } from '../client/application/access/mcp';
 
 // 简化版 ProjectWorkspaceView
 export function ProjectWorkspaceView({

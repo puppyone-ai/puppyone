@@ -4,7 +4,7 @@ import clsx from 'clsx';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import UserMenuPanel from '../UserMenuPanel';
-import { type NodeInfo } from '../../lib/contentTreeApi';
+import { type NodeInfo } from '@/client/application/repository/published';
 import { ProjectSwitcher, type ProjectOption } from './ProjectSwitcher';
 import { getEnvironmentLabel } from '../../lib/env';
 import { SkeletonBlock } from '../loading';

@@ -10,8 +10,8 @@ use core::prelude::v1::test;
 
 #[path = "catalog_inventory_tests.rs"]
 mod inventory;
-#[path = "catalog_host_tests.rs"]
-mod runtime_host;
+#[path = "catalog_engine_tests.rs"]
+mod engine_registry;
 #[test]
 fn routes_follow_the_catalog_and_recipes_are_platform_qualified() {
     ensure_builtin_providers_registered();
@@ -194,7 +194,8 @@ fn actual_typescript_platform_matrix_preserves_guided_and_automatic_capabilities
 #[test]
 fn derived_lists_match_the_lists_they_replace() {
     use crate::agent::contract::provider_catalog as catalog;
-    use crate::workspace::hosts::{exec::agent_state_paths, protocol};
+    use po_platform::platform::sandbox::agent_state_paths;
+    use po_transport::protocol;
     ensure_builtin_providers_registered();
     // The host protocol contract's launchers, and their order.
     let contract: serde_json::Value = serde_json::from_str(protocol::CONTRACT).unwrap();

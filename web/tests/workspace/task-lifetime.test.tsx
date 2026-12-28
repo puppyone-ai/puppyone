@@ -2,13 +2,14 @@ import React, { StrictMode, type ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWRConfig } from 'swr';
+import { AccountQueries } from '@/contexts/AccountQueries';
 import { TaskProvider, useTaskActions } from '@/contexts/TaskProvider';
 import { useProjectImportJobs } from '@/lib/hooks/useImportJobs';
-import { getProjectImportJobs, type ImportJob, type ImportJobListResponse } from '@/lib/importApi';
+import { getProjectImportJobs, type ImportJob, type ImportJobListResponse } from '@/client/application/imports/jobs';
 
 const identity = vi.hoisted(() => ({ userId: 'account-a' as string | null }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => ({ userId: identity.userId }) }));
-vi.mock('@/lib/importApi', async original => ({ ...await original<object>(), getProjectImportJobs: vi.fn() }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: identity.userId }) }));
+vi.mock('@/client/application/imports/jobs', async original => ({ ...await original<object>(), getProjectImportJobs: vi.fn() }));
 
 const empty = { jobs: [], total: 0 };
 const job = (id: string, projectId = 'p') => ({ id, project_id: projectId, status: 'running' }) as ImportJob;
@@ -16,7 +17,7 @@ function wrapper() {
   const cache = new Map();
   return function Wrapper({ children }: { children: ReactNode }) {
     // Match the application's dedupe window, including in-flight reads on return.
-    return <StrictMode><SWRConfig value={{ provider: () => cache, dedupingInterval: 5000, errorRetryCount: 0 }}><TaskProvider>{children}</TaskProvider></SWRConfig></StrictMode>;
+    return <StrictMode><SWRConfig value={{ provider: () => cache, dedupingInterval: 5000, errorRetryCount: 0 }}><AccountQueries><TaskProvider>{children}</TaskProvider></AccountQueries></SWRConfig></StrictMode>;
   };
 }
 function deferred() {

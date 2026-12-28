@@ -3,6 +3,10 @@ name: Desktop Stable Release
 on:
   workflow_dispatch:
     inputs:
+      personal_computers:
+        description: Include personal computer discovery on macOS and Windows. Local sharing still requires consent.
+        type: boolean
+        default: true
       promotion_source_tag:
         description: Exact installed and approved Internal candidate tag
         required: true
@@ -85,6 +89,7 @@ jobs:
     with:
       channel: stable
       platform: mac
+      personal_computers: ${{ inputs.personal_computers }}
       component: app
       built_at: ${{ needs.resolve.outputs.built_at }}
   mac-sdk:
@@ -93,6 +98,7 @@ jobs:
     with:
       channel: stable
       platform: mac
+      personal_computers: ${{ inputs.personal_computers }}
       component: sdk
       built_at: ${{ needs.resolve.outputs.built_at }}
   win-app:
@@ -102,6 +108,7 @@ jobs:
     with:
       channel: stable
       platform: win
+      personal_computers: ${{ inputs.personal_computers }}
       component: app
       built_at: ${{ needs.resolve.outputs.built_at }}
   win-sdk:
@@ -111,6 +118,7 @@ jobs:
     with:
       channel: stable
       platform: win
+      personal_computers: ${{ inputs.personal_computers }}
       component: sdk
       built_at: ${{ needs.resolve.outputs.built_at }}
 
@@ -133,6 +141,7 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
       PUBLIC_DOWNLOAD_ORIGIN: https://downloads.puppyone.ai
+      PUPPYONE_HOST_DEVICES_ENABLED: ${{ inputs.personal_computers && '1' || '0' }}
       VITE_DESKTOP_CLOUD_API_URL: https://api.puppyone.ai/api/v1
       VITE_DESKTOP_CLOUD_WEB_URL: https://try.puppyone.ai
 
@@ -390,6 +399,18 @@ jobs:
             artifacts/desktop-release-bundle/SHA256SUMS
             artifacts/viewer-packs/*
 
+      - name: Verify detached Creative SDK
+        run: python3 -B tools/release/creative_sdk.py verify release/creative-sdk
+
+      - name: Upload matching Creative SDK parts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.release.outputs.artifact_name }}-creative-sdk
+          path: release/creative-sdk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload build-once stable release bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -433,6 +454,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
       PUBLIC_DOWNLOAD_ORIGIN: https://downloads.puppyone.ai
       PYTHONUTF8: "1"
+      PUPPYONE_HOST_DEVICES_ENABLED: ${{ inputs.personal_computers && '1' || '0' }}
       VITE_DESKTOP_CLOUD_API_URL: https://api.puppyone.ai/api/v1
       VITE_DESKTOP_CLOUD_WEB_URL: https://try.puppyone.ai
 
@@ -787,6 +809,18 @@ jobs:
             artifacts/desktop-release-bundle/build-info.json
             artifacts/desktop-release-bundle/SHA256SUMS
 
+      - name: Verify detached Creative SDK
+        run: python3 -B tools/release/creative_sdk.py verify release/creative-sdk
+
+      - name: Upload matching Creative SDK parts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.release.outputs.artifact_name }}-windows-x64-creative-sdk
+          path: release/creative-sdk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload build-once Windows Stable release bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -846,10 +880,15 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/desktop-stable-release-publish.yml
+    # Explicit bindings let the called jobs resolve their own environment secrets.
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
     with:
-      deployment_environment: desktop-stable
       macos_artifact_name: ${{ needs.build-macos.outputs.artifact_name }}
       windows_artifact_name: ${{ needs.build-windows.outputs.artifact_name }}
       release_name: ${{ needs.build-macos.outputs.release_name }}
       release_tag: ${{ needs.build-macos.outputs.release_tag }}
-    secrets: inherit

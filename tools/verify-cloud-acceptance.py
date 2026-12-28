@@ -4,11 +4,11 @@ import argparse
 import os
 from test_runner import run_gate
 
-PREFIX = 'workspace::e2e_live_tests::'
+PREFIX = 'application::workspace::e2e_live_tests::'
 CHECKS = {
-    'main-flow': dict(test='cloud::e2e_live_tests::cloud_main_flow_login_create_open_write_read_delete', timeout=900),
+    'main-flow': dict(test='cloud_access::account::e2e_live_tests::cloud_main_flow_login_create_open_write_read_delete', timeout=900),
     'project': dict(test=PREFIX + 'the_cloud_flows_work_against_the_real_deployment', timeout=900),
-    'computers': dict(test='workspace::hosts::e2e_live_tests::two_computers_share_a_folder_through_the_real_cloud', timeout=600),
+    'computers': dict(test='server_access::e2e_live_tests::two_computers_share_a_folder_through_the_real_cloud', timeout=600),
     # The deployment retains deleted projects for one hour before removing a space.
     'space': dict(test=PREFIX + 'the_v044_space_flows_work_against_the_real_deployment', timeout=5400),
     'invitation-email': dict(test=PREFIX + 'the_space_invitation_flow_sends_and_revokes_a_test_invitation', timeout=300),
@@ -34,7 +34,7 @@ if __name__ == '__main__':
     except ValueError as error:
         parser.error(str(error))
     env = dict(os.environ, PUPPYONE_LIVE_EMAIL='1' if args.allow_invitation_email else '0')
-    result = run_gate('cloud-acceptance', [dict(name=name, package='po-workspace', features=['live-tests'], **CHECKS[name]) for name in scope], env=env, metadata={
+    result = run_gate('cloud-acceptance', [dict(name=name, package='po-client', features=['live-tests'], **CHECKS[name]) for name in scope], env=env, metadata={
         'scope': scope,
         'omittedChecks': sorted(set(CHECKS) - set(scope)),
         'qualification': 'Real test account and deployment. Project, device and space mutations use disposable resources and require cleanup. Invitations send actual email only with separate explicit opt-in. No GUI, browser login, payment, or cross-language Host interop is certified.',

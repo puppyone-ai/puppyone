@@ -335,7 +335,7 @@ impl Link {
 /// `linkHandler` with `allowNonHttpProtocols: false`: an http(s) URL with a
 /// host and no credentials.
 fn web_url(candidate: &str) -> bool {
-    reqwest::Url::parse(candidate).is_ok_and(|url| {
+    url::Url::parse(candidate).is_ok_and(|url| {
         matches!(url.scheme(), "http" | "https")
             && url.host_str().is_some()
             && url.username().is_empty()

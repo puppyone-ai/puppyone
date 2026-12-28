@@ -339,7 +339,7 @@ impl<'a> Matrix<'a> {
         self.docs.poll_at(&self.wake, self.now);
         if let Some(host) = &self.host {
             for message in std::mem::take(&mut self.docs.outgoing) {
-                if let HostMessage::Open { text, .. } = &message {
+                if let ServerMessage::Open { text, .. } = &message {
                     self.opened.push(text.clone());
                 }
                 let replies = host.update_in(self.cx, |h, w, cx| h.receive(&message, w, cx));

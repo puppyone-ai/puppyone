@@ -1,5 +1,5 @@
 //! The document surface the shell embeds (`DocumentSurfaceHost`): it speaks
-//! the document host protocol of `documents.rs` (`HostMessage`) and opens
+//! the document host protocol of `documents.rs` (`ServerMessage`) and opens
 //! the viewer the registry resolves for the file (`file_bench::registry`) —
 //! Markdown, CSV, source text, images, or an honest placeholder. It never
 //! writes files; `documents.rs` owns saving.
@@ -9,7 +9,7 @@
 //! items (`RG-21`), oversized in-pane explanation cards (`RG-02`), read-only
 //! large text banners (`RG-03`), and viewer panic isolation (`RG-23`).
 use crate::{
-    documents::{ClientMessage, HostMessage, reconcile},
+    documents::{ClientMessage, ServerMessage, reconcile},
     file_bench::{
         registry::{
             self, DocumentAssets, DocumentContext, EditorDocument, HostCommand, Presentation,
@@ -211,7 +211,7 @@ pub struct DocumentEditor {
     extensions: Option<ExtensionHost>,
     references: Option<crate::file_bench::navigation::ReferenceContext>,
     workspace: Option<Arc<crate::workspace::Workspace>>,
-    /// Per-instance document context delivered by `HostMessage::Context` (`RG-10`, `RG-11`).
+    /// Per-instance document context delivered by `ServerMessage::Context` (`RG-10`, `RG-11`).
     active_context: Option<(String, DocumentContext)>,
     /// `normalizeContent`: the text the surface was given and the raw text
     /// it stands for, until the person edits.
@@ -869,16 +869,16 @@ impl DocumentEditor {
 
     pub fn receive(
         &mut self,
-        message: &HostMessage,
+        message: &ServerMessage,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<ClientMessage> {
         let mut replies = Vec::new();
         match message {
-            HostMessage::Context { id, context } => {
+            ServerMessage::Context { id, context } => {
                 self.active_context = Some((id.clone(), context.clone()));
             }
-            HostMessage::Open {
+            ServerMessage::Open {
                 id,
                 name,
                 text,
@@ -999,7 +999,7 @@ impl DocumentEditor {
                 }
                 replies.push(ClientMessage::Loaded { id: id.clone() });
             }
-            HostMessage::OpenResource { id, name, path } => {
+            ServerMessage::OpenResource { id, name, path } => {
                 if self
                     .active_context
                     .as_ref()
@@ -1031,7 +1031,7 @@ impl DocumentEditor {
                 }
                 replies.push(ClientMessage::Loaded { id: id.clone() });
             }
-            HostMessage::ReadOnlyLarge {
+            ServerMessage::ReadOnlyLarge {
                 id,
                 size_bytes,
                 edit_limit_bytes,
@@ -1043,7 +1043,7 @@ impl DocumentEditor {
                     session.editable = false;
                 }
             }
-            HostMessage::Oversized {
+            ServerMessage::Oversized {
                 id,
                 name,
                 size_bytes,
@@ -1089,7 +1089,7 @@ impl DocumentEditor {
                 });
                 replies.push(ClientMessage::Loaded { id: id.clone() });
             }
-            HostMessage::Clear => {
+            ServerMessage::Clear => {
                 self.displayed = None;
                 self.external_history = None;
                 self.active_context = None;
@@ -1102,7 +1102,7 @@ impl DocumentEditor {
                     bar.update(cx, |b, cx| b.hide(cx));
                 }
             }
-            HostMessage::Snapshot { request, freeze } => {
+            ServerMessage::Snapshot { request, freeze } => {
                 let composing = self.composing(cx);
                 let buf = self.buffer(cx);
                 if let (Some(session), Some(buf)) = (&mut self.session, buf) {
@@ -1123,12 +1123,12 @@ impl DocumentEditor {
                     }
                 }
             }
-            HostMessage::Thaw => {
+            ServerMessage::Thaw => {
                 if let Some(session) = &mut self.session {
                     session.frozen = false;
                 }
             }
-            HostMessage::Rebind { id, name, resource } => {
+            ServerMessage::Rebind { id, name, resource } => {
                 let (_, resolved, _) = self.resolve_for_host(id, name);
                 let next = resolved.viewer;
                 let switch = self.session.as_ref().is_some_and(|session| {
@@ -1186,7 +1186,7 @@ impl DocumentEditor {
                     }
                 }
             }
-            HostMessage::Saved { id, revision, text } => {
+            ServerMessage::Saved { id, revision, text } => {
                 if let Some(session) = &mut self.session
                     && id == &session.id
                     && *revision <= session.revision
@@ -1194,12 +1194,12 @@ impl DocumentEditor {
                     session.baseline = text.clone();
                 }
             }
-            HostMessage::History { id, redo } => {
+            ServerMessage::History { id, redo } => {
                 if self.session.as_ref().is_some_and(|s| &s.id == id) {
                     self.perform_history(*redo, window, cx);
                 }
             }
-            HostMessage::Policy {
+            ServerMessage::Policy {
                 id,
                 lossy_readonly,
                 requires_line_ending_normalization,
@@ -1212,7 +1212,7 @@ impl DocumentEditor {
                         *requires_line_ending_normalization;
                 }
             }
-            HostMessage::ExternalUndoSeed { id, previous_text } => {
+            ServerMessage::ExternalUndoSeed { id, previous_text } => {
                 if self.session.as_ref().is_some_and(|s| &s.id == id) {
                     let current = self.text(cx).unwrap_or_default();
                     if current != *previous_text {

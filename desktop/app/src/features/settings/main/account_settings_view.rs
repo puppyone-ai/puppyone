@@ -12,8 +12,8 @@ use crate::{
         Button, ButtonVariant, PersonMark, SettingRow, SettingsList, SettingsNote, SettingsSection,
         SettingsSubsection, Switch,
     },
-    workspace::cloud::machines::{mark_initial, mark_tone},
 };
+use po_client::cloud_access::organizations::{mark_initial, mark_tone};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex, v_flex};
 
@@ -204,8 +204,8 @@ impl SettingsWorkspaceSurface {
             ComputeReason as Reason, ComputeTopUp as TopUp, global_compute, money,
         };
         let compute = global_compute(cx);
-        let state = compute.read(cx);
-        let reason = state.reason();
+        let state = &compute.read(cx).snapshot;
+        let reason = state.reason;
         let value = match reason {
             Reason::Loading | Reason::GatewayUnavailable => "—".to_owned(),
             _ => money(state.balance.map_or(0, |b| b.available_micro_usd)),

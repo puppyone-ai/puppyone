@@ -4,7 +4,7 @@ import { ItemActionMenu } from '@/components/ItemActionMenu';
 import { PageLoading } from '@/components/loading';
 import { StatusDot } from '@/components/ui/StatusDot';
 import type { AgentResource, ContentType } from '@/features/files/components/views/GridView';
-import { FileGlyphIcon } from '@/lib/fileIcons';
+import { FileGlyphIcon } from '@/components/files/FileIcons';
 import { useNodeDrop } from '@/lib/hooks/useNodeDrop';
 import { getNodeTypeConfig, getSyncSource, getSyncSourceIcon, isSyncedType, LockIcon } from '@/lib/nodeTypeConfig';
 import { useState } from 'react';

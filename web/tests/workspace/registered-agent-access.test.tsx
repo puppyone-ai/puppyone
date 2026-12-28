@@ -3,26 +3,26 @@ import { SWRConfig } from 'swr';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { AccessManagement } from '@/features/access/lifecycle/AccessManagement';
 import { AccessInvitation } from '@/features/access/lifecycle/AccessInvitation';
-import { apiRawRequest } from '@/lib/apiClient';
-import { invitationLink, readInvitation } from '@/features/access/lifecycle/api';
+import { apiRawRequest } from '@/client/browser/http';
+import { invitationLink, readInvitation } from '@/client/application/access/invitations';
 
-const auth = vi.hoisted(() => ({ userId: 'owner', session: { access_token: 'session', user: { id: 'owner', is_anonymous: false } }, isAuthReady: true }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => auth }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: vi.fn() }));
-vi.mock('@/lib/workspaceFiles', () => ({ workspaceStatus: async () => ({ workspace: { id: 'workspace-1', state: 'running' } }) }));
+const auth = vi.hoisted(() => ({ userId: 'owner', session: { revision: 1, user: { id: 'owner', is_anonymous: false } }, isAuthReady: true }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => auth }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: vi.fn() }));
+vi.mock('@/client/application/files/live', () => ({ workspaceStatus: async () => ({ workspace: { id: 'workspace-1', state: 'running' } }) }));
 const token = `pai_${'a'.repeat(43)}`;
 const initial = { id: 'request-1', state: 'pending', registration_name: 'Agent B', registration_id: 'client-1',
   applicant_user_id: 'guest', channels: ['ssh'], capabilities: ['workspace.read', 'workspace.write', 'workspace.shell'], target_kind: 'workspace' };
 const wrap = (child: React.ReactNode) => <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false, dedupingInterval: 0 }}>{child}</SWRConfig>;
 beforeEach(() => {
   vi.mocked(apiRawRequest).mockReset();
-  auth.userId = 'owner'; auth.session = { access_token: 'session', user: { id: 'owner', is_anonymous: false } };
+  auth.userId = 'owner'; auth.session = { revision: 1, user: { id: 'owner', is_anonymous: false } };
   sessionStorage.clear(); window.history.replaceState(null, '', '/');
 });
 
 it('uses the same grant decision and revocation APIs for owner controls', async () => {
   vi.mocked(apiRawRequest).mockImplementation(async (path, options) => {
-    if (options?.method !== 'GET') return {};
+    if ((options?.method ?? 'GET') !== 'GET') return {};
     if (path.endsWith('/requests')) return [initial];
     if (path.endsWith('/grants')) return [{ ...initial, id: 'grant-1', state: 'active' }];
     return [];
@@ -48,7 +48,7 @@ it('never exposes a late invitation after account changes', async () => {
   const view = render(wrap(<AccessManagement projectId="project-1" />));
   fireEvent.click(screen.getByRole('button', { name: 'Create invitation' }));
   await waitFor(() => expect(finish).toBeDefined());
-  auth.userId = 'other'; auth.session = { access_token: 'other-session', user: { id: 'other', is_anonymous: false } };
+  auth.userId = 'other'; auth.session = { revision: 2, user: { id: 'other', is_anonymous: false } };
   view.rerender(wrap(<AccessManagement projectId="project-1" />));
   await act(async () => finish({}));
   expect(screen.queryByRole('textbox', { name: 'Invitation link' })).toBeNull();
@@ -78,7 +78,7 @@ it('rejects an invitation for another service before making access requests', ()
 });
 
 it('resuming a paused workspace is a separate, explicit capability in the invitation', async () => {
-  const { newInvitation } = await import('@/features/access/lifecycle/api');
+  const { newInvitation } = await import('@/client/application/access/invitations');
   expect(newInvitation('workspace-1').capabilities).toEqual(['workspace.read', 'workspace.write', 'workspace.shell']);
   expect(newInvitation('workspace-1', true, true).capabilities).toContain('workspace.wake');
   expect(newInvitation(undefined, true, true).capabilities).toEqual(['repository.read']);

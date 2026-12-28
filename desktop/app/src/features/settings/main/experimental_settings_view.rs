@@ -31,13 +31,8 @@ macro_rules! setting {
         Setting { key: $key, title_key: None, get: |p| p.$($field).+, set: |p, v| p.$($field).+ = v, choices: Some(($off, $on)) }
     };
 }
-/// Supported experimental groups. `hostDevices` shows only while Other
-/// computers passes its release gate; `payments` only while accounts are
-/// available.
-fn groups(
-    account_available: bool,
-    host_devices_available: bool,
-) -> Vec<(&'static str, Vec<Setting>)> {
+/// Account-only experiments do not control Computer access.
+fn groups(account_available: bool) -> Vec<(&'static str, Vec<Setting>)> {
     let mut cloud = vec![
         setting!("cloudWorkspace", experimental.cloud_workspace),
         setting!("cloudComputerScreen", experimental.cloud_computer_screen),
@@ -47,10 +42,6 @@ fn groups(
         ),
         setting!("computerMode", experimental.computer_mode),
     ];
-    if host_devices_available {
-        // `useHostDevicesAvailable`: the owner's other computers.
-        cloud.push(setting!("hostDevices", experimental.host_devices));
-    }
     if account_available {
         cloud.push(setting!("payments", experimental.payments));
     }
@@ -78,8 +69,7 @@ impl SettingsWorkspaceSurface {
         let state = self.preferences.read(cx).state.clone();
         let mut content = SettingsSection::new(tr(Page::Experimental.title()));
         let account = crate::features::flags::account_available(cx);
-        let hosts = crate::features::flags::host_devices_available(cx);
-        for (group, settings) in groups(account, hosts) {
+        for (group, settings) in groups(account) {
             let mut rows = Vec::with_capacity(settings.len());
             rows.extend(settings.into_iter().map(|setting| {
                 let label = match setting.title_key {

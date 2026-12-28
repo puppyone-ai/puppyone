@@ -2,7 +2,7 @@
 //! [`ModelConnectionsPort`] authority. All driver probing, catalog parsing,
 //! persistence, and verification logic live below the UI layer.
 use crate::wake::Wake;
-use crate::workspace::model_connections::{
+use po_client::cloud_access::model_connections::{
     ModelConnectionsPort, configuration, drivers, snapshot,
 };
 pub use configuration::{Auth, Driver, ModelConnection, SourceKind};

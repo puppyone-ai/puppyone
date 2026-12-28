@@ -272,7 +272,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         let session = chat.sessionId ?? (chat.id.hasPrefix("new-") ? nil : chat.id)
         if chat.c.hasPrefix("device:") {
             let grant = try personal.folder(chat.c, chat.f, agent: true)
-            let choice = HostAgentChoice(provider: chat.a, model: chat.model, effort: chat.effort, mode: chat.hostMode)
+            let choice = ServerAgentChoice(provider: chat.a, model: chat.model, effort: chat.effort, mode: chat.serverMode)
             return try CoreChatHandle(live: grant.openChat(sessionId: session, choice: choice, events: ChatListener(onChange: onChange)))
         }
         let cliId = chat.a == AgentKind.puppy.rawValue ? nil : chat.a
@@ -352,10 +352,9 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     // MARK: ScreenService
 
     func openScreen(computerId: String, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen? {
-        if computerId.hasPrefix("device:"), let output = events as? any VideoOutput {
-            return try core?.openPersonalScreen(computerId: computerId, events: events, output: output)
-        }
-        return try core?.openScreen(computerId: computerId, rgba: rgba, events: events)
+        try core?.openScreen(
+            computerId: computerId, rgba: rgba, events: events, output: events as? any VideoOutput
+        )
     }
 
     // MARK: PersonalAgents

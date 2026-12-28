@@ -15,7 +15,8 @@ use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
 use crate::features::cloud::{
     PlanSnapshot, billing_namespace, cached_billing, fetch_billing, settle_billing,
 };
-use crate::workspace::cloud::{
+use po_client::application::account::spaces::Space;
+use po_client::cloud_access::{
     billing::{self, Keys, Operation, Plan, Quote},
     pricing::{self, PlanId},
     services::Error,
@@ -76,6 +77,7 @@ enum Target {
 pub(in crate::features::settings) struct PlanPage {
     /// The session namespace and the space the readings belong to.
     context: Option<(String, String)>,
+    selected: Option<Space>,
     snapshot: PlanSnapshot,
     /// Read freshness changes on every refresh; action ownership changes only
     /// when the account/space is replaced or Payments is disabled.
@@ -85,7 +87,7 @@ pub(in crate::features::settings) struct PlanPage {
     /// Captures: `#cloud-plans-visual-smoke`'s space, signed in, with its
     /// fixed readings; nothing is read.
     #[cfg(feature = "dev-capture")]
-    lab: Option<crate::workspace::cloud::machines::OrganizationMembership>,
+    lab: Option<po_client::cloud_access::organizations::OrganizationMembership>,
 }
 
 impl SettingsWorkspaceSurface {
@@ -96,7 +98,7 @@ impl SettingsWorkspaceSurface {
             return None;
         }
         let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
-        let org = self.settings_machine(cx)?.id;
+        let org = self.settings_organization(cx)?.id;
         Some((
             crate::features::cloud::billing_client(cx)?,
             billing_namespace(&binding),
@@ -114,7 +116,17 @@ impl SettingsWorkspaceSurface {
         if self.plan_page.lab.is_some() {
             return None;
         }
-        self.plan_page.context.as_ref()
+        self.plan_page.context.as_ref().filter(|_| {
+            self.plan_page.selected.as_ref().is_some_and(Space::current)
+        })
+    }
+
+    fn plan_actions(&self, cx: &App) -> Option<(Space, String, String)> {
+        let (namespace, org) = self.plan_context()?;
+        if self.plan_scope_context(cx).as_ref() != self.plan_context() {
+            return None;
+        }
+        Some((self.plan_page.selected.clone()?, namespace.clone(), org.clone()))
     }
     /// Whether this page's scope and the auth broker's live signed-in binding
     /// still match `scope_epoch` and `namespace`. Reading the broker's live
@@ -152,7 +164,7 @@ impl SettingsWorkspaceSurface {
         cx: &App,
     ) -> (
         bool,
-        Option<crate::workspace::cloud::machines::OrganizationMembership>,
+        Option<po_client::cloud_access::organizations::OrganizationMembership>,
     ) {
         #[cfg(feature = "dev-capture")]
         if let Some(space) = &self.plan_page.lab {
@@ -160,7 +172,7 @@ impl SettingsWorkspaceSurface {
         }
         (
             crate::features::cloud::account::broker_and_binding(cx).is_some(),
-            self.settings_machine(cx),
+            self.settings_organization(cx),
         )
     }
     /// Captures: `#cloud-plans-visual-smoke?state=<state>` (`free`, `team`,
@@ -236,14 +248,16 @@ impl SettingsWorkspaceSurface {
                 can_manage_billing: Some(true),
                 ..Default::default()
             },
-            lab: Some(crate::workspace::cloud::machines::OrganizationMembership {
-                id: "o1".into(),
-                name: "Acme Research".into(),
-                role: Some("owner".into()),
-                can_manage_space: true,
-                can_create_projects: true,
-                ..Default::default()
-            }),
+            lab: Some(
+                po_client::cloud_access::organizations::OrganizationMembership {
+                    id: "o1".into(),
+                    name: "Acme Research".into(),
+                    role: Some("owner".into()),
+                    can_manage_space: true,
+                    can_create_projects: true,
+                    ..Default::default()
+                },
+            ),
             ..Default::default()
         };
         self.seed_seats();
@@ -292,9 +306,14 @@ impl SettingsWorkspaceSurface {
                 .is_some_and(|m| m.status() == crate::features::cloud::MachinesStatus::Loading);
             return;
         };
+        let Some(selected) = crate::features::cloud::selected_space(&org, cx) else {
+            self.reset_plan();
+            return;
+        };
         let context = (namespace.clone(), org.clone());
         let cached = cached_billing(&namespace, &org, cx);
-        let changed = self.plan_page.context.as_ref() != Some(&context);
+        let changed = self.plan_context() != Some(&context);
+        self.plan_page.selected = Some(selected);
         self.plan_page.epoch += 1;
         if changed {
             self.plan_page.scope_epoch += 1;
@@ -385,10 +404,7 @@ impl SettingsWorkspaceSurface {
         if self.plan_page.snapshot.can_manage_billing == Some(false) {
             return;
         }
-        let (Some(client), Some((namespace, org))) = (
-            crate::features::cloud::billing_client(cx),
-            self.plan_page.context.clone(),
-        ) else {
+        let Some((client, namespace, _)) = self.plan_actions(cx) else {
             return;
         };
         let scope_epoch = self.plan_page.scope_epoch;
@@ -396,7 +412,7 @@ impl SettingsWorkspaceSurface {
         controller.operations_loading = true;
         controller.operations_read += 1;
         let read = controller.operations_read;
-        let task = cx.background_spawn(async move { client.operations(&org) });
+        let task = cx.background_spawn(async move { client.plan_operations() });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |s, cx| {
@@ -470,10 +486,7 @@ impl SettingsWorkspaceSurface {
     /// `quotePlan`: asks the server for a quote; Desktop never computes a
     /// price.
     fn quote_plan(&mut self, plan: Plan, seats: u64, cx: &mut Context<Self>) {
-        let (Some(client), Some((namespace, org))) = (
-            crate::features::cloud::billing_client(cx),
-            self.plan_page.context.clone(),
-        ) else {
+        let Some((client, namespace, org)) = self.plan_actions(cx) else {
             return;
         };
         let controller = &mut self.plan_page.controller;
@@ -499,7 +512,7 @@ impl SettingsWorkspaceSurface {
         controller.quoted_operation = None;
         let scope_epoch = self.plan_page.scope_epoch;
         let task =
-            cx.background_spawn(async move { client.quote_plan(&org, &plan.id, seats, key) });
+            cx.background_spawn(async move { client.quote_plan(&plan.id, seats, key) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |s, cx| {
@@ -527,10 +540,7 @@ impl SettingsWorkspaceSurface {
     /// `quoteSeats`: the people on the page for the plan held; a member
     /// change the server holds for that count is settled by it.
     fn quote_seats(&mut self, cx: &mut Context<Self>) {
-        let (Some(client), Some((namespace, org))) = (
-            crate::features::cloud::billing_client(cx),
-            self.plan_page.context.clone(),
-        ) else {
+        let Some((client, namespace, org)) = self.plan_actions(cx) else {
             return;
         };
         let available = self
@@ -580,7 +590,7 @@ impl SettingsWorkspaceSurface {
         let scope_epoch = self.plan_page.scope_epoch;
         let task =
             cx.background_spawn(
-                async move { client.quote_seats(&org, seats, linked.as_deref(), key) },
+                async move { client.quote_seats(seats, linked.as_deref(), key) },
             );
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -609,10 +619,7 @@ impl SettingsWorkspaceSurface {
     /// `confirmQuote`: the mutation by the quote's mode. A checkout's URL
     /// opens only after the answer matched what was quoted.
     fn confirm_quote(&mut self, cx: &mut Context<Self>) {
-        let (Some(client), Some((namespace, org))) = (
-            crate::features::cloud::billing_client(cx),
-            self.plan_page.context.clone(),
-        ) else {
+        let Some((client, namespace, org)) = self.plan_actions(cx) else {
             return;
         };
         let controller = &mut self.plan_page.controller;
@@ -646,20 +653,7 @@ impl SettingsWorkspaceSurface {
         let scope_epoch = self.plan_page.scope_epoch;
         let prompt_ticket = self.submitted_prompt();
         let task = cx.background_spawn(async move {
-            let (url, returned, operation) = if quote.application_mode == "checkout" {
-                let (url, returned, operation) =
-                    client.checkout(&org, &quote, expected.as_deref(), key)?;
-                (Some(url), returned, operation)
-            } else {
-                let (returned, operation) = client.apply(&org, &quote, expected.as_deref(), key)?;
-                (None, returned, operation)
-            };
-            if !billing::same_quote(&returned, &quote, &org)
-                || !billing::operation_matches(&operation, &quote, &org, expected.as_deref())
-            {
-                return Err(Error::Invalid(billing::MISMATCH));
-            }
-            Ok((url, operation))
+            client.confirm_quote(&quote, expected.as_deref(), key)
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -719,10 +713,7 @@ impl SettingsWorkspaceSurface {
     /// Polls with backoff until the server says the change ended; only
     /// then is the space reread. Access lost ends the watch.
     fn watch_operation(&mut self, id: String, cx: &mut Context<Self>) {
-        let (Some(client), Some((namespace, org))) = (
-            crate::features::cloud::billing_client(cx),
-            self.plan_page.context.clone(),
-        ) else {
+        let Some((client, namespace, _)) = self.plan_actions(cx) else {
             return;
         };
         let controller = &mut self.plan_page.controller;
@@ -759,9 +750,9 @@ impl SettingsWorkspaceSurface {
                 if !current {
                     break;
                 }
-                let (client, org, asked) = (client.clone(), org.clone(), id.clone());
+                let (client, asked) = (client.clone(), id.clone());
                 let result = cx
-                    .background_spawn(async move { client.operation(&org, &asked) })
+                    .background_spawn(async move { client.plan_operation(&asked) })
                     .await;
                 let stop = this
                     .update(cx, |s, cx| {
@@ -828,10 +819,7 @@ impl SettingsWorkspaceSurface {
         .detach();
     }
     fn stop_renewal(&mut self, cx: &mut Context<Self>) {
-        let (Some(client), Some((namespace, org))) = (
-            crate::features::cloud::billing_client(cx),
-            self.plan_page.context.clone(),
-        ) else {
+        let Some((client, namespace, org)) = self.plan_actions(cx) else {
             return;
         };
         let controller = &mut self.plan_page.controller;
@@ -849,7 +837,7 @@ impl SettingsWorkspaceSurface {
         let intent = format!("stop-renewal:{org}");
         let key = controller.keys.key(&intent, "stop-renewal");
         let scope_epoch = self.plan_page.scope_epoch;
-        let task = cx.background_spawn(async move { client.stop_renewal(&org, key) });
+        let task = cx.background_spawn(async move { client.renewal(false, key) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |s, cx| {
@@ -873,10 +861,7 @@ impl SettingsWorkspaceSurface {
     /// Resume renewal on an ending paid subscription without leaving the app.
     /// Delinquent, disputed, or paused-sales spaces fail closed.
     fn resume_renewal(&mut self, cx: &mut Context<Self>) {
-        let (Some(client), Some((namespace, org))) = (
-            crate::features::cloud::billing_client(cx),
-            self.plan_page.context.clone(),
-        ) else {
+        let Some((client, namespace, org)) = self.plan_actions(cx) else {
             return;
         };
         let page = &mut self.plan_page;
@@ -908,7 +893,7 @@ impl SettingsWorkspaceSurface {
         let intent = format!("resume-renewal:{org}");
         let key = controller.keys.key(&intent, "resume-renewal");
         let scope_epoch = page.scope_epoch;
-        let task = cx.background_spawn(async move { client.resume_renewal(&org, key) });
+        let task = cx.background_spawn(async move { client.renewal(true, key) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |s, cx| {
@@ -932,10 +917,7 @@ impl SettingsWorkspaceSurface {
     /// An old independently renewing subscription must remain cancellable even
     /// when no products are on sale. No quantity selector or checkout URL.
     fn stop_legacy(&mut self, id: &'static str, cx: &mut Context<Self>) {
-        let (Some(client), Some((namespace, org))) = (
-            crate::features::cloud::billing_client(cx),
-            self.plan_page.context.clone(),
-        ) else {
+        let Some((client, namespace, org)) = self.plan_actions(cx) else {
             return;
         };
         let page = &mut self.plan_page;
@@ -968,7 +950,7 @@ impl SettingsWorkspaceSurface {
         let intent = format!("retired-stop:{org}:{id}");
         let key = controller.keys.key(&intent, "retired-stop");
         let epoch = page.scope_epoch;
-        let task = cx.background_spawn(async move { client.change_add_on(&org, id, 0, key) });
+        let task = cx.background_spawn(async move { client.remove_add_on(id, key) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |s, cx| {
@@ -989,10 +971,7 @@ impl SettingsWorkspaceSurface {
     }
     /// `openPortal`: invoices and payment methods live with the payment provider.
     fn open_portal(&mut self, cx: &mut Context<Self>) {
-        let (Some(client), Some((namespace, org))) = (
-            crate::features::cloud::billing_client(cx),
-            self.plan_page.context.clone(),
-        ) else {
+        let Some((client, namespace, org)) = self.plan_actions(cx) else {
             return;
         };
         let controller = &mut self.plan_page.controller;
@@ -1004,7 +983,7 @@ impl SettingsWorkspaceSurface {
         controller.acting = true;
         controller.error = None;
         let scope_epoch = self.plan_page.scope_epoch;
-        let task = cx.background_spawn(async move { client.portal(&org, key) });
+        let task = cx.background_spawn(async move { client.billing_portal(key) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |s, cx| {

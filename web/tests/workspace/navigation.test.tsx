@@ -1,9 +1,9 @@
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { useSyncExternalStore, type ReactNode } from 'react';
-import { WorkspaceNavigationProvider, WorkspaceLink, filesHref, gitHref, parseWorkspaceLocation, returnToFiles, useWorkspaceRouter } from '@/features/workspace/navigation';
-import { ProjectSessionProvider, useSessionValue } from '@/features/workspace/session';
-import { ResponsiveWorkspaceProvider } from '@/features/workspace/responsive';
+import { WorkspaceNavigationProvider, WorkspaceLink, filesHref, gitHref, parseWorkspaceLocation, returnToFiles, useWorkspaceRouter } from '@/contexts/workspace/navigation';
+import { ProjectSessionProvider, useSessionValue } from '@/contexts/workspace/session';
+import { ResponsiveWorkspaceProvider } from '@/contexts/workspace/responsive';
 import { ProjectsHeader, ProjectHeaderBreadcrumbs } from '@/components/ProjectsHeader';
 import { useEditorSaveGuards } from '@/features/files/hooks/useEditorSaveGuards';
 import { useDataRouteController } from '@/features/files/hooks/useDataRouteController';

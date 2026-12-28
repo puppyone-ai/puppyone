@@ -111,7 +111,7 @@ def combine(parts, expected, hashes, *, full, prior=None):
             'releaseBinarySha256': digest}
 
 
-MATRIX = ('mac', 'windows', 'linux', 'packages', 'host', 'full', 'cross', 'receipt')
+MATRIX = ('mac', 'windows', 'linux', 'packages', 'server', 'full', 'cross', 'receipt')
 CONDITIONAL = ('linux_packages', 'bridge', 'mobile')
 
 
