@@ -1452,7 +1452,7 @@
   "settings.appearance.style.sidebarOnly": "Nur Seitenleiste",
   "settings.appearance.style.title": "Stil",
   "settings.experimental.sidebarComputers.title": "Computer und Chats zusammen in der Seitenleiste anzeigen",
-  "settings.experimental.alwaysOnboarding.title": "Einführung immer anzeigen",
+  "settings.experimental.replayOnboarding": "Einführung erneut anzeigen",
   "settings.experimental.groups.leftSidebar": "Linke Seitenleiste",
   "settings.experimental.groups.view": "Ansicht",
   "settings.experimental.hiddenHeader.detail": "Projektfenster verlieren die Leiste oben. Ort und Projekt wandern ans Ende der Seitenleiste; Änderungen und der Agent stehen über dem Dokument.",

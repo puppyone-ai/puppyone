@@ -181,12 +181,16 @@ impl SettingsWorkspaceSurface {
                             state.experimental.sidebar_computers,
                             |p, on| p.experimental.sidebar_computers = on,
                         ))
-                        .child(self.appearance_switch(
-                            "alwaysOnboarding",
-                            tr("settings.experimental.alwaysOnboarding.title").into(),
-                            state.experimental.always_onboarding,
-                            |p, on| p.experimental.always_onboarding = on,
-                        )),
+                        .child(
+                            h_flex().px(px(10.)).child(
+                                Button::new("replay-onboarding")
+                                    .icon("rotate-ccw")
+                                    .label(tr("settings.experimental.replayOnboarding"))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(SettingsEvent::ReplayOnboarding)
+                                    })),
+                            ),
+                        ),
                 );
             }
             section = section.child(self.template_settings(cx));

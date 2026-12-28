@@ -235,8 +235,6 @@ pub enum HomeSpaceLayout {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Experimental {
-    /// Replay the ADE opening scene at every application launch.
-    pub always_onboarding: bool,
     /// Show a device home and list computers inline with the active computer's chats.
     pub sidebar_computers: bool,
     pub always_show_onboarding_coachmarks: bool,
@@ -292,7 +290,6 @@ pub struct Experimental {
 impl Default for Experimental {
     fn default() -> Self {
         Self {
-            always_onboarding: false,
             sidebar_computers: false,
             always_show_onboarding_coachmarks: false,
             editor_tabs_in_header: false,

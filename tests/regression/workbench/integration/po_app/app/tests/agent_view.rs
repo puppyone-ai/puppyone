@@ -1766,18 +1766,15 @@ fn ade_intro_skips_secondary_windows_and_ide(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);
     assert!(!ade_intro::Intro::for_launch(false).active());
     command(&view, cx, Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Files));
-    view.update(cx, |s, cx| {
-        s.prefs.store.update(cx, |p, cx| {
-            p.change(|p| p.experimental.always_onboarding = true, cx);
-        });
-    });
     enter_ade_startup(&view, cx);
     assert!(cx.debug_bounds("ade-intro").is_none());
 }
 
 #[gpui::test]
-fn always_onboarding_is_a_hidden_ade_preference_independent_of_history(cx: &mut TestAppContext) {
+fn ade_intro_replays_immediately_from_appearance_without_changing_startup(cx: &mut TestAppContext) {
+    use super::appearance_settings::click_appearance;
     use crate::features::settings::{Page, Preferences};
+
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1440.), px(960.)));
@@ -1790,61 +1787,69 @@ fn always_onboarding_is_a_hidden_ade_preference_independent_of_history(cx: &mut 
     });
     cx.run_until_parked();
     draw(cx);
-    view.update(cx, |s, cx| {
-        s.prefs.store.update(cx, |p, cx| {
-            p.change(|p| p.ade_onboarding_completed = true, cx);
-        });
+    let mut legacy = view.read_with(cx, |s, cx| {
+        serde_json::to_value(&s.prefs.store.read(cx).state).unwrap()
     });
-    let selector = "experimental-switch-alwaysOnboarding";
+    legacy["experimental"]["always_onboarding"] = true.into();
+    legacy["ade_onboarding_completed"] = true.into();
+    let restored = Preferences::from_stored(legacy).unwrap();
+    assert!(
+        serde_json::to_value(&restored).unwrap()["experimental"]
+            .get("always_onboarding")
+            .is_none()
+    );
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| p.change(|p| *p = restored, cx));
+    });
+    enter_ade_startup(&view, cx);
     assert!(cx.debug_bounds("ade-onboarding-board").is_none());
-    for enabled in [true, false] {
-        view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
-        cx.run_until_parked();
-        draw(cx);
-        if enabled {
-            assert!(cx.debug_bounds(selector).is_none());
-        }
-        if cx.debug_bounds(selector).is_none() {
-            let more = cx.update(|w, _| {
-                gpui_kit::base::test_support::snapshots(w)
-                    .into_iter()
-                    .find(|s| s.path().contains(&ElementId::from("advanced-style-tools")))
-                    .expect("Creative Mode disclosure")
-                    .bounds()
+
+    for completed in [true, false] {
+        view.update_in(cx, |s, w, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(|p| p.ade_onboarding_completed = completed, cx);
             });
-            cx.simulate_click(more.center(), Modifiers::none());
-            cx.run_until_parked();
-            draw(cx);
-        }
-        let toggle = sidebar_setting(cx, selector);
-        cx.simulate_click(toggle.center(), Modifiers::none());
-        cx.run_until_parked();
-        command(&view, cx, Command::Escape);
+            s.open_settings(Page::Appearance, w, cx);
+        });
         cx.run_until_parked();
         draw(cx);
+        let visible = cx.update(|w, _| {
+            gpui_kit::base::test_support::snapshots(w)
+                .into_iter()
+                .any(|s| s.path().contains(&ElementId::from("replay-onboarding")))
+        });
+        if completed {
+            assert!(!visible);
+        }
+        if !visible {
+            click_appearance(cx, "advanced-style-tools");
+        }
+        click_appearance(cx, "replay-onboarding");
+        assert!(cx.debug_bounds("ade-onboarding-board").is_some());
+        view.read_with(cx, |s, cx| {
+            assert!(!s.modal(cx));
+            assert!(s.intro.previewing());
+        });
+        if completed {
+            cx.simulate_keystrokes("escape");
+        } else {
+            view.update_in(cx, |s, w, cx| {
+                let ade_intro::Intro::Playing { board, .. } = &s.intro else {
+                    panic!("missing preview")
+                };
+                s.intro_message(board.entity_id(), r#"{"action":"finish"}"#, w, cx);
+            });
+        }
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("launcher-composer-input").is_some());
         view.read_with(cx, |s, cx| {
             let prefs = &s.prefs.store.read(cx).state;
-            assert_eq!(prefs.experimental.always_onboarding, enabled);
+            assert_eq!(prefs.ade_onboarding_completed, completed);
             assert!(!prefs.experimental.always_show_onboarding_coachmarks);
-            let saved = serde_json::to_value(prefs).unwrap();
-            let restored: Preferences = serde_json::from_value(saved).unwrap();
-            assert_eq!(restored.experimental.always_onboarding, enabled);
         });
-        // Changing the setting should not hijack the current workspace.
-        assert!(cx.debug_bounds("ade-onboarding-board").is_none());
-        for _ in 0..2 {
-            enter_ade_startup(&view, cx);
-            assert_eq!(cx.debug_bounds("ade-onboarding-board").is_some(), enabled);
-            if enabled {
-                view.update_in(cx, |s, w, cx| {
-                    let ade_intro::Intro::Playing { board, .. } = &s.intro else { panic!("missing intro") };
-                    s.intro_message(board.entity_id(), r#"{"action":"finish"}"#, w, cx);
-                });
-                cx.run_until_parked();
-                draw(cx);
-            }
-            assert!(cx.debug_bounds("launcher-composer-input").is_some());
-        }
+        enter_ade_startup(&view, cx);
+        assert_eq!(cx.debug_bounds("ade-onboarding-board").is_some(), !completed);
     }
 }
 

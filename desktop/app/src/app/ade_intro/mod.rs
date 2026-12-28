@@ -90,11 +90,7 @@ pub(super) fn page(
         if prefs.loaded {
             let preview = cfg!(debug_assertions)
                 && std::env::var("PUPPYONE_INTRO_REPLAY").as_deref() == Ok("1");
-            if owner.is_agent_view(cx)
-                && (preview
-                    || prefs.state.experimental.always_onboarding
-                    || !prefs.state.ade_onboarding_completed)
-            {
+            if owner.is_agent_view(cx) && (preview || !prefs.state.ade_onboarding_completed) {
                 owner.intro.play(preview, window, cx);
                 owner.frame.focus.focus(window, cx);
             } else {

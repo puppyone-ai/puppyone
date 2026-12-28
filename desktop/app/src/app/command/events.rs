@@ -796,6 +796,7 @@ impl Shell {
     ) {
         match event {
             DialogEvent::Command(command) => return self.command(*command, window, cx),
+            DialogEvent::ReplayOnboarding => self.preview_onboarding(window, cx),
             DialogEvent::DesignStyle(path, prompt) => {
                 if !self.agent.sessions.update(cx, |s, cx| {
                     s.design_style(path.clone(), prompt.clone(), window, cx)

@@ -128,6 +128,7 @@ pub(super) enum Modal {
 /// What the layer asks of the shell.
 pub(super) enum DialogEvent {
     Computer(crate::features::settings::ComputerAction),
+    ReplayOnboarding,
     RequestSignIn,
     DesignStyle(PathBuf, String),
     /// A dialog's button: the shell runs the command.
@@ -263,6 +264,10 @@ impl DialogLayer {
                 SettingsEvent::ComparePlans => {
                     s.close(DialogKey::Billing, cx);
                     s.open(Modal::Task(Task::Settings), cx);
+                }
+                SettingsEvent::ReplayOnboarding => {
+                    s.close_tasks(cx);
+                    cx.emit(DialogEvent::ReplayOnboarding);
                 }
                 SettingsEvent::DesignStyle(path, prompt) => {
                     s.close_tasks(cx);

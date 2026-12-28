@@ -42,6 +42,7 @@ pub enum ComputerAction {
 #[derive(Clone)]
 pub enum SettingsEvent {
     Computer(ComputerAction),
+    ReplayOnboarding,
     RequestSignIn,
     Billing(bool),
     AppearancePicker(bool),
