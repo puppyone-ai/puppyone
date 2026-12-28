@@ -2,7 +2,6 @@
 use super::layout::{SidebarLayout, SidebarRow, SidebarRowKind, sync_list_state};
 use super::*;
 use crate::ui::motion::{DISCLOSURE_DURATION, FrameTimeline, disclosure_progress};
-use std::time::Instant;
 
 struct History {
     list: ListState,
@@ -77,10 +76,10 @@ impl DeviceStack {
         from + (to - from) * disclosure_progress(change.clock.time())
     }
 
-    pub(super) fn tick(&mut self, window: &mut Window, reduce: bool) {
+    pub(super) fn tick(&mut self, window: &mut Window, cx: &App) {
         if let Some(change) = &mut self.change {
-            change.clock.tick(Instant::now());
-            if reduce || change.clock.finished() {
+            change.clock.tick(cx.background_executor().now());
+            if cx.reduce_motion() || change.clock.finished() {
                 self.change = None;
                 self.closing.clear();
             } else {

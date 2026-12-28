@@ -1712,7 +1712,7 @@ impl Render for AgentSidebar {
             }
         }
         self.ensure_layout(window, cx);
-        self.devices.tick(window, cx.reduce_motion());
+        self.devices.tick(window, cx);
         let slide_targets = self.drag.compute_row_targets(&self.layout);
         if self.drag.slides.sync(&slide_targets, !cx.reduce_motion()) {
             window.request_animation_frame();

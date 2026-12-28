@@ -582,7 +582,7 @@ fn computer_disclosure_shares_space_and_reverses_in_place(cx: &mut TestAppContex
     cx.simulate_click(local.center(), Modifiers::none());
     draw(cx);
     let reopened = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
-    assert!((reopened.size.height - outgoing.size.height).abs() < initial.size.height * 0.3);
+    assert!((reopened.size.height - outgoing.size.height).abs() <= px(1.));
     advance(cx, 300);
     assert_eq!(cx.debug_bounds("agent-sidebar-scroll-frame"), Some(initial));
     assert!(cx.debug_bounds("agent-sidebar-closing-project-3").is_none());
