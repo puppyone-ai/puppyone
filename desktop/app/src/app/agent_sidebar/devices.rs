@@ -311,7 +311,6 @@ impl AgentSidebar {
         let machine = m.machine.clone();
         let offline = m.remote_online == Some(false);
         let creating = m.creating;
-        let busy = creating || m.connecting;
         let mark_id = format!("agent-sidebar-device-mark-{key}");
         let title_id = format!("agent-sidebar-device-title-{key}");
         let toggle = !compact && !creating && !m.is_remote() && !self.search_open;
@@ -437,37 +436,85 @@ impl AgentSidebar {
                         .child(m.display_name.clone()),
                 )
             })
-            .when(!compact && offline, |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .text_size(px(visuals::labels().small))
-                        .text_color(t.muted)
-                        .child(tr("hosts.catalog.offline")),
-                )
+            .when(!compact, |d| {
+                d.child(self.device_trailing(m, active, group, more, t, cx))
             })
-            .when(!compact && busy, |d| {
-                d.child(Spinner::new(
+    }
+
+    /// Status and More share the rightmost slot. Hover and opening the menu
+    /// change only what is painted, never the space available to the title.
+    fn device_trailing(
+        &self,
+        m: &MachineDescriptor,
+        active: bool,
+        group: SharedString,
+        menu: MenuTarget,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let key = &m.key;
+        let open = self.menu.as_ref().is_some_and(|item| item.target == menu);
+        let status = if m.remote_online == Some(false) {
+            Some(
+                div()
+                    .text_size(px(visuals::labels().small))
+                    .text_color(t.muted)
+                    .child(tr("hosts.catalog.offline"))
+                    .into_any_element(),
+            )
+        } else if m.creating || m.connecting {
+            Some(
+                Spinner::new(
                     SharedString::from(format!("device-opening-{key}")),
                     t.hover,
                     t.muted,
-                ))
-            })
-            .when(!compact && !active && !offline && !busy, |d| {
-                d.when_some(m.summary.mark, |d, mark| {
-                    d.child(Self::status_mark(mark, key, visuals::sidebar().rail_icon))
-                })
-            })
-            .when(!compact && !creating, |d| {
+                )
+                .into_any_element(),
+            )
+        } else if !active {
+            m.summary
+                .mark
+                .map(|mark| Self::status_mark(mark, key, visuals::sidebar().rail_icon))
+        } else {
+            None
+        };
+        let edge = px(metric::TREE_ROW_ACTION_SIZE);
+        h_flex()
+            .relative()
+            .flex_none()
+            .h(edge)
+            .min_w(edge)
+            .items_center()
+            .justify_center()
+            .when_some(status, |d, status| {
+                let selector = format!("agent-sidebar-device-status-{key}");
                 d.child(
-                    div().invisible().group_hover(group, |d| d.visible()).child(
-                        RowActionButton::more(SharedString::from(format!("device-more-{key}")))
-                            .label(tr("puppytwo.sidebar.more"))
-                            .on_click(cx.listener(move |side, e: &ClickEvent, _, cx| {
-                                cx.stop_propagation();
-                                side.open_menu(more.clone(), e.position(), cx);
-                            })),
-                    ),
+                    h_flex()
+                        .when(open, |d| d.invisible())
+                        .when(!m.creating, |d| {
+                            d.group_hover(group.clone(), |d| d.invisible())
+                        })
+                        .child(div().debug_selector(move || selector.clone()).child(status)),
+                )
+            })
+            .when(!m.creating, |d| {
+                let selector = format!("agent-sidebar-device-more-{key}");
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .debug_selector(move || selector.clone())
+                        .when(!open, |d| d.invisible().group_hover(group, |d| d.visible()))
+                        .child(
+                            RowActionButton::more(SharedString::from(format!("device-more-{key}")))
+                                .label(tr("puppytwo.sidebar.more"))
+                                .open(open)
+                                .on_click(cx.listener(move |side, e: &ClickEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    side.open_menu(menu.clone(), e.position(), cx);
+                                })),
+                        ),
                 )
             })
     }

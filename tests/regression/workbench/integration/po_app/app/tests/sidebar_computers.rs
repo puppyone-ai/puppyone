@@ -274,6 +274,80 @@ fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestCo
 }
 
 #[gpui::test]
+fn connecting_computer_uses_the_more_button_position_without_moving_the_title(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::panes::Side;
+    use crate::theme::metric;
+
+    let (view, cx) = seven_computers(cx);
+    let (launcher, panes) = view.read_with(cx, |s, _| (s.agent.launcher.clone(), s.panes.clone()));
+    let row = "agent-sidebar-device-project-3";
+    let title = "agent-sidebar-device-title-project-3";
+    let status = "agent-sidebar-device-status-project-3";
+    let more = "agent-sidebar-device-more-project-3";
+    let connecting = |cx: &mut VisualTestContext, busy: bool| {
+        launcher.update(cx, |l, cx| {
+            if busy {
+                l.begin_cloud_compute_wake("project-3", cx);
+            } else {
+                l.clear_pending_cloud(cx);
+            }
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    for width in [220., 283., 380.] {
+        panes.update(cx, |p, cx| {
+            p.begin_drag(Side::Start, point(px(p.explorer().width), px(100.)), cx);
+            p.move_drag(point(px(width), px(100.)), cx);
+            p.end_drag(true, cx);
+        });
+        draw(cx);
+        let heading = cx.debug_bounds(row).unwrap();
+        let name = cx.debug_bounds(title).unwrap();
+        connecting(cx, true);
+        let ring = cx.debug_bounds(status).expect("connecting indicator");
+        assert_eq!(cx.debug_bounds(title), Some(name));
+        let inset = metric::TREE_ROW_ACTION_INSET + metric::TREE_ROW_ACTION_SIZE / 2.;
+        assert!((heading.right() - ring.center().x - px(inset)).abs() <= px(1.));
+        assert!((heading.center().y - ring.center().y).abs() <= px(1.));
+
+        cx.simulate_mouse_move(name.center(), None, Modifiers::none());
+        draw(cx);
+        assert!(cx.debug_bounds(status).is_none(), "menu replaces the ring");
+        let button = cx.debug_bounds(more).unwrap();
+        assert!((ring.center().x - button.center().x).abs() <= px(1.));
+        assert!((ring.center().y - button.center().y).abs() <= px(1.));
+        assert!(name.right() <= button.left());
+        assert_eq!(cx.debug_bounds(title), Some(name));
+        cx.simulate_mouse_move(point(px(600.), px(100.)), None, Modifiers::none());
+        draw(cx);
+        assert_eq!(cx.debug_bounds(status), Some(ring));
+        connecting(cx, false);
+        assert!(cx.debug_bounds(status).is_none());
+        assert_eq!(cx.debug_bounds(title), Some(name));
+    }
+
+    let before = view.read_with(cx, |s, cx| s.active_context(cx).clone());
+    connecting(cx, true);
+    let ring = cx.debug_bounds(status).unwrap();
+    cx.simulate_mouse_move(ring.center(), None, Modifiers::none());
+    draw(cx);
+    cx.simulate_click(ring.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-customize-computer")
+            .is_some()
+    );
+    assert_eq!(
+        view.read_with(cx, |s, cx| s.active_context(cx).clone()),
+        before
+    );
+}
+
+#[gpui::test]
 fn seven_computers_reflow_and_search_returns_to_the_sidebar(cx: &mut TestAppContext) {
     let (view, cx) = seven_computers(cx);
     cx.simulate_resize(size(px(1180.), px(760.)));
