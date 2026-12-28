@@ -45,7 +45,15 @@ final class ChatUITests: XCTestCase {
 
         let field = app.descendants(matching: .any)["composer"]
         field.tap()
-        field.typeText("First line\nSecond line")
+        let draft = "First line\nSecond line"
+        field.typeText(draft)
+        // Send becomes enabled on the first character. The simulator can still be
+        // delivering keystrokes and laying out the second line when typeText returns.
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, (field.value as? String) != draft || field.frame.height <= reply.field.height {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(field.value as? String, draft)
         let send = app.buttons["Send"]
         XCTAssertTrue(send.isEnabled)
         XCTAssertGreaterThan(field.frame.height, reply.field.height)
