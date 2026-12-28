@@ -214,6 +214,7 @@ def info_plist(release, document_types, cli_declaration):
         }],
         'LSApplicationCategoryType': 'public.app-category.productivity',
         'LSMinimumSystemVersion': MINIMUM_SYSTEM_VERSION,
+        'NSScreenCaptureUsageDescription': 'Preview the iPhone Mirroring window you choose on this Mac.',
         'NSHighResolutionCapable': True,
     }
 

@@ -307,7 +307,7 @@ impl Shell {
             editor_body,
             self.frame.layout.auxiliary,
             headerless,
-            right_sidebar::inspector_header_height(),
+            self.sidebar.read(cx).header_height(cx),
             window,
             cx,
         )

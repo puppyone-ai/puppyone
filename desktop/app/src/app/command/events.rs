@@ -2767,6 +2767,7 @@ impl Shell {
     pub(in crate::app) fn account_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_cloud_catalog(false, cx);
         self.guard_cloud_authority(window, cx);
+        self.sidebar.update(cx, |s, cx| s.reconcile_phone(cx));
         if self
             .agent
             .overview

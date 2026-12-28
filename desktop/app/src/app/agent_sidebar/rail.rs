@@ -195,6 +195,7 @@ impl AgentSidebar {
             let led = Self::tile_led(m);
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
+                .attached_phone(self.local_phone && m.is_local())
                 .size(tile.mark)
                 .busy(m.working(), format!("computer-busy-rail-{}", m.key))
                 .into_any_element();
@@ -725,7 +726,8 @@ impl AgentSidebar {
             };
             let tip = m.display_name.to_string();
             let quiet = !selected && m.remote_online != Some(false);
-            let mark = ComputerMark::from_identity(&m.identity);
+            let mark = ComputerMark::from_identity(&m.identity)
+                .attached_phone(self.local_phone && m.is_local());
             let mark = match (self.dock.is_some(), selected) {
                 (true, true) => mark.size(tile.mark + 2.),
                 (true, false) => mark.size(tile.mark).ink(t.ink_tertiary(), t.dark),

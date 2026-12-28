@@ -1,5 +1,5 @@
 //! Resource tabs, contextual actions and computer toggle for the ADE drawer.
-use super::{ContextDrawer, ContextDrawerEvent, inspector_header_height};
+use super::{ContextDrawer, ContextDrawerEvent, devices::ScreenSource, inspector_header_height};
 use crate::app::{explorer::ExplorerEvent, transfer::Action};
 use crate::features::ui_templates as parts;
 use crate::theme::visuals;
@@ -18,7 +18,7 @@ use gpui_kit::{base::h_flex, component::Sizable as _};
 use po_ui_templates::surface::{Node, Slot};
 
 impl ContextDrawer {
-    /// Files and Screen lead. Reserve the far end for one stable computer toggle.
+    /// Built-in layouts have a device row above the selected device’s resources.
     pub(super) fn render_frame(
         &self,
         root: &Node,
@@ -32,8 +32,12 @@ impl ContextDrawer {
         let browser = self.files_browser.read(cx);
         let drawer = browser.skin.resolve_drawer();
         let render = browser.skin.regions.drawer_header;
-        let standard = render.is_none() && root.find(Slot::DrawerHeader).is_some();
-        let show_screen_tab = self.screen_tab_available(cx);
+        let standard = self.two_rows(cx);
+        let phone = self.showing_phone();
+        let added = self.has_phone(cx);
+        let offer = self.phone_offered(cx);
+        let available = self.resources(cx);
+        let computer_screen = available.screen == Some(ScreenSource::Computer);
         let drawer_ty = drawer.reading.map(|r| r.at(theme::scale().index()));
         let computer = self.resolve_computer(cx);
         let (location, hint) = self.computer_location(&computer, cx);
@@ -64,35 +68,46 @@ impl ContextDrawer {
                     .px(px(visuals::spacing().normal))
                     .items_center()
                     .rounded(px(visuals::corners().button))
-                    .when(selected, |tab| tab.bg(selected_bg))
+                    .when(selected && !standard, |tab| tab.bg(selected_bg))
                     .min_w_0()
                     .text_size(px(ty.content))
                     .line_height(px(ty.line_height))
-                    .font_weight(if show_screen_tab && (standard || selected) {
+                    .font_weight(if selected {
                         FontWeight::MEDIUM
                     } else {
                         FontWeight::NORMAL
                     })
                     .text_color(if selected { t.text } else { t.muted })
                     .cursor(theme::navigation_cursor())
-                    .hover(move |s| s.bg(hover_bg).text_color(t.text))
+                    .hover(move |s| {
+                        let s = if standard { s } else { s.bg(hover_bg) };
+                        s.text_color(t.text)
+                    })
                     .active(move |s| s.bg(selected_hover_bg).text_color(t.text))
                     .child(
                         div()
+                            .when(selected, |label| {
+                                label.debug_selector(|| "inspector-selected-resource".into())
+                            })
                             .max_w(px(drawer_metrics.widths.tab))
                             .truncate()
                             .child(label),
                     )
             };
 
-        let files_selected = matches!(
-            self.surface,
-            Surface::Files | Surface::Preview | Surface::Browser
-        );
-        let screen_selected = show_screen_tab && self.surface == Surface::Screen;
+        let files_selected = available.files
+            && matches!(
+                self.surface,
+                Surface::Files | Surface::Preview | Surface::Browser
+            );
+        let screen_selected = match available.screen {
+            Some(ScreenSource::IPhoneMirror) => true,
+            Some(ScreenSource::Computer) => self.surface == Surface::Screen,
+            None => false,
+        };
         let history_selected = matches!(self.surface, Surface::Git | Surface::CloudHistory);
         let settings_selected = self.surface == Surface::ComputerSettings;
-        let secondary_selected = history_selected || settings_selected;
+        let secondary_selected = !phone && (history_selected || settings_selected);
 
         let folders = self.remote_device(cx).filter(|device| {
             self.surface == Surface::Files
@@ -128,14 +143,16 @@ impl ContextDrawer {
             }
         }));
 
-        let screen_tab = show_screen_tab.then(|| {
+        let screen_tab = available.screen.map(|source| {
             resource_tab(
                 "inspector-tab-screen",
                 "inspector-tab-screen",
                 screen_selected,
                 tr("puppytwo.inspector.screen").to_owned(),
             )
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenScreen)))
+            .when(source == ScreenSource::Computer, |tab| {
+                tab.on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::OpenScreen)))
+            })
         });
 
         let history_badge = (!hosted && changes_count > 0).then(|| {
@@ -153,13 +170,15 @@ impl ContextDrawer {
 
         let current_view = browser.view_mode(cx);
         let screen = self.context.machine_screen.clone();
-        let show_display_actions = screen_selected && screen.read(cx).display_actions_available(cx);
+        let show_display_actions =
+            computer_screen && screen_selected && screen.read(cx).display_actions_available(cx);
         let explorer = self.context.explorer.clone();
         let session = explorer.read(cx).session().read(cx);
         let workspace = session.workspace();
         let download = workspace
             .filter(|ws| {
                 standard
+                    && !phone
                     && self.surface == Surface::Preview
                     && ws.local_root().is_none()
                     && ws.capabilities().read
@@ -168,7 +187,12 @@ impl ContextDrawer {
         let upload = workspace
             .filter(|ws| showing_files && ws.capabilities().create && ws.capabilities().write)
             .and_then(|ws| ws.resource_id(browser.current_directory()).ok());
-        let primary_action = if standard && showing_files && browser.search_in_header() {
+        let file_actions = standard && showing_files && browser.search_in_header();
+        let preview_actions =
+            (standard && !phone && self.surface == Surface::Preview && self.preview_in_header(cx))
+                .then(|| self.preview_path(cx))
+                .flatten();
+        let primary_action = if file_actions {
             Some(super::FilesBrowser::search_button(
                 self.files_browser.clone(),
                 cx,
@@ -192,6 +216,15 @@ impl ContextDrawer {
                     });
                 })
                 .into_any_element(),
+            )
+        } else if preview_actions.is_some() {
+            // Keep the history pair at the same x position when a local file
+            // has no download action in place of the folder search button.
+            Some(
+                div()
+                    .size(px(drawer_metrics.controls.button))
+                    .flex_none()
+                    .into_any_element(),
             )
         } else if standard && show_display_actions {
             let screen = screen.clone();
@@ -405,6 +438,34 @@ impl ContextDrawer {
                     .variant(MenuVariant::SidebarAction)
                     .min_w(px(drawer_metrics.widths.menu))
                     .keyboard_navigation();
+                if phone {
+                    let host = host.clone();
+                    return menu.item(
+                        MenuItem::new(tr(if added {
+                            "ade.iphone.disconnect"
+                        } else {
+                            "ade.iphone.cancel"
+                        }))
+                        .selector("inspector-menu-disconnect-phone")
+                        .icon("x")
+                        .on_click(move |_, cx| {
+                            let _ = host.update(cx, |drawer, cx| drawer.leave_phone(added, cx));
+                        }),
+                    );
+                }
+                if offer && !added {
+                    let host = host.clone();
+                    menu = menu
+                        .item(
+                            MenuItem::new(tr("ade.iphone.connect"))
+                                .selector("inspector-menu-connect-phone")
+                                .icon("plus")
+                                .on_click(move |_, cx| {
+                                    let _ = host.update(cx, |drawer, cx| drawer.select_phone(cx));
+                                }),
+                        )
+                        .separator();
+                }
                 if show_display_actions {
                     let screen = screen.clone();
                     menu = menu
@@ -738,13 +799,56 @@ impl ContextDrawer {
                 ),
             ];
         }
+        let collapse = gpui_kit::base::Button::new("inspector-computer-identity")
+            .debug_selector(|| "inspector-computer-identity".into())
+            .accessibility_label(collapse_label)
+            .tooltip(crate::ui::components::tooltip(collapse_label))
+            .size(px(theme::control_compact()))
+            .flex_none()
+            .rounded(px(visuals::corners().button))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(unselected_hover_bg))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ContextDrawerEvent::Collapse)))
+            .child(
+                div()
+                    .debug_selector(|| "inspector-computer-collapse-icon".into())
+                    .child(
+                        Icon::new("sidebar-drawer-collapse")
+                            .with_size(px(drawer_metrics.controls.icon))
+                            .color(t.muted),
+                    ),
+            );
         let header = header
-            .child(files_tab)
-            .children(screen_tab)
+            .child(self.device_tabs(&computer, cx))
             .child(spacer)
-            .children(primary_action)
             .child(actions_menu)
-            .child(computer_chip);
+            .child(collapse);
+        let mut resources = available.visible().then(|| {
+            h_flex()
+                .id("inspector-resource-row")
+                .debug_selector(|| "inspector-resource-row".into())
+                .h(px(drawer_metrics.files.toolbar))
+                .w_full()
+                .flex_none()
+                .px(px(visuals::spacing().normal))
+                .items_center()
+                .when(available.files, |row| row.child(files_tab))
+                .children(screen_tab)
+                .child(div().flex_1().min_w_0())
+                .when(file_actions, |row| {
+                    row.children(super::FilesBrowser::navigation_buttons(
+                        self.files_browser.clone(),
+                        cx,
+                    ))
+                })
+                .when_some(preview_actions, |row, path| {
+                    row.children(Self::preview_navigation(path, cx))
+                })
+                .children(primary_action)
+        });
         let mut header = Some(header);
         parts::children(root, |n| match n.slot {
             Slot::DrawerHeader => {
@@ -772,7 +876,14 @@ impl ContextDrawer {
                         }
                     }
                 }
-                Some(bar.into_any_element())
+                Some(
+                    gpui_kit::base::v_flex()
+                        .w_full()
+                        .flex_none()
+                        .child(bar)
+                        .children(resources.take())
+                        .into_any_element(),
+                )
             }
             Slot::ActiveSurface => Some(parts::viewport(n, body.take()?)),
             _ => None,

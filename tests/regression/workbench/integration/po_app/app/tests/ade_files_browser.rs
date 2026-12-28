@@ -36,7 +36,12 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
     let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     let sub = root.join("dashboard");
     std::fs::create_dir(&sub).unwrap();
-    std::fs::write(sub.join("weekly-report-with-a-very-long-filename.md"), "# Report").unwrap();
+    std::fs::create_dir(sub.join("reports")).unwrap();
+    std::fs::write(
+        sub.join("reports/weekly-report-with-a-very-long-filename.md"),
+        "# Report",
+    )
+    .unwrap();
     std::fs::write(root.join("README.md"), "# Workspace\n").unwrap();
     std::fs::write(
         sub.join("dashboard.html"),
@@ -123,8 +128,8 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
     assert!(cx.debug_bounds("ade-files-item:dashboard").is_some());
     assert!(cx.debug_bounds("ade-files-item:README.md").is_some());
 
-    // Clicking the magnifying glass replaces breadcrumbs inline in Row 2 with
-    // the search box while keeping Back/Forward on the left; Esc closes it.
+    // The resource row holds Back/Forward/Search. Searching replaces the
+    // folder breadcrumb, leaving the resource controls in place.
     let toolbar_bounds = cx
         .debug_bounds(if custom {
             "ade-files-browser"
@@ -134,19 +139,26 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
         .unwrap();
     let search_btn = cx.debug_bounds("ade-files-search-toggle").unwrap().center();
     if !custom {
-        let header = cx.debug_bounds("inspector-drawer-header").unwrap();
-        assert!(header.contains(&search_btn));
+        let resources = cx.debug_bounds("inspector-resource-row").unwrap();
+        for item in [
+            "ade-files-nav-back",
+            "ade-files-nav-forward",
+            "inspector-tab-files",
+        ] {
+            assert!(resources.contains(&cx.debug_bounds(item).unwrap().center()));
+        }
+        assert!(resources.contains(&search_btn));
         assert!(search_btn.y < toolbar_bounds.top());
     }
     cx.simulate_click(search_btn, Modifiers::none());
     draw(cx);
     let search_bar = cx
         .debug_bounds("ade-files-search-bar")
-        .expect("inline search bar renders inside Row 2");
+        .expect("search bar replaces the folder path");
     assert!(
         search_bar.origin.y >= toolbar_bounds.origin.y
             && search_bar.bottom() <= toolbar_bounds.bottom(),
-        "inline search replaces breadcrumbs inside Row 2 without adding a 3rd row"
+        "search uses the breadcrumb space without shifting the list"
     );
     assert!(cx.debug_bounds("ade-files-nav-back").is_some());
     assert!(cx.debug_bounds("ade-files-nav-forward").is_some());
@@ -384,7 +396,11 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
         });
         cx.run_until_parked();
         draw(cx);
-        for target in ["ade-files-item:dashboard", "ade-files-item:dashboard/weekly-report-with-a-very-long-filename.md"] {
+        for target in [
+            "ade-files-item:dashboard",
+            "ade-files-item:dashboard/reports",
+            "ade-files-item:dashboard/reports/weekly-report-with-a-very-long-filename.md",
+        ] {
             let pos = cx.debug_bounds(target).unwrap().center();
             cx.simulate_click(pos, Modifiers::none());
             cx.run_until_parked();
@@ -398,7 +414,11 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
             assert!(std::time::Instant::now() < deadline, "long filename did not open");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        let file = cx.debug_bounds("ade-files-crumb:dashboard/weekly-report-with-a-very-long-filename.md").unwrap();
+        let file = cx
+            .debug_bounds(
+                "ade-files-crumb:dashboard/reports/weekly-report-with-a-very-long-filename.md",
+            )
+            .unwrap();
         let path = cx.debug_bounds("context-preview-crumbs").unwrap();
         let more = cx.debug_bounds("context-preview-crumb-ellipsis").expect("collapsed ancestors");
         assert!(more.right() < file.left() && file.right() <= path.right() + px(1.));
@@ -416,9 +436,7 @@ fn check_drawer_navigation(cx: &mut TestAppContext, custom: bool) {
 }
 
 /// The root crumb never repeats a name the drawer already shows above it.
-/// With no project open the root is only "Files", the tab's own name, so it
-/// reads as a quiet house: still the way home, and still named in its
-/// tooltip.
+/// With no project open, the Files resource row also serves as the root.
 #[gpui::test]
 fn the_root_crumb_never_repeats_the_drawer_header(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx);
@@ -436,16 +454,22 @@ fn the_root_crumb_never_repeats_the_drawer_header(cx: &mut TestAppContext) {
     draw(cx);
 
     assert!(view.read_with(cx, |s, cx| s.workspace_root(cx).is_none()));
-    let crumb = cx
-        .debug_bounds("ade-files-crumb:root")
-        .expect("the root crumb is still there, the way home");
-    let mark = cx
-        .debug_bounds("ade-files-crumb-root-mark")
-        .expect("a root named only \"Files\" reads as a house");
-    assert!(
-        mark.size.width < px(24.) && crumb.size.width < px(30.),
-        "only the house, no repeated name: {mark:?} in {crumb:?}"
-    );
+    assert!(cx.debug_bounds("ade-files-crumb:root").is_none());
+    assert!(cx.debug_bounds("ade-files-toolbar").is_none());
+    let resources = cx.debug_bounds("inspector-resource-row").unwrap();
+    for item in [
+        "inspector-tab-files",
+        "ade-files-nav-back",
+        "ade-files-nav-forward",
+        "ade-files-search-toggle",
+    ] {
+        assert!(resources.contains(&cx.debug_bounds(item).unwrap().center()));
+    }
+    let search = cx.debug_bounds("ade-files-search-toggle").unwrap().center();
+    cx.simulate_click(search, Modifiers::none());
+    draw(cx);
+    assert!(cx.debug_bounds("ade-files-search-bar").is_some());
+    assert_eq!(cx.debug_bounds("inspector-resource-row"), Some(resources));
 }
 
 #[gpui::test]
