@@ -54,9 +54,12 @@ function matchArg(value) {
   if (process.platform === "win32") return quote(value).replace(/"/g, '\\"');
   if (/["\r\n]/.test(value)) throw new Error("OpenSSH Match exec cannot represent this CLI path.");
   if (plainArg.test(value)) return value;
-  // Escape once for the shell, then for the enclosing ssh_config string.
-  const shellArg = "'" + String(value).replaceAll("'", "'\\''") + "'";
-  return shellArg.replaceAll("\\", "\\\\");
+  // OpenSSH releases disagree on how many backslashes survive before a
+  // quote. Keep path text single-quoted and emit only these two fixed bytes
+  // with the shell's printf. No user input becomes a format string.
+  const literal = String(value).replace(/['\\]/g, ch =>
+    ch === "'" ? "'$(printf '\\047')'" : "'$(printf '\\134')'");
+  return "'" + literal + "'";
 }
 
 /** The ssh_config for every folder. `cli` is how ssh should run this CLI. */
