@@ -207,7 +207,7 @@ fn materialize_dev_bundle(
     <key>CFBundleVersion</key>
     <string>{version}</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Preview the iPhone Mirroring window you choose on this Mac.</string>
+    <string>Find the iPhone Mirroring window on this Mac and show only that window in PuppyOne.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

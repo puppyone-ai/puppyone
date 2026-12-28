@@ -35,7 +35,6 @@ impl ContextDrawer {
         let standard = self.two_rows(cx);
         let phone = self.showing_phone();
         let added = self.has_phone(cx);
-        let offer = self.phone_offered(cx);
         let available = self.resources(cx);
         let computer_screen = available.screen == Some(ScreenSource::Computer);
         let drawer_ty = drawer.reading.map(|r| r.at(theme::scale().index()));
@@ -452,19 +451,6 @@ impl ContextDrawer {
                             let _ = host.update(cx, |drawer, cx| drawer.leave_phone(added, cx));
                         }),
                     );
-                }
-                if offer && !added {
-                    let host = host.clone();
-                    menu = menu
-                        .item(
-                            MenuItem::new(tr("ade.iphone.connect"))
-                                .selector("inspector-menu-connect-phone")
-                                .icon("plus")
-                                .on_click(move |_, cx| {
-                                    let _ = host.update(cx, |drawer, cx| drawer.select_phone(cx));
-                                }),
-                        )
-                        .separator();
                 }
                 if show_display_actions {
                     let screen = screen.clone();

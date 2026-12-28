@@ -1,16 +1,16 @@
-//! Apple owns pairing and input. A complete frame may still show a login
-//! prompt, so only the person looking at the preview can confirm the phone.
+//! Selecting the phone starts exactly one automatic local connection. Apple
+//! owns pairing and input. A video frame only means the mirror window is ready.
 use crate::{
     localization::t as tr,
     platform::iphone::{self, Capture, Frame, State},
     theme,
     ui::{
         appearance::ActiveAppearance,
-        components::{Button, ButtonVariant, tooltip},
+        components::{Button, ButtonVariant, Spinner, tooltip},
     },
 };
 use gpui::{prelude::*, *};
-use gpui_kit::base::v_flex;
+use gpui_kit::base::{h_flex, v_flex};
 use std::time::Duration;
 
 pub(super) fn available(_cx: &App) -> bool {
@@ -24,29 +24,21 @@ pub(super) fn available(_cx: &App) -> bool {
     iphone::available()
 }
 
-pub(super) struct Confirmed;
-impl EventEmitter<Confirmed> for Preview {}
+pub(super) struct FirstFrame;
+impl EventEmitter<FirstFrame> for Preview {}
 
+#[derive(Default)]
 pub(super) struct Preview {
-    added: bool,
-    state: Option<State>,
+    state: State,
     frame: Option<Frame>,
     capture: Option<Capture>,
     pump: Option<Task<()>>,
 }
 
 impl Preview {
-    pub(super) fn new(added: bool, cx: &mut Context<Self>) -> Self {
-        let mut preview = Self {
-            added,
-            state: None,
-            frame: None,
-            capture: None,
-            pump: None,
-        };
-        if added {
-            preview.start(cx);
-        }
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+        let mut preview = Self::default();
+        preview.start(cx);
         preview
     }
 
@@ -54,24 +46,17 @@ impl Preview {
         self.pump = None;
         self.capture = None;
         self.frame = None;
-        self.state = None;
+        self.state = State::Finding;
         cx.notify();
     }
 
-    pub(super) fn can_confirm(&self) -> bool {
-        !self.added && self.state == Some(State::Streaming) && self.frame.is_some()
-    }
-
-    pub(super) fn confirm(&mut self, cx: &mut Context<Self>) {
-        self.added = true;
-        cx.notify();
+    pub(super) fn has_picture(&self) -> bool {
+        self.state == State::Streaming && self.frame.is_some()
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
-        // Release the old native lease before attempting to acquire a new one.
         self.stop(cx);
         self.capture = iphone::available().then(Capture::start);
-        self.state = Some(State::Finding);
         self.pump = Some(cx.spawn(async move |this, cx| {
             while let Ok(Some(delay)) = this.update(cx, |preview, cx| preview.poll(cx)) {
                 cx.background_executor()
@@ -95,25 +80,27 @@ impl Preview {
         };
         #[cfg(not(test))]
         let (state, frame) = sample();
-        if self.state != Some(state) || frame.is_some() {
-            self.frame = frame;
-            self.state = Some(state);
+        let first = state == State::Streaming && frame.is_some() && !self.has_picture();
+        if self.state != state || frame.is_some() {
+            self.frame = if state == State::Streaming {
+                frame
+            } else {
+                None
+            };
+            self.state = state;
+            if first {
+                cx.emit(FirstFrame);
+            }
             cx.notify();
         }
-        // A stationary screen is valid. Stop polling on terminal states.
+        // Permission and window discovery continue in the same session.
+        // No polling after an explicit stop, denial of the stream, or exit.
         match state {
             State::Streaming => Some(33),
-            State::Finding | State::Picking => Some(180),
+            State::Finding | State::Opening => Some(140),
+            State::Permission | State::Waiting | State::Ambiguous => Some(800),
             _ => None,
         }
-    }
-
-    fn open_button(&self) -> Button {
-        Button::new("iphone-open")
-            .debug_selector(|| "iphone-open".into())
-            .variant(ButtonVariant::Outline)
-            .label(tr("ade.iphone.open"))
-            .on_click(|_, _, _| iphone::activate())
     }
 }
 
@@ -121,15 +108,6 @@ impl Render for Preview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.palette();
         let ty = theme::ty().right;
-        let text = |key: &'static str| {
-            div()
-                .max_w(px(theme::visuals::drawer().widths.preview_hint))
-                .text_center()
-                .text_size(px(ty.content))
-                .line_height(px(ty.control_line_height))
-                .text_color(t.muted)
-                .child(tr(key))
-        };
         let column = v_flex()
             .id("iphone-panel")
             .debug_selector(|| "iphone-panel".into())
@@ -156,36 +134,37 @@ impl Render for Preview {
                         .on_click(|_, _, _| iphone::activate())
                         .child(iphone::surface(frame)),
                 )
-                .when(self.can_confirm(), |d| {
-                    d.child(text("ade.iphone.check")).child(
-                        Button::new("iphone-confirm")
-                            .debug_selector(|| "iphone-confirm".into())
-                            .variant(ButtonVariant::Solid)
-                            .label(tr("ade.iphone.confirm"))
-                            .on_click(cx.listener(|p, _, _, cx| {
-                                // The native stream may have stopped since the last repaint.
-                                p.poll(cx);
-                                if p.can_confirm() {
-                                    cx.emit(Confirmed);
-                                }
-                            })),
-                    )
-                })
-                .when(self.added, |d| d.child(self.open_button()))
                 .into_any_element();
         }
 
-        let (message, action) = match self.state {
-            None => ("ade.iphone.setup", Some("ade.iphone.preview")),
-            Some(State::Permission) => ("ade.iphone.permission", Some("ade.iphone.allow")),
-            Some(State::Waiting) => ("ade.iphone.waiting", Some("ade.iphone.retry")),
-            Some(State::Picking) => ("ade.iphone.pick", None),
-            Some(State::Busy) => ("ade.iphone.busy", Some("ade.iphone.retry")),
-            Some(State::WrongWindow) => ("ade.iphone.wrong", Some("ade.iphone.retry")),
-            Some(State::Interrupted) => ("ade.iphone.interrupted", Some("ade.iphone.retry")),
-            Some(State::Unavailable) => ("ade.iphone.unavailable", Some("ade.iphone.retry")),
-            _ => ("ade.iphone.finding", None),
+        let (title, detail, action) = match self.state {
+            State::Permission => (
+                "ade.iphone.accessTitle",
+                "ade.iphone.permission",
+                Some("ade.iphone.settings"),
+            ),
+            State::Busy => (
+                "ade.iphone.inUse",
+                "ade.iphone.busy",
+                Some("ade.iphone.retry"),
+            ),
+            State::Interrupted => (
+                "ade.iphone.interrupted",
+                "ade.iphone.nearby",
+                Some("ade.iphone.retry"),
+            ),
+            State::Unavailable => (
+                "ade.iphone.unavailable",
+                "ade.iphone.nearby",
+                Some("ade.iphone.retry"),
+            ),
+            State::Ambiguous => ("ade.iphone.finding", "ade.iphone.ambiguous", None),
+            State::Waiting => ("ade.iphone.finding", "ade.iphone.waiting", None),
+            State::Opening | State::Finding | State::Streaming => {
+                ("ade.iphone.finding", "ade.iphone.nearby", None)
+            }
         };
+        let permission = self.state == State::Permission;
         column
             .overflow_y_scroll()
             .child(super::phone_mark(
@@ -194,26 +173,58 @@ impl Render for Preview {
                 false,
             ))
             .child(
-                div()
-                    .text_size(px(ty.content))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr("ade.iphone.title")),
+                h_flex()
+                    .max_w_full()
+                    .justify_center()
+                    .gap(px(theme::visuals::spacing().normal))
+                    .when(action.is_none(), |row| {
+                        row.child(
+                            div()
+                                .debug_selector(|| "iphone-connecting".into())
+                                .child(Spinner::new("iphone-progress", t.divider, t.muted)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_size(px(ty.content))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_center()
+                            .child(tr(title)),
+                    ),
             )
-            .child(text(message))
-            .child(self.open_button())
+            .child(
+                div()
+                    .max_w(px(theme::visuals::drawer().widths.preview_hint))
+                    .text_center()
+                    .text_size(px(ty.content))
+                    .line_height(px(ty.control_line_height))
+                    .text_color(t.muted)
+                    .child(tr(detail)),
+            )
             .when_some(action, |d, action| {
+                let id = if permission {
+                    "iphone-settings"
+                } else {
+                    "iphone-reconnect"
+                };
                 d.child(
-                    Button::new("iphone-start")
-                        .debug_selector(|| "iphone-start".into())
+                    Button::new(id)
+                        .debug_selector(move || id.into())
                         .variant(ButtonVariant::Solid)
                         .label(tr(action))
                         .on_click(cx.listener(|s, _, _, cx| {
-                            if s.state == Some(State::Permission)
-                                && let Some(cap) = &s.capture
-                            {
-                                cap.authorize();
+                            // A stale control must never replace a live session.
+                            match s.state {
+                                State::Permission => {
+                                    if let Some(cap) = &s.capture {
+                                        cap.open_settings();
+                                    }
+                                }
+                                State::Busy | State::Interrupted | State::Unavailable => {
+                                    s.start(cx)
+                                }
+                                _ => (),
                             }
-                            s.start(cx);
                         })),
                 )
             })
