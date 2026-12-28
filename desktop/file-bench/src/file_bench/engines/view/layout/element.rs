@@ -615,6 +615,7 @@ impl Element for EditorElement {
     ) {
         let Prepainted { frame, hitbox } = prepainted;
         window.set_cursor_style(CursorStyle::IBeam, hitbox);
+        EditorView::capture_selection_drag(&self.view, window);
 
         // Plugin underlays (e.g. FindPlugin match highlights, binary-searched
         // over visible viewport byte range, `TA-13`, `TA-20`).
@@ -755,6 +756,7 @@ impl EditorElement {
     ) -> Prepainted {
         let focused = self.view.read(cx).focus.is_focused(window);
         self.view.update(cx, |v, cx| {
+            v.scroll_selection_drag(window, cx);
             v.sync_decorations(focused);
             v.ensure_blink(focused, cx);
         });
@@ -791,6 +793,11 @@ impl EditorElement {
                 Err(()) => continue,
             }
         };
+        // A wheel jump can replace every previously measured row. Resolve the
+        // endpoint against the settled viewport, even without a new mouse move.
+        if self.view.read(cx).pointer.drag.is_some_and(|d| d.moved) {
+            self.view.update(cx, |v, cx| v.extend_selection_drag(cx));
+        }
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         Prepainted { frame, hitbox }
     }

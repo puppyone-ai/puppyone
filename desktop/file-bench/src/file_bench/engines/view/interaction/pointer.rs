@@ -43,7 +43,7 @@ impl EditorView {
         None
     }
 
-    fn offset_for(&self, position: Point<Pixels>) -> Option<(usize, bool)> {
+    pub(super) fn offset_for(&self, position: Point<Pixels>) -> Option<(usize, bool)> {
         let layout = self.caches.layout.as_ref()?;
         let (offset, upstream) = layout.offset_at(layout.to_layout(position, self.scroll_y));
         Some((self.state.doc.clamp(offset), upstream))
@@ -124,6 +124,9 @@ impl EditorView {
         self.pointer.drag = Some(Drag {
             anchor,
             granularity,
+            position: event.position,
+            moved: false,
+            last_frame: None,
         });
         self.dispatch(
             Transaction::select(selection).with_annotation(Annotation::SELECT_POINTER),
@@ -172,18 +175,54 @@ impl EditorView {
             return;
         }
 
-        let Some(drag) = self.pointer.drag else {
-            return;
-        };
         if event.pressed_button != Some(MouseButton::Left) {
-            self.pointer.drag = None;
-            let focused = self.focused_before;
-            self.extensions
-                .selection_changed(&self.state, focused, false);
-            cx.notify();
+            self.end_selection_drag(cx);
             return;
         }
-        let Some((offset, upstream)) = self.offset_for(event.position) else {
+        self.track_selection(event.position, false, cx);
+    }
+
+    pub(in crate::file_bench::engines::view) fn end_selection_drag(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        self.pointer.link_press = None;
+        if self.pointer.drag.take().is_some() {
+            self.extensions
+                .selection_changed(&self.state, self.focused_before, false);
+            cx.notify();
+        }
+    }
+
+    fn track_selection(&mut self, position: Point<Pixels>, scrolled: bool, cx: &mut Context<Self>) {
+        let Some(drag) = self.pointer.drag.as_mut() else {
+            return;
+        };
+        if !scrolled && drag.position == position {
+            return;
+        }
+        drag.position = position;
+        drag.moved = true;
+        if scrolled {
+            self.pointer.link_press = None;
+        }
+        // The pointer owns scrolling until release. A pending caret reveal would
+        // otherwise pull the viewport back to the old selection.
+        self.pointer.reveal_caret = false;
+        self.pointer.reveal_centered = false;
+        self.extend_selection_drag(cx);
+        // Entering the edge band can leave the same byte under the pointer.
+        cx.notify();
+    }
+
+    pub(in crate::file_bench::engines::view) fn extend_selection_drag(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.pointer.drag.filter(|drag| drag.moved) else {
+            return;
+        };
+        let Some((offset, upstream)) = self.drag_offset(drag.position) else {
             return;
         };
         let selection = match drag.granularity {
@@ -216,7 +255,7 @@ impl EditorView {
         if selection != self.state.selection {
             let tr = Transaction::select(selection)
                 .with_annotation(Annotation::SELECT_POINTER)
-                .with_scroll_into_view(true);
+                .with_scroll_into_view(false);
             self.dispatch(tr, cx);
         }
     }
@@ -273,11 +312,7 @@ impl EditorView {
         {
             self.follow(release.action, press.anchor, cx);
         }
-        if self.pointer.drag.take().is_some() {
-            let (state, focused) = (&self.state, true);
-            self.extensions.selection_changed(state, focused, false);
-            cx.notify();
-        }
+        self.end_selection_drag(cx);
     }
 
     /// Follow a link: a position in this document moves the caret there;
@@ -332,7 +367,11 @@ impl EditorView {
             return;
         }
         let delta = event.delta.pixel_delta(line);
+        let before = self.scroll_y;
         self.scroll_by(-f32::from(delta.y), window, cx);
+        if self.scroll_y != before {
+            self.track_selection(event.position, true, cx);
+        }
     }
 
     pub(crate) fn scroll_by(&mut self, dy: f32, _: &mut Window, cx: &mut Context<Self>) {

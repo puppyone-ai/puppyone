@@ -52,6 +52,82 @@ fn draw(cx: &mut VisualTestContext) {
     });
 }
 
+#[gpui::test]
+fn markdown_drag_selection_follows_wheel_and_edges_to_both_document_ends(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollWheelEvent, size};
+    let text = (0..90)
+        .map(|n| format!("第 {n} 段 **粗体** and a long paragraph that wraps in the sidebar."))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let (view, cx) = setup(cx, &text);
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_resize(size(px(366.), px(340.)));
+    draw(cx);
+    let bounds = view.read_with(cx, |v, _| v.layout().unwrap().bounds);
+    let head = |cx: &mut VisualTestContext| view.read_with(cx, |v, _| v.state().selection.head);
+    let frame = |cx: &mut VisualTestContext| {
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(32));
+        cx.update(|w, cx| w.simulate_next_frame(cx));
+        draw(cx);
+    };
+    let start = bounds.origin + point(px(2.), px(2.));
+    let end = point(bounds.center().x, bounds.bottom() + px(56.));
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(bounds.center(), MouseButton::Left, Modifiers::none());
+    draw(cx);
+    let before = head(cx);
+    assert!(before > 0);
+    cx.simulate_event(ScrollWheelEvent {
+        position: bounds.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-230.))),
+        ..Default::default()
+    });
+    draw(cx);
+    assert!(
+        head(cx) > before,
+        "stationary pointer follows wheel scrolling"
+    );
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    draw(cx);
+    for _ in 0..250 {
+        if head(cx) == text.len() {
+            break;
+        }
+        frame(cx);
+    }
+    assert_eq!(
+        head(cx),
+        text.len(),
+        "holding below the viewport selects through EOF"
+    );
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.state().selection.as_range(), 0..text.len());
+        assert!(v.layout().unwrap().ends_document);
+        assert!(!v.layout().unwrap().starts_document);
+    });
+    let last = point(bounds.right() - px(1.), bounds.bottom() - px(1.));
+    let above = point(bounds.center().x, bounds.top() - px(56.));
+    cx.simulate_mouse_down(last, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(above, MouseButton::Left, Modifiers::none());
+    draw(cx);
+    for _ in 0..250 {
+        if head(cx) == 0 {
+            break;
+        }
+        frame(cx);
+    }
+    cx.simulate_mouse_up(above, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.state().selection.anchor, text.len());
+        assert_eq!(v.state().selection.head, 0);
+        assert_eq!(v.scroll_top(), 0.);
+    });
+}
+
 fn assert_revealed_source_pointer_lifecycle(
     cx: &mut TestAppContext,
     fragment: &str,

@@ -38,6 +38,7 @@ impl EditorView {
     /// when history must start empty).
     pub fn reset_document(&mut self, text: &str, cx: &mut Context<Self>) {
         self.abandon_composition(cx);
+        self.pointer = Default::default();
         self.state = EditorState::new(text);
         self.secondary.clear();
         self.held_anchor = None;
