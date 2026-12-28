@@ -60,14 +60,14 @@ jobs:
         run: |
           set -euo pipefail
           npm ci
-          args=()
+          args=(--github-output "$GITHUB_OUTPUT")
           if [[ "$CHANNEL" == stable ]]; then
             : "${INTERNAL_TAG:?Missing Internal promotion source}"
             args+=(--expected-tag "$GITHUB_REF_NAME")
           fi
           node scripts/prepare-desktop-build.mjs --channel "$CHANNEL" --target linux-x64 \
             --build-number "$GITHUB_RUN_NUMBER" --built-at "$BUILT_AT" --commit "$GITHUB_SHA" \
-            --github-output "$GITHUB_OUTPUT" "${args[@]}"
+            "${args[@]}"
       - uses: ./.github/actions/linux-packaging
       - name: Package Linux GPUI desktop, CLI and Creative SDK
         run: |
@@ -90,11 +90,9 @@ jobs:
           set -euo pipefail
           mkdir -p artifacts
           echo "PuppyOne $VERSION for Linux x64. Install the .deb or mark the AppImage executable and run it." > artifacts/release-notes.md
-          prerelease=true
-          args=()
+          args=(--prerelease true)
           if [[ "$CHANNEL" == stable ]]; then
-            prerelease=false
-            args+=(--promotion-source-tag "$INTERNAL_TAG")
+            args=(--prerelease false --promotion-source-tag "$INTERNAL_TAG")
           fi
           node scripts/create-desktop-release-bundle.mjs create \
             --bundle artifacts/desktop-release-bundle --build-info generated/desktop-build-info.json \
@@ -102,7 +100,7 @@ jobs:
             --repository "$GITHUB_REPOSITORY" --r2-prefix "$PREFIX" \
             --public-origin https://downloads.puppyone.ai --published-at "$BUILT_AT" \
             --workflow-run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --target linux-x64 --arch x64 --prerelease "$prerelease" --provenance pipeline \
+            --target linux-x64 --arch x64 --provenance pipeline \
             --notes-file artifacts/release-notes.md "${args[@]}" \
             --asset "release/puppyone-$VERSION-linux-x64.AppImage" \
             --asset "release/puppyone-$VERSION-linux-x64.deb" --asset "release/$CHANNEL-linux.yml"

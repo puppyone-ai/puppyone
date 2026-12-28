@@ -336,6 +336,10 @@ class CrossPlatformFeedAndIdentityTest(unittest.TestCase):
         )
         linux_env = identity.build_environment(release, target_os='linux')
         self.assertNotIn('MACOSX_DEPLOYMENT_TARGET', linux_env)
+        self.assertEqual(
+            identity.platform_feed('stable', 'linux', arch='arm64'),
+            'https://updates.puppyone.ai/desktop/stable/linux/arm64/appimage/latest',
+        )
         self.assertEqual(linux_env['PUPPYONE_UPDATE_FEED_URL'], 'https://updates.puppyone.ai/desktop/stable/linux/x64/appimage/latest')
         self.assertEqual(linux_env['PUPPYONE_LINUX_RELEASE_MARKER'], 'release:stable:0.4.5')
         dev_release = identity.release_identity('0.4.5', 'dev', COMMIT, built_at='2026-11-20T00:00:00.000Z')
