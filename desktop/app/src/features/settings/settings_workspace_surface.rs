@@ -21,6 +21,7 @@ use gpui_kit::{
 use std::path::PathBuf;
 #[derive(Clone)]
 pub enum SettingsEvent {
+    ReplayOnboarding,
     RequestSignIn,
     Billing(bool),
     AppearancePicker(bool),

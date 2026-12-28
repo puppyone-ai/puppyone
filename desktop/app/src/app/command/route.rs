@@ -3,6 +3,11 @@
 use super::super::*;
 
 impl Shell {
+    pub(in crate::app) fn preview_onboarding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.intro.play(true, window, cx);
+        self.frame.focus.focus(window, cx);
+    }
+
     pub(in crate::app) fn intro_message(
         &mut self,
         id: EntityId,
@@ -452,8 +457,7 @@ impl Shell {
             && !self.agent.bench.read(cx).dialog_open()
             && !self.cloud.read(cx).screen_interactive(cx)
         {
-            self.intro.play(true, window, cx);
-            self.frame.focus.focus(window, cx);
+            self.preview_onboarding(window, cx);
             cx.stop_propagation();
             return;
         }

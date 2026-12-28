@@ -235,8 +235,6 @@ pub enum HomeSpaceLayout {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Experimental {
-    /// Replay the ADE opening scene at every application launch.
-    pub always_onboarding: bool,
     pub always_show_onboarding_coachmarks: bool,
     pub editor_tabs_in_header: bool,
     /// Native only: no Header bar in a project window. The place and the
@@ -290,7 +288,6 @@ pub struct Experimental {
 impl Default for Experimental {
     fn default() -> Self {
         Self {
-            always_onboarding: false,
             always_show_onboarding_coachmarks: false,
             editor_tabs_in_header: false,
             hidden_header: true,
