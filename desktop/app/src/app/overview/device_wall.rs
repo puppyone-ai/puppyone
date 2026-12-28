@@ -245,17 +245,14 @@ impl Scene<'_> {
             .tooltip(tooltip(tr("puppytwo.sidebar.newChat")))
             .cursor(theme::clickable_cursor())
             .hover(move |d| d.bg(t.hover))
-            .child(Icon::new("plus").small().color(t.muted))
-            .when(empty, |d| {
-                d.w_full()
-                    .text_color(t.muted)
-                    .text_size(px(theme::ty().left.content))
-                    .child(tr("puppytwo.sidebar.newChat"))
-            })
+            .w_full()
+            .text_color(t.muted)
+            .text_size(px(theme::ty().left.content))
+            .child(Icon::new("square-pen").small().color(t.muted))
+            .child(tr("puppytwo.sidebar.newChat"))
             .on_click(activate(cx, move |shell, _, w, cx| {
                 shell.new_device_chat(&machine, w, cx)
             }));
-        let mut add = can_chat.then_some(new_chat);
         v_flex()
             .w(px(width))
             .flex_none()
@@ -265,10 +262,9 @@ impl Scene<'_> {
                     .mt(px(if compact { space.panel } else { space.outer }))
                     .items_center()
                     .h(px(theme::control()))
-                    .child(name)
-                    .when(!empty, |d| d.children(add.take())),
+                    .child(name),
             )
-            .children(add)
+            .when(empty && can_chat, |d| d.child(new_chat))
             .children(
                 m.activities
                     .into_iter()

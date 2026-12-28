@@ -45,7 +45,7 @@ impl AgentSidebar {
     }
 
     /// Escape in the search: clear, hide the field, and restore the full list.
-    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |input, cx| input.clear(cx));
         self.search_open = false;
         window.blur(cx);
@@ -53,7 +53,7 @@ impl AgentSidebar {
     }
 
     /// The words searched for, lower-cased; `None` while the field is closed or empty.
-    fn query(&self, cx: &App) -> Option<String> {
+    pub(super) fn query(&self, cx: &App) -> Option<String> {
         if !self.search_open {
             return None;
         }
@@ -1689,15 +1689,6 @@ impl AgentSidebar {
             ),
             MachineMeta::Creating { .. } => unreachable!("handled above"),
         };
-        if self.sidebar_computers(cx)
-            && let Some(desc) = self
-                .layout
-                .rail_machines
-                .iter()
-                .find(|m| m.machine == machine)
-        {
-            return self.device_heading(s, desc, pinned, t, cx);
-        }
         let key = if pinned {
             format!("pinned-section-{key_base}")
         } else {
@@ -1963,9 +1954,7 @@ impl AgentSidebar {
     /// or animated changed.
     pub(super) fn ensure_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mode = self.list_mode(cx);
-        let heading_height = if self.sidebar_computers(cx) {
-            Self::device_heading_height()
-        } else if mode.source == Source::MachineSections {
+        let heading_height = if mode.source == Source::MachineSections {
             layout::section_heading_height()
         } else {
             theme::control()
@@ -2041,13 +2030,24 @@ impl AgentSidebar {
                 cx,
             )
         };
-        let anchor = (self.layout.mode != mode).then(|| self.list_state.logical_scroll_top());
-        layout::sync_list_state(
-            &self.list_state,
-            &self.layout.row_keys,
-            &next_layout.row_keys,
-        );
+        // A newly selected computer can have thousands of unseen rows.
+        // Seed their stride so a scrollbar drag can reach the last chat
+        // before GPUI has measured the intervening rows.
+        let seed_chats = self.sidebar_computers(cx) && self.layout.row_keys != next_layout.row_keys;
+        let anchor = (self.layout.mode != mode || seed_chats)
+            .then(|| self.list_state.logical_scroll_top());
+        if seed_chats {
+            self.list_state
+                .reset_with_uniform_height(next_layout.rows.len(), px(row_stride));
+        } else {
+            layout::sync_list_state(
+                &self.list_state,
+                &self.layout.row_keys,
+                &next_layout.row_keys,
+            );
+        }
         if let Some(mut top) = anchor
+            && !(seed_chats && top.item_ix == 0 && top.offset_in_item == px(0.))
             && let Some((key, _)) = self.layout.row_keys.get(top.item_ix)
             && let Some(index) = next_layout.row_keys.iter().position(|(id, _)| id == key)
         {
@@ -2570,8 +2570,15 @@ impl AgentSidebar {
                     ))
                     .into_any_element()
             }
-            SidebarRowKind::DeviceDraft => h_pad(div())
-                .child(self.device_draft_row(row.height, t))
+            SidebarRowKind::DeviceDraft => self.device_draft_row(row.height, t),
+            SidebarRowKind::DeviceSearchGroup(name) => h_flex()
+                .pl(px(self.machine_mark_left()))
+                .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
+                .h(px(row.height))
+                .items_center()
+                .text_size(px(theme::ty().left.meta))
+                .text_color(t.ink_tertiary())
+                .child(div().min_w_0().truncate().child(name.clone()))
                 .into_any_element(),
             SidebarRowKind::DirectoryIssue(message) => div()
                 .debug_selector(|| "agent-sidebar-directory-issue".into())
@@ -2801,11 +2808,7 @@ impl AgentSidebar {
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(if self.sidebar_computers(cx) {
-                    self.layout.heading_height
-                } else {
-                    theme::control()
-                }))
+                .h(px(theme::control()))
                 .overflow_hidden()
                 .child(
                     div()

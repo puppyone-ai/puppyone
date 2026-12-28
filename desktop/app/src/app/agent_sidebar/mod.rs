@@ -485,6 +485,9 @@ impl AgentSidebar {
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
+        if self.search_open && self.sidebar_computers(cx) {
+            self.clear_search(window, cx);
+        }
         self.sessions
             .update(cx, |s, cx| s.show_card(id, focus, window, cx));
     }
@@ -1757,7 +1760,7 @@ impl Render for AgentSidebar {
         // The experiment replaces the picker and list together. Retain the
         // stored layout and skin so switching back is lossless.
         let body = if self.sidebar_computers(cx) {
-            Some(self.device_sidebar(list_slot.take(), &t, cx))
+            Some(self.device_sidebar(list_slot.take(), &t, window, cx))
         } else if let Some(render) = self.card_skin.regions.sidebar {
             use po_ui_templates::sidebar::Kind;
             let rail = self.layout.mode.rail;
