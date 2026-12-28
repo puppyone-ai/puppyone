@@ -61,6 +61,8 @@ pub(super) struct CardPresentation {
     pub shown: bool,
     pub mark: Option<Mark>,
     pub unread: bool,
+    /// Keep hidden providers distinct from a remote chat still loading its identity.
+    pub hide_provider: bool,
     pub agent_icon_key: Option<String>,
     /// Distinct provider/agent icon keys for this card (focused session first)
     /// so two-line rows render icon-only provider marks at the far right of line 2.
@@ -316,12 +318,18 @@ impl AgentSidebar {
         let unread = !draft && mark == Some(Mark::Unread);
         let front = s.focused(card).or(card.sessions.first());
         let agent_icon_key = front.and_then(|c| s.icon_key(c, cx));
-        let mut agent_icon_keys = Vec::with_capacity(card.sessions.len().max(1));
-        agent_icon_keys.push(agent_icon_key.clone());
-        for session in &card.sessions {
-            let key = s.icon_key(session, cx);
-            if !agent_icon_keys.contains(&key) {
-                agent_icon_keys.push(key);
+        let devices = self.sidebar_computers(cx);
+        let hide_provider =
+            devices && agent_icon_key.as_deref() != Some(crate::features::agent_bench::SHELL_MARK);
+        let mut agent_icon_keys = Vec::new();
+        if !devices {
+            agent_icon_keys.reserve(card.sessions.len().max(1));
+            agent_icon_keys.push(agent_icon_key.clone());
+            for session in &card.sessions {
+                let key = s.icon_key(session, cx);
+                if !agent_icon_keys.contains(&key) {
+                    agent_icon_keys.push(key);
+                }
             }
         }
 
@@ -397,7 +405,8 @@ impl AgentSidebar {
             shown,
             mark,
             unread,
-            agent_icon_key,
+            hide_provider,
+            agent_icon_key: agent_icon_key.filter(|_| !hide_provider),
             agent_icon_keys,
             is_teammate,
             owner_name,

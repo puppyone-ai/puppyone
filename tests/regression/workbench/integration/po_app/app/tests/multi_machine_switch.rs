@@ -1004,13 +1004,14 @@ fn sidebar_computers_switches_one_expanded_group_and_opens_the_selected_cloud_ch
     };
     cx.run_until_parked();
     draw(cx);
-    let local_mark = &*Box::leak(format!("agent-sidebar-card-mark-{local}").into_boxed_str());
+    let local_title = &*Box::leak(format!("agent-sidebar-card-title-{local}").into_boxed_str());
+    let cloud_title = &*Box::leak(format!("agent-sidebar-card-title-{cloud}").into_boxed_str());
     let cloud_mark = &*Box::leak(format!("agent-sidebar-card-mark-{cloud}").into_boxed_str());
     let local_header = cx.debug_bounds("agent-sidebar-device-local").unwrap();
     let cloud_header = cx.debug_bounds("agent-sidebar-device-project-a").unwrap();
-    let local_row = cx.debug_bounds(local_mark).unwrap();
+    let local_row = cx.debug_bounds(local_title).unwrap();
     assert!(local_header.bottom() <= local_row.top() && local_row.bottom() <= cloud_header.top());
-    assert!(cx.debug_bounds(cloud_mark).is_none());
+    assert!(cx.debug_bounds(cloud_title).is_none());
     click(cx, "agent-sidebar-device-project-a");
     assert_eq!(
         view.read_with(cx, |s, cx| s
@@ -1019,11 +1020,16 @@ fn sidebar_computers_switches_one_expanded_group_and_opens_the_selected_cloud_ch
             .map(str::to_owned)),
         Some("project-a".to_string())
     );
-    assert!(cx.debug_bounds(local_mark).is_none());
-    assert!(cx.debug_bounds(cloud_mark).is_some());
-    click(cx, "agent-sidebar-device-local");
-    assert!(cx.debug_bounds(local_mark).is_some());
+    assert!(cx.debug_bounds(local_title).is_none());
+    let title = cx.debug_bounds(cloud_title).unwrap();
+    let name = cx
+        .debug_bounds("agent-sidebar-device-title-project-a")
+        .unwrap();
+    assert!((title.left() - name.left()).abs() <= px(1.));
     assert!(cx.debug_bounds(cloud_mark).is_none());
+    click(cx, "agent-sidebar-device-local");
+    assert!(cx.debug_bounds(local_title).is_some());
+    assert!(cx.debug_bounds(cloud_title).is_none());
     click(cx, "agent-sidebar-overview");
     let a = cx.debug_bounds("ade-overview-screen-local").unwrap();
     let b = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
