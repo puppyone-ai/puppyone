@@ -342,6 +342,7 @@ pub(in crate::app) fn computer_toggle_button(
                         .justify_center()
                         .child(
                             ComputerMark::from_identity(&badge.identity)
+                                .attached_phone(badge.has_phone)
                                 .size(18.)
                                 .busy(badge.busy, format!("toggle-computer-{}", badge.key)),
                         ),

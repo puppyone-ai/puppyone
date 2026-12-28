@@ -12,6 +12,11 @@ fn main() {
     println!("cargo:rerun-if-env-changed=PUPPYONE_RELEASE_CHANNEL");
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "macos" {
+        // The release target predates ScreenCaptureKit. Loading the desktop
+        // must not require it on machines without iPhone Mirroring.
+        println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
+    }
     if target_os != "windows" {
         return;
     }

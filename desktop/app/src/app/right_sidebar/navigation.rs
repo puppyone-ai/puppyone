@@ -85,6 +85,11 @@ impl RightSidebar {
             return;
         }
         nav.current = Some(next);
+        if changed {
+            // Also applies to switching between two local workspaces while a
+            // preview or system picker is open. Keep only the Mac shortcut.
+            self.leave_phone(cx);
+        }
         let surface = if screen {
             Surface::Screen
         } else if preview_ready {

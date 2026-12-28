@@ -19,12 +19,7 @@ use gpui_kit::{
 use std::path::PathBuf;
 
 impl ContextDrawer {
-    pub(super) fn render_preview(&self, relative: PathBuf, cx: &mut Context<Self>) -> AnyElement {
-        let drawer_metrics = visuals::drawer();
-        use crate::documents::SaveStatus;
-        use po_ui_templates::surface::{Region, Slot};
-        let t = cx.palette();
-        let back_target = relative.clone();
+    pub(super) fn preview_navigation(back_target: PathBuf, cx: &Context<Self>) -> [AnyElement; 2] {
         let back_btn = file_control(
             "context-preview-back",
             "chevron-left",
@@ -48,6 +43,23 @@ impl ContextDrawer {
             false,
             cx,
         );
+        [back_btn.into_any_element(), fwd_btn.into_any_element()]
+    }
+
+    pub(super) fn preview_in_header(&self, cx: &App) -> bool {
+        let files = self.files_browser.read(cx);
+        files.search_in_header()
+            && files
+                .skin
+                .custom(po_ui_templates::surface::Region::Preview)
+                .is_none()
+    }
+
+    pub(super) fn render_preview(&self, relative: PathBuf, cx: &mut Context<Self>) -> AnyElement {
+        let drawer_metrics = visuals::drawer();
+        use crate::documents::SaveStatus;
+        use po_ui_templates::surface::{Region, Slot};
+        let t = cx.palette();
         let host = cx.weak_entity();
         let files = self.files_browser.read(cx);
         let trail = files.path_trail(
@@ -74,9 +86,10 @@ impl ContextDrawer {
         let skin = files.skin.clone();
         let editor = self.context.editor.clone().into_any_element();
         if skin.custom(Region::Preview).is_some() {
+            let [back, forward] = Self::preview_navigation(relative.clone(), cx);
             let mut items = vec![
-                (Slot::Back, back_btn.into_any_element()),
-                (Slot::Forward, fwd_btn.into_any_element()),
+                (Slot::Back, back),
+                (Slot::Forward, forward),
                 (Slot::Breadcrumb, trail.into_any_element()),
                 (
                     Slot::FileName,
@@ -122,8 +135,9 @@ impl ContextDrawer {
             .gap(px(visuals::spacing().micro))
             .items_center()
             .bg(t.sidebar)
-            .child(back_btn)
-            .child(fwd_btn)
+            .when(!self.preview_in_header(cx), |bar| {
+                bar.children(Self::preview_navigation(relative, cx))
+            })
             .child(trail);
         v_flex()
             .size_full()

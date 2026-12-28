@@ -7437,6 +7437,7 @@ dependencies = [
  "blake3",
  "cap-primitives",
  "cap-std",
+ "cc",
  "chrono",
  "core-foundation-sys",
  "dirs 7.0.0",

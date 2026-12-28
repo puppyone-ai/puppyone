@@ -1,0 +1,351 @@
+// macOS 15+ offline delegate test, no screen recording permission or device needed.
+// xcrun clang -fobjc-arc -fblocks -mmacosx-version-min=15.0 -framework AppKit -framework CoreGraphics -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo tests/regression/workbench/unit/macos/iphone.m -o target/iphone-test && target/iphone-test
+#import "../../../../../shared/rust/platform/src/platform/iphone_mirroring.m"
+#include <assert.h>
+
+@interface TestStream : NSObject
+@property(nonatomic) NSUInteger stops;
+@property(nonatomic) NSUInteger resizes;
+@property(nonatomic) CGSize size;
+@end
+@implementation TestStream
+- (void)stopCaptureWithCompletionHandler:(id)handler { self.stops++; }
+- (void)updateConfiguration:(SCStreamConfiguration *)config
+          completionHandler:(void (^)(NSError *))handler {
+    self.resizes++;
+    self.size = CGSizeMake(config.width, config.height);
+    handler(nil);
+}
+@end
+
+// Supply the same selectors as SCWindow/SCRunningApplication. No live content.
+@interface TestWindow : NSObject
+@property(nonatomic) CGRect frame;
+@property(nonatomic) CGWindowID windowID;
+@property(nonatomic) NSInteger windowLayer;
+@property(nonatomic) BOOL isOnScreen;
+@property(nonatomic) pid_t processID;
+@property(nonatomic,copy) NSString *bundleIdentifier;
+@end
+@implementation TestWindow
+- (id)owningApplication { return self; }
+- (BOOL)onScreen { return self.isOnScreen; }
+@end
+
+static void checkWindow(void) {
+    TestWindow *w = [TestWindow new];
+    w.windowID = 12;
+    w.processID = 42;
+    w.bundleIdentifier = @"com.apple.ScreenContinuity";
+    w.isOnScreen = YES;
+    w.frame = CGRectMake(-320, 0, 300, 640);
+    assert(eligibleWindow((id)w, 42));
+    w.frame = CGRectMake(0, 20, 640, 300);
+    assert(eligibleWindow((id)w, 42));
+    assert(!eligibleWindow((id)w, 43));
+    w.windowLayer = 1;
+    assert(!eligibleWindow((id)w, 42));
+    w.windowLayer = 0;
+    w.bundleIdentifier = @"other";
+    assert(!eligibleWindow((id)w, 42));
+    w.bundleIdentifier = appID;
+    w.isOnScreen = NO;
+    assert(!eligibleWindow((id)w, 42));
+    w.isOnScreen = YES;
+    w.windowID = 0;
+    assert(!eligibleWindow((id)w, 42));
+    w.windowID = 12;
+    w.frame = CGRectMake(0, 0, 30, 80);
+    assert(!eligibleWindow((id)w, 42));
+    w.frame = CGRectMake(0, 0, INFINITY, 720);
+    assert(!eligibleWindow((id)w, 42));
+}
+
+static void sendFrame(POPhoneWindow *s, SCStream *source, SCFrameStatus status) {
+    CVPixelBufferRef pixels = NULL;
+    assert(CVPixelBufferCreate(NULL, 32, 64, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, NULL, &pixels) == 0);
+    CMVideoFormatDescriptionRef format = NULL;
+    assert(CMVideoFormatDescriptionCreateForImageBuffer(NULL, pixels, &format) == 0);
+    CMSampleTimingInfo time = {kCMTimeInvalid, CMTimeMake(1, 30), kCMTimeInvalid};
+    CMSampleBufferRef sample = NULL;
+    assert(CMSampleBufferCreateReadyWithImageBuffer(NULL, pixels, format, &time, &sample) == 0);
+    NSArray *a = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, YES);
+    NSMutableDictionary *first = a.firstObject;
+    first[SCStreamFrameInfoStatus] = @(status);
+    [s stream:source didOutputSampleBuffer:sample ofType:SCStreamOutputTypeScreen];
+    CFRelease(sample);
+    CFRelease(format);
+    CVPixelBufferRelease(pixels);
+}
+static void checkOutput(void) {
+    assert(CGSizeEqualToSize(captureSize(CGSizeMake(315, 657), 1), CGSizeMake(316, 658)));
+    assert(CGSizeEqualToSize(captureSize(CGSizeMake(315, 657), 2), CGSizeMake(630, 1314)));
+    assert(CGSizeEqualToSize(captureSize(CGSizeMake(2400, 1200), 3), CGSizeMake(2048, 1024)));
+    assert(CGSizeEqualToSize(captureSize(CGSizeMake(NAN, 1200), 1), CGSizeZero));
+    assert(CGSizeEqualToSize(captureSize(CGSizeMake(810, 390), NAN), CGSizeZero));
+    assert(CGSizeEqualToSize(sourceSize(@{}), CGSizeZero));
+    assert(CGSizeEqualToSize(sourceSize(@{ SCStreamFrameInfoScreenRect: @"bad" }), CGSizeZero));
+    NSDictionary *landscape = @{
+        SCStreamFrameInfoScreenRect: CFBridgingRelease(
+            CGRectCreateDictionaryRepresentation(CGRectMake(-950, 20, 810, 390))),
+        SCStreamFrameInfoScaleFactor: @2,
+    };
+    assert(CGSizeEqualToSize(sourceSize(landscape), CGSizeMake(1620, 780)));
+    SCStreamConfiguration *config = configuration(sourceSize(landscape));
+    assert(config.width == 1620 && config.height == 780);
+    assert(!config.capturesAudio && !config.captureMicrophone && !config.includeChildWindows);
+    assert(config.preservesAspectRatio && !config.showsCursor);
+    assert(config.queueDepth == 4 && CMTimeCompare(config.minimumFrameInterval, CMTimeMake(1,30)) == 0);
+    assert(config.pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
+}
+
+static void checkResizeAndInactivity(void) {
+    POPhoneWindow *s = [POPhoneWindow new];
+    TestStream *stream = [TestStream new];
+    SCStream *source = (id)stream;
+    s.stream = source;
+    s.outputSize = CGSizeMake(360, 780);
+    [s followSize:s.outputSize];
+    assert(!s.resizeScheduled);
+    [s followSize:CGSizeMake(720, 1560)];
+    [s followSize:CGSizeMake(1560, 720)];
+    assert(s.resizeScheduled);
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2.];
+    while (s.resizeScheduled && deadline.timeIntervalSinceNow > 0) {
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode
+                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    }
+    assert(!s.resizeScheduled && stream.resizes == 1);
+    assert(CGSizeEqualToSize(s.outputSize, CGSizeMake(1560, 720)));
+    sendFrame(s, source, SCFrameStatusComplete);
+    [s endStream:(id)[TestStream new]];
+    assert(s.pending && !s.closed);
+    if (@available(macOS 15.2, *)) {
+        [s streamDidBecomeInactive:source];
+    } else {
+        [s stream:source didStopWithError:[NSError errorWithDomain:@"test" code:1 userInfo:nil]];
+    }
+    assert(s.closed && !s.pending && s.state == Interrupted && stream.stops == 1);
+    [s followSize:CGSizeMake(390, 840)];
+    assert(!s.resizeScheduled);
+}
+
+// Only replace system effects. The real permission, launch, polling, window
+// validation, cancellation and first-frame logic run in the production class.
+@interface TestApplication : NSObject
+@property(nonatomic,copy) NSString *bundleIdentifier;
+@property(nonatomic,copy) NSURL *bundleURL;
+@property(nonatomic) pid_t processIdentifier;
+@property(nonatomic,getter=isTerminated) BOOL terminated;
+@property(nonatomic,getter=isHidden) BOOL hidden;
+@end
+@implementation TestApplication
+- (BOOL)unhide { self.hidden = NO; return YES; }
+@end
+
+@interface TestConnection : POPhoneWindow
+@property(nonatomic) BOOL authorized;
+@property(nonatomic) NSUInteger requests;
+@property(nonatomic) NSUInteger launches;
+@property(nonatomic) NSUInteger queries;
+@property(nonatomic) NSUInteger captures;
+@property(nonatomic,copy) NSArray *running;
+@property(nonatomic) CGWindowID selected;
+@end
+@implementation TestConnection
+- (BOOL)hasAccess { return self.authorized; }
+- (void)requestAccess { self.requests++; }
+- (NSArray *)runningMirrors { return self.running; }
+- (void)launch { self.launches++; }
+- (void)findWindow { self.queries++; }
+- (void)streamWindow:(SCWindow *)window {
+    self.captures++;
+    self.selected = window.windowID;
+    self.replacementDeadline = 0;
+    self.stream = (id)[TestStream new];
+    self.state = Finding;
+}
+@end
+
+static void drainMainQueue(void) {
+    __block BOOL done = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ done = YES; });
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2.];
+    while (!done && deadline.timeIntervalSinceNow > 0) {
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode
+                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    }
+    assert(done);
+}
+
+static TestWindow *mirrorWindow(CGWindowID windowID, pid_t processID) {
+    TestWindow *w = [TestWindow new];
+    w.windowID = windowID;
+    w.processID = processID;
+    w.bundleIdentifier = appID;
+    w.isOnScreen = YES;
+    w.frame = CGRectMake(-320, 0, 335, 690);
+    return w;
+}
+
+static void checkAutomaticConnection(void) {
+    TestApplication *mirror = [TestApplication new];
+    mirror.bundleURL = [NSURL fileURLWithPath:appPath];
+    mirror.processIdentifier = 42;
+    mirror.bundleIdentifier = appID;
+    TestApplication *other = [TestApplication new];
+    other.bundleURL = [NSURL fileURLWithPath:@"/Applications/Other.app"];
+    other.processIdentifier = 43;
+    other.bundleIdentifier = appID;
+    TestWindow *first = mirrorWindow(12, 42);
+    TestWindow *second = mirrorWindow(13, 42);
+    TestWindow *foreign = mirrorWindow(14, 43);
+    assert(systemMirror((id)mirror) && !systemMirror((id)other));
+
+    // Existing mirror connects without requests, launch, picker or confirmation.
+    TestConnection *s = [TestConnection new];
+    s.authorized = YES;
+    s.running = @[other, mirror];
+    [s start];
+    [s advance];
+    assert(s.queries == 1 && !s.launches && !s.requests);
+    [s didFind:(id)@[foreign, first] error:nil];
+    assert(s.captures == 1 && s.selected == 12);
+    sendFrame(s, s.stream, SCFrameStatusComplete);
+    int state = 0;
+    CVPixelBufferRef image = po_iphone_poll((__bridge void *)s, &state);
+    assert(image && state == Capturing && s.queries == 1);
+    CVPixelBufferRelease(image);
+    [s stop:Interrupted];
+
+    // First use asks once. Granting access progresses the same request.
+    s = [TestConnection new];
+    [s start];
+    [s advance]; [s advance];
+    drainMainQueue();
+    assert(s.state == Permission && s.requests == 1 && !s.queries && !s.launches);
+    s.authorized = YES;
+    [s advance]; [s advance];
+    assert(s.state == Opening && s.launches == 1 && s.queries == 0);
+    [s didOpen:(id)mirror];
+    assert(s.queries == 1);
+    [s didFind:(id)@[first,second] error:nil];
+    assert(s.state == Ambiguous && !s.captures);
+    [s advance];
+    [s didFind:(id)@[first] error:nil];
+    assert(s.selected == 12 && s.captures == 1 && s.launches == 1);
+    [s stop:Interrupted];
+
+    // No window yet, then one reopen even after long verification. Other
+    // windows never become a source and no manual click is needed to resume.
+    s = [TestConnection new];
+    s.running = @[mirror];
+    s.authorized = YES;
+    [s start];
+    [s didFind:(id)@[foreign] error:nil];
+    [s advance];
+    [s didFind:@[] error:nil];
+    assert(s.state == Opening && s.launches == 1 && !s.captures);
+    [s didOpen:(id)mirror];
+    for (int i = 0; i < 12; ++i) {
+        [s didFind:(id)@[foreign] error:nil];
+        [s advance];
+    }
+    assert(s.state == Waiting && s.launches == 1 && !s.captures);
+    [s didFind:(id)@[first] error:nil];
+    assert(s.selected == 12 && !s.requests);
+
+    // Replacing Apple's setup window clears pixels and follows only that
+    // same process. A late frame/stop from the previous stream is harmless.
+    SCStream *old = s.stream;
+    sendFrame(s, old, SCFrameStatusComplete);
+    [s windowDisappeared:old];
+    assert(s.state == Finding && !s.pending && !s.stream);
+    [s advance]; [s didFind:(id)@[foreign, second] error:nil];
+    assert(s.captures == 2 && s.selected == 13 && s.launches == 1);
+    [s endStream:old];
+    sendFrame(s, old, SCFrameStatusComplete);
+    assert(!s.pending && !s.closed);
+    sendFrame(s, s.stream, SCFrameStatusComplete);
+    assert(s.pending && s.state == Capturing);
+    [s windowDisappeared:s.stream];
+    s.replacementDeadline = 1;
+    [s advance];
+    assert(s.closed && s.state == Interrupted && !s.pending && !owner);
+
+    // An explicit user stop must never be silently restarted.
+    s = [TestConnection new]; s.authorized = YES; s.running = @[mirror];
+    [s start]; [s didFind:(id)@[first] error:nil];
+    [s stream:s.stream didStopWithError:[NSError errorWithDomain:SCStreamErrorDomain
+                                      code:SCStreamErrorUserStopped userInfo:nil]];
+    [s advance];
+    assert(s.closed && !s.stream && s.queries == 1 && !s.launches);
+
+    s = [TestConnection new]; s.authorized = YES; s.running = @[mirror];
+    [s start]; [s didFind:(id)@[first] error:nil];
+    s.authorized = NO;
+    [s windowDisappeared:s.stream];
+    [s advance];
+    assert(s.closed && s.state == Interrupted && !s.requests && !s.pending);
+
+    // Dismissal wins over each asynchronous boundary.
+    s = [TestConnection new];
+    [s start]; [s stop:Interrupted];
+    drainMainQueue();
+    assert(!s.requests && !s.launches && !s.queries);
+    s = [TestConnection new]; s.authorized = YES;
+    [s start]; [s stop:Interrupted];
+    [s didOpen:(id)mirror];
+    assert(!s.queries && s.state == Interrupted);
+    s = [TestConnection new]; s.authorized = YES; s.running = @[mirror];
+    [s start]; [s stop:Interrupted];
+    [s didFind:(id)@[first] error:nil];
+    assert(!s.captures && !s.pending && !owner);
+
+    s = [TestConnection new]; s.authorized = YES;
+    [s start]; [s didOpen:(id)other];
+    assert(s.closed && s.state == Unavailable && !s.queries);
+    s = [TestConnection new]; s.authorized = YES;
+    [s start]; s.deadline = 0; [s advance]; [s didOpen:(id)mirror];
+    assert(s.closed && !s.queries && !owner);
+    puts("PASS: reuse, single grant, automatic launch and reopen, ambiguous windows, delayed setup, window replacement, explicit stop, cancellation, timeout");
+}
+
+int main(void) {
+    @autoreleasepool {
+
+        checkWindow();
+        checkAutomaticConnection();
+        checkOutput();
+        checkResizeAndInactivity();
+        for (NSNumber *cause in @[@(SCFrameStatusBlank), @(SCFrameStatusSuspended), @(SCFrameStatusStopped)]) {
+            POPhoneWindow *s = [POPhoneWindow new];
+            TestStream *stream = [TestStream new];
+            SCStream *source = (id)stream;
+            s.stream = source;
+            owner = s;
+            POPhoneWindow *second = [POPhoneWindow new];
+            [second start];
+            assert(second.state == Busy && owner == s);
+            void *h = (__bridge_retained void *)s;
+            int state;
+            sendFrame(s, (id)[TestStream new], SCFrameStatusComplete);
+            assert(!po_iphone_poll(h, &state) && state == Finding);
+            sendFrame(s, source, SCFrameStatusComplete);
+            CVPixelBufferRef image = po_iphone_poll(h, &state);
+            assert(state == Capturing && image && CVPixelBufferGetHeight(image) == 64);
+            CVPixelBufferRelease(image);
+            assert(!po_iphone_poll(h, &state) && state == Capturing);
+            sendFrame(s, source, SCFrameStatusIdle);
+            assert(!po_iphone_poll(h, &state) && state == Capturing);
+            sendFrame(s, source, SCFrameStatusComplete);
+            sendFrame(s, source, cause.integerValue);
+            assert(!po_iphone_poll(h, &state) && state == Interrupted && !owner);
+            sendFrame(s, source, SCFrameStatusComplete);
+            assert(!po_iphone_poll(h, &state) && state == Interrupted);
+            po_iphone_stop(h);
+            assert(s.closed && stream.stops == 1);
+        }
+        puts("PASS: source, video only, resize, inactivity, exclusive owner, frame handoff, idle, blank, suspension, stop, late callbacks");
+    }
+}
