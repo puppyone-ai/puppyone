@@ -165,6 +165,25 @@ fn legacy_theme_flag_becomes_an_explicit_mode_and_new_fields_default() {
     );
 }
 #[test]
+fn sidebar_session_icons_migrate_once_then_ignore_the_layout() {
+    assert!(
+        !Preferences::default()
+            .experimental
+            .hide_sidebar_session_icons
+    );
+    for together in [false, true] {
+        let mut p = Preferences::from_stored(serde_json::json!({
+            "experimental": {"sidebar_computers": together}
+        }))
+        .unwrap();
+        assert_eq!(p.experimental.hide_sidebar_session_icons, together);
+        p.experimental.hide_sidebar_session_icons = !together;
+        let restored = Preferences::from_stored(serde_json::to_value(p).unwrap()).unwrap();
+        assert_eq!(restored.experimental.sidebar_computers, together);
+        assert_eq!(restored.experimental.hide_sidebar_session_icons, !together);
+    }
+}
+#[test]
 fn hidden_file_icons_survive_preference_reload() {
     let p = Preferences::from_stored(serde_json::json!({
         "show_file_icons": false,

@@ -7557,6 +7557,8 @@ fn a_grouped_grid_can_restyle_the_launcher_and_machine_type_without_losing_navig
     });
     let path_key: &'static str =
         Box::leak(format!("agent-sidebar-path-local-{card}").into_boxed_str());
+    let mark_key: &'static str =
+        Box::leak(format!("agent-sidebar-card-mark-{card}").into_boxed_str());
     let measure = |cx: &mut VisualTestContext, custom: bool| {
         view.update(cx, |s, cx| {
             s.prefs.store.update(cx, |p, cx| {
@@ -7564,6 +7566,7 @@ fn a_grouped_grid_can_restyle_the_launcher_and_machine_type_without_losing_navig
                     |p| {
                         let exp = &mut p.experimental;
                         exp.left_sidebar_layout = LeftSidebarLayout::ComputerGrid;
+                        exp.hide_sidebar_session_icons = true;
                         exp.workbench_template = custom.then(|| "contrast".into());
                         exp.left_sidebar_template =
                             custom.then(|| ("contrast".into(), "computer_grid".into()));
@@ -7575,6 +7578,7 @@ fn a_grouped_grid_can_restyle_the_launcher_and_machine_type_without_losing_navig
         cx.run_until_parked();
         draw(cx);
         assert!(cx.debug_bounds(path_key).is_some());
+        assert_eq!(cx.debug_bounds(mark_key).is_some(), custom);
         let trigger = cx.debug_bounds("launcher-folder").unwrap();
         assert_eq!(trigger.size.height, px(if custom { 34. } else { 28. }));
         let painted = cx.update(|window, _| {

@@ -1,4 +1,4 @@
-//! Exercise the actual Appearance switch and the two destinations it controls.
+//! Exercise the independent Appearance switches for sidebar layout and session icons.
 use super::*;
 use crate::features::settings::{LeftSidebarLayout, Page, Preferences};
 
@@ -43,6 +43,31 @@ fn enable(view: &Entity<Shell>, cx: &mut VisualTestContext, enabled: bool) {
     draw(cx);
 }
 
+fn toggle_experiment(view: &Entity<Shell>, cx: &mut VisualTestContext, selector: &'static str) {
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    if cx.debug_bounds(selector).is_none() {
+        super::super::appearance_settings::click_appearance(cx, "advanced-style-tools");
+    }
+    let switch = sidebar_setting(cx, selector);
+    cx.simulate_click(switch.center(), Modifiers::none());
+    cx.run_until_parked();
+    command(view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+}
+
+fn hide_icons(view: &Entity<Shell>, cx: &mut VisualTestContext, hidden: bool) {
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.hide_sidebar_session_icons = hidden, cx)
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+}
+
 #[gpui::test]
 fn appearance_switch_round_trips_without_overwriting_the_current_layout(cx: &mut TestAppContext) {
     let (view, cx) = setup_default(cx);
@@ -63,21 +88,11 @@ fn appearance_switch_round_trips_without_overwriting_the_current_layout(cx: &mut
     });
     assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_some());
     for enabled in [true, false] {
-        view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
-        cx.run_until_parked();
-        draw(cx);
-        if cx.debug_bounds(selector).is_none() {
-            super::super::appearance_settings::click_appearance(cx, "advanced-style-tools");
-        }
-        let switch = sidebar_setting(cx, selector);
-        cx.simulate_click(switch.center(), Modifiers::none());
-        cx.run_until_parked();
-        command(&view, cx, Command::Escape);
-        cx.run_until_parked();
-        draw(cx);
+        toggle_experiment(&view, cx, selector);
         view.read_with(cx, |s, cx| {
             let prefs = &s.prefs.store.read(cx).state;
             assert_eq!(prefs.experimental.sidebar_computers, enabled);
+            assert!(!prefs.experimental.hide_sidebar_session_icons);
             assert_eq!(
                 prefs.experimental.left_sidebar_layout,
                 LeftSidebarLayout::ComputerGrid
@@ -106,7 +121,8 @@ fn appearance_switch_round_trips_without_overwriting_the_current_layout(cx: &mut
 }
 
 #[gpui::test]
-fn computer_sidebar_hides_provider_marks_only_while_enabled(cx: &mut TestAppContext) {
+fn sidebar_icon_switch_is_independent_of_the_computer_sidebar(cx: &mut TestAppContext) {
+    let selector = "experimental-switch-hideSidebarSessionIcons";
     let (view, cx) = setup_default(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let card = view.update(cx, |s, cx| {
@@ -118,29 +134,103 @@ fn computer_sidebar_hides_provider_marks_only_while_enabled(cx: &mut TestAppCont
     });
     let mark: &str = Box::leak(format!("agent-sidebar-card-mark-{card}").into_boxed_str());
     let title: &str = Box::leak(format!("agent-sidebar-card-title-{card}").into_boxed_str());
-    for enabled in [false, true, false] {
+    cx.simulate_resize(size(px(1440.), px(960.)));
+    cx.run_until_parked();
+    draw(cx);
+    let grid_left = cx.debug_bounds(title).unwrap().left();
+    assert!(cx.debug_bounds(mark).is_some());
+    toggle_experiment(&view, cx, selector);
+    assert!(cx.debug_bounds(mark).is_none());
+    assert_eq!(cx.debug_bounds(title).unwrap().left(), grid_left);
+    for enabled in [true, false] {
         enable(&view, cx, enabled);
         let label = cx.debug_bounds(title).expect("chat remains visible");
-        assert_eq!(cx.debug_bounds(mark).is_none(), enabled);
+        assert!(cx.debug_bounds(mark).is_none());
         if enabled {
             let name = cx.debug_bounds("agent-sidebar-device-title-local").unwrap();
             assert!((name.left() - label.left()).abs() <= px(1.));
-            cx.simulate_mouse_move(label.center(), None, Modifiers::none());
-            draw(cx);
-            assert!(cx.debug_bounds(mark).is_none());
-            assert_eq!(cx.debug_bounds(title).unwrap().left(), label.left());
-
-            command(&view, cx, Command::SearchSessions);
-            draw(cx);
-            cx.simulate_input("Review");
-            cx.run_until_parked();
-            draw(cx);
-            assert!(cx.debug_bounds("agent-sidebar-search").is_some());
-            assert_eq!(cx.debug_bounds(title).unwrap().left(), label.left());
-            assert!(cx.debug_bounds(mark).is_none());
-            cx.simulate_keystrokes("escape");
-            cx.run_until_parked();
+        } else {
+            assert_eq!(label.left(), grid_left);
         }
+        cx.simulate_mouse_move(label.center(), None, Modifiers::none());
+        draw(cx);
+        assert!(cx.debug_bounds(mark).is_none());
+        assert_eq!(cx.debug_bounds(title).unwrap().left(), label.left());
+
+        command(&view, cx, Command::SearchSessions);
+        draw(cx);
+        cx.simulate_input("Review");
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("agent-sidebar-search").is_some());
+        assert_eq!(cx.debug_bounds(title).unwrap().left(), label.left());
+        assert!(cx.debug_bounds(mark).is_none());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        draw(cx);
+    }
+    enable(&view, cx, true);
+    toggle_experiment(&view, cx, selector);
+    assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
+    assert!(cx.debug_bounds(mark).is_some());
+    enable(&view, cx, false);
+    assert!(cx.debug_bounds(mark).is_some());
+}
+
+#[gpui::test]
+fn sidebar_icon_visibility_follows_the_choice_across_all_default_layouts(cx: &mut TestAppContext) {
+    use LeftSidebarLayout::*;
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let card = view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            let id = sessions.add_saved_session_for_test("Review", None);
+            cx.notify();
+            id
+        })
+    });
+    let selector = |part: &str| -> &'static str {
+        Box::leak(format!("agent-sidebar-{part}-{card}").into_boxed_str())
+    };
+    let mark = selector("card-mark");
+    let title = selector("card-title");
+    let meta = selector("two-line-provider-logo");
+    let row = selector("two-line-row");
+    for (layout, two_line) in [
+        (ComputerGrid, false),
+        (Arc, false),
+        (ComputerRail, false),
+        (MachineSections, false),
+        (Tree, false),
+        (TwoLine, true),
+        (ComputerGrid, true),
+        (Arc, true),
+        (ComputerRail, true),
+    ] {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| {
+                        p.experimental.left_sidebar_layout = layout;
+                        p.experimental.left_sidebar_grid_two_line = two_line;
+                        p.experimental.left_sidebar_rail_two_line = two_line;
+                    },
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        draw(cx);
+        let bounds = if two_line { row } else { title };
+        let left = cx.debug_bounds(bounds).expect("visible session").left();
+        let icon = if two_line { meta } else { mark };
+        assert!(cx.debug_bounds(icon).is_some(), "{layout:?}");
+        hide_icons(&view, cx, true);
+        assert!(cx.debug_bounds(mark).is_none(), "{layout:?}");
+        assert!(cx.debug_bounds(meta).is_none(), "{layout:?}");
+        assert_eq!(cx.debug_bounds(bounds).unwrap().left(), left, "{layout:?}");
+        hide_icons(&view, cx, false);
+        assert!(cx.debug_bounds(icon).is_some(), "{layout:?}");
     }
 }
 
@@ -177,10 +267,11 @@ fn computer_sidebar_aligns_terminal_and_chat_titles_without_icons(cx: &mut TestA
     let icon: &str = Box::leak(format!("agent-sidebar-card-mark-{terminal}").into_boxed_str());
     let title: &str = Box::leak(format!("agent-sidebar-card-title-{terminal}").into_boxed_str());
     let other: &str = Box::leak(format!("agent-sidebar-card-title-{chat}").into_boxed_str());
-    for enabled in [false, true, false] {
-        enable(&view, cx, enabled);
+    for (together, hidden) in [(false, false), (false, true), (true, true), (true, false)] {
+        enable(&view, cx, together);
+        hide_icons(&view, cx, hidden);
         let label = cx.debug_bounds(title).expect("terminal remains listed");
-        assert_eq!(cx.debug_bounds(icon).is_none(), enabled);
+        assert_eq!(cx.debug_bounds(icon).is_none(), hidden);
         assert_eq!(label.left(), cx.debug_bounds(other).unwrap().left());
         assert_eq!(
             sessions.read_with(cx, |s, _| s.shown_for_test()).as_deref(),
@@ -224,10 +315,11 @@ fn computer_sidebar_keeps_splits_without_overwriting_the_provider_badge_style(
     });
     let map: &str = Box::leak(format!("agent-sidebar-card-mark-minimap-{first}").into_boxed_str());
     let badge: &str = Box::leak(format!("agent-sidebar-card-mark-badge-{first}").into_boxed_str());
-    for enabled in [true, false] {
-        enable(&view, cx, enabled);
-        assert_eq!(cx.debug_bounds(map).is_some(), enabled);
-        assert_eq!(cx.debug_bounds(badge).is_some(), !enabled);
+    for (together, hidden) in [(false, true), (true, true), (true, false), (false, false)] {
+        enable(&view, cx, together);
+        hide_icons(&view, cx, hidden);
+        assert_eq!(cx.debug_bounds(map).is_some(), hidden);
+        assert_eq!(cx.debug_bounds(badge).is_some(), !hidden);
     }
 }
 

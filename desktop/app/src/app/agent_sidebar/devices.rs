@@ -267,8 +267,20 @@ impl AgentSidebar {
                 .is_none_or(|c| !s.listed(c))
     }
 
-    pub(super) fn device_draft_row(&self, height: f32, closing: bool, t: &Theme) -> AnyElement {
+    pub(super) fn device_draft_row(
+        &self,
+        height: f32,
+        closing: bool,
+        t: &Theme,
+        cx: &App,
+    ) -> AnyElement {
         let margin = visuals::spacing().normal;
+        let show_icon = self.show_session_icons(cx);
+        let left = if show_icon {
+            self.machine_mark_left()
+        } else {
+            self.machine_name_left()
+        };
         h_flex()
             .when(!closing, |d| {
                 d.debug_selector(|| "agent-sidebar-device-draft".into())
@@ -276,17 +288,17 @@ impl AgentSidebar {
             .h(px(height))
             .mx(px(margin))
             .items_center()
-            .pl(px(self.machine_mark_left() - margin))
+            .pl(px(left - margin))
             .gap(px(self.identity_gap()))
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .bg(t.selected)
             .text_size(px(theme::conversation_size()))
             .text_color(t.text)
-            .child(
+            .children(show_icon.then(|| {
                 Icon::new("message-square")
                     .with_size(px(ROW_MARK))
-                    .color(t.muted),
-            )
+                    .color(t.muted)
+            }))
             .child(tr("puppytwo.sidebar.newChat"))
             .into_any_element()
     }

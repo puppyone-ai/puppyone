@@ -2581,7 +2581,7 @@ impl AgentSidebar {
                     ))
                     .into_any_element()
             }
-            SidebarRowKind::DeviceDraft => self.device_draft_row(row.height, row.closing, t),
+            SidebarRowKind::DeviceDraft => self.device_draft_row(row.height, row.closing, t, cx),
             SidebarRowKind::DeviceEmpty { connecting } => h_flex()
                 .when(!row.closing, |d| d.debug_selector(|| "agent-sidebar-device-empty".into()))
                 .h(px(row.height))

@@ -1461,6 +1461,7 @@
   "settings.appearance.style.title": "スタイル",
   "settings.experimental.iphoneMirroring.title": "iPhoneミラーリング",
   "settings.experimental.sidebarComputers.title": "サイドバーにコンピュータとチャットをまとめて表示",
+  "settings.experimental.hideSidebarSessionIcons.title": "サイドバーのチャットとターミナルのアイコンを非表示にする",
   "settings.experimental.replayOnboarding": "オンボーディングを再生",
   "settings.experimental.groups.leftSidebar": "左サイドバー機能",
   "settings.experimental.groups.view": "表示",

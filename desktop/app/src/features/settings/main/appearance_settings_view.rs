@@ -172,6 +172,7 @@ impl SettingsWorkspaceSurface {
                 );
             }
             if state.workspace_view == WorkspaceView::Agent {
+                let default_style = ui_templates::global(cx).read(cx).uses_default_style(&state);
                 section = section.child(
                     SettingsSubsection::new()
                         .title(tr(Page::Experimental.title()))
@@ -181,6 +182,14 @@ impl SettingsWorkspaceSurface {
                             state.experimental.sidebar_computers,
                             |p, on| p.experimental.sidebar_computers = on,
                         ))
+                        .children(default_style.then(|| {
+                            self.appearance_switch(
+                                "hideSidebarSessionIcons",
+                                tr("settings.experimental.hideSidebarSessionIcons.title").into(),
+                                state.experimental.hide_sidebar_session_icons,
+                                |p, on| p.experimental.hide_sidebar_session_icons = on,
+                            )
+                        }))
                         .children(flags::iphone_mirroring_available(cx).then(|| {
                             self.appearance_switch(
                                 "iphoneMirroring",

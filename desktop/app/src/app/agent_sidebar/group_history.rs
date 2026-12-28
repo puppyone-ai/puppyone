@@ -203,11 +203,13 @@ impl AgentSidebar {
                                 .cursor(theme::clickable_cursor())
                                 .text_size(px(theme::ty().left.content))
                                 .text_color(t.sidebar_text)
-                                .child(info.provider_glyph(
-                                    info.agent_icon_key.as_deref(),
-                                    ROW_MARK,
-                                    &t,
-                                ))
+                                .children(info.show_session_icon.then(|| {
+                                    info.provider_glyph(
+                                        info.agent_icon_key.as_deref(),
+                                        ROW_MARK,
+                                        &t,
+                                    )
+                                }))
                                 .child(info.title_element(i, &t))
                                 .when_some(info.mark, |d, m| {
                                     d.child(Self::status_mark(

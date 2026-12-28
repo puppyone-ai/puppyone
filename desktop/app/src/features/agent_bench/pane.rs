@@ -26,7 +26,8 @@ pub struct PaneDrag {
 }
 impl Render for PaneDrag {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        drag_pill(self.icon.as_deref(), self.title.clone(), self.grab, cx)
+        let mark = drag_mark(self.icon.as_deref(), cx);
+        drag_pill(Some(mark), self.title.clone(), self.grab, cx)
     }
 }
 
@@ -41,12 +42,24 @@ pub struct CardDrag {
 }
 impl Render for CardDrag {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        drag_pill(self.icon.as_deref(), self.title.clone(), self.grab, cx)
+        let mark = self.icon.as_deref().map(|key| drag_mark(Some(key), cx));
+        drag_pill(mark, self.title.clone(), self.grab, cx)
     }
 }
 
+fn drag_mark(key: Option<&str>, cx: &App) -> AnyElement {
+    let t = cx.palette();
+    agent_mark(
+        key,
+        t.text,
+        &t,
+        visuals::components().pane_header.mark,
+        None,
+    )
+}
+
 /// The pill under the pointer while a pane or a card is dragged.
-fn drag_pill(icon: Option<&str>, title: SharedString, grab: Point<Pixels>, cx: &App) -> Div {
+fn drag_pill(mark: Option<AnyElement>, title: SharedString, grab: Point<Pixels>, cx: &App) -> Div {
     let t = cx.palette();
     h_flex()
         .ml(grab.x - px(18.))
@@ -61,13 +74,7 @@ fn drag_pill(icon: Option<&str>, title: SharedString, grab: Point<Pixels>, cx: &
         .opacity(0.95)
         .text_size(px(theme::ty().left.content))
         .text_color(t.text)
-        .child(agent_mark(
-            icon,
-            t.text,
-            &t,
-            visuals::components().pane_header.mark,
-            None,
-        ))
+        .children(mark)
         .child(div().min_w_0().truncate().child(title))
 }
 

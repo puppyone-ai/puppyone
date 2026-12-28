@@ -985,7 +985,13 @@ fn sidebar_computers_switches_one_expanded_group_and_opens_the_selected_cloud_ch
         setup_ade_with_local_and_cloud(cx, cloud_project_responder());
     let (local, cloud) = view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
-            p.change(|p| p.experimental.sidebar_computers = true, cx)
+            p.change(
+                |p| {
+                    p.experimental.sidebar_computers = true;
+                    p.experimental.hide_sidebar_session_icons = true;
+                },
+                cx,
+            )
         });
         s.agent.sessions.update(cx, |sessions, cx| {
             let local = sessions.add_saved_session_for_test("Local", Some(root.clone()));
@@ -1027,6 +1033,15 @@ fn sidebar_computers_switches_one_expanded_group_and_opens_the_selected_cloud_ch
         .unwrap();
     assert!((title.left() - name.left()).abs() <= px(1.));
     assert!(cx.debug_bounds(cloud_mark).is_none());
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.hide_sidebar_session_icons = false, cx)
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds(cloud_mark).is_some());
+    assert_eq!(cx.debug_bounds(cloud_title).unwrap().left(), title.left());
     click(cx, "agent-sidebar-device-local");
     assert!(cx.debug_bounds(local_title).is_some());
     assert!(cx.debug_bounds(cloud_title).is_none());

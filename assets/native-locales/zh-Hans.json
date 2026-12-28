@@ -1461,6 +1461,7 @@
   "settings.appearance.style.title": "风格",
   "settings.experimental.iphoneMirroring.title": "iPhone 镜像",
   "settings.experimental.sidebarComputers.title": "在侧边栏中显示电脑和对话",
+  "settings.experimental.hideSidebarSessionIcons.title": "隐藏侧边栏中的对话和终端图标",
   "settings.experimental.replayOnboarding": "重播新手引导",
   "settings.experimental.groups.leftSidebar": "左侧栏功能",
   "settings.experimental.groups.view": "视图",

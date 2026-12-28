@@ -6,11 +6,10 @@
 //! lock icon, and hover `...` menu button). Every row follows the sidebar's
 //! design language (`ade-sidebar-redesign/language.html`): one piece of
 //! information in one place, drawn one way.
-//! - [`CardRowStyle::Standard`] places the status after the title. The computer
-//!   sidebar experiment omits chat and terminal icons, keeping split maps.
-//!   Other layouts lead with the provider logo or the chosen split mark.
+//! - [`CardRowStyle::Standard`] places the status after the title. Hiding
+//!   session icons keeps the split map and the title column in every layout.
 //! - [`CardRowStyle::TwoLine`]: the same status mark leads the title.
-//!   Line 2 holds time, provider logos and optional context.
+//!   Line 2 holds time, optional provider logos and context.
 use super::layout::{CardRowStyle, two_line_row_height};
 use super::model::{CardPresentation, format_compact_time};
 use super::*;
@@ -156,6 +155,17 @@ impl AgentSidebar {
         let align_to_machine = self.layout.mode.aligns_with_machine();
         use po_ui_templates::surface::Region;
         let card_style = self.card_skin.root(Region::ChatCard);
+        let devices = self.sidebar_computers(cx);
+        let gap = if devices {
+            self.identity_gap()
+        } else {
+            card_style.gap_px().into()
+        };
+        let mark_gap = if inset.is_none() && !devices {
+            visuals::sidebar().mark_gap
+        } else {
+            0.
+        };
         let colors =
             self.card_skin
                 .resolve_chat_card(t, info.shown || menu_open, info.draft, info.unread);
@@ -171,6 +181,9 @@ impl AgentSidebar {
             })
             .selected(info.shown)
             .open(menu_open)
+            // Reserve the same column as a split map without painting a
+            // placeholder icon or overriding nested rows' own indentation.
+            .when(title_only, |r| r.leading(div().w(px(ROW_MARK + mark_gap))))
             .when(!title_only, |r| {
                 // A split badge includes the focused provider. Use the neutral
                 // pane map in the experiment without changing the saved style.
@@ -194,7 +207,7 @@ impl AgentSidebar {
                 let selector = format!("agent-sidebar-card-mark-{id}");
                 r.leading(
                     div()
-                        .when(inset.is_none(), |d| d.mr(px(visuals::sidebar().mark_gap)))
+                        .mr(px(mark_gap))
                         .when(!ghost, |d| d.debug_selector(move || selector.clone()))
                         .child(mark),
                 )
@@ -290,16 +303,7 @@ impl AgentSidebar {
         };
         row = paint
             .apply(row, false)
-            .when(title_only, |r| {
-                // Keep the full selection and align text with the computer name.
-                let margin = if inset.is_some() {
-                    visuals::spacing().normal
-                } else {
-                    metric::SIDEBAR_ROW_LEFT_GAP
-                };
-                r.pl(px(self.machine_name_left() - margin))
-            })
-            .gap(px(card_style.gap_px().into()))
+            .gap(px(gap))
             .when_some(colors.hover, |r, color| r.hover_tint(color))
             .when_some(colors.selected_bg, |r, color| r.bg(color));
         if !ghost && let Some(spring) = self.drag.spring_visual_for(&id) {

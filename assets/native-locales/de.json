@@ -1461,6 +1461,7 @@
   "settings.appearance.style.title": "Stil",
   "settings.experimental.iphoneMirroring.title": "iPhone-Synchronisierung",
   "settings.experimental.sidebarComputers.title": "Computer und Chats zusammen in der Seitenleiste anzeigen",
+  "settings.experimental.hideSidebarSessionIcons.title": "Chat- und Terminalsymbole in der Seitenleiste ausblenden",
   "settings.experimental.replayOnboarding": "Einführung erneut anzeigen",
   "settings.experimental.groups.leftSidebar": "Linke Seitenleiste",
   "settings.experimental.groups.view": "Ansicht",

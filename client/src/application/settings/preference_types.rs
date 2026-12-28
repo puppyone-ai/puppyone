@@ -237,6 +237,8 @@ pub enum HomeSpaceLayout {
 pub struct Experimental {
     /// Show a device home and list computers inline with the active computer's chats.
     pub sidebar_computers: bool,
+    /// Hide chat and terminal icons across the Default style's sidebar layouts.
+    pub hide_sidebar_session_icons: bool,
     /// Opt in to local iPhone Mirroring and its startup permission check.
     pub iphone_mirroring: bool,
     pub always_show_onboarding_coachmarks: bool,
@@ -293,6 +295,7 @@ impl Default for Experimental {
     fn default() -> Self {
         Self {
             sidebar_computers: false,
+            hide_sidebar_session_icons: false,
             iphone_mirroring: false,
             always_show_onboarding_coachmarks: false,
             editor_tabs_in_header: false,
@@ -658,7 +661,15 @@ impl Preferences {
             .then(|| value.pointer("/experimental/host_devices"))
             .flatten()
             .map(|v| v.as_bool().unwrap_or(false));
+        // Earlier builds hid session icons as part of the computer sidebar.
+        // Keep that appearance once, then persist the two choices independently.
+        let legacy_session_icons = value
+            .pointer("/experimental/hide_sidebar_session_icons")
+            .is_none();
         let mut p: Self = serde_json::from_value(value)?;
+        if legacy_session_icons {
+            p.experimental.hide_sidebar_session_icons = p.experimental.sidebar_computers;
+        }
         if let Some(automatic) = previous_access {
             p.automatic_computer_access = automatic;
         }

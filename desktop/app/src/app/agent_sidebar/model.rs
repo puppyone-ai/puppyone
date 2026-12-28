@@ -284,6 +284,12 @@ impl AgentSidebar {
         out
     }
 
+    pub(super) fn show_session_icons(&self, cx: &App) -> bool {
+        let prefs = &self.preferences.read(cx).state;
+        !(prefs.experimental.hide_sidebar_session_icons
+            && self.templates.read(cx).uses_default_style(prefs))
+    }
+
     /// Projects one [`Card`] into its display-ready [`CardPresentation`].
     pub(super) fn card_presentation(
         &self,
@@ -317,7 +323,7 @@ impl AgentSidebar {
         let mark = s.card_mark(card);
         let unread = !draft && mark == Some(Mark::Unread);
         let front = s.focused(card).or(card.sessions.first());
-        let show_session_icon = !self.sidebar_computers(cx);
+        let show_session_icon = self.show_session_icons(cx);
         let mut agent_icon_key = None;
         let mut agent_icon_keys = Vec::new();
         if show_session_icon {
