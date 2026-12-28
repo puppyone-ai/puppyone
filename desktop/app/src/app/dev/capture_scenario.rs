@@ -45,7 +45,8 @@
 //! running), `agent-history` (History with discovery allowed) and
 //! `agent-history-open` (its first chat opens), `chat-fixture[:long]` (the new chat
 //! becomes a recorded conversation), `sidebar-fixture` (the ADE sidebar's
-//! Spaces and cards), `cloud-fixture` (its Cloud Machines),
+//! Spaces and cards), `sidebar-computers` (fixed computer rows above
+//! and below a local history), `cloud-fixture` (its Cloud Machines),
 //! `cloud-computer:<menu|ready|needs|signing|preparing|nohost|failed>` (a
 //! new chat on a fixture cloud computer, its own CLI at that state),
 //! `sidebar-search:<words>` (its search holds the words), `scroll-y:<by>,<x>,<y>` (a
@@ -208,6 +209,7 @@ enum Step {
     /// `sidebar-fixture`: the ADE sidebar's Spaces and cards, some running,
     /// waiting or unread.
     SidebarFixture,
+    SidebarComputers,
     PresetFixture,
     /// Exercise the real All Computers grid after hydrating the local fixture.
     OverviewFixture,
@@ -354,6 +356,7 @@ fn parse(text: &str) -> VecDeque<Step> {
                 "agent-history-open" => Step::AgentHistoryOpen,
                 "chat-fixture" => Step::ChatFixture,
                 "sidebar-fixture" => Step::SidebarFixture,
+                "sidebar-computers" => Step::SidebarComputers,
                 "preset-fixture" => Step::PresetFixture,
                 "overview-fixture" => Step::OverviewFixture,
                 "location-fixture" => Step::LocationFixture,
@@ -395,6 +398,7 @@ impl CaptureScenario {
                 matches!(
                     s,
                     Step::PresetFixture
+                        | Step::SidebarComputers
                         | Step::OverviewFixture
                         | Step::ChatFixture
                         | Step::LocationFixture
@@ -859,6 +863,12 @@ impl Shell {
                 });
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
+            Step::SidebarComputers => {
+                self.prefs.store.update(cx, |p, cx| {
+                    p.change(|p| p.experimental.sidebar_computers = true, cx);
+                });
+                self.agent.sidebar.update(cx, |s, cx| s.lab_cloud(cx));
+            }
             Step::PresetFixture => self.agent.sessions.update(cx, |s, cx| s.lab_preset(cx)),
             Step::OverviewFixture => {
                 crate::features::flags::enable_overview_fixture(cx);

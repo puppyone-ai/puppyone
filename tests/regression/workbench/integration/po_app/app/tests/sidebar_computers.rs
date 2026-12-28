@@ -134,6 +134,7 @@ fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAp
     assert!(cx.debug_bounds("agent-sidebar-account-footer").is_some());
     assert!(cx.debug_bounds("launcher-composer-input").is_none());
     let preview = cx.debug_bounds("ade-overview-screen-local").unwrap();
+    assert!(cx.debug_bounds("device-home-new-local").is_none());
     for id in [&first, &second] {
         let selector = Box::leak(format!("device-chat-{id}").into_boxed_str());
         assert!(cx.debug_bounds(selector).unwrap().top() > preview.bottom());
@@ -145,7 +146,9 @@ fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAp
     });
     assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
     assert!(cx.debug_bounds("ade-overview-sash").is_none());
-    click(cx, "agent-sidebar-device-new-local");
+    assert!(cx.debug_bounds("agent-sidebar-device-new-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-device-add").is_none());
+    click(cx, "agent-sidebar-device-new-chat");
     assert!(cx.debug_bounds("agent-sidebar-device-draft").is_some());
     let draft = view.read_with(cx, |s, cx| s.agent.sessions.read(cx).shown_for_test());
     click(cx, "agent-sidebar-overview");
@@ -239,8 +242,7 @@ fn device_sidebar_temporarily_replaces_the_dock(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui::test]
-fn seven_computers_reflow_and_search_returns_to_the_sidebar(cx: &mut TestAppContext) {
+fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     use crate::features::cloud::{CatalogState, account};
     let (view, cx) = setup_default(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
@@ -268,6 +270,12 @@ fn seven_computers_reflow_and_search_returns_to_the_sidebar(cx: &mut TestAppCont
         matches!(s.cloud.read(cx).catalog.read(cx).state,
             CatalogState::Ready(ref entries) if entries.len() == 6)
     });
+    (view, cx)
+}
+
+#[gpui::test]
+fn seven_computers_reflow_and_search_returns_to_the_sidebar(cx: &mut TestAppContext) {
+    let (view, cx) = seven_computers(cx);
     cx.simulate_resize(size(px(1180.), px(760.)));
     draw(cx);
     let mut devices = vec!["local".to_owned()];
@@ -310,4 +318,141 @@ fn seven_computers_reflow_and_search_returns_to_the_sidebar(cx: &mut TestAppCont
     draw(cx);
     assert!(cx.debug_bounds("device-home").is_none());
     assert!(cx.debug_bounds("agent-sidebar-search").is_some());
+}
+
+#[gpui::test]
+fn long_histories_scroll_between_all_seven_fixed_computer_rows(cx: &mut TestAppContext) {
+    let (view, cx) = seven_computers(cx);
+    cx.simulate_resize(size(px(900.), px(530.)));
+    let newest = view.update(cx, |shell, cx| {
+        shell.agent.sessions.update(cx, |s, cx| {
+            for i in 0..119 {
+                s.add_saved_session_for_test(&format!("Local {i}"), None);
+            }
+            let first = s.add_saved_session_for_test("Local newest", None);
+            for i in 0..120 {
+                s.insert_saved_cloud_for_test(
+                    "project-3",
+                    &format!("cloud-{i}"),
+                    &format!("Remote {i}"),
+                );
+            }
+            cx.notify();
+            first
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let headings = |cx: &mut VisualTestContext| {
+        let mut rows = vec![cx.debug_bounds("agent-sidebar-device-local").unwrap()];
+        for i in 1..=6 {
+            let id = Box::leak(format!("agent-sidebar-device-project-{i}").into_boxed_str());
+            rows.push(cx.debug_bounds(id).unwrap());
+        }
+        let top = cx
+            .debug_bounds("agent-sidebar-device-new-chat")
+            .unwrap()
+            .bottom();
+        let bottom = cx
+            .debug_bounds("agent-sidebar-account-footer")
+            .unwrap()
+            .top();
+        for row in &rows {
+            assert!(
+                row.top() >= top && row.bottom() <= bottom,
+                "heading {row:?} outside {top:?}..{bottom:?}"
+            );
+        }
+        rows
+    };
+    let mark = cx.debug_bounds("agent-sidebar-device-mark-local").unwrap();
+    let chat = cx
+        .debug_bounds(Box::leak(
+            format!("agent-sidebar-card-mark-{newest}").into_boxed_str(),
+        ))
+        .unwrap();
+    assert!(
+        (mark.center().x - chat.center().x).abs() <= px(1.),
+        "machine {mark:?}, chat {chat:?}"
+    );
+    assert!(cx.debug_bounds("agent-sidebar-device-new-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-device-add").is_none());
+    for current in [0, 3] {
+        let rows = headings(cx);
+        assert!(rows.iter().enumerate().all(|(i, a)| {
+            rows[..i]
+                .iter()
+                .all(|b| a.top() >= b.bottom() || a.bottom() <= b.top())
+        }));
+        let frame = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
+        assert!(frame.size.height >= px(60.));
+        assert!(rows[current].bottom() <= frame.top());
+        assert!(
+            rows.iter()
+                .all(|r| r.bottom() <= frame.top() || r.top() >= frame.bottom())
+        );
+        for dy in [-450., -10000., 10000.] {
+            cx.simulate_event(ScrollWheelEvent {
+                position: frame.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            draw(cx);
+            assert_eq!(rows, headings(cx));
+            assert_eq!(cx.debug_bounds("agent-sidebar-scroll-frame"), Some(frame));
+            assert_eq!(cx.debug_bounds("agent-sidebar-row-0").is_some(), dy > 0.);
+            if dy == -10000. {
+                assert!(cx.debug_bounds("agent-sidebar-row-119").is_some());
+            }
+        }
+        if current == 0 {
+            click(cx, "agent-sidebar-device-project-3");
+            assert_eq!(
+                view.read_with(cx, |s, cx| s
+                    .active_context(cx)
+                    .hosted_project()
+                    .map(str::to_owned)),
+                Some("project-3".to_string())
+            );
+        }
+    }
+    let frame = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
+    cx.simulate_event(ScrollWheelEvent {
+        position: frame.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-10000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("agent-sidebar-row-119").is_some());
+    click(cx, "agent-sidebar-device-new-chat");
+    let draft = cx.debug_bounds("agent-sidebar-device-draft").unwrap();
+    assert!(draft.top() >= frame.top() && draft.bottom() <= frame.bottom());
+    assert_eq!(
+        view.read_with(cx, |s, cx| s
+            .active_context(cx)
+            .hosted_project()
+            .map(str::to_owned)),
+        Some("project-3".to_string())
+    );
+    cx.simulate_resize(size(px(700.), px(320.)));
+    draw(cx);
+    let rows = headings(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-device-title-project-3")
+            .is_some()
+    );
+    assert!(
+        rows.iter()
+            .enumerate()
+            .all(|(i, a)| { rows[..i].iter().all(|b| !a.intersects(b)) })
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-scroll-frame")
+            .unwrap()
+            .size
+            .height
+            >= px(24.)
+    );
 }

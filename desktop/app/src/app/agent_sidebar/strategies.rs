@@ -27,6 +27,12 @@ impl AgentSidebar {
         } else {
             CardRowStyle::Standard
         };
+        if self.sidebar_computers(cx) {
+            // Only the conversations belong to the virtual list. Device
+            // headings have their own space above and below its viewport.
+            let builder = LayoutBuilder::new(mode, row_stride, heading_height);
+            return self.device_chats(builder, s, machines, query, row_stride, cx);
+        }
         match mode.source {
             Source::MachineTree => self.build_default_tree_layout(
                 s,
@@ -133,7 +139,7 @@ impl AgentSidebar {
         }
     }
 
-    fn append_directory_issue(
+    pub(super) fn append_directory_issue(
         builder: &mut LayoutBuilder,
         s: &Sessions,
         desc: &MachineDescriptor,
@@ -396,35 +402,21 @@ impl AgentSidebar {
         let mut has_prev_block = false;
         let mut first_cloud = true;
 
-        let devices = self.sidebar_computers(cx);
-        let active = s.active_machine();
-        let mut after_active = false;
         for desc in machines {
-            let selected = devices && desc.machine == active;
-            // The device list retains every heading, including idle and offline
-            // computers. Searching temporarily opens matching groups.
-            let show_chats = if devices {
-                !desc.creating && (selected || query.is_some())
-            } else {
-                self.overview
-            };
-            let overview_cards = show_chats.then(|| {
+            let overview_cards = self.overview.then(|| {
                 self.overview_cards(s, &desc.machine, cx)
                     .into_iter()
                     .filter(|c| query.is_none_or(|q| Self::card_matches(s, c, q)))
                     .collect::<Vec<_>>()
             });
-            if (!devices || query.is_some())
-                && overview_cards
-                    .as_ref()
-                    .is_some_and(|cards| cards.is_empty())
+            if overview_cards
+                .as_ref()
+                .is_some_and(|cards| cards.is_empty())
             {
                 continue;
             }
             let expanded = if desc.creating {
                 false
-            } else if devices {
-                show_chats
             } else if query.is_some() || self.overview {
                 true
             } else if desc.is_local() {
@@ -454,18 +446,11 @@ impl AgentSidebar {
             };
             let folded = (!desc.creating && !expanded).then_some(desc.summary);
             let machine_idx = builder.push_machine(Self::machine_meta_for(desc, folded, frame));
-            let top_pad = if devices {
-                if after_active {
-                    visuals::spacing().normal
-                } else {
-                    0.
-                }
-            } else if has_prev_block {
+            let top_pad = if has_prev_block {
                 SECTION_GAP
             } else {
                 SECTION_TOP_PAD
             };
-            after_active = selected;
             let heading_top = builder.cursor_y() + top_pad;
             let first_cloud_section = !desc.is_local() && first_cloud;
             if !desc.is_local() {
@@ -478,7 +463,7 @@ impl AgentSidebar {
                     machine_idx,
                     top_pad,
                     first_cloud_section,
-                    show_divider: has_prev_block && !self.overview && !devices,
+                    show_divider: has_prev_block && !self.overview,
                     connecting: desc.connecting,
                 },
             );
@@ -486,14 +471,6 @@ impl AgentSidebar {
                 Self::append_directory_issue(&mut builder, s, desc, cx);
             }
             let open = if let Some(cards) = overview_cards {
-                // Unsent drafts are deliberately absent from saved history.
-                if selected && query.is_none() && Self::device_draft(s, desc) {
-                    builder.push_row(
-                        format!("device-draft:{}", desc.key),
-                        card_stride,
-                        SidebarRowKind::DeviceDraft,
-                    );
-                }
                 for card in cards {
                     builder.push_row(
                         format!("card:{}", card.id),
@@ -503,7 +480,7 @@ impl AgentSidebar {
                             place: card.place(),
                             display_index,
                             style: row_style,
-                            indent: if devices { BODY_INSET } else { 0. },
+                            indent: 0.,
                             subtitle: None,
                         },
                     );
