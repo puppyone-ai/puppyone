@@ -29,7 +29,7 @@
   "ade.iphone.inUse": "iPhone en uso",
   "ade.iphone.interrupted": "Duplicación interrumpida",
   "ade.iphone.nearby": "Bloquea el iPhone y mantenlo cerca de este Mac.",
-  "ade.iphone.operate": "Usar Duplicación del iPhone",
+  "ade.iphone.control": "Permite el acceso de PuppyOne en Accesibilidad para controlar el iPhone.",
   "ade.iphone.permission": "Permite a PuppyOne grabar la pantalla en Ajustes del Sistema. Aquí solo se muestra Duplicación del iPhone. Reinicia la app si macOS lo solicita.",
   "ade.iphone.retry": "Reintentar",
   "ade.iphone.settings": "Abrir Ajustes del Sistema",

@@ -29,7 +29,7 @@
   "ade.iphone.inUse": "iPhone 사용 중",
   "ade.iphone.interrupted": "미러링이 중단됨",
   "ade.iphone.nearby": "iPhone을 잠그고 이 Mac 근처에 두세요.",
-  "ade.iphone.operate": "iPhone 미러링에서 조작",
+  "ade.iphone.control": "iPhone을 제어하려면 손쉬운 사용에서 PuppyOne을 허용하세요.",
   "ade.iphone.permission": "시스템 설정에서 PuppyOne의 화면 기록을 허용하세요. 여기에는 iPhone 미러링 윈도우만 표시됩니다. macOS에서 요청하면 앱을 다시 시작하세요.",
   "ade.iphone.retry": "다시 시도",
   "ade.iphone.settings": "시스템 설정 열기",

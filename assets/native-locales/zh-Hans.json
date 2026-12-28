@@ -29,7 +29,7 @@
   "ade.iphone.inUse": "iPhone 正在使用中",
   "ade.iphone.interrupted": "iPhone 镜像已中断",
   "ade.iphone.nearby": "将 iPhone 锁屏，放在这台 Mac 旁边。",
-  "ade.iphone.operate": "点按以操作 iPhone",
+  "ade.iphone.control": "在「辅助功能」中允许 PuppyOne 控制 iPhone。",
   "ade.iphone.permission": "请在系统设置中为 PuppyOne 开启屏幕录制。这里只显示 iPhone 镜像。若系统提示重新启动，请按提示操作。",
   "ade.iphone.retry": "重新连接",
   "ade.iphone.settings": "打开系统设置",

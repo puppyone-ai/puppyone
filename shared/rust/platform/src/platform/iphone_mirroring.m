@@ -1,4 +1,4 @@
-// User-initiated, window-only preview. Apple owns the connection and all input.
+// User-initiated, window-only preview. Only user gestures can address the captured Apple window.
 // All mutable state is accessed on the main queue, including teardown.
 #import <AppKit/AppKit.h>
 #import <CoreVideo/CoreVideo.h>
@@ -18,18 +18,12 @@ bool po_iphone_available(void) {
     return false;
 }
 
-// Clicking the picture explicitly hands input to the Apple app. Connecting
-// uses the same system path without requesting foreground activation.
-static void openMirror(BOOL foreground, void (^completion)(NSRunningApplication *, NSError *)) {
+static void openMirror(void (^completion)(NSRunningApplication *, NSError *)) {
     NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
-    config.activates = foreground;
+    config.activates = NO;
     config.createsNewApplicationInstance = NO;
     [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:appPath]
         configuration:config completionHandler:completion];
-}
-
-void po_iphone_activate(void) {
-    if (po_iphone_available()) openMirror(YES, nil);
 }
 
 // This is the same non-interactive check used by the preview. It must
@@ -70,9 +64,9 @@ static CGSize captureSize(CGSize points, CGFloat scale) {
     if (!isfinite(points.width) || !isfinite(points.height) ||
         points.width <= 0 || points.height <= 0 || !isfinite(scale) || scale <= 0)
         return CGSizeZero;
-    scale = MIN(MIN(2, MAX(1, scale)), 2048. / MAX(points.width, points.height));
-    return CGSizeMake(2 * ceil(MIN(1024., points.width * scale / 2)),
-                      2 * ceil(MIN(1024., points.height * scale / 2)));
+    scale = MIN(MIN(4, MAX(1, scale)), 4096. / MAX(points.width, points.height));
+    return CGSizeMake(2 * ceil(MIN(2048., points.width * scale / 2)),
+                      2 * ceil(MIN(2048., points.height * scale / 2)));
 }
 
 API_AVAILABLE(macos(15.0))
@@ -80,8 +74,13 @@ static SCStreamConfiguration *configuration(CGSize size) {
     SCStreamConfiguration *config = [SCStreamConfiguration new];
     config.width = size.width;
     config.height = size.height;
-    config.minimumFrameInterval = CMTimeMake(1, 30);
-    config.queueDepth = 4;
+    config.minimumFrameInterval = CMTimeMake(1, 60);
+    config.queueDepth = 3;
+    config.captureResolution = SCCaptureResolutionBest;
+    config.ignoreGlobalClipSingleWindow = YES;
+    // Match GPUI's full-range NV12 Metal shader.
+    config.colorMatrix = kCGDisplayStreamYCbCrMatrix_ITU_R_601_4;
+    config.colorSpaceName = kCGColorSpaceSRGB;
     config.showsCursor = NO;
     config.capturesAudio = NO;
     config.captureMicrophone = NO;
@@ -111,6 +110,10 @@ API_AVAILABLE(macos(15.0))
 @property(nonatomic, strong) SCStream *stream;
 @property(nonatomic) CVPixelBufferRef pending;
 @property(nonatomic) BOOL closed;
+@property(nonatomic) CGWindowID windowID;
+@property(nonatomic) CGSize windowSize;
+@property(nonatomic) uint64_t generation;
+@property(nonatomic) short eventNumber;
 @property(nonatomic) CGSize outputSize;
 @property(nonatomic) CGSize requestedSize;
 @property(nonatomic) BOOL resizeScheduled;
@@ -133,8 +136,108 @@ static __weak POPhoneWindow *owner API_AVAILABLE(macos(15.0));
 // or switching workspaces while macOS awaits consent must not ask again.
 // Only consume the prompt when it runs, never on a cancelled connection.
 static BOOL promptedForScreenAccess;
+static BOOL promptedForControl;
+static NSString *const screenPrompt = @"PuppyOneMirrorScreenPromptSeen";
+static NSString *const controlPrompt = @"PuppyOneMirrorControlPromptSeen";
+enum { InputSent, InputPermission, InputStale };
 
 @implementation POPhoneWindow
+// Input is addressed to the very same Apple window as the last delivered
+// frame. Never activate an app, move the system cursor or post to a global tap.
+// Remember prompts, never grants. The OS remains authoritative for every
+// connection, including after revocation and a new application process.
+- (BOOL)hasPrompted:(NSString *)key {
+    return [NSUserDefaults.standardUserDefaults boolForKey:key];
+}
+- (void)rememberPrompt:(NSString *)key {
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:key];
+}
+- (BOOL)canSend { return CGPreflightPostEventAccess(); }
+- (void)requestControl { CGRequestPostEventAccess(); }
+
+- (CGRect)currentBounds {
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionIncludingWindow, _windowID));
+    NSDictionary *info = list.firstObject;
+    CGRect rect;
+    if (list.count != 1 ||
+        [info[(id)kCGWindowNumber] unsignedIntValue] != _windowID ||
+        [info[(id)kCGWindowOwnerPID] intValue] != _app.processIdentifier ||
+        ![info[(id)kCGWindowIsOnscreen] boolValue] ||
+        [info[(id)kCGWindowLayer] integerValue] != 0 ||
+        !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds], &rect))
+        return CGRectZero;
+    return rect;
+}
+
+- (void)sendEvent:(CGEventRef)event {
+    CGEventPostToPid(_app.processIdentifier, event);
+}
+
+- (int)input:(int)phase point:(CGPoint)point delta:(CGPoint)delta generation:(uint64_t)generation {
+    if (_closed || _state != Capturing || !_stream || !generation || generation != _generation ||
+        !_windowID || _resizeScheduled || !systemMirror(_app) || _app.hidden ||
+        !(point.x >= 0 && point.x < 1 && point.y >= 0 && point.y < 1) ||
+        !isfinite(delta.x) || !isfinite(delta.y) || ![self hasAccess]) return InputStale;
+    if (![self canSend]) {
+        if (!promptedForControl && phase == 0 && ![self hasPrompted:controlPrompt]) {
+            promptedForControl = YES;
+            [self rememberPrompt:controlPrompt];
+            [self requestControl];
+        }
+        // Never replay a gesture after a permission change.
+        return InputPermission;
+    }
+    CGRect bounds = [self currentBounds];
+    CGFloat w = bounds.size.width, h = bounds.size.height;
+    if (CGRectIsEmpty(bounds) || !isfinite(w) || !isfinite(h) ||
+        !isfinite(bounds.origin.x) || !isfinite(bounds.origin.y) ||
+        fabs(_windowSize.width - w) > 1 || fabs(_windowSize.height - h) > 1) return InputStale;
+    CGPoint global = CGPointMake(bounds.origin.x + w * point.x, bounds.origin.y + h * point.y);
+    NSPoint local = NSMakePoint(w * point.x, h * (1 - point.y));
+    // AppKit stamps the target window number even for an occluded window.
+    // A bare CGEvent at the global point has no recipient window.
+    NSTimeInterval time = NSProcessInfo.processInfo.systemUptime;
+    CGEventRef events[2] = {NULL, NULL};
+    int count = phase == 0 ? 2 : 1;
+    if (phase == 0) {
+        for (int i = 0; i < count; i++) {
+            NSEvent *mouse = [NSEvent mouseEventWithType:i ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown
+                location:local modifierFlags:0 timestamp:time windowNumber:_windowID context:nil
+                eventNumber:_eventNumber clickCount:1 pressure:i ? 0 : 1];
+            if (mouse.CGEvent) events[i] = CGEventCreateCopy(mouse.CGEvent);
+        }
+        _eventNumber = _eventNumber == SHRT_MAX ? 1 : _eventNumber + 1;
+    } else {
+        if (phase != kCGScrollPhaseBegan && phase != kCGScrollPhaseChanged &&
+            phase != kCGScrollPhaseEnded && phase != kCGScrollPhaseCancelled && phase != -1)
+            return InputStale;
+        int32_t dx = (int32_t)round(fmax(-w, fmin(w, w * delta.x)));
+        int32_t dy = (int32_t)round(fmax(-h, fmin(h, h * delta.y)));
+        events[0] = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, dy, dx);
+        if (events[0]) {
+            // Scroll events have no NSEvent window-number initializer. Use
+            // the same WindowServer routing field AppKit sets for clicks.
+            CGEventSetIntegerValueField(events[0], (CGEventField)51, _windowID);
+            CGEventSetIntegerValueField(events[0], kCGScrollWheelEventIsContinuous, 1);
+            CGEventSetIntegerValueField(events[0], kCGScrollWheelEventScrollPhase, MAX(0, phase));
+        }
+    }
+    BOOL ready = events[0] && events[count - 1];
+    for (int i = 0; i < count; i++) {
+        if (!events[i]) continue;
+        CGEventSetLocation(events[i], global);
+        CGEventSetFlags(events[i], 0);
+        if (phase == 0) {
+            CGEventSetIntegerValueField(events[i], kCGMouseEventWindowUnderMousePointer, _windowID);
+            CGEventSetIntegerValueField(events[i], kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, _windowID);
+        }
+        if (ready) [self sendEvent:events[i]];
+        CFRelease(events[i]);
+    }
+    return ready ? InputSent : InputStale;
+}
+
 - (void)clear {
     if (_pending) CVPixelBufferRelease(_pending);
     _pending = NULL;
@@ -243,7 +346,17 @@ static BOOL promptedForScreenAccess;
         [self stop:Interrupted];
         return;
     }
-    [self followSize:sourceSize(attachments.firstObject)];
+    NSDictionary *info = attachments.firstObject;
+    CGSize size = sourceSize(info);
+    if (!CGSizeEqualToSize(size, CGSizeZero)) {
+        CGRect screen;
+        if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[SCStreamFrameInfoScreenRect], &screen)
+            && !CGSizeEqualToSize(_windowSize, screen.size)) {
+            _windowSize = screen.size;
+            _generation++;
+        }
+        [self followSize:size];
+    }
     [self clear];
     _pending = CVPixelBufferRetain(pixels);
     _state = Capturing;
@@ -256,6 +369,10 @@ static BOOL promptedForScreenAccess;
         return;
     }
     _state = Finding;
+    _windowID = window.windowID;
+    _windowSize = window.frame.size;
+    _generation++;
+    _eventNumber = 1;
     _outputSize = captureSize(window.frame.size, filter.pointPixelScale);
     if (CGSizeEqualToSize(_outputSize, CGSizeZero)) {
         [self stop:Unavailable];
@@ -307,7 +424,7 @@ static BOOL promptedForScreenAccess;
 
 - (void)launch {
     __weak POPhoneWindow *weakSelf = self;
-    openMirror(NO, ^(NSRunningApplication *app, NSError *error) {
+    openMirror(^(NSRunningApplication *app, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf didOpen:error ? nil : app]; });
     });
 }
@@ -384,7 +501,7 @@ static BOOL promptedForScreenAccess;
     if (![self hasAccess]) {
         if (_replacementDeadline) { [self stop:Interrupted]; return; }
         _state = Permission;
-        if (!_requestedAccess && !promptedForScreenAccess) {
+        if (!_requestedAccess && !promptedForScreenAccess && ![self hasPrompted:screenPrompt]) {
             _requestedAccess = YES;
             // Run the system prompt outside the GPUI event handler. Only an
             // explicit click to connect can reach this code.
@@ -394,11 +511,16 @@ static BOOL promptedForScreenAccess;
                 if (session && !session.closed && session.state == Permission &&
                     !promptedForScreenAccess && ![session hasAccess]) {
                     promptedForScreenAccess = YES;
+                    [session rememberPrompt:screenPrompt];
                     [session requestAccess];
                 }
             });
         }
         return;
+    }
+    if (!_requestedAccess) {
+        _requestedAccess = YES;
+        if (![self hasPrompted:screenPrompt]) [self rememberPrompt:screenPrompt];
     }
     if (!_app) {
         for (NSRunningApplication *app in [self runningMirrors]) {
@@ -457,5 +579,30 @@ void po_iphone_stop(void *session) {
     if (@available(macOS 15.0, *)) {
         POPhoneWindow *s = (__bridge_transfer POPhoneWindow *)session;
         if (!s.closed) [s stop:Interrupted];
+    }
+}
+
+uint64_t po_iphone_generation(void *session) {
+    if (@available(macOS 15.0, *)) return [(__bridge POPhoneWindow *)session generation];
+    return 0;
+}
+
+int po_iphone_input(void *session, uint64_t generation, int phase, double x, double y, double dx, double dy) {
+    if (@available(macOS 15.0, *)) {
+        POPhoneWindow *s = (__bridge POPhoneWindow *)session;
+        if (s && NSThread.isMainThread && s == owner)
+            return [s input:phase point:CGPointMake(x,y) delta:CGPointMake(dx,dy) generation:generation];
+    }
+    return InputStale;
+}
+
+bool po_iphone_can_send(void) {
+    return CGPreflightPostEventAccess();
+}
+
+void po_iphone_control_settings(void) {
+    if (po_iphone_available() && !po_iphone_can_send()) {
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
+            @"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
     }
 }

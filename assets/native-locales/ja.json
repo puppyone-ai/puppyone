@@ -29,7 +29,7 @@
   "ade.iphone.inUse": "iPhone は使用中です",
   "ade.iphone.interrupted": "ミラーリングが中断されました",
   "ade.iphone.nearby": "iPhone をロックし、この Mac の近くに置いてください。",
-  "ade.iphone.operate": "「iPhone ミラーリング」で操作",
+  "ade.iphone.control": "iPhone を操作するには「アクセシビリティ」で PuppyOne を許可してください。",
   "ade.iphone.permission": "システム設定で PuppyOne の画面収録を許可してください。ここには iPhone ミラーリングのウインドウだけが表示されます。macOS の指示があればアプリを再起動してください。",
   "ade.iphone.retry": "再試行",
   "ade.iphone.settings": "システム設定を開く",

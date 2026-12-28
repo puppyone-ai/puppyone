@@ -1,12 +1,12 @@
 //! Selecting the phone starts exactly one automatic local connection. Apple
-//! owns pairing and input. A video frame only means the mirror window is ready.
+//! owns pairing and receives only direct gestures within the picture. A video frame only means the mirror window is ready.
 use crate::{
     localization::t as tr,
     platform::iphone::{self, Capture, Frame, State},
     theme,
     ui::{
         appearance::ActiveAppearance,
-        components::{Button, ButtonVariant, Spinner, tooltip},
+        components::{Button, ButtonVariant, Spinner},
     },
 };
 use gpui::{prelude::*, *};
@@ -33,6 +33,9 @@ pub(super) struct Preview {
     frame: Option<Frame>,
     capture: Option<Capture>,
     pump: Option<Task<()>>,
+    pointer: iphone::Pointer,
+    input_issue: Option<iphone::Delivery>,
+    check_control: u8,
 }
 
 impl Preview {
@@ -44,6 +47,8 @@ impl Preview {
 
     pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
         self.pump = None;
+        self.pointer = iphone::Pointer::default();
+        self.input_issue = None;
         self.capture = None;
         self.frame = None;
         self.state = State::Finding;
@@ -66,6 +71,25 @@ impl Preview {
         }));
     }
 
+    fn dispatch(&mut self, command: Option<iphone::Command>, cx: &mut Context<Self>) {
+        let (Some(command), Some(capture)) = (command, &self.capture) else {
+            return;
+        };
+        if self.has_picture() {
+            let issue = match command.send(capture) {
+                iphone::Delivery::Sent => None,
+                problem => Some(problem),
+            };
+            if self.input_issue != issue {
+                self.input_issue = issue;
+                self.check_control = 0;
+                self.pointer = iphone::Pointer::default();
+                cx.notify();
+            }
+            cx.stop_propagation();
+        }
+    }
+
     fn poll(&mut self, cx: &mut Context<Self>) -> Option<u64> {
         let sample = || {
             self.capture
@@ -81,6 +105,17 @@ impl Preview {
         #[cfg(not(test))]
         let (state, frame) = sample();
         let first = state == State::Streaming && frame.is_some() && !self.has_picture();
+        if state != State::Streaming && self.state == State::Streaming {
+            self.pointer = iphone::Pointer::default();
+            self.input_issue = None;
+        }
+        if self.input_issue == Some(iphone::Delivery::Permission) {
+            self.check_control = (self.check_control + 1) % 32;
+            if self.check_control == 0 && self.capture.as_ref().is_some_and(Capture::can_send) {
+                self.input_issue = None;
+                cx.notify();
+            }
+        }
         if self.state != state || frame.is_some() {
             self.frame = if state == State::Streaming {
                 frame
@@ -96,7 +131,7 @@ impl Preview {
         // Permission and window discovery continue in the same session.
         // No polling after an explicit stop, denial of the stream, or exit.
         match state {
-            State::Streaming => Some(33),
+            State::Streaming => Some(16),
             State::Finding | State::Opening => Some(140),
             State::Permission | State::Waiting | State::Ambiguous => Some(800),
             _ => None,
@@ -122,8 +157,8 @@ impl Render for Preview {
         if let Some(frame) = &self.frame {
             return column
                 .px(px(spacing.normal))
-                .pt(px(spacing.tight))
-                .pb(px(spacing.normal))
+                .py(px(spacing.tight))
+                .gap(px(spacing.tight))
                 .child(
                     div()
                         .id("iphone-preview")
@@ -133,10 +168,81 @@ impl Render for Preview {
                         .w_full()
                         .overflow_hidden()
                         .cursor(theme::clickable_cursor())
-                        .tooltip(tooltip(tr("ade.iphone.operate")))
-                        .on_click(|_, _, _| iphone::activate())
-                        .child(iphone::surface(frame, t.auxiliary())),
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                                if s.pointer.down(e.position) {
+                                    cx.stop_propagation();
+                                }
+                            }),
+                        )
+                        .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                            let cmd = if e.pressed_button == Some(MouseButton::Left) {
+                                s.pointer.motion(e.position)
+                            } else {
+                                s.pointer.up(None)
+                            };
+                            s.dispatch(cmd, cx);
+                        }))
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(|s, e: &MouseUpEvent, _, cx| {
+                                let cmd = s.pointer.up(Some(e.position));
+                                s.dispatch(cmd, cx);
+                            }),
+                        )
+                        .on_mouse_up_out(
+                            MouseButton::Left,
+                            cx.listener(|s, _, _, cx| {
+                                let cmd = s.pointer.up(None);
+                                s.dispatch(cmd, cx);
+                            }),
+                        )
+                        .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
+                            let cmd = s.pointer.scroll(e);
+                            s.dispatch(cmd, cx);
+                        }))
+                        .child(iphone::surface(frame, &self.pointer, t.auxiliary())),
                 )
+                .when_some(self.input_issue, |d, issue| {
+                    let permission = issue == iphone::Delivery::Permission;
+                    d.child(
+                        h_flex()
+                            .w_full()
+                            .gap(px(spacing.normal))
+                            .pb(px(spacing.tight))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(ty.content))
+                                    .text_color(t.muted)
+                                    .child(tr(if permission {
+                                        "ade.iphone.control"
+                                    } else {
+                                        "ade.iphone.unavailable"
+                                    })),
+                            )
+                            .child(
+                                Button::new("iphone-control-settings")
+                                    .variant(ButtonVariant::Solid)
+                                    .label(tr(if permission {
+                                        "ade.iphone.settings"
+                                    } else {
+                                        "ade.iphone.retry"
+                                    }))
+                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                        if s.input_issue != Some(issue) {
+                                            return;
+                                        }
+                                        if !permission {
+                                            s.start(cx);
+                                        } else if let Some(cap) = &s.capture {
+                                            cap.control_settings();
+                                        }
+                                    })),
+                            ),
+                    )
+                })
                 .into_any_element();
         }
 

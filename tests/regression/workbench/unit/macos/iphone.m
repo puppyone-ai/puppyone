@@ -80,7 +80,7 @@ static void sendFrame(POPhoneWindow *s, SCStream *source, SCFrameStatus status) 
 static void checkOutput(void) {
     assert(CGSizeEqualToSize(captureSize(CGSizeMake(315, 657), 1), CGSizeMake(316, 658)));
     assert(CGSizeEqualToSize(captureSize(CGSizeMake(315, 657), 2), CGSizeMake(630, 1314)));
-    assert(CGSizeEqualToSize(captureSize(CGSizeMake(2400, 1200), 3), CGSizeMake(2048, 1024)));
+    assert(CGSizeEqualToSize(captureSize(CGSizeMake(2400, 1200), 3), CGSizeMake(4096, 2048)));
     assert(CGSizeEqualToSize(captureSize(CGSizeMake(NAN, 1200), 1), CGSizeZero));
     assert(CGSizeEqualToSize(captureSize(CGSizeMake(810, 390), NAN), CGSizeZero));
     assert(CGSizeEqualToSize(sourceSize(@{}), CGSizeZero));
@@ -95,7 +95,9 @@ static void checkOutput(void) {
     assert(config.width == 1620 && config.height == 780);
     assert(!config.capturesAudio && !config.captureMicrophone && !config.includeChildWindows);
     assert(config.preservesAspectRatio && !config.showsCursor);
-    assert(config.queueDepth == 4 && CMTimeCompare(config.minimumFrameInterval, CMTimeMake(1,30)) == 0);
+    assert(config.queueDepth == 3 && CMTimeCompare(config.minimumFrameInterval, CMTimeMake(1,60)) == 0);
+    assert(config.captureResolution == SCCaptureResolutionBest && config.ignoreGlobalClipSingleWindow);
+    assert(CGSizeEqualToSize(captureSize(CGSizeMake(390, 844), 3), CGSizeMake(1170, 2532)));
     assert(config.pixelFormat == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
 }
 
@@ -146,6 +148,7 @@ static void checkResizeAndInactivity(void) {
 @interface TestConnection : POPhoneWindow
 @property(nonatomic) BOOL authorized;
 @property(nonatomic) NSUInteger requests;
+@property(nonatomic, copy) NSString *lastPrompt;
 @property(nonatomic) NSUInteger launches;
 @property(nonatomic) NSUInteger queries;
 @property(nonatomic) NSUInteger captures;
@@ -153,6 +156,8 @@ static void checkResizeAndInactivity(void) {
 @property(nonatomic) CGWindowID selected;
 @end
 @implementation TestConnection
+- (BOOL)hasPrompted:(NSString *)key { return [self.lastPrompt isEqualToString:key]; }
+- (void)rememberPrompt:(NSString *)key { self.lastPrompt = key; }
 - (BOOL)hasAccess { return self.authorized; }
 - (void)requestAccess { self.requests++; }
 - (NSArray *)runningMirrors { return self.running; }
@@ -251,6 +256,18 @@ static void checkAutomaticConnection(void) {
     assert(s.state == Opening && s.launches == 1 && !s.requests);
     [s stop:Interrupted];
 
+    // A restarted process reads the marker, but never infers an OS grant.
+    promptedForScreenAccess = NO;
+    s = [TestConnection new];
+    s.lastPrompt = screenPrompt;
+    [s start]; [s advance]; drainMainQueue();
+    assert(s.state == Permission && !s.requests && !s.launches && !s.queries);
+    s.authorized = YES;
+    [s advance];
+    assert(s.state == Opening && !s.requests);
+    [s stop:Interrupted];
+    promptedForScreenAccess = YES;
+
     // No window yet, then one reopen even after long verification. Other
     // windows never become a source and no manual click is needed to resume.
     s = [TestConnection new];
@@ -326,12 +343,91 @@ static void checkAutomaticConnection(void) {
     puts("PASS: reuse, single grant, automatic launch and reopen, ambiguous windows, delayed setup, window replacement, explicit stop, cancellation, timeout");
 }
 
+@interface InputConnection : TestConnection
+@property(nonatomic) BOOL allowed;
+@property(nonatomic) NSUInteger controlRequests;
+@property(nonatomic) NSUInteger sent;
+@property(nonatomic) CGRect bounds;
+@property(nonatomic) CGEventType lastType;
+@property(nonatomic) CGPoint lastPoint;
+@property(nonatomic) int phase;
+@property(nonatomic) int dx;
+@property(nonatomic) int dy;
+@end
+
+@implementation InputConnection
+- (BOOL)canSend { return self.allowed; }
+- (void)requestControl { self.controlRequests++; }
+- (CGRect)currentBounds { return self.bounds; }
+- (void)sendEvent:(CGEventRef)event {
+    assert((CGWindowID)[NSEvent eventWithCGEvent:event].windowNumber == self.windowID);
+    if (CGEventGetType(event) != kCGEventScrollWheel) {
+        assert(CGEventGetIntegerValueField(event, kCGMouseEventWindowUnderMousePointer) == self.windowID);
+        assert(CGEventGetIntegerValueField(event, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent) == self.windowID);
+    }
+    self.lastType = CGEventGetType(event);
+    if (self.sent == 0) assert(self.lastType == kCGEventLeftMouseDown);
+    self.lastPoint = CGEventGetLocation(event);
+    self.sent++;
+    if (self.lastType == kCGEventScrollWheel) {
+        self.phase = (int)CGEventGetIntegerValueField(event, kCGScrollWheelEventScrollPhase);
+        self.dx = (int)CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2);
+        self.dy = (int)CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1);
+    }
+}
+@end
+
+static void checkInput(void) {
+    InputConnection *s = [InputConnection new];
+    owner = s;
+    s.windowID = 7854;
+    s.generation = 7;
+    s.authorized = YES;
+    s.state = Capturing;
+    s.stream = (id)[TestStream new];
+    TestApplication *app = [TestApplication new];
+    app.bundleIdentifier = appID;
+    app.bundleURL = [NSURL fileURLWithPath:appPath];
+    app.processIdentifier = 42;
+    s.app = (id)app;
+    s.bounds = CGRectMake(-500, 100, 340, 740);
+    s.windowSize = s.bounds.size;
+    void *h = (__bridge void *)s;
+    assert(po_iphone_input(h,7,-1,.5,.2,0,.02) == InputPermission && !s.controlRequests);
+    for(int i=0; i<3; i++) assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputPermission);
+    assert(s.controlRequests==1 && !s.sent && !s.requests);
+    promptedForControl = NO;
+    assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputPermission && s.controlRequests==1);
+    s.allowed = YES;
+    assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputSent);
+    assert(s.sent==2 && s.lastType==kCGEventLeftMouseUp && CGPointEqualToPoint(s.lastPoint, CGPointMake(-330,248)));
+    assert(po_iphone_input(h,7,1,.5,.2,-.1,.05) == InputSent);
+    assert(s.sent==3 && s.lastType==kCGEventScrollWheel && s.phase==1 && s.dx==-34 && s.dy==37);
+    assert(po_iphone_input(h,7,4,.5,.2,0,0)==InputSent && s.phase==4);
+    assert(po_iphone_input(h,6,0,.5,.2,0,0) == InputStale);
+    assert(po_iphone_input(h,7,0,NAN,.2,0,0) == InputStale);
+    assert(po_iphone_input(h,7,0,1,.2,0,0) == InputStale);
+    s.windowSize=CGSizeMake(740,340);
+    assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputStale);
+    s.windowSize=s.bounds.size;
+    app.hidden=YES;
+    assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputStale);
+    app.hidden=NO;
+    app.bundleIdentifier=@"unrelated";
+    assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputStale);
+    app.bundleIdentifier=appID;
+    [s stop:Interrupted];
+    assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputStale && s.sent==4 && !s.launches);
+    puts("PASS: window-scoped click, scroll, coordinates, permissions, replacement, rotation, invalid targets and stop");
+}
+
 int main(void) {
     @autoreleasepool {
 
         checkWindow();
         checkAutomaticConnection();
         checkOutput();
+        checkInput();
         checkResizeAndInactivity();
         for (NSNumber *cause in @[@(SCFrameStatusBlank), @(SCFrameStatusSuspended), @(SCFrameStatusStopped)]) {
             POPhoneWindow *s = [POPhoneWindow new];

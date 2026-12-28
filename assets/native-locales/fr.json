@@ -29,7 +29,7 @@
   "ade.iphone.inUse": "iPhone déjà utilisé",
   "ade.iphone.interrupted": "Recopie interrompue",
   "ade.iphone.nearby": "Verrouillez l’iPhone et placez-le près de ce Mac.",
-  "ade.iphone.operate": "Utiliser Recopie de l’iPhone",
+  "ade.iphone.control": "Autorisez PuppyOne dans Accessibilité pour contrôler l’iPhone.",
   "ade.iphone.permission": "Autorisez PuppyOne à enregistrer l’écran dans Réglages Système. Seule la fenêtre de recopie apparaît ici. Relancez l’app si macOS le demande.",
   "ade.iphone.retry": "Réessayer",
   "ade.iphone.settings": "Ouvrir Réglages Système",

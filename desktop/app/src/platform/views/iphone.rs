@@ -1,20 +1,184 @@
 //! Desktop presentation adapter. Test windows use the explicit sample source
 //! instead of launching applications or reading WindowServer content.
 use crate::platform::iphone_mirroring as native;
-pub(crate) use native::{Capture, Frame, State};
+pub(crate) use native::{Capture, Delivery, Frame, Gesture, State};
 
 pub(crate) fn available() -> bool {
     !cfg!(test) && native::available()
 }
 
-pub(crate) fn activate() {
-    if available() {
-        native::activate();
+use gpui::{Bounds, Pixels, Point, ScrollWheelEvent, TouchPhase, px};
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone, Copy, PartialEq)]
+struct Target {
+    screen: Bounds<Pixels>,
+    source: Bounds<Pixels>,
+    generation: u64,
+    phone: bool,
+}
+
+impl Target {
+    fn hit(self, p: Point<Pixels>) -> bool {
+        let b = self.screen;
+        if !b.contains(&p) {
+            return false;
+        }
+        // Reject the drawer fill painted over the four cutouts, including
+        // the curved portion of the continuous corner.
+        let r = f32::from(b.size.width.min(b.size.height)) * if self.phone { 0.19 } else { 0.04 };
+        let x = f32::from((p.x - b.left()).min(b.right() - p.x));
+        let y = f32::from((p.y - b.top()).min(b.bottom() - p.y));
+        if x >= r || y >= r {
+            return true;
+        }
+        let curve = |t: f32| t * t * (0.81 + 0.19 * t);
+        let (mut lo, mut hi) = (0., 1.);
+        for _ in 0..12 {
+            let mid = (lo + hi) * 0.5;
+            if r * curve(mid) < x {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        y >= r * curve(1. - lo)
+    }
+
+    fn normalize(self, delta: Point<Pixels>) -> (f64, f64) {
+        (
+            (delta.x / self.source.size.width) as f64,
+            (delta.y / self.source.size.height) as f64,
+        )
+    }
+
+    fn command(self, gesture: Gesture, p: Point<Pixels>, delta: Point<Pixels>) -> Command {
+        Command {
+            gesture,
+            generation: self.generation,
+            at: self.normalize(p - self.source.origin),
+            delta: self.normalize(delta),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Command {
+    gesture: Gesture,
+    generation: u64,
+    at: (f64, f64),
+    delta: (f64, f64),
+}
+impl Command {
+    pub fn send(self, capture: &Capture) -> Delivery {
+        capture.send(self.generation, self.gesture, self.at, self.delta)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Press {
+    target: Target,
+    start: Point<Pixels>,
+    last: Point<Pixels>,
+    dragging: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Pointer {
+    painted: Rc<Cell<Option<Target>>>,
+    press: Option<Press>,
+    scrolling: Option<Target>,
+}
+
+impl Pointer {
+    pub fn down(&mut self, p: Point<Pixels>) -> bool {
+        self.press = self.painted.get().filter(|t| t.hit(p)).map(|target| Press {
+            target,
+            start: p,
+            last: p,
+            dragging: false,
+        });
+        self.press.is_some()
+    }
+
+    pub fn motion(&mut self, p: Point<Pixels>) -> Option<Command> {
+        let press = self.press.as_mut()?;
+        if self.painted.get() != Some(press.target) {
+            self.press = None;
+            return None;
+        }
+        if !press.target.hit(p) {
+            return self.up(None);
+        }
+        let delta = p - press.last;
+        let gesture = if press.dragging {
+            Gesture::Change
+        } else {
+            if f32::from(delta.x).hypot(f32::from(delta.y)) < 4. {
+                return None;
+            }
+            press.dragging = true;
+            Gesture::Begin
+        };
+        press.last = p;
+        Some(press.target.command(gesture, press.start, delta))
+    }
+
+    pub fn up(&mut self, p: Option<Point<Pixels>>) -> Option<Command> {
+        let press = self.press.take()?;
+        if self.painted.get() != Some(press.target) {
+            return None;
+        }
+        let inside = p.filter(|p| press.target.hit(*p));
+        let gesture = if press.dragging {
+            if inside.is_some() {
+                Gesture::End
+            } else {
+                Gesture::Cancel
+            }
+        } else {
+            let delta = inside? - press.start;
+            if f32::from(delta.x).hypot(f32::from(delta.y)) >= 4. {
+                return None;
+            }
+            Gesture::Tap
+        };
+        Some(press.target.command(gesture, press.start, Point::default()))
+    }
+
+    pub fn scroll(&mut self, e: &ScrollWheelEvent) -> Option<Command> {
+        let target = self.painted.get().filter(|t| t.hit(e.position))?;
+        // A gesture started over the prior frame cannot scroll a replacement.
+        if e.touch_phase != TouchPhase::Started
+            && self.scrolling.is_some_and(|start| start != target)
+        {
+            if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                self.scrolling = None;
+            }
+            return None;
+        }
+        let gesture = match e.touch_phase {
+            TouchPhase::Started => {
+                self.scrolling = Some(target);
+                Gesture::Begin
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.scrolling = None;
+                if e.touch_phase == TouchPhase::Ended {
+                    Gesture::End
+                } else {
+                    Gesture::Cancel
+                }
+            }
+            TouchPhase::Moved if self.scrolling.is_some() => Gesture::Change,
+            TouchPhase::Moved => Gesture::Wheel,
+        };
+        Some(target.command(gesture, e.position, e.delta.pixel_delta(px(32.))))
     }
 }
 
 #[cfg(target_os = "macos")]
-use gpui::{Bounds, ContentMask, PathBuilder, Pixels, Window, canvas, point, prelude::*, px, size};
+use gpui::{ContentMask, PathBuilder, Window, canvas, point, prelude::*, size};
 
 #[cfg(target_os = "macos")]
 struct Fit {
@@ -27,6 +191,13 @@ fn fit(bounds: Bounds<Pixels>, area: native::Aperture, density: f32) -> Option<F
     let (w, h) = (area.width as f32, area.height as f32);
     let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let scale = (bw / w).min(bh / h);
+    // Avoid a second resampling pass when the source already fits at
+    // almost exactly one physical pixel per captured pixel.
+    let scale = if (1.0..=1.04).contains(&(scale * density)) {
+        1. / density
+    } else {
+        scale
+    };
     if w == 0. || h == 0. || !scale.is_finite() || scale <= 0. || density <= 0. {
         return None;
     }
@@ -77,16 +248,28 @@ fn blend_corners(window: &mut Window, screen: Bounds<Pixels>, phone: bool, backg
     }
 }
 
-pub(crate) fn surface(frame: &Frame, _background: gpui::Rgba) -> gpui::AnyElement {
+pub(crate) fn surface(
+    frame: &Frame,
+    _input: &Pointer,
+    _background: gpui::Rgba,
+) -> gpui::AnyElement {
     #[cfg(target_os = "macos")]
     {
         let frame = frame.clone();
+        let painted = _input.painted.clone();
         canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
                 let Some(fit) = fit(bounds, frame.aperture, window.scale_factor()) else {
+                    painted.set(None);
                     return;
                 };
+                painted.set(Some(Target {
+                    screen: fit.screen,
+                    source: fit.source,
+                    generation: frame.generation,
+                    phone: frame.aperture.phone_shape,
+                }));
                 window.with_content_mask(Some(ContentMask { bounds: fit.screen }), |window| {
                     window.paint_surface(fit.source, frame.pixels.clone());
                 });

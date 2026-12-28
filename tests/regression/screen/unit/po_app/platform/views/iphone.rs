@@ -72,3 +72,102 @@ fn skips_geometry_without_pixels() {
     assert!(fit(bounds, portrait(), 0.).is_none());
     assert!(fit(Bounds::default(), portrait(), 2.).is_none());
 }
+
+fn displayed() -> (Pointer, Target) {
+    let fit = fit(
+        Bounds::new(point(px(8.), px(4.)), size(px(397.), px(651.))),
+        portrait(),
+        2.,
+    )
+    .unwrap();
+    let target = Target {
+        screen: fit.screen,
+        source: fit.source,
+        phone: true,
+        generation: 17,
+    };
+    let input = Pointer::default();
+    input.painted.set(Some(target));
+    (input, target)
+}
+
+#[test]
+fn taps_use_the_painted_crop_and_ignore_gutters_and_cutouts() {
+    let (mut input, t) = displayed();
+    for p in [
+        t.screen.origin,
+        point(px(20.), px(330.)),
+        point(t.screen.right() - px(3.), t.screen.bottom() - px(3.)),
+    ] {
+        assert!(!input.down(p));
+        assert!(input.up(Some(p)).is_none());
+    }
+    let p = t.screen.center();
+    assert!(input.down(p));
+    assert!(input.motion(p + point(px(1.), px(2.))).is_none());
+    let click = input.up(Some(p)).unwrap();
+    assert_eq!(click.gesture, Gesture::Tap);
+    assert_eq!(click.generation, 17);
+    assert!((click.at.0 - 0.5).abs() < 0.0001);
+    assert!((click.at.1 - 729. / 1398.).abs() < 0.0001);
+    assert!(input.up(Some(p)).is_none());
+}
+
+#[test]
+fn drags_scroll_in_source_points_and_never_tap_on_release() {
+    let (mut input, t) = displayed();
+    let p = t.screen.center();
+    let next = p + point(px(-46.), px(3.));
+    assert!(input.down(p));
+    let start = input.motion(next).unwrap();
+    assert_eq!(start.gesture, Gesture::Begin);
+    assert!((start.delta.0 + 46. / 317.).abs() < 0.0001);
+    assert_eq!(input.motion(p).unwrap().gesture, Gesture::Change);
+    assert_eq!(input.up(Some(p)).unwrap().gesture, Gesture::End);
+    assert!(input.down(p));
+    input.motion(next).unwrap();
+    assert_eq!(input.up(None).unwrap().gesture, Gesture::Cancel);
+    assert!(input.up(Some(p)).is_none());
+}
+
+#[test]
+fn replaced_windows_and_moves_out_of_bounds_cancel_pending_taps() {
+    let (mut input, t) = displayed();
+    let p = t.screen.center();
+    input.down(p);
+    input.painted.set(Some(Target {
+        generation: 18,
+        ..t
+    }));
+    assert!(input.up(Some(p)).is_none());
+    input.down(p);
+    assert!(input.up(None).is_none());
+    input.down(p);
+    assert!(input.motion(point(px(0.), px(0.))).is_none());
+    assert!(input.up(Some(p)).is_none());
+}
+
+#[test]
+fn trackpad_sequences_do_not_cross_rotation_or_replacement() {
+    let (mut input, t) = displayed();
+    let mut event = ScrollWheelEvent {
+        position: t.screen.center(),
+        touch_phase: TouchPhase::Started,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(6.))),
+        modifiers: Default::default(),
+    };
+    assert_eq!(input.scroll(&event).unwrap().gesture, Gesture::Begin);
+    event.touch_phase = TouchPhase::Moved;
+    assert_eq!(input.scroll(&event).unwrap().gesture, Gesture::Change);
+    input.painted.set(Some(Target {
+        generation: 18,
+        ..t
+    }));
+    assert!(input.scroll(&event).is_none());
+    event.touch_phase = TouchPhase::Ended;
+    assert!(input.scroll(&event).is_none());
+    event.touch_phase = TouchPhase::Moved;
+    let command = input.scroll(&event).unwrap();
+    assert_eq!(command.gesture, Gesture::Wheel);
+    assert!((command.delta.1 - 6. / 699.).abs() < 0.0001);
+}

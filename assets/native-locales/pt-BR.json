@@ -29,7 +29,7 @@
   "ade.iphone.inUse": "iPhone em uso",
   "ade.iphone.interrupted": "Espelhamento interrompido",
   "ade.iphone.nearby": "Bloqueie o iPhone e mantenha-o perto deste Mac.",
-  "ade.iphone.operate": "Usar o Espelhamento do iPhone",
+  "ade.iphone.control": "Permita o acesso do PuppyOne em Acessibilidade para controlar o iPhone.",
   "ade.iphone.permission": "Permita que o PuppyOne grave a tela nos Ajustes do Sistema. Só a janela do Espelhamento do iPhone aparece aqui. Reinicie o app se o macOS solicitar.",
   "ade.iphone.retry": "Tentar novamente",
   "ade.iphone.settings": "Abrir Ajustes do Sistema",

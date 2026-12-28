@@ -29,7 +29,7 @@
   "ade.iphone.inUse": "iPhone in Verwendung",
   "ade.iphone.interrupted": "Synchronisierung unterbrochen",
   "ade.iphone.nearby": "Sperre das iPhone und lege es neben den Mac.",
-  "ade.iphone.operate": "In der iPhone-Synchronisierung bedienen",
+  "ade.iphone.control": "Erlaube PuppyOne unter „Bedienungshilfen“, das iPhone zu steuern.",
   "ade.iphone.permission": "Erlaube PuppyOne in den Systemeinstellungen die Bildschirmaufnahme. Hier erscheint nur die iPhone-Synchronisierung. Starte die App neu, wenn macOS dazu auffordert.",
   "ade.iphone.retry": "Erneut versuchen",
   "ade.iphone.settings": "Systemeinstellungen öffnen",

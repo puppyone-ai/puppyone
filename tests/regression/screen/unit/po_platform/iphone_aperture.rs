@@ -60,3 +60,36 @@ fn dark_starting_frames_only_use_a_narrow_known_window_shape() {
     let a = measure(1338, 694, |_, _| 0);
     assert!(a.phone_shape && a.left >= 17 && a.top >= 77 && a.width > 1280 && a.height > 581);
 }
+
+#[test]
+fn connected_display_wins_over_a_fainter_outer_bezel() {
+    let a = measure(670, 1470, |x, y| {
+        if x >= 7 && x < 663 && y >= 40 && y < 1463 {
+            180
+        } else if x == 4 || x == 665 || y == 10 || y == 1465 {
+            54
+        } else {
+            38
+        }
+    });
+    assert_eq!((a.left, a.top), (11, 44));
+    assert!(a.phone_shape);
+}
+
+#[test]
+fn a_stable_transition_recalibrates_without_resize_or_jitter() {
+    let size = (670, 1470);
+    let mut tracker = Tracker::default();
+    let setup = Aperture::whole(size.0, size.1);
+    let live = setup.inset(10, 43).unwrap();
+    assert_eq!(tracker.update(size, || setup), setup);
+    assert_eq!(tracker.update(size, || live), setup);
+    assert_eq!(tracker.update(size, || live), live);
+    assert_eq!(tracker.update(size, || setup), live);
+    let noise = setup.inset(11, 44).unwrap();
+    for _ in 0..32 {
+        assert_eq!(tracker.update(size, || noise), live);
+    }
+    let rotated = Aperture::whole(1470, 670);
+    assert_eq!(tracker.update(rotated.source, || rotated), rotated);
+}
