@@ -734,6 +734,7 @@ impl Render for SettingsWorkspaceSurface {
                             // `data-po-scrollbar="content"`: an overflowing page
                             // gives its 12px scrollbar a gutter.
                             .pr(px(inset + if self.content_overflows { 12. } else { 0. }))
+                            .debug_selector(|| "settings-content-viewport".into())
                             .overflow_y_scroll()
                             .track_scroll(&self.content_scroll)
                             .child(content)
