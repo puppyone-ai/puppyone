@@ -37,8 +37,8 @@ impl Shell {
         } else if key.modifiers == Modifiers::none() {
             match key.key.as_str() {
                 "escape" if self.intro.previewing() => self.finish_intro(window, cx),
-                "enter" | "space" if self.intro.ready(cx) => {
-                    self.finish_intro(window, cx);
+                "enter" | "space" | "right" | "left" => {
+                    self.intro.navigate(key.key == "left", cx);
                 }
                 _ => return,
             }
@@ -561,6 +561,9 @@ impl Shell {
                 }
                 Command::Minimize => window.minimize_window(),
                 Command::Zoom => window.zoom_window(),
+                Command::Escape if matches!(self.intro, ade_intro::Intro::Playing { login: Some(_), .. }) => {
+                    self.close_intro_login(window, cx)
+                }
                 Command::Escape if self.intro.previewing() => self.finish_intro(window, cx),
                 _ => {}
             }

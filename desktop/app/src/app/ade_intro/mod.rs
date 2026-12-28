@@ -1,6 +1,5 @@
 //! ADE's opening scene occupies the first application window. Its lifetime
 //! does not follow the selected machine, draft, project or chat history.
-mod art;
 mod board;
 
 use super::{
@@ -8,13 +7,17 @@ use super::{
     chrome::window_frame::{title_bar, window_controls},
     on_shell_actions,
 };
+use crate::file_bench::viewers::web::WebFrame;
 use crate::{theme, ui::appearance::ActiveAppearance};
-use board::Board;
 use gpui::{prelude::*, *};
 
 pub(super) enum Intro {
     Waiting,
-    Playing { board: Entity<Board>, preview: bool },
+    Playing {
+        board: Entity<WebFrame>,
+        preview: bool,
+        login: Option<(String, Entity<crate::features::terminal::TerminalView>)>,
+    },
     Done,
 }
 
@@ -45,17 +48,23 @@ pub(super) fn replay_key(key: &Keystroke) -> bool {
 
 impl Intro {
     pub(super) fn play(&mut self, preview: bool, window: &mut Window, cx: &mut Context<Shell>) {
-        let board = cx.new(|_| Board::new());
-        cx.subscribe_in(&board, window, |s, _, _: &board::GetStarted, w, cx| {
-            s.finish_intro(w, cx);
-        })
-        .detach();
-        *self = Self::Playing { board, preview };
+        let board = board::create(preview, window, cx);
+        *self = Self::Playing {
+            board,
+            preview,
+            login: None,
+        };
         cx.notify();
     }
 
-    pub(super) fn ready(&self, cx: &App) -> bool {
-        matches!(self, Self::Playing { board, .. } if board.read(cx).ready())
+    pub(super) fn navigate(&self, back: bool, cx: &App) {
+        if let Self::Playing { board, .. } = self {
+            board.read(cx).evaluate(if back {
+                "window.navigateIntro?.(true)"
+            } else {
+                "window.navigateIntro?.(false)"
+            });
+        }
     }
 }
 
@@ -69,11 +78,14 @@ pub(super) fn page(
     if matches!(owner.intro, Intro::Waiting) {
         let prefs = owner.prefs.store.read(cx);
         if prefs.loaded {
+            let preview = cfg!(debug_assertions)
+                && std::env::var("PUPPYONE_INTRO_REPLAY").as_deref() == Ok("1");
             if owner.is_agent_view(cx)
-                && (prefs.state.experimental.always_onboarding
+                && (preview
+                    || prefs.state.experimental.always_onboarding
                     || !prefs.state.ade_onboarding_completed)
             {
-                owner.intro.play(false, window, cx);
+                owner.intro.play(preview, window, cx);
                 owner.frame.focus.focus(window, cx);
             } else {
                 owner.intro = Intro::Done;
@@ -83,9 +95,25 @@ pub(super) fn page(
     let board = match &owner.intro {
         Intro::Done => return None,
         Intro::Waiting => None,
-        Intro::Playing { board, .. } => Some(board.clone()),
+        Intro::Playing { board, .. } => Some(
+            div()
+                .size_full()
+                .debug_selector(|| "ade-onboarding-board".into())
+                .when(!cfg!(target_os = "macos"), |d| d.pt(px(theme::HEADER)))
+                .child(board.clone()),
+        ),
     };
-    owner.sync_web_hosts(true, window, cx);
+    let login = match &owner.intro {
+        Intro::Playing {
+            login: Some((_, term)),
+            ..
+        } => Some(term.clone()),
+        _ => None,
+    };
+    let overlay = login.is_some();
+    use crate::web_host::{self, Overlay};
+    web_host::set_overlay(window, if overlay { Overlay::All } else { Overlay::None });
+    web_host::frame_drawn(window);
     let shell = cx.weak_entity();
     Some(on_shell_actions(
         div()
@@ -99,7 +127,9 @@ pub(super) fn page(
                 cx,
             ))
             .track_focus(&owner.frame.focus)
-            .capture_key_down(cx.listener(Shell::intro_key))
+            .when(!overlay, |d| {
+                d.capture_key_down(cx.listener(Shell::intro_key))
+            })
             .children(board)
             .child(
                 div()
@@ -109,9 +139,41 @@ pub(super) fn page(
                     .w_full()
                     .h(px(theme::HEADER))
                     .flex()
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            |bounds, _, window, _| {
+                                crate::ui::native_surface::report_passthrough(window, bounds)
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .child(title_bar::drag_area("ade-intro-drag").flex_1())
                     .children(window_controls::render(window, cx)),
-            ),
+            )
+            .when_some(login, |d, term| {
+                use crate::ui::components::Button;
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .pt(px(theme::HEADER))
+                        .flex()
+                        .flex_col()
+                        .bg(cx.palette().canvas)
+                        .child(div().flex_1().min_h_0().child(term))
+                        .child(
+                            div().flex().justify_end().p_3().child(
+                                Button::new("intro-check-login")
+                                    .label(crate::localization::t("puppytwo.picker.checkAgain"))
+                                    .on_click(
+                                        cx.listener(|s, _, w, cx| s.close_intro_login(w, cx)),
+                                    ),
+                            ),
+                        ),
+                )
+            }),
         move |command, w, cx| {
             let _ = shell.update(cx, |s, cx| s.command(command, w, cx));
         },

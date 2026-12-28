@@ -1,404 +1,465 @@
-//! Render only this entity on animation frames, leaving the shell idle.
-use super::art::{CABLES, DEVICES, SLOT, Stroke, XY};
-use crate::ui::agent_brands::illustration;
-use crate::ui::components::{Button, ButtonVariant};
+//! Desktop-only v3.1 scene. The canvas, SVG and type share the original
+//! 1180 × 760 coordinate system. No file, network or navigation authority.
+use super::Shell;
+use crate::platform::local_agent_setup::{self as setup, activation::Status as InstallStatus};
 use crate::{
-    theme,
-    ui::{
-        appearance::ActiveAppearance,
-        layout::with_bounds,
-        motion::{cubic_bezier, frozen_time},
-    },
+    features::{cloud::account, computers, local_agents},
+    file_bench::viewers::web::{WebFallbackAction, WebFrame},
+    platform::webview::{Content, Entry, Ipc},
+    ui::appearance::ActiveAppearance,
 };
-use gpui::{prelude::*, *};
-use std::time::Instant;
+use gpui::*;
+use serde::Deserialize;
 
-const WIDTH: f32 = 960.;
-const HEIGHT: f32 = 848.;
-const REST: f32 = 6.;
-// The last cable pulse fades in from 4.4 to 5.2 seconds.
-const REVEAL: f32 = 5.2;
-fn action_opacity(t: f32) -> f32 {
-    fade(t, REVEAL, 0.4)
-}
+const DOCUMENT: &str = concat!(
+    r#"<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>"#,
+    include_str!("scene/style.css"),
+    r#"</style></head><body class="@theme@"><div id="stage"><div id="fit"><div class="win" id="main"></div></div></div>
+    <script>const CONFIG=@config@;
+    const post=(action,extra={})=>window.ipc.postMessage(JSON.stringify({action,...extra}));
+    function unavailable(){post('failed')}
+    addEventListener('error', unavailable, {once:true});
+    addEventListener('unhandledrejection', unavailable, {once:true});
+    </script><script>"#,
+    include_str!("scene/assets.js"),
+    "\n",
+    include_str!("scene/marks.js"),
+    "\n",
+    include_str!("scene/text.js"),
+    "\n",
+    include_str!("scene/kit.js"),
+    "\n",
+    include_str!("scene/net.js"),
+    "\n",
+    include_str!("scene/film.js"),
+    "\n",
+    include_str!("scene/desktop.js"),
+    "</script></body></html>"
+);
 
-/// Fit once to the actual pane. A resize changes only the transform, never time.
-#[derive(Clone, Copy)]
-struct Fit {
-    scale: f32,
-    offset: XY,
-}
-
-impl Fit {
-    fn new(width: f32, height: f32) -> Self {
-        let scale = (width / WIDTH).min(height / HEIGHT);
-        Self {
-            scale,
-            offset: [
-                (width - WIDTH * scale) * 0.5,
-                (height - HEIGHT * scale) * 0.5,
-            ],
-        }
-    }
-
-    fn point(self, [x, y]: XY) -> Point<Pixels> {
-        point(
-            px(self.offset[0] + x * self.scale),
-            px(self.offset[1] + y * self.scale),
-        )
-    }
-}
-
-fn ramp(t: f32, delay: f32, duration: f32, curve: [f32; 4]) -> f32 {
-    if t <= delay {
-        return 0.;
-    }
-    if t >= delay + duration {
-        return 1.;
-    }
-    let [a, b, c, d] = curve;
-    cubic_bezier(a, b, c, d, (t - delay) / duration)
-}
-
-fn draw(t: f32, delay: f32, duration: f32) -> f32 {
-    ramp(t, delay, duration, [0.65, 0., 0.25, 1.])
-}
-
-fn fade(t: f32, delay: f32, duration: f32) -> f32 {
-    ramp(t, delay, duration, [0.25, 0.1, 0.25, 1.])
-}
-
-fn alternate(t: f32, period: f32) -> f32 {
-    1. - (t.rem_euclid(period) * 2. / period - 1.).abs()
-}
-
-fn lift(t: f32, i: usize) -> f32 {
-    -5. * cubic_bezier(0.45, 0., 0.55, 1., alternate(t + i as f32 * 0.37, 3.))
-}
-
-struct Pulse {
-    cable: usize,
-    duration: f32,
-    delay: f32,
-    reverse: bool,
-    bright: bool,
-}
-
-impl Pulse {
-    fn position(&self, t: f32) -> XY {
-        // Motion runs from scene time zero underneath the opacity reveal.
-        let phase = t / self.duration;
-        let progress = if self.reverse {
-            1. - (phase - 0.5).rem_euclid(1.)
-        } else {
-            phase.fract()
-        };
-        let cable = &CABLES[self.cable];
-        cable.at(progress * cable.length()).1
+fn content(ipc: Ipc, dark: bool, preview: bool, chinese: bool, reduced: bool) -> Content {
+    let config = serde_json::json!({
+        "replay": preview, "reduced": reduced, "chinese": chinese,
+        "mac": cfg!(target_os="macos"),
+        "inset": if cfg!(target_os="macos") { 0. } else { crate::theme::HEADER },
+    });
+    let html = DOCUMENT
+        .replace("@theme@", if dark { "dark" } else { "light" })
+        .replace("@config@", &config.to_string());
+    Content {
+        root: None,
+        source: None,
+        entry: Entry::Html(html),
+        max_bytes: 1024 * 1024,
+        assets: vec![],
+        ipc: Some(ipc),
+        policy: Some(
+            "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+        ),
+        frames: None,
+        disk_assets: None,
+        locked: true,
     }
 }
 
-const PULSES: [Pulse; 8] = [
-    Pulse {
-        cable: 0,
-        duration: 3.2,
-        delay: 2.8,
-        reverse: false,
-        bright: true,
-    },
-    Pulse {
-        cable: 0,
-        duration: 4.1,
-        delay: 3.6,
-        reverse: true,
-        bright: true,
-    },
-    Pulse {
-        cable: 3,
-        duration: 2.6,
-        delay: 3.,
-        reverse: false,
-        bright: true,
-    },
-    Pulse {
-        cable: 3,
-        duration: 3.4,
-        delay: 3.9,
-        reverse: true,
-        bright: false,
-    },
-    Pulse {
-        cable: 1,
-        duration: 3.8,
-        delay: 3.2,
-        reverse: false,
-        bright: false,
-    },
-    Pulse {
-        cable: 1,
-        duration: 4.6,
-        delay: 4.2,
-        reverse: true,
-        bright: false,
-    },
-    Pulse {
-        cable: 2,
-        duration: 2.4,
-        delay: 3.4,
-        reverse: false,
-        bright: false,
-    },
-    Pulse {
-        cable: 2,
-        duration: 3.6,
-        delay: 4.4,
-        reverse: true,
-        bright: false,
-    },
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+enum Message {
+    Finish,
+    Create { draft: Draft },
+    Ready,
+    Failed,
+    Status,
+    Install { id: String },
+    Agent { id: String },
+    Refresh,
+    Discover,
+    PrepareCloud,
+    SignIn,
+    SignUp,
+    Copy,
+    Restart,
+}
+
+#[derive(Deserialize)]
+struct Draft {
+    shape: String,
+    color: String,
+    name: String,
+    emails: Vec<String>,
+    workspace: Option<String>,
+}
+
+// Only IDs with a bundled mark may cross this bridge. Never accept a URL,
+// executable, command line or filesystem path from the document.
+const PRODUCTS: &[&str] = &[
+    "claude",
+    "codex",
+    "antigravity",
+    "cursor",
+    "opencode",
+    "github-copilot",
+    "pi",
+    "hermes",
 ];
 
-struct Painter<'w> {
-    window: &'w mut Window,
-    fit: Fit,
-    paper: Rgba,
-    foreground: Rgba,
+fn login_error(cx: &App) -> Option<&'static str> {
+    let snapshot = account::snapshot(cx);
+    let error = account::unavailable(cx).or_else(|| snapshot.as_ref()?.error)?;
+    Some(account::error_message(error, snapshot.map(|s| s.status)))
 }
 
-impl Painter<'_> {
-    // Contrast relative to the source board's 22..250 grayscale range.
-    // The default dark theme reproduces those values exactly. Other themes
-    // retain the same contrast steps using their own text and canvas.
-    fn ink(&self, level: f32) -> Rgba {
-        theme::mix(self.foreground, self.paper, (level - 22.) / 228.)
-    }
-
-    fn disk(&mut self, at: XY, radius: f32, color: Rgba) {
-        let center = self.fit.point(at);
-        let r = px(radius * self.fit.scale);
-        self.window.paint_quad(
-            fill(
-                Bounds::new(center - point(r, r), size(r * 2., r * 2.)),
-                color,
-            )
-            .corner_radii(r),
-        );
-    }
-
-    fn stroke(&mut self, path: &Stroke, width: f32, color: Rgba, fraction: f32, dashed: bool) {
-        if fraction <= 0. || color.a <= 0. {
-            return;
-        }
-        let mut pen = PathBuilder::stroke(px(width * self.fit.scale));
-        let start = path.points[0];
-        pen.move_to(self.fit.point(start));
-        let (i, end) = path.at(path.length() * fraction);
-        for &p in &path.points[1..i] {
-            pen.line_to(self.fit.point(p));
-        }
-        pen.line_to(self.fit.point(end));
-        if dashed {
-            pen = pen.dash_array(&[px(3. * self.fit.scale), px(5. * self.fit.scale)]);
-        }
-        if let Ok(line) = pen.build() {
-            self.window.paint_path(line, color);
-        }
-        if !dashed && width == 1.25 && start != end {
-            self.disk(start, width / 2., color);
-            self.disk(end, width / 2., color);
-        }
-    }
-
-    fn paint(&mut self, t: f32) {
-        let grid = self.ink(35.);
-        for x in (12..960).step_by(24) {
-            for y in (12..848).step_by(24) {
-                self.disk([x as f32, y as f32], 1., grid);
+fn status(cx: &mut App) -> serde_json::Value {
+    use local_agents::AgentAccess;
+    let store = local_agents::installation_store(cx);
+    let discovery = store.read(cx);
+    let inventory = discovery.inventory();
+    let (scanning, scan_failed) = (discovery.scanning, discovery.failed);
+    let book = local_agents::agent_model_book(cx);
+    let activation = local_agents::activation_store(cx);
+    let operations = &activation.read(cx).snapshot.operations;
+    let mut agents = vec![];
+    for &id in PRODUCTS {
+        let route = setup::route(id).filter(|r| r.chat && r.platforms.contains(&setup::platform()));
+        let found = inventory.installations.iter().find(|a| a.id == id);
+        let op = operations.iter().find(|o| o.setup_id == id);
+        let mut error = None;
+        let state = if let Some(a) = found {
+            let runtime = local_agents::agent_chat_runtime_id(a);
+            let book = book.read(cx);
+            if book.is_checking(&runtime) {
+                "checking"
+            } else {
+                match book.access(&runtime) {
+                    Some(AgentAccess::Ready) => "ready",
+                    Some(AgentAccess::NeedsSignIn) if local_agents::sign_in_args(id).is_some() => {
+                        "signin"
+                    }
+                    Some(AgentAccess::NeedsSignIn) => "manual",
+                    Some(AgentAccess::Unavailable) => "unavailable",
+                    None => "installed",
+                }
             }
-        }
-        let wire = self.ink(58.);
-        let hot = self.ink(154.);
-        let faint = self.ink(74.);
-        let device = self.ink(207.);
-        for (i, delay) in [1.6, 1.8, 2., 2.1].into_iter().enumerate() {
-            let ink = if i == 0 || i == 3 { hot } else { wire };
-            self.stroke(&CABLES[i], 1.2, ink, draw(t, delay, 1.6), false);
-        }
-        self.stroke(
-            &CABLES[4],
-            1.2,
-            theme::alpha(faint, fade(t, 2.4, 1.)),
-            1.,
-            true,
-        );
-        for hardware in DEVICES.iter() {
-            let progress = draw(t, hardware.delay, 1.8);
-            for part in &hardware.paths {
-                self.stroke(part, 1.25, device, progress, false);
+        } else if let Some(op) = op.filter(|o| o.status != InstallStatus::Cancelled) {
+            match op.status {
+                InstallStatus::SetupRequired => "manualInstall",
+                InstallStatus::Ready => "rescan",
+                InstallStatus::Failed | InstallStatus::Interrupted => {
+                    error = op.error.map(|e| {
+                        crate::localization::t(&format!("settings.activation.error.{}", e.key()))
+                    });
+                    "failed"
+                }
+                _ => "installing",
             }
-        }
-        let slot = fade(t, 2.6, 0.8);
-        self.stroke(&SLOT, 1., theme::alpha(faint, slot), 1., true);
-        let plus = theme::alpha(self.ink(138.), slot);
-        self.line([150., 590.], [150., 610.], 1.2, plus);
-        self.line([140., 600.], [160., 600.], 1.2, plus);
-        let code = theme::alpha(hot, fade(t, 2.2, 0.8));
-        for (y, from, to, duration) in [
-            (290., 30., 52., 3.),
-            (302., 48., 20., 2.4),
-            (314., 10., 44., 3.6),
-        ] {
-            let w = from + (to - from) * alternate(t, duration);
-            self.line([292., y], [292. + w, y], 1.4, code);
-        }
-        for pulse in PULSES.iter() {
-            let opacity = fade(t, pulse.delay, 0.8);
-            if opacity > 0. {
-                let (color, radius) = if pulse.bright {
-                    (self.ink(242.), 2.4)
-                } else {
-                    (hot, 2.)
-                };
-                self.disk(pulse.position(t), radius, theme::alpha(color, opacity));
-            }
-        }
-    }
-
-    fn line(&mut self, start: XY, end: XY, width: f32, color: Rgba) {
-        if color.a <= 0. {
-            return;
-        }
-        let mut pen = PathBuilder::stroke(px(width * self.fit.scale));
-        pen.move_to(self.fit.point(start));
-        pen.line_to(self.fit.point(end));
-        if let Ok(line) = pen.build() {
-            self.window.paint_path(line, color);
-        }
-    }
-}
-
-pub(in crate::app) struct Board {
-    start: Option<Instant>,
-    ready: bool,
-}
-
-pub(super) struct GetStarted;
-impl EventEmitter<GetStarted> for Board {}
-
-impl Board {
-    pub(super) fn new() -> Self {
-        Self {
-            start: None,
-            ready: false,
-        }
-    }
-
-    pub(super) fn ready(&self) -> bool {
-        self.ready
-    }
-}
-
-impl Render for Board {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = cx.palette();
-        let (dark, paper, foreground) = (palette.dark, palette.canvas, palette.text);
-        let t = if cx.reduce_motion() {
-            REST
-        } else if let Some(t) = frozen_time() {
-            t * REST
+        } else if route.is_some() {
+            "missing"
         } else {
-            window.request_animation_frame();
-            self.start
-                .get_or_insert_with(Instant::now)
-                .elapsed()
-                .as_secs_f32()
+            continue;
         };
-        let opacity = action_opacity(t);
-        self.ready = opacity > 0.;
-        let start = cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(GetStarted));
-        with_bounds("ade-onboarding-art", move |bounds, _, _| {
-            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let fit = Fit::new(w, h);
-            let mut panel = div()
-                .relative()
-                .w(px(w))
-                .h(px(h))
-                .overflow_hidden()
-                .debug_selector(|| "ade-onboarding-board".into());
-            if w < 160. || h < 100. {
-                return panel.into_any_element();
-            }
-            panel = panel.child(
-                canvas(
-                    |_, _, _| (),
-                    move |area, _, window, _| {
-                        let mut fit = fit;
-                        fit.offset[0] += f32::from(area.origin.x);
-                        fit.offset[1] += f32::from(area.origin.y);
-                        Painter {
-                            window,
-                            fit,
-                            paper,
-                            foreground,
-                        }
-                        .paint(t);
-                    },
-                )
-                .size_full(),
-            );
+        agents.push(serde_json::json!({"id":id,"state":state,"error":error,
+            "guided":route.is_some_and(|r|r.recipe(setup::platform(),setup::arch()).is_none())}));
+    }
+    let peer = computers::current(cx).and_then(|c| {
+        c.others()
+            .find(|d| c.reachable(d, cx))
+            .map(|d| c.device_label(d))
+    });
+    let snapshot = account::snapshot(cx);
+    let workspace = crate::features::cloud::creation_organization(cx)
+        .map(|org| serde_json::json!({"id":org.id,"name":org.name}));
+    serde_json::json!({"signed":account::has_account(cx),"peer":peer,"agents":agents,
+        "scanning":scanning, "scanFailed":scan_failed,
+        "signing":account::signing_in(cx), "reopen":snapshot.is_some_and(|s|s.can_reopen),
+        "authError":login_error(cx), "workspace":workspace})
+}
 
-            // Only the 20 × 20 artwork floats. No backing plates or outlines.
-            for (x, y, delay, logos) in [
-                (325., 222., 2.3, illustration::WELCOME_DESKTOP),
-                (700., 72., 2.6, illustration::WELCOME_CLOUD),
-                (705., 692., 2.9, illustration::WELCOME_LAPTOP),
-            ] {
-                for (i, &src) in logos.iter().enumerate() {
-                    let at = fit.point([
-                        x + (i as f32 - (logos.len() - 1) as f32 / 2.) * 40. - 10.,
-                        y + lift(t, i) - 10.,
-                    ]);
-                    panel = panel.child(
-                        div()
-                            .absolute()
-                            .left(at.x)
-                            .top(at.y)
-                            .size(px(20. * fit.scale))
-                            .opacity(fade(t, delay + i as f32 * 0.12, 0.8))
-                            .child(
-                                img(illustration::source(src, dark))
-                                    .size_full()
-                                    .object_fit(ObjectFit::Contain),
-                            ),
+fn reply(frame: &Entity<WebFrame>, event: &str, message: Option<&str>, cx: &App) {
+    let data = serde_json::json!({"event":event,"message":message});
+    frame
+        .read(cx)
+        .evaluate(&format!("window.introReply({data})"));
+}
+
+pub(super) fn create(
+    preview: bool,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Entity<WebFrame> {
+    let (tx, rx) = async_channel::bounded(32);
+    let dark = cx.palette().dark;
+    let zh = crate::localization::current_id().code().starts_with("zh");
+    let page = content(Ipc(tx), dark, preview, zh, cx.reduce_motion());
+    let mut frame = WebFrame::new(Some(page), dark);
+    frame.set_pinned(true);
+    let shell = cx.weak_entity();
+    frame.set_fallback_actions(vec![WebFallbackAction::custom(
+        "intro-continue",
+        "ade.onboarding.getStarted",
+        move |w, cx| {
+            let _ = shell.update(cx, |s, cx| s.finish_intro(w, cx));
+        },
+    )]);
+    let frame = cx.new(|_| frame);
+    let id = frame.entity_id();
+    // Never let a delayed callback from an earlier replay finish a new scene.
+    cx.spawn_in(window, async move |this, cx| {
+        while let Ok(body) = rx.recv().await {
+            if this
+                .update_in(cx, |s, w, cx| s.intro_message(id, &body, w, cx))
+                .is_err()
+            {
+                break;
+            }
+        }
+    })
+    .detach();
+    frame
+}
+
+impl Shell {
+    pub(in crate::app) fn intro_message(
+        &mut self,
+        id: EntityId,
+        body: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let super::Intro::Playing {
+            board,
+            preview,
+            login,
+        } = &self.intro
+        else {
+            return;
+        };
+        if board.entity_id() != id || body.len() > 4096 {
+            return;
+        }
+        let Ok(msg) = serde_json::from_str::<Message>(body) else {
+            return;
+        };
+        if login.is_some() {
+            return;
+        }
+        let board = board.clone();
+        let preview = *preview;
+        match msg {
+            Message::Finish => self.finish_intro(w, cx),
+            Message::Create { draft: d } => {
+                use crate::features::{cloud, flags};
+                if !account::has_account(cx) {
+                    return reply(
+                        &board,
+                        "error",
+                        Some(crate::localization::t("cloud.auth.signInRequired")),
+                        cx,
+                    );
+                }
+                if !flags::cloud_setup_visible(cx) || !flags::cloud_enabled(&self.prefs.store, cx) {
+                    return reply(
+                        &board,
+                        "error",
+                        Some(crate::localization::t(
+                            "onboarding.error.cloudCreationUnavailable",
+                        )),
+                        cx,
+                    );
+                }
+                if d.workspace.as_deref()
+                    != cloud::creation_organization(cx).map(|org| org.id.as_str())
+                {
+                    return reply(&board, "workspaceChanged", None, cx);
+                }
+                if d.emails.len() > 3 || d.name.trim().is_empty() || d.name.chars().count() > 24 {
+                    return reply(&board, "invalidDraft", None, cx);
+                }
+                if !d.emails.is_empty() && d.workspace.is_none() {
+                    return reply(
+                        &board,
+                        "error",
+                        Some(crate::localization::t("ade.newMachine.noSpaceAvailable")),
+                        cx,
+                    );
+                }
+                self.finish_intro(w, cx);
+                self.open_new_cloud_machine(w, cx);
+                self.agent.new_machine.update(cx, |m, cx| {
+                    m.prefill_intro(
+                        &d.shape,
+                        &d.color,
+                        &d.name,
+                        &d.emails,
+                        d.workspace.as_deref(),
+                        w,
+                        cx,
+                    )
+                });
+            }
+            Message::Ready => {
+                if cfg!(debug_assertions) {
+                    eprintln!(
+                        "ADE onboarding v3.1 ready (replay={preview}, account broker={})",
+                        account::broker(cx).is_some()
                     );
                 }
             }
-            // Reserve the same geometry from frame zero. Only mount the
-            // action once it is visible, so early clicks cannot skip the art.
-            if opacity > 0. {
-                let center = f32::from(fit.point([480., 780.]).y).min(h - 34.);
-                panel = panel.child(
-                    div()
-                        .absolute()
-                        .top(px(center - 20.))
-                        .left_0()
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .opacity(opacity)
-                        .child(
-                            Button::new("ade-get-started")
-                                .debug_selector(|| "ade-get-started".into())
-                                .variant(ButtonVariant::Solid)
-                                .label(crate::localization::t("ade.onboarding.getStarted"))
-                                .h(px(40.))
-                                .min_w(px(148.))
-                                .on_click(start),
-                        ),
-                );
+            Message::Failed => {
+                eprintln!("ADE onboarding renderer unavailable");
+                self.intro = super::Intro::Done;
+                cx.notify();
             }
-            panel.into_any_element()
+            Message::Restart if cfg!(debug_assertions) => self.intro.play(preview, w, cx),
+            Message::Status => {
+                let data = status(cx);
+                board
+                    .read(cx)
+                    .evaluate(&format!("window.applyStatus({data})"));
+            }
+            Message::Refresh => {
+                local_agents::installation_store(cx).update(cx, |s, cx| s.refresh(cx));
+                reply(&board, "requested", None, cx);
+            }
+            Message::PrepareCloud => {
+                use crate::features::{cloud, flags};
+                if account::has_account(cx)
+                    && flags::cloud_setup_visible(cx)
+                    && flags::cloud_enabled(&self.prefs.store, cx)
+                {
+                    cloud::global_machines(cx).update(cx, |m, cx| m.ensure(true, true, false, cx));
+                }
+            }
+            Message::Discover => computers::discover(&self.prefs.store, true, cx),
+            Message::Install { id } => self.intro_install(&id, board, w, cx),
+            Message::Agent { id } => {
+                if !PRODUCTS.contains(&id.as_str()) {
+                    return;
+                }
+                let inventory = local_agents::installation_store(cx).read(cx).inventory();
+                let Some(agent) = inventory.installations.iter().find(|a| a.id == id) else {
+                    return reply(&board, "missing", None, cx);
+                };
+                let runtime = local_agents::agent_chat_runtime_id(agent);
+                if local_agents::agent_model_book(cx)
+                    .read(cx)
+                    .needs_sign_in(&runtime)
+                    && let Some(args) = local_agents::sign_in_args(agent.id)
+                {
+                    let term = cx.new(|cx| {
+                        crate::features::terminal::TerminalView::new(
+                            crate::platform::paths::home_dir(),
+                            agent.id,
+                            args,
+                            w,
+                            cx,
+                        )
+                    });
+                    term.read(cx).focus_handle(cx).focus(w, cx);
+                    if let super::Intro::Playing { login, .. } = &mut self.intro {
+                        *login = Some((runtime, term));
+                    }
+                    cx.notify();
+                } else {
+                    self.agent
+                        .launcher
+                        .update(cx, |l, cx| l.check_intro_runtime(runtime, cx));
+                    reply(&board, "checking", None, cx);
+                }
+            }
+            Message::SignIn | Message::SignUp => {
+                let accepted = account::unavailable(cx).is_none()
+                    && if matches!(msg, Message::SignUp) {
+                        account::sign_up(cx)
+                    } else {
+                        account::sign_in_or_reopen(cx)
+                    };
+                if accepted || account::has_account(cx) {
+                    reply(&board, "requested", None, cx);
+                } else {
+                    reply(&board, "refused", login_error(cx), cx);
+                }
+            }
+            Message::Copy => {
+                cx.write_to_clipboard(ClipboardItem::new_string(
+                    "https://www.puppyone.ai/download".into(),
+                ));
+                reply(&board, "copied", None, cx);
+            }
+            Message::Restart => (),
+        }
+    }
+
+    pub(in crate::app) fn close_intro_login(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let super::Intro::Playing { login, .. } = &mut self.intro
+            && let Some((runtime, _)) = login.take()
+        {
+            self.frame.focus.focus(w, cx);
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.check_intro_runtime(runtime, cx));
+            cx.notify();
+        }
+    }
+
+    fn intro_install(
+        &mut self,
+        id: &str,
+        board: Entity<WebFrame>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !PRODUCTS.contains(&id) {
+            return;
+        }
+        let Some(route) =
+            setup::route(id).filter(|r| r.chat && r.platforms.contains(&setup::platform()))
+        else {
+            return reply(&board, "missing", None, cx);
+        };
+        let store = local_agents::activation_store(cx);
+        if let Some(o) = store
+            .read(cx)
+            .snapshot
+            .operations
+            .iter()
+            .find(|o| o.setup_id == id && o.status.active())
+        {
+            if o.status == InstallStatus::SetupRequired {
+                local_agents::recheck_install(o.operation_id.clone(), cx);
+            }
+            return reply(&board, "checking", None, cx);
+        }
+        if route.recipe(setup::platform(), setup::arch()).is_none() {
+            cx.open_url(route.guide_url);
+            return reply(&board, "guide", None, cx);
+        }
+        let task = local_agents::start_install(
+            crate::features::agent_presence::owner(w),
+            route.id.into(),
+            setup::Surface::Chat,
+            cx,
+        );
+        let weak = board.downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = task.await;
+            let _ = cx.update(|cx| {
+                if let Some(board) = weak.upgrade() {
+                    match result {
+                        Ok(()) => reply(&board, "installing", None, cx),
+                        Err(e) => reply(
+                            &board,
+                            "error",
+                            Some(crate::localization::t(&format!(
+                                "settings.activation.error.{}",
+                                e.key()
+                            ))),
+                            cx,
+                        ),
+                    }
+                }
+            });
         })
-        .size_full()
+        .detach();
     }
 }
 
