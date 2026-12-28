@@ -13,6 +13,7 @@ export interface PersonalComputerRow {
   /** An outage cannot authorize a new channel or invalidate an established one. */
   catalogStale?: boolean;
   screenControlDisabled?: boolean;
+  commandsEnabled?: boolean;
   screenDisabled?: boolean;
   folders: { id: string; revision?: string; name: string; writable: boolean; terminal: boolean; home?: boolean; agent?: boolean }[];
 }

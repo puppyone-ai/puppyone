@@ -537,6 +537,57 @@ fn check_usage(usage: &Usage) -> Result<()> {
             && usage.storage.percent.is_none_or(|p| p <= 100),
     )
 }
+
+// Browser and native clients validate the same read-only billing responses.
+impl Catalog {
+    pub fn from_response(response: Value) -> Result<Self> {
+        let raw = payload(response);
+        let catalog: Catalog = decode(raw.clone())?;
+        check_catalog_additions(&raw, &catalog)?;
+        let mut ids = std::collections::HashSet::new();
+        if catalog.schema_version.split('.').next() != Some("1")
+            || catalog.plans.is_empty()
+            || !catalog.plans.iter().all(|p| ids.insert(p.id.clone()))
+        {
+            return Err(Error::Invalid("billing"));
+        }
+        Ok(catalog)
+    }
+}
+
+impl Access {
+    pub fn from_response(org: &str, response: Value) -> Result<Self> {
+        let access: Access = decode(response)?;
+        if access.org_id != org
+            || !filled(&access.user_id)
+            || !filled(&access.role)
+            || access.can_manage_billing != (access.role == "owner")
+        {
+            return Err(Error::Invalid("billing"));
+        }
+        Ok(access)
+    }
+}
+
+impl Summary {
+    pub fn from_response(org: &str, response: Value) -> Result<Self> {
+        let summary: Summary = decode(response)?;
+        if summary.org_id != org {
+            return Err(Error::Invalid("billing"));
+        }
+        check_summary_additions(&summary)?;
+        Ok(summary)
+    }
+}
+
+impl Usage {
+    pub fn from_response(response: Value) -> Result<Self> {
+        let usage: Usage = decode(response)?;
+        check_usage(&usage)?;
+        Ok(usage)
+    }
+}
+
 /// `quote.effective`, when the server states it.
 fn check_quote(quote: &Quote) -> Result<()> {
     check(
@@ -587,44 +638,20 @@ impl Client {
     }
     /// `validateDesktopBillingCatalog`: a supported schema with unique plans.
     pub fn catalog(&self) -> Result<Catalog> {
-        let raw = payload(self.send(Method::GET, "/billing/catalog".into(), None, None)?);
-        let catalog: Catalog = decode(raw.clone())?;
-        check_catalog_additions(&raw, &catalog)?;
-        let mut ids = std::collections::HashSet::new();
-        if catalog.schema_version.split('.').next() != Some("1")
-            || catalog.plans.is_empty()
-            || !catalog.plans.iter().all(|p| ids.insert(p.id.clone()))
-        {
-            return Err(Error::Invalid("billing"));
-        }
-        Ok(catalog)
+        Catalog::from_response(self.send(Method::GET, "/billing/catalog".into(), None, None)?)
     }
     pub(crate) fn access(&self, org: &str) -> Result<Access> {
         let path = format!("/organizations/{}/access", segment(org)?);
-        let access: Access = decode(self.send(Method::GET, path, None, None)?)?;
-        if access.org_id != org
-            || !filled(&access.user_id)
-            || !filled(&access.role)
-            || access.can_manage_billing != (access.role == "owner")
-        {
-            return Err(Error::Invalid("billing"));
-        }
-        Ok(access)
+        Access::from_response(org, self.send(Method::GET, path, None, None)?)
     }
     pub(crate) fn summary(&self, org: &str) -> Result<Summary> {
-        let summary: Summary =
-            decode(self.send(Method::GET, Self::path(org, "summary")?, None, None)?)?;
-        if summary.org_id != org {
-            return Err(Error::Invalid("billing"));
-        }
-        check_summary_additions(&summary)?;
-        Ok(summary)
+        Summary::from_response(
+            org,
+            self.send(Method::GET, Self::path(org, "summary")?, None, None)?,
+        )
     }
     pub(crate) fn usage(&self, org: &str) -> Result<Usage> {
-        let usage: Usage =
-            decode(self.send(Method::GET, Self::path(org, "usage")?, None, None)?)?;
-        check_usage(&usage)?;
-        Ok(usage)
+        Usage::from_response(self.send(Method::GET, Self::path(org, "usage")?, None, None)?)
     }
     /// Legacy subscriptions are cancellation-only. Never open a checkout.
     pub(crate) fn change_add_on(
