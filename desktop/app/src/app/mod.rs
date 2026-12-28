@@ -240,6 +240,9 @@ impl Shell {
                 cx,
             )
         });
+        agent
+            .sidebar
+            .update(cx, |left, cx| left.observe_devices(&sidebar, cx));
         let sidebar_catalog = cloud.read(cx).catalog.clone();
         agent
             .sessions

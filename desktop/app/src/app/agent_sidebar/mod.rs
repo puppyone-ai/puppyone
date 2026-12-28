@@ -215,6 +215,7 @@ pub(super) struct AgentSidebar {
     picker_slots: std::cell::Cell<Option<rail::PickerSlots>>,
     overview: bool,
     overview_chat_open: bool,
+    local_phone: bool,
     sessions: Entity<Sessions>,
     catalog: Entity<CloudCatalog>,
     preferences: Entity<PreferencesStore>,
@@ -273,6 +274,21 @@ pub(super) struct AgentSidebar {
 }
 
 impl AgentSidebar {
+    pub(super) fn observe_devices(
+        &mut self,
+        sidebar: &Entity<super::right_sidebar::RightSidebar>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.observe(sidebar, |s, sb, cx| {
+            let attached = sb.read(cx).has_local_phone(cx);
+            if s.local_phone != attached {
+                s.local_phone = attached;
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+
     pub fn new(
         sessions: Entity<Sessions>,
         catalog: Entity<CloudCatalog>,
@@ -347,6 +363,7 @@ impl AgentSidebar {
             picker_slots: Default::default(),
             overview: false,
             overview_chat_open: false,
+            local_phone: false,
             sessions,
             catalog,
             preferences,

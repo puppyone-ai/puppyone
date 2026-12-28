@@ -4,6 +4,9 @@
 use super::*;
 use core::prelude::v1::test;
 
+#[cfg(target_os = "macos")]
+#[path = "iphone_drawer.rs"]
+mod iphone_drawer;
 #[path = "recent_groups.rs"]
 mod recent_groups;
 #[path = "window_panels.rs"]
@@ -1142,7 +1145,17 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         .expect("trailing computer toggle");
     let files_bounds = cx.debug_bounds("inspector-tab-files").expect("Files tab");
     assert!(cx.debug_bounds("inspector-tab-screen").is_none());
-    assert!(drawer_tab_fill(cx, files_bounds).is_some());
+    let device = cx.debug_bounds("inspector-device-computer").unwrap();
+    let resources = cx.debug_bounds("inspector-resource-row").unwrap();
+    assert!(drawer_tab_fill(cx, device).is_some());
+    assert!(
+        files_bounds.contains(
+            &cx.debug_bounds("inspector-selected-resource")
+                .unwrap()
+                .center()
+        )
+    );
+    assert!(drawer_tab_fill(cx, files_bounds).is_none());
     let more_bounds = cx
         .debug_bounds("inspector-computer-more")
         .expect("Computer actions overflow button");
@@ -1150,15 +1163,25 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         .debug_bounds("ade-files-search-toggle")
         .expect("Files search");
     assert!(
-        files_bounds.left() - header_bounds.left() <= px(12.)
-            && files_bounds.right() < search.left()
-            && search.right() <= more_bounds.left()
+        header_bounds.contains(&device.center())
+            && device.right() < more_bounds.left()
             && more_bounds.right() <= computer_bounds.left()
             && header_bounds.right() - computer_bounds.right() <= px(12.),
-        "Files leads, followed by search, overflow and the computer toggle"
+        "row 1 keeps the device, overflow and collapse button together"
     );
     assert_eq!(computer_bounds.size.width, computer_bounds.size.height);
-    assert_eq!(search.center().y, header_bounds.center().y);
+    let back = cx.debug_bounds("ade-files-nav-back").unwrap();
+    let forward = cx.debug_bounds("ade-files-nav-forward").unwrap();
+    assert!(resources.top() >= header_bounds.bottom());
+    assert!(files_bounds.left() - resources.left() <= px(12.));
+    assert!(
+        files_bounds.right() < back.left()
+            && back.right() <= forward.left()
+            && forward.right() <= search.left()
+    );
+    for item in [files_bounds, back, forward, search] {
+        assert!((item.center().y - resources.center().y).abs() <= px(0.5));
+    }
     assert!(
         cx.debug_bounds("inspector-tab-changes").is_none()
             && cx.debug_bounds("inspector-tab-settings").is_none()
@@ -1958,10 +1981,7 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     assert!(right_open(cx), "clicking toggle-right-sidebar expands right sidebar");
     assert!(cx.debug_bounds("inspector-drawer-header").is_some());
 
-    // Open in headerless mode: no collapse button sits outside the right drawer;
-    // instead, the trailing computer button inside the drawer shows the
-    // computer logo at rest, morphs its logo into the collapse button on hover,
-    // and collapses the drawer on click.
+    // Row 1 always keeps a separate device switch and collapse button.
     let open_header = cx
         .debug_bounds("inspector-drawer-header")
         .expect("open right sidebar renders inspector header");
@@ -1994,11 +2014,14 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     assert_eq!(open_header.top(), drawer_top);
     cx.simulate_mouse_move(point(px(640.), px(200.)), None, Modifiers::none());
     draw(cx);
+    let computer_mark = cx.debug_bounds("inspector-device-computer-mark").unwrap();
+    let device = cx.debug_bounds("inspector-device-computer").unwrap();
+    assert!(device.contains(&computer_mark.center()));
     assert!(
-        cx.debug_bounds("inspector-computer-mark").is_some()
-            && cx.debug_bounds("inspector-computer-collapse-icon").is_none(),
-        "resting computer chip displays the computer logo before hover"
+        cx.debug_bounds("inspector-computer-collapse-icon")
+            .is_some()
     );
+    let resources = cx.debug_bounds("inspector-resource-row").unwrap();
     let files_tab_bounds = cx
         .debug_bounds("inspector-tab-files")
         .expect("Files tab renders inside open inspector header");
@@ -2031,27 +2054,25 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     for control in [closed_toggle, add] {
         assert!((local.center().y - control.center().y).abs() <= px(0.5));
     }
-    for control in [computer_chip, files_tab_bounds] {
+    for control in [device, computer_chip, more_btn_bounds] {
         assert!((local.center().y + drawer_top - control.center().y).abs() <= px(0.5));
     }
+    assert!(open_header.bottom() <= resources.top());
+    assert!(resources.contains(&files_tab_bounds.center()));
 
-    // Hovering over the computer button morphs its logo into the collapse button.
-    cx.simulate_mouse_move(computer_chip.center(), None, Modifiers::none());
-    draw(cx);
-    assert!(
-        cx.debug_bounds("inspector-computer-collapse-icon").is_some()
-            && cx.debug_bounds("inspector-computer-mark").is_none(),
-        "hovering the computer chip morphs its logo into the collapse button"
-    );
-
-    // Moving away restores the computer logo.
-    cx.simulate_mouse_move(files_tab_bounds.center(), None, Modifiers::none());
-    draw(cx);
-    assert!(
-        cx.debug_bounds("inspector-computer-mark").is_some()
-            && cx.debug_bounds("inspector-computer-collapse-icon").is_none(),
-        "unhovering the computer chip restores the computer logo"
-    );
+    // The device identity stays visible while hovering the collapse button.
+    for control in [computer_chip, files_tab_bounds] {
+        cx.simulate_mouse_move(control.center(), None, Modifiers::none());
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("inspector-device-computer-mark"),
+            Some(computer_mark)
+        );
+        assert!(
+            cx.debug_bounds("inspector-computer-collapse-icon")
+                .is_some()
+        );
+    }
 
     // Hovering and clicking the computer chip collapses the right sidebar and
     // restores the collapsed computer-logo trigger.
@@ -2118,9 +2139,11 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         "Header hides the external toggle while the right drawer is open"
     );
     assert!(
-        cx.debug_bounds("inspector-computer-mark").is_some()
-            && cx.debug_bounds("inspector-computer-collapse-icon").is_none(),
-        "reopening clears any prior hover state on the computer chip"
+        cx.debug_bounds("inspector-device-computer-mark").is_some()
+            && cx
+                .debug_bounds("inspector-computer-collapse-icon")
+                .is_some(),
+        "the device and the collapse button both return on reopening"
     );
 
     let header_mode_chip = cx

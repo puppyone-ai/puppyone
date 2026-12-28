@@ -42,6 +42,7 @@ pub struct ComputerMark {
     color: u32,
     size: f32,
     busy: bool,
+    attached_phone: bool,
     still: bool,
     anim_id: Option<SharedString>,
     ink_override: Option<(Rgba, bool)>,
@@ -54,6 +55,7 @@ impl ComputerMark {
             color,
             size: 16.,
             busy: false,
+            attached_phone: false,
             still: false,
             anim_id: None,
             ink_override: None,
@@ -73,6 +75,12 @@ impl ComputerMark {
     /// placing the icon directly on a patterned livery banner without a pill).
     pub fn ink(mut self, color: Rgba, on_dark: bool) -> Self {
         self.ink_override = Some((color, on_dark));
+        self
+    }
+
+    /// Keep the original silhouette and cut a corner out for an attached phone.
+    pub fn attached_phone(mut self, attached: bool) -> Self {
+        self.attached_phone = attached;
         self
     }
 
@@ -582,8 +590,29 @@ impl RenderOnce for ComputerMark {
         let art = canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
-                for layer in build_shape_layers(shape, bounds.origin, scale, body_color, dark) {
-                    layer.paint(window);
+                let paint_computer = |window: &mut Window| {
+                    for layer in build_shape_layers(shape, bounds.origin, scale, body_color, dark) {
+                        layer.paint(window);
+                    }
+                };
+                if !self.attached_phone {
+                    paint_computer(window);
+                    return;
+                }
+                // Two disjoint clips make a transparent notch on every themed
+                // surface without guessing the selected or hovered background.
+                for (x, y, w, h) in [(0., 0., 24., 9.6), (0., 9.6, 15.4, 14.4)] {
+                    let clip = Bounds::new(
+                        map_pt(bounds.origin, scale, x, y),
+                        gpui::size(px(w * scale), px(h * scale)),
+                    );
+                    window.with_content_mask(Some(ContentMask { bounds: clip }), paint_computer);
+                }
+                let mut phone = even_odd_builder();
+                push_rounded_rect(&mut phone, bounds.origin, scale, 17.2, 11.4, 8.4, 13.4, 2.);
+                push_rounded_rect(&mut phone, bounds.origin, scale, 18.8, 13.2, 5.2, 8.6, 0.5);
+                if let Ok(path) = phone.build() {
+                    window.paint_path(path, body_color);
                 }
             },
         )
