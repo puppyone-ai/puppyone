@@ -377,7 +377,11 @@ fn permission_picker_moves_to_the_reply_footer_and_changes_only_future_submits(
         permission::UNTRUSTED.into(),
         permission::NEVER.into(),
     ];
-    let (chat, cx) = setup_on(cx, MachineCapabilities::remote_host(vec![provider]), None);
+    let (chat, cx) = setup_on(
+        cx,
+        MachineCapabilities::remote_computer(vec![provider]),
+        None,
+    );
     cx.simulate_input("First");
     click(cx, "agent-permission");
     assert!(cx.debug_bounds("agent-unified-model-0").is_none());
@@ -501,7 +505,7 @@ fn choosing_a_model_and_effort_changes_the_actual_next_turn(cx: &mut TestAppCont
 #[gpui::test]
 fn a_single_remote_agent_still_allows_model_and_effort_selection(cx: &mut TestAppContext) {
     let provider = models().providers.remove(0);
-    check_model_and_effort(cx, MachineCapabilities::remote_host(vec![provider]));
+    check_model_and_effort(cx, MachineCapabilities::remote_computer(vec![provider]));
 }
 
 fn check_model_and_effort(cx: &mut TestAppContext, caps: MachineCapabilities) {
@@ -560,7 +564,7 @@ fn split(cx: &mut TestAppContext) -> ([Chat; 2], &mut VisualTestContext) {
                 MachineCapabilities::local(vec![], false, true),
                 permissions(1),
             ),
-            (MachineCapabilities::remote_host(vec![]), questions(1)),
+            (MachineCapabilities::remote_computer(vec![]), questions(1)),
         ] {
             run.session_id = format!("session-{}", chats.len());
             let sid = run.session_id.clone();

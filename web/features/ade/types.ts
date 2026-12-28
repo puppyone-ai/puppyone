@@ -1,8 +1,10 @@
+import type { WorkbenchMemberPresence } from '@/client/application/cloudComputers/types';
+export type { ComputeState, SandboxFeatureInfo, WorkbenchSandboxInfo, WorkbenchMemberPresence } from '@/client/application/cloudComputers/types';
 import type { LiveryFamily, LiveryStarMember } from './livery/liveryEngine';
-import type { AgentRun, AgentSession, CloudImageAttachment, SessionVisibility } from '@/features/agent/runtime/types';
+import type { AgentRun, AgentSession, CloudImageAttachment, SessionVisibility } from '@/client/application/agent/types';
 import type { AdeFilesViewMode } from '@/lib/workspacePreferences';
-import type { ProjectInfo } from '@/lib/projectsApi';
-import type { CliProviderId } from './byo/api';
+import type { ProjectInfo } from '@/client/application/projects/catalog';
+import type { CliProviderId } from '@/client/application/cloudComputers/cli';
 
 export type ComputerShape =
   | 'macbook'
@@ -91,12 +93,6 @@ export interface MachineSummary {
   unread: number;
 }
 
-export type ComputeState =
-  | { status: 'cold' }
-  | { status: 'connecting'; generation: number; detail: string }
-  | { status: 'live'; workbenchId: string; generation: string }
-  | { status: 'failed'; message: string; code?: string; retryable?: boolean };
-
 export type RightDrawerSurface =
   | 'files'
   | 'preview'
@@ -105,24 +101,6 @@ export type RightDrawerSurface =
   | 'access'
   | 'settings'
   | 'browser';
-
-export interface SandboxFeatureInfo {
-  id: string;
-  surface?: string | null;
-  transport?: string | null;
-  installed: boolean;
-  enabled: boolean;
-  reason?: string | null;
-  preview?: boolean;
-}
-
-export interface WorkbenchSandboxInfo {
-  profile?: string | null;
-  next_profile?: string | null;
-  desktop_entitled?: boolean;
-  settings?: Record<string, boolean>;
-  features: SandboxFeatureInfo[];
-}
 
 export type SettingsSubview = 'overview' | 'appearance';
 
@@ -144,19 +122,6 @@ export interface ActiveContext {
   projectId: string | null;
   cardId: string | null;
   focusedSessionId: string | null;
-}
-
-export interface WorkbenchMemberPresence {
-  user_id: string;
-  display_name?: string | null;
-  email?: string | null;
-  avatar_url?: string | null;
-  here: boolean;
-  working: boolean;
-  active_agent?: string | null;
-  doing?: string | null;
-  active_path?: string | null;
-  last_seen_at?: string | null;
 }
 
 export interface MachinePresence {

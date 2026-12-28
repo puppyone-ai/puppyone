@@ -2,7 +2,7 @@
 
 import type { MarkdownViewMode } from '@/components/editors/markdown';
 import { useCommitUpdates } from '@/contexts/VersionWebSocketContext';
-import { readFile } from '@/lib/contentTreeApi';
+import { readFile } from '@/client/application/repository/published';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 import { isTextLikeCategory, resolveFormat, UNKNOWN_FORMAT } from '@/lib/fileFormats';
 import { isFolderType } from '@/lib/nodeTypeConfig';

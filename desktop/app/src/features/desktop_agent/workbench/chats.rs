@@ -1,5 +1,5 @@
 //! The Agent chat contribution's window state (`projectAgentControllers.ts`
-//! and `lazy.ts`'s preparation): this window's Channel 1 Host link, each open
+//! and `lazy.ts`'s preparation): this window's Channel 1 Server link, each open
 //! project's history source, and the routing every open chat follows. The
 //! hosted Agent's chats are the Cloud feature's.
 use crate::agent::contract::dto::{PromptMention, RuntimeInspection};
@@ -11,12 +11,12 @@ use crate::features::chat_session::{
     HistoryTarget as AuxiliaryWorkbenchHistoryTarget, computers::LauncherSubmission, UnifiedChatConversation,
     UnifiedChatItem, parse_agent_chat_history_target,
 };
-use crate::features::hosts::LocalHostEndpoint;
+use crate::features::computers::LocalServerEndpoint;
 use crate::features::local_agents::hidden_agent_chat_runtime_ids;
-use crate::features::session_ports::{HostClient, HostHistorySource};
+use crate::features::session_ports::{AgentClient, ServerHistorySource};
 use crate::features::settings::{AgentRoutingPreferences, PreferencesStore};
 #[cfg(any(test, feature = "dev-capture"))]
-use crate::workspace::hosts::agent_session::Channel1Handler;
+use po_client::server_access::agent_session::Channel1Handler;
 use futures_util::future::LocalBoxFuture;
 use gpui::{App, AppContext as _, Entity, WeakEntity, Window};
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Where this window's Channel 1 Host lives: in the PuppyOne Host process
+/// Where this window's Channel 1 Server lives: in the PuppyOne Server process
 /// behind the local Channel 1 Unix socket (`channel1.sock`), shared by every
 /// window, where turns outlive the window; in this process only for tests and
 /// development captures.
@@ -32,17 +32,17 @@ use std::sync::Arc;
 enum WindowLink {
     #[cfg(any(test, feature = "dev-capture"))]
     InProcess(Arc<dyn Channel1Handler>),
-    Host(LocalHostEndpoint),
+    Server(LocalServerEndpoint),
 }
 
 impl WindowLink {
-    fn client_for_root(&self, root: &Path) -> HostClient {
-        let folder_id = root.to_string_lossy().into_owned();
+    fn client_for_root(&self, root: &Path) -> AgentClient {
         match self {
             #[cfg(any(test, feature = "dev-capture"))]
             Self::InProcess(service) => {
                 let root_buf = root.to_path_buf();
-                HostClient::duplex_service(
+                let folder_id = root.to_string_lossy().into_owned();
+                AgentClient::duplex_service(
                     service.clone(),
                     folder_id.clone(),
                     Arc::new(move |_| Some(root_buf.clone())),
@@ -50,32 +50,28 @@ impl WindowLink {
                     Some(folder_id),
                 )
             }
-            Self::Host(endpoint) => HostClient::local_socket(
-                endpoint.data_dir.clone(),
-                folder_id,
-                Some(endpoint.host_version.clone()),
-            ),
+            Self::Server(endpoint) => endpoint.agent_client(root),
         }
     }
 }
 
-/// This window's link to the local Host: the Channel 1 Unix socket (a window
+/// This window's link to the local Server: the Channel 1 Unix socket (a window
 /// never starts an engine of its own), or this process's in-process Channel 1
 /// service in tests and captures.
 fn engine_link(cx: &mut App) -> Result<WindowLink, String> {
     #[cfg(any(test, feature = "dev-capture"))]
-    if crate::features::hosts::engine_in_process() {
+    if crate::features::computers::engine_in_process() {
         let service = crate::features::session_ports::in_process_channel1_service(cx)?;
         return Ok(WindowLink::InProcess(service));
     }
-    let endpoint = crate::features::hosts::connect_host_window(cx)?;
-    Ok(WindowLink::Host(endpoint))
+    let endpoint = crate::features::computers::connect_server_window(cx)?;
+    Ok(WindowLink::Server(endpoint))
 }
 
 /// Project-scoped Channel 1 client and conversation history source.
 struct ProjectAgents {
-    client: HostClient,
-    history: HostHistorySource,
+    client: AgentClient,
+    history: ServerHistorySource,
 }
 
 /// A saved conversation being opened for a launcher tab
@@ -83,7 +79,7 @@ struct ProjectAgents {
 /// its session opened.
 pub struct SavedChat {
     root: PathBuf,
-    client: HostClient,
+    client: AgentClient,
     opening: Option<LocalBoxFuture<'static, Result<(), OpenFailure>>>,
 }
 
@@ -154,13 +150,13 @@ impl SavedChat {
 struct Reserve {
     root: PathBuf,
     runtime_id: String,
-    client: HostClient,
+    client: AgentClient,
     panel: Entity<UnifiedChatConversation>,
 }
 
 /// Builds the async tab-close hook releasing a local Channel 1 session port's
 /// live subscriptions.
-fn local_commit_close(client: HostClient) -> CommitCloseFn {
+fn local_commit_close(client: AgentClient) -> CommitCloseFn {
     Rc::new(move || {
         client.close_session();
         Box::pin(async { true })
@@ -299,8 +295,8 @@ impl AgentChats {
         Ok(link)
     }
 
-    /// Creates an isolated Channel 1 [`HostClient`] for a chat panel in `root`.
-    fn new_panel_client(&mut self, root: &Path, cx: &mut App) -> Result<HostClient, String> {
+    /// Creates an isolated Channel 1 [`AgentClient`] for a chat panel in `root`.
+    fn new_panel_client(&mut self, root: &Path, cx: &mut App) -> Result<AgentClient, String> {
         if !self.is_authorized_root(root) {
             return Err("This project is closing.".into());
         }
@@ -317,19 +313,19 @@ impl AgentChats {
             let link = self.window_link(cx)?;
             let client = link.client_for_root(root);
             let root_path = root.to_string_lossy().into_owned();
-            let history = HostHistorySource::new(client.clone(), root_path);
+            let history = ServerHistorySource::new(client.clone(), root_path);
             self.projects
                 .insert(root.to_path_buf(), ProjectAgents { client, history });
         }
         Ok(&self.projects[root])
     }
 
-    /// The chat over a Channel 1 [`HostClient`], wired to the window's routing
-    /// identically to a remote Host or cloud computer chat.
+    /// The chat over a Channel 1 [`AgentClient`], wired to the window's routing
+    /// identically to a remote Server or cloud computer chat.
     fn panel_for(
         &mut self,
         root: &Path,
-        client: HostClient,
+        client: AgentClient,
         document: Option<(String, Vec<PromptMention>)>,
         window: &mut Window,
         cx: &mut App,
@@ -353,21 +349,23 @@ impl AgentChats {
         self.panels.push((root.to_path_buf(), panel.downgrade()));
     }
 
-    /// An unbound link to the Host for this authorized local folder.
+    /// An unbound link to the Server for this authorized local folder.
     pub(crate) fn catalog_client(
         &mut self,
         root: &Path,
         cx: &mut App,
-    ) -> Result<HostClient, String> {
+    ) -> Result<AgentClient, String> {
         if !self.is_authorized_root(root) {
             return Err("This project is closing.".into());
         }
-        // HostLink has already connected. Avoid a second synchronous socket
+        // LocalServerConnection has already connected. Avoid a second synchronous socket
         // probe on the UI thread just to populate a model menu.
         let client = if let Some(project) = self.projects.get(root) {
             project.client.clone()
-        } else if crate::features::hosts::read_link(cx).is_some_and(|host| host.status.is_some()) {
-            WindowLink::Host(LocalHostEndpoint::expected()).client_for_root(root)
+        } else if crate::features::computers::read_link(cx)
+            .is_some_and(|host| host.status.is_some())
+        {
+            WindowLink::Server(LocalServerEndpoint::expected()).client_for_root(root)
         } else {
             self.project_agents(root, cx)?.client.clone()
         };
@@ -386,7 +384,7 @@ impl AgentChats {
         let client = self.catalog_client(root, cx)?;
         let runtime_id = runtime_id.to_owned();
         let (tx, rx) = tokio::sync::oneshot::channel();
-        crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
+        po_client::server_access::connections::runtime().spawn_blocking(move || {
             // Only this Agent is inspected: a model check never waits for
             // every other Agent on the computer.
             let result = client
@@ -470,7 +468,7 @@ impl AgentChats {
     }
 
     fn bind_chat(
-        client: &HostClient,
+        client: &AgentClient,
         runtime_id: &str,
         session_id: Option<String>,
     ) -> Result<(), String> {
@@ -585,7 +583,7 @@ impl AgentChats {
         let sid = payload.session_id;
         let rid = payload.runtime_id;
         let (tx, rx) = tokio::sync::oneshot::channel();
-        crate::workspace::hosts::remote::runtime().spawn_blocking(move || {
+        po_client::server_access::connections::runtime().spawn_blocking(move || {
             let outcome = loader
                 .open_saved_session(&sid, Some(&rid))
                 .map_err(|error| OpenFailure::from_port_error(&error));

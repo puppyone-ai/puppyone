@@ -3,8 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { useAgent, type SavedAgent } from '@/contexts/AgentContext';
-import { get } from '@/lib/apiClient';
-import { pauseAgent, resumeAgent } from '@/lib/agentApi';
+import { agentConfigurations } from '@/client/application/agentConfigurations';
+import { pauseAgent, resumeAgent } from '@/client/application/access/agents';
 import { PageLoading } from '@/components/loading';
 import { IconButton } from '@/components/ui/IconButton';
 import { CountBadge } from '@/components/ui/CountBadge';
@@ -187,7 +187,7 @@ export function AgentDetailView({ agent }: AgentDetailViewProps) {
   const fetchExecutions = () => {
     if (isScheduleAgent && agent.id) {
       setLoadingExecutions(true);
-      get<ExecutionLog[]>(`/agent-config/${agent.id}/executions?limit=10`)
+      agentConfigurations.executions<ExecutionLog[]>(agent.id)
         .then(res => {
           if (res && Array.isArray(res)) {
             setExecutions(res);

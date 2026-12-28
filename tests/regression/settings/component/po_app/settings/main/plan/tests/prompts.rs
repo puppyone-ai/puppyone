@@ -1,7 +1,7 @@
 //! Click through the same controller as the ADE surface, with no external payment.
 use super::*;
 use crate::features::settings::BillingIntent;
-use crate::workspace::machine::ConnectionTarget;
+use po_client::application::computers::ConnectionTarget;
 use std::{cell::Cell, rc::Rc};
 
 fn free() -> Value {
@@ -202,7 +202,7 @@ fn free_member_activation_shows_paid_plan_and_keeps_requested_quantity() {
 }
 fn set_machine_space(h: &mut BillingFixture, org: &str) {
     use crate::features::cloud::{CatalogState, global_catalog};
-    use crate::workspace::cloud::catalog::CloudEntry;
+    use po_client::cloud_access::catalog::CloudEntry;
     h.f.cx.update(|_, cx| {
         global_catalog(cx).update(cx, |catalog, cx| {
             catalog.state = CatalogState::Ready(vec![CloudEntry {

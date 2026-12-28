@@ -1,7 +1,7 @@
 'use client';
 
 import { Menu } from 'lucide-react';
-import { useWorkspaceActions, useWorkspaceNavigation } from '@/features/workspace/responsive';
+import { useWorkspaceActions, useWorkspaceNavigation } from '@/contexts/workspace/responsive';
 
 export function WorkspaceNavigationButton() {
   const projectsOpen = useWorkspaceNavigation(state => state.projectsOpen);

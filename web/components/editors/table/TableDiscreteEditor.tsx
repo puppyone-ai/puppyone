@@ -11,7 +11,7 @@ import { ContextMenuState } from './components/ContextMenu';
 import { NodeContextMenu } from './components/NodeContextMenu';
 import { TableResizeHeader } from './components/TableResizeHeader';
 import { VirtualRow } from './components/VirtualRow';
-import { McpToolPermissions } from '../../../lib/mcpApi';
+import { McpToolPermissions } from '@/client/application/access/mcp';
 import { FlatNode, JsonValue, ConfiguredAccessPoint } from './types';
 import {
   ROW_HEIGHT,

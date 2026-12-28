@@ -1,9 +1,9 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useProjectSession } from '@/features/workspace/session';
+import { useProjectSession } from '@/contexts/workspace/session';
 import { PageLoading } from '@/components/loading';
-import { useActiveFile } from '@/features/workspace/activeFile';
+import { useActiveFile } from '@/contexts/workspace/activeFile';
 
 const AgentWorkbench = dynamic(
   () => import('../workbench/AgentWorkbench').then(module => module.AgentWorkbench),

@@ -1,6 +1,5 @@
 export const workspaceKeys = {
   history: (projectId: string) => ['project-history', projectId] as const,
-  pendingConflicts: (projectId: string) => ['pending-conflicts', projectId] as const,
   tree: (projectId: string, path: string) => ['tree', projectId, path] as const,
   tools: (projectId: string, path: string) => ['tools-by-path', projectId, path] as const,
 };
@@ -18,7 +17,7 @@ export function changedFolders(paths: readonly string[]) {
 export function isCommitInvalidationKey(key: unknown, projectId: string, folders: ReadonlySet<string>) {
   if (!Array.isArray(key) || key[1] !== projectId) return false;
   if (key[0] === 'tree') return folders.has(key[2]);
-  return ['project-history', 'pending-conflicts', 'activity', 'table'].includes(key[0]);
+  return ['project-history', 'needs-action:risky-delete', 'activity', 'table'].includes(key[0]);
 }
 
 export const etlTaskKeys = {

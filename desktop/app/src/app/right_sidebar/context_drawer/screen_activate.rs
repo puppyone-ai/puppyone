@@ -8,8 +8,8 @@ use crate::{
         appearance::ActiveAppearance,
         components::{Button, ButtonVariant, Icon},
     },
-    workspace::cloud::sandbox::SandboxError,
 };
+use po_client::cloud_access::computers::sandbox::SandboxError;
 use gpui::{prelude::*, *};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 
@@ -20,7 +20,7 @@ impl ContextDrawer {
         let drawer_metrics = visuals::drawer();
         let t = cx.palette();
         let ty = theme::ty();
-        let screen = self.context.cloud_screen.read(cx);
+        let screen = self.context.machine_screen.read(cx);
         let has_target = screen.has_target();
         let activating = screen.is_installing_screen();
         let install_error = screen.last_install_error();

@@ -1,5 +1,6 @@
 'use client';
 
+import { mcpProxyUrl } from '@/client/application/access/links';
 import React, { useState } from 'react';
 import type { SavedAgent } from '@/components/AgentRail';
 
@@ -39,12 +40,9 @@ const TrashIcon = () => (
 export function McpConnectionView({ agent, onEdit, onDelete }: McpConnectionViewProps) {
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
-  const baseUrl = typeof window !== 'undefined'
-    ? (process.env.NEXT_PUBLIC_API_URL || window.location.origin)
-    : (process.env.NEXT_PUBLIC_API_URL || 'https://api.puppyone.com');
 
   const mcpUrl = agent.mcp_api_key
-    ? `${baseUrl}/api/v1/mcp/proxy`
+    ? mcpProxyUrl()
     : null;
 
   const handleCopy = async (text: string, field: string) => {

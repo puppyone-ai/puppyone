@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebAgentClient } from '@/features/agent/runtime/client';
+import { AgentClient } from '@/client/application/agent/client';
 import { AdeLibraryStore } from '@/features/ade/store/libraryStore';
 import { AdeMachinePool } from '@/features/ade/store/machinePool';
 import { eventResponse, makeRun } from './fixtures';
 
 const api = vi.hoisted(() => ({ raw: vi.fn(), stream: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({
+vi.mock('@/client/browser/http', () => ({
   apiRawRequest: api.raw,
   apiStreamRequest: api.stream,
 }));
@@ -23,7 +23,7 @@ describe('Web Host proxy end-to-end flow (step 17c)', () => {
   });
 
   it('submits a turn, receives streamed SSE reply, approves a tool call, and stops a turn via /projects/{id}/host/*', async () => {
-    const client = new WebAgentClient('project-1', 'puppyone-agent');
+    const client = new AgentClient('project-1', 'puppyone-agent');
     const waitingRun = makeRun({
       id: 'run-host-1',
       project_id: 'project-1',
@@ -160,7 +160,7 @@ describe('Web Host proxy end-to-end flow (step 17c)', () => {
 
   it('lists and opens historical sessions from a sleeping cloud computer via read-only events without waking', async () => {
     api.raw.mockImplementation(async (path: string) => {
-      if (path.startsWith('/api/v1/agent-config/')) {
+      if (path.startsWith('/api/v1/agent-config?')) {
         return { code: 0, data: [{ id: 'agent-1', is_default: true }] };
       }
       if (path === '/api/v1/projects/project-1/host/sessions?limit=200') {

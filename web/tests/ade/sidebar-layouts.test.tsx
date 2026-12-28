@@ -1,5 +1,6 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { render } from './renderWithDeployment';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import {
@@ -40,9 +41,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'dark', setTheme: vi.fn() }) }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({
+vi.mock('@/contexts/AccountProvider', () => ({
   useAuth: () => ({
-    session: { access_token: 'tok-1', user: { id: 'user-1', email: 'dev@puppyone.ai', user_metadata: { name: 'Dev' } } },
+    session: { revision: 1, user: { id: 'user-1', email: 'dev@puppyone.ai', user_metadata: { name: 'Dev' } } },
     userId: 'user-1',
     isAuthReady: true,
   }),
@@ -63,8 +64,8 @@ vi.mock('@/lib/hooks/useData', () => ({
   refreshAllContentNodes: vi.fn(),
   refreshProjectHistory: vi.fn(),
 }));
-vi.mock('@/lib/apiClient', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/lib/apiClient')>();
+vi.mock('@/client/browser/http', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/client/browser/http')>();
   return { ...actual, apiRawRequest: mocks.apiRaw, apiStreamRequest: vi.fn() };
 });
 vi.mock('@/components/UserMenuPanel', () => ({ default: () => null }));
@@ -101,7 +102,7 @@ describe('ADE sidebar layouts follow the desktop', () => {
     window.localStorage.clear();
     mocks.apiRaw.mockReset();
     mocks.apiRaw.mockImplementation(async (endpoint: string) => {
-      if (endpoint.includes('/api/v1/agent-config/')) return { code: 0, data: [] };
+      if (endpoint.includes('/api/v1/agent-config?')) return { code: 0, data: [] };
       if (endpoint.includes('/host/sessions')) return [];
       throw Object.assign(new Error('Not Found'), { status: 404 });
     });
@@ -211,7 +212,7 @@ describe('web chrome: one 48px band, no title-bar stand-ins', () => {
     window.localStorage.clear();
     mocks.apiRaw.mockReset();
     mocks.apiRaw.mockImplementation(async (endpoint: string) => {
-      if (endpoint.includes('/api/v1/agent-config/')) return { code: 0, data: [] };
+      if (endpoint.includes('/api/v1/agent-config?')) return { code: 0, data: [] };
       if (endpoint.includes('/host/sessions')) return [];
       throw Object.assign(new Error('Not Found'), { status: 404 });
     });

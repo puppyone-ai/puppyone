@@ -35,7 +35,7 @@ fn all_82_frozen_ts_sync_states_match_every_field_and_bidi_interpolation() {
     }
     let oracle: Oracle = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/git-sync-state-oracle.json"
+        "/../../../fixtures/git-sync-state-oracle.json"
     )))
     .unwrap();
     assert_eq!(oracle.cases.len(), 82);

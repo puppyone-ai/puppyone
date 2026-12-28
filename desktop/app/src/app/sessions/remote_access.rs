@@ -83,7 +83,7 @@ impl Sessions {
         let Machine::Remote(device) = self.context().machine() else {
             return None;
         };
-        let catalog = crate::features::hosts::current(cx)?;
+        let catalog = crate::features::computers::current(cx)?;
         let peer = catalog.other_device(device)?;
         if !catalog.reachable(peer, cx) {
             return Some(RemoteAccess::Offline);
@@ -125,7 +125,7 @@ impl Sessions {
         if self.remote_access(cx) != Some(RemoteAccess::Failed) {
             return None;
         }
-        let catalog = crate::features::hosts::current(cx)?;
+        let catalog = crate::features::computers::current(cx)?;
         let peer = catalog.other_device(self.context().machine().remote_id()?)?;
         Some(ChatNotice::Connection {
             platform: peer.platform.clone(),

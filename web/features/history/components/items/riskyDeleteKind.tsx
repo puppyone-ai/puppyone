@@ -1,7 +1,7 @@
 'use client';
 
 import { StatusDot } from '@/components/ui/StatusDot';
-import { getProjectHistory } from '@/lib/contentTreeApi';
+import { getProjectHistory } from '@/client/application/repository/published';
 import {
   registerKind,
   type NeedsActionRenderContext,

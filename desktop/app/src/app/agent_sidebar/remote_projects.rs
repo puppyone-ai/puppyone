@@ -12,7 +12,7 @@ impl AgentSidebar {
     ) {
         self.customizing = None;
         self.menu = None;
-        let Some(catalog) = crate::features::hosts::current(cx) else {
+        let Some(catalog) = crate::features::computers::current(cx) else {
             return;
         };
         let Some(host) = catalog.other_device(device) else {
@@ -64,7 +64,7 @@ impl AgentSidebar {
         cx: &Context<Self>,
     ) -> Option<Menu> {
         let authority = crate::app::cloud_authority::account_key(cx)?;
-        let catalog = crate::features::hosts::current(cx)?;
+        let catalog = crate::features::computers::current(cx)?;
         let host = catalog
             .other_device(device)
             .filter(|d| catalog.reachable(d, cx))?;

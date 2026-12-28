@@ -1,15 +1,15 @@
 'use client';
 
+import { useProjectMutations } from '@/lib/hooks/useDirectory';
 import { useState, useEffect, useRef, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { LayoutTemplate } from 'lucide-react';
-import type { ProjectInfo } from '../lib/projectsApi';
+import type { ProjectInfo } from '../client/application/projects/catalog';
 import {
   createProject,
   updateProject,
   deleteProject,
-} from '../lib/projectsApi';
-import { refreshProjects } from '../lib/hooks/useData';
+} from '../client/application/projects/catalog';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { nextUntitledProjectName } from '@/lib/projectNames';
 import { Dots } from './loading';
@@ -41,6 +41,7 @@ export function ProjectManageDialog({
   onDeleted,
 }: ProjectManageDialogProps) {
   const router = useRouter();
+  const { refreshProjects } = useProjectMutations();
   const { currentOrg } = useOrganization();
   const project = projectId ? projects.find(p => p.id === projectId) : null;
   const surfaceWidth = mode === 'create' ? 460 : 420;

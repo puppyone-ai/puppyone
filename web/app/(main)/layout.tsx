@@ -5,25 +5,25 @@ import { useSelectedLayoutSegments } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { ProjectNavigationRegion } from '@/components/sidebar/ProjectNavigationRegion';
 import { useProject, useProjects } from '@/lib/hooks/useData';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import {
   OrganizationProvider,
   useOrganization,
 } from '@/contexts/OrganizationContext';
 import { OnboardingProvider } from '@/contexts/OnboardingContext';
 import { rememberLastProject } from '@/lib/lastProject';
-import { useOnboarding } from '@/lib/hooks/useOnboarding';
+import { useOnboarding } from '@/contexts/OnboardingContext.tsx';
 import { ActivityStack } from '@/components/ActivityStack';
 import { WorkspaceShellProvider } from '@/contexts/WorkspaceShellContext';
-import { ResponsiveWorkspaceProvider, useWorkspaceActions } from '@/features/workspace/responsive';
-import { useWorkspaceLayoutStore } from '@/features/workspace/layoutStore';
+import { ResponsiveWorkspaceProvider, useWorkspaceActions } from '@/contexts/workspace/responsive';
+import { useWorkspaceLayoutStore } from '@/contexts/workspace/layoutStore';
 import { WorkspaceLayoutFrame } from '@/features/workspace/WorkspaceLayoutFrame';
-import { useWorkspaceRegions } from '@/features/workspace/regions';
+import { useWorkspaceRegions } from '@/contexts/workspace/regions';
 import { WorkspaceNavigationButton } from '@/components/sidebar/WorkspaceNavigationButton';
 import '@/app/responsive-workspace.css';
 import { EditorSessionProvider } from '@/features/files/editor/EditorSessionProvider';
 import { ExplorerSessionsProvider } from '@/features/files/explorerSession';
-import { WorkspaceNavigationProvider } from '@/features/workspace/navigation';
+import { WorkspaceNavigationProvider } from '@/contexts/workspace/navigation';
 import { WorkspaceShellCoordinator } from '@/features/workspace/WorkspaceShellCoordinator';
 
 // Lazy-loaded — don't affect the initial app shell bundle

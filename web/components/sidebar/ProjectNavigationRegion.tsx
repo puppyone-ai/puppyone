@@ -1,8 +1,8 @@
 'use client';
 
 import type { ComponentProps } from 'react';
-import { useWorkspaceActions, useWorkspaceNavigation } from '@/features/workspace/responsive';
-import { useWorkspaceLayout, useWorkspacePane } from '@/features/workspace/layoutStore';
+import { useWorkspaceActions, useWorkspaceNavigation } from '@/contexts/workspace/responsive';
+import { useWorkspaceLayout, useWorkspacePane } from '@/contexts/workspace/layoutStore';
 import { ResponsiveDrawer } from './ResponsiveDrawer';
 import { WorkspaceProjectRail } from './WorkspaceProjectRail';
 

@@ -1,6 +1,6 @@
 import type { MessagePart } from '@/components/chat/types';
-import { replyParts } from './replyParts';
-import { replyStreaming, runActive, type AgentRun, type AgentTool } from './types';
+import { replyParts } from '@/client/application/agent/replyParts';
+import { replyStreaming, runActive, type AgentRun, type AgentTool } from '@/client/application/agent/types';
 
 export function projectRunMessages(runs: AgentRun[]) {
   return runs.flatMap(run => {

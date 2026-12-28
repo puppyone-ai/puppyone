@@ -13,7 +13,7 @@ import {
 import {
   isCliProvider,
   isGitRemoteProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { useState, type ReactNode } from 'react';
 
 const ACTIVE_METHOD_BG =

@@ -4,11 +4,11 @@
  * workspace, caches and mutation order. The computer is the only writer: a
  * write never falls back to published content, it wakes the computer instead.
  */
-import * as published from '@/lib/contentTreeApi';
-import type { FileClient } from '@/lib/workspaceFiles';
+import * as published from '@/client/application/repository/published';
+import type { FileClient } from '@/client/application/files/live';
 import { resolveFormat } from '@/lib/fileFormats';
 import type { CloudProjectFiles } from './cloudDataPort';
-import { type CloudEntry, workspaceParentPath } from './protocol';
+import { type CloudEntry, workspaceParentPath } from '@/client/application/files/protocol';
 
 function nodeType(entry: Pick<CloudEntry, 'name' | 'type'>): published.NodeType {
   if (entry.type === 'folder') return 'folder';
@@ -102,7 +102,7 @@ export function createCloudFileClient(cloud: CloudProjectFiles, projectId: strin
   };
 
   const writeFile: FileClient['writeFile'] = async (...args) => {
-    const [project, path, content, , , expectedRevision] = args;
+    const [project, path, content, , { baseRevision: expectedRevision } = {}] = args;
     assertProject(project);
     const text = typeof content === 'string' ? content : JSON.stringify(content, null, 2);
     return writeBytes(path, new TextEncoder().encode(text ?? 'null'), expectedRevision);

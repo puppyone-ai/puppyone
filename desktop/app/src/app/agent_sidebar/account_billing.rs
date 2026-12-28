@@ -81,6 +81,7 @@ impl AgentSidebar {
     fn personal_credit(&self, t: Theme, cx: &Context<Self>) -> Option<AnyElement> {
         let wallet = self.account_readings(cx)?.wallet.read(cx);
         let amount = wallet
+            .snapshot
             .balance
             .filter(|_| wallet.matches_account(cx))
             .map(|b| models::money(b.available_micro_usd))
@@ -128,11 +129,11 @@ impl AgentSidebar {
         cx: &Context<Self>,
     ) -> Option<(AnyElement, Vec<MenuItem>)> {
         use crate::features::settings::usage_summary;
-        use crate::workspace::cloud::machines::PlanKey;
+        use po_client::cloud_access::organizations::PlanKey;
         let active = cloud::active_organization(cx);
         #[cfg(feature = "dev-capture")]
         let fixture = crate::lab::billing_frame("account").then(|| {
-            crate::workspace::cloud::machines::OrganizationMembership {
+            po_client::cloud_access::organizations::OrganizationMembership {
                 id: "o1".into(),
                 name: "Acme Research".into(),
                 ..Default::default()

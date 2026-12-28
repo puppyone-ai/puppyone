@@ -21,10 +21,7 @@ use crate::{
         panes::PaneLayout,
         sessions::{Machine, Sessions},
     },
-    features::{
-        cloud::{CloudCatalog, ScreenState},
-        settings::PreferencesStore,
-    },
+    features::{cloud::CloudCatalog, screen::ScreenState, settings::PreferencesStore},
     localization::t as tr,
     theme::{self, metric},
     ui::{appearance::ActiveAppearance, components::ComputerIdentity},
@@ -53,7 +50,10 @@ pub(super) enum ContextDrawerEvent {
     OpenCloudComputerSettings,
     OpenPlanSettings,
     OpenProjectSettings,
-    DeleteCloudComputer { project_id: String, name: String },
+    DeleteCloudComputer {
+        management: crate::features::cloud::Management,
+        name: String,
+    },
     Collapse,
 }
 
@@ -141,11 +141,11 @@ impl ContextDrawer {
             cx.notify()
         })
         .detach();
-        cx.observe(&context.cloud_screen, |_, _, cx| cx.notify())
+        cx.observe(&context.machine_screen, |_, _, cx| cx.notify())
             .detach();
         cx.observe(&context.source_control, |_, _, cx| cx.notify())
             .detach();
-        cx.observe(&context.host_tools, |_, _, cx| cx.notify())
+        cx.observe(&context.computer_tools, |_, _, cx| cx.notify())
             .detach();
         cx.observe(&preferences, |s, _, cx| {
             s.sync_skin(cx);
@@ -277,10 +277,10 @@ impl ContextDrawer {
             CloudHistory,
             changed(History) || changed(Record)
         );
-        bind!(host_tools, HostTools, changed(HostTools));
+        bind!(computer_tools, ComputerTools, changed(ComputerTools));
         // All ADE monitors measure their native viewport inline, including the
         // official skin. A custom Screen layout can still place its own controls.
-        bind!(cloud_screen, Screen, true);
+        bind!(machine_screen, Screen, true);
         let reading_style = if active == Some(Surface::Preview) {
             skin.drawer_reading_style()
         } else {
@@ -310,6 +310,15 @@ impl ContextDrawer {
             self.preview_crumbs_menu_open = false;
             cx.notify();
         }
+    }
+
+    pub(super) fn destination(
+        &self,
+        cx: &App,
+    ) -> Option<(Machine, Option<crate::app::active_context::WorkspaceTarget>)> {
+        let sessions = self.sessions.as_ref()?.upgrade()?;
+        let active = sessions.read(cx).context();
+        Some((active.machine().clone(), active.workspace().cloned()))
     }
 
     pub(super) fn active_machine(&self, cx: &App) -> Option<Machine> {
@@ -351,14 +360,14 @@ impl ContextDrawer {
     /// The display in front of the user is not a remote resource. This gate
     /// drives both the header (including custom templates) and navigation.
     pub(super) fn screen_tab_available(&self, cx: &App) -> bool {
-        self.remote_device(cx).is_some()
+        (self.remote_device(cx).is_some() && crate::features::flags::personal_screen_offered(cx))
             || (self.host.read(cx).project.is_some()
                 && crate::features::flags::cloud_screen_enabled(&self.preferences, cx))
     }
 
     /// True once the Cloud Computer's desktop screen is activated and live.
     fn screen_live_available(&self, cx: &App) -> bool {
-        self.screen_tab_available(cx) && self.context.cloud_screen.read(cx).entry_available(cx)
+        self.screen_tab_available(cx) && self.context.machine_screen.read(cx).entry_available(cx)
     }
 
     /// Projects the active computer's identity & busy state for the collapsed
@@ -398,7 +407,7 @@ impl ContextDrawer {
                 device_id,
                 folder_id,
             }) if computer.key == format!("remote:{device_id}") => {
-                if let Some(catalog) = crate::features::hosts::current(cx)
+                if let Some(catalog) = crate::features::computers::current(cx)
                     && let Some(device) = catalog.other_device(device_id)
                     && let Some(folder) = device.shared_paths().find(|p| p.id == *folder_id)
                 {
@@ -464,7 +473,7 @@ impl ContextDrawer {
         } else {
             crate::app::sessions::Library::default().resolve_computer_identities(&cloud_ids)
         };
-        let screen = self.context.cloud_screen.read(cx);
+        let screen = self.context.machine_screen.read(cx);
         let screen_working = self.screen_live_available(cx)
             && screen.operator().is_some()
             && screen.state(cx) == ScreenState::Running;
@@ -484,7 +493,7 @@ impl ContextDrawer {
         if let Some(sessions) = &sessions_entity
             && let Machine::Remote(device) = sessions.read(cx).active_machine()
         {
-            let remote = crate::features::hosts::current(cx)
+            let remote = crate::features::computers::current(cx)
                 .and_then(|catalog| catalog.other_device(&device).map(|d| (catalog, d)));
             let label = remote
                 .map(|(catalog, device)| catalog.device_label(device))
@@ -605,8 +614,13 @@ impl ContextDrawer {
         let relative = docs
             .loading_active_pane()
             .map(|(p, _)| p)
-            .or_else(|| docs.opened().map(|(_, p)| p))?;
-        (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf())
+            .or_else(|| docs.opened().map(|(_, p)| p))
+            .map(PathBuf::from)
+            .or_else(|| {
+                docs.read_failure(docs.active_slot())
+                    .map(|failure| failure.path)
+            })?;
+        (!relative.as_os_str().is_empty()).then_some(relative)
     }
 }
 
@@ -640,12 +654,12 @@ impl Render for ContextDrawer {
         } else {
             None
         };
-        if self.surface == Surface::HostTools {
+        if self.surface == Surface::ComputerTools {
             return v_flex()
                 .size_full()
                 .pl(seam_inset)
                 .bg(self.surface_bg(cx))
-                .child(self.context.host_tools.clone())
+                .child(self.context.computer_tools.clone())
                 .into_any_element();
         }
         use po_ui_templates::surface::{Region, Slot};
@@ -667,9 +681,9 @@ impl Render for ContextDrawer {
             Surface::Screen => {
                 if self.screen_live_available(cx)
                     || (self.screen_tab_available(cx)
-                        && !self.context.cloud_screen.read(cx).has_target())
+                        && !self.context.machine_screen.read(cx).has_target())
                 {
-                    self.context.cloud_screen.clone().into_any_element()
+                    self.context.machine_screen.clone().into_any_element()
                 } else if self.screen_tab_available(cx) {
                     self.render_screen_activation(cx)
                 } else {
@@ -688,7 +702,7 @@ impl Render for ContextDrawer {
                 .clone()
                 .cached(fill())
                 .into_any_element(),
-            Surface::Agent | Surface::HostTools => self
+            Surface::Agent | Surface::ComputerTools => self
                 .context
                 .explorer
                 .clone()

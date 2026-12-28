@@ -61,7 +61,7 @@ final class WorkspaceChats {
                 id: key, c: computer.id, f: folder, a: row.agentId, t: row.title, tm: "",
                 st: row.summaryState, sessionId: row.id
             )
-            chat.hostProject = membership[row.id]
+            chat.serverProject = membership[row.id]
             chat.historyOnly = !primary.contains(row.id)
             chat.update(fromSession: row, isOpen: open[chat.id] != nil, computerName: computer.name)
             merged.append(chat)

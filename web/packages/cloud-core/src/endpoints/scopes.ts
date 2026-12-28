@@ -18,23 +18,23 @@ export interface RepositoryScope {
 export function createScopesApi(t: CloudTransport) {
   return {
     async listScopes(projectId: string): Promise<RepositoryScope[]> {
-      return (await t.get<RepositoryScope[]>(`/api/v1/projects/${projectId}/scopes`)) || [];
+      return (await t.request<RepositoryScope[]>(['resources.scopes', projectId])) || [];
     },
     createScope(
       projectId: string,
       body: { name: string; path: string; exclude?: string[]; max_mode?: ScopeMode },
     ): Promise<RepositoryScope> {
-      return t.post<RepositoryScope>(`/api/v1/projects/${projectId}/scopes`, body);
+      return t.request<RepositoryScope>(['resources.createScope', projectId], { body });
     },
     updateScope(
       projectId: string,
       scopeId: string,
       body: { name?: string; exclude?: string[]; max_mode?: ScopeMode },
     ): Promise<RepositoryScope> {
-      return t.patch<RepositoryScope>(`/api/v1/projects/${projectId}/scopes/${scopeId}`, body);
+      return t.request<RepositoryScope>(['resources.editScope', projectId, scopeId], { body });
     },
     async deleteScope(projectId: string, scopeId: string): Promise<void> {
-      await t.del(`/api/v1/projects/${projectId}/scopes/${scopeId}`);
+      await t.request(['resources.deleteScope', projectId, scopeId]);
     },
   };
 }

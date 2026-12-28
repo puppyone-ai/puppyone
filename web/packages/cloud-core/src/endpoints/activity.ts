@@ -35,7 +35,7 @@ export function createActivityApi(t: Transport) {
       if (options.kind !== undefined) query.set('kind', options.kind);
       if (options.activeOnly !== undefined) query.set('active_only', String(options.activeOnly));
       if (options.limit !== undefined) query.set('limit', String(options.limit));
-      const data = await t.get<ActivityListResponse>(`/api/v1/activity/items?${query}`);
+      const data = await t.request<ActivityListResponse>(['activity.items'], { query: query.toString() });
       if (!Array.isArray(data?.items)) throw new Error('Activity inventory is not an array');
       const seen = new Set<string>();
       for (const item of data.items) {

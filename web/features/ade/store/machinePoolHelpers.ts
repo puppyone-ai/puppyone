@@ -1,6 +1,6 @@
-import type { LiveWorkspace } from '@/lib/workspaceFiles';
-import { getErrorCode, getErrorStatus } from '@/features/agent/runtime/errors';
-import { runActive, type AgentRun, type CloudImageAttachment, type SessionVisibility } from '@/features/agent/runtime/types';
+import type { WorkbenchStatusPayload } from '@/client/application/cloudComputers/workbench';
+import { getErrorCode, getErrorStatus } from '@/client/application/agent/errors';
+import { runActive, type AgentRun, type CloudImageAttachment, type SessionVisibility } from '@/client/application/agent/types';
 import type {
   ComputeState,
   MachinePresence,
@@ -281,7 +281,7 @@ export function createEmptyTranscript(visibility: SessionVisibility = 'private')
 }
 
 export interface MachinePoolSnapshot {
-  slackOrigins?: Record<string, Map<string, import('../chatApps/api').SlackOrigin>>;
+  slackOrigins?: Record<string, Map<string, import('@/client/application/agent/chatApps').SlackOrigin>>;
   compute: Record<string, ComputeState>;
   agentCompute?: Record<string, ComputeState>;
   workspaces: Record<string, WorkbenchStatusPayload['workspace']>;
@@ -329,13 +329,7 @@ export class BoundedProjectQueue<T> {
   }
 }
 
-export interface WorkbenchStatusPayload {
-  workspace?: (LiveWorkspace & {
-    operation?: import('../byo/api').PersonalAgentOperation | null;
-    sandbox?: WorkbenchSandboxInfo | null;
-  }) | null;
-  sandbox?: WorkbenchSandboxInfo | null;
-}
+export type { WorkbenchStatusPayload } from '@/client/application/cloudComputers/workbench';
 
 export { getErrorCode, getErrorStatus };
 
@@ -366,7 +360,7 @@ export function delay(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export function sortRuns(runs: AgentRun[]): AgentRun[] {
-  // Equal timestamps retain Host order. Random run IDs do not encode chronology.
+  // Equal timestamps retain Server order. Random run IDs do not encode chronology.
   return [...runs].sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 

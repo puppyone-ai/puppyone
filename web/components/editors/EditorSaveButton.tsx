@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-
-export type SaveStatus = 'clean' | 'dirty' | 'saving' | 'saved' | 'error';
+import type { SaveStatus } from '@/lib/editorSave';
 
 export type EditorSaveButtonProps = {
   status: SaveStatus;

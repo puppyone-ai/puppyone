@@ -388,7 +388,7 @@ fn cooperative_deadline_aborts_the_probe_and_allows_a_fresh_attempt() {
 }
 
 #[test]
-fn late_discovery_cannot_seed_the_cache_after_its_host_deadline() {
+fn late_discovery_cannot_seed_the_cache_after_its_engine_deadline() {
     run_paused_local(async {
         let (reply, pending) = oneshot::channel();
         let pending = RefCell::new(Some(pending));

@@ -11,7 +11,7 @@
  */
 
 import React, { use, useEffect, useState, useMemo, useCallback } from 'react';
-import { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
+import { useWorkspaceRouter as useRouter } from '@/contexts/workspace/navigation';
 import {
   getToolsByProjectId,
   deleteTool,
@@ -20,8 +20,8 @@ import {
   Tool,
   McpToolType,
   TOOL_INFO,
-} from '@/lib/mcpApi';
-import { listDir, type NodeInfo } from '@/lib/contentTreeApi';
+} from '@/client/application/access/mcp';
+import { listDir, type NodeInfo } from '@/client/application/repository/published';
 import { SIDEBAR_ROW_TYPOGRAPHY } from '@/lib/uiTypography';
 import { getNodeTypeConfig, isFolderType } from '@/lib/nodeTypeConfig';
 import { PulseGrid, PageLoading, Dots } from '@/components/loading';

@@ -1,9 +1,12 @@
 use super::Action;
-use po_platform::platform::{desktop, fs};
-use po_workspace::{
-    cloud::auth::{Broker, BrowserEvent, Environment, Snapshot, Status},
-    workspace::hosts::remote::{BrokerCloud, Hosts},
+use po_client::{
+    application::computers::access::ComputerAccess,
+    cloud_access::account::{
+        Broker, BrowserEvent, Environment, Snapshot, Status, deployment::DeploymentCapabilities,
+    },
+    server_access::connections::ServerConnections,
 };
+use po_platform::platform::{desktop, fs};
 use std::{
     fs::{File, TryLockError},
     io::{Read, Write},
@@ -61,6 +64,7 @@ impl Generation {
 
 pub(super) struct Session {
     broker: Arc<Broker>,
+    capabilities: fn(&Environment) -> DeploymentCapabilities,
     browser: async_channel::Receiver<BrowserEvent>,
     // Do not let concurrent processes race a rotating refresh credential.
     lock: Option<File>,
@@ -77,6 +81,7 @@ impl Session {
         let (broker, browser) = Broker::native_computer(environment).map_err(|e| e.to_string())?;
         Ok(Self {
             broker,
+            capabilities: po_client::application::deployment::Deployment::probe_once,
             browser,
             lock: Some(lock),
             generation: Generation(path.join("login.id")),
@@ -129,7 +134,7 @@ impl Session {
     pub(super) async fn authorize(
         &mut self,
         action: Action<'_>,
-    ) -> Result<Option<Arc<Hosts>>, String> {
+    ) -> Result<Option<Arc<ServerConnections>>, String> {
         if self.lock.is_none() {
             return Err("Computer login is already in use.".into());
         }
@@ -144,7 +149,7 @@ impl Session {
             if let Some(error) = result.error {
                 return Err(error.to_string());
             }
-            eprintln!("Signed out of Computer CLI.");
+            eprintln!("Signed out of PuppyOne CLI.");
             return Ok(None);
         }
         if matches!(action, Action::Login) && state.status == Status::SignedOut {
@@ -157,21 +162,38 @@ impl Session {
         let account = state
             .account
             .filter(|_| state.status == Status::Authenticated)
-            .ok_or("Run 'computer login' to sign in.")?;
+            .ok_or("not_authenticated: Run 'puppyone login' to sign in.")?;
+        if let Action::Whoami { json } = action {
+            if json {
+                println!("{}", serde_json::json!({"email": account.email}));
+            } else {
+                println!("{:?}", account.email);
+            }
+            return Ok(None);
+        }
         if matches!(action, Action::Login) {
             eprintln!("Signed in as {:?}.", account.email);
             return Ok(None);
+        }
+        // Personal CLI mode only. Chat delegation uses the Server's existing grant.
+        let environment = state.environment;
+        let discover = self.capabilities;
+        let caps = tokio::task::spawn_blocking(move || discover(&environment))
+            .await
+            .map_err(|_| "Could not read deployment capabilities.".to_string())?;
+        if !caps.personal_computers {
+            return Err(
+                "unavailable: Personal computers are unavailable on this deployment.".into(),
+            );
         }
         self.id = Some(self.generation.current().map_err(|e| e.to_string())?);
         self.broker
             .pin_computer_access(&account.binding)
             .map_err(|e| e.to_string())?;
         self.lock.take();
-        Ok(Some(Hosts::new(Arc::new(BrokerCloud {
-            broker: self.broker.clone(),
-            binding: account.binding,
-            cancel: Default::default(),
-        }))))
+        ComputerAccess::command_connections(self.broker.clone(), account.binding)
+            .map(Some)
+            .ok_or_else(|| "Account changed. Retry the command.".into())
     }
 
     pub(super) fn current(&self) -> bool {
@@ -200,5 +222,5 @@ impl Session {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/hosts/integration/po_app/computer_account.rs"]
+#[path = "../../../tests/regression/computers/integration/po_app/computer_account.rs"]
 mod integration_tests;

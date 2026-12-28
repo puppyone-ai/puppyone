@@ -1,4 +1,4 @@
-//! Host projections. Keep layout IDs, folds, drafts and tab bindings on this client.
+//! Server projections. Keep layout IDs, folds, drafts and tab bindings on this client.
 use super::*;
 use po_contracts::agent::contract::chat_directory::{
     ChatProject, ProjectDirectory, ProjectEdit, ProjectKind,
@@ -8,7 +8,7 @@ use po_contracts::agent::contract::chat_directory::{
 pub(in crate::app) struct ProjectView {
     pub folder: Option<String>,
     pub groups: Vec<ChatProject>,
-    /// Session ID -> (display group, stable position in the Host snapshot).
+    /// Session ID -> (display group, stable position in the Server snapshot).
     pub rows: HashMap<String, (String, usize)>,
     pub(super) wake: Option<async_channel::Sender<()>>,
     pub(super) pending: Vec<ProjectEdit>,
@@ -188,7 +188,7 @@ impl ProjectView {
 }
 
 impl Sessions {
-    /// A complete Host snapshot supersedes a sleeping, cached remote card.
+    /// A complete Server snapshot supersedes a sleeping, cached remote card.
     /// Never destroy the local layout on an omission: it could be a revoked
     /// root, an archived chat, or a legacy catalog that is not available yet.
     pub(in crate::app) fn pending_remote_card(&self, card: &Card) -> bool {

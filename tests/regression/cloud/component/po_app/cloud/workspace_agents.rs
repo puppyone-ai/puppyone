@@ -1,8 +1,8 @@
 use super::*;
-use crate::cloud::auth::model::ApiRequest;
-use crate::workspace::cloud::services::Transport;
 use core::prelude::v1::test;
 use gpui::TestAppContext;
+use po_client::cloud_access::account::model::ApiRequest;
+use po_client::cloud_access::services::Transport;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
@@ -29,7 +29,7 @@ impl Transport for Server {
             .lock()
             .unwrap()
             .push(format!("{} {}", request.method, request.path));
-        if request.method != reqwest::Method::GET {
+        if request.method != http::Method::GET {
             self.writes.lock().unwrap().push((
                 request.path.clone(),
                 request.body.clone().unwrap_or(Value::Null),
@@ -40,12 +40,12 @@ impl Transport for Server {
             return Err(Error::Unavailable);
         }
         if request.path.ends_with("/agent-links")
-            && request.method == reqwest::Method::POST
+            && request.method == http::Method::POST
             && let Some(error) = self.link_failure.lock().unwrap().take()
         {
             return Err(error);
         }
-        if request.path.ends_with("/agent-links") && request.method == reqwest::Method::GET {
+        if request.path.ends_with("/agent-links") && request.method == http::Method::GET {
             if *self.denied.lock().unwrap() {
                 return Err(Error::Status(403));
             }
@@ -447,7 +447,7 @@ fn every_copy_makes_its_own_invite_and_a_refusal_copies_nothing(cx: &mut TestApp
                 a.prompt().unwrap(),
                 format!(
                     "Connect to my puppyone project \"Docs\" by following https://api.puppyone.ai/agent/{}",
-                    agents::UNMADE
+                    workspace_agents::UNMADE
                 )
             );
             assert_eq!(a.invite_phase(), InvitePhase::Give);

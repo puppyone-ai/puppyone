@@ -51,9 +51,9 @@ import {
   isBuiltInAccessProvider,
   isCliProvider,
   isGitRemoteProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { GithubIcon, GmailIcon, NotionIcon } from '@/lib/nodeTypeConfig';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 interface Props {
@@ -80,8 +80,7 @@ interface Props {
   /**
    * Click handler for a third-party connector card. Cli + agent built-ins
    * are NOT routed through this — they're handled inline by
-   * ConnectMethodsBlock. Page-level wiring opens the sync_config detail
-   * panel for the clicked connector.
+   * ConnectMethodsBlock. Page-level wiring opens the selected access surface.
    */
   readonly onConnectorClick: (c: AccessSurface) => void;
   /**

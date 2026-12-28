@@ -5,27 +5,31 @@ import { SWRConfig, useSWRConfig } from 'swr';
 import { BackgroundTaskNotifier } from '@/components/BackgroundTaskNotifier';
 import { TaskStatusWidget } from '@/components/TaskStatusWidget';
 import { ValueRenderer } from '@/components/editors/table/components/ValueRenderer';
+import { AccountQueries } from '@/contexts/AccountQueries';
 import { TaskProvider, usePendingTasks, useTaskActions } from '@/contexts/TaskProvider';
 import { taskStorageKey } from '@/lib/tasks/model';
 import { etlTaskKeys } from '@/lib/queryKeys';
-import { batchGetETLTaskStatus, type ETLTaskStatus } from '@/lib/etlApi';
-import { listDir } from '@/lib/contentTreeApi';
-import { getProjects, getTable } from '@/lib/projectsApi';
+import { batchGetETLTaskStatus, type ETLTaskStatus } from '@/client/application/imports/tasks';
+import { listDir } from '@/client/application/repository/published';
+import { getProjects, getTable } from '@/client/application/projects/catalog';
 import { useProjects, useTable, useTreeDir } from '@/lib/hooks/useData';
-import { getProjectImportJobs, type ImportJob } from '@/lib/importApi';
+import { getProjectImportJobs, type ImportJob } from '@/client/application/imports/jobs';
 import { useProjectImportJobs } from '@/lib/hooks/useImportJobs';
 import { useFileImport } from '@/features/files/hooks/useFileImport';
-import { uploadFiles } from '@/lib/uploadApi';
+import { uploadFiles } from '@/client/application/imports/uploads';
 import { isTaskCompletionKey } from '@/lib/tasks/invalidation';
 
 const identity = vi.hoisted(() => ({ userId: 'account-a' as string | null, projectId: 'p' }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => ({ userId: identity.userId, session: identity.userId ? { access_token: `token-${identity.userId}` } : null }) }));
-vi.mock('next/navigation', () => ({ useParams: () => ({ projectId: identity.projectId }) }));
-vi.mock('@/lib/etlApi', async original => ({ ...await original<object>(), batchGetETLTaskStatus: vi.fn(), cancelETLTask: vi.fn() }));
-vi.mock('@/lib/contentTreeApi', async original => ({ ...await original<object>(), listDir: vi.fn() }));
-vi.mock('@/lib/uploadApi', () => ({ uploadFiles: vi.fn() }));
-vi.mock('@/lib/projectsApi', () => ({ getProjects: vi.fn(), getTable: vi.fn() }));
-vi.mock('@/lib/importApi', async original => ({ ...await original<object>(), getProjectImportJobs: vi.fn() }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => ({ userId: identity.userId, session: identity.userId ? { revision: 1 } : null }) }));
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/workspace',
+  useParams: () => ({ projectId: identity.projectId }),
+}));
+vi.mock('@/client/application/imports/tasks', async original => ({ ...await original<object>(), batchGetETLTaskStatus: vi.fn(), cancelETLTask: vi.fn() }));
+vi.mock('@/client/application/repository/published', async original => ({ ...await original<object>(), listDir: vi.fn() }));
+vi.mock('@/client/application/imports/uploads', () => ({ uploadFiles: vi.fn() }));
+vi.mock('@/client/application/projects/catalog', () => ({ getProjects: vi.fn(), getTable: vi.fn() }));
+vi.mock('@/client/application/imports/jobs', async original => ({ ...await original<object>(), getProjectImportJobs: vi.fn() }));
 
 const task = { taskId: 'tmp-1', projectId: 'p', orgId: 'org-a', tableId: 'table.json', filename: 'report.pdf', status: 'uploading' as const };
 const listing = (name: string, path = '') => ({ nodes: [{ path: path ? `${path}/${name}` : name, name, type: 'file' }] }) as Awaited<ReturnType<typeof listDir>>;
@@ -35,7 +39,7 @@ function status(patch: Partial<ETLTaskStatus> = {}): ETLTaskStatus {
 function wrapper() {
   const cache = new Map();
   return function Wrapper({ children }: { children: ReactNode }) {
-    return <StrictMode><SWRConfig value={{ provider: () => cache, dedupingInterval: 0, errorRetryCount: 0 }}><TaskProvider>{children}</TaskProvider></SWRConfig></StrictMode>;
+    return <StrictMode><SWRConfig value={{ provider: () => cache, dedupingInterval: 0, errorRetryCount: 0 }}><AccountQueries><TaskProvider>{children}</TaskProvider></AccountQueries></SWRConfig></StrictMode>;
   };
 }
 function deferred<T>() {
@@ -161,7 +165,7 @@ describe('task refresh behavior', () => {
       { ...task, taskId: 'saas', taskType: 'notion', status: 'processing' },
       { ...task, taskId: 'done', status: 'completed' }, { ...task, taskId: 'real-1', status: 'pending' },
     ]));
-    expect(batchGetETLTaskStatus).toHaveBeenCalledExactlyOnceWith(['real-1'], 'token-account-a');
+    expect(batchGetETLTaskStatus).toHaveBeenCalledExactlyOnceWith(['real-1']);
     await act(async () => { await vi.advanceTimersByTimeAsync(2999); });
     expect(batchGetETLTaskStatus).toHaveBeenCalledTimes(1);
     vi.mocked(batchGetETLTaskStatus).mockResolvedValue({ tasks: [status({ status: 'processing', progress: 75 })], total: 1 });
@@ -246,10 +250,10 @@ describe('task refresh behavior', () => {
 
   it('refreshes a completed upload after its initiating component unmounts', async () => {
     let importer!: ReturnType<typeof useFileImport>;
-    function Upload() { importer = useFileImport('p', 'token', { orgId: 'org-a' }); return null; }
+    function Upload() { importer = useFileImport('p', true, { orgId: 'org-a' }); return null; }
     const response = deferred<Awaited<ReturnType<typeof uploadFiles>>>();
-    let callbacks!: NonNullable<Parameters<typeof uploadFiles>[2]>;
-    vi.mocked(uploadFiles).mockImplementation((_params, _token, handlers) => {
+    let callbacks!: NonNullable<Parameters<typeof uploadFiles>[1]>;
+    vi.mocked(uploadFiles).mockImplementation((_params, handlers) => {
       callbacks = handlers!;
       callbacks.onUploadStart?.([{ fileIndex: 0, filename: 'report.pdf', size: 1 }]);
       return response.promise;
@@ -310,7 +314,8 @@ describe('task refresh behavior', () => {
     expect(isTaskCompletionKey(['resource-dashboard', 'account-b', 'p'], 'account-a', target)).toBe(false);
     expect(isTaskCompletionKey(['resource-dashboard', 'account-a', 'p'], 'account-a', target)).toBe(true);
     expect(isTaskCompletionKey(['repo-identity', 'p'], 'account-a', target)).toBe(true);
-    expect(isTaskCompletionKey(['synchronize-status', 'p'], 'account-a', target)).toBe(true);
+    expect(isTaskCompletionKey(['synchronize-status', 'p'], 'account-a', target)).toBe(false);
+    expect(isTaskCompletionKey(['needs-action:risky-delete', 'p'], 'account-a', target)).toBe(true);
     expect(isTaskCompletionKey(['project-history', 'p'], 'account-a', target)).toBe(true);
     expect(isTaskCompletionKey('projects', 'account-a', target)).toBe(false);
   });

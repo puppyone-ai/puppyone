@@ -1,17 +1,17 @@
 'use client';
 
+import { useProjectMutations } from '@/lib/hooks/useDirectory';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   resolveDataTransferSnapshot,
   snapshotDataTransfer,
 } from '@/lib/dropFiles';
-import type { ProjectInfo } from '../lib/projectsApi';
-import { updateTable, deleteTable } from '../lib/projectsApi';
-import { refreshProjects } from '../lib/hooks/useData';
+import type { ProjectInfo } from '../client/application/projects/catalog';
+import { updateTable, deleteTable } from '../client/application/projects/catalog';
 import { useOrganization } from '@/contexts/OrganizationContext';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { ImportModal } from './editors/table/components/ImportModal';
-import { uploadFiles } from '../lib/uploadApi';
+import { uploadFiles } from '../client/application/imports/uploads';
 import { Dots } from './loading';
 import { ActivityIconButton } from './ActivityIconButton';
 import { ModalPortal } from './ui/ModalPortal';
@@ -23,7 +23,7 @@ import {
   detectImportType,
   supportsCrawlOptions,
   type CrawlOptions,
-} from '../lib/importApi';
+} from '../client/application/imports/jobs';
 import CrawlOptionsPanel from './CrawlOptionsPanel';
 
 type StartOption = 'documents' | 'url';
@@ -51,6 +51,7 @@ export function TableManageDialog({
   defaultStartOption = 'documents',
 }: TableManageDialogProps) {
   const { session } = useAuth();
+  const { refreshProjects } = useProjectMutations();
   const { currentOrg } = useOrganization();
   const { addPendingTasks, replaceTaskId, updateTaskProgress, updateTaskStatusById } = useTaskActions(projectId, currentOrg?.id);
   void projects;
@@ -188,7 +189,7 @@ export function TableManageDialog({
       }
 
       if (startOption === 'documents' && selectedFiles && selectedFiles.length > 0) {
-        if (!projectId || !session?.access_token) {
+        if (!projectId || !session) {
           throw new Error('Missing project ID or auth');
         }
 
@@ -226,7 +227,6 @@ export function TableManageDialog({
                 files,
                 parentPath: parentPath || null,
               },
-              session!.access_token,
               {
                 // Spawn placeholder rows the instant the dialog
                 // closes — without this the widget stays empty for

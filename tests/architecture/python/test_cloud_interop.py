@@ -13,12 +13,12 @@ spec.loader.exec_module(gate)
 class InteropBuildDiscoveryTests(unittest.TestCase):
     def artifact(self, **overrides):
         return json.dumps(dict(reason='compiler-artifact', profile={'test': True},
-                               target={'name': 'po_workspace'}, executable='/tmp/test-binary', **overrides))
+                               target={'name': 'po_client'}, executable='/tmp/test-binary', **overrides))
 
     def test_requires_the_workspace_test_executable_not_a_normal_library_build(self):
         self.assertEqual(gate.built_workspace_binary('compiler diagnostic\n' + self.artifact()), Path('/tmp/test-binary'))
         for output in ['', '{}', json.dumps({'reason': 'compiler-artifact', 'profile': {'test': False},
-                                           'target': {'name': 'po_workspace'}, 'executable': '/tmp/library'}),
+                                           'target': {'name': 'po_client'}, 'executable': '/tmp/library'}),
                        json.dumps({'reason': 'compiler-artifact', 'profile': {'test': True},
                                    'target': {'name': 'another_target'}, 'executable': '/tmp/other'})]:
             with self.assertRaises(ValueError):

@@ -3,10 +3,10 @@
 import { useCallback, useMemo, useState } from 'react';
 import { DialogBody, DialogHeader, DialogRoot, DialogSurface } from '@/components/ui/Dialog';
 import { CountBadge } from '@/components/ui/CountBadge';
-import { buildGitSyncPrompt, buildMcpSetupPrompt } from '@/lib/accessPointCliPrompt';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
-import { canonicalGitUrlForTarget } from '@/lib/gitRemote';
-import { isMcpProvider } from '@/lib/accessProviderRegistry';
+import { buildGitSyncPrompt, buildMcpSetupPrompt } from '@/client/application/access/cli';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
+import { canonicalGitUrlForTarget } from '@/client/application/repository/gitRemote';
+import { isMcpProvider } from '@/client/application/access/providers';
 import { T } from '@/features/access/lib/tokens';
 import { getApiBase, isGitBuiltinProvider } from '@/features/access/lib/format';
 import { CopyIcon, ProviderIcon } from '@/features/access/components/icons';

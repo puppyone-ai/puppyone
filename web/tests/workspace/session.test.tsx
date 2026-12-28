@@ -1,8 +1,8 @@
-import { ResponsiveWorkspaceProvider } from '@/features/workspace/responsive';
+import { ResponsiveWorkspaceProvider } from '@/contexts/workspace/responsive';
 import { act, fireEvent, render as renderUI, renderHook, screen } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
-import { ProjectSessionProvider, selectFilePanel, useSessionValue, useProjectSession, useWorkspaceChat } from '@/features/workspace/session';
+import { ProjectSessionProvider, selectFilePanel, useSessionValue, useProjectSession, useWorkspaceChat } from '@/contexts/workspace/session';
 import { ProjectAuxiliaryActions } from '@/components/project/ProjectAuxiliaryActions';
 import { changedFolders, isCommitInvalidationKey } from '@/lib/queryKeys';
 

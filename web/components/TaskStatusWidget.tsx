@@ -6,7 +6,7 @@ import {
   getStatusDisplayText,
   cancelETLTask,
   ETLTaskStatus,
-} from '../lib/etlApi';
+} from '../client/application/imports/tasks';
 import { usePendingTasks, useTaskActions, useTaskProgress } from '@/contexts/TaskProvider';
 import type { PendingTask, TaskType } from '@/lib/tasks/model';
 import {

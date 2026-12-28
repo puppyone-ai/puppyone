@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { authorizedComputers, buildMachineCatalog, matchesComputer, spaceDisplayName } from '@/features/ade/store/machineCatalog';
-import type { OrganizationInfo } from '@/lib/organizationsApi';
-import type { ProjectInfo } from '@/lib/projectsApi';
+import type { OrganizationInfo } from '@/client/application/projects/organizations';
+import type { ProjectInfo } from '@/client/application/projects/catalog';
 
 const org = (id: string): OrganizationInfo => ({
   id, name: 'Design', slug: id, plan: 'team_v2', seat_limit: 1, created_at: '', role: 'member',

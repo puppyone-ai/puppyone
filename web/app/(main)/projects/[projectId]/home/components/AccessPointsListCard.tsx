@@ -1,17 +1,18 @@
 'use client';
-import { useProjectSession } from '@/features/workspace/session';
+import { getApiBase, mcpProxyUrl } from '@/client/application/access/links';
+import { useProjectSession } from '@/contexts/workspace/session';
 
 import React, { useState } from 'react';
-import type { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
+import type { useWorkspaceRouter as useRouter } from '@/contexts/workspace/navigation';
 import { ArrowRight, ArrowLeft, ArrowLeftRight } from 'lucide-react';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { CountBadge } from '@/components/ui/CountBadge';
-import { getAccessProviderLabel, isGitRemoteProvider } from '@/lib/accessProviderRegistry';
+import { getAccessProviderLabel, isGitRemoteProvider } from '@/client/application/access/providers';
 import { T } from '../lib/tokens';
 import { getApDirection } from '../lib/constants';
 import { dashboardResourceKey, type DashboardEntrypoint } from '../lib/types';
 import { ProviderAvatar } from './ProviderAvatar';
-import { canonicalProjectGitUrl, canonicalScopeGitUrl } from '@/lib/gitRemote';
+import { canonicalProjectGitUrl, canonicalScopeGitUrl } from '@/client/application/repository/gitRemote';
 
 // Normalize the three known legacy Project-root path representations the
 // backend may emit ('/' or '' for root, null for incomplete rows) into a single
@@ -73,22 +74,18 @@ function DirectionGlyph({ direction }: { direction: 'inbound' | 'outbound' | 'bi
 // path shape per provider.  The host comes from NEXT_PUBLIC_API_URL
 // when set (build-time-baked backend host) and falls back to the
 // current page origin only when no env was provided — same pattern as
-// SyncDetailView / GetStartedPanel.
+// GetStartedPanel.
 function buildEndpointUrl(conn: DashboardEntrypoint, projectId: string): string | null {
   if (conn.resource_kind !== 'access' || conn.target.project_id !== projectId) return null;
-  const apiBase =
-    typeof window !== 'undefined'
-      ? process.env.NEXT_PUBLIC_API_URL || window.location.origin
-      : '';
 
   switch (conn.kind) {
     case 'git_remote':
       return conn.target.kind === 'project_root'
-        ? canonicalProjectGitUrl(apiBase, projectId)
-        : canonicalScopeGitUrl(apiBase, projectId, conn.target.scope_id);
+        ? canonicalProjectGitUrl(getApiBase(), projectId)
+        : canonicalScopeGitUrl(getApiBase(), projectId, conn.target.scope_id);
     case 'mcp':
     case 'agent':
-      return `${apiBase}/api/v1/mcp/proxy`;
+      return mcpProxyUrl();
     case 'sandbox':
       // Runtime configuration belongs to Access detail, not this summary.
       return null;
@@ -238,7 +235,7 @@ export function AccessPointsListCard({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 13, fontWeight: 500, color: T.text2 }}>
-            Workflows
+            Access points
           </span>
           <CountBadge
             value={total}
@@ -260,7 +257,7 @@ export function AccessPointsListCard({
               fontSize: 12,
             }}
           >
-            No workflows configured.
+            No access points configured.
           </div>
         ) : (
           // Flex column with generous vertical gap rather than 1px
@@ -473,12 +470,10 @@ function ApListRow({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              openPanel(conn.resource_kind === 'synchronize'
-                ? { type: 'sync_config', synchronizeBindingId: conn.resource_id, nodeId: conn.path }
-                : { type: 'access_list', view: 'detail', accessEndpointId: conn.resource_id });
+              openPanel({ type: 'access_list', view: 'detail', accessEndpointId: conn.resource_id });
             }}
-            title="Open integration details"
-            aria-label="Open integration details"
+            title="Open access details"
+            aria-label="Open access details"
             style={{
               flexShrink: 0,
               marginLeft: 4,

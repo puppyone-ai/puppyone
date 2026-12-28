@@ -2,7 +2,7 @@
 
 import React, { Suspense, useMemo } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { parseWorkspaceLocation } from './navigation/routes';
+import { parseWorkspaceLocation } from '@/contexts/workspace/navigation/routes';
 import { useWorkspacePreferences } from '@/lib/workspacePreferences';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import { AdeLoadingArea } from '@/features/ade/loading/AdeLoadingMark';

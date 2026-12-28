@@ -1,3 +1,4 @@
+import { desktopAliases } from './aliases.ts';
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
 
@@ -13,14 +14,13 @@ export default defineConfig({
     { find: 'next/link', replacement: ports },
     { find: 'next/navigation', replacement: ports },
     { find: '@/lib/hooks/useData', replacement: ports },
-    { find: '@/contexts/SupabaseAuthProvider', replacement: ports },
-    { find: '@/features/workspace/navigation', replacement: ports },
-    { find: '@/lib/projectsApi', replacement: ports },
+    { find: '@/contexts/AccountProvider', replacement: ports },
+    { find: '@/contexts/workspace/navigation', replacement: ports },
+    { find: '@/client/application/repository/preview', replacement: ports },
+    { find: '@/client/application/projects/catalog', replacement: ports },
     { find: '@', replacement: root },
+    ...desktopAliases,
   ] },
-  plugins: [{ name: 'resource-preview-fixture', enforce: 'pre', resolveId(source, importer) {
-    if (source === './resourceApi' && importer?.endsWith('/resourceQueries.ts')) return ports;
-  } }],
   oxc: { jsx: { runtime: 'automatic' } },
   server: { host: '127.0.0.1', port: 4175, strictPort: true, watch: { ignored: ['**/.next*/**'] } },
 });

@@ -30,7 +30,7 @@ pub enum Page {
     ModelConnections,
     CloudComputer,
     Project,
-    Host,
+    CloudHosting,
     Git,
     Files,
 }
@@ -63,8 +63,8 @@ pub struct Visibility {
     pub ide_view: bool,
     pub local_workspace: bool,
     pub other_app_imports: bool,
-    /// `hostDevicesEnabled`: the other computers' release gate.
-    pub host_devices: bool,
+    /// The release gate for computer access.
+    pub personal_computers: bool,
     /// `useCloudEnabled()`: Space settings and the "Cloud" heading.
     pub cloud_enabled: bool,
     /// `usePaymentsExperience()`: Plan page visibility (never show a blank Plan panel).
@@ -97,7 +97,7 @@ impl Page {
             Self::ModelConnections => "settings.modelConnections.title",
             Self::CloudComputer => "cloud.settings.computer.title",
             Self::Project => "settings.localProject.title",
-            Self::Host => "settings.cloud.title",
+            Self::CloudHosting => "settings.cloud.title",
             Self::Git => "settings.git.title",
             Self::Files => "settings.nav.files",
         }
@@ -113,7 +113,7 @@ const fn item(page: Page, key: &'static str, icon: &'static str) -> Item {
 pub fn groups(visibility: Visibility) -> Vec<Group> {
     use Page::*;
     let mut computers = vec![];
-    if visibility.host_devices {
+    if visibility.personal_computers {
         computers.push(item(
             OtherComputers,
             "settings.sidebar.otherComputers",
@@ -152,7 +152,7 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
         if visibility.local_workspace {
             files.extend([
                 item(Project, "settings.sidebar.projectInfo", "folder-cog"),
-                item(Host, "settings.sidebar.hostServer", "server"),
+                item(CloudHosting, "settings.sidebar.hostServer", "server"),
                 item(Git, "settings.sidebar.git", "git-branch"),
             ]);
         }

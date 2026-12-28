@@ -10,8 +10,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 SYSTEMS = {"darwin": "macOS", "win32": "Windows", "linux": "Linux"}
-TEST = ("workspace::hosts::e2e_live_tests::"
-        "an_installed_host_serves_a_disposable_cross_platform_workspace")
+TEST = ("server_access::e2e_live_tests::"
+        "an_installed_server_serves_a_disposable_cross_platform_workspace")
 
 
 def prepare(parent):
@@ -33,7 +33,7 @@ def check(args):
     code = str(args.code)
     env = dict(os.environ, PUPPYONE_PAIR_CHECK=code, PUPPYONE_PAIR_MODE=mode,
                PUPPYONE_PAIR_PROVIDER=args.provider or "")
-    command = ["cargo", "test", "--locked", "-p", "po-workspace", "--lib",
+    command = ["cargo", "test", "--locked", "-p", "po-client", "--lib",
                "--features", "live-tests", "--", "--exact", TEST, "--nocapture"]
     # The live runner also asks the sharing user to withdraw permissions.
     # Keep those prompts visible and retain only the success marker.

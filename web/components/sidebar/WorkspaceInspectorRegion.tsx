@@ -2,11 +2,11 @@
 
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ResizablePanel } from '@/components/RightAuxiliaryPanel/ResizablePanel';
-import { useWorkspaceLayout, useWorkspacePane } from '@/features/workspace/layoutStore';
-import { useWorkspaceNavigation } from '@/features/workspace/responsive';
-import { useWorkspaceRegions } from '@/features/workspace/regions';
-import { useSidebarOverlay } from '@/features/workspace/useSidebarOverlay';
-import { usePaneMotion } from '@/features/workspace/usePaneMotion';
+import { useWorkspaceLayout, useWorkspacePane } from '@/contexts/workspace/layoutStore';
+import { useWorkspaceNavigation } from '@/contexts/workspace/responsive';
+import { useWorkspaceRegions } from '@/contexts/workspace/regions';
+import { useSidebarOverlay } from '@/contexts/workspace/useSidebarOverlay';
+import { usePaneMotion } from '@/contexts/workspace/usePaneMotion';
 
 /** File-specific panels share the workspace budget, while their content and
  * lifecycle remain owned by the file. The frame is the only pixel subscriber. */

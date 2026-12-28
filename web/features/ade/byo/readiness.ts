@@ -4,7 +4,7 @@
  * installing and probing are our work and collapse into `preparing`;
  * signing in is the only step the person takes.
  */
-import { cliIsSignedIn, type CliProviderId, type DiscoveredCli } from './api';
+import { cliIsSignedIn, type CliProviderId, type DiscoveredCli } from '@/client/application/cloudComputers/cli';
 
 export type CliReadiness =
   | { kind: 'ready' }

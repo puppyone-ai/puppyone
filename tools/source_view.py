@@ -1,6 +1,6 @@
 """The Rust sources as the one `src/` tree the module paths name.
 
-The crates live in `core/*/`, `desktop/*/` and `host/*/`, but every crate re-exports
+The crates live under client, shared, agent, desktop and server, but every crate re-exports
 its modules under the names the sources use (`crate::platform`,
 `crate::features::…`), so a module path still names exactly one file in a
 single logical `src/` tree. The boundary checks reason in those module
@@ -24,14 +24,18 @@ import shutil
 import subprocess
 import tempfile
 
-LAYERS = ('core', 'desktop', 'host', 'host/modules')
+LAYERS = ('shared/rust', 'agent', 'desktop', 'server', 'server/modules')
 _REAL = {}
 _JUNCTIONS = []
 
 
 def crate_dirs(root):
-    return sorted(p for layer in LAYERS if (root / layer).is_dir()
-                  for p in (root / layer).iterdir() if (p / 'Cargo.toml').is_file())
+    dirs = [p for layer in LAYERS if (root / layer).is_dir()
+            for p in (root / layer).iterdir() if (p / 'Cargo.toml').is_file()]
+    for name in ('client', 'server/runtime/ports'):
+        if (root / name / 'Cargo.toml').is_file():
+            dirs.append(root / name)
+    return sorted(dirs)
 
 
 def crate_name(crate):
@@ -101,8 +105,12 @@ def view(root):
                 logical = path.relative_to(src)
                 # A module owns its service.rs and platform/ adapter names.
                 # Preserve the existing Agent logical paths for policy checks.
-                if crate.parent == root / 'host/modules' and crate.name != 'agent-runtime':
-                    logical = Path('host_modules') / crate.name / logical
+                if crate == root / 'server/runtime/ports':
+                    logical = Path('server/runtime/ports') / logical
+                elif crate.parent == root / 'server':
+                    logical = Path('server') / crate.name / logical
+                elif crate.parent == root / 'server/modules' and crate.name != 'agent-runtime':
+                    logical = Path('server_modules') / crate.name / logical
                 _link(out, Path('src') / logical, path)
         name = crate_name(crate)
         if name == 'po-app':

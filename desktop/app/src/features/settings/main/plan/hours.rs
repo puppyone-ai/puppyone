@@ -4,8 +4,8 @@ use super::format as f;
 use crate::{
     localization::{format_decimal, t as tr, tf},
     theme::{self, Theme, visuals},
-    workspace::cloud::{billing::Usage, pricing},
 };
+use po_client::cloud_access::{billing::Usage, pricing};
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 

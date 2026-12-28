@@ -85,8 +85,8 @@ extension CoreBackend: AccessDirectory {
     }
 }
 
-extension CoreBackend: PersonalHistory, HostAgentDirectory {
-    func agentFeed(_ cid: String, folder: String, refresh: Bool) throws -> HostAgentFeed {
+extension CoreBackend: PersonalHistory, ServerAgentDirectory {
+    func agentFeed(_ cid: String, folder: String, refresh: Bool) throws -> ServerAgentFeed {
         try personal.folder(cid, folder, agent: true).agentFeed(refresh: refresh)
     }
 

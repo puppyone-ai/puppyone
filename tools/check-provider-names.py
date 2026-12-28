@@ -63,7 +63,7 @@ NOT_A_PRODUCT = {
     ("src/agent/contract/schema.rs", "cursor"): "page token",
     ("src/agent/domain/agent_session_model.rs", "cursor"): "page token",
     ("src/agent/storage/agent_conversation_catalog.rs", "cursor"): "page token",
-    ("src/workspace/cloud/history.rs", "cursor"): "page token",
+    ("src/cloud_access/history/mod.rs", "cursor"): "page token",
     # CSS `cursor` property and the TeX command `\\pi`.
     ("src/file_bench/viewers/markdown/platform/policy/presentation.rs", "cursor"): "CSS property",
     ("src/file_bench/viewers/markdown/features/math/tex.rs", "pi"): "TeX symbol",

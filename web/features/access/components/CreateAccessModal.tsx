@@ -16,9 +16,9 @@ import {
   type AccessSurface,
   type AccessDirection,
   type RepositoryView,
-} from '@/lib/repoApi';
-import { createMcpEndpoint } from '@/lib/mcpEndpointsApi';
-import { getAccessProviderLabel } from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/repository';
+import { createMcpEndpoint } from '@/client/application/access/mcpEndpoints';
+import { getAccessProviderLabel } from '@/client/application/access/providers';
 import { T } from '@/features/access/lib/tokens';
 import { ProviderIcon } from '@/features/access/components/icons';
 import { FolderAccessTree } from '@/features/access/components/FolderAccessTree';

@@ -5,7 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
 import remarkGfm from 'remark-gfm';
 import { EditorSaveButton } from '@/components/editors/EditorSaveButton';
-import type { SaveStatus } from '@/lib/hooks/useManualSave';
+import type { SaveStatus } from '@/lib/editorSave';
 
 interface DocumentEditorProps {
   path: string;

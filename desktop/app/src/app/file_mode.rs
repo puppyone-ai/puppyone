@@ -169,7 +169,7 @@ pub struct FileWindow {
     panes: Entity<PaneLayout>,
     focus: FocusHandle,
     weak: WeakEntity<Self>,
-    observed_host: Option<(EntityId, Subscription)>,
+    observed_server: Option<(EntityId, Subscription)>,
     toast: Option<ScreenshotToast>,
 }
 
@@ -188,7 +188,7 @@ impl FileWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe_in(&editor, window, |this, _, window, cx| {
-            this.ensure_host_observed(window, cx);
+            this.ensure_server_observed(window, cx);
             cx.notify();
         })
         .detach();
@@ -196,7 +196,7 @@ impl FileWindow {
         cx.observe(&panes, |_, _, cx| cx.notify()).detach();
         cx.observe(&sidebar, |_, _, cx| cx.notify()).detach();
         cx.observe_in(&docs, window, |this, _, window, cx| {
-            this.ensure_host_observed(window, cx);
+            this.ensure_server_observed(window, cx);
             cx.notify();
         })
         .detach();
@@ -212,10 +212,10 @@ impl FileWindow {
             panes,
             focus: cx.focus_handle(),
             weak: cx.weak_entity(),
-            observed_host: None,
+            observed_server: None,
             toast: None,
         };
-        this.ensure_host_observed(window, cx);
+        this.ensure_server_observed(window, cx);
         this
     }
 
@@ -261,13 +261,13 @@ impl FileWindow {
         }
     }
 
-    fn ensure_host_observed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn ensure_server_observed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(host) = self.file_editor(cx) else {
             return;
         };
         let id = host.entity_id();
         if self
-            .observed_host
+            .observed_server
             .as_ref()
             .is_some_and(|(oid, _)| *oid == id)
         {
@@ -277,7 +277,7 @@ impl FileWindow {
             this.drain_html_events(&host, window, cx);
             cx.notify();
         });
-        self.observed_host = Some((id, sub));
+        self.observed_server = Some((id, sub));
         self.drain_html_events(&host, window, cx);
     }
 
@@ -1198,7 +1198,7 @@ impl FileWindow {
 impl Render for FileWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::web_host::frame_drawn(window);
-        self.ensure_host_observed(window, cx);
+        self.ensure_server_observed(window, cx);
         let size = window.viewport_size();
         let (w, h) = (f32::from(size.width), f32::from(size.height));
         let top = metric::CHROME_HEIGHT;

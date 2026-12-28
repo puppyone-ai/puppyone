@@ -7,7 +7,7 @@ import {
   rebuildGitProjectCache,
   type GitViewHealthPayload,
   type GitViewHealth,
-} from '@/lib/gitHealthApi';
+} from '@/client/application/repository/gitHealth';
 import { StatusDot } from '@/components/ui/StatusDot';
 
 interface Props {

@@ -9,7 +9,7 @@
 use crate::app::*;
 
 /// The fixture account's spaces and Cloud projects.
-fn responder() -> crate::cloud::auth::Responder {
+fn responder() -> po_client::cloud_access::account::Responder {
     std::sync::Arc::new(|request| {
         Ok(match request.path.as_str() {
             "/organizations/" => serde_json::json!({"code": 0, "data": [
@@ -63,7 +63,8 @@ impl Shell {
                 p.state.remember_project(path, now - index as u64 * 3600);
             }
         });
-        let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder());
+        let (broker, browser) =
+            po_client::cloud_access::account::responding_account_fixture(responder());
         crate::features::cloud::account::install_fixture(broker, browser, cx);
         let agents = case.ends_with("-agents");
         self.home.update(cx, |h, _| h.lab_projects(agents));

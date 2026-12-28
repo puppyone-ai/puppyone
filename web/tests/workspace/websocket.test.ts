@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({ token: vi.fn(), head: vi.fn(), history: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ getApiAccessToken: api.token }));
-vi.mock('@/lib/contentTreeApi', () => ({ getProjectHead: api.head, getProjectHistory: api.history }));
-import { subscribeVersionNotifications, _resetAllForTests } from '@/lib/versionWebSocketClient';
+vi.mock('@/client/browser/credentials', () => ({ accessToken: api.token }));
+import { retireLogin } from '@/client/bindings/loginLease';
+vi.mock('@/client/application/repository/published', () => ({ getProjectHead: api.head, getProjectHistory: api.history }));
+import { subscribeVersionNotifications, _resetAllForTests } from '@/client/application/repository/changes';
 
 class Socket {
   static instances: Socket[] = [];
   onopen?: () => void; onclose?: () => void; onmessage?: (event: { data: string }) => void;
   close = vi.fn(() => this.onclose?.());
-  constructor() { Socket.instances.push(this); }
+  constructor(readonly url: string, readonly protocols: string[]) { Socket.instances.push(this); }
 }
 const tick = () => vi.advanceTimersByTimeAsync(0);
 const commit = (i: number) => ({ commit_id: `c${i}`, who: 'author', changes: [{ path: `docs/${i}.md` }] });
@@ -56,4 +57,22 @@ it('detects a cursor that stalls on a later page, not only on the initial anchor
   api.history.mockResolvedValue({ commits: Array.from({ length: 100 }, (_, i) => commit(i + 1)) });
   Socket.instances[0].onclose?.(); await vi.advanceTimersByTimeAsync(1000); Socket.instances[1].onopen?.(); await tick();
   expect(api.history).toHaveBeenCalledTimes(2); expect(Socket.instances[1].close).toHaveBeenCalledWith(1012, 'canonical-reconciliation-failed');
+});
+
+it('retires a project socket, pending auth and retries before the next login', async () => {
+  const stale = subscribeVersionNotifications('p / a', vi.fn());
+  await tick();
+  const old = Socket.instances[0];
+  expect(old.url).toMatch(/\/api\/v1\/version\/p%20%2F%20a\/ws$/);
+  expect(old.protocols).toEqual(['version.bearer.token']);
+  retireLogin();
+  expect(old.close).toHaveBeenCalledOnce();
+  const fresh = subscribeVersionNotifications('p / a', vi.fn());
+  await tick();
+  stale();
+  const next = subscribeVersionNotifications('p / a', vi.fn());
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(Socket.instances).toHaveLength(2);
+  expect(Socket.instances[1].close).not.toHaveBeenCalled();
+  next(); fresh();
 });

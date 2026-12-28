@@ -1,4 +1,4 @@
-//! Only the normalized kind and status select a precompiled tree. Host-owned
+//! Only the normalized kind and status select a precompiled tree. View-owned
 //! subjects, labels, and detail renderers are inserted here, never exported.
 use super::super::{
     activity::agent_activity_views::{

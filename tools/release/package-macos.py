@@ -114,6 +114,7 @@ def main():
     binary = target / 'release' / bundle.EXECUTABLE
     stamped = subprocess.run([str(binary), '--puppyone-build-identity'], capture_output=True, text=True)
     stamped_json = json.loads(stamped.stdout or '{}') if stamped.returncode == 0 else {}
+    identity.record_personal_computers(release, stamps, stamped_json)
     if (stamped.returncode != 0
             or stamped_json.get('version') != release['version']
             or stamped_json.get('updateFeedUrl') != stamps.get('PUPPYONE_UPDATE_FEED_URL')):
@@ -134,7 +135,7 @@ def main():
         'build-info.json': build_info_bytes,
         'puppy-app-image.png': icon_source.read_bytes(),
     })
-    bundle.stage_computer(binary, app / 'Contents/MacOS')
+    bundle.stage_cli(binary, app / 'Contents/MacOS')
     import native_ui
     native_ui.stage(target, stamps, app / 'Contents/Resources', skip_build=args.skip_build)
     icon.build_for(args.channel, app)
@@ -145,6 +146,9 @@ def main():
         if signing['release']:
             native_ui.sign_macos_sdk(app / 'Contents/Resources',
                                      lambda library: sign.sign(library, signer, keychain))
+        if args.channel in identity.PUBLISHED_CHANNELS:
+            import creative_sdk
+            creative_sdk.detach(app / 'Contents/Resources', out)
         sign.sign(app, signer, keychain)
         if signing['release']:
             sign.notarize(app, signing['notarization'], os.environ)

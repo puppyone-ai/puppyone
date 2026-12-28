@@ -11,8 +11,8 @@ import {
   activityHeaderStyle,
   activityTitleStyle,
 } from './activityStyles';
-import { cancelImportJob } from '@/lib/importApi';
-import type { ActivityItem } from '@/lib/activityApi';
+import { cancelImportJob } from '@/client/application/imports/jobs';
+import type { ActivityItem } from '@/client/application/projects/activity';
 
 type ImportJobsWidgetProps = {
   activeItems: readonly ActivityItem[];

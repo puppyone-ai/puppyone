@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { repositoryViewKey, type AccessSurface, type RepositoryView } from '@/lib/repoApi';
+import { repositoryViewKey, type AccessSurface, type RepositoryView } from '@/client/application/access/repository';
 import { CountBadge } from '@/components/ui/CountBadge';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { SIDEBAR_ROW_TYPOGRAPHY } from '@/lib/uiTypography';

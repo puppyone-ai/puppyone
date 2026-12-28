@@ -6,7 +6,7 @@ name: Desktop live staging E2E
 # environment.
 #
 # Required secrets in the `staging-live-tests` environment (configure in GitHub):
-#   Cloud & Host live tests (po-workspace):
+#   Cloud & Host live tests (po-client):
 #     - STAGING_ACCOUNT_EMAIL
 #     - STAGING_ACCOUNT_PASSWORD
 #     - STAGING_SUPABASE_URL
@@ -295,7 +295,7 @@ jobs:
           report = run_gate("live-screen", [{
               "name": "webrtc", "package": "po-app", "target": "puppy-one-rust",
               "features": ["live-tests"],
-              "test": "features::cloud::screen::transport::e2e_live_tests::webrtc_e2e_against_local_docker",
+              "test": "platform::screen::e2e_live_tests::webrtc_e2e_against_local_docker",
           }])
           raise SystemExit(0 if report["passed"] else 1)
           PYTHON

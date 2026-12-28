@@ -440,7 +440,7 @@ impl TranscriptModel {
     }
 }
 
-/// Deterministic tone index matching `crate::workspace::cloud::machines::mark_tone`
+/// Deterministic tone index matching `po_client::cloud_access::organizations::mark_tone`
 /// so teammate avatars match across sidebar, task header, and chat transcript.
 fn person_tone(key: &str) -> usize {
     (key.chars()

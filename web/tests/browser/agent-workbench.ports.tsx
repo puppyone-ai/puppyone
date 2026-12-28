@@ -6,3 +6,5 @@ export const refreshAllContentNodes = () => undefined;
 export const refreshProjectHistory = () => undefined;
 export const apiRequest = () => { throw new Error('Unexpected network request in browser fixture'); };
 export const apiStreamRequest = apiRequest;
+
+export { apiBlob, loginResponse, publicJson, signedApiResource, submitDeviceProof, blocked as apiRawRequest } from './blockedHttp';

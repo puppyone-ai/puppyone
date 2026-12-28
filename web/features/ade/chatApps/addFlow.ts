@@ -20,7 +20,7 @@ import {
   type ChatsOverview,
   type SlackChannel,
   type SlackChannels,
-} from './api';
+} from '@/client/application/agent/chatApps';
 import { rememberPlatforms } from './platformsCache';
 
 export const WAITING_REFRESH_MS = 3_000;

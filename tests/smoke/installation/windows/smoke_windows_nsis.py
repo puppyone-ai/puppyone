@@ -421,14 +421,14 @@ def exercise(work: Path, v2_dir: Path) -> None:
 
         # 6. Serve v2 feed over local HTTP and exercise real Rust updater -> NSIS /S upgrade
         # while a detached `--puppyone-host` daemon is actively holding the installed `.exe`.
-        host_data_dir = work / "host-data"
-        host_data_dir.mkdir(parents=True, exist_ok=True)
+        server_data_dir = work / "host-data"
+        server_data_dir.mkdir(parents=True, exist_ok=True)
         host_proc = subprocess.Popen(
             [str(installed_exe), "--puppyone-host"],
-            env={**os.environ, "PUPPYONE_ISOLATED_HOST": "1", "PUPPYONE_RUST_DATA_DIR": str(host_data_dir)},
+            env={**os.environ, "PUPPYONE_ISOLATED_HOST": "1", "PUPPYONE_RUST_DATA_DIR": str(server_data_dir)},
         )
         try:
-            wait_for_file(host_data_dir / 'channel1.sock', should_exist=True, timeout_s=20.0)
+            wait_for_file(server_data_dir / 'channel1.sock', should_exist=True, timeout_s=20.0)
             run_updater(v2_dir, installed_exe)
         finally:
             if host_proc.poll() is None:

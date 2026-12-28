@@ -12,6 +12,7 @@
 //!   code duplication.
 //! - Emits [`FilesBrowserEvent::OpenFile`] when a file is clicked in `Grid` or
 //!   `List` mode so `ContextDrawer` drills cleanly into `Surface::Preview`.
+mod breadcrumbs;
 mod empty_state;
 mod items;
 mod reflow;
@@ -20,7 +21,7 @@ mod views;
 pub(in crate::app) use items::{file_control, grid_row};
 
 use self::reflow::GridReflow;
-pub(super) use self::state::{collapse_breadcrumbs, path_breadcrumbs, selector_path};
+pub(super) use breadcrumbs::{PathAction, PathSurface};
 use crate::theme::visuals;
 use crate::workspace::files_browser::{self as state, BrowserNav, DirectoryCache, SearchCache};
 use crate::{

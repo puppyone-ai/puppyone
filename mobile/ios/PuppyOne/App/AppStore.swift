@@ -160,7 +160,7 @@ final class AppStore: BackendSink {
             turns: [],
             computerName: directory.computer(cid)?.name
         )
-        ch.hostMode = mode
+        ch.serverMode = mode
         directory.insertChatAtTop(ch)
         recomputePresence()
         if !text.isEmpty && !send(id, text: text, attachments: workspaceFiles) { discardUnsentChat(id) }

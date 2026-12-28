@@ -105,7 +105,7 @@ fn a_native_terminal_rejects_an_unregistered_inventory_entry_before_executing_it
 }
 #[test]
 fn terminal_launch_preserves_verified_prefix_and_discovery_environment_without_reordering_path() {
-    let launch = po_client::features::local_agent_ports::TerminalAgentLaunch {
+    let launch = po_client::application::local_agent_ports::TerminalAgentLaunch {
         executable_path: "/fixture/cursor".into(),
         display_name: "Cursor Agent".into(),
         args: vec!["agent".into(), "literal $(touch ignored)".into()],

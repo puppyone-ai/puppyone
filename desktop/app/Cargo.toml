@@ -11,7 +11,7 @@ name = "puppy-one-rust"
 path = "src/main.rs"
 
 [[bin]]
-name = "computer"
+name = "puppyone"
 path = "computer-cli/main.rs"
 
 [lib]
@@ -21,17 +21,17 @@ test = false
 doctest = false
 
 [dependencies]
+po-server-runtime = { path = "../../server/runtime" }
 syn = { version = "2", features = ["full", "parsing"] }
-po-contracts = { path = "../../core/contracts" }
-po-platform = { path = "../../core/platform" }
-po-theme = { path = "../../core/theme" }
-po-provider-catalog = { path = "../../core/provider-catalog" }
-po-workspace = { path = "../../core/workspace", features = ["screen-webrtc"] }
-po-client = { path = "../../core/client" }
-po-agent = { path = "../../core/agent" }
-po-providers = { path = "../../core/providers" }
-puppyone-host = { path = "../../host/app" }
-po-host-screen = { path = "../../host/modules/screen" }
+po-contracts = { path = "../../shared/rust/contracts" }
+po-platform = { path = "../../shared/rust/platform", features = ["desktop-video", "desktop-tray"] }
+po-theme = { path = "../../shared/rust/theme" }
+po-provider-catalog = { path = "../../agent/provider-catalog" }
+po-client = { path = "../../client", features = ["screen-webrtc"] }
+po-agent = { path = "../../agent/engine" }
+po-providers = { path = "../../agent/providers" }
+puppyone-server = { path = "../../server/app" }
+po-server-screen = { path = "../../server/modules/screen" }
 po-ui = { path = "../ui" }
 puppyone-ui = { path = "../puppyone-ui" }
 po-ui-templates = { path = "../ui-templates", default-features = false }
@@ -46,9 +46,7 @@ gpui-base = { version = "=0.8.0" }
 gpui-component = { version = "=0.8.0", features = ["tree-sitter-css", "tree-sitter-html", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-tsx", "tree-sitter-python", "tree-sitter-yaml", "tree-sitter-bash", "tree-sitter-toml", "tree-sitter-sql"] }
 async-channel = "2"
 anyhow = "1"
-raw-window-handle = { version = "0.6", features = ["std"] }
 unicode-segmentation = "1"
-unicode-normalization = "0.1"
 unicode-linebreak = "0.1"
 serde = { version = "1", features = ["derive"] }
 # Agent contract data keeps JavaScript object key order (src/agent/contract).
@@ -72,7 +70,7 @@ tar = { version = "=0.4.46", default-features = false }
 flate2 = "1.1"
 zeroize = "1"
 httparse = "1"
-reqwest = { package = "zed-reqwest", version = "=0.12.15-zed", default-features = false, features = ["json", "stream", "rustls-tls", "macos-system-configuration"] }
+http = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util"] }
 tokio-util = "0.7"
 futures-util = "0.3"
@@ -100,16 +98,12 @@ flate2 = "1.1"
 tar = { version = "=0.4.46", default-features = false }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
+h264-reader = "0.10"
 openh264 = "0.9"
+yuv = "0.8.23"
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "=0.6.4"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSView", "NSWindow"] }
-objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
-objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # Real Core Text shaping for the frame-cost benchmarks (src/bench.rs); the
@@ -117,18 +111,20 @@ objc2-core-video = { version = "=0.3.2", default-features = false, features = ["
 gpui-pre-apple = { version = "=0.3.9", features = ["font-kit"] }
 
 [dev-dependencies]
-puppyone-stream = { path = "../../vendor/puppyone-stream" }
+po-server-runtime = { path = "../../server/runtime", features = ["test-support"] }
+puppyone-stream = { path = "../../server/modules/screen/stream", features = ["codec-probes"] }
 webrtc = "0.17"
+h264-reader = "0.10"
 openh264 = "0.9"
+yuv = "0.8.23"
 po-ui-templates = { path = "../ui-templates", features = ["legacy-packages"] }
-puppyone-host = { path = "../../host/app", features = ["test-support"] }
+puppyone-server = { path = "../../server/app", features = ["test-support"] }
 gpui-kit = { version = "=0.8.0", features = ["test-support"] }
 # The window's tests drive the Agent host's and the Workspace's test doubles.
-po-platform = { path = "../../core/platform", features = ["test-support"] }
-po-agent = { path = "../../core/agent", features = ["test-support"] }
-po-providers = { path = "../../core/providers", features = ["test-support"] }
-po-workspace = { path = "../../core/workspace", features = ["test-support"] }
-po-client = { path = "../../core/client", features = ["test-support"] }
+po-platform = { path = "../../shared/rust/platform", features = ["test-support"] }
+po-agent = { path = "../../agent/engine", features = ["test-support"] }
+po-providers = { path = "../../agent/providers", features = ["test-support"] }
+po-client = { path = "../../client", features = ["test-support"] }
 po-file-bench = { path = "../file-bench", features = ["test-support"] }
 po-ui = { path = "../ui", features = ["test-support"] }
 tempfile = "3"
@@ -144,7 +140,6 @@ native-ui-sdk = []
 dev-capture = [
     "gpui-kit/test-support",
     "po-platform/dev-capture",
-    "po-workspace/dev-capture",
     "po-client/dev-capture",
     "po-agent/dev-capture",
     "po-providers/dev-capture",
@@ -154,14 +149,14 @@ dev-capture = [
 native-probes = [
     "dev-capture",
     "po-platform/native-probes",
-    "po-workspace/native-probes",
+    "po-client/native-probes",
     "po-agent/native-probes",
     "po-providers/native-probes",
     "po-ui/native-probes",
     "po-file-bench/native-probes",
 ]
 live-tests = [
-    "po-workspace/live-tests",
+    "po-client/live-tests",
     "po-agent/live-tests",
     "po-providers/live-tests",
 ]

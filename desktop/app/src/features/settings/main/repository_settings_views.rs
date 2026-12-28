@@ -1,4 +1,4 @@
-//! Port of `RepositorySettingsViews.tsx`: `GitSettingsView` and the Host
+//! Port of `RepositorySettingsViews.tsx`: `GitSettingsView` and the Server
 //! Server page (`CloudHostingSettingsView` with
 //! `PuppyoneWorkspaceConfigSettings` over `.puppyone/config.json`).
 use super::super::{
@@ -19,7 +19,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, h_flex};
-/// `cloudEnabled` for the Host Server page.
+/// `cloudEnabled` for the Cloud hosting page.
 const CLOUD_ENABLED: bool = true;
 impl SettingsWorkspaceSurface {
     fn refresh_action(&self, cx: &mut Context<Self>) -> Button {
@@ -48,8 +48,9 @@ impl SettingsWorkspaceSurface {
             _ => None,
         }
     }
-    pub(super) fn host_server(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
-        let content = SettingsSection::new(tr(Page::Host.title())).action(self.refresh_action(cx));
+    pub(super) fn cloud_hosting(&mut self, t: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let content =
+            SettingsSection::new(tr(Page::CloudHosting.title())).action(self.refresh_action(cx));
         match self.repository_state(cx) {
             Some(state) => content.child(state),
             None => content

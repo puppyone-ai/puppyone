@@ -3,10 +3,10 @@
 import { useCallback, useMemo, useState, type CSSProperties, type MouseEvent } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { AiHandoffButton } from '@/components/ui/AiHandoffButton';
-import { buildGitSyncPrompt, buildMcpSetupPrompt, buildTerminalCliPrompt } from '@/lib/accessPointCliPrompt';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
-import { canonicalGitUrlForTarget } from '@/lib/gitRemote';
-import { getAccessProviderPromptKind, isMcpProvider } from '@/lib/accessProviderRegistry';
+import { buildGitSyncPrompt, buildMcpSetupPrompt, buildTerminalCliPrompt } from '@/client/application/access/cli';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
+import { canonicalGitUrlForTarget } from '@/client/application/repository/gitRemote';
+import { getAccessProviderPromptKind, isMcpProvider } from '@/client/application/access/providers';
 import { T } from '@/features/access/lib/tokens';
 import { getApiBase, profileSlug } from '@/features/access/lib/format';
 

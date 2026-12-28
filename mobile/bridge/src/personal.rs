@@ -1,13 +1,13 @@
 //! A catalog read never opens a tunnel. Only an explicit folder action uses the
-//! owner's Host, with the same device/folder binding and grants as desktop.
+//! owner's Server, with the same device/folder binding and grants as desktop.
 use std::sync::{Arc, Weak};
 
-use po_client::features::machine_directory::DirectoryFailure;
-use po_client::features::session_ports::HostClient;
-use po_client::features::session_ports::remote_host::LazyRemoteAgentSessionPort;
-use po_workspace::cloud::auth::model::Binding;
-use po_workspace::workspace::Workspace;
-use po_workspace::workspace::hosts::{device, protocol::Capability, remote::Hosts};
+use po_client::application::computers::directory::DirectoryFailure;
+use po_client::server_access::agent::AgentClient;
+use po_client::server_access::agent::remote::LazyRemoteAgentSessionPort;
+use po_client::cloud_access::account::model::Binding;
+use po_client::application::workspace::Workspace;
+use po_client::server_access::{files as device, protocol::Capability, connections::ServerConnections};
 
 use crate::{
     ChatEvents, FileContent, FileEntry, LiveChat, MobileError, SessionInfo, Shared, blocking, chat,
@@ -55,13 +55,14 @@ pub struct SharedFolderInfo {
 pub struct SharedFolder {
     owner: Weak<Shared>,
     account: Binding,
-    hosts: Arc<Hosts>,
+    servers: Arc<ServerConnections>,
     device: String,
     registration: String,
     folder: String,
+    revision: i64,
     pub(crate) is_home: bool,
     name: String,
-    host: String,
+    computer_name: String,
     agent: bool,
     writable: bool,
 }
@@ -73,47 +74,62 @@ fn unavailable() -> MobileError {
 }
 
 pub(crate) async fn catalog(shared: Arc<Shared>) -> Result<Vec<PersonalComputerInfo>, MobileError> {
+    if !shared.directories().personal() {
+        return Ok(Vec::new());
+    }
     let account = shared.broker.signed_in_binding().ok_or_else(unavailable)?;
-    let hosts = shared
-        .agents
-        .current_access()
-        .ok_or_else(unavailable)?
-        .hosts;
+    let servers = shared.personal_connections.lock().unwrap()
+        .connections(&shared.broker, &account)
+        .ok_or_else(unavailable)?;
     // UniFFI's executor need not have a Tokio runtime.
-    let pool = hosts.clone();
-    let revision = shared.places.lock().unwrap().peers.begin();
-    if let Some(revision) = revision {
+    let pool = servers.clone();
+    let revision = {
+        let mut state = shared.places();
+        if !state.belongs_to(&account) {
+            return Err(unavailable());
+        }
+        state.peers.begin()
+    };
+    if let Some(mut revision) = revision {
         loop {
             let pool = pool.clone();
             let result = crate::runtime::get()
-                .spawn(async move { pool.catalog().await })
+                .spawn(async move {
+                    po_client::application::computers::directory::read_inventory(&pool).await
+                })
                 .await
                 .map_err(|_| DirectoryFailure::Unavailable)
-                .and_then(|r| r.map_err(|e| DirectoryFailure::from_catalog(&e.code, e.status)));
-            let again = {
-                let mut state = shared.places.lock().unwrap();
-                if shared.broker.signed_in_binding().as_ref() != Some(&account) {
+                .and_then(|r| r.map_err(DirectoryFailure::from));
+            let next = {
+                let mut state = shared.places();
+                if !shared.directories().personal() || shared.broker.signed_in_binding().as_ref() != Some(&account) {
                     return Err(unavailable());
                 }
-                state
+                let again = state
                     .peers
-                    .finish(revision, result)
-                    .ok_or_else(unavailable)?
+                    .finish_connected(revision, result, &servers)
+                    .ok_or_else(unavailable)?;
+                if again { state.peers.begin() } else { None }
             };
             shared.events.changed(crate::Change::Computers);
-            if !again {
-                break;
-            }
+            let Some(next) = next else { break };
+            revision = next;
         }
     }
-    let state = shared.places.lock().unwrap();
-    if state.peers.failure.is_some() {
+    let state = shared.places();
+    if !shared.directories().personal() || !state.belongs_to(&account) || state.peers.failure.is_some() {
         return Err(unavailable());
     }
-    Ok(project(&shared, &account, &hosts, &state))
+    Ok(project(&shared, &account, &servers, &state))
 }
 
 pub(crate) fn refresh(shared: &Arc<Shared>) {
+    if !shared.directories().personal() {
+        shared.places().peers.reset();
+        shared.personal_connections.lock().unwrap().clear();
+        shared.events.changed(crate::Change::Computers);
+        return;
+    }
     let s = shared.clone();
     crate::runtime::get().spawn(async move {
         let _ = catalog(s).await;
@@ -157,42 +173,47 @@ pub struct MachineSnapshot {
 
 pub(crate) fn snapshot(shared: &Arc<Shared>) -> MachineSnapshot {
     let binding = shared.broker.signed_in_binding();
-    let access = shared.agents.current_access();
-    let state = shared.places.lock().unwrap();
-    let personal = match (binding, access) {
-        (Some(account), Some(access)) => project(shared, &account, &access.hosts, &state),
+    let directories = shared.directories();
+    let enabled = directories.personal();
+    let servers = binding.as_ref().filter(|_| enabled).and_then(|account| {
+        shared.personal_connections.lock().unwrap().connections(&shared.broker, account)
+    });
+    let state = shared.places();
+    let personal = match (binding, servers) {
+        (Some(account), Some(servers)) if state.belongs_to(&account) => {
+            project(shared, &account, &servers, &state)
+        }
         _ => vec![],
     };
     MachineSnapshot {
-        cloud: state.computers.clone(),
+        cloud: if directories.cloud() { state.computers.clone() } else { Vec::new() },
         personal,
-        personal_issue: state.peers.failure.map(Into::into),
-        personal_loaded: state.peers.loaded,
+        personal_issue: state.peers.failure.filter(|_| enabled).map(Into::into),
+        personal_loaded: if enabled { state.peers.loaded } else { shared.deployment.current().snapshot.is_some() },
     }
 }
 
 fn project(
     shared: &Arc<Shared>,
     account: &Binding,
-    hosts: &Arc<Hosts>,
+    servers: &Arc<ServerConnections>,
     state: &places::State,
 ) -> Vec<PersonalComputerInfo> {
     state
         .peers
         .peers()
-        .map(|view| computer(shared, account, hosts, view, state.peers.failure.is_some()))
+        .map(|view| computer(shared, account, servers, view))
         .collect()
 }
 
 fn computer(
     shared: &Arc<Shared>,
     account: &Binding,
-    hosts: &Arc<Hosts>,
-    view: po_workspace::workspace::machine::PeerView<'_>,
-    stale: bool,
+    servers: &Arc<ServerConnections>,
+    view: po_client::application::computers::PeerView<'_>,
 ) -> PersonalComputerInfo {
     let device = view.device;
-    let online = view.reachable() && !stale;
+    let online = view.reachable();
     let mut folders = Vec::new();
     for f in view.paths {
         folders.push(SharedFolderInfo {
@@ -202,13 +223,14 @@ fn computer(
             handle: Arc::new(SharedFolder {
                 owner: Arc::downgrade(shared),
                 account: account.clone(),
-                hosts: hosts.clone(),
+                servers: servers.clone(),
                 device: device.id.clone(),
                 registration: device.registration().to_owned(),
                 folder: f.id.clone(),
+                revision: f.revision,
                 is_home: f.is_home,
                 name: f.name.clone(),
-                host: device.name.clone(),
+                computer_name: device.name.clone(),
                 agent: f.agent(),
                 writable: f.writable(),
             }),
@@ -235,17 +257,15 @@ impl SharedFolder {
         let shared = self
             .owner
             .upgrade()
-            .filter(|s| s.broker.signed_in_binding().as_ref() == Some(&self.account))
+            .filter(|s| s.directories().personal() && s.broker.signed_in_binding().as_ref() == Some(&self.account))
             .ok_or_else(unavailable)?;
         shared
-            .places
-            .lock()
-            .unwrap()
+            .places()
             .peers
             .peer(&self.device)
             .filter(|v| v.device.registration() == self.registration)
             .and_then(|v| v.path(&self.folder, need))
-            .filter(|f| f.is_home == self.is_home)
+            .filter(|f| f.revision == self.revision && f.is_home == self.is_home)
             .ok_or_else(unavailable)?;
         Ok(shared)
     }
@@ -255,26 +275,26 @@ impl SharedFolder {
         if !self.agent {
             return Err(unavailable());
         }
-        self.hosts
+        self.servers
             .bind_folder(&self.device, &self.folder)
             .map_err(|_| unavailable())
     }
 
-    pub(crate) fn host_client(&self) -> Result<HostClient, MobileError> {
+    pub(crate) fn agent_client(&self) -> Result<AgentClient, MobileError> {
         self.check_agent()?;
-        Ok(HostClient::remote_ssh(
-            self.hosts.clone(),
+        Ok(AgentClient::remote_ssh(
+            self.servers.clone(),
             self.folder.clone(),
-            self.host.clone(),
+            self.computer_name.clone(),
         ))
     }
 
     fn port(&self) -> Result<LazyRemoteAgentSessionPort, MobileError> {
         self.check_agent()?;
         Ok(LazyRemoteAgentSessionPort::new(
-            self.hosts.clone(),
+            self.servers.clone(),
             self.folder.clone(),
-            self.host.clone(),
+            self.computer_name.clone(),
         ))
     }
 
@@ -297,10 +317,10 @@ impl SharedFolder {
             device: self.device.clone(),
             folder: self.folder.clone(),
             name: self.name.clone(),
-            host: self.host.clone(),
+            computer_name: self.computer_name.clone(),
             writable,
         };
-        device::workspace(self.hosts.clone(), opened).map_err(|e| MobileError::Failed {
+        device::workspace(self.servers.clone(), opened).map_err(|e| MobileError::Failed {
             reason: e.to_string(),
         })
     }
@@ -311,7 +331,7 @@ impl SharedFolder {
     pub fn open_chat(
         self: Arc<Self>,
         session_id: Option<String>,
-        choice: crate::HostAgentChoice,
+        choice: crate::ServerAgentChoice,
         events: Arc<dyn ChatEvents>,
     ) -> Result<Arc<LiveChat>, MobileError> {
         let mut port = self.port()?;
@@ -340,10 +360,13 @@ impl SharedFolder {
 
     pub async fn sessions(self: Arc<Self>) -> Result<PersonalHistoryPage, MobileError> {
         blocking(move || {
-            let client = self.host_client()?;
-            let result = client.projects_for_grant(self.is_home, Vec::new());
+            let client = self.agent_client()?;
+            let grant = po_client::application::chat::directory::DirectoryGrant::for_share(
+                self.is_home, self.name.clone(),
+            );
+            let result = grant.subscribe(&client, Vec::new());
             self.current(Capability::Agent)?;
-            let (mut snapshot, _) = result.map_err(|e| {
+            let (snapshot, _) = result.map_err(|e| {
                 use po_contracts::agent::contract::session_port::SessionPortErrorCode::*;
                 match e.code {
                     Unauthorized | PermissionDenied => {
@@ -352,9 +375,6 @@ impl SharedFolder {
                     _ => MobileError::Failed { reason: e.message },
                 }
             })?;
-            if snapshot.is_single_folder() {
-                snapshot.projects[0].name = self.name.clone();
-            }
             Ok(project_page(&format!("device:{}", self.device), snapshot))
         })
         .await

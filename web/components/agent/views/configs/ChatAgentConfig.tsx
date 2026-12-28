@@ -3,8 +3,8 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useAgent } from '@/contexts/AgentContext';
 import type { AccessResource } from '@/contexts/AgentContext';
-import type { Tool as DbTool } from '@/lib/mcpApi';
-import { isWithinScope } from '@/lib/repoApi';
+import type { Tool as DbTool } from '@/client/application/access/mcp';
+import { isWithinScope } from '@/client/application/access/repository';
 import { ActivityIconButton } from '@/components/ActivityIconButton';
 import {
   FolderIcon, JsonIcon, MarkdownIcon,

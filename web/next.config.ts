@@ -32,6 +32,9 @@ const nextConfig: NextConfig = {
   transpilePackages: ['@puppyone/cloud-core'],
   output: 'standalone',
   outputFileTracingRoot: import.meta.dirname,
+  outputFileTracingIncludes: {
+    '/api/deployment': ['./packages/client-wasm/client_core_bg.wasm'],
+  },
   env: {
     NEXT_PUBLIC_APP_VERSION: loadVersion(),
   },

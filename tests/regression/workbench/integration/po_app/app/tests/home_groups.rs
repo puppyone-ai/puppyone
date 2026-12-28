@@ -5,7 +5,9 @@ use super::*;
 use core::prelude::v1::test;
 
 /// Two spaces and a project in each; everything else as `fallback`.
-fn with_spaces(fallback: crate::cloud::auth::Responder) -> crate::cloud::auth::Responder {
+fn with_spaces(
+    fallback: po_client::cloud_access::account::Responder,
+) -> po_client::cloud_access::account::Responder {
     std::sync::Arc::new(move |request| {
         let path = request.path.as_str();
         if path == "/organizations/" {
@@ -25,7 +27,11 @@ fn with_spaces(fallback: crate::cloud::auth::Responder) -> crate::cloud::auth::R
 fn select_organization(cx: &mut VisualTestContext, id: &str) {
     use crate::features::cloud;
     cx.update(|_, cx| {
-        let key = cloud::current_memberships(cx).unwrap().authority().unwrap().to_owned();
+        let key = cloud::current_memberships(cx)
+            .unwrap()
+            .authority()
+            .unwrap()
+            .to_owned();
         assert!(cloud::switch_organization(&key, id, cx));
     });
     cx.run_until_parked();
@@ -38,8 +44,9 @@ fn home_with_spaces<'a>(
     folder: &std::path::Path,
 ) -> (Entity<Shell>, &'a mut VisualTestContext) {
     let (view, cx) = setup(cx);
-    let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(with_spaces(cloud_project_responder()));
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(
+        with_spaces(cloud_project_responder()),
+    );
     view.update(cx, |s, cx| {
         s.session
             .project
@@ -117,7 +124,9 @@ fn use_classic_home(view: &Entity<Shell>, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn the_homepage_groups_projects_by_the_place_that_holds_them(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     use_classic_home(&view, cx);
@@ -131,7 +140,9 @@ fn the_homepage_groups_projects_by_the_place_that_holds_them(cx: &mut TestAppCon
     assert!(personal.contains(&todo.center()));
     select_organization(cx, "team-1");
     assert!(cx.debug_bounds("home-project:cloud:p-todo").is_none());
-    let team = cx.debug_bounds("home-group:space:team-1").expect("selected team");
+    let team = cx
+        .debug_bounds("home-group:space:team-1")
+        .expect("selected team");
     let issues = cx.debug_bounds("home-project:cloud:p-issues").unwrap();
     assert!(team.contains(&issues.center()));
     let notes: &'static str =
@@ -144,7 +155,9 @@ fn the_homepage_groups_projects_by_the_place_that_holds_them(cx: &mut TestAppCon
 #[gpui::test]
 fn a_folder_dragged_over_a_team_is_not_taken(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("a.md"), "# A\n").unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
@@ -181,29 +194,31 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
     use super::home::create_project::Audience;
     use std::sync::{Arc, Mutex};
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     type Posts = Arc<Mutex<Vec<(serde_json::Value, Option<String>)>>>;
     let posts: Posts = Default::default();
     let seen = posts.clone();
-    let creating: crate::cloud::auth::Responder = Arc::new(move |request| {
-        if request.method == reqwest::Method::POST && request.path == "/projects/" {
+    let creating: po_client::cloud_access::account::Responder = Arc::new(move |request| {
+        if request.method == http::Method::POST && request.path == "/projects/" {
             let mut seen = seen.lock().unwrap();
             seen.push((
                 request.body.clone().unwrap(),
                 request.idempotency_key.clone(),
             ));
             if seen.len() == 1 {
-                return Err(crate::cloud::auth::Error::Response(
+                return Err(po_client::cloud_access::account::Error::Response(
                     503,
                     None,
                     Default::default(),
                 ));
             }
             if seen.len() == 2 {
-                return Err(crate::cloud::auth::Error::Response(
+                return Err(po_client::cloud_access::account::Error::Response(
                     403,
-                    Some(crate::cloud::auth::PROJECT_LIMIT_EXCEEDED),
+                    Some(po_client::cloud_access::account::PROJECT_LIMIT_EXCEEDED),
                     Default::default(),
                 ));
             }
@@ -215,26 +230,29 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
     let sandbox_puts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let puts = sandbox_puts.clone();
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(Arc::new({
-        let spaces = with_spaces(cloud_project_responder());
-        move |request| {
-            if request.path.ends_with("/workbench/sandbox") {
-                puts.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let (broker, browser) =
+        po_client::cloud_access::account::responding_account_fixture(Arc::new({
+            let spaces = with_spaces(cloud_project_responder());
+            move |request| {
+                if request.path.ends_with("/workbench/sandbox") {
+                    puts.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                }
+                if request.method == http::Method::POST {
+                    creating(request)
+                } else {
+                    spaces(request)
+                }
             }
-            if request.method == reqwest::Method::POST {
-                creating(request)
-            } else {
-                spaces(request)
-            }
-        }
-    }));
+        }));
+    // The team-only build is independent of the local automatic access setting.
+    cx.update(|_, cx| crate::features::flags::close_personal_computers_rollout(cx));
     view.update(cx, |s, cx| {
         s.session
             .project
             .update(cx, |p, _| p.record.fixture = false);
         s.prefs.store.update(cx, |p, _| {
-            // Exercise only the local/team audiences in both build configurations.
-            p.state.experimental.host_devices = false;
+            // Automatic access controls incoming connections, not the audience list.
+            p.state.automatic_computer_access = false;
             p.state.experimental.cloud_workspace = true;
             p.state.remember_project(&folder, 1);
         });
@@ -256,7 +274,10 @@ fn a_team_project_is_made_once_in_its_space_and_opens(cx: &mut TestAppContext) {
                 h.create_audiences(cx),
                 vec![Audience::Local, Audience::Team]
             );
-            assert_eq!(h.creatable_teams(cx), vec![("team-1".into(), "Design".into())]);
+            assert_eq!(
+                h.creatable_teams(cx),
+                vec![("team-1".into(), "Design".into())]
+            );
             h.create
                 .as_ref()
                 .unwrap()
@@ -326,44 +347,48 @@ fn a_cloud_project_has_no_desktop_choice_and_saves_only_itself(cx: &mut TestAppC
     use super::home::create_project::Audience;
     use std::sync::{Arc, Mutex};
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     // Every request about the new project, in order: `METHOD path body`.
     let log: Arc<Mutex<Vec<String>>> = Default::default();
     let seen = log.clone();
     let puts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(Arc::new({
-        let spaces = with_spaces(cloud_project_responder());
-        move |request| {
-            let creating = request.method == reqwest::Method::POST && request.path == "/projects/";
-            if creating || request.path.starts_with("/projects/p-new") {
-                seen.lock().unwrap().push(format!(
-                    "{} {} {}",
-                    request.method,
-                    request.path,
-                    request.body.clone().unwrap_or_default()
-                ));
-            }
-            if creating {
-                return Ok(serde_json::json!({"code": 0, "data":
-                    {"id": "p-new", "name": "Plans", "org_id": "team-1"}}));
-            }
-            if request.path == "/projects/p-new/workbench/sandbox" {
-                if puts.fetch_add(1, std::sync::atomic::Ordering::AcqRel) == 0 {
-                    return Err(crate::cloud::auth::Error::Response(
-                        503,
-                        None,
-                        Default::default(),
+    let (broker, browser) =
+        po_client::cloud_access::account::responding_account_fixture(Arc::new({
+            let spaces = with_spaces(cloud_project_responder());
+            move |request| {
+                let creating =
+                    request.method == http::Method::POST && request.path == "/projects/";
+                if creating || request.path.starts_with("/projects/p-new") {
+                    seen.lock().unwrap().push(format!(
+                        "{} {} {}",
+                        request.method,
+                        request.path,
+                        request.body.clone().unwrap_or_default()
                     ));
                 }
-                return Ok(serde_json::json!({"code": 0, "data": {
+                if creating {
+                    return Ok(serde_json::json!({"code": 0, "data":
+                    {"id": "p-new", "name": "Plans", "org_id": "team-1"}}));
+                }
+                if request.path == "/projects/p-new/workbench/sandbox" {
+                    if puts.fetch_add(1, std::sync::atomic::Ordering::AcqRel) == 0 {
+                        return Err(po_client::cloud_access::account::Error::Response(
+                            503,
+                            None,
+                            Default::default(),
+                        ));
+                    }
+                    return Ok(serde_json::json!({"code": 0, "data": {
                     "profile": "base", "next_profile": "desktop",
                     "settings": {"desktop": true}, "features": []}}));
+                }
+                spaces(request)
             }
-            spaces(request)
-        }
-    }));
+        }));
     view.update(cx, |s, cx| {
         s.session
             .project
@@ -427,7 +452,9 @@ fn a_cloud_project_has_no_desktop_choice_and_saves_only_itself(cx: &mut TestAppC
 #[gpui::test]
 fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     select_organization(cx, "team-1");
@@ -440,7 +467,7 @@ fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
         assert!(s.has_dialog("Task(Settings)", cx));
         let settings = s.dialogs.read(cx).settings.read(cx);
         assert_eq!(
-            settings.settings_machine(cx).map(|s| s.id),
+            settings.settings_organization(cx).map(|s| s.id),
             Some("team-1".to_owned())
         );
         assert!(settings.page_shown(crate::features::settings::Page::Space));
@@ -453,7 +480,7 @@ fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
         assert!(s.has_dialog("Task(Settings)", cx));
         let settings = s.dialogs.read(cx).settings.read(cx);
         assert_eq!(
-            settings.settings_machine(cx).map(|s| s.id),
+            settings.settings_organization(cx).map(|s| s.id),
             Some("team-1".to_owned())
         );
     });
@@ -465,7 +492,9 @@ fn members_and_plan_open_settings_on_that_space(cx: &mut TestAppContext) {
 fn the_personal_spaces_agents_stand_with_its_heading(cx: &mut TestAppContext) {
     use super::home::discovery::HomepageCloudAgent;
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     use_classic_home(&view, cx);
@@ -501,7 +530,9 @@ fn hiding_the_header_on_home_keeps_the_page_where_it_was(cx: &mut TestAppContext
     // 0.5px device-pixel steps at 2x scale and can move between consecutive draws.
     cx.update(|cx| cx.set_reduce_motion(true));
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     view.update(cx, |s, cx| {
@@ -554,7 +585,9 @@ fn hiding_the_header_on_home_keeps_the_page_where_it_was(cx: &mut TestAppContext
 #[gpui::test]
 fn the_header_account_circle_names_the_account_and_signs_out(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     assert!(cx.debug_bounds("header-sign-in").is_none());
@@ -579,7 +612,8 @@ fn the_header_account_circle_names_the_account_and_signs_out(cx: &mut TestAppCon
     let row = cx.debug_bounds(sign_out).unwrap().center();
     cx.simulate_click(row, Modifiers::default());
     settle_cloud(&view, cx, "the signed-out account", &|_, cx| {
-        !crate::features::cloud::account::has_account(cx)
+        crate::features::cloud::account::status(cx)
+            == Some(crate::features::cloud::account::Status::SignedOut)
     });
     draw(cx);
     assert!(cx.debug_bounds("header-account").is_none());
@@ -593,7 +627,9 @@ fn the_header_account_circle_names_the_account_and_signs_out(cx: &mut TestAppCon
 fn a_cloud_spaces_new_project_tile_asks_only_for_the_name(cx: &mut TestAppContext) {
     use crate::features::settings::HomeSpaceLayout;
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     view.read_with(cx, |s, cx| {
@@ -654,7 +690,9 @@ fn a_cloud_spaces_new_project_tile_asks_only_for_the_name(cx: &mut TestAppContex
 fn a_local_new_project_defaults_to_puppyone_and_offers_detected_agents(cx: &mut TestAppContext) {
     use super::home::discovery::HomepageLocalAgent;
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     view.update(cx, |s, cx| {
@@ -754,10 +792,12 @@ fn a_local_new_project_defaults_to_puppyone_and_offers_detected_agents(cx: &mut 
 #[gpui::test]
 fn signed_out_home_shows_arc_dock_with_sign_in_guidance(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = setup(cx);
-    let (broker, browser, _control) = crate::cloud::auth::sign_in_fixture();
+    let (broker, browser, _control) = po_client::cloud_access::account::sign_in_fixture();
     view.update(cx, |s, cx| {
         s.session
             .project
@@ -794,7 +834,9 @@ fn signed_out_home_shows_arc_dock_with_sign_in_guidance(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_local_projects_menu_never_offers_a_space(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("a.md"), "# A\n").unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
@@ -855,7 +897,9 @@ fn cloud_project_folders_show_connected_agents_on_homepage(cx: &mut TestAppConte
     use crate::features::settings::HomepageLayout;
 
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
     let (view, cx) = home_with_spaces(cx, &folder);
     use_classic_home(&view, cx);
@@ -954,13 +998,15 @@ fn homepage_lazy_loads_cloud_details_per_space_and_respects_cache_cooldown(
     use std::sync::{Arc, Mutex};
 
     let temp = tempfile::tempdir().unwrap();
-    let folder = crate::platform::paths::canonical_user_path(temp.path()).unwrap().join("Notes");
+    let folder = crate::platform::paths::canonical_user_path(temp.path())
+        .unwrap()
+        .join("Notes");
     std::fs::create_dir(&folder).unwrap();
 
     let calls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let recorded = calls.clone();
     let fallback = cloud_project_responder();
-    let responder: crate::cloud::auth::Responder = Arc::new(move |request| {
+    let responder: po_client::cloud_access::account::Responder = Arc::new(move |request| {
         let path = request.path.clone();
         if path == "/organizations/" {
             return Ok(serde_json::json!({"code": 0, "data": [
@@ -1008,7 +1054,7 @@ fn homepage_lazy_loads_cloud_details_per_space_and_respects_cache_cooldown(
     });
 
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.session
             .project

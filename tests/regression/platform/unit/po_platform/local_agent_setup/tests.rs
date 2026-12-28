@@ -2,7 +2,7 @@ use super::*;
 use core::prelude::v1::test;
 /// Engine fixtures: the platform crate owns no product data, so its tests
 /// inject routes shaped like the shipped catalog. The shipped routes are
-/// checked against the TypeScript oracle in `agent::host` tests.
+/// checked against the TypeScript oracle in `agent::bootstrap` tests.
 fn fixture_codex_recipe(platform: &str, arch: &str) -> Option<Recipe> {
     if platform != "darwin" {
         return None;

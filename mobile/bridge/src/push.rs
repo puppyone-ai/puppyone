@@ -94,7 +94,9 @@ impl Mobile {
         let Some(binding) = broker.signed_in_binding() else {
             return false;
         };
-        let Some(access) = self.shared.agents.current_access() else {
+        let activity = !intent.activity.is_empty();
+        let project = activity.then_some(intent.computer.as_str());
+        let Some(access) = self.shared.agents.current_access(project) else {
             return false;
         };
         let app_order = intent
@@ -113,18 +115,12 @@ impl Mobile {
                     if broker.signed_in_binding().as_ref() != Some(&binding) {
                         return None;
                     }
-                    let device = if intent.activity.is_empty() {
-                        String::new()
-                    } else {
-                        access
-                            .client
-                            .status(&intent.computer)
-                            .ok()??
-                            .host_device_id?
-                            .to_lowercase()
-                    };
-                    let body = intent.signed(&key, &binding.user, revision, &device);
-                    access.client.mobile_push(body).ok()
+                    po_client::application::account::installations::register_notifications(
+                        &access,
+                        activity.then_some(intent.computer.as_str()),
+                        |device| intent.signed(&key, &binding.user, revision, device),
+                    )
+                    .ok()
                 });
                 matches!(
                     tokio::time::timeout(Duration::from_millis(duration), task).await,
@@ -157,7 +153,7 @@ impl Mobile {
         .await
     }
 
-    /// Activity tokens are never app tokens. Resolve the Host without opening
+    /// Activity tokens are never app tokens. Resolve the Server without opening
     /// compute; the server also verifies the account owns this exact session.
     pub async fn update_activity(
         &self,

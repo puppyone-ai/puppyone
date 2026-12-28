@@ -1,9 +1,10 @@
 'use client';
 
+import { getApiBase } from '@/client/application/access/links';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
-import { canonicalProjectGitUrl } from '@/lib/gitRemote';
-import { uploadFiles as uploadFilesApi } from '@/lib/uploadApi';
+import { useAuth } from '@/contexts/AccountProvider';
+import { canonicalProjectGitUrl } from '@/client/application/repository/gitRemote';
+import { uploadFiles as uploadFilesApi } from '@/client/application/imports/uploads';
 import { useTaskActions } from '@/contexts/TaskProvider';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import {
@@ -92,8 +93,8 @@ export function GetStartedPanel({
   const uploadFiles = useCallback(
     async (files: File[]) => {
       if (files.length === 0) return;
-      if (!session?.access_token) {
-        console.error('GetStartedPanel: no access token; cannot upload');
+      if (!session) {
+        console.error('GetStartedPanel: sign in first; cannot upload');
         return;
       }
       setUploading(true);
@@ -102,7 +103,6 @@ export function GetStartedPanel({
       try {
         await uploadFilesApi(
           { projectId, files, parentPath: null },
-          session.access_token,
           {
             onUploadStart: (entries) => {
               entries.forEach((f) => {
@@ -155,7 +155,7 @@ export function GetStartedPanel({
         setUploading(false);
       }
     },
-    [projectId, session?.access_token, onChanged, addPendingTasks, replaceTaskId, updateTaskProgress, updateTaskStatusById],
+    [projectId, session, onChanged, addPendingTasks, replaceTaskId, updateTaskProgress, updateTaskStatusById],
   );
 
   const handleCandidateFiles = useCallback(
@@ -503,10 +503,7 @@ function GitSyncBlock({
   // Next.js origin) — local dev set `NEXT_PUBLIC_API_URL` to the
   // backend, single-host deployments fall back to `window.location.origin`.
   // This is the canonical Git-native transport.
-  const apiBase = typeof window !== 'undefined'
-    ? (process.env.NEXT_PUBLIC_API_URL || window.location.origin)
-    : '';
-  const apUrl = canonicalProjectGitUrl(apiBase, projectId);
+  const apUrl = canonicalProjectGitUrl(getApiBase(), projectId);
 
   // The onboarding command for an EMPTY project bootstraps a fresh
   // git repo and pushes the user's local folder up. `clone` pulls

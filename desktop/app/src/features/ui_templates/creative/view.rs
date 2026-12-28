@@ -320,11 +320,13 @@ impl Render for Creative {
                 .text_color(template_color(fixed::INK))
                 .text_size(px(13.))
                 .child(self.title_bar(cx))
+                .children(self.setup.as_ref().map(|s| s.view(cx)))
                 .when(self.draft.is_some(), |el| el.child(self.board(cx)))
                 .child(self.notices(cx))
-                .when(self.draft.is_none() && self.error.is_none(), |el| {
-                    el.child(div().p(px(16.)).child(label("wait")))
-                })
+                .when(
+                    self.setup.is_none() && self.draft.is_none() && self.error.is_none(),
+                    |el| el.child(div().p(px(16.)).child(label("wait"))),
+                )
                 .children(self.chat.as_ref().map(|item| {
                     div()
                         .flex_1()

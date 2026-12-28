@@ -6,7 +6,7 @@ import {
   type EntrypointBadge,
 } from '@/features/files/DataLayoutContext';
 import { useFileWorkspaceQueries } from '@/features/files/useFileWorkspaceQueries';
-import { entrypointBadgeKey, selectSynchronizeBadges } from './entrypointBadges';
+import { entrypointBadgeKey } from './entrypointBadges';
 import {
   isAccessSurface,
   filterAccessSurfaces,
@@ -14,7 +14,7 @@ import {
   repositoryScopeView,
   repositoryTargetKey,
   type AccessSurface,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import { useCallback, useMemo } from 'react';
 
 interface DataLayoutProps {
@@ -32,10 +32,7 @@ export function FileWorkspaceQueriesProvider({ children, projectId }: DataLayout
   const { savedAgents } = useAgent();
   const reads = useFileWorkspaceQueries(projectId);
   const { root } = reads;
-  const { tools: projectTools } = reads.tools;
-  const { data: syncStatusData, mutate: mutateSyncStatus } = reads.sync;
   const { data: mcpEndpoints } = reads.mcp;
-  const { data: sandboxEndpoints } = reads.sandbox;
   const { data: scopes, mutate: mutateScopes } = reads.scopes;
   const { data: connectorsList, mutate: mutateConnectors } = reads.connectors;
   const { data: repoIdentity, error: repoIdentityError, isLoading: repoIdentityLoading, mutate: mutateIdentity } = reads.identity;
@@ -79,19 +76,6 @@ export function FileWorkspaceQueriesProvider({ children, projectId }: DataLayout
       list.push(endpoint);
       map.set(nodeId, list);
     };
-
-    if (syncStatusData?.bindings) {
-      for (const s of syncStatusData.bindings) {
-        append(s.path, {
-          resourceKind: 'synchronize',
-          id: s.id,
-          provider: s.provider,
-          direction: s.direction,
-          status: s.status,
-          name: s.name ?? undefined,
-        });
-      }
-    }
 
     // Project connectors+repository views into the per-row endpoint view so the
     // object menu and connection-list affordances use the canonical model.
@@ -153,34 +137,11 @@ export function FileWorkspaceQueriesProvider({ children, projectId }: DataLayout
       }
     }
 
-    for (const endpoint of sandboxEndpoints || []) {
-      const surface = surfaceById.get(endpoint.id);
-      if (!surface || !['sandbox', 'sandbox_endpoint'].includes(surface.kind)) continue;
-      const info: EntrypointBadge = {
-        resourceKind: 'access',
-        id: endpoint.id,
-        provider: 'sandbox',
-        direction: 'bidirectional',
-        status: surface.status,
-        name: endpoint.name,
-      };
-      append(endpoint.path, info);
-      for (const mount of endpoint.mounts || []) {
-        append(mount.path, info);
-      }
-    }
-
     return map;
-  }, [syncStatusData, savedAgents, mcpEndpoints, sandboxEndpoints, repositoryViews, accessConnectorsForDataView]);
-
-  const syncEndpoints = useMemo(() => selectSynchronizeBadges(nodeEndpointMap), [nodeEndpointMap]);
+  }, [savedAgents, mcpEndpoints, repositoryViews, accessConnectorsForDataView]);
 
   const contextValue = useMemo(
     () => ({
-      syncStatusData,
-      mutateSyncStatus,
-      projectTools,
-      syncEndpoints,
       nodeEndpointMap,
       scopes: repositoryViews,
       connectorsByTarget,
@@ -190,10 +151,6 @@ export function FileWorkspaceQueriesProvider({ children, projectId }: DataLayout
       mutateRepo,
     }),
     [
-      syncStatusData,
-      mutateSyncStatus,
-      projectTools,
-      syncEndpoints,
       nodeEndpointMap,
       repositoryViews,
       connectorsByTarget,

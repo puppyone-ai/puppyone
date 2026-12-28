@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 
 /** Signed-out visitors go through the existing login and come back to this exact URL. */
 export function useLoginGate() {

@@ -301,7 +301,7 @@ impl Homepage {
                     )
                 });
                 // What this computer shared from the old place is withdrawn.
-                crate::features::hosts::host_link(cx).update(cx, |link, cx| {
+                crate::features::computers::local_server(cx).update(cx, |link, cx| {
                     link.retire_at_missing_root(from.clone(), cx, |_, _, _| {})
                 });
                 s.unavailable.remove(&from);

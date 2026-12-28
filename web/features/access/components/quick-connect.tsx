@@ -1,6 +1,6 @@
 'use client';
 
-import { useWorkspaceRouter } from '@/features/workspace/navigation';
+import { useWorkspaceRouter } from '@/contexts/workspace/navigation';
 
 /**
  * Quick-Connect — per-provider "how do I use this access point?" body.
@@ -28,9 +28,9 @@ import { useWorkspaceRouter } from '@/features/workspace/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { CountBadge } from '@/components/ui/CountBadge';
-import { buildGitSyncPrompt, buildMcpSetupPrompt, buildTerminalCliPrompt } from '@/lib/accessPointCliPrompt';
-import { activateAccessSurfaceAgent, type AccessSurface, type RepositoryView } from '@/lib/repoApi';
-import { canonicalGitUrlForTarget } from '@/lib/gitRemote';
+import { buildGitSyncPrompt, buildMcpSetupPrompt, buildTerminalCliPrompt } from '@/client/application/access/cli';
+import { activateAccessSurfaceAgent, type AccessSurface, type RepositoryView } from '@/client/application/access/repository';
+import { canonicalGitUrlForTarget } from '@/client/application/repository/gitRemote';
 import {
   getAccessProviderLabel,
   isAgentProvider,
@@ -39,7 +39,7 @@ import {
   isMcpProvider,
   isSandboxProvider,
   normalizeConnectorProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { AI_AGENT_ENABLED } from '@/lib/featureFlags';
 import { T } from '@/features/access/lib/tokens';
 import {

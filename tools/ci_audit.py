@@ -7,7 +7,7 @@ import re
 import subprocess
 
 
-GATES = ('fast-gate', 'macos', 'cross-platform', 'host', 'mobile', 'diagnostics', 'receipt', 'build')
+GATES = ('fast-gate', 'macos', 'cross-platform', 'server', 'mobile', 'diagnostics', 'receipt', 'build')
 
 
 def summarize(needs, jobs, now, url):

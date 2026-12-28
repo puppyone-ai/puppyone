@@ -9,7 +9,7 @@ const live = { status: 'live' as const, workbenchId: 'vm', generation: '1' };
 const agentCompute: Record<string, ComputeState> = {};
 const runtime = { pool, poolState: { compute: { a: live }, agentCompute, sandbox: {} }, getMachineSummary: () => ({ running: 0 }) };
 vi.mock('@/features/ade/store/adeRuntime', () => ({ useAdeRuntime: () => runtime }));
-vi.mock('@/features/workspace/navigation', () => ({ useOptionalWorkspaceNavigation: () => null }));
+vi.mock('@/contexts/workspace/navigation', () => ({ useOptionalWorkspaceNavigation: () => null }));
 
 type Events = {
   onConnected: (w: number, h: number) => void;
@@ -22,20 +22,28 @@ class Transport {
   close = vi.fn();
   constructor(readonly target: string, _ticket: unknown, readonly events: Events) { clients.push(this); }
 }
-vi.mock('@/features/ade/screen/rfbClient', () => ({
-  requestScreenSession: ticket, buildScreenWebSocketUrl: (id: string) => `rfb:${id}`,
+vi.mock('@/client/cloud_access/screen', () => ({ requestScreenSession: ticket }));
+vi.mock('@/client/server_access/screen/rfbClient', () => ({
   get RfbWebSocketClient() { return Transport; },
 }));
-vi.mock('@/features/ade/screen/webrtcClient', () => ({ offersWebRtc: () => true, get WebRtcScreenClient() { return Transport; } }));
+vi.mock('@/client/server_access/screen/webrtcClient', () => ({ supportsWebRtc: () => true, get WebRtcScreenClient() { return Transport; } }));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // jsdom has no native 2D surface. Exercise the headless path explicitly.
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   clients.length = 0;
   for (const id of Object.keys(agentCompute)) delete agentCompute[id];
-  ticket.mockResolvedValue({});
+  ticket.mockResolvedValue({
+    protocol: 'puppyone.screen.v1', ticket_protocol_prefix: 'puppyone.screen.ticket.', ticket: 'test',
+    transport: 'vnc', transports: ['webrtc', 'vnc'], signal_protocol: 'puppyone.screen.signal.v1',
+  });
   pool.wakeForScreen.mockResolvedValue(null);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it('does not use a running file workspace as permission to open a Screen ticket', async () => {
   const { rerender } = render(<DrawerScreenPane projectId="a" />);
@@ -61,7 +69,7 @@ it('releases held keys before closing, ignores stale callbacks and resets WebRTC
   const { container, rerender } = render(<DrawerScreenPane projectId="a" />);
   await waitFor(() => expect(clients).toHaveLength(1));
   act(() => clients[0]!.events.onDisconnected('no video', true));
-  await waitFor(() => expect(clients[1]?.target).toBe('rfb:a'));
+  await waitFor(() => expect(clients[1]?.target).toBe('a'));
   const rfb = clients[1]!;
   act(() => {
     rfb.events.onConnected(800, 600);

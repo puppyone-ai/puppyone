@@ -2,7 +2,7 @@
 //! storage and hours as the product writes them, the plan's status, and what
 //! confirming a quote will do.
 use crate::localization::{Arg, format_currency, format_decimal, month_day, t, tf};
-use crate::workspace::cloud::{billing::Quote, pricing::PlanHolding};
+use po_client::cloud_access::{billing::Quote, pricing::PlanHolding};
 
 const BYTES_PER_MB: f64 = 1_000_000.;
 const BYTES_PER_GB: f64 = 1_000_000_000.;

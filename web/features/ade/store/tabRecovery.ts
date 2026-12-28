@@ -1,4 +1,4 @@
-import type { AgentRun } from '@/features/agent/runtime/types';
+import type { AgentRun } from '@/client/application/agent/types';
 import type { AdeSessionRef } from '../types';
 import { loadPersistedDrafts, savePersistedDraft, type SubmissionAttempt } from './machinePoolHelpers';
 

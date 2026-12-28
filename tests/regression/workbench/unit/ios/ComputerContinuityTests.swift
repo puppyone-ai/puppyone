@@ -2,19 +2,19 @@ import Foundation
 import Testing
 @testable import PuppyOne
 
-private final class PickerResult: HostAgentCatalog, @unchecked Sendable {
-    override func draftDefault() -> HostAgentChoice? {
-        HostAgentChoice(provider: "test-agent", model: nil, effort: nil, mode: nil)
+private final class PickerResult: ServerAgentCatalog, @unchecked Sendable {
+    override func draftDefault() -> ServerAgentChoice? {
+        ServerAgentChoice(provider: "test-agent", model: nil, effort: nil, mode: nil)
     }
-    override func rows() -> [HostAgent] {
-        [HostAgent(id: "test-agent", label: "Test", iconKey: nil, state: .ready, models: [], modes: ["plan"])]
+    override func rows() -> [ServerAgent] {
+        [ServerAgent(id: "test-agent", label: "Test", iconKey: nil, state: .ready, models: [], modes: ["plan"])]
     }
-    override func selection(previous: HostAgentChoice?, allowDefault: Bool) -> HostAgentChoice? { previous }
+    override func selection(previous: ServerAgentChoice?, allowDefault: Bool) -> ServerAgentChoice? { previous }
 }
 
-private final class PickerFeed: HostAgentFeedProtocol {
-    let stream = AsyncStream<HostAgentCatalog>.makeStream()
-    func nextAgents() async throws -> HostAgentCatalog? {
+private final class PickerFeed: ServerAgentFeedProtocol {
+    let stream = AsyncStream<ServerAgentCatalog>.makeStream()
+    func nextAgents() async throws -> ServerAgentCatalog? {
         var reader = stream.stream.makeAsyncIterator()
         return await reader.next()
     }
@@ -356,7 +356,7 @@ extension ComputerContinuityTests {
             ChatModel(id: id, c: host.id, f: folder, a: "codex", t: "Title", tm: "", st: .done, sessionId: session)
         }
         let denied = row("one", "a", "shared-id")
-        denied.hostProject = ("private", "Private", 0, 0)
+        denied.serverProject = ("private", "Private", 0, 0)
         store.directory.setChats([denied, row("draft", "a", nil), row("other", "b", "shared-id")])
         store.forgetDirectoryChats(on: host.id, folder: "a")
         #expect(Set(store.directory.chats(on: host.id).map(\.id)) == ["draft", "other"])
@@ -380,9 +380,9 @@ extension ComputerContinuityTests {
         host.folders = ["a"]
         #expect(directory.groups(on: host, history: false).map(\.chats.count) == [20])
         #expect(directory.groups(on: host, history: true).map(\.chats.count) == [25])
-        rows[0].hostProject = ("p", "Notes", 1, 1)
-        rows[1].hostProject = ("q", "Notes", 0, 0)
-        rows[2].hostProject = ("p", "Notes", 1, 0)
+        rows[0].serverProject = ("p", "Notes", 1, 1)
+        rows[1].serverProject = ("q", "Notes", 0, 0)
+        rows[2].serverProject = ("p", "Notes", 1, 0)
         let grouped = directory.groups(on: host, history: false)
         #expect(grouped.map(\.id) == ["a:q", "a:p", "a"])
         #expect(grouped[1].chats.map(\.id) == ["a-2", "a-0"])

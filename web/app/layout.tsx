@@ -1,4 +1,6 @@
+import { DeploymentProvider } from '@/contexts/Deployment';
 import './globals.css';
+import { getServerDeployment } from '@/lib/server-deployment';
 import '@xyflow/react/dist/style.css';
 import type { Viewport } from 'next';
 import type { ReactNode } from 'react';
@@ -6,7 +8,8 @@ import { GeistSans } from 'geist/font/sans';
 import { GeistMono } from 'geist/font/mono';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getMessages } from 'next-intl/server';
-import { SupabaseAuthProvider } from '@/contexts/SupabaseAuthProvider';
+import { AccountProvider } from '@/contexts/AccountProvider';
+import { AccountQueries } from '@/contexts/AccountQueries';
 import { TaskProvider } from '@/contexts/TaskProvider';
 import { BackgroundTaskNotifier } from '../components/BackgroundTaskNotifier';
 import { SWRGlobalProvider } from './SWRProvider';
@@ -26,8 +29,7 @@ export const metadata = {
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
-  const locale = await getLocale();
-  const messages = await getMessages();
+  const [locale, messages, deployment] = await Promise.all([getLocale(), getMessages(), getServerDeployment()]);
 
   return (
     <html
@@ -40,13 +42,17 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <NextIntlClientProvider locale={locale} messages={messages}>
           <ThemeProvider>
             <SWRGlobalProvider>
-              <SupabaseAuthProvider>
-                <TaskProvider>
-                  <ScrollbarActivity />
-                  {children}
-                  <BackgroundTaskNotifier />
-                </TaskProvider>
-              </SupabaseAuthProvider>
+              <DeploymentProvider initial={deployment}>
+                <AccountProvider>
+                  <AccountQueries>
+                    <TaskProvider>
+                      <ScrollbarActivity />
+                      {children}
+                      <BackgroundTaskNotifier />
+                    </TaskProvider>
+                  </AccountQueries>
+                </AccountProvider>
+              </DeploymentProvider>
             </SWRGlobalProvider>
           </ThemeProvider>
         </NextIntlClientProvider>

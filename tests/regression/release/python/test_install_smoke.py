@@ -17,7 +17,7 @@ class InstallationTests(unittest.TestCase):
             staged, installed = root / 'staged', root / 'installed'
             for directory in (staged, installed):
                 directory.mkdir()
-                for name in ('puppy-one-rust.exe', 'computer.exe', 'pdfium.dll'):
+                for name in ('puppy-one-rust.exe', 'puppyone.exe', 'pdfium.dll'):
                     (directory / name).write_bytes(name.encode())
             INSTALL.verify(staged, installed)
             for file in installed.iterdir():

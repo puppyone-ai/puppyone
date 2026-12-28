@@ -14,9 +14,15 @@ import {
 } from 'lucide-react';
 import { ScreenSizeButton } from '../drawer/DrawerHeader';
 import { AdeLoadingMark, AdeSpinner } from '../loading/AdeLoadingMark';
-import type { RfbDiagnosticsStats } from './rfbClient';
+import type { ScreenDiagnostics } from '@/client/application/screen/screenRuntime';
 import { useAdeI18n } from '../i18n';
 import { AdeMenu, useAdeMenuDismiss } from '../menu/AdeMenu';
+
+function transportLabel(stats: ScreenDiagnostics | null) {
+  if (!stats) return '—';
+  if (stats.transport === 'webrtc') return 'WebRTC';
+  return stats.continuousUpdates ? 'RFB · Continuous' : 'RFB 3.8';
+}
 
 export const RESOLUTION_PRESETS = [
   { w: 1024, h: 768, ratio: '4:3', tag: 'dr.tagDefault' as const },
@@ -27,7 +33,8 @@ export const RESOLUTION_PRESETS = [
   { w: 900, h: 1200, ratio: '3:4', tag: 'dr.tagTall' as const },
 ] as const;
 
-export type StreamPhase = 'idle' | 'connecting' | 'connected' | 'asleep' | 'failed';
+export type { StreamPhase } from '@/client/application/screen/types';
+import type { StreamPhase } from '@/client/application/screen/types';
 
 function ScreenActivateActions({
   activating,
@@ -160,7 +167,7 @@ function ScreenDisplayMenu({
 }: {
   liveConnected: boolean;
   displaySleeping: boolean;
-  stats: RfbDiagnosticsStats | null;
+  stats: ScreenDiagnostics | null;
   frameDims: [number, number];
   requestedRes: [number, number];
   onSelectResolution: (w: number, h: number) => void;
@@ -224,7 +231,7 @@ function ScreenDisplayMenu({
             </div>
             <div className="ade-screen-diag-grid">
               <span>{t('dr.transport')}</span>
-              <span>{stats?.continuousUpdates ? 'RFB · Continuous' : 'RFB 3.8'}</span>
+              <span>{transportLabel(stats)}</span>
               <span>{t('dr.encoding')}</span>
               <span>{stats?.encoding ?? '—'}</span>
               <span>FPS</span>
@@ -358,7 +365,7 @@ export function ScreenToolbar({
   expanded: boolean;
   agentWorking: boolean;
   operatorName: string | null;
-  stats: RfbDiagnosticsStats | null;
+  stats: ScreenDiagnostics | null;
   frameDims: [number, number];
   requestedRes: [number, number];
   onToggleControl: () => void;

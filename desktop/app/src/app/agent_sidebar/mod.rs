@@ -40,10 +40,10 @@ use crate::{
         },
         form_input::{InputEvent, TextInput},
     },
-    workspace::cloud::{
-        catalog::CloudEntry,
-        machines::{mark_initial, mark_tone},
-    },
+};
+use po_client::cloud_access::{
+    catalog::CloudEntry,
+    organizations::{mark_initial, mark_tone},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{
@@ -74,11 +74,10 @@ mod renderer;
 mod strategies;
 mod template_labels;
 
-/// Which computer resource surface to open when inspecting a computer from the left sidebar.
+/// Selecting a computer never requests a drawer. Settings is an explicit visit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum InspectComputerSurface {
-    Files,
-    Screen,
+    Switch,
     Settings,
 }
 
@@ -107,7 +106,7 @@ pub(in crate::app) enum AgentSidebarEvent {
         authority: String,
         generation: u64,
     },
-    /// Restore the chosen computer and open the requested drawer surface.
+    /// Select a computer, optionally visiting its settings.
     InspectComputer {
         machine: Machine,
         surface: InspectComputerSurface,
@@ -123,7 +122,7 @@ pub(in crate::app) enum AgentSidebarEvent {
     /// Control Plane when the user expands its sidebar group (zero sandbox wake).
     SyncCloudSessions(String),
     /// Refreshes device status on expansion. Only entering an authorized
-    /// path requests its conversation history from the Host.
+    /// path requests its conversation history from the Server.
     SyncRemoteSessions(String),
     /// Retries loading the shared Cloud Project catalog after a failure.
     RefreshCloudCatalog,
@@ -195,6 +194,7 @@ enum MenuTarget {
 }
 struct SidebarMenu {
     target: MenuTarget,
+    management: Option<crate::features::cloud::Management>,
     at: Point<Pixels>,
 }
 
@@ -276,7 +276,22 @@ impl AgentSidebar {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&sessions, |s, _, cx| s.mark_dirty(cx)).detach();
-        cx.observe(&catalog, |s, _, cx| s.mark_dirty(cx)).detach();
+        cx.observe(&catalog, |s, _, cx| {
+            if s.access.is_some() && !s.access_current(cx) {
+                s.access = None;
+            }
+            if let Some(SidebarMenu {
+                target: MenuTarget::CloudMachine(id),
+                management,
+                ..
+            }) = &s.menu
+                && s.catalog.read(cx).management(id, cx) != *management
+            {
+                s.menu = None;
+            }
+            s.mark_dirty(cx);
+        })
+        .detach();
         cx.observe(&preferences, |s, _, cx| {
             s.ensure_cloud_loaded(cx);
             s.mark_dirty(cx);
@@ -297,13 +312,13 @@ impl AgentSidebar {
             s.mark_dirty(cx);
         })
         .detach();
-        let host_catalog = crate::features::hosts::global(cx);
-        cx.observe(&host_catalog, |s, _, cx| s.mark_dirty(cx))
+        let server_catalog = crate::features::computers::global(cx);
+        cx.observe(&server_catalog, |s, _, cx| s.mark_dirty(cx))
             .detach();
-        let link = crate::features::hosts::host_link(cx);
+        let link = crate::features::computers::local_server(cx);
         cx.observe(&link, |s, _, cx| s.mark_dirty(cx)).detach();
-        let host_status_feed = crate::features::hosts::host_status_feed(cx);
-        cx.observe(&host_status_feed, |s, _, cx| s.mark_dirty(cx))
+        let server_status_feed = crate::features::computers::server_status_feed(cx);
+        cx.observe(&server_status_feed, |s, _, cx| s.mark_dirty(cx))
             .detach();
         let chat_sessions = crate::features::cloud::global_chat_sessions(cx);
         cx.observe(&chat_sessions, |s, _, cx| s.mark_dirty(cx))
@@ -806,7 +821,15 @@ impl AgentSidebar {
         self.customizing = None;
         self.access = None;
         let same = self.menu.as_ref().is_some_and(|m| m.target == target);
-        self.menu = (!same).then_some(SidebarMenu { target, at });
+        let management = match &target {
+            MenuTarget::CloudMachine(id) => self.catalog.read(cx).management(id, cx),
+            _ => None,
+        };
+        self.menu = (!same).then_some(SidebarMenu {
+            target,
+            at,
+            management,
+        });
         cx.notify();
     }
 
@@ -987,9 +1010,7 @@ impl AgentSidebar {
         self.mark_dirty(cx);
     }
 
-    /// The required footer slot always keeps a top-level Settings button on the
-    /// right — directly clickable whether signed in, signed out, or restoring —
-    /// beside the account trigger (or Sign in row) on the left.
+    /// Keep Settings beside the avatar and available throughout sign-in.
     fn render_account_footer(&self, t: &Theme, cx: &Context<Self>) -> AnyElement {
         let account = user_account::state(cx);
         #[cfg(feature = "dev-capture")]
@@ -1000,7 +1021,7 @@ impl AgentSidebar {
         } else {
             account
         };
-        let sharing = crate::features::hosts::read_link(cx)
+        let sharing = crate::features::computers::read_link(cx)
             .and_then(|link| link.sharing())
             .is_some_and(|status| status.screen_viewing);
         let compact = self.card_skin.visuals.components.sidebar.compact_account;
@@ -1036,7 +1057,7 @@ impl AgentSidebar {
                 Icon::new("settings")
                     .with_size(px(visuals::sidebar().rail_icon))
                     .stroke(visuals::sidebar().footer_stroke)
-                    .color(t.sidebar_text)
+                    .color(t.ink_tertiary())
                     .group_hover_color(settings_group, t.text),
             );
         let inset = if compact && !sharing {
@@ -1044,16 +1065,14 @@ impl AgentSidebar {
         } else {
             metric::SIDEBAR_ROW_LEFT_GAP
         };
-        let left = match self.render_account_control(account, inset, t, cx) {
-            Some(control) => div().flex_1().min_w_0().child(control),
-            None => div().flex_1().min_w_0(),
-        };
+        // Align the avatar with the machine marks above it.
+        let pad = (self.machine_mark_left() + (ROW_MARK - theme::control()) / 2. - inset).max(0.);
         let footer_row = h_flex()
             .w_full()
-            .min_w_0()
+            .pl(px(pad))
             .items_center()
             .gap(px(visuals::spacing().tight))
-            .child(left)
+            .children(self.render_account_control(account, t, cx))
             .child(settings_btn);
         v_flex()
             .id("agent-sidebar-account-footer")
@@ -1069,7 +1088,7 @@ impl AgentSidebar {
                         .icon(Icon::new("monitor").small())
                         .label(tr("hosts.screen.stop"))
                         .on_click(cx.listener(|_, _, _, cx| {
-                            crate::features::hosts::host_link(cx)
+                            crate::features::computers::local_server(cx)
                                 .update(cx, |link, cx| link.set_screen_access("off", cx));
                         })),
                 )
@@ -1082,34 +1101,40 @@ impl AgentSidebar {
     fn render_account_control(
         &self,
         account: UserAccountState,
-        inset: f32,
         t: &Theme,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let compact = self.card_skin.visuals.components.sidebar.compact_account;
+        let hover = theme::visuals::in_mode(t.dark, |v| theme::alpha(t.hover, v.tints.tree_hover));
+        let button = |id: &'static str, label: SharedString| {
+            gpui_kit::base::Button::new(id)
+                .debug_selector(move || id.into())
+                .accessibility_label(label.clone())
+                .tooltip(tooltip(label))
+                .size(px(theme::control()))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(metric::SIDEBAR_ROW_RADIUS))
+                .cursor(theme::clickable_cursor())
+                .hover(move |s| s.bg(hover))
+        };
         let content: AnyElement = match account {
             UserAccountState::Unavailable => return None,
-            UserAccountState::SignedOut => SidebarRow::new("agent-sidebar-sign-in")
-                .debug_selector(|| "agent-sidebar-sign-in".into())
-                .variant(RowVariant::Launcher)
-                .when(compact, |button| {
-                    button
-                        .pl(px(visuals::spacing().normal))
-                        .gap(px(visuals::spacing().normal))
-                        .text_size(px(theme::ty().left.content - 0.5))
-                        .text_color(t.sidebar_text)
-                })
-                .icon(
-                    Icon::new("log-in")
-                        .small()
-                        .stroke(visuals::sidebar().footer_stroke),
-                )
-                .label(tr("cloud.auth.signIn"))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.menu = None;
-                    cx.emit(AgentSidebarEvent::SignIn);
-                }))
-                .into_any_element(),
+            UserAccountState::SignedOut => {
+                button("agent-sidebar-sign-in", tr("cloud.auth.signIn").into())
+                    .child(
+                        Icon::new("log-in")
+                            .small()
+                            .color(t.sidebar_text)
+                            .stroke(visuals::sidebar().footer_stroke),
+                    )
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.menu = None;
+                        cx.emit(AgentSidebarEvent::SignIn);
+                    }))
+                    .into_any_element()
+            }
             UserAccountState::SignedIn { email } => {
                 let display_label = crate::features::cloud::active_organization(cx)
                     .map(crate::features::cloud::machine_name)
@@ -1134,53 +1159,14 @@ impl AgentSidebar {
                     .items_center()
                     .justify_center()
                     .child(user_account::avatar(&email, 20.));
-                let trigger = SidebarRow::new("agent-sidebar-account")
-                    .debug_selector(|| "agent-sidebar-account".into())
-                    .variant(RowVariant::Launcher)
-                    .open(self.account_menu_open)
-                    .when(compact, |button| {
-                        button
-                            .pl(px(self.machine_mark_left() - inset
-                                + (ROW_MARK - metric::SIDEBAR_ICON_SLOT) / 2.))
-                            .gap(px(
-                                self.identity_gap() + (ROW_MARK - metric::SIDEBAR_ICON_SLOT) / 2.
-                            ))
-                            .text_size(px(visuals::conversation()
-                                .map_or_else(|| theme::ty().left.content - 0.5, |ty| ty.content)))
-                            .text_color(t.sidebar_text)
-                    })
-                    .leading(avatar)
-                    .map(|row| {
-                        if compact {
-                            row.child(
-                                h_flex()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap(px(visuals::spacing().tight))
-                                    .child(
-                                        div()
-                                            .debug_selector(|| "agent-sidebar-account-name".into())
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(display_label),
-                                    )
-                                    .child(
-                                        Icon::new("chevron-down")
-                                            .with_size(px(visuals::sidebar().rail_icon))
-                                            .stroke(visuals::sidebar().disclosure_stroke)
-                                            .color(t.ink_tertiary()),
-                                    ),
-                            )
-                        } else {
-                            row.label(display_label)
-                        }
-                    });
+                let trigger = button("agent-sidebar-account", display_label.into())
+                    .when(self.account_menu_open, |b| b.bg(hover))
+                    .child(avatar);
                 let host = cx.weak_entity();
                 let open = self.account_menu_open;
                 #[cfg(feature = "dev-capture")]
                 let open = open || crate::lab::billing_frame("account");
                 let mut popover = PopoverMenu::new("agent-sidebar-account-menu")
-                    .w_full()
                     .anchor(Anchor::BottomLeft)
                     .offset(px(4.))
                     .open(open)
@@ -1438,7 +1424,12 @@ impl AgentSidebar {
                             });
                         }),
                 );
-                if let Some(entry) = entry.filter(|e| e.can_manage_members) {
+                if let Some(entry) = entry
+                    && let Some(management) = open
+                        .management
+                        .clone()
+                        .filter(|access| access.can_manage_members())
+                {
                     let access = this.clone();
                     let entry = entry.clone();
                     menu = menu
@@ -1448,7 +1439,7 @@ impl AgentSidebar {
                                 .icon("users")
                                 .on_click(move |window, cx| {
                                     let _ = access.update(cx, |s, cx| {
-                                        s.open_access(&entry, at, window, cx);
+                                        s.open_access(&entry, management.clone(), at, window, cx);
                                     });
                                 }),
                         )
@@ -1460,7 +1451,7 @@ impl AgentSidebar {
                 menu = self.project_menu(menu, device, s, cx)?;
             }
             MenuTarget::RemoteMachine(device_id) => {
-                let muted = crate::features::hosts::read_status_feed(cx)
+                let muted = crate::features::computers::read_status_feed(cx)
                     .is_some_and(|f| f.is_device_muted(device_id));
                 menu = menu.item(self.computer_settings_item(Machine::remote(device_id), cx));
                 let mute_id = device_id.clone();
@@ -1478,7 +1469,7 @@ impl AgentSidebar {
                             let id = mute_id.clone();
                             let _ = weak_mute.update(cx, |s, cx| {
                                 s.menu = None;
-                                let feed = crate::features::hosts::host_status_feed(cx);
+                                let feed = crate::features::computers::server_status_feed(cx);
                                 feed.update(cx, |f, cx| {
                                     f.toggle_device_muted(&id, cx);
                                 });
@@ -1488,7 +1479,7 @@ impl AgentSidebar {
                 );
                 let hide_id = device_id.clone();
                 let sidebar = this.clone();
-                let hidden = crate::features::hosts::current(cx)?.sidebar_hidden(device_id);
+                let hidden = crate::features::computers::current(cx)?.sidebar_hidden(device_id);
                 menu = menu.separator().item(
                     MenuItem::new(tr(if hidden {
                         "hosts.settings.show"
@@ -1500,7 +1491,7 @@ impl AgentSidebar {
                     .on_click(move |_, cx| {
                         let _ = sidebar.update(cx, |s, cx| {
                             s.menu = None;
-                            crate::features::hosts::global(cx)
+                            crate::features::computers::global(cx)
                                 .update(cx, |c, cx| c.set_sidebar_hidden(&hide_id, !hidden, cx));
                             s.mark_dirty(cx);
                         });

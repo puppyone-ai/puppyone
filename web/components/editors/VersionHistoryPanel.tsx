@@ -7,7 +7,7 @@ import {
   rollbackToVersion,
   type FileVersionInfo,
   type VersionCommitChange,
-} from '@/lib/contentTreeApi';
+} from '@/client/application/repository/published';
 import { PageLoading } from '@/components/loading';
 import { ActivityIconButton } from '@/components/ActivityIconButton';
 import { ActionButton } from '@/components/ui/ActionButton';

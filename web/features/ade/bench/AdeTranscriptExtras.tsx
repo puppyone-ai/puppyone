@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Brain, Check, ChevronRight, Circle, Clock, ExternalLink, FileCode2, FileText } from 'lucide-react';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
-import type { AgentRun, AgentTool } from '@/features/agent/runtime/types';
+import type { AgentRun, AgentTool } from '@/client/application/agent/types';
 import { changedPaths, type ToolStep } from './toolSteps';
 import { DisclosureReveal } from '../motion/motionPrimitives';
 import { useAdeI18n } from '../i18n';

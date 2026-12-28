@@ -5,7 +5,7 @@ import { recordAdeTrace, type TraceStep } from '@/features/ade/store/diagnosticT
 import { makeRun, session } from '../agent/fixtures';
 
 const api = vi.hoisted(() => ({ raw: vi.fn(), stream: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: api.raw, apiStreamRequest: api.stream }));
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: api.raw, apiStreamRequest: api.stream }));
 const project = 'project-1';
 const pools: AdeMachinePool[] = [];
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); vi.useFakeTimers(); });

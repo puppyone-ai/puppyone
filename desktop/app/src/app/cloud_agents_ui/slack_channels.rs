@@ -7,7 +7,7 @@ use super::invite::action;
 use super::*;
 use crate::features::cloud::{AddFlow, FlowError};
 use crate::ui::components::{Select, SelectOption};
-use crate::workspace::cloud::chat_apps::{Platform, SlackChannel};
+use po_client::cloud_access::chat_apps::{Platform, SlackChannel};
 
 /// Copy as owned text; the glob import's `tr` lends it.
 fn tr(key: &str) -> String {

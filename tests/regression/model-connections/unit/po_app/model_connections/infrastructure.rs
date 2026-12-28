@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::model_connections::drivers::ollama_detail;
+use po_client::cloud_access::model_connections::drivers::ollama_detail;
 use serde_json::json;
 
 #[test]

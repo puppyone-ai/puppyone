@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { AccessSurface, RepositoryView } from '@/lib/repoApi';
+import type { AccessSurface, RepositoryView } from '@/client/application/access/repository';
 import { T } from '@/features/access/lib/tokens';
 import type { ConnectorEditPatch } from '@/features/access/hooks/useAccessData';
 import { ConnectorConnectDialog } from '@/features/access/components/ConnectorConnectDialog';

@@ -1,6 +1,6 @@
 'use client';
 
-import { useSessionValue } from '@/features/workspace/session';
+import { useSessionValue } from '@/contexts/workspace/session';
 
 /**
  * useAccessData — single hook owning every piece of state the access
@@ -37,11 +37,11 @@ import {
   updateAccessSurface,
   type AccessSurface,
   type RepositoryView,
-} from '@/lib/repoApi';
+} from '@/client/application/access/repository';
 import {
   getAccessProviderSortRank,
   isAgentProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { AI_AGENT_ENABLED } from '@/lib/featureFlags';
 
 /**

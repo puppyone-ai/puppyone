@@ -46,45 +46,6 @@
       "count": 2
     }
   },
-  "web/app/(main)/projects/[projectId]/workflows/components/WorkflowCatalog.tsx": {
-    "complexity": {
-      "count": 1
-    },
-    "max-lines": {
-      "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 7
-    }
-  },
-  "web/app/(main)/projects/[projectId]/workflows/components/WorkflowNodeForms.tsx": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
-  "web/app/(main)/projects/[projectId]/workflows/components/WorkflowNodes.tsx": {
-    "no-nested-ternary": {
-      "count": 3
-    }
-  },
-  "web/app/(main)/projects/[projectId]/workflows/components/WorkflowPrimitives.tsx": {
-    "no-nested-ternary": {
-      "count": 2
-    }
-  },
-  "web/app/(main)/projects/[projectId]/workflows/components/WorkflowRuns.tsx": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
-  "web/app/(main)/projects/[projectId]/workflows/hooks/useWorkflowController.ts": {
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "web/app/(main)/settings/layout.tsx": {
     "no-nested-ternary": {
       "count": 3
@@ -135,11 +96,6 @@
   "web/components/ActivityIconButton.tsx": {
     "no-nested-ternary": {
       "count": 2
-    }
-  },
-  "web/components/AppSidebar.tsx": {
-    "complexity": {
-      "count": 1
     }
   },
   "web/components/ConnectContentView.tsx": {
@@ -253,28 +209,9 @@
       "count": 1
     }
   },
-  "web/components/agent/views/SyncDetailView.tsx": {
-    "complexity": {
-      "count": 2
-    },
-    "no-nested-ternary": {
-      "count": 10
-    }
-  },
   "web/components/agent/views/configs/ChatAgentConfig.tsx": {
     "no-nested-ternary": {
       "count": 3
-    }
-  },
-  "web/components/agent/views/configs/SaaSyncConfig.tsx": {
-    "complexity": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 6
     }
   },
   "web/components/agent/views/configs/ScheduleAgentConfig.tsx": {
@@ -443,13 +380,7 @@
     }
   },
   "web/contexts/AgentContext.tsx": {
-    "complexity": {
-      "count": 1
-    },
     "max-lines-per-function": {
-      "count": 1
-    },
-    "no-nested-ternary": {
       "count": 1
     }
   },
@@ -531,16 +462,6 @@
       "count": 6
     }
   },
-  "web/features/auth/auth-errors.ts": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
-  "web/features/files/FileWorkspaceQueriesProvider.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/features/files/FilesWorkspace.tsx": {
     "complexity": {
       "count": 1
@@ -574,17 +495,6 @@
     },
     "no-nested-ternary": {
       "count": 3
-    }
-  },
-  "web/features/files/components/SyncConfigPanel.tsx": {
-    "complexity": {
-      "count": 2
-    },
-    "max-lines-per-function": {
-      "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 1
     }
   },
   "web/features/files/components/access-points/AccessPointRow.tsx": {
@@ -635,11 +545,6 @@
       "count": 1
     }
   },
-  "web/features/files/components/access-points/utils.ts": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "web/features/files/components/explorer/ExplorerRowActions.tsx": {
     "complexity": {
       "count": 1
@@ -667,11 +572,6 @@
     },
     "no-nested-ternary": {
       "count": 12
-    }
-  },
-  "web/features/files/components/github-integration/GithubBoundPanel.tsx": {
-    "complexity": {
-      "count": 1
     }
   },
   "web/features/files/components/right-panel/DataPageRightPanel.tsx": {
@@ -709,9 +609,6 @@
   "web/features/files/hooks/useDataCreateFlow.ts": {
     "max-lines-per-function": {
       "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 1
     }
   },
   "web/features/files/hooks/useDataGridController.ts": {
@@ -748,11 +645,6 @@
       "count": 3
     }
   },
-  "web/features/history/components/items/conflictKind.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "web/features/projects/components/imports/github/GithubImportJobWorkspaceState.tsx": {
     "no-nested-ternary": {
       "count": 3
@@ -763,38 +655,8 @@
       "count": 1
     }
   },
-  "web/features/workspace/navigation/routes.ts": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
-  "web/features/workspace/usePaneMotion.ts": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "web/lib/conflictMarkers.ts": {
     "no-nested-ternary": {
-      "count": 1
-    }
-  },
-  "web/lib/contentTreeApi.ts": {
-    "max-params": {
-      "count": 1
-    }
-  },
-  "web/lib/fileIcons.tsx": {
-    "no-nested-ternary": {
-      "count": 3
-    }
-  },
-  "web/lib/importApi.ts": {
-    "no-nested-ternary": {
-      "count": 2
-    }
-  },
-  "web/lib/uploadApi.ts": {
-    "complexity": {
       "count": 1
     }
   },

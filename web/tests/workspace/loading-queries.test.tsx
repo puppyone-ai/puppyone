@@ -5,26 +5,27 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { useProjects, useTreeDir } from '@/lib/hooks/useData';
 import { useFileWorkspaceQueries } from '@/features/files/useFileWorkspaceQueries';
 import { readState } from '@/lib/queryState';
-import { getProjects, type ProjectInfo } from '@/lib/projectsApi';
-import { listDir, type NodeInfo } from '@/lib/contentTreeApi';
-import { get } from '@/lib/apiClient';
-import { getToolsByProjectId } from '@/lib/mcpApi';
-import { getRepoIdentity, listScopes, listAccessSurfaces } from '@/lib/repoApi';
-import { listMcpEndpoints } from '@/lib/mcpEndpointsApi';
-import { listSandboxEndpoints } from '@/lib/sandboxEndpointsApi';
+import { getProjects, type ProjectInfo } from '@/client/application/projects/catalog';
+import { listDir, type NodeInfo } from '@/client/application/repository/published';
+import { apiRequest } from '@/client/browser/http';
+import { getToolsByProjectId } from '@/client/application/access/mcp';
+import { getRepoIdentity, listScopes, listAccessSurfaces } from '@/client/application/access/repository';
+import { listMcpEndpoints } from '@/client/application/access/mcpEndpoints';
 
-vi.mock('@/lib/projectsApi', () => ({ getProjects: vi.fn(), getProject: vi.fn() }));
-vi.mock('@/lib/contentTreeApi', async original => ({ ...await original<object>(), listDir: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), del: vi.fn() }));
-vi.mock('@/lib/mcpApi', () => ({ getToolsByProjectId: vi.fn(), getToolsByPath: vi.fn() }));
-vi.mock('@/lib/repoApi', () => ({ getRepoIdentity: vi.fn(), listScopes: vi.fn(), listAccessSurfaces: vi.fn() }));
-vi.mock('@/lib/mcpEndpointsApi', () => ({ listMcpEndpoints: vi.fn() }));
-vi.mock('@/lib/sandboxEndpointsApi', () => ({ listSandboxEndpoints: vi.fn() }));
+import { QueryOwner } from '@/lib/hooks/queryOwner';
+vi.mock('@/client/application/projects/catalog', () => ({ getProjects: vi.fn(), getProject: vi.fn() }));
+vi.mock('@/client/application/repository/published', async original => ({ ...await original<object>(), listDir: vi.fn() }));
+vi.mock('@/client/browser/http', () => ({ apiRequest: vi.fn() }));
+vi.mock('@/client/application/access/mcp', () => ({ getToolsByProjectId: vi.fn(), getToolsByPath: vi.fn() }));
+vi.mock('@/client/application/access/repository', () => ({ getRepoIdentity: vi.fn(), listScopes: vi.fn(), listAccessSurfaces: vi.fn() }));
+vi.mock('@/client/application/access/mcpEndpoints', () => ({ listMcpEndpoints: vi.fn() }));
 
 function cache() {
   const data = new Map();
   return function Wrapper({ children }: { children: ReactNode }) {
-    return <SWRConfig value={{ provider: () => data, shouldRetryOnError: false }}>{children}</SWRConfig>;
+    return <SWRConfig value={{ provider: () => data, shouldRetryOnError: false }}>
+      <QueryOwner.Provider value="tester">{children}</QueryOwner.Provider>
+    </SWRConfig>;
   };
 }
 function deferred<T>() {
@@ -34,8 +35,9 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 const listing = (names: string[]) => ({ nodes: names.map(name => ({ id: name, path: name, name: name.split('/').at(-1), type: 'file' } as NodeInfo)), path: '', total: names.length });
-const decorations = [get, getToolsByProjectId, getRepoIdentity, listScopes, listAccessSurfaces, listMcpEndpoints, listSandboxEndpoints];
+const decorations = [getToolsByProjectId, getRepoIdentity, listScopes, listAccessSurfaces, listMcpEndpoints];
 beforeEach(() => {
+  vi.mocked(apiRequest).mockReset();
   vi.mocked(getProjects).mockReset();
   vi.mocked(listDir).mockReset();
   for (const request of decorations) vi.mocked(request).mockReset().mockResolvedValue([] as never);
@@ -130,10 +132,12 @@ it('starts seven decoration reads only after the active project root, with no ot
   for (const request of decorations) expect(request).not.toHaveBeenCalled();
   await act(async () => root.resolve(listing([])));
   await waitFor(() => { for (const request of decorations) expect(request).toHaveBeenCalledTimes(1); });
-  expect(get).toHaveBeenCalledExactlyOnceWith('/api/v1/synchronize/status?project_id=p');
   hook.rerender({ project: 'q' });
   expect(hook.result.current.root.hasLoaded).toBe(false);
   for (const request of decorations) expect(request).toHaveBeenCalledTimes(1);
+  // Every supported decoration is mocked above. No auxiliary request may
+  // escape to retired synchronization or sandbox endpoint collections.
+  expect(apiRequest).not.toHaveBeenCalled();
   expect(listDir).toHaveBeenLastCalledWith('q', '');
 });
 

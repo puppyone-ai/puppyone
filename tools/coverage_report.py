@@ -6,13 +6,13 @@ from pathlib import Path
 def domain(path):
     if path.startswith(('desktop/file-bench/src/file_bench/', 'desktop/file-bench/src/documents/',)):
         return 'editor'
-    if path.startswith(('core/agent/src/agent/', 'core/contracts/src/agent/', 'core/providers/src/', 'core/provider-catalog/src/', 'host/', 'desktop/app/src/features/desktop_agent/',)):
+    if path.startswith(('agent/engine/src/agent/', 'shared/rust/contracts/src/agent/', 'agent/providers/src/', 'agent/provider-catalog/src/', 'server/modules/agent-runtime/', 'desktop/app/src/features/desktop_agent/',)):
         return 'agent'
     if path.startswith(('desktop/app/src/app/', 'desktop/app/src/features/agent_bench/', 'desktop/app/src/features/terminal/',)):
         return 'workbench'
-    if path.startswith(('core/workspace/src/workspace/', 'core/contracts/src/workspace/',)):
+    if path.startswith(('client/src/application/workspace/', 'client/src/application/preview/', 'shared/rust/contracts/src/workspace/',)):
         return 'workspace'
-    if path.startswith(('core/platform/src/platform/',)):
+    if path.startswith(('shared/rust/platform/src/platform/',)):
         return 'platform'
     return 'shared'
 

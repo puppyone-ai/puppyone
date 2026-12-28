@@ -15,7 +15,7 @@ use gpui::{prelude::*, *};
 use crate::ui::motion::{Loop, LoopExt};
 use std::{f32::consts::PI, time::Duration};
 
-pub use crate::workspace::computer_identity::*;
+pub use po_client::application::computers::identity::*;
 
 /// Use the target machine's hardware mark consistently across surfaces.
 pub fn peer_identity(platform: &str, name: &str) -> ComputerIdentity {

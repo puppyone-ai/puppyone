@@ -8,8 +8,8 @@ mod app;
 // The benchmark helpers the editor's benchmarks build too (po-file-bench).
 #[path = "../../file-bench/src/bench.rs"]
 mod bench;
-mod capture;
 mod features;
+mod platform;
 #[cfg(feature = "dev-capture")]
 mod lab;
 #[cfg(test)]

@@ -1,0 +1,13 @@
+[package]
+name = "po-server-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Interactive terminals for PuppyOne Server"
+
+[lib]
+doctest = false
+
+[dependencies]
+po-platform = { path = "../../../shared/rust/platform" }

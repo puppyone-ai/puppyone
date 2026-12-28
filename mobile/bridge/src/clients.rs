@@ -1,13 +1,13 @@
 //! Render access installations without exposing an arbitrary-id mutation to native UI.
-use crate::{Mobile, MobileError, Shared, blocking};
-use po_workspace::cloud::auth::Error;
-use po_workspace::workspace::hosts::{clients, status_client::removal_code};
-use std::sync::{Arc, Weak};
+use crate::{Mobile, MobileError, blocking};
+use po_client::application::account::installations::{Installation, Installations};
+use po_client::cloud_access::account::Error;
+use po_client::cloud_access::devices::status::removal_code;
+use std::sync::Arc;
 
 #[derive(uniffi::Object)]
 pub struct AccessDevice {
-    owner: Weak<Shared>,
-    client: clients::AccessClient,
+    client: Installation,
 }
 
 fn failure(error: Error) -> MobileError {
@@ -32,17 +32,13 @@ fn failure(error: Error) -> MobileError {
 #[uniffi::export]
 impl Mobile {
     pub async fn access_devices(&self) -> Result<Vec<Arc<AccessDevice>>, MobileError> {
-        let shared = self.shared.clone();
+        let read = Installations::capture(&self.shared.broker).map_err(failure)?;
         blocking(move || {
-            let rows = clients::list(&shared.broker).map_err(failure)?;
-            Ok(rows
+            Ok(read
+                .read()
+                .map_err(failure)?
                 .into_iter()
-                .map(|client| {
-                    Arc::new(AccessDevice {
-                        owner: Arc::downgrade(&shared),
-                        client,
-                    })
-                })
+                .map(|client| Arc::new(AccessDevice { client }))
                 .collect())
         })
         .await
@@ -52,26 +48,19 @@ impl Mobile {
 #[uniffi::export]
 impl AccessDevice {
     pub fn registration(&self) -> String {
-        self.client.id.to_string()
+        self.client.registration()
     }
     pub fn display_name(&self) -> String {
-        self.client.name.clone()
+        self.client.name().to_owned()
     }
     pub fn platform(&self) -> String {
-        self.client.platform.clone()
+        self.client.platform().to_owned()
     }
     pub fn is_current(&self) -> bool {
-        self.client.current
+        self.client.is_current()
     }
 
     pub async fn revoke(self: Arc<Self>) -> Result<(), MobileError> {
-        blocking(move || {
-            let shared = self
-                .owner
-                .upgrade()
-                .ok_or_else(|| failure(Error::SessionChanged))?;
-            self.client.revoke(&shared.broker).map_err(failure)
-        })
-        .await
+        blocking(move || self.client.revoke().map_err(failure)).await
     }
 }

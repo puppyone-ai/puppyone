@@ -8,16 +8,18 @@ use super::{
     session::DocumentSession,
     sessions::Machine,
 };
+use po_client::{
+    cloud_access::account::Cancellation,
+    application::computers::cloud::project::CloudProject,
+    server_access::files as device,
+    application::computers::WorkspaceTarget,
+};
 use crate::{
-    cloud::auth::Cancellation,
-    features::{cloud::account, hosts},
+    features::{cloud::account, computers},
     localization::t as tr,
     model::Node,
     workspace::{
         Error, ErrorKind, ResourceId, Result, Workspace,
-        cloud::{Target, opening},
-        hosts::device,
-        machine::WorkspaceTarget,
         transfer::{File, MAX_BYTES},
     },
 };

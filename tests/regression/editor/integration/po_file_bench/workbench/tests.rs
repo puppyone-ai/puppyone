@@ -4,7 +4,7 @@ use super::{
     runtime::Runtime,
 };
 use crate::{
-    documents::{ClientMessage, HostMessage, Intent},
+    documents::{ClientMessage, ServerMessage, Intent},
     file_bench::engines::text::buffer::Buffer,
     wake::Wake,
 };
@@ -308,7 +308,7 @@ fn background_copy_saves_and_close_waits_for_its_own_snapshot_without_changing_f
         .take_outgoing()
         .into_iter()
         .find_map(|(slot, m)| match m {
-            HostMessage::Snapshot {
+            ServerMessage::Snapshot {
                 request,
                 freeze: false,
             } if slot == a => Some(request),
@@ -337,7 +337,7 @@ fn background_copy_saves_and_close_waits_for_its_own_snapshot_without_changing_f
         .take_outgoing()
         .into_iter()
         .find_map(|(slot, m)| match m {
-            HostMessage::Snapshot {
+            ServerMessage::Snapshot {
                 request,
                 freeze: true,
             } if slot == a => Some(request),
@@ -414,7 +414,7 @@ fn window_blur_flushes_each_retained_project_once_without_activating_it() {
             messages
                 .iter()
                 .filter(|(id, m)| *id == slot
-                    && matches!(m, HostMessage::Snapshot { freeze: false, .. }))
+                    && matches!(m, ServerMessage::Snapshot { freeze: false, .. }))
                 .count(),
             1
         );

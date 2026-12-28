@@ -26,7 +26,9 @@ vi.mock('@/components/loading', () => ({
   Dots: () => <span>Loading</span>,
 }));
 import LoginPage from '@/app/login/page';
-import { SupabaseAuthProvider } from '@/contexts/SupabaseAuthProvider';
+import { AccountQueries } from '@/contexts/AccountQueries';
+import { TaskProvider } from '@/contexts/TaskProvider';
+import { AccountProvider } from '@/contexts/AccountProvider';
 
 const state = 'a'.repeat(43);
 const session = { access_token: 'access', refresh_token: 'refresh', user: { id: 'user-1' } };
@@ -46,9 +48,9 @@ function mount(desktop = false) {
   );
   return render(
     <StrictMode>
-      <SupabaseAuthProvider>
-        <LoginPage />
-      </SupabaseAuthProvider>
+      <AccountProvider>
+        <AccountQueries><TaskProvider><LoginPage /></TaskProvider></AccountQueries>
+      </AccountProvider>
     </StrictMode>
   );
 }
@@ -267,7 +269,7 @@ it('signup with an email code creates the account through the code', async () =>
 
 it('?mode=signup opens the sign-up screen directly', async () => {
   window.history.replaceState({}, '', '/login?mode=signup');
-  render(<SupabaseAuthProvider><LoginPage /></SupabaseAuthProvider>);
+  render(<AccountProvider><AccountQueries><TaskProvider><LoginPage /></TaskProvider></AccountQueries></AccountProvider>);
   expect(await screen.findByRole('heading', { name: 'Create your account' })).toBeTruthy();
   expect(screen.getByPlaceholderText('Your name')).toBeTruthy();
 });
@@ -318,9 +320,9 @@ describe('PuppyOne website sign-in', () => {
     }));
     return render(
       <StrictMode>
-        <SupabaseAuthProvider>
-          <LoginPage />
-        </SupabaseAuthProvider>
+        <AccountProvider>
+          <AccountQueries><TaskProvider><LoginPage /></TaskProvider></AccountQueries>
+        </AccountProvider>
       </StrictMode>
     );
   }
@@ -372,7 +374,7 @@ describe('PuppyOne website sign-in', () => {
       client: 'website', website_state: state,
       website_callback: 'https://evil.test/auth/callback', code_challenge: challenge,
     }));
-    render(<SupabaseAuthProvider><LoginPage /></SupabaseAuthProvider>);
+    render(<AccountProvider><AccountQueries><TaskProvider><LoginPage /></TaskProvider></AccountQueries></AccountProvider>);
     expect(await screen.findAllByText(/Start sign-in again from the PuppyOne website/)).not.toHaveLength(0);
     expect(mocks.desktop).not.toHaveBeenCalled();
     expect(mocks.web).not.toHaveBeenCalled();

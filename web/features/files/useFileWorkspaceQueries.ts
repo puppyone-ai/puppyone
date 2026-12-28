@@ -1,10 +1,8 @@
 'use client';
 
-import { getSynchronizeStatus, type SynchronizeStatus } from '@/lib/synchronizeApi';
 import { useProjectTools, useTreeDir } from '@/lib/hooks/useData';
-import { listMcpEndpoints } from '@/lib/mcpEndpointsApi';
-import { getRepoIdentity, listAccessSurfaces, listScopes } from '@/lib/repoApi';
-import { listSandboxEndpoints } from '@/lib/sandboxEndpointsApi';
+import { listMcpEndpoints } from '@/client/application/access/mcpEndpoints';
+import { getRepoIdentity, listAccessSurfaces, listScopes } from '@/client/application/access/repository';
 import useSWR from 'swr';
 
 const decorationConfig = { revalidateOnFocus: false, dedupingInterval: 60000, keepPreviousData: false };
@@ -15,18 +13,15 @@ const decorationConfig = { revalidateOnFocus: false, dedupingInterval: 60000, ke
 export function useFileWorkspaceQueries(projectId: string) {
   const root = useTreeDir(projectId, '');
   const enabled = Boolean(projectId) && root.hasLoaded;
-  const tools = useProjectTools(enabled ? projectId : undefined);
-  const sync = useSWR<SynchronizeStatus>(enabled ? ['synchronize-status', projectId] : null,
-    () => getSynchronizeStatus(projectId), decorationConfig);
+  // Warm the project-wide index shared by useToolsByPath.
+  useProjectTools(enabled ? projectId : undefined);
   const mcp = useSWR(enabled ? ['mcp-endpoints', projectId] : null,
     () => listMcpEndpoints(projectId), decorationConfig);
-  const sandbox = useSWR(enabled ? ['sandbox-endpoints', projectId] : null,
-    () => listSandboxEndpoints(projectId), decorationConfig);
   const scopes = useSWR(enabled ? ['repo-scopes', projectId] : null,
     () => listScopes(projectId), decorationConfig);
   const connectors = useSWR(enabled ? ['repo-connectors', projectId] : null,
     () => listAccessSurfaces(projectId), decorationConfig);
   const identity = useSWR(enabled ? ['repo-identity', projectId] : null,
     () => getRepoIdentity(projectId), decorationConfig);
-  return { root, tools, sync, mcp, sandbox, scopes, connectors, identity };
+  return { root, mcp, scopes, connectors, identity };
 }

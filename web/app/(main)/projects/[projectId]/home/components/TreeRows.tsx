@@ -1,5 +1,5 @@
 import React from 'react';
-import type { useWorkspaceRouter as useRouter } from '@/features/workspace/navigation';
+import type { useWorkspaceRouter as useRouter } from '@/contexts/workspace/navigation';
 import { T } from '../lib/tokens';
 import type { TreeNode, DashboardEntrypoint } from '../lib/types';
 import { FileIcon } from './FileIcon';

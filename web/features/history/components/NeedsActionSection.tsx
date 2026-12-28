@@ -2,7 +2,6 @@
 
 import { PulseGrid } from '@/components/loading';
 import { CountBadge } from '@/components/ui/CountBadge';
-import { usePendingItems } from '@/features/history/pendingConflicts';
 import {
   listKinds,
   type NeedsActionItem,
@@ -56,7 +55,13 @@ type FlatNeedsActionItem = {
   item: NeedsActionItem;
 };
 
-export function NeedsActionSection({
+export function NeedsActionSection(props: NeedsActionSectionProps) {
+  // The section also holds snapshots outside SWR. Never carry them into
+  // another project while its first history request is outstanding.
+  return <ProjectNeedsAction key={props.projectId} {...props} />;
+}
+
+function ProjectNeedsAction({
   projectId,
   seedItemsByKind,
   selected,
@@ -67,7 +72,7 @@ export function NeedsActionSection({
   const kinds = useMemo(() => listKinds(), []);
   const [expanded, setExpanded] = useState(true);
   const [snapshots, setSnapshots] = useState<Record<string, KindSnapshot>>({});
-  const [snoozeTick, setSnoozeTick] = useState(0);
+
 
   const handleSnapshot = useCallback((kind: string, next: KindSnapshot) => {
     setSnapshots((current) => {
@@ -176,7 +181,7 @@ export function NeedsActionSection({
         kinds={kinds}
         projectId={projectId}
         seedItemsByKind={seedItemsByKind}
-        snoozeTick={snoozeTick}
+        selectedItemId={selected?.itemId}
         onSnapshot={handleSnapshot}
       />
 
@@ -220,13 +225,13 @@ function KindDataSubscriptions({
   kinds,
   projectId,
   seedItemsByKind,
-  snoozeTick,
+  selectedItemId,
   onSnapshot,
 }: {
   kinds: readonly NeedsActionKindDef[];
   projectId: string;
   seedItemsByKind?: Readonly<Record<string, readonly NeedsActionItem[] | undefined>>;
-  snoozeTick: number;
+  selectedItemId?: string;
   onSnapshot: (kind: string, snapshot: KindSnapshot) => void;
 }) {
   return (
@@ -237,7 +242,7 @@ function KindDataSubscriptions({
           def={def}
           projectId={projectId}
           seedItems={seedItemsByKind?.[def.kind]}
-          snoozeTick={snoozeTick}
+          selectedItemId={selectedItemId}
           onSnapshot={onSnapshot}
         />
       ))}
@@ -249,19 +254,17 @@ function KindDataContainer({
   def,
   projectId,
   seedItems,
-  snoozeTick,
+  selectedItemId,
   onSnapshot,
 }: {
   def: NeedsActionKindDef;
   projectId: string;
   seedItems?: readonly NeedsActionItem[];
-  snoozeTick: number;
+  selectedItemId?: string;
   onSnapshot: (kind: string, snapshot: KindSnapshot) => void;
 }) {
-  const sharedKind = def.kind === 'conflict' || def.kind === 'pending-review';
-  const pending = usePendingItems(projectId, def.kind, sharedKind && seedItems === undefined);
-  const query = useSWR<NeedsActionItem[]>(
-    seedItems === undefined && !sharedKind ? [`needs-action:${def.kind}`, projectId] : null,
+  const { data, error } = useSWR<NeedsActionItem[]>(
+    seedItems === undefined ? [`needs-action:${def.kind}`, projectId] : null,
     () => def.fetchItems(projectId) as Promise<NeedsActionItem[]>,
     {
       refreshInterval: def.refreshIntervalMs ?? DEFAULT_REFRESH_MS,
@@ -270,8 +273,8 @@ function KindDataContainer({
     },
   );
 
-  const { data, error } = sharedKind ? pending : query;
-
+  // The detail pane dismisses a review by clearing its selection. Re-read
+  // local acknowledgement even when the underlying commit list is unchanged.
   const visibleItems = useMemo(() => {
     const source = seedItems ?? data;
     if (!source) return [] as NeedsActionItem[];
@@ -279,7 +282,7 @@ function KindDataContainer({
       (item) => !isSnoozed({ projectId, kind: def.kind, id: item.id }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, def.kind, projectId, seedItems, snoozeTick]);
+  }, [data, def.kind, projectId, seedItems, selectedItemId]);
 
   useEffect(() => {
     onSnapshot(def.kind, {
@@ -514,91 +517,22 @@ function EmptyState({
 }
 
 function describeNeedsActionRow(def: NeedsActionKindDef, item: NeedsActionItem) {
-  const tag = statusTagForItem(item);
+  const tag = reviewTag();
   const age = item.created_at ? formatRelative(item.created_at) : '';
 
-  if (item.kind === 'failed-sync') {
-    const apName = item.source.synchronize_binding_name || item.source.provider || def.label;
-    return {
-      title: apName,
-      meta: joinMeta([
-        item.source.direction || 'sync',
-        item.source.target_path || item.scope_path || item.source.provider,
-        age,
-      ]),
-      dotColor: tag.color,
-      ...tag,
-    };
-  }
-
-  if (item.kind === 'pending-review') {
-    const fileCount = item.source.changed_paths?.length ?? 0;
-    return {
-      title: formatScope(item.scope_path),
-      meta: joinMeta([
-        `${fileCount} file${fileCount === 1 ? '' : 's'}`,
-        item.source.resolver_actor || 'Agent',
-        age,
-      ]),
-      dotColor: def.accentVar,
-      ...tag,
-    };
-  }
-
-  if (item.kind === 'conflict') {
-    const fileCount = item.source.changed_paths?.length ?? 0;
-    return {
-      title: formatScope(item.scope_path),
-      meta: joinMeta([
-        `${fileCount} file${fileCount === 1 ? '' : 's'}`,
-        '3-way merge',
-        age,
-      ]),
-      dotColor: def.accentVar,
-      ...tag,
-    };
-  }
-
-  if (item.kind === 'risky-delete') {
-    return {
-      title: `${item.source.deleted_count} files deleted`,
-      meta: joinMeta([
-        item.source.who || 'unknown',
-        age,
-        item.source.commit_id.slice(0, 8),
-      ]),
-      dotColor: def.accentVar,
-      ...tag,
-    };
-  }
-
   return {
-    title: def.label,
-    meta: joinMeta([def.label, age]),
+    title: `${item.source.deleted_count} files deleted`,
+    meta: joinMeta([
+      item.source.who || 'unknown',
+      age,
+      item.source.commit_id.slice(0, 8),
+    ]),
     dotColor: def.accentVar,
     ...tag,
   };
 }
 
-function statusTagForItem(item: NeedsActionItem) {
-  if (item.kind === 'failed-sync') {
-    return {
-      tag: 'Failed',
-      color: 'var(--po-danger)',
-      tagColor: 'color-mix(in srgb, var(--po-danger) 72%, var(--po-text-muted))',
-      tagBackground: 'color-mix(in srgb, var(--po-danger) 6%, transparent)',
-      tagBorder: 'color-mix(in srgb, var(--po-danger) 18%, transparent)',
-    };
-  }
-  if (item.kind === 'conflict') {
-    return {
-      tag: 'Pending',
-      color: 'var(--po-warning)',
-      tagColor: 'var(--po-warning)',
-      tagBackground: 'color-mix(in srgb, var(--po-warning) 11%, transparent)',
-      tagBorder: 'color-mix(in srgb, var(--po-warning) 28%, transparent)',
-    };
-  }
+function reviewTag() {
   return {
     tag: 'Review',
     color: 'var(--po-accent)',
@@ -609,17 +543,9 @@ function statusTagForItem(item: NeedsActionItem) {
 }
 
 function compareNeedsActionRows(a: FlatNeedsActionItem, b: FlatNeedsActionItem): number {
-  const priorityDelta = needsActionPriority(a.item) - needsActionPriority(b.item);
-  if (priorityDelta !== 0) return priorityDelta;
   const timeA = a.item.created_at ? new Date(a.item.created_at).getTime() : 0;
   const timeB = b.item.created_at ? new Date(b.item.created_at).getTime() : 0;
   return timeB - timeA;
-}
-
-function needsActionPriority(item: NeedsActionItem): number {
-  if (item.kind === 'failed-sync') return 0;
-  if (item.kind === 'conflict') return 1;
-  return 2;
 }
 
 function sameSnapshot(previous: KindSnapshot | undefined, next: KindSnapshot): boolean {
@@ -634,11 +560,6 @@ function sameSnapshot(previous: KindSnapshot | undefined, next: KindSnapshot): b
 
 function joinMeta(parts: Array<string | null | undefined>): string {
   return parts.filter((part): part is string => Boolean(part)).join(' · ');
-}
-
-function formatScope(scope: string): string {
-  const normalized = (scope || '').replace(/^\/+|\/+$/g, '');
-  return normalized || 'Root';
 }
 
 function formatRelative(iso: string): string {

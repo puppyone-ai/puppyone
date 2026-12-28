@@ -1,27 +1,46 @@
-import { withAbort, type createRequestScope } from './requestScope';
+import type { createRequestScope } from './requestScope';
 
-/** Keep the upstream deadline alive until the streamed body ends, not merely
- * until headers arrive. Cancellation must reach upstream and release locks. */
+/** The login and deadline cover the entire body, even while the consumer
+ * pauses with unread events queued. There is only one owner of reader.cancel. */
 export function scopedResponseBody(body: ReadableStream<Uint8Array>, scope: ReturnType<typeof createRequestScope>) {
   const reader = body.getReader();
   let finished = false;
-  const finish = () => { if (!finished) { finished = true; scope.dispose(); } };
+  let onAbort: () => void;
+  function finish() {
+    finished = true;
+    scope.signal.removeEventListener('abort', onAbort);
+    scope.dispose();
+  }
+  async function stop(reason: unknown) {
+    if (finished) return;
+    finish();
+    scope.abort(reason);
+    try { await reader.cancel(reason); } finally { reader.releaseLock(); }
+  }
   return new ReadableStream<Uint8Array>({
+    start(controller) {
+      onAbort = () => {
+        controller.error(scope.signal.reason);
+        void stop(scope.signal.reason).catch(() => {});
+      };
+      if (scope.signal.aborted) onAbort();
+      else scope.signal.addEventListener('abort', onAbort, { once: true });
+    },
     async pull(controller) {
       try {
-        const { done, value } = await withAbort(reader.read(), scope.signal);
-        if (done) { finish(); reader.releaseLock(); controller.close(); }
-        else controller.enqueue(value);
+        const { done, value } = await reader.read();
+        if (finished) return;
+        if (done) {
+          finish();
+          reader.releaseLock();
+          controller.close();
+        } else controller.enqueue(value);
       } catch (error) {
-        finish();
-        void reader.cancel(error).catch(() => {}).finally(() => reader.releaseLock());
+        if (finished) return;
         controller.error(error);
+        await stop(error).catch(() => {});
       }
     },
-    async cancel(reason) {
-      scope.abort(reason);
-      finish();
-      try { await reader.cancel(reason); } finally { reader.releaseLock(); }
-    },
+    cancel: stop,
   });
 }

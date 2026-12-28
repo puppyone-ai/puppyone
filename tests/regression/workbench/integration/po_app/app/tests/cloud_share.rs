@@ -18,7 +18,7 @@ fn the_agents_are_one_quiet_header_entry_with_their_list(cx: &mut TestAppContext
     let (asking, answers) = (pending.clone(), decided.clone());
     let responder = with_catalog(Arc::new(move |request| {
         let path = request.path.as_str();
-        if path.ends_with("/agent-links") && request.method == reqwest::Method::GET {
+        if path.ends_with("/agent-links") && request.method == http::Method::GET {
             let mut inventory = serde_json::json!({"links": [],
                 "connections": [{"id": "c1", "name": "Claude Code", "admission": "sign_in",
                     "grant_id": "g1", "connected_at": "2026-10-30T12:00:00Z", "expires_at": null}]});
@@ -39,7 +39,7 @@ fn the_agents_are_one_quiet_header_entry_with_their_list(cx: &mut TestAppContext
         }
         base(request)
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -153,7 +153,7 @@ fn the_invite_waits_for_the_agent_and_lets_it_in_where_it_asks(cx: &mut TestAppC
     let responder = with_catalog(Arc::new(move |request| {
         let path = request.path.as_str();
         let mut stage = state.lock().unwrap();
-        if path.ends_with("/agent-links") && request.method == reqwest::Method::POST {
+        if path.ends_with("/agent-links") && request.method == http::Method::POST {
             return Ok(serde_json::json!({"code": 0,
                 "data": {"agent_url": "https://api.puppyone.ai/agent/pai_secret0123456789"}}));
         }
@@ -194,7 +194,7 @@ fn the_invite_waits_for_the_agent_and_lets_it_in_where_it_asks(cx: &mut TestAppC
         drop(stage);
         base(request)
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     view.update(cx, |s, cx| {
         s.prefs
             .store
@@ -278,8 +278,8 @@ fn open_with_agents(
     view: &Entity<Shell>,
     cx: &mut VisualTestContext,
     agents: impl Fn(
-        &crate::cloud::auth::model::ApiRequest,
-    ) -> Option<crate::cloud::auth::model::Result<serde_json::Value>>
+        &po_client::cloud_access::account::model::ApiRequest,
+    ) -> Option<po_client::cloud_access::account::model::Result<serde_json::Value>>
     + Send
     + Sync
     + 'static,
@@ -289,7 +289,7 @@ fn open_with_agents(
         Some(answer) => answer.map(|data| serde_json::json!({"code": 0, "data": data})),
         None => base(request),
     }));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     let kept = broker.clone();
     view.update(cx, |s, cx| {
         s.prefs
@@ -301,7 +301,7 @@ fn open_with_agents(
         crate::features::cloud::account::has_account(cx)
     });
     view.update(cx, |s, cx| s.open_cloud("project-a".into(), cx));
-    Box::new(move |user| crate::cloud::auth::sign_in_again(&kept, user))
+    Box::new(move |user| po_client::cloud_access::account::sign_in_again(&kept, user))
 }
 fn connection(id: &str, name: &str) -> serde_json::Value {
     serde_json::json!({"id": id, "name": name, "admission": "sign_in",
@@ -426,12 +426,12 @@ fn the_list_writes_nothing_until_asked_and_the_entry_stays_when_the_last_one_goe
         let mut room = state.lock().unwrap();
         let path = request.path.as_str();
         let about_agents = path.contains("/agent-links") || path.contains("/access/grants/");
-        if request.method != reqwest::Method::GET && about_agents {
+        if request.method != http::Method::GET && about_agents {
             room.writes.push(format!("{} {path}", request.method));
         }
-        if path.ends_with("/agent-links") && request.method == reqwest::Method::GET {
+        if path.ends_with("/agent-links") && request.method == http::Method::GET {
             if room.denied {
-                return Some(Err(crate::cloud::auth::Error::Http(403)));
+                return Some(Err(po_client::cloud_access::account::Error::Http(403)));
             }
             let mut inventory = serde_json::json!({"links": [], "connections": room.here});
             if room.asking {
@@ -587,7 +587,9 @@ fn signing_out_ends_the_agents_dialog_and_its_seat(cx: &mut TestAppContext) {
     open_invite(&view, cx);
     cx.update(|_, cx| crate::features::cloud::account::sign_out(cx));
     settle_cloud(&view, cx, "signing out", &|s, cx| {
-        !s.has_dialog("Agents", cx) && !crate::features::cloud::account::has_account(cx)
+        !s.has_dialog("Agents", cx)
+            && crate::features::cloud::account::status(cx)
+                == Some(crate::features::cloud::account::Status::SignedOut)
     });
     assert!(cx.debug_bounds("cloud-workspace-agents").is_none());
 }
@@ -659,13 +661,13 @@ fn plan_responder(
     usage_org: &'static str,
     reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     down: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> crate::cloud::auth::Responder {
+) -> po_client::cloud_access::account::Responder {
     use std::sync::atomic::Ordering;
     std::sync::Arc::new(move |request| {
         if request.path.starts_with("/billing") {
             reads.fetch_add(1, Ordering::SeqCst);
             if down.load(Ordering::SeqCst) {
-                return Err(crate::cloud::auth::Error::Response(
+                return Err(po_client::cloud_access::account::Error::Response(
                     503,
                     None,
                     Default::default(),
@@ -697,7 +699,7 @@ fn plan_responder(
 /// Signed in with Cloud on, the account's spaces read, and Settings.
 fn plan_window(
     cx: &mut TestAppContext,
-    responder: crate::cloud::auth::Responder,
+    responder: po_client::cloud_access::account::Responder,
 ) -> (
     Entity<Shell>,
     &mut VisualTestContext,
@@ -709,10 +711,11 @@ fn plan_window(
             .store
             .update(cx, |p, _| p.state.experimental.cloud_workspace = true)
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle_cloud(&view, cx, "the account's spaces", &|_, cx| {
-        crate::features::cloud::global_machines_read(cx).is_some_and(|s| !s.machines().is_empty())
+        crate::features::cloud::global_machines_read(cx)
+            .is_some_and(|s| !s.organizations().is_empty())
     });
     let settings = view.read_with(cx, |s, cx| s.dialogs.read(cx).settings.clone());
     (view, cx, settings)
@@ -745,7 +748,7 @@ fn new_account_can_see_team_as_an_offer_without_holding_it(cx: &mut TestAppConte
     cx.simulate_resize(size(px(1280.), px(960.)));
     let fallback = plan_responder("org-1", Default::default(), Default::default());
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(std::sync::Arc::new(move |request| {
+        po_client::cloud_access::account::responding_account_fixture(std::sync::Arc::new(move |request| {
             match request.path.as_str() {
                 "/organizations/" => Ok(serde_json::json!([{
                     "id":"org-1", "name":"Personal", "is_default":true, "role":"owner",
@@ -764,7 +767,8 @@ fn new_account_can_see_team_as_an_offer_without_holding_it(cx: &mut TestAppConte
     let settings = view.read_with(cx, |s, cx| s.dialogs.read(cx).settings.clone());
     assert!(settings.read_with(cx, |s, cx| s.page_available(Page::Plan, cx)));
     settle_cloud(&view, cx, "personal space", &|_, cx| {
-        crate::features::cloud::global_machines_read(cx).is_some_and(|s| s.machines().len() == 1)
+        crate::features::cloud::global_machines_read(cx)
+            .is_some_and(|s| s.organizations().len() == 1)
     });
     // With a space selected, Plan is in its menu, not the main directory.
     cx.simulate_keystrokes("secondary-,");
@@ -869,7 +873,10 @@ fn settings_manage_one_space_its_members_and_its_plan(cx: &mut TestAppContext) {
     let responder = plan_responder("org-1", Default::default(), Default::default());
     let (_view, cx, settings) = plan_window(cx, responder);
     settings.read_with(cx, |s, cx| {
-        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-1".to_owned()));
+        assert_eq!(
+            s.settings_organization(cx).map(|s| s.id),
+            Some("org-1".to_owned())
+        );
         assert!(s.page_available(Page::Account, cx));
         assert!(s.page_available(Page::Plan, cx));
         assert!(s.page_available(Page::SpaceSettings, cx));
@@ -903,7 +910,7 @@ fn a_space_made_from_the_place_menu_opens_its_members_ready_to_invite(cx: &mut T
     };
     let created = Arc::new(AtomicBool::new(false));
     let base = plan_responder("org-1", Default::default(), Default::default());
-    let responder: crate::cloud::auth::Responder = Arc::new({
+    let responder: po_client::cloud_access::account::Responder = Arc::new({
         let created = created.clone();
         move |request| {
             let made = created.load(Ordering::SeqCst);
@@ -965,7 +972,7 @@ fn a_space_made_from_the_place_menu_opens_its_members_ready_to_invite(cx: &mut T
     cx.update(|w, cx| {
         let settings = settings.read(cx);
         assert_eq!(
-            settings.settings_machine(cx).map(|s| s.id),
+            settings.settings_organization(cx).map(|s| s.id),
             Some("org-2".to_owned())
         );
         assert!(settings.invite_focused(w, cx));
@@ -1035,7 +1042,7 @@ fn a_linked_folder_offers_no_share(cx: &mut TestAppContext) {
 /// Two spaces the account is in: its own, and a team it owns.
 fn two_spaces_responder(
     removed: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-) -> crate::cloud::auth::Responder {
+) -> po_client::cloud_access::account::Responder {
     let base = plan_responder("org-1", Default::default(), Default::default());
     std::sync::Arc::new(
         move |request| match (request.method.as_str(), request.path.as_str()) {
@@ -1065,14 +1072,20 @@ fn visiting_account_keeps_the_selected_organization(cx: &mut TestAppContext) {
     let (_view, cx, settings) = plan_window(cx, two_spaces_responder(Default::default()));
     settings.update(cx, |s, cx| s.select_page(Page::Account, cx));
     settings.read_with(cx, |s, cx| {
-        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-1".to_owned()));
+        assert_eq!(
+            s.settings_organization(cx).map(|s| s.id),
+            Some("org-1".to_owned())
+        );
         assert!(s.page_shown(Page::Account));
         assert!(s.page_available(Page::Plan, cx));
         assert!(s.page_available(Page::SpaceSettings, cx));
     });
     settings.update(cx, |s, cx| s.switch_scope_for_test("org-2", cx));
     settings.read_with(cx, |s, cx| {
-        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-2".to_owned()));
+        assert_eq!(
+            s.settings_organization(cx).map(|s| s.id),
+            Some("org-2".to_owned())
+        );
         assert!(s.page_shown(Page::Account));
         assert!(s.page_available(Page::Account, cx));
         assert!(s.page_available(Page::SpaceSettings, cx));
@@ -1081,13 +1094,19 @@ fn visiting_account_keeps_the_selected_organization(cx: &mut TestAppContext) {
     settings.update(cx, |s, cx| s.select_page(Page::Plan, cx));
     settings.update(cx, |s, cx| s.switch_scope_for_test("org-1", cx));
     settings.read_with(cx, |s, cx| {
-        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-1".to_owned()));
+        assert_eq!(
+            s.settings_organization(cx).map(|s| s.id),
+            Some("org-1".to_owned())
+        );
         assert!(s.page_shown(Page::Plan));
     });
     settings.update(cx, |s, cx| s.switch_scope_for_test("org-2", cx));
     settings.update(cx, |s, cx| s.select_page(Page::Account, cx));
     settings.read_with(cx, |s, cx| {
-        assert_eq!(s.settings_machine(cx).map(|s| s.id), Some("org-2".to_owned()));
+        assert_eq!(
+            s.settings_organization(cx).map(|s| s.id),
+            Some("org-2".to_owned())
+        );
         assert!(s.page_shown(Page::Account));
     });
 }

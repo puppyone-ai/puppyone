@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useRef } from 'react';
 import { expect, it, vi } from 'vitest';
-import { useSidebarSwipe } from '@/features/workspace/useSidebarSwipe';
+import { useSidebarSwipe } from '@/contexts/workspace/useSidebarSwipe';
 
 function Sidebar({ side = 'right', enabled = true, onClose }: { side?: 'left' | 'right'; enabled?: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);

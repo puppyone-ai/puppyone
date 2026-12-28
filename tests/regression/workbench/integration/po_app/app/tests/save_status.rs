@@ -1,7 +1,7 @@
 //! The production save chip over a native editor and a controlled storage port.
 use super::*;
 use crate::{
-    documents::{HostMessage, SaveStatus},
+    documents::{ServerMessage, SaveStatus},
     workspace::testing::Memory,
 };
 use core::prelude::v1::test;
@@ -91,7 +91,7 @@ pub(super) fn hosted(
             d.replace(Documents::default());
             d.workspace = Some(workspace);
             d.document = Some(document.clone());
-            d.outgoing.push(HostMessage::Open {
+            d.outgoing.push(ServerMessage::Open {
                 id: document.id,
                 name: "note.md".into(),
                 text: document.text,
@@ -103,6 +103,21 @@ pub(super) fn hosted(
     });
     draw(cx);
     (shell, memory, cx)
+}
+
+// Use one monotonic clock for the document and GPUI repaint timers.
+// Storage still runs on the real worker, so wait for its events separately.
+fn hosted_on_clock(
+    cx: &mut TestAppContext,
+) -> (Entity<Shell>, Arc<Memory>, &mut VisualTestContext) {
+    let (view, memory, cx) = hosted(cx);
+    let clock = cx.executor().clone();
+    view.update(cx, |s, cx| {
+        s.session
+            .docs
+            .update(cx, |d, _| d.set_clock(Some(Arc::new(move || clock.now()))));
+    });
+    (view, memory, cx)
 }
 
 pub(super) fn type_text(view: &Entity<Shell>, cx: &mut VisualTestContext, text: &str) {
@@ -161,15 +176,17 @@ fn blur(view: &Entity<Shell>, cx: &mut VisualTestContext) {
 
 #[gpui::test]
 fn quick_hosted_save_never_renders_a_saving_or_saved_chip(cx: &mut TestAppContext) {
-    let (view, memory, cx) = hosted(cx);
+    let (view, memory, cx) = hosted_on_clock(cx);
     type_text(&view, cx, " quick");
+    poll(&view, cx);
     no_chip(cx);
+    cx.executor().advance_clock(Duration::from_millis(800));
     until(&view, cx, |cx| {
-        !view.read_with(cx, |s, cx| s.files(cx).saving())
+        view.read_with(cx, |s, cx| !s.files(cx).dirty && !s.files(cx).saving())
     });
     assert_eq!(*memory.text.lock().unwrap(), "original quick");
     no_chip(cx);
-    std::thread::sleep(Duration::from_millis(1600));
+    cx.executor().advance_clock(Duration::from_millis(1600));
     poll(&view, cx);
     no_chip(cx);
 }
@@ -178,14 +195,19 @@ fn quick_hosted_save_never_renders_a_saving_or_saved_chip(cx: &mut TestAppContex
 fn slow_hosted_save_renders_confirmation_expires_and_the_next_save_starts_quiet(
     cx: &mut TestAppContext,
 ) {
-    let (view, memory, cx) = hosted(cx);
+    let (view, memory, cx) = hosted_on_clock(cx);
     let held = HeldCall::new(&memory);
     type_text(&view, cx, " slow");
+    poll(&view, cx);
+    cx.executor().advance_clock(Duration::from_millis(800));
     until(&view, cx, |cx| {
         view.read_with(cx, |s, cx| s.files(cx).snapshot_request_serial() == 1)
     });
     held.entered();
+    cx.executor().advance_clock(Duration::from_millis(1499));
+    poll(&view, cx);
     no_chip(cx);
+    cx.executor().advance_clock(Duration::from_millis(1));
     until(&view, cx, |cx| {
         cx.debug_bounds("editor-save-saving-0").is_some()
     });
@@ -196,11 +218,8 @@ fn slow_hosted_save_renders_confirmation_expires_and_the_next_save_starts_quiet(
     });
     assert_eq!(*memory.text.lock().unwrap(), "original slow");
     assert!(view.read_with(cx, |s, cx| s.editor.read(cx).saved_refresh.is_some()));
-    // The state uses Instant and the native redraw timer uses GPUI's executor.
-    // Cross both clocks without manually polling the document or notifying its
-    // view: the production expiry task must cause the repaint itself.
-    let expiry = crate::documents::SAVED_STATUS_DURATION + Duration::from_millis(20);
-    std::thread::sleep(expiry);
+    // The production expiry task must cause the repaint, without a manual poll.
+    let expiry = crate::documents::SAVED_STATUS_DURATION;
     cx.executor().advance_clock(expiry);
     cx.run_until_parked();
     draw(cx);
@@ -223,7 +242,7 @@ fn slow_hosted_save_renders_confirmation_expires_and_the_next_save_starts_quiet(
 fn new_input_removes_saved_immediately_and_cmd_s_announces_the_explicit_write(
     cx: &mut TestAppContext,
 ) {
-    let (view, memory, cx) = hosted(cx);
+    let (view, memory, cx) = hosted_on_clock(cx);
     let held = HeldCall::new(&memory);
     type_text(&view, cx, " explicit");
     cx.simulate_keystrokes("secondary-s");
@@ -252,13 +271,12 @@ fn new_input_removes_saved_immediately_and_cmd_s_announces_the_explicit_write(
 
 #[gpui::test]
 fn a_second_save_keeps_its_own_expiry_after_the_first_confirmation_timer(cx: &mut TestAppContext) {
-    let (view, memory, cx) = hosted(cx);
+    let (view, memory, cx) = hosted_on_clock(cx);
     type_text(&view, cx, " first");
     cx.simulate_keystrokes("secondary-s");
     until(&view, cx, |cx| {
         cx.debug_bounds("editor-save-saved-0").is_some()
     });
-    std::thread::sleep(Duration::from_millis(900));
     cx.executor().advance_clock(Duration::from_millis(900));
     cx.run_until_parked();
     type_text(&view, cx, " second");
@@ -274,7 +292,6 @@ fn a_second_save_keeps_its_own_expiry_after_the_first_confirmation_timer(cx: &mu
 
     // The old 1200 ms timer has elapsed; the latest confirmation still has
     // time remaining and must retain a task to repaint at its own deadline.
-    std::thread::sleep(Duration::from_millis(400));
     cx.executor().advance_clock(Duration::from_millis(400));
     cx.run_until_parked();
     draw(cx);
@@ -283,7 +300,6 @@ fn a_second_save_keeps_its_own_expiry_after_the_first_confirmation_timer(cx: &mu
         view.read_with(cx, |s, cx| s.editor.read(cx).saved_refresh.is_some()),
         "the latest confirmation lost its expiry task"
     );
-    std::thread::sleep(Duration::from_millis(850));
     cx.executor().advance_clock(Duration::from_millis(850));
     cx.run_until_parked();
     draw(cx);
@@ -424,7 +440,7 @@ fn each_retained_document_confirmation_repaints_at_its_own_deadline(cx: &mut Tes
 fn failed_hosted_save_remains_visible_and_its_real_retry_click_persists_the_draft(
     cx: &mut TestAppContext,
 ) {
-    let (view, memory, cx) = hosted(cx);
+    let (view, memory, cx) = hosted_on_clock(cx);
     memory.failing_writes.store(1, Ordering::SeqCst);
     type_text(&view, cx, " retry");
     blur(&view, cx);
@@ -433,7 +449,7 @@ fn failed_hosted_save_remains_visible_and_its_real_retry_click_persists_the_draf
     });
     assert_eq!(*memory.text.lock().unwrap(), "original");
     assert!(view.read_with(cx, |s, cx| s.files(cx).dirty && s.files(cx).error.is_none()));
-    std::thread::sleep(Duration::from_millis(1600));
+    cx.executor().advance_clock(Duration::from_millis(1600));
     poll(&view, cx);
     let retry = cx.debug_bounds("editor-save-failed-0").unwrap().center();
     cx.simulate_click(retry, Modifiers::default());

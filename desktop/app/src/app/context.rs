@@ -6,8 +6,8 @@
 //! kernel entity.
 use super::{editor_area::EditorArea, explorer::Explorer, session::DocumentSession};
 use crate::features::{
-    cloud::CloudScreen,
-    hosts::HostTools,
+    screen::MachineScreen,
+    computers::ComputerTools,
     settings::GitSidebarLayout,
     source_control::{CloudHistory, SourceControl},
 };
@@ -19,18 +19,18 @@ use std::path::PathBuf;
 pub(super) struct ContextTools {
     pub source_control: Entity<SourceControl>,
     pub cloud_history: Entity<CloudHistory>,
-    pub host_tools: Entity<HostTools>,
+    pub computer_tools: Entity<ComputerTools>,
 }
 
 impl ContextTools {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         let source_control = cx.new(|cx| SourceControl::new(window, cx));
         let cloud_history = cx.new(CloudHistory::new);
-        let host_tools = cx.new(|cx| HostTools::new(window, cx));
+        let computer_tools = cx.new(|cx| ComputerTools::new(window, cx));
         Self {
             source_control,
             cloud_history,
-            host_tools,
+            computer_tools,
         }
     }
 
@@ -55,16 +55,16 @@ impl ContextTools {
         explorer: Entity<Explorer>,
         editor: Entity<EditorArea>,
         docs: Entity<DocumentSession>,
-        cloud_screen: Entity<CloudScreen>,
+        machine_screen: Entity<MachineScreen>,
     ) -> ContextHandles {
         ContextHandles {
             explorer,
             editor,
             docs,
-            cloud_screen,
+            machine_screen,
             source_control: self.source_control.clone(),
             cloud_history: self.cloud_history.clone(),
-            host_tools: self.host_tools.clone(),
+            computer_tools: self.computer_tools.clone(),
         }
     }
 }
@@ -77,8 +77,8 @@ pub(super) struct ContextHandles {
     pub explorer: Entity<Explorer>,
     pub editor: Entity<EditorArea>,
     pub docs: Entity<DocumentSession>,
-    pub cloud_screen: Entity<CloudScreen>,
+    pub machine_screen: Entity<MachineScreen>,
     pub source_control: Entity<SourceControl>,
     pub cloud_history: Entity<CloudHistory>,
-    pub host_tools: Entity<HostTools>,
+    pub computer_tools: Entity<ComputerTools>,
 }

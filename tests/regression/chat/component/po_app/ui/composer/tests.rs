@@ -117,7 +117,9 @@ fn a_path_reference_becomes_a_mention_and_leaves_with_it(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn pending_submit_does_not_reinsert_a_reference_before_the_host_takes_it(cx: &mut TestAppContext) {
+fn pending_submit_does_not_reinsert_a_reference_before_the_server_takes_it(
+    cx: &mut TestAppContext,
+) {
     let (composer, log, cx) = setup(cx);
     let reference: DraftReference = serde_json::from_value(serde_json::json!({
         "id": "ref-file", "kind": "workspace-entry", "entryType": "file",

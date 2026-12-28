@@ -16,7 +16,7 @@ import {
   disconnectGoogleDocs,
   openOAuthPopup,
   type SaasType,
-} from '../lib/oauthApi';
+} from '../client/application/imports/oauth';
 import { useProjects } from '../lib/hooks/useData';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { Dots } from './loading';

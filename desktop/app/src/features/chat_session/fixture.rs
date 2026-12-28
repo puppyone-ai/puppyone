@@ -1085,7 +1085,7 @@ impl AgentSessionPort for FixtureSessionPort {
                         .and_then(|n| n.to_str())
                         .unwrap_or(&rel)
                         .to_owned();
-                    let mime = po_client::features::chat_session::mime_for(&display_name);
+                    let mime = po_client::application::chat::mime_for(&display_name);
                     let id = format!(
                         "fixture-ws-{}",
                         self.next_ref.fetch_add(1, Ordering::SeqCst)

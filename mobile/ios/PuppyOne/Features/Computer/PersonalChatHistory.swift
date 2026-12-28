@@ -73,7 +73,7 @@ struct ChatListLayout {
 
     init(_ computer: Computer, groups: [ChatDirectory.Group], folder: String?) {
         showFolderPicker = computer.folders.count > 1 || (folder == nil && !computer.folders.isEmpty)
-        showGroupNames = computer.isPersonalHost && !groups.isEmpty &&
+        showGroupNames = computer.isPersonalComputer && !groups.isEmpty &&
             (groups.count > 1 || groups.first?.id != folder)
         // The host may return its built-in Chats project anywhere in the list.
         // Move only that bucket. Keep grant IDs, project order and session order intact.

@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({ stat: vi.fn(), read: vi.fn() }));
-vi.mock('@/lib/contentTreeApi', () => ({ stat: api.stat, readFile: api.read }));
+vi.mock('@/client/application/repository/published', () => ({ stat: api.stat, readFile: api.read }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 import { usePathResolver } from '@/features/files/usePathResolver';
 beforeEach(() => { api.stat.mockReset(); api.read.mockReset(); });

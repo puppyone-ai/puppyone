@@ -15,7 +15,7 @@ extension AppStore {
 
     private func fileIdentity(_ cid: String, path: [String]) throws -> FileIdentity {
         guard signedIn, !signingOut, let account = backend.files?.fileAccount, let computer = directory.computer(cid),
-              !path.isEmpty, !computer.isPersonalHost || (computer.registration != nil && path.count > 1)
+              !path.isEmpty, !computer.isPersonalComputer || (computer.registration != nil && path.count > 1)
         else { throw ServiceUnavailable() }
         return FileIdentity(account: account, computer: cid, registration: computer.registration, path: path)
     }

@@ -7,7 +7,7 @@ fn the_actual_pinned_pack_installs_all_sdk_fonts_without_network_fallback() {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../artifacts/viewer-packs")
+                .join("../../../artifacts/viewer-packs")
                 .join(format!("{EXCALIDRAW_PACK_ID}-{}.tar.gz", spec.version))
         });
     let bytes = read_archive_file(&archive)

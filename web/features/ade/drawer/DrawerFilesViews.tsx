@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { AdeFilesSkeleton, AdeSpinner } from '../loading/AdeLoadingMark';
 import { DisclosureReveal } from '../motion/motionPrimitives';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
-import type { NodeInfo } from '@/lib/contentTreeApi';
+import type { NodeInfo } from '@/client/application/repository/published';
 import { useWorkspacePreferences, type AdeFilesViewMode } from '@/lib/workspacePreferences';
 import { AdeFileTileIcon } from './AdeFileTileIcon';
 import {

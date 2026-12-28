@@ -46,7 +46,8 @@ fn remote_chat_marks_only_reflect_activity_and_unread_messages() {
 fn opening_a_remote_chat_does_not_erase_its_directory_identity() {
     use crate::agent::contract::session_port::SessionSummary;
     use crate::app::sessions::{Library, Machine, follow_tab};
-    use crate::workspace::hosts::status_client::{RemoteSessionEntry, RemoteSessionState};
+    use po_client::application::computers::session_status::RemoteSessionEntry;
+    use po_client::application::computers::session_status::RemoteSessionState;
     let mut library = Library::default();
     let status = RemoteSessionEntry {
         device_id: "studio".into(),
@@ -58,7 +59,7 @@ fn opening_a_remote_chat_does_not_erase_its_directory_identity() {
         occurred_at: String::new(),
         title: None,
     };
-    library.reconcile_remote_host_sessions("studio", &[status], |_| false);
+    library.reconcile_remote_server_sessions("studio", &[status], |_| false);
     let mut opening = tab(
         Some(ItemKind::Chat),
         Some(ItemStatus::Starting),
@@ -138,7 +139,7 @@ fn an_agent_and_a_terminal_read_their_own_states() {
 
 #[test]
 fn a_consumed_remote_hint_cannot_restart_the_spinner_but_new_work_can() {
-    use crate::workspace::hosts::status_client::RemoteSessionState::*;
+    use po_client::application::computers::session_status::RemoteSessionState::*;
     let done = Some((7, 42));
     for state in [Running, NeedsApproval, NeedsAnswer] {
         let hint = |version| RemoteObservation { version, state }.after(done);

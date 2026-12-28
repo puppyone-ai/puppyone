@@ -1,17 +1,17 @@
 'use client';
 
 import { useEffect, type ReactNode } from 'react';
-import { WorkspaceLink as Link, usePendingNavigation, returnToFiles } from '@/features/workspace/navigation';
+import { WorkspaceLink as Link, usePendingNavigation, returnToFiles } from '@/contexts/workspace/navigation';
 import { useRouter } from 'next/navigation';
 import { Files, GitBranch, LoaderCircle } from 'lucide-react';
 import { ProjectHeaderFrame } from './project/ProjectHeaderFrame';
 import { ProjectHeaderBreadcrumbs, type BreadcrumbSegment } from './project/ProjectHeaderBreadcrumbs';
 export { ProjectHeaderBreadcrumbs, type BreadcrumbSegment } from './project/ProjectHeaderBreadcrumbs';
-import { useSessionValue } from '@/features/workspace/session';
+import { useSessionValue } from '@/contexts/workspace/session';
 import styles from './ProjectsHeader.module.css';
 import { WorkspaceNavigationButton } from '@/components/sidebar/WorkspaceNavigationButton';
 import { WorkspaceFilesButton } from '@/components/sidebar/WorkspaceFilesButton';
-import { useWorkspaceRegions } from '@/features/workspace/regions';
+import { useWorkspaceRegions } from '@/contexts/workspace/regions';
 
 export type EditorType = 'table' | 'monaco';
 export type ViewType = 'grid' | 'list' | 'explorer';

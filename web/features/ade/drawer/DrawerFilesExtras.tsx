@@ -14,7 +14,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { NodeInfo } from '@/lib/contentTreeApi';
+import type { NodeInfo } from '@/client/application/repository/published';
 import { FileKindGlyph } from './FileKindGlyph';
 import { AdeSubmenu } from '../menu/AdeSubmenu';
 import { AdeFloatingMenu, AdeMenu, useAdeMenuDismiss } from '../menu/AdeMenu';

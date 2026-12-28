@@ -1,16 +1,16 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useEntrypointRequestContext } from '@/lib/hooks/useEntrypointRequestContext';
+import { useEntrypointRequestContext } from '@/hooks/useEntrypointRequestContext';
 import { SupabaseConnectDialog } from '@/components/SupabaseConnectDialog';
 import { SupabaseSQLEditorDialog } from '@/components/SupabaseSQLEditorDialog';
 
-const state = vi.hoisted(() => ({ auth: { userId: 'user-1', session: { access_token: 'session-1' }, isAuthReady: true }, create: vi.fn(), list: vi.fn(), preview: vi.fn(), save: vi.fn() }));
-vi.mock('@/contexts/SupabaseAuthProvider', () => ({ useAuth: () => state.auth }));
-vi.mock('@/lib/importDatabaseApi', () => ({ createImportDatabaseSource: state.create, listImportDatabaseTables: state.list, previewImportDatabaseTable: state.preview, saveImportDatabaseTable: state.save }));
+const state = vi.hoisted(() => ({ auth: { userId: 'user-1', session: { revision: 1 }, isAuthReady: true }, create: vi.fn(), list: vi.fn(), preview: vi.fn(), save: vi.fn() }));
+vi.mock('@/contexts/AccountProvider', () => ({ useAuth: () => state.auth }));
+vi.mock('@/client/application/imports/database', () => ({ createImportDatabaseSource: state.create, listImportDatabaseTables: state.list, previewImportDatabaseTable: state.preview, saveImportDatabaseTable: state.save }));
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 
 beforeEach(() => {
-  state.auth = { userId: 'user-1', session: { access_token: 'session-1' }, isAuthReady: true };
+  state.auth = { userId: 'user-1', session: { revision: 1 }, isAuthReady: true };
   vi.clearAllMocks();
 });
 
@@ -21,7 +21,7 @@ describe('entrypoint request UI context', () => {
     rerender({ project: 'p2', resource: 's1' }); expect(valid()).toBe(false);
     valid = result.current(); rerender({ project: 'p2', resource: 's2' }); expect(valid()).toBe(false);
     valid = result.current(); state.auth = { ...state.auth, userId: 'user-2' }; rerender({ project: 'p2', resource: 's2' }); expect(valid()).toBe(false);
-    valid = result.current(); state.auth = { ...state.auth, session: { access_token: 'session-2' } }; rerender({ project: 'p2', resource: 's2' }); expect(valid()).toBe(false);
+    valid = result.current(); state.auth = { ...state.auth, session: { revision: 2 } }; rerender({ project: 'p2', resource: 's2' }); expect(valid()).toBe(false);
     valid = result.current(); expect(valid()).toBe(true); unmount(); expect(valid()).toBe(false);
   });
 

@@ -1,68 +1,6 @@
-/**
- * Needs Action — kind registry.
- *
- * Per PUP-5 §6 D5: a single registry exports kind definitions; the
- * Section + Group components iterate it. New plugin kinds add an entry
- * here (or in a sibling module) — they don't have to touch the section
- * UI. The contract is intentionally tiny so plugin authors can ship a
- * kind without learning the rest of the page.
- *
- * Type-level safety: ``NeedsActionItem`` is a discriminated union
- * keyed by ``kind`` so consumers (renderRow / renderDetail) only see
- * the fields applicable to the kind they registered for. The registry
- * itself is loosely typed because each entry types its own row type
- * separately — we don't want to push the union back through every
- * call site.
- *
- * v1 registers exactly two kinds:
- *   - ``pending-review`` — agent-claimed conflict awaiting human OK
- *   - ``conflict``       — manual three-way conflict awaiting human resolve
- *
- * Both pull from the same ``version_conflicts`` backend table, split by
- * ``resolver_kind`` + ``policy``. See ``items/pendingReviewKind.ts``
- * and ``items/conflictKind.ts`` for the concrete entries.
- */
-
 import type { ReactNode } from 'react';
-import type { PendingConflictSummary } from '@/lib/conflictApi';
-import type { SynchronizeFailedRun } from '@/lib/synchronizeApi';
 
-// ── Discriminated union of every concrete item the page knows about ──
-// A new plugin extends this union by declaration-merging a new
-// ``kind`` entry, OR by exposing items as ``{kind, …}`` and letting
-// the renderer cast. v1 keeps it explicit.
-
-export interface PendingReviewItem {
-  kind: 'pending-review';
-  id: string;
-  scope_path: string;
-  created_at?: string;
-  /** Pull-through of the backend row so renderRow / renderDetail can
-   *  read changed_paths / policy / resolver_actor without re-fetching. */
-  source: PendingConflictSummary;
-}
-
-export interface ConflictItem {
-  kind: 'conflict';
-  id: string;
-  scope_path: string;
-  created_at?: string;
-  source: PendingConflictSummary;
-}
-
-/** One failed Synchronize run, scoped to a project; never an Access identity. */
-export interface FailedSyncItem {
-  kind: 'failed-sync';
-  id: string;
-  scope_path: string;
-  created_at?: string;
-  source: SynchronizeFailedRun;
-}
-
-/** A commit whose ``audit_detail`` / ``changes`` show a mass deletion
- *  (PUP-5 §4 "risky delete / mass edit", Gap G2). Sourced from version
- *  history, not ``version_conflicts`` — it's an after-the-fact heads-up with
- *  an undo affordance, not a blocking resolution. */
+/** Published commits with a mass deletion. Acknowledgement is client-local. */
 export interface RiskyDeleteItem {
   kind: 'risky-delete';
   id: string;            // the commit_id
@@ -78,13 +16,7 @@ export interface RiskyDeleteItem {
   };
 }
 
-/** Add new variants here as plugin kinds land (e.g.
- *  ``AgentStagedSessionItem``). */
-export type NeedsActionItem =
-  | PendingReviewItem
-  | ConflictItem
-  | FailedSyncItem
-  | RiskyDeleteItem;
+export type NeedsActionItem = RiskyDeleteItem;
 
 // ── Render context passed to row/detail renderers ────────────────────
 

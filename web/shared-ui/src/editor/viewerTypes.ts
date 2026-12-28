@@ -82,6 +82,7 @@ export type EditorViewerContext = EditorViewerMatch & {
   content: string;
   aiEditFile?: AiEditFile | null;
   fileUrl?: string | null;
+  fileBlob?: Blob;
   fileUrlLoading: boolean;
   fileUrlError?: string | null;
   loading: boolean;

@@ -18,7 +18,7 @@ use crate::ui::{
     moments::paint,
     motion::ease_in_out,
 };
-use crate::workspace::cloud::agents::{Admission, AgentRequest, WorkspaceAgent};
+use po_client::cloud_access::workspace_agents::{Admission, AgentRequest, WorkspaceAgent};
 use gpui_kit::{
     base::{Disableable as _, Positioner, h_flex, v_flex},
     component::Sizable as _,
@@ -33,7 +33,7 @@ pub(super) use add::{AddTarget, Pick, add_list, your_agents};
 pub(super) use chat_apps::{ChatInputs, chat_title};
 #[cfg(test)]
 pub(in crate::app) fn banner_of(
-    chat: &crate::workspace::cloud::chat_apps::Chat,
+    chat: &po_client::cloud_access::chat_apps::Chat,
 ) -> Option<&'static str> {
     chat_apps::banner(chat).map(|b| match b {
         chat_apps::Banner::OwnerLeft => "owner_left",
@@ -1005,7 +1005,7 @@ impl WindowCloud {
     /// One chat at work in the Header: its app's mark with a green lamp.
     fn working_chat_mark(
         &self,
-        chat: &crate::workspace::cloud::chat_apps::Chat,
+        chat: &po_client::cloud_access::chat_apps::Chat,
         cx: &App,
     ) -> AnyElement {
         let t = cx.palette();

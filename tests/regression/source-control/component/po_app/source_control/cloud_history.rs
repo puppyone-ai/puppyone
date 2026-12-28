@@ -1,4 +1,5 @@
 use super::*;
+use po_client::cloud_access::account::Error as AuthError;
 use core::prelude::v1::test;
 
 #[test]
@@ -68,7 +69,9 @@ fn commit_json(n: u8, parents: &[u8]) -> serde_json::Value {
             "created_at": "2026-10-28T10:00:00Z"})
 }
 /// A Cloud API that serves two pages and commit detail, counting reads.
-fn responder(reads: Arc<std::sync::Mutex<Vec<String>>>) -> crate::cloud::auth::Responder {
+fn responder(
+    reads: Arc<std::sync::Mutex<Vec<String>>>,
+) -> po_client::cloud_access::account::Responder {
     Arc::new(move |request| {
         let cursor = request
             .query
@@ -123,7 +126,7 @@ fn the_sidebar_pages_reads_detail_on_demand_and_shares_snapshots(cx: &mut gpui::
     cx.executor().allow_parking();
     let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (broker, browser) =
-        crate::cloud::auth::responding_account_fixture(responder(reads.clone()));
+        po_client::cloud_access::account::responding_account_fixture(responder(reads.clone()));
     cx.update(|cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle(cx, |cx| {
         cx.update(|cx| crate::features::cloud::account::has_account(cx))
@@ -226,7 +229,8 @@ fn the_sidebar_pages_reads_detail_on_demand_and_shares_snapshots(cx: &mut gpui::
 fn the_list_and_detail_render_in_a_window(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder(reads));
+    let (broker, browser) =
+        po_client::cloud_access::account::responding_account_fixture(responder(reads));
     cx.update(|cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle(cx, |cx| {
         cx.update(|cx| crate::features::cloud::account::has_account(cx))
@@ -279,7 +283,7 @@ fn check_graph(cx: &mut gpui::TestAppContext, custom: bool) {
     use gpui_kit::test::TestQueryExt as _;
     cx.executor().allow_parking();
     crate::localization::set_current("en");
-    let responder: crate::cloud::auth::Responder = Arc::new(|request| {
+    let responder: po_client::cloud_access::account::Responder = Arc::new(|request| {
         Ok(match request.path.as_str() {
             "/content/p1/commits" => serde_json::json!({"code": 0, "data": {
                     "project_id": "p1",
@@ -299,7 +303,7 @@ fn check_graph(cx: &mut gpui::TestAppContext, custom: bool) {
             _ => return Err(AuthError::Http(404)),
         })
     });
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     cx.update(|cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
     settle(cx, |cx| {
         cx.update(|cx| crate::features::cloud::account::has_account(cx))
@@ -402,4 +406,23 @@ fn flights_are_shared_released_and_settled_once() {
     assert!(!store.flights.contains_key("ns\nk"));
     store.settle(&e.key, e.id, &Err(Failure::Auth(AuthError::Http(409))));
     assert!(Failure::Auth(AuthError::Http(409)).restarts());
+}
+
+#[test]
+fn opaque_resource_keys_share_only_within_one_login() {
+    let mut store: Store<u32> = Store::new();
+    let mut next = 0;
+    let key = "resource".to_owned();
+    let first = store.acquire("one", key.clone(), &mut next, |_| Task::ready(Ok(7)));
+    let cancel = store.flights[&key].cancel.clone();
+    let shared = store.acquire("one", key.clone(), &mut next, |_| unreachable!("duplicate"));
+    assert_eq!(first.id, shared.id);
+    assert!(cancel.check().is_ok());
+    let other = store.acquire("two", key.clone(), &mut next, |_| Task::ready(Ok(8)));
+    assert!(cancel.check().is_err());
+    assert_ne!(other.id, first.id);
+    store.settle(&key, first.id, &Ok(7));
+    assert!(store.cache.read(&key, Instant::now()).is_none());
+    store.settle(&key, other.id, &Ok(8));
+    assert_eq!(store.cache.read(&key, Instant::now()), Some((8, true)));
 }

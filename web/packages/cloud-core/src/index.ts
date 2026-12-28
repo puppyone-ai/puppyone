@@ -27,9 +27,7 @@ export type {
 // ── Access-provider registry (pure domain data + helpers) ────────────────
 export * from "./accessProviders";
 
-// ── Synchronize bindings and runs ────────────────────────────────────────
-export * from "./endpoints/synchronize";
-export * from "./endpoints/synchronizeGithub";
+// ── One-time database imports ────────────────────────────────────────
 export * from "./endpoints/importDatabase";
 
 // ── MCP endpoints ─────────────────────────────────────────────────────────
@@ -40,18 +38,6 @@ export type {
   CreateMcpEndpointParams,
   UpdateMcpEndpointParams,
 } from "./endpoints/mcpEndpoints";
-
-// ── Sandbox endpoints ─────────────────────────────────────────────────────
-export { createSandboxEndpointsApi } from "./endpoints/sandboxEndpoints";
-export type {
-  SandboxEndpoint,
-  SandboxMount,
-  SandboxMountPermissions,
-  SandboxResourceLimits,
-  SandboxRuntime,
-  CreateSandboxEndpointParams,
-  UpdateSandboxEndpointParams,
-} from "./endpoints/sandboxEndpoints";
 
 // ── Repo scopes ───────────────────────────────────────────────────────────
 export { createScopesApi, matchScopeForPath, isWithinScope } from "./endpoints/scopes";

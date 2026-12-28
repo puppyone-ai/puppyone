@@ -105,8 +105,8 @@ fn legacy_client_origin_is_ignored_without_changing_a_split_card_or_its_agent() 
 
 #[test]
 fn peer_updates_reuse_local_chats_and_never_mark_their_origin() {
-    use crate::features::hosts::LocalRemoteSessionInfo;
-    use crate::workspace::hosts::status_client::RemoteSessionState;
+    use crate::features::computers::LocalRemoteSessionInfo;
+    use po_client::application::computers::session_status::RemoteSessionState;
 
     let mut library = Library::default();
     let mut existing = card("existing");
@@ -119,12 +119,12 @@ fn peer_updates_reuse_local_chats_and_never_mark_their_origin() {
         state: RemoteSessionState::Running,
         occurred_at: String::new(),
     };
-    assert!(!library.reconcile_local_host_sessions(&[update("thread-existing")]));
+    assert!(!library.reconcile_local_server_sessions(&[update("thread-existing")]));
     assert_eq!(to_saved(&library).unwrap(), before);
 
     let observations = [update("thread-existing"), update("thread-new")];
-    assert!(library.reconcile_local_host_sessions(&observations));
-    assert!(!library.reconcile_local_host_sessions(&observations));
+    assert!(library.reconcile_local_server_sessions(&observations));
+    assert!(!library.reconcile_local_server_sessions(&observations));
     let saved = to_saved(&library).unwrap();
     let restored = read_library(saved.clone()).unwrap();
     assert_eq!(restored.cards.len(), 2);

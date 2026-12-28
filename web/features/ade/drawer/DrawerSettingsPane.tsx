@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useOptionalWorkspaceNavigation } from '@/features/workspace/navigation';
+import { useOptionalWorkspaceNavigation } from '@/contexts/workspace/navigation';
 import {
   ChevronDown,
   ChevronLeft,

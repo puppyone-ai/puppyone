@@ -867,7 +867,7 @@ impl AgentBenchLauncher {
                 .overflow_hidden();
             strip = match parts.banner {
                 crate::ui::components::ComputerBanner::Livery { family, seed } => {
-                    let spec = crate::workspace::cloud::livery::LiverySpec { family, seed };
+                    let spec = po_client::cloud_access::livery::LiverySpec { family, seed };
                     let family_key = family.key();
                     strip
                         .child(

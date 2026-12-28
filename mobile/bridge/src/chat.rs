@@ -1,5 +1,5 @@
 //! One open chat, run by desktop's own session client
-//! ([`UnifiedSessionController`]) over the cloud computer's PuppyOne Host
+//! ([`UnifiedSessionController`]) over the cloud computer's PuppyOne Server
 //! (core's `CloudComputerSessionPort`, for both the built-in PuppyOne Agent
 //! and the computer's pinned CLIs): history, the running turn as it streams,
 //! send, stop and approvals, without waking the computer until a turn (or a
@@ -16,26 +16,24 @@ use po_contracts::agent::contract::reference_identity::normalize_agent_workspace
 #[cfg(test)]
 use po_contracts::agent::contract::session_port::AgentSessionPort;
 use po_contracts::agent::contract::session_port::{InputPart, SubmitTurn};
-use po_client::features::session_ports::remote_host::{LazyRemoteAgentSessionPort, RemoteSelection};
+use po_client::server_access::agent::remote::{LazyRemoteAgentSessionPort, RemoteSelection};
 use po_contracts::wake::Wake;
-use po_client::features::chat_session::domain::activity_presentation::{
+use po_client::application::chat::domain::activity_presentation::{
     agent_activity_summary, command_metadata, format_agent_activity_label, output_for_activity,
 };
-use po_client::features::chat_session::domain::agent_tool_steps::{
+use po_client::application::chat::domain::agent_tool_steps::{
     AgentToolStepSegment, agent_tool_step_segments_with, is_active_tool_status,
 };
-use po_client::features::chat_session::domain::error_presentation::present_turn_ending;
-use po_client::features::chat_session::domain::folding_policy::{FoldingPolicy, StepGroupKind};
-use po_client::features::chat_session::domain::stream_presentation::{
+use po_client::application::chat::domain::error_presentation::present_turn_ending;
+use po_client::application::chat::domain::folding_policy::{FoldingPolicy, StepGroupKind};
+use po_client::application::chat::domain::stream_presentation::{
     heal_streaming_markdown_tail, split_streaming_blocks,
 };
-use po_client::features::chat_session::domain::transcript_rows::{
-    STANDARD_CONTROL_SIZE, build_agent_timeline,
-};
-use po_client::features::chat_session::domain::turn_timeline::{TimelineLane, classify_part_lane};
-use po_client::features::chat_session::session::{UnifiedSessionController, UnifiedSessionState};
-use po_client::features::session_ports::cloud_computer::{
-    AgentChoice, CloudComputerSessionPort, HOST_PHASE, built_in_agent, cloud_agent,
+use po_client::application::chat::domain::transcript_rows::{STANDARD_CONTROL_SIZE, build_agent_timeline};
+use po_client::application::chat::domain::turn_timeline::{TimelineLane, classify_part_lane};
+use po_client::application::chat::session::{UnifiedSessionController, UnifiedSessionState};
+use po_client::application::computers::cloud::{
+    AgentChoice, CloudComputerSessionPort, SERVER_PHASE, built_in_agent, cloud_agent,
 };
 
 use crate::agents::PhaseSink;
@@ -111,16 +109,16 @@ pub enum ApprovalDecision {
     Deny,
 }
 
-/// How far a message on its way out got before the computer's Host took it.
+/// How far a message on its way out got before the computer's Server took it.
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatReach {
     /// The computer is waking.
     Waking,
-    /// The computer is up; its PuppyOne Host is awaited.
+    /// The computer is up; its PuppyOne Server is awaited.
     Connecting,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
+#[derive(uniffi::Record, Clone, Debug, Default)]
 pub struct ChatInfo {
     /// Set once the Cloud has the session (after its first message).
     pub session_id: Option<String>,
@@ -129,7 +127,7 @@ pub struct ChatInfo {
     /// The message on its way out, before the Cloud shows its turn; it stays,
     /// with `error`, when sending it failed.
     pub pending_prompt: Option<String>,
-    /// While that message waits for the computer: waking it, then its Host.
+    /// While that message waits for the computer: waking it, then its Server.
     pub reach: Option<ChatReach>,
     pub loading: bool,
     pub running: bool,
@@ -171,11 +169,18 @@ enum Target {
 }
 
 struct CloudTarget {
+    lease: po_client::cloud_access::account::Cancellation,
     shared: std::sync::Weak<Shared>,
-    account: po_workspace::cloud::auth::model::Binding,
+    account: po_client::cloud_access::account::model::Binding,
     computer: String,
     phase: PhaseSink,
     port: Mutex<Arc<CloudComputerSessionPort>>,
+}
+
+impl Drop for CloudTarget {
+    fn drop(&mut self) {
+        self.lease.cancel();
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -215,6 +220,9 @@ pub(crate) fn open(
         .ok_or(MobileError::Failed {
             reason: "Not signed in.".into(),
         })?;
+    let lease = shared.project_lease_for(&binding, &computer_id).ok_or_else(|| MobileError::Failed {
+        reason: "Cloud computer access was withdrawn.".into(),
+    })?;
     let agent = match cli_id.as_deref() {
         Some(id) => cloud_agent(id).ok_or_else(|| MobileError::Failed { reason: "Unknown Agent.".into() })?,
         None => built_in_agent(),
@@ -231,7 +239,7 @@ pub(crate) fn open(
         let reach = reach.clone();
         let wake = wake.clone();
         Arc::new(move |phase: Option<&str>| {
-            let next = phase.map(|p| if p == HOST_PHASE { ChatReach::Connecting } else { ChatReach::Waking });
+            let next = phase.map(|p| if p == SERVER_PHASE { ChatReach::Connecting } else { ChatReach::Waking });
             let mut now = reach.lock().unwrap();
             if *now != next {
                 *now = next;
@@ -245,12 +253,27 @@ pub(crate) fn open(
         .computer_port_with(&computer_id, choice, on_phase.clone())
         .map_err(|reason| MobileError::Failed { reason })?;
 
+    if lease.is_cancelled() || shared.broker.signed_in_binding().as_ref() != Some(&binding) {
+        return Err(MobileError::Failed { reason: "Cloud computer access changed.".into() });
+    }
     let controller = UnifiedSessionController::new(port.clone(), session_id, Some(binding.user.clone()), wake);
     let target = Target::Cloud(CloudTarget {
+        lease: lease.clone(),
         shared: Arc::downgrade(shared), account: binding, computer: computer_id,
         phase: on_phase, port: Mutex::new(port),
     });
-    Ok(attach(controller, target, changes, events, reach))
+    let chat = attach(controller, target, changes, events.clone(), reach);
+    let weak = Arc::downgrade(&chat);
+    crate::runtime::get().spawn(async move {
+        lease.cancelled().await;
+        if let Some(chat) = weak.upgrade()
+            && !chat.closed.swap(true, Ordering::SeqCst)
+        {
+            chat.controller.close();
+            events.changed();
+        }
+    });
+    Ok(chat)
 }
 
 pub(crate) fn open_personal(
@@ -299,8 +322,10 @@ fn uuid_like() -> String {
 impl LiveChat {
     fn active(&self) -> bool {
         !self.closed.load(Ordering::SeqCst) && match &self.target {
-            Some(Target::Personal(folder, _)) => folder.current(po_workspace::workspace::hosts::protocol::Capability::Agent).is_ok(),
-            Some(Target::Cloud(target)) => target.shared.upgrade().and_then(|s| s.broker.signed_in_binding()).as_ref() == Some(&target.account),
+            Some(Target::Personal(folder, _)) => folder.current(po_client::server_access::protocol::Capability::Agent).is_ok(),
+            Some(Target::Cloud(target)) => !target.lease.is_cancelled()
+                && target.shared.upgrade().is_some_and(|s| s.directories().cloud()
+                    && s.broker.signed_in_binding().as_ref() == Some(&target.account)),
             None => true,
         }
     }
@@ -309,7 +334,7 @@ impl LiveChat {
 #[uniffi::export]
 impl LiveChat {
     /// Reconcile a saved chat without losing its history cursor or in-flight
-    /// state. False means a settled live Host handle should be reopened.
+    /// state. False means a settled live Server handle should be reopened.
     pub fn refresh_history(&self) -> bool {
         if !self.active() { return true; }
         let Some(target) = &self.target else { return false };
@@ -318,7 +343,7 @@ impl LiveChat {
         let Some(id) = state.session_id.as_deref() else { return true };
         let Target::Cloud(target) = target else { return true };
         if !target.port.lock().unwrap().invalidate_history(id) {
-            // A live run already owns its Host feed. Never replace that feed or
+            // A live run already owns its Server feed. Never replace that feed or
             // start a second connection in response to a notification.
             return state.running() || state.resolving;
         }
@@ -333,6 +358,14 @@ impl LiveChat {
 
     pub fn read_update(&self, after: u64) -> ChatUpdate {
         let mut cache = self.cache.lock().unwrap();
+        if !self.active() {
+            cache.rows.clear();
+            cache.revision = cache.revision.saturating_add(1);
+            return ChatUpdate {
+                revision: cache.revision, reset: true, order: vec![],
+                info: ChatInfo { error: Some("Chat is no longer open.".into()), ..Default::default() },
+            };
+        }
         let (state, projection) = self.controller.snapshot_with_display();
         let approval = projection.approvals.first().map(|a| ApprovalInfo {
             request_id: a.request_id.clone(),
@@ -399,8 +432,7 @@ impl LiveChat {
         let Some(shared) = target.shared.upgrade() else { return false };
         let mut port = target.port.lock().unwrap();
         let state = self.controller.snapshot();
-        if self.closed.load(Ordering::SeqCst) || state.submitting || state.running()
-            || state.is_teammate_readonly() || shared.broker.signed_in_binding().as_ref() != Some(&target.account)
+        if !self.active() || state.submitting || state.running() || state.is_teammate_readonly()
         { return false; }
         let agent = match cli_id {
             None => built_in_agent(),
@@ -424,8 +456,8 @@ impl LiveChat {
         self.send_workspace_files(text, Vec::new())
     }
 
-    /// Files already on this Host are workspace mentions, not uploaded bytes or
-    /// an instruction interpolated into the user's text. The Host resolves them.
+    /// Files already on this Server are workspace mentions, not uploaded bytes or
+    /// an instruction interpolated into the user's text. The Server resolves them.
     pub fn send_workspace_files(&self, text: String, paths: Vec<String>) -> Result<(), MobileError> {
         let _selection = match &self.target {
             Some(Target::Cloud(target)) => Some(target.port.lock().unwrap()),
@@ -492,8 +524,10 @@ impl LiveChat {
 
     /// The chat left the screen (`close` is taken by Kotlin's `AutoCloseable`).
     pub fn leave(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        self.controller.close();
+        if !self.closed.swap(true, Ordering::SeqCst) {
+            if let Some(Target::Cloud(target)) = &self.target { target.lease.cancel(); }
+            self.controller.close();
+        }
     }
 }
 

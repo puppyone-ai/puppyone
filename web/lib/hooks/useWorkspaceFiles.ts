@@ -1,7 +1,7 @@
 'use client';
 
 import {createContext, useContext} from 'react';
-import {publishedFiles, type LiveWorkspace} from '@/lib/workspaceFiles';
+import {publishedFiles, type LiveWorkspace} from '@/client/application/files/live';
 
 /** Data-source contract only; the project feature owns authentication and lifetime. */
 export const WorkspaceFilesContext = createContext({

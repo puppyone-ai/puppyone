@@ -109,7 +109,7 @@ def stage_appdir(appdir, binary, release, cloud, policy, *, pdfium=None):
     exe_dst = bin_dir / EXECUTABLE
     shutil.copy2(binary, exe_dst)
     _make_executable(exe_dst)
-    bundle.stage_computer(binary, bin_dir)
+    bundle.stage_cli(binary, bin_dir)
 
     pdfium_path = Path(pdfium) if pdfium is not None else (ROOT / 'vendor/pdfium/lib/libpdfium.so')
     if pdfium_path.is_file():
@@ -132,7 +132,7 @@ def stage_appdir(appdir, binary, release, cloud, policy, *, pdfium=None):
         '#!/bin/sh\n'
         'HERE="$(dirname "$(readlink -f "$0")")"\n'
         'export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n'
-        'if [ "$1" = "--computer" ]; then shift; exec "${HERE}/usr/bin/computer" "$@"; fi\n'
+        'if [ "$1" = "--cli" ]; then shift; exec "${HERE}/usr/bin/puppyone" "$@"; fi\n'
         f'exec "${{HERE}}/usr/bin/{EXECUTABLE}" "$@"\n',
         encoding='utf-8',
     )
@@ -160,7 +160,7 @@ def stage_deb_root(deb_root, binary, release, cloud, policy, *, deb_arch='amd64'
     exe_dst = bin_dir / EXECUTABLE
     shutil.copy2(binary, exe_dst)
     _make_executable(exe_dst)
-    bundle.stage_computer(binary, bin_dir)
+    bundle.stage_cli(binary, bin_dir)
 
     pdfium_path = Path(pdfium) if pdfium is not None else (ROOT / 'vendor/pdfium/lib/libpdfium.so')
     if pdfium_path.is_file():
@@ -244,6 +244,13 @@ def package(args):
     binary = target / 'release' / EXECUTABLE
     if not binary.is_file():
         raise SystemExit(f'Built Linux binary missing: {binary}')
+    if args.channel in identity.PUBLISHED_CHANNELS:
+        stamped = subprocess.run([str(binary), '--puppyone-build-identity'], capture_output=True,
+                                 text=True, check=True, timeout=60)
+        reported = json.loads(stamped.stdout)
+        if reported.get('version') != release['version'] or reported.get('channel') != args.channel:
+            raise SystemExit('Linux executable does not match the release identity')
+        identity.record_personal_computers(release, stamps, reported)
 
     if out.exists():
         shutil.rmtree(out)
@@ -255,7 +262,13 @@ def package(args):
     appdir = stage_appdir(out / f'{stem}.AppDir', binary, release, cloud, policy)
     deb_root = stage_deb_root(out / f'{stem}.deb.staging', binary, release, cloud, policy, deb_arch=deb_arch)
     import native_ui
-    native_ui.stage(target, stamps, appdir / 'usr/bin', deb_root / 'usr/bin', skip_build=args.skip_build)
+    bins = (appdir / 'usr/bin', deb_root / 'usr/bin')
+    native_ui.stage(target, stamps, *bins, skip_build=args.skip_build)
+    if args.channel in identity.PUBLISHED_CHANNELS:
+        import creative_sdk
+        creative_sdk.detach(bins[0], out)
+        shutil.copyfile(bins[0] / creative_sdk.PARTS, bins[1] / creative_sdk.PARTS)
+        (bins[1] / native_ui.ARCHIVE).unlink()
 
     artifacts = []
     appimagetool = shutil.which('appimagetool')

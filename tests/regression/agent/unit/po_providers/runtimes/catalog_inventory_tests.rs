@@ -3,7 +3,7 @@
 //! is observable. Any change to how the lists are assembled must keep
 //! these answers.
 use super::super::install as ensure_builtin_providers_registered;
-use crate::agent::host::provider_registry::{
+use crate::agent::bootstrap::provider_registry::{
     builtin_activity_adapters, builtin_hook_registrations, builtin_installation_definitions,
     builtin_local_agent_tools, builtin_local_agents, builtin_provider_specs,
     builtin_setup_routes,

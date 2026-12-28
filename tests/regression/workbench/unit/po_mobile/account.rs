@@ -1,7 +1,7 @@
 use super::*;
 use crate::Change;
-use po_client::features::session_ports::cloud_computer::Pace;
-use po_workspace::cloud::auth::{account_fixture, sign_in_fixture};
+use po_client::cloud_access::account::{account_fixture, sign_in_fixture};
+use po_client::application::computers::cloud::Pace;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -41,8 +41,12 @@ impl crate::MobileEvents for NoopEvents {
     fn changed(&self, _change: Change) {}
 }
 
-fn shared_with(broker: Arc<po_workspace::cloud::auth::Broker>) -> Shared {
+fn shared_with(broker: Arc<po_client::cloud_access::account::Broker>) -> Shared {
     Shared {
+        personal_connections: std::sync::Mutex::default(),
+        deployment: po_client::application::deployment::DeploymentMonitor::fixture(
+            po_client::cloud_access::account::deployment::DeploymentCapabilities::LEGACY,
+        ),
         broker,
         events: Arc::new(NoopEvents),
         places: Mutex::new(crate::places::State::default()),

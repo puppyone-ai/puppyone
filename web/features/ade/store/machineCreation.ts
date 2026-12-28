@@ -1,5 +1,5 @@
-import { inviteMember, type OrganizationInfo } from '@/lib/organizationsApi';
-import { addProjectMember, createProject, updateProject, type ProjectInfo } from '@/lib/projectsApi';
+import { inviteMember, type OrganizationInfo } from '@/client/application/projects/organizations';
+import { addProjectMember, createProject, updateProject, type ProjectInfo } from '@/client/application/projects/catalog';
 import { formatHexColor } from '../computer/cloudAppearance';
 import { adeT } from '../i18n';
 import { resolveSpaceLivery } from '../livery/liveryEngine';

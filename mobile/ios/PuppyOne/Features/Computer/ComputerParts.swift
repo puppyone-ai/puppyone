@@ -168,11 +168,11 @@ struct ComputerChatList: View {
             }
         }
         .task(id: c.id) { store.loadMissingCloudHistory(on: c) }
-        if c.isPersonalHost && c.canStartChat {
+        if c.isPersonalComputer && c.canStartChat {
             PersonalChatHistory(computer: c, refreshID: refreshID, empty: empty,
                                 canStart: c.canSend(in: folder), suggest: suggest)
         } else if empty {
-            if c.isPersonalHost {
+            if c.isPersonalComputer {
                 Notice(title: c.paused ? "Access paused" : c.status == .offline ? "Computer offline" : "No Agent access",
                        text: c.status.isUp ? "Allow Agents in a shared folder on \(c.name). Screen sharing is separate." : nil)
             } else if store.directory.loadingSessions.contains(c.id) {

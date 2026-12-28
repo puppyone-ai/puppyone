@@ -1,4 +1,4 @@
-import type { AgentRun, AgentSession } from '@/features/agent/runtime/types';
+import type { AgentRun, AgentSession } from '@/client/application/agent/types';
 export const makeRun = (patch: Partial<AgentRun> = {}): AgentRun => ({
   id: 'run-1', project_id: 'project-1', agent_id: 'agent-1', session_id: 'session-1', request_id: 'request-1',
   prompt: 'Read the project', state: 'queued', sequence: 0, stop_requested: false,

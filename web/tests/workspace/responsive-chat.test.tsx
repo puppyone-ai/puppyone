@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode, useEffect, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ResponsiveWorkspaceProvider } from '@/features/workspace/responsive';
-import { ProjectSessionProvider, useProjectSession } from '@/features/workspace/session';
-import { createWorkspaceLayoutStore } from '@/features/workspace/layoutStore';
-import { useWorkspaceRegions } from '@/features/workspace/regions';
+import { ResponsiveWorkspaceProvider } from '@/contexts/workspace/responsive';
+import { ProjectSessionProvider, useProjectSession } from '@/contexts/workspace/session';
+import { createWorkspaceLayoutStore } from '@/contexts/workspace/layoutStore';
+import { useWorkspaceRegions } from '@/contexts/workspace/regions';
 import { AgentChatHeader } from '@/components/chat/AgentChatChrome';
 import { ProjectAuxiliarySidebar } from '@/app/(main)/projects/[projectId]/_components/ProjectAuxiliarySidebar';
 

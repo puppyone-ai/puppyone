@@ -11,7 +11,7 @@
 //! It draws the menu, owns the rename and confirm dialogs (on the dialog
 //! layer) and tells the window what changed ([`ActionsEvent`]).
 use super::dialogs::{DialogKey, DialogLayer};
-use crate::features::cloud::CloudCatalog;
+use crate::features::cloud::{CloudCatalog, Management};
 use crate::features::settings::PreferencesStore;
 use crate::localization::t as tr;
 use crate::localization::tf;
@@ -25,9 +25,9 @@ use crate::ui::components::Menu;
 use crate::ui::components::MenuItem;
 use crate::ui::form_input::InputEvent;
 use crate::ui::form_input::TextInput;
-use crate::workspace::cloud::catalog::Item;
 use gpui::{prelude::*, *};
 use gpui_kit::base::{Disableable as _, v_flex};
+use po_client::cloud_access::catalog::Item;
 use std::path::PathBuf;
 
 /// `PROJECT_ACTION_MENU_WIDTH`: compact width for Copy path, Rename,
@@ -89,9 +89,29 @@ impl Target {
     }
 }
 
+/// Local folders do not require a Cloud login. A Cloud dialog keeps the
+/// exact access that opened the menu, including the active organization.
+#[derive(Clone, Debug, PartialEq)]
+enum Scope {
+    Local,
+    Cloud(Management),
+}
+
+impl Scope {
+    fn current(&self, catalog: &CloudCatalog, cx: &App) -> bool {
+        match self {
+            Self::Local => true,
+            Self::Cloud(access) => {
+                catalog.management(access.project(), cx).as_ref() == Some(access)
+            }
+        }
+    }
+}
+
 /// `"menu" | "rename" | "unlink" | "delete"` for one entry.
 pub(in crate::app) struct ProjectRename {
     pub target: Target,
+    scope: Scope,
     pub input: Entity<TextInput>,
     pub pending: bool,
     pub error: Option<String>,
@@ -100,6 +120,7 @@ pub(in crate::app) struct ProjectRename {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct ProjectConfirm {
     pub target: Target,
+    scope: Scope,
     /// When `true` (ADE View), frame the confirmation copy around deleting a
     /// Cloud Computer rather than a generic IDE project.
     pub computer_copy: bool,
@@ -111,6 +132,7 @@ pub(in crate::app) struct ProjectConfirm {
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct ActionsMenu {
     pub target: Target,
+    scope: Scope,
     pub position: Point<Pixels>,
     pub copied: Option<bool>,
     /// The Homepage entry it opened from (that entry stays lit).
@@ -191,6 +213,11 @@ impl ProjectActions {
         window_focus: FocusHandle,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.observe(&catalog, |s, _, cx| s.discard_expired(cx))
+            .detach();
+        let organizations = crate::features::cloud::global_machines(cx);
+        cx.observe(&organizations, |s, _, cx| s.discard_expired(cx))
+            .detach();
         Self {
             preferences,
             catalog,
@@ -204,6 +231,45 @@ impl ProjectActions {
             return_focus: None,
         }
     }
+    fn bind(&self, target: &Target, cx: &App) -> Option<Scope> {
+        match target {
+            Target::Local { .. } => Some(Scope::Local),
+            Target::Cloud { project, .. } => self
+                .catalog
+                .read(cx)
+                .management(project, cx)
+                .map(Scope::Cloud),
+        }
+    }
+
+    fn discard_expired(&mut self, cx: &mut Context<Self>) {
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|m| !m.scope.current(self.catalog.read(cx), cx))
+        {
+            self.close(cx);
+        }
+        if self
+            .rename
+            .as_ref()
+            .is_some_and(|r| !r.scope.current(self.catalog.read(cx), cx))
+        {
+            self.rename = None;
+            self.close_dialog(DialogKey::RenameProject, cx);
+            cx.notify();
+        }
+        if self
+            .confirm
+            .as_ref()
+            .is_some_and(|c| !c.scope.current(self.catalog.read(cx), cx))
+        {
+            self.confirm = None;
+            self.close_dialog(DialogKey::ConfirmProject, cx);
+            cx.notify();
+        }
+    }
+
     /// Opens `target`'s actions; `trigger` is the control it hangs beside,
     /// or the pointer of a right click; `item` is the Homepage entry. The
     /// keyboard moves into the menu and comes back to what had focus.
@@ -218,6 +284,10 @@ impl ProjectActions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(scope) = self.bind(&target, cx) else {
+            self.close(cx);
+            return;
+        };
         self.return_focus = window.focused(cx);
         let position = if beside {
             self::beside(trigger, target.width(), viewport)
@@ -226,6 +296,7 @@ impl ProjectActions {
         };
         self.menu = Some(ActionsMenu {
             target,
+            scope,
             position,
             copied: None,
             item,
@@ -309,7 +380,16 @@ impl ProjectActions {
             .w(px(target.width()));
         let (can_rename, can_unlink, can_delete) = match &target {
             Target::Local { .. } => (true, true, false),
-            Target::Cloud { rename, delete, .. } => (*rename, false, *delete),
+            Target::Cloud { rename, delete, .. } => {
+                let Scope::Cloud(access) = &open.scope else {
+                    return None;
+                };
+                (
+                    *rename && access.can_rename(),
+                    false,
+                    *delete && access.can_delete(),
+                )
+            }
         };
         if let Target::Local { path, .. } = &target {
             // `ProjectMenuHeader`: Copy path, first; the path itself is not
@@ -351,13 +431,16 @@ impl ProjectActions {
         }
         if can_rename {
             let host = host.clone();
-            let target = target.clone();
+            let intent = open.clone();
             menu = menu.item(
                 MenuItem::new(tr("shell.workspaceSwitcher.renameProject"))
                     .icon("pencil")
                     .on_click(move |w, cx| {
-                        let _ =
-                            host.update(cx, |s, cx| s.begin_project_rename(target.clone(), w, cx));
+                        let _ = host.update(cx, |s, cx| {
+                            if s.menu.as_ref() == Some(&intent) {
+                                s.begin_project_rename(intent.target.clone(), w, cx);
+                            }
+                        });
                     }),
             );
         }
@@ -381,7 +464,7 @@ impl ProjectActions {
         }
         if can_unlink || can_delete {
             let host = host.clone();
-            let target = target.clone();
+            let intent = open.clone();
             menu = menu.item(
                 MenuItem::new(tr(if can_unlink {
                     "shell.workspaceSwitcher.unlinkProject"
@@ -391,7 +474,11 @@ impl ProjectActions {
                 .icon(if can_unlink { "unlink" } else { "trash-2" })
                 .danger()
                 .on_click(move |w, cx| {
-                    let _ = host.update(cx, |s, cx| s.ask_confirm(target.clone(), w, cx));
+                    let _ = host.update(cx, |s, cx| {
+                        if s.menu.as_ref() == Some(&intent) {
+                            s.ask_confirm(intent.target.clone(), w, cx);
+                        }
+                    });
                 }),
             );
         }
@@ -419,10 +506,33 @@ impl ProjectActions {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.confirm_removal(target, false, window, cx);
+    }
+
+    fn confirm_removal(
+        &mut self,
+        target: Target,
+        computer_copy: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(scope) = self.bind(&target, cx) else {
+            return;
+        };
+        if matches!(&scope, Scope::Cloud(access) if !access.can_delete())
+            || self
+                .menu
+                .as_ref()
+                .is_some_and(|m| !computer_copy && (m.scope != scope || m.target != target))
+            || self.confirm.as_ref().is_some_and(|c| c.pending)
+        {
+            return;
+        }
         self.menu = None;
         self.confirm = Some(ProjectConfirm {
             target,
-            computer_copy: false,
+            scope,
+            computer_copy,
             pending: false,
             error: None,
         });
@@ -433,33 +543,46 @@ impl ProjectActions {
     /// Confirmation dialog for permanently deleting a Cloud Computer from ADE View.
     pub(in crate::app) fn ask_confirm_cloud_computer(
         &mut self,
-        project: String,
+        management: Management,
         name: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.menu = None;
-        self.confirm = Some(ProjectConfirm {
-            target: Target::Cloud {
-                project,
+        let project = management.project();
+        if self.catalog.read(cx).management(project, cx).as_ref() != Some(&management) {
+            return;
+        }
+        self.confirm_removal(
+            Target::Cloud {
+                project: project.to_owned(),
                 name,
                 rename: false,
                 delete: true,
             },
-            computer_copy: true,
-            pending: false,
-            error: None,
-        });
-        self.open_dialog(DialogKey::ConfirmProject, cx);
-        self.dialog_focus.focus(window, cx);
-        cx.notify();
+            true,
+            window,
+            cx,
+        );
     }
+
     pub(in crate::app) fn begin_project_rename(
         &mut self,
         target: Target,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(scope) = self.bind(&target, cx) else {
+            return;
+        };
+        if matches!(&scope, Scope::Cloud(access) if !access.can_rename())
+            || self
+                .menu
+                .as_ref()
+                .is_some_and(|m| m.scope != scope || m.target != target)
+            || self.rename.as_ref().is_some_and(|r| r.pending)
+        {
+            return;
+        }
         self.menu = None;
         let max = match target {
             Target::Local { .. } => NAME_MAX_LOCAL,
@@ -487,6 +610,7 @@ impl ProjectActions {
         input.read(cx).focus_handle(cx).focus(window, cx);
         self.rename = Some(ProjectRename {
             target,
+            scope,
             input,
             pending: false,
             error: None,
@@ -522,31 +646,38 @@ impl ProjectActions {
                 self.window_focus.focus(window, cx);
             }
             Target::Cloud { project, .. } => {
-                let Some(client) = crate::features::cloud::services_client(cx) else {
+                let Scope::Cloud(access) = &rename.scope else {
                     return;
                 };
+                if !rename.scope.current(self.catalog.read(cx), cx) {
+                    self.discard_expired(cx);
+                    return;
+                }
+                let access = access.clone();
+                let worker = access.clone();
                 if let Some(rename) = self.rename.as_mut() {
                     rename.pending = true;
                 }
-                let update = crate::workspace::cloud::services::ProjectUpdate {
-                    name: Some(name.clone()),
-                    ..Default::default()
-                };
-                let id = project.clone();
                 let task = cx
                     .background_executor()
-                    .spawn(async move { client.update_project(&id, update) });
+                    .spawn(async move { worker.rename(name) });
                 cx.spawn_in(window, async move |this, cx| {
                     let result = task.await;
                     let _ = this.update_in(cx, |s, w, cx| {
+                        s.discard_expired(cx);
+                        if !s
+                            .rename
+                            .as_ref()
+                            .is_some_and(|d| d.pending && d.scope == Scope::Cloud(access))
+                        {
+                            return;
+                        }
                         match result {
                             Ok(updated) => {
                                 s.rename = None;
                                 s.close_dialog(DialogKey::RenameProject, cx);
                                 let catalog = s.catalog.clone();
-                                catalog.update(cx, |c, cx| {
-                                    c.apply_rename(&project, &updated.name, cx)
-                                });
+                                catalog.update(cx, |c, cx| c.apply_rename(&project, &updated, cx));
                                 s.window_focus.focus(w, cx);
                             }
                             Err(error) => {
@@ -757,20 +888,33 @@ impl ProjectActions {
                 cx.emit(ActionsEvent::Removed);
             }
             Target::Cloud { project, .. } => {
-                let Some(client) = crate::features::cloud::services_client(cx) else {
+                let Scope::Cloud(access) = &confirm.scope else {
                     return;
                 };
+                if !confirm.scope.current(self.catalog.read(cx), cx) {
+                    self.discard_expired(cx);
+                    return;
+                }
+                let access = access.clone();
+                let worker = access.clone();
                 if let Some(confirm) = self.confirm.as_mut() {
                     confirm.pending = true;
                     confirm.error = None;
                 }
-                let id = project.clone();
                 let task = cx
                     .background_executor()
-                    .spawn(async move { client.delete_project(&id) });
+                    .spawn(async move { worker.delete() });
                 cx.spawn_in(window, async move |this, cx| {
                     let result = task.await;
                     let _ = this.update_in(cx, |s, w, cx| {
+                        s.discard_expired(cx);
+                        if !s
+                            .confirm
+                            .as_ref()
+                            .is_some_and(|d| d.pending && d.scope == Scope::Cloud(access))
+                        {
+                            return;
+                        }
                         match result {
                             Ok(()) => {
                                 s.confirm = None;
@@ -805,8 +949,8 @@ impl Render for ProjectActions {
 }
 
 /// The reason a Cloud project refused a change, as the dialog states it.
-fn project_change_error(error: &crate::workspace::cloud::services::Error) -> String {
-    use crate::workspace::cloud::services::Error;
+fn project_change_error(error: &po_client::cloud_access::services::Error) -> String {
+    use po_client::cloud_access::services::Error;
     match error {
         Error::Status(403) => tr("cloud.message.project-access-denied").into(),
         Error::Status(404) => tr("cloud.message.project-unavailable").into(),

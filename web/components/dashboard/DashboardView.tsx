@@ -5,7 +5,7 @@ import React, { useMemo } from 'react';
 import { CircleAlert, Cloud, FilePlus2, RotateCw } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Dots, SkeletonBlock } from '@/components/loading';
-import type { ProjectInfo } from '@/lib/projectsApi';
+import type { ProjectInfo } from '@/client/application/projects/catalog';
 import styles from './DashboardView.module.css';
 
 export interface DashboardViewProps {

@@ -11,7 +11,7 @@ fn item(id: &str, local: Option<&str>, project: Option<&str>, org: Option<&str>)
         actions: None,
         modified: None,
         cloud_organization: org.map(Into::into),
-        host_folder: None,
+        shared_folder_id: None,
         remote: None,
     }
 }
@@ -32,7 +32,7 @@ fn spaces() -> Vec<OrganizationMembership> {
 }
 fn items() -> Vec<Item> {
     let mut linked = item("linked", Some("/fixture/linked"), None, None);
-    linked.linked = Some(crate::workspace::cloud::catalog::Linked {
+    linked.linked = Some(po_client::cloud_access::catalog::Linked {
         id: "remote".into(),
         name: "Remote".into(),
     });
@@ -194,11 +194,11 @@ fn unresolved_cloud_projects_keep_their_own_group() {
 #[test]
 fn shared_folders_stay_here_and_other_computers_follow() {
     let mut shared = item("shared", Some("/fixture/shared"), None, None);
-    shared.host_folder = Some("f1".into());
+    shared.shared_folder_id = Some("f1".into());
     let mut remote = item("remote-folder", None, None, None);
     remote.id = "device:f2".into();
     let mut input = inputs(&[], vec![shared], Some("/fixture/shared"));
-    input.shared = &|i: &Item| i.host_folder.is_some();
+    input.shared = &|i: &Item| i.shared_folder_id.is_some();
     input.local_share = true;
     input.remote = vec![remote];
     let groups = groups(input);

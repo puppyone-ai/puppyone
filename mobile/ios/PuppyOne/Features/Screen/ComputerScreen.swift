@@ -12,7 +12,7 @@ struct ComputerScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             ScreenStrip(status: status, feed: store.screenFeed(c.id), openFullScreen: openFullScreen)
             VStack(spacing: 12) {
-                if c.isPersonalHost && !c.status.isUp {
+                if c.isPersonalComputer && !c.status.isUp {
                     Notice(title: c.paused ? "Access paused" : "Computer offline", text: nil)
                 } else {
                     ScreenWithControl(cid: c.id)
@@ -42,6 +42,33 @@ struct ComputerScreen: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 4)
+        }
+    }
+}
+
+struct ScreenDisplayMenu: View {
+    let feed: ScreenFeed
+
+    var body: some View {
+        if !feed.displays.isEmpty {
+            Menu {
+                ForEach(feed.displays, id: \.id) { display in
+                    Button {
+                        feed.selectDisplay(display.id)
+                    } label: {
+                        if display.selected {
+                            Label("Display \(Int(display.number))", systemImage: "checkmark")
+                        } else {
+                            Text("Display \(Int(display.number))")
+                        }
+                    }
+                    .disabled(display.selected)
+                }
+            } label: {
+                Image(systemName: "display.2").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Choose display")
+            .accessibilityIdentifier("screen-displays")
         }
     }
 }
@@ -76,16 +103,7 @@ private struct ScreenStrip: View {
                 } else {
                     Text(status.label).lineLimit(2)
                 }
-                if let feed, feed.displays.count > 1 {
-                    Menu {
-                        ForEach(feed.displays, id: \.self) { id in
-                            Button(id) { feed.selectDisplay(id) }
-                        }
-                    } label: {
-                        Image(systemName: "display.2").frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("Choose display")
-                }
+                if let feed { ScreenDisplayMenu(feed: feed) }
                 if status.live {
                     Button(action: openFullScreen) {
                         ViewThatFits(in: .horizontal) {
@@ -155,7 +173,7 @@ struct ScreenStatus: Equatable {
 extension AppStore {
     func screenStatus(_ id: String) -> ScreenStatus {
         guard let c = directory.computer(id), c.hasScreenRoute,
-              !c.isPersonalHost || c.status.isUp else { return ScreenStatus(.unavailable) }
+              !c.isPersonalComputer || c.status.isUp else { return ScreenStatus(.unavailable) }
         if capabilities.liveScreen {
             return ScreenStatus(screenFeed(id)?.state ?? .opening(stage: ""))
         }

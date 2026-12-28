@@ -3,7 +3,8 @@
   "commit": "2f8e08677a525a4cfd991ecf212ef032e8a0f512",
   "patches": [
     "0001-react19-boolean-inert.patch",
-    "0002-codex-chatgpt-knot.patch"
+    "0002-codex-chatgpt-knot.patch",
+    "0003-pane-resize-focus.patch"
   ],
   "packagePaths": [
     "src/shared-ui/",
@@ -570,7 +571,7 @@
     "src/shared-ui/primitives/collapsiblePaneGesture.ts": "e64eba7e1e985d1090da7164ffddd7ee99d1227d19d7acb1f3c90e729d135d57",
     "src/shared-ui/primitives/orderedDitherField.ts": "239290461cda787a12ee74b3087a23263f6d8d796a5cbd747c91f055fa1c56c6",
     "src/shared-ui/primitives/useCollapsiblePaneResize.ts": "92adaeebca29c61e08cd66ac58710ef5d4b0d06c07f0da5d2718291baf33d2e9",
-    "src/shared-ui/primitives/usePaneResizeDrag.ts": "39d062fed8e738d5b4768ae38f991c9feb9d89f7ac73effe547e79223a06ecb7",
+    "src/shared-ui/primitives/usePaneResizeDrag.ts": "6fd7c1b0ff425d1415a1d628b92e6b7baad5fbd869734277675c1c9b299a3bc2",
     "src/shared-ui/primitives/useScrollableClass.ts": "98fe786d7c327248f4517934e9b4484c24696c61969249553b01128e39a22032",
     "src/shared-ui/primitives/useStableEventCallback.ts": "2cd9cfbe5ae20209cf2f604a49ebf74670aa118734e19561b4bab5b1e8f721df",
     "src/shared-ui/sidebar/CollapsiblePaneFrame.tsx": "92e9fde85a518fb47abb3eb693fe88e48bccd116033b010053b5f8c8701899b3",

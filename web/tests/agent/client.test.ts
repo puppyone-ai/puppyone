@@ -1,18 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebAgentClient } from '@/features/agent/runtime/client';
+import { AgentClient } from '@/client/application/agent/client';
 import { makeRun, session, eventResponse } from './fixtures';
 
 const api = vi.hoisted(() => ({ request: vi.fn(), stream: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({ apiRawRequest: api.request, apiStreamRequest: api.stream }));
-let client: WebAgentClient;
+vi.mock('@/client/browser/http', () => ({ apiRawRequest: api.request, apiStreamRequest: api.stream }));
+let client: AgentClient;
 
 beforeEach(() => {
   api.request.mockReset();
   api.stream.mockReset();
-  client = new WebAgentClient('project-1', 'agent-1');
+  client = new AgentClient('project-1', 'agent-1');
 });
 
-describe('Web Agent Host proxy protocol', () => {
+describe('Web Agent Server proxy protocol', () => {
   it('submits once to the owner-only Host turns endpoint without separately creating a chat session', async () => {
     api.request.mockResolvedValue(makeRun());
     await client.submit({ request_id: 'request-1', prompt: 'Read the project', agent_id: 'agent-1' });
@@ -49,11 +49,11 @@ describe('Web Agent Host proxy protocol', () => {
   });
 
   it('reads all sessions from the cloud computer Host without pinning an agent config', async () => {
-    const projectClient = new WebAgentClient('project-1');
+    const projectClient = new AgentClient('project-1');
     api.request.mockResolvedValueOnce({ sessions: [session] });
     expect(await projectClient.allProjectSessions()).toEqual([session]);
     expect(api.request).toHaveBeenNthCalledWith(1, '/api/v1/projects/project-1/host/sessions?limit=200', {
-      signal: undefined,
+      replaySession: true,
     });
   });
 
@@ -134,7 +134,7 @@ describe('Web Agent Host proxy protocol', () => {
     const runs = await client.runs('session-1');
     expect(api.request).toHaveBeenCalledWith(
       '/api/v1/projects/project-1/host/sessions/session-1/events?after=0',
-      { signal: undefined },
+      { replaySession: true },
     );
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({
@@ -154,7 +154,7 @@ describe('Web Agent Host proxy protocol', () => {
     const inc = await client.sessionEvents('session-1', 2);
     expect(api.request).toHaveBeenLastCalledWith(
       '/api/v1/projects/project-1/host/sessions/session-1/events?after=2',
-      { signal: undefined },
+      { replaySession: true },
     );
     expect(inc.last_sequence).toBe(4);
     expect(inc.events.map(e => e.sequence)).toEqual([3, 4]);
@@ -167,7 +167,7 @@ describe('Web Agent Host proxy protocol', () => {
     for await (const batch of client.events('run-1', 8, signal)) batches.push(batch);
     expect(batches[0][0].id).toBe(9);
     expect(api.stream).toHaveBeenCalledWith('/api/v1/projects/project-1/host/runs/run-1/events?after=8', {
-      signal,
+      signal, replaySession: true,
       headers: { Accept: 'text/event-stream' },
       cache: 'no-store',
     });

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import sys
 import tempfile
@@ -34,6 +36,23 @@ class CloudApiContractExtractorTests(unittest.TestCase):
             calls = CONTRACT.extract_from_rust_file(file, "service.rs")
             self.assertIn(("POST", "/api/v1/hosts/devices"), {(c.method, c.path) for c in calls})
 
+    def test_test_fields_do_not_hide_the_next_impl(self):
+        source = """
+struct Client {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) mock: Option<(TempDir, Keys)>,
+}
+impl Client {
+    #[cfg(test)]
+    fn fake(&self) { self.api("GET", "/test-only", None); }
+    fn register(&self) { self.api("POST", "/hosts/devices", Some(body)); }
+}
+"""
+        stripped = CONTRACT.strip_cfg_test_items(source)
+        self.assertIn("/hosts/devices", stripped)
+        self.assertNotIn("/test-only", stripped)
+        self.assertEqual(source.count("\n"), stripped.count("\n"))
+
     def test_device_ssh_is_a_websocket_tunnel(self):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / "remote.rs"
@@ -44,7 +63,7 @@ class CloudApiContractExtractorTests(unittest.TestCase):
 
     def _build_fixture_repo(self, root: Path) -> None:
         (root / "package.json").write_text(json.dumps({"version": "0.6.0"}), encoding="utf-8")
-        sample = root / "core" / "workspace" / "src" / "sample_cloud.rs"
+        sample = root / "client" / "src" / "sample_cloud.rs"
         sample.parent.mkdir(parents=True, exist_ok=True)
         sample.write_text(
             """
@@ -100,7 +119,7 @@ mod unit_tests {
             encoding="utf-8",
         )
         # Excluded test-only file (#![cfg(test)])
-        test_only = root / "core" / "workspace" / "src" / "acceptance.rs"
+        test_only = root / "client" / "src" / "acceptance.rs"
         test_only.write_text(
             """#![cfg(test)]
 fn ignored() {
@@ -275,7 +294,7 @@ fn ignored() {
     def test_only_presence_client_with_a_fallback_is_optional(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            client = root / "core/workspace/src/workspace/cloud/presence.rs"
+            client = root / "client/src/cloud_access/presence.rs"
             client.parent.mkdir(parents=True)
             source = '''fn ping() {
                 let path = format!("/projects/{}/workbench/presence", project);
@@ -289,6 +308,24 @@ fn ignored() {
             manifest = CONTRACT.extract_usage_manifest(root)
             self.assertEqual(manifest["optional_endpoints"], [])
             self.assertEqual(len(manifest["endpoints"]), 1)
+
+    def test_regenerating_cannot_authorize_cloud_routes_in_other_client_layers(self):
+        for directory, code in [
+            ("client/src/application", 'fn direct() { self.api("GET", "/hosts", None); }'),
+            ("client/src/server_access", 'fn relay() { format!("/api/v1/hosts/devices/{id}/screen"); }'),
+            ("desktop/app", 'fn direct() { self.api("POST", "/hosts/devices", Some(body)); }'),
+            ("mobile/bridge", 'fn tunnel() { format!("/api/v1/hosts/devices/{}/tunnel", id); }'),
+        ]:
+            with self.subTest(directory), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                file = root / directory / "src" / "direct.rs"
+                file.parent.mkdir(parents=True)
+                file.write_text(code, encoding="utf-8")
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    result = CONTRACT.main(["--repo-root", tmp, "--generate"])
+                self.assertEqual(result, 1)
+                self.assertIn(f"{directory}/src/direct.rs:1", err.getvalue())
+                self.assertFalse((root / "contracts" / "cloud-api-usage.json").exists())
 
     def test_committed_desktop_manifest_matches_current_source(self):
         rc = CONTRACT.main(["--repo-root", str(REPO_ROOT), "--check-manifest"])

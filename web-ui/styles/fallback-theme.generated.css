@@ -1,4 +1,4 @@
-/* Generated from core/theme/src/themes/builtin/neutral.rs by po-theme (export::fallback_css); PUPPYONE_UPDATE_THEME_FALLBACK=1 rewrites it. */
+/* Generated from shared/rust/theme/src/themes/builtin/neutral.rs by po-theme (export::fallback_css); PUPPYONE_UPDATE_THEME_FALLBACK=1 rewrites it. */
 /* The lowest cascade layer only: the active theme's values override it. */
 :root, :where([data-po-appearance-root]) {
   --po-surface-canvas: #f5f4f0;

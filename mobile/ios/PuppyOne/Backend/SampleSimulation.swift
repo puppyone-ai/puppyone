@@ -21,12 +21,12 @@ extension SampleBackend {
         handle.error = nil
         let script = genericScript(handle: handle, text: text)
         // `-PuppyOneSampleNoHost`: the computer wakes but has no Host, as computers set up before Agents do.
-        let noHost = ProcessInfo.processInfo.arguments.contains("-PuppyOneSampleNoHost")
-        if c.status == .asleep || c.status == .waking || noHost {
+        let noServer = ProcessInfo.processInfo.arguments.contains("-PuppyOneSampleNoHost")
+        if c.status == .asleep || c.status == .waking || noServer {
             if c.status == .asleep { wake(computerId: c.id) }
             // Subscribe before exposing the first state, so even a fast test
             // cannot acknowledge it before the sample is listening.
-            let steps = noHost ? sampleChatSteps() : nil
+            let steps = noServer ? sampleChatSteps() : nil
             handle.reaching = .waking
             Task {
                 var iterator = steps?.makeAsyncIterator()
@@ -43,7 +43,7 @@ extension SampleBackend {
                     try? await Task.sleep(for: .seconds(2))
                 }
                 handle.reaching = nil
-                if noHost {
+                if noServer {
                     handle.error = "This cloud computer was set up before Agents could run on it. Get a new cloud computer to use Agents there."
                     handle.state = .done
                     self.sink?.backendDidChangeChat(handle.id, immediate: true)

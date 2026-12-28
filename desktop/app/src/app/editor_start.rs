@@ -16,8 +16,8 @@ use crate::{
         appearance::ActiveAppearance,
         components::{FileIcon, Icon},
     },
-    workspace::cloud::chat_apps::Platform,
 };
+use po_client::cloud_access::chat_apps::Platform;
 use gpui::{prelude::*, *};
 use gpui_kit::{
     base::{h_flex, v_flex},

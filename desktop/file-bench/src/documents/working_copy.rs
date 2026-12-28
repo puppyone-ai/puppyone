@@ -7,7 +7,7 @@
 //! opening progress and directory tree listings stay outside `WorkingCopy`.
 
 use super::{
-    ASSET_RETRIES, ClientMessage, HostMessage, Intent, OBSERVATION_QUIET_RETRY,
+    ASSET_RETRIES, ClientMessage, ServerMessage, Intent, OBSERVATION_QUIET_RETRY,
     OBSERVATION_RETRIES, Phase, PresentationKey, Resource, SAVED_STATUS_DURATION, SaveStatus,
     WATCH_RETRIES, WorkspaceAssets, auto_save,
     drafts::{self, DraftCoordinator, RecoveryPlan},
@@ -170,7 +170,7 @@ pub struct WorkingCopy {
     pub conflict_copy_created: Option<PathBuf>,
     pub status: String,
     pub allow_quit: bool,
-    pub outgoing: Vec<HostMessage>,
+    pub outgoing: Vec<ServerMessage>,
     pub file_window: bool,
     /// The open document instance's retained view models (undo history
     /// that survives a destroyed view), keyed by its editing-instance id.
@@ -445,7 +445,7 @@ impl WorkingCopy {
         self.auto_save.cancel();
         self.autosave_request = None;
         self.outgoing
-            .retain(|m| !matches!(m, HostMessage::Snapshot { freeze: false, .. }));
+            .retain(|m| !matches!(m, ServerMessage::Snapshot { freeze: false, .. }));
     }
     pub fn cloud_conflict(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.conflicted())
@@ -497,7 +497,7 @@ impl WorkingCopy {
             remote_doc.text = ours.as_str().to_owned();
             let doc_id = remote_doc.id.clone();
             self.document = Some(remote_doc);
-            self.outgoing.push(HostMessage::Saved {
+            self.outgoing.push(ServerMessage::Saved {
                 id: doc_id,
                 revision: 0,
                 text: remote_baseline,
@@ -630,7 +630,7 @@ impl WorkingCopy {
         let now = self.now();
         self.auto_save.schedule(now);
         self.sync_state();
-        self.outgoing.push(HostMessage::Policy {
+        self.outgoing.push(ServerMessage::Policy {
             id: doc_id,
             lossy_readonly: lossy,
             requires_line_ending_normalization: false,
@@ -824,7 +824,7 @@ impl WorkingCopy {
         self.observation_pending = false;
         self.autosave_request = None;
         self.outgoing
-            .retain(|m| !matches!(m, HostMessage::Snapshot { freeze: true, .. }));
+            .retain(|m| !matches!(m, ServerMessage::Snapshot { freeze: true, .. }));
         self.thaw();
         self.start_watch(ctx);
     }
@@ -918,7 +918,7 @@ impl WorkingCopy {
     pub fn rebind_document(&mut self, document: Document) {
         debug_assert!(self.operation_ready());
         debug_assert_eq!(self.document.as_ref().map(|d| &d.id), Some(&document.id));
-        self.outgoing.push(HostMessage::Rebind {
+        self.outgoing.push(ServerMessage::Rebind {
             id: document.id.clone(),
             name: document.relative.to_string_lossy().into_owned(),
             resource: None,
@@ -931,21 +931,21 @@ impl WorkingCopy {
             self.revision += 1;
             resource.relative = relative;
             resource.preview = preview.clone();
-            self.outgoing.push(HostMessage::Rebind {
+            self.outgoing.push(ServerMessage::Rebind {
                 id: resource.id.clone(),
                 name: resource.relative.to_string_lossy().into_owned(),
                 resource: Some(preview),
             });
         } else if let Some(oversized) = &mut self.oversized {
             oversized.relative = relative;
-            self.outgoing.push(HostMessage::Rebind {
+            self.outgoing.push(ServerMessage::Rebind {
                 id: oversized.id.clone(),
                 name: oversized.relative.to_string_lossy().into_owned(),
                 resource: None,
             });
         } else if let Some(ro) = &mut self.read_only_large {
             ro.relative = relative;
-            self.outgoing.push(HostMessage::Rebind {
+            self.outgoing.push(ServerMessage::Rebind {
                 id: ro.id.clone(),
                 name: ro.relative.to_string_lossy().into_owned(),
                 resource: None,
@@ -976,7 +976,7 @@ impl WorkingCopy {
             self.allow_quit = false;
             self.phase = Phase::Idle;
             self.outgoing
-                .retain(|m| !matches!(m, HostMessage::Snapshot { freeze: true, .. }));
+                .retain(|m| !matches!(m, ServerMessage::Snapshot { freeze: true, .. }));
             self.thaw();
             if self.watch.is_none() {
                 self.start_watch(ctx);
@@ -1047,7 +1047,7 @@ impl WorkingCopy {
         self.serial += 1;
         self.auto_save.cancel();
         let now = self.now();
-        self.outgoing.push(HostMessage::Snapshot {
+        self.outgoing.push(ServerMessage::Snapshot {
             request: self.serial,
             freeze: true,
         });
@@ -1125,14 +1125,14 @@ impl WorkingCopy {
             }
         };
         context.models = models.handle();
-        self.outgoing.push(HostMessage::Context {
+        self.outgoing.push(ServerMessage::Context {
             id: id.to_owned(),
             context,
         });
     }
 
-    fn open_message(&self, doc: &Document, shown_text: &str, external: bool) -> HostMessage {
-        HostMessage::Open {
+    fn open_message(&self, doc: &Document, shown_text: &str, external: bool) -> ServerMessage {
+        ServerMessage::Open {
             id: doc.id.clone(),
             name: doc.relative.to_string_lossy().into_owned(),
             text: shown_text.to_owned(),
@@ -1145,7 +1145,7 @@ impl WorkingCopy {
         let lossy = doc.is_lossy_readonly();
         let norm = doc.requires_line_ending_normalization();
         if lossy || norm {
-            self.outgoing.push(HostMessage::Policy {
+            self.outgoing.push(ServerMessage::Policy {
                 id: doc.id.clone(),
                 lossy_readonly: lossy,
                 requires_line_ending_normalization: norm,
@@ -1161,28 +1161,28 @@ impl WorkingCopy {
             self.push_policy_if_needed(&doc);
         } else if let Some(ro) = self.read_only_large.clone() {
             self.push_context(&ro.id, &ro.relative);
-            self.outgoing.push(HostMessage::Open {
+            self.outgoing.push(ServerMessage::Open {
                 id: ro.id.clone(),
                 name: ro.relative.to_string_lossy().into_owned(),
                 text: ro.text,
                 revision: 0,
                 external: false,
             });
-            self.outgoing.push(HostMessage::ReadOnlyLarge {
+            self.outgoing.push(ServerMessage::ReadOnlyLarge {
                 id: ro.id,
                 size_bytes: ro.size_bytes,
                 edit_limit_bytes: ro.edit_limit_bytes,
             });
         } else if let Some(resource) = self.resource.clone() {
             self.push_context(&resource.id, &resource.relative);
-            self.outgoing.push(HostMessage::OpenResource {
+            self.outgoing.push(ServerMessage::OpenResource {
                 id: resource.id,
                 name: resource.relative.to_string_lossy().into_owned(),
                 path: resource.preview,
             });
         } else if let Some(oversized) = self.oversized.clone() {
             self.push_context(&oversized.id, &oversized.relative);
-            self.outgoing.push(HostMessage::Oversized {
+            self.outgoing.push(ServerMessage::Oversized {
                 id: oversized.id,
                 name: oversized.relative.to_string_lossy().into_owned(),
                 size_bytes: oversized.size_bytes,
@@ -1191,7 +1191,7 @@ impl WorkingCopy {
             });
         } else {
             self.models = None;
-            self.outgoing.push(HostMessage::Clear);
+            self.outgoing.push(ServerMessage::Clear);
         }
     }
 
@@ -1202,14 +1202,14 @@ impl WorkingCopy {
         self.autosave_request = None;
         self.read_generation += 1;
         self.outgoing
-            .retain(|m| !matches!(m, HostMessage::Snapshot { .. } | HostMessage::Saved { .. }));
+            .retain(|m| !matches!(m, ServerMessage::Snapshot { .. } | ServerMessage::Saved { .. }));
         if let Some(doc) = &self.document {
             let doc_clone = doc.clone();
             self.push_context(&doc_clone.id, &doc_clone.relative);
             let message = self.open_message(&doc_clone, &doc_clone.text, true);
             self.outgoing.push(message);
             if let Some(base_text) = baseline_override {
-                self.outgoing.push(HostMessage::Saved {
+                self.outgoing.push(ServerMessage::Saved {
                     id: doc_clone.id.clone(),
                     revision: self.revision,
                     text: base_text,
@@ -1405,7 +1405,7 @@ impl WorkingCopy {
     }
 
     pub(crate) fn thaw(&mut self) {
-        self.outgoing.push(HostMessage::Thaw);
+        self.outgoing.push(ServerMessage::Thaw);
     }
 
     pub(crate) fn fail(&mut self, message: String) {
@@ -1510,7 +1510,7 @@ impl WorkingCopy {
                 );
             }
             if let Some(snapshot) = s.take_receipt() {
-                self.outgoing.push(HostMessage::Saved {
+                self.outgoing.push(ServerMessage::Saved {
                     id: s.id.clone(),
                     revision: snapshot.revision,
                     text: snapshot.text.as_str().to_owned(),
@@ -1903,7 +1903,7 @@ impl WorkingCopy {
                 self.recovered_draft_notice = Some(self.notice_serial);
                 self.status = "Opened".into();
                 self.show_document();
-                self.outgoing.push(HostMessage::Saved {
+                self.outgoing.push(ServerMessage::Saved {
                     id: doc_id,
                     revision: 0,
                     text: baseline_text,
@@ -1958,7 +1958,7 @@ impl WorkingCopy {
                     self.local_overwrite_notice = Some(self.notice_serial);
                     self.status = "Opened".into();
                     self.show_document();
-                    self.outgoing.push(HostMessage::ExternalUndoSeed {
+                    self.outgoing.push(ServerMessage::ExternalUndoSeed {
                         id: doc_id,
                         previous_text: draft_text,
                     });
@@ -2029,7 +2029,7 @@ impl WorkingCopy {
             // Request an up-to-date snapshot from the host before persisting.
             self.serial += 1;
             self.autosave_request = Some((self.serial, session.epoch, now));
-            self.outgoing.push(HostMessage::Snapshot {
+            self.outgoing.push(ServerMessage::Snapshot {
                 request: self.serial,
                 freeze: false,
             });
@@ -2056,7 +2056,7 @@ impl WorkingCopy {
             self.serial += 1;
             self.autosave_request = Some((self.serial, s.epoch, now));
             s.needs_snapshot = false;
-            self.outgoing.push(HostMessage::Snapshot {
+            self.outgoing.push(ServerMessage::Snapshot {
                 request: self.serial,
                 freeze: false,
             });

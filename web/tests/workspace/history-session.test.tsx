@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { StrictMode, type ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { useHistoryReconciliation } from '@/features/history/useHistoryReconciliation';
-import { ProjectSessionProvider, useProjectSession } from '@/features/workspace/session';
+import { ProjectSessionProvider, useProjectSession } from '@/contexts/workspace/session';
 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <StrictMode><ProjectSessionProvider projectId='p'>{children}</ProjectSessionProvider></StrictMode>

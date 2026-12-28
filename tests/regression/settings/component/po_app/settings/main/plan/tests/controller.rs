@@ -1,7 +1,7 @@
 //! Uses the real Settings controller, broker, billing decoder and GPUI queue.
 //! Server replies and the executor are controlled; no live payment is created.
 use super::*;
-use crate::workspace::cloud::billing::{self, Operation, Plan};
+use po_client::cloud_access::billing::{self, Operation, Plan};
 #[path = "prompts.rs"]
 mod prompts;
 use std::{
@@ -18,7 +18,7 @@ struct Request {
 #[derive(Default)]
 struct Server {
     requests: Vec<Request>,
-    replies: HashMap<String, VecDeque<Result<Value, crate::cloud::auth::Error>>>,
+    replies: HashMap<String, VecDeque<Result<Value, po_client::cloud_access::account::Error>>>,
     operations: Vec<Value>,
     before_reply: HashMap<String, Box<dyn FnOnce() + Send>>,
 }
@@ -53,8 +53,8 @@ fn operation_value(state: &str) -> Value {
 impl Server {
     fn answer(
         &mut self,
-        r: &crate::cloud::auth::model::ApiRequest,
-    ) -> Result<Value, crate::cloud::auth::Error> {
+        r: &po_client::cloud_access::account::model::ApiRequest,
+    ) -> Result<Value, po_client::cloud_access::account::Error> {
         self.requests.push(Request {
             path: r.path.clone(),
             body: r.body.clone(),
@@ -118,7 +118,7 @@ impl Server {
                 json!({"org_id":"o1","add_on_id":"storage_10gb","current_quantity":0,"target_quantity":1,"monthly_amount_cents":500,"currency":"USD","outcome":"checkout","checkout_url":"https://checkout.example/add-on","effective":"now"}),
             );
         }
-        Err(crate::cloud::auth::Error::Unavailable)
+        Err(po_client::cloud_access::account::Error::Unavailable)
     }
 }
 struct BillingFixture {
@@ -166,7 +166,7 @@ impl BillingFixture {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
-    fn enqueue(&self, suffix: &str, reply: Result<Value, crate::cloud::auth::Error>) {
+    fn enqueue(&self, suffix: &str, reply: Result<Value, po_client::cloud_access::account::Error>) {
         self.server
             .lock()
             .unwrap()
@@ -260,7 +260,10 @@ fn an_ordinary_read_refresh_does_not_abandon_an_admitted_quote() {
 #[test]
 fn old_quote_errors_cannot_replace_the_reopened_pages_error_state() {
     let mut h = BillingFixture::new();
-    h.enqueue("plan/quote", Err(crate::cloud::auth::Error::Unavailable));
+    h.enqueue(
+        "plan/quote",
+        Err(po_client::cloud_access::account::Error::Unavailable),
+    );
     h.start_quote();
     h.reopen();
     h.wait(|s| !s.plan_page.snapshot.loading);
@@ -272,7 +275,10 @@ fn old_quote_errors_cannot_replace_the_reopened_pages_error_state() {
 #[test]
 fn quote_and_apply_retries_keep_their_key_but_reopening_rotates_it() {
     let mut h = BillingFixture::new();
-    h.enqueue("plan/quote", Err(crate::cloud::auth::Error::Unavailable));
+    h.enqueue(
+        "plan/quote",
+        Err(po_client::cloud_access::account::Error::Unavailable),
+    );
     h.start_quote();
     h.wait(|s| !s.plan_page.controller.acting);
     h.enqueue("plan/quote", Ok(quote_value("plan_change")));
@@ -281,7 +287,10 @@ fn quote_and_apply_retries_keep_their_key_but_reopening_rotates_it() {
     assert_eq!(quotes.len(), 2);
     assert_eq!(quotes[0].key, quotes[1].key);
     assert!(quotes[0].key.is_some());
-    h.enqueue("plan/change", Err(crate::cloud::auth::Error::Unavailable));
+    h.enqueue(
+        "plan/change",
+        Err(po_client::cloud_access::account::Error::Unavailable),
+    );
     h.f.surface.update(&mut h.f.cx, |s, cx| s.confirm_quote(cx));
     h.wait(|s| !s.plan_page.controller.acting);
     h.f.surface.update(&mut h.f.cx, |s, cx| s.confirm_quote(cx));
@@ -434,7 +443,10 @@ fn an_operations_refresh_preserves_the_supplied_reading_and_refreshes_it_even_on
         h.f.surface
             .read_with(&h.f.cx, |s, _| s.plan_page.controller.polling.is_some())
     );
-    h.enqueue("operations", Err(crate::cloud::auth::Error::Unavailable));
+    h.enqueue(
+        "operations",
+        Err(po_client::cloud_access::account::Error::Unavailable),
+    );
     h.f.surface.update(&mut h.f.cx, |s, cx| s.refresh_plan(cx));
     h.wait(|s| !s.plan_page.snapshot.loading);
     assert_eq!(h.requests("summary").len(), 1);
@@ -554,7 +566,7 @@ fn replacing_the_account_discards_pending_reads_quotes_and_checkout_effects() {
         }
         h.server.lock().unwrap().before_reply.insert(
             format!("/billing/organizations/o1/{suffix}"),
-            Box::new(move || crate::cloud::auth::relogin(&broker, "bob")),
+            Box::new(move || po_client::cloud_access::account::relogin(&broker, "bob")),
         );
         h.f.surface.update(&mut h.f.cx, |s, cx| match action {
             "read" => s.load_plan(true, cx),
@@ -594,7 +606,7 @@ fn changing_api_host_revokes_the_old_page_and_cancels_its_watch() {
             .0
     });
     broker.set_environment(
-        crate::cloud::auth::Environment::new(
+        po_client::cloud_access::account::Environment::new(
             "http://127.0.0.1:28080/api/v1",
             "http://127.0.0.1:23000",
         )

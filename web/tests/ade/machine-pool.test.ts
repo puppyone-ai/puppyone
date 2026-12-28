@@ -4,7 +4,7 @@ import { AdeMachinePool } from '@/features/ade/store/machinePool';
 import { makeRun, session } from '../agent/fixtures';
 
 const api = vi.hoisted(() => ({ raw: vi.fn(), stream: vi.fn() }));
-vi.mock('@/lib/apiClient', () => ({
+vi.mock('@/client/browser/http', () => ({
   apiRawRequest: api.raw,
   apiStreamRequest: api.stream,
 }));

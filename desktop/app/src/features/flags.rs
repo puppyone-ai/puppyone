@@ -12,14 +12,12 @@
 //! - `computer_mode_enabled`: projects are framed as miniature Cloud and
 //!   on-device computers (`useComputerModeEnabled`); it also shows the Cloud
 //!   Computer screen without its own switch.
-//! - `host_devices_available`: the account is available and this build
-//!   passes the Other computers release gate (`hosts::AVAILABLE`, closed in
-//!   v0.4.4); the experiment's switch shows only then.
-//! - `host_devices_enabled`: Other computers is available and the user
-//!   turned it on: the owner's other computers on the Homepage and opening
-//!   this computer's folders to them.
+//! - `personal_computers_available`: account, deployment and build support for
+//!   the owner's computer directory. Local inbound access uses a separate preference.
+use crate::features::cloud::account::capabilities;
 use crate::features::settings::PreferencesStore;
 use gpui::{App, Entity};
+use po_client::application::deployment::ComputerDirectories;
 
 pub fn account_available(cx: &App) -> bool {
     crate::features::cloud::account::available(cx)
@@ -27,19 +25,44 @@ pub fn account_available(cx: &App) -> bool {
 /// `usePaymentsExperience`: the single decision point for asking anyone for
 /// money — the build offers an account and the user has not opted out.
 pub fn payments_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
-    account_available(cx) && preferences.read(cx).state.experimental.payments
+    account_available(cx)
+        && capabilities(cx).billing
+        && preferences.read(cx).state.experimental.payments
+}
+/// Only for setup or sign-in affordances. Catalog reads, wake, and project
+/// creation require an actual deployment offer and a current account.
+pub fn cloud_setup_visible(cx: &App) -> bool {
+    use crate::features::cloud::account;
+    account::deployment(cx).cloud_setup_visible(account::has_account(cx))
+}
+
+pub fn cloud_sign_in_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
+    account_available(cx) && cloud_setup_visible(cx) && cloud_requested(preferences, cx)
+}
+
+fn cloud_compute_offered(cx: &App) -> bool {
+    ComputerDirectories::offered(capabilities(cx)).cloud()
+}
+pub fn personal_screen_offered(cx: &App) -> bool {
+    let caps = capabilities(cx);
+    caps.personal_computers && caps.screen_relay
+}
+fn cloud_requested(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
+    let experimental = &preferences.read(cx).state.experimental;
+    experimental.cloud_workspace || experimental.computer_mode
 }
 pub fn cloud_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
-    let experimental = &preferences.read(cx).state.experimental;
-    account_available(cx) && (experimental.cloud_workspace || experimental.computer_mode)
+    account_available(cx) && cloud_compute_offered(cx) && cloud_requested(preferences, cx)
 }
 pub fn cloud_screen_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     let experimental = &preferences.read(cx).state.experimental;
     cloud_enabled(preferences, cx)
+        && capabilities(cx).cloud_screen
         && (experimental.cloud_computer_screen || experimental.computer_mode)
 }
 pub fn isolated_agent_sandboxes_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     cloud_enabled(preferences, cx)
+        && capabilities(cx).isolated_agents
         && preferences
             .read(cx)
             .state
@@ -53,38 +76,35 @@ pub fn cloud_computer_settings_enabled(preferences: &Entity<PreferencesStore>, c
 pub fn computer_mode_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     preferences.read(cx).state.experimental.computer_mode
 }
-/// `useHostDevicesAvailable`: the release gate is independent of a saved
-/// experiment choice.
-pub fn host_devices_available(cx: &App) -> bool {
-    account_available(cx) && rollout(cx)
-}
-/// Enable personal discovery and ask this desktop's Host to offer home on
-/// first use. Existing path choices and withdrawals stay authoritative.
-pub fn host_devices_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
-    host_devices_available(cx) && preferences.read(cx).state.experimental.host_devices
+/// Account discovery does not require a running local Server, any folder,
+/// or the user's consent to receive connections on this computer.
+pub fn personal_computers_available(cx: &App) -> bool {
+    account_available(cx)
+        && ComputerDirectories::offered(capabilities(cx)).personal()
+        && rollout(cx)
 }
 
 #[cfg(not(test))]
 fn rollout(_: &App) -> bool {
-    crate::workspace::hosts::AVAILABLE
+    po_client::server_access::AVAILABLE
 }
 #[cfg(test)]
 fn rollout(cx: &App) -> bool {
-    cx.try_global::<HostDevicesRollout>()
-        .map_or(crate::workspace::hosts::AVAILABLE, |gate| gate.0)
+    cx.try_global::<ComputersRollout>()
+        .map_or(po_client::server_access::AVAILABLE, |gate| gate.0)
 }
 /// Exercise both release states in tests, independent of the build default.
 #[cfg(test)]
-struct HostDevicesRollout(bool);
+struct ComputersRollout(bool);
 #[cfg(test)]
-impl gpui::Global for HostDevicesRollout {}
+impl gpui::Global for ComputersRollout {}
 #[cfg(test)]
-pub fn open_host_devices_rollout(cx: &mut App) {
-    cx.set_global(HostDevicesRollout(true));
+pub fn open_personal_computers_rollout(cx: &mut App) {
+    cx.set_global(ComputersRollout(true));
 }
 #[cfg(test)]
-pub fn close_host_devices_rollout(cx: &mut App) {
-    cx.set_global(HostDevicesRollout(false));
+pub fn close_personal_computers_rollout(cx: &mut App) {
+    cx.set_global(ComputersRollout(false));
 }
 
 /// ADE starts on a computer. Keep Home out of every sidebar layout and

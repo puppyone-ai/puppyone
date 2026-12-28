@@ -75,7 +75,9 @@ impl Runtime {
                                 crate::file_bench::workbench::view_state::ViewStateStore::new(),
                             recent_files: Vec::new(),
                             rows,
-                            starting: !self.file_window,
+                            // A peer opens for browsing. Restore saved tabs, but never
+                            // pick a remote README or an arbitrary first file to read.
+                            starting: !self.file_window && self.preparing_device.is_none(),
                             metadata_loaded: self.file_window
                                 || self
                                     .storage
@@ -105,7 +107,7 @@ impl Runtime {
                 if let Some((authority, docs)) = self.prewarming.get_mut(&project) {
                     docs.poll(wake);
                     if docs.error.take().is_some() {
-                        use crate::workspace::cloud::opening::{Failure, Recovery};
+                        use po_client::cloud_access::opening::{Failure, Recovery};
                         let failure =
                             docs.cloud_failure
                                 .lock()

@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getInlinePreviewUrl } from '@/lib/contentTreeApi';
+import { getInlinePreviewUrl } from '@/client/application/repository/published';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 
 /** One lifecycle for native file previews in Workspace and resource links.
  * Images release their object URLs; media keep browser-native range requests.

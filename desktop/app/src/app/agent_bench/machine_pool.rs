@@ -6,7 +6,7 @@
 //!    from `(broker, binding, project_id)` with `workbench: None` via
 //!    [`MachinePool::register_control_plane`]. Every Cloud Computer chat
 //!    (built-in PuppyOne Agent and pinned CLIs) runs through the computer's
-//!    PuppyOne Host (`CloudComputerSessionPort`).
+//!    PuppyOne Server (`CloudComputerSessionPort`).
 //! 2. **Compute / Sandbox Plane (`ConnectionState`)**: explicit per-machine
 //!    sandbox FSM (`Cold/Sleeping -> Connecting(gen)/Waking -> Live | Failed`)
 //!    driven only by explicit compute intents (`NewChat`, debounced `Typing`,
@@ -20,10 +20,10 @@ use crate::features::chat_session::{
 };
 use crate::features::cloud::CloudComputerChats;
 use crate::features::cloud::agent_compute::built_in_agent;
-use crate::features::session_ports::{HostClient, LazyRemoteAgentSessionPort};
+use crate::features::session_ports::{AgentClient, LazyRemoteAgentSessionPort};
 use crate::wake::Wake;
-use crate::workspace::cloud::agent::{AgentTarget, CloudAttachment};
-use crate::workspace::hosts::remote::Hosts;
+use po_client::cloud_access::chat_metadata::{AgentTarget, CloudAttachment};
+use po_client::server_access::connections::ServerConnections;
 use gpui::{App, AppContext, Entity, Window};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -32,7 +32,7 @@ use std::sync::Arc;
 /// Only a new chat accepts a launch selection. A saved chat keeps its binding.
 pub(super) enum RemoteChat {
     New {
-        port: Arc<HostClient>,
+        port: Arc<AgentClient>,
         provider: String,
         model: Option<String>,
         effort: Option<String>,
@@ -62,7 +62,7 @@ pub(crate) enum ConnectionState {
 pub(crate) struct MachinePool {
     chats: CloudComputerChats,
     states: HashMap<String, ConnectionState>,
-    boot_stages: HashMap<String, crate::workspace::cloud::opening::BootStage>,
+    boot_stages: HashMap<String, po_client::cloud_access::opening::BootStage>,
     next_generation: u64,
 }
 
@@ -173,7 +173,7 @@ impl MachinePool {
     pub(crate) fn set_boot_stage(
         &mut self,
         project_id: &str,
-        stage: crate::workspace::cloud::opening::BootStage,
+        stage: po_client::cloud_access::opening::BootStage,
     ) -> bool {
         if self.is_live(project_id) {
             return false;
@@ -188,7 +188,7 @@ impl MachinePool {
     pub(crate) fn boot_stage(
         &self,
         project_id: &str,
-    ) -> Option<crate::workspace::cloud::opening::BootStage> {
+    ) -> Option<po_client::cloud_access::opening::BootStage> {
         self.boot_stages.get(project_id).copied()
     }
 
@@ -288,7 +288,7 @@ impl MachinePool {
     }
 
     /// Opens a fresh or restored chat of the built-in PuppyOne Agent on
-    /// `project_id`'s cloud computer, through its Host.
+    /// `project_id`'s cloud computer, through its Server.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn built_in_chat_for_project(
         &self,
@@ -319,7 +319,7 @@ impl MachinePool {
 
     /// Opens a fresh or restored chat of `agent` (built-in PuppyOne Agent or
     /// one of the cloud computer's pinned CLIs) on `project_id`'s computer,
-    /// through its Host.
+    /// through its Server.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn computer_chat_for_project(
         &self,
@@ -349,7 +349,7 @@ impl MachinePool {
     }
 
     /// Both launch and restore use the same conversation and controller.
-    pub(super) fn remote_host_chat(
+    pub(super) fn remote_computer_chat(
         &self,
         start: RemoteChat,
         prompt: String,
@@ -392,17 +392,17 @@ impl MachinePool {
 
     /// The History of another computer's folder: the conversations its
     /// PuppyOne lists over Channel 1, through the session port alone.
-    pub(crate) fn remote_host_history(
+    pub(crate) fn remote_computer_history(
         &self,
-        hosts: Arc<Hosts>,
+        servers: Arc<ServerConnections>,
         folder_id: &str,
         device_name: &str,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<HistoryBrowser> {
         // PortHistory reads the catalog and sessions together on its worker.
-        let port: Arc<dyn AgentSessionPort> = Arc::new(HostClient::remote_ssh(
-            hosts,
+        let port: Arc<dyn AgentSessionPort> = Arc::new(AgentClient::remote_ssh(
+            servers,
             folder_id.to_owned(),
             device_name.to_owned(),
         ));

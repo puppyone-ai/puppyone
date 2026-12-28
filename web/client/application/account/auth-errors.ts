@@ -1,0 +1,15 @@
+export const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  auth_callback_failed: 'Sign-in failed. Please try again.',
+  auth_cancelled: 'Sign-in was cancelled. You can try again.',
+  auth_request_expired: 'Sign-in request expired. Start sign-in again from Desktop.',
+  website_auth_request_expired:
+    'Sign-in request expired. Start sign-in again from the PuppyOne website.',
+};
+
+export function backendAuthError(payload: unknown, fallback: string): Error {
+  const value = payload as { message?: unknown; detail?: { message?: unknown } | string } | null;
+  const detail = typeof value?.detail === 'string' ? value.detail : value?.detail?.message;
+  if (typeof detail === 'string') return new Error(detail);
+  const message = typeof value?.message === 'string' ? value.message : fallback;
+  return new Error(message);
+}

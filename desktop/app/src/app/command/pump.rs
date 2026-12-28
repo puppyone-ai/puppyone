@@ -270,9 +270,6 @@ impl Shell {
                 };
                 d.set_cloud_computer_identity(label, identity, cx);
             });
-            if !self.file_mode() && self.is_agent_view(cx) && self.files(cx).opened().is_some() {
-                self.sidebar.update(cx, |s, cx| s.open_preview(cx));
-            }
             if let Some((kind, parent)) = self
                 .session
                 .project
@@ -419,20 +416,20 @@ impl Shell {
     }
     /// The other computer's folder on screen hands its tools what that
     /// computer allows now; leaving it closes them.
-    pub(in crate::app) fn sync_host_tools(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn sync_computer_tools(&mut self, cx: &mut Context<Self>) {
         let target = self
             .session
             .project
             .read(cx)
             .device(cx)
             .as_ref()
-            .and_then(|remote| crate::features::hosts::current(cx)?.tools_target(remote));
+            .and_then(|remote| crate::features::computers::current(cx)?.tools_target(remote));
         let gone = target.is_none();
         if gone {
-            self.sidebar.update(cx, |s, cx| s.leave_host_tools(cx));
+            self.sidebar.update(cx, |s, cx| s.leave_computer_tools(cx));
         }
         self.context
-            .host_tools
+            .computer_tools
             .update(cx, |h, cx| h.set_target(target, cx));
     }
     pub(in crate::app) fn sync_session_view(&mut self, cx: &mut Context<Self>) {
@@ -463,7 +460,7 @@ impl Shell {
             entries: self.session.project.read(cx).record.entries,
             fixture: self.session.project.read(cx).record.fixture,
         };
-        self.sync_host_tools(cx);
+        self.sync_computer_tools(cx);
         self.home
             .update(cx, |h, cx| h.set_session(view.clone(), cx));
         self.chrome

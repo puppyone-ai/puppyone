@@ -1,0 +1,19 @@
+[package]
+name = "po-server-git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Sandboxed Git operations for shared folders"
+
+[lib]
+doctest = false
+
+[dependencies]
+po-server-ports = { path = "../../runtime/ports" }
+po-transport = { path = "../../../shared/rust/transport" }
+po-platform = { path = "../../../shared/rust/platform" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

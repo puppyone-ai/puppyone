@@ -86,7 +86,7 @@ use std::{
     sync::mpsc,
 };
 
-use crate::workspace::machine::WorkspaceTarget;
+use po_client::application::computers::WorkspaceTarget;
 
 /// The same thread ID on a different machine or in another folder is unrelated.
 type RemoteSessionKey = (String, String, String);
@@ -242,15 +242,15 @@ impl Sessions {
             s.workbench_event(event, window, cx)
         })
         .detach();
-        let directory = crate::features::hosts::global(cx);
+        let directory = crate::features::computers::global(cx);
         cx.observe(&directory, |s, _, cx| s.upgrade_remote_addresses(cx))
             .detach();
-        let host_status_feed = crate::features::hosts::host_status_feed(cx);
-        cx.observe(&host_status_feed, |s, _, cx| {
+        let server_status_feed = crate::features::computers::server_status_feed(cx);
+        cx.observe(&server_status_feed, |s, _, cx| {
             s.on_remote_status_feed_changed(cx)
         })
         .detach();
-        let local_remote = crate::features::hosts::local_remote_sessions(cx);
+        let local_remote = crate::features::computers::local_remote_sessions(cx);
         cx.observe(&local_remote, |s, _, cx| {
             s.on_local_remote_sessions_changed(cx)
         })
@@ -411,7 +411,7 @@ impl Sessions {
 
     // The library and account catalog can finish loading in either order.
     fn upgrade_remote_addresses(&mut self, cx: &mut Context<Self>) {
-        let Some(catalog) = crate::features::hosts::current(cx).filter(|c| !c.error()) else {
+        let Some(catalog) = crate::features::computers::current(cx).filter(|c| !c.error()) else {
             return;
         };
         let mut changed = false;
@@ -432,7 +432,7 @@ impl Sessions {
     /// Reconciles remote computers' P3 coarse session statuses into `Library`
     /// under `Machine::Remote(device_id)` without ever stealing focus.
     fn on_remote_status_feed_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(feed) = crate::features::hosts::read_status_feed(cx) else {
+        let Some(feed) = crate::features::computers::read_status_feed(cx) else {
             return;
         };
         let store = feed.store();
@@ -440,7 +440,7 @@ impl Sessions {
         let mut next_unread = HashSet::new();
         let mut changed = false;
         let mut active_devices = HashSet::new();
-        let directory = crate::features::hosts::current(cx);
+        let directory = crate::features::computers::current(cx);
         for (address, dev) in store.devices() {
             let dev_id = directory
                 .and_then(|c| c.other_device(address))
@@ -466,7 +466,7 @@ impl Sessions {
             }
             let (dev_changed, removed_ids) =
                 self.library
-                    .reconcile_remote_host_sessions(dev_id, &entries, |id| {
+                    .reconcile_remote_server_sessions(dev_id, &entries, |id| {
                         !dev.inventory_loaded || self.live.contains_key(id)
                     });
             changed |= dev_changed;
@@ -477,7 +477,7 @@ impl Sessions {
         }
         // A focus change, reconnect or partially loaded feed can have no devices.
         // Only the authorized machine catalog can confirm a device was removed.
-        if let Some(catalog) = crate::features::hosts::current(cx).filter(|c| !c.error()) {
+        if let Some(catalog) = crate::features::computers::current(cx).filter(|c| !c.error()) {
             changed |= self.forget_remote_threads(|id| {
                 !active_devices.contains(&id.to_lowercase()) && catalog.other_device(id).is_none()
             });
@@ -495,9 +495,9 @@ impl Sessions {
         }
     }
 
-    /// Discover work on this Host via its peer channel without stealing focus.
+    /// Discover work on this Server via its peer channel without stealing focus.
     fn on_local_remote_sessions_changed(&mut self, cx: &mut Context<Self>) {
-        let sessions = crate::features::hosts::local_remote_sessions(cx)
+        let sessions = crate::features::computers::local_remote_sessions(cx)
             .read(cx)
             .sessions()
             .iter()
@@ -508,7 +508,7 @@ impl Sessions {
             })
             .cloned()
             .collect::<Vec<_>>();
-        if self.library.reconcile_local_host_sessions(&sessions) {
+        if self.library.reconcile_local_server_sessions(&sessions) {
             self.persist();
             cx.notify();
         }
@@ -727,11 +727,11 @@ impl Sessions {
         self.launcher.read(cx).current_cloud_user(project_id)
     }
 
-    /// Reconciles live Cloud Computer Host sessions into `Library`
+    /// Reconciles live Cloud Computer Server sessions into `Library`
     /// and wakes any sleeping Cloud Card waiting for its Machine to become `Live`.
     fn on_launcher_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Sync live workbench tabs first so any newly assigned server thread_id
-        // is already recorded in `self.library` before reconciling Host chats.
+        // is already recorded in `self.library` before reconciling Server chats.
         self.refresh(cx);
         let mut changed = false;
         let computer_chats = self.launcher.read(cx).all_cloud_computer_chats(cx);
@@ -1024,7 +1024,7 @@ impl Sessions {
     fn remote_hint(
         &self,
         key: &RemoteSessionKey,
-    ) -> Option<crate::workspace::hosts::status_client::RemoteSessionState> {
+    ) -> Option<po_client::application::computers::session_status::RemoteSessionState> {
         self.remote_states
             .get(key)?
             .after(self.retired_remote.get(key).copied())
@@ -1361,12 +1361,14 @@ impl Sessions {
                 }
                 let attachments = images
                     .into_iter()
-                    .map(|image| crate::workspace::cloud::agent::CloudAttachment {
-                        kind: "image".into(),
-                        name: image.name,
-                        mime_type: image.mime_type,
-                        data_base64: image.data_base64,
-                    })
+                    .map(
+                        |image| po_client::cloud_access::chat_metadata::CloudAttachment {
+                            kind: "image".into(),
+                            name: image.name,
+                            mime_type: image.mime_type,
+                            data_base64: image.data_base64,
+                        },
+                    )
                     .collect();
                 // No restore ID, no sharing and no reuse of another launcher's draft.
                 let (group, tab) = if self.workbench.read(cx).is_global_tabs() {
@@ -1636,7 +1638,7 @@ impl Sessions {
             .and_then(|id| self.library.card(id))
             .and_then(|card| self.focused(card).or(card.sessions.first()))
             .and_then(|s| Some((s.remote_device.clone()?, s.thread_id()?.to_owned())));
-        crate::features::hosts::host_status_feed(cx).update(cx, |feed, cx| {
+        crate::features::computers::server_status_feed(cx).update(cx, |feed, cx| {
             if let Some((dev, thread)) = &active {
                 feed.mark_seen(dev, thread, cx);
             }
@@ -1668,7 +1670,7 @@ impl Sessions {
             && let Machine::Remote(device) = &card.machine
             && card.sessions.iter().any(|s| {
                 s.remote_folder.as_deref().is_none_or(|folder| {
-                    crate::features::hosts::current(cx)
+                    crate::features::computers::current(cx)
                         .and_then(|h| h.remote_agent_for(device, Some(folder)))
                         .is_none()
                 })
@@ -1898,7 +1900,7 @@ impl Sessions {
             return None;
         }
         let selected = self.selected_remote_folder(device_id);
-        let catalog = crate::features::hosts::current(cx)?;
+        let catalog = crate::features::computers::current(cx)?;
         let host = catalog.other_device(device_id)?;
         if !catalog.reachable(host, cx) {
             return None;
@@ -2080,7 +2082,7 @@ impl Sessions {
     }
 
     /// A new conversation on pane `tab`'s `edge`, in its card, inheriting the
-    /// parent pane's machine and, on a remote host, its exact grant.
+    /// parent pane's machine and, on a remote computer, its exact grant.
     fn new_beside(&mut self, tab: Id, edge: Edge, window: &mut Window, cx: &mut Context<Self>) {
         let Some(after) = self.session_of_tab(tab) else {
             return;
@@ -2341,7 +2343,7 @@ impl Sessions {
     /// then sends the looks still waiting to be saved in the cloud.
     pub fn sync_cloud_appearances(
         &mut self,
-        entries: &[crate::workspace::cloud::catalog::CloudEntry],
+        entries: &[po_client::cloud_access::catalog::CloudEntry],
         cx: &mut Context<Self>,
     ) {
         if self.library.sync_cloud_appearances(entries) {
@@ -2654,7 +2656,7 @@ impl Sessions {
     pub(in crate::app) fn lab_slack_cloud_cards(
         &mut self,
         project_id: &str,
-        sessions: &[crate::workspace::cloud::agent::Session],
+        sessions: &[po_client::cloud_access::chat_metadata::Session],
         running_thread: Option<&str>,
         cx: &mut Context<Self>,
     ) {
@@ -2682,7 +2684,7 @@ impl Sessions {
     pub(in crate::app) fn reconcile_cloud_sessions_for_test(
         &mut self,
         project_id: &str,
-        sessions: &[crate::workspace::cloud::agent::Session],
+        sessions: &[po_client::cloud_access::chat_metadata::Session],
         cx: &mut Context<Self>,
     ) {
         self.library.reconcile_cloud_sessions(project_id, sessions);
@@ -2916,7 +2918,7 @@ fn follow_tab(
         changed = true;
     }
     // Tab snapshots carry binding and layout state. Once a chat is bound,
-    // only the Host directory or a confirmed rename updates its title.
+    // only the Server directory or a confirmed rename updates its title.
     let same_chat = !changed
         && session.thread_id().is_some_and(|bound| {
             matches!(&tab.retained, Some(RetainedItem::Chat { thread, .. })

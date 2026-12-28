@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 use crate::agent::application::tests_support::run_local;
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
-use crate::agent::host::terminal_launch::*;
+use crate::agent::bootstrap::terminal_launch::*;
 use crate::agent::runtime::tasks::CancelSignal;
 use crate::agent::tooling::discovery::command_environment::EnvMap;
 use crate::agent::tooling::discovery::executable_discovery_port::{

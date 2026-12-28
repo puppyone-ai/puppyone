@@ -6,7 +6,7 @@ import { isFolderType } from '@/lib/nodeTypeConfig';
 import type { PreviewTarget } from '../types';
 import { Download, FileText, RefreshCw } from 'lucide-react';
 import { ExplorerSessionProvider } from '@/features/files/explorerSession';
-import { ProjectSessionProvider } from '@/features/workspace/session';
+import { ProjectSessionProvider } from '@/contexts/workspace/session';
 import { VersionWebSocketProvider } from '@/contexts/VersionWebSocketContext';
 import { ProjectAccessPanel } from '@/features/access/components/ProjectAccessPanel';
 import { ProjectSettingsDialogFrame } from '@/components/project/ProjectSettingsDialogFrame';

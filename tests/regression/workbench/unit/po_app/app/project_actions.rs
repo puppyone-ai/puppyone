@@ -14,7 +14,7 @@ fn the_menu_hangs_beside_its_trigger_else_under_it() {
 
 #[test]
 fn a_cloud_entry_offers_only_its_permitted_changes() {
-    use crate::workspace::cloud::catalog::{Actions, Item};
+    use po_client::cloud_access::catalog::{Actions, Item};
     let mut item = Item {
         id: "cloud:p".into(),
         label: "P".into(),
@@ -24,7 +24,7 @@ fn a_cloud_entry_offers_only_its_permitted_changes() {
         actions: Some(Actions::default()),
         modified: None,
         cloud_organization: None,
-        host_folder: None,
+        shared_folder_id: None,
         remote: None,
     };
     assert_eq!(Target::of(&item), None);

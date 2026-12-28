@@ -66,7 +66,7 @@ pub enum EditorEvent {
     /// for provisional IME text: a composition reports once, when it ends).
     Changed(UserEvent),
     /// An IME composition ended without changing the document (cancelled).
-    /// Hosts that deferred work while it was open can proceed.
+    /// ServerConnections that deferred work while it was open can proceed.
     CompositionEnded,
     /// Active Find match counts updated after a document edit (`CE-02`, `CE-03`).
     FindResult {

@@ -1,8 +1,8 @@
 use super::*;
-use crate::cloud::auth::model::ApiRequest;
-use crate::workspace::cloud::services::Transport;
 use core::prelude::v1::test;
 use gpui::TestAppContext;
+use po_client::cloud_access::account::model::ApiRequest;
+use po_client::cloud_access::services::Transport;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
@@ -68,7 +68,7 @@ impl Transport for Server {
                 .clone()
                 .unwrap_or(Err(Error::Status(404)));
         }
-        if path.ends_with("/conversations") && request.method == reqwest::Method::POST {
+        if path.ends_with("/conversations") && request.method == http::Method::POST {
             self.bound.lock().unwrap().push(body.clone());
             if let Some(error) = self.bind_refusal.lock().unwrap().clone() {
                 return Err(error);
@@ -86,7 +86,7 @@ impl Transport for Server {
                     "status": "pending"}),
             );
         }
-        if request.method == reqwest::Method::PATCH {
+        if request.method == http::Method::PATCH {
             self.patches.lock().unwrap().push(body);
         }
         Ok(Value::Null)
@@ -208,7 +208,7 @@ fn slack_installs_once_then_a_channel_is_picked(cx: &mut TestAppContext) {
     assert!(matches!(stage(&chats, cx), Stage::In(c) if c.display_name == "#kyoto-trip"));
     let bound = server.bound.lock().unwrap().clone();
     let locale =
-        crate::workspace::cloud::chat_apps::chat_locale(&crate::localization::current_code());
+        po_client::cloud_access::chat_apps::chat_locale(&crate::localization::current_code());
     assert_eq!(
         bound,
         [

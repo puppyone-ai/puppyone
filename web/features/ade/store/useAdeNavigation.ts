@@ -1,15 +1,15 @@
 'use client';
 
-import type { WorkspaceLocation } from '@/features/workspace/navigation/routes';
+import type { WorkspaceLocation } from '@/contexts/workspace/navigation/routes';
 
 import { useCallback, useEffect, useRef } from 'react';
 import { isFolderType } from '@/lib/nodeTypeConfig';
-import { useOptionalWorkspaceNavigation } from '@/features/workspace/navigation';
+import { useOptionalWorkspaceNavigation } from '@/contexts/workspace/navigation';
 import type { AdeCard, CloudMachineCatalogItem, RightDrawerSurface } from '../types';
 import type { AdeHomeStore, AdeWorkspaceView, HomeDetailSurface, HomePresentationState } from './homeStore';
 import type { AdeLibraryStore, AdeLibraryState } from './libraryStore';
 import type { AdeMachinePool, MachinePoolSnapshot } from './machinePool';
-import type { AdeScreenRuntime } from '../screen/screenRuntime';
+import type { AdeScreenRuntime } from '@/client/application/screen/screenRuntime';
 import { buildComputerRoute, resolveTargetMachineId } from './machineSelection';
 import { overviewEnabled } from './overview';
 

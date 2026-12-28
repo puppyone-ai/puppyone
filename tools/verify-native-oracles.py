@@ -12,7 +12,7 @@ from test_runner import ROOT, run_gate
 
 ORACLES = {
     'agentContract': ('po-contracts', 'agent::contract::unit_tests::public_constants_and_typed_operations_match_the_executed_typescript_contract'),
-    'eventCases': ('po-workspace', 'workspace::cloud::events::unit_tests::actual_typescript_event_parser_oracle_including_fragmented_unicode'),
+    'eventCases': ('po-client', 'cloud_access::workbench::events::unit_tests::actual_typescript_event_parser_oracle_including_fragmented_unicode'),
     'autoSave': ('po-file-bench', 'documents::auto_save::unit_tests::actual_typescript_scheduler_transition_oracle'),
 }
 

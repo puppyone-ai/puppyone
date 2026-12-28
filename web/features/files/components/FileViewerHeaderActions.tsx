@@ -8,7 +8,7 @@ import type { CsvViewMode } from '@/components/editors/spreadsheet/CsvTableViewe
 import type { EditorType } from '@/components/ProjectsHeader';
 import styles from '@/features/files/components/FileViewerHeaderActions.module.css';
 import type { GenericViewerId, SpecialViewerId } from '@/lib/fileFormats/types';
-import type { SaveStatus } from '@/lib/hooks/useManualSave';
+import type { SaveStatus } from '@/lib/editorSave';
 import { APP_Z_INDEX } from '@/lib/zIndex';
 import type { FC, MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { Children, useEffect, useId, useRef, useState } from 'react';

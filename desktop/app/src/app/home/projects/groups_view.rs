@@ -356,7 +356,7 @@ impl Homepage {
                             .variant(ButtonVariant::GitAction)
                             .label(tr("hosts.sharing.resume"))
                             .on_click(|_, _, cx| {
-                                crate::features::hosts::host_link(cx)
+                                crate::features::computers::local_server(cx)
                                     .update(cx, |l, cx| l.set_paused(false, cx));
                             }),
                     )
@@ -391,7 +391,7 @@ impl Homepage {
         // The plan and whether this account owns a shared space, said
         // quietly after the name rather than as badges.
         let plan = group.plan.as_deref().map(|plan| {
-            let key = crate::workspace::cloud::machines::PlanKey::of(plan).key();
+            let key = po_client::cloud_access::organizations::PlanKey::of(plan).key();
             tr(&format!("native.plan.name.{key}")).to_owned()
         });
         let owner = group

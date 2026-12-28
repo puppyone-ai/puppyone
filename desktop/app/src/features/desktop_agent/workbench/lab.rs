@@ -7,7 +7,7 @@ use crate::agent::contract::dto::{
 use crate::features::chat_session::{
     ConversationHistorySource, ConversationHistoryState, HistoryBrowser,
 };
-use po_client::features::chat_session::NativeScanContinuation;
+use po_client::application::chat::NativeScanContinuation;
 use crate::wake::Wake;
 use gpui::{App, AppContext as _, Entity, Window};
 use serde_json::json;

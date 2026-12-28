@@ -351,7 +351,7 @@ fun annotatedSpans(spans: List<MdSpanInfo>, forceBold: Boolean = false): Annotat
 
 private const val MARKDOWN_SAMPLE = """# PuppyOne Core Architecture
 
-Desktop and mobile share **one** Rust parser (*pulldown-cmark*), `inline code`, file chips like `core/client/src/lib.rs:15`, and links like [puppyone.ai](https://puppyone.ai).
+Desktop and mobile share **one** Rust parser (*pulldown-cmark*), `inline code`, file chips like `client/src/lib.rs:15`, and links like [puppyone.ai](https://puppyone.ai).
 
 > Read-only browsing never wakes a sleeping Cloud Computer.
 
@@ -360,9 +360,9 @@ Desktop and mobile share **one** Rust parser (*pulldown-cmark*), `inline code`, 
 | Crate | Role | Mobile |
 | :--- | :---: | ---: |
 | `po-contracts` | Shared DTOs | Yes |
-| `po-workspace` | Cloud & files | Yes |
+| `po-transport` | Auth & protocols | Yes |
 | `po-agent` | CLI adapters | Yes |
-| `po-client` | Chat & Markdown | Yes |
+| `po-client` | Chat, Cloud & files | Yes |
 
 ## Verification Checklist
 

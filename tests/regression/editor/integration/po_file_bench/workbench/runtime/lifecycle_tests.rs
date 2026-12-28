@@ -54,7 +54,7 @@ fn request(r: &mut Runtime, expected_slot: SlotId, freeze: bool) -> u64 {
     r.take_outgoing()
         .into_iter()
         .find_map(|(slot, message)| match message {
-            HostMessage::Snapshot {
+            ServerMessage::Snapshot {
                 request,
                 freeze: actual,
             } if slot == expected_slot && actual == freeze => Some(request),
@@ -100,7 +100,7 @@ fn abandoning_edits_retires_pending_snapshots_and_rejects_late_input_or_flushes(
         assert!(
             !r.take_outgoing()
                 .iter()
-                .any(|(_, message)| matches!(message, HostMessage::Snapshot { .. }))
+                .any(|(_, message)| matches!(message, ServerMessage::Snapshot { .. }))
         );
         assert_eq!(provider.calls.load(Ordering::SeqCst), calls);
         assert_eq!(*provider.text.lock().unwrap(), "original");
@@ -143,12 +143,12 @@ fn equal_paths_in_distinct_storages_keep_independent_writes_and_close_lifetimes(
     assert_eq!(
         requests
             .iter()
-            .filter(|(_, m)| matches!(m, HostMessage::Snapshot { .. }))
+            .filter(|(_, m)| matches!(m, ServerMessage::Snapshot { .. }))
             .count(),
         2
     );
     for (slot, message) in requests {
-        if let HostMessage::Snapshot {
+        if let ServerMessage::Snapshot {
             request,
             freeze: false,
         } = message
@@ -246,7 +246,7 @@ fn quit_waits_for_every_retained_document_and_ignores_closed_slots() {
         .take_outgoing()
         .into_iter()
         .filter_map(|(slot, message)| match message {
-            HostMessage::Snapshot {
+            ServerMessage::Snapshot {
                 request,
                 freeze: true,
             } => Some((slot, request)),

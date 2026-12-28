@@ -99,7 +99,7 @@ fn early_push_replaces_only_its_own_preview(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn host_early_push_does_not_render_a_second_bubble(cx: &mut TestAppContext) {
+fn server_early_push_does_not_render_a_second_bubble(cx: &mut TestAppContext) {
     let mut caps = super::combined::models();
     caps.reports_session_state = true;
     submit(cx, caps, true);
@@ -317,20 +317,20 @@ fn computer_picker_in_reply_keeps_the_editor_in_place_and_offers_local_files(
 #[gpui::test]
 fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mut TestAppContext) {
     use crate::features::chat_session::computers::LauncherSubmission;
-    use crate::features::{cloud::account, flags, hosts};
+    use crate::features::{cloud::account, flags, computers};
     let mut caps = super::combined::models();
     caps.supported_ops.push("chat_computers".into());
     let (chat, cx) = setup_on(cx, caps, None);
     cx.update(|_,cx| {
         account::install_signed_in_fixture(cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"Desk","state":"active","online":true,
             "folders":[{"name":"Project","id":"11111111-1111-4111-8111-111111111111","revision":2,
             "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
         ]});
-        let pool = hosts::account_hosts(cx).unwrap();
-        hosts::global(cx).update(cx,|h,cx| {
+        let pool = computers::account_connections(cx).unwrap();
+        computers::global(cx).update(cx,|h,cx| {
             h.install_fixture(&data,"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",cx);
             h.install(pool,h.devices().to_vec(),cx);
         });
@@ -427,12 +427,12 @@ fn computer_picker_in_first_turn_passes_a_reference_only_after_selection(cx: &mu
 
 #[gpui::test]
 fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut TestAppContext) {
-    use crate::features::{cloud::account, flags, hosts};
-    use crate::workspace::hosts::computer::cli::CommandAccess;
+    use crate::features::{cloud::account, flags, computers};
+    use po_client::server_access::execute::cli::CommandAccess;
     let (chat, cx) = history(cx);
     cx.update(|_, cx| {
         account::install_signed_in_fixture(cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","state":"active","online":true,
                 "folders":[{"name":"Home","id":"11111111-1111-4111-8111-111111111111","revision":2,
@@ -445,8 +445,8 @@ fn computer_picker_in_reply_navigates_online_peers_and_keeps_typing(cx: &mut Tes
                 {"name":"Two","id":"33333333-3333-4333-8333-333333333333","revision":2,
                 "state":"active","capabilities":["folder.read","folder.write","folder.shell"]}]}
         ]});
-        let pool = hosts::account_hosts(cx).unwrap();
-        hosts::global(cx).update(cx, |h, cx| {
+        let pool = computers::account_connections(cx).unwrap();
+        computers::global(cx).update(cx, |h, cx| {
             h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
             h.install(pool, h.devices().to_vec(), cx);
         });
@@ -515,7 +515,7 @@ fn computer_picker_in_reply_never_submits_an_empty_result(cx: &mut TestAppContex
 
 #[gpui::test]
 fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAppContext) {
-    use crate::features::{cloud::account, flags, hosts};
+    use crate::features::{cloud::account, flags, computers};
     let mut caps = super::combined::models();
     use crate::agent::contract::session_port::permission;
     caps.providers[0].modes = vec![permission::DEFAULT.into(), permission::UNTRUSTED.into()];
@@ -523,15 +523,15 @@ fn computer_picker_updates_only_the_selected_lease_while_running(cx: &mut TestAp
     let (chat, cx) = history_on(cx, false, caps);
     cx.update(|_, cx| {
         account::install_signed_in_fixture(cx);
-        flags::open_host_devices_rollout(cx);
+        flags::open_personal_computers_rollout(cx);
         let data = json!({"devices":[
             {"id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","name":"CNM","platform":"windows",
             "state":"active","online":true,"exec_grant":"11111111-1111-4111-8111-111111111111"},
             {"id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","name":"Ding","platform":"darwin",
             "state":"active","online":true,"exec_grant":"22222222-2222-4222-8222-222222222222"}
         ]});
-        let pool = hosts::account_hosts(cx).unwrap();
-        hosts::global(cx).update(cx, |h, cx| {
+        let pool = computers::account_connections(cx).unwrap();
+        computers::global(cx).update(cx, |h, cx| {
             h.install_fixture(&data, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", cx);
             h.install(pool, h.devices().to_vec(), cx);
         });

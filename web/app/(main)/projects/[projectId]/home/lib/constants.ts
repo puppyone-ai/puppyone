@@ -1,6 +1,6 @@
 // Provider-related constants used across Home subcomponents.
 
-import { ACCESS_PROVIDER_LABELS } from '@/lib/accessProviderRegistry';
+import { ACCESS_PROVIDER_LABELS } from '@/client/application/access/providers';
 import type { ApDirection, DashboardEntrypoint } from './types';
 
 export const PROVIDER_LABELS = ACCESS_PROVIDER_LABELS;

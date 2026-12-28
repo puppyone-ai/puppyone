@@ -2,7 +2,7 @@
 """Extract and verify Desktop/Mobile Rust Cloud API usage against backend OpenAPI.
 
 Modes:
-  --generate                Extract Cloud API usage from core/, desktop/, mobile/bridge/
+  --generate                Extract Cloud API usage from client/, shared/rust/, desktop/, mobile/bridge/
                             and write contracts/cloud-api-usage.json (or --output).
   --check-manifest          Fail if the committed manifest differs from what the source
                             code currently calls.
@@ -29,7 +29,7 @@ from typing import Iterable
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = REPO_ROOT / "contracts" / "cloud-api-usage.json"
-DEFAULT_SCAN_ROOTS = ("core", "desktop", "mobile/bridge")
+DEFAULT_SCAN_ROOTS = ("client", "shared/rust", "agent", "server", "desktop", "mobile/bridge")
 HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 API_PREFIX = "/api/v1"
 
@@ -178,6 +178,12 @@ def strip_cfg_test_items(source: str) -> str:
             i = close_attr + 1
             while i < n and chars[i] in " \t\r\n":
                 i += 1
+        # A conditional struct field (or its initializer) is comma-delimited.
+        # Looking for a block/semicolon here would consume the next impl and
+        # silently drop production calls from the API manifest.
+        if re.match(r"(?:pub(?:\([^)]*\))?\s+)?\w+\s*:(?!:)", source[i:]):
+            pos = i
+            continue
         # Find the first '{' or ';' belonging to this item.
         brace_start = -1
         semi_end = -1
@@ -569,7 +575,7 @@ def extract_from_rust_file(file_path: Path, rel_path: str) -> list[CallSite]:
         re.search(r"\bfn\s+get\s*\(&self,\s*path\b[^{]*\{[^}]*Method::GET", clean, re.DOTALL)
     )
     # - `fn request(..., method: Method, ...)` wrapping `ApiRequest { method, path: format!(...) }`
-    #   (used in core/workspace/src/workspace/cloud/opening.rs)
+    #   (used in client/src/cloud_access/workbench/opening.rs)
     param_method_wrappers: dict[str, list[str]] = {}
     for fn_name, params, _, body in _extract_functions(clean):
         if re.search(r"\bmethod\s*:\s*(?:reqwest::)?Method\b", params):
@@ -605,11 +611,6 @@ def extract_from_rust_file(file_path: Path, rel_path: str) -> list[CallSite]:
     for fn_name, _params, body_offset, body in _extract_functions(clean):
         local_vars = _parse_local_bindings(body, helpers)
 
-        # The Host publishes via the person bridge, not the Client's ApiRequest.
-        for m in re.finditer(r'\bself\.api\(\s*"([A-Z]+)"\s*,\s*"(/hosts/[^"\n]+)"', body):
-            if m.group(1) in HTTP_METHODS:
-                add(m.group(1), m.group(2), body_offset + m.start())
-
         # Pattern 1: ApiRequest { ... } (supports Rust field shorthand like `path,`)
         for m in re.finditer(r"\bApiRequest\s*\{", body):
             end_b = find_matching_delim(body, m.end() - 1, "{", "}")
@@ -639,9 +640,9 @@ def extract_from_rust_file(file_path: Path, rel_path: str) -> list[CallSite]:
 
         # Pattern 2: self.send(Method::X, path, ...), self.call(Method::X, path, ...),
         #            request(reqwest::Method::X, path, ...), gateway.request(binding, Method::X, path, ...),
-        #            person.api("METHOD", path, ...) — supporting multiline `.` chains.
+        #            person.api("METHOD", path, ...), self.api("METHOD", path, ...) — supporting multiline `.` chains.
         call_pat = re.compile(
-            r"(?:self\s*\.\s*(?:send|call)|(?:\b\w+\s*\.\s*)?request|\bperson\s*\.\s*api)\s*\("
+            r"(?:self\s*\.\s*(?:send|call)|(?:\b\w+\s*\.\s*)?request|\b(?:self|person)\s*\.\s*api)\s*\("
         )
         for m in call_pat.finditer(body):
             open_p = m.end() - 1
@@ -842,7 +843,7 @@ def extract_usage_manifest(
         optional_presence = (
             method in ("GET", "POST")
             and path == "/api/v1/projects/{param}/workbench/presence"
-            and all(ref.rsplit(":", 1)[0] == "core/workspace/src/workspace/cloud/presence.rs"
+            and all(ref.rsplit(":", 1)[0] == "client/src/cloud_access/presence.rs"
                     for ref in sources)
         )
         optional_push = method == "PUT" and path == "/api/v1/hosts/mobile-push"
@@ -1014,7 +1015,7 @@ def main(argv: list[str] | None = None) -> int:
         "--repo-root",
         type=Path,
         default=REPO_ROOT,
-        help="Repository root containing core/, desktop/, mobile/bridge/",
+        help="Repository root containing client/, shared/rust/, desktop/, mobile/bridge/",
     )
     parser.add_argument(
         "--manifest",
@@ -1087,6 +1088,18 @@ def main(argv: list[str] | None = None) -> int:
             client_version=version,
             commit_sha=commit,
         )
+
+        # Regeneration may not bless UI, Application or Server Access owning Cloud endpoints.
+        misplaced = sorted({
+            source
+            for group in ("endpoints", "optional_endpoints", "websockets")
+            for entry in extracted[group]
+            for source in entry["sources"]
+            if source.startswith(("desktop/", "mobile/bridge/", "client/src/application/", "client/src/server_access/"))
+        })
+        if misplaced:
+            print("Move Cloud routes to Cloud Access or its shared transport:\n" + "\n".join(misplaced), file=sys.stderr)
+            return 1
 
     if args.generate:
         assert extracted is not None

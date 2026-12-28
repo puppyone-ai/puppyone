@@ -1,8 +1,8 @@
 use super::groups;
 use core::prelude::v1::test;
 
-fn keys_in(group_id: &str, account: bool, hosts: bool) -> Vec<&'static str> {
-    groups(account, hosts)
+fn keys_in(group_id: &str, account: bool) -> Vec<&'static str> {
+    groups(account)
         .into_iter()
         .find(|(id, _)| *id == group_id)
         .map(|(_, rows)| rows.into_iter().map(|row| row.key).collect())
@@ -15,10 +15,7 @@ fn keys_in(group_id: &str, account: bool, hosts: bool) -> Vec<&'static str> {
 fn experimental_groups_list_only_supported_native_settings() {
     crate::localization::set_current("en");
     assert_eq!(
-        groups(true, true)
-            .iter()
-            .map(|(id, _)| *id)
-            .collect::<Vec<_>>(),
+        groups(true).iter().map(|(id, _)| *id).collect::<Vec<_>>(),
         ["markdown", "imports", "cloud"]
     );
     let prefs = crate::features::settings::Preferences::default();
@@ -86,19 +83,17 @@ fn experimental_groups_list_only_supported_native_settings() {
         parsed.experimental.left_sidebar_card_mark,
         crate::features::settings::LeftSidebarCardMark::Badge
     );
-    assert_eq!(keys_in("markdown", true, true), ["markdownBlockDrag"]);
+    assert_eq!(keys_in("markdown", true), ["markdownBlockDrag"]);
     assert_eq!(
-        keys_in("imports", true, true),
+        keys_in("imports", true),
         ["otherAppImports", "startWithAgent"]
     );
 }
 
-/// HX-1: the Other computers switch follows the release gate, not the
-/// account; paid compute follows the account.
 #[test]
-fn the_other_computers_switch_shows_only_past_the_release_gate() {
+fn computer_access_is_not_an_experiment_and_payments_still_require_an_account() {
     assert_eq!(
-        keys_in("cloud", true, false),
+        keys_in("cloud", true),
         [
             "cloudWorkspace",
             "cloudComputerScreen",
@@ -109,19 +104,7 @@ fn the_other_computers_switch_shows_only_past_the_release_gate() {
         ]
     );
     assert_eq!(
-        keys_in("cloud", true, true),
-        [
-            "cloudWorkspace",
-            "cloudComputerScreen",
-            "isolatedAgentSandboxes",
-            "computerMode",
-            "hostDevices",
-            "payments",
-            "flowFiles"
-        ]
-    );
-    assert_eq!(
-        keys_in("cloud", false, false),
+        keys_in("cloud", false),
         [
             "cloudWorkspace",
             "cloudComputerScreen",

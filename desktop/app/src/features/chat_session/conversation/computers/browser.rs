@@ -5,7 +5,7 @@ use super::{
     picker::{MenuKey, highlight, hint, icon, item},
 };
 use crate::{
-    features::{chat_session::AgentTheme, hosts::AttachmentRoot},
+    features::{chat_session::AgentTheme, computers::AttachmentRoot},
     localization::t,
     model::Node,
     ui::appearance::ActiveAppearance,

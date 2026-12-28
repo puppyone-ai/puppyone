@@ -160,7 +160,7 @@ fn open_long_document(view: &Entity<Shell>, cx: &mut VisualTestContext) -> tempf
             d.replace(Documents::default());
             d.workspace = Some(workspace);
             d.document = Some(document.clone());
-            d.outgoing.push(crate::documents::HostMessage::Open {
+            d.outgoing.push(crate::documents::ServerMessage::Open {
                 id: document.id.clone(),
                 name: "long.md".into(),
                 text: document.text.clone(),
@@ -214,7 +214,7 @@ fn drag(
     let _ = view;
 }
 /// A Cloud API for one hosted Project root with a single file.
-fn cloud_project_responder() -> crate::cloud::auth::Responder {
+fn cloud_project_responder() -> po_client::cloud_access::account::Responder {
     std::sync::Arc::new(|request| {
         let project = "project-a";
         let path = request.path.as_str();
@@ -257,14 +257,14 @@ struct Linked {
 /// Cloud on; `responder` answers the Cloud API.
 fn linked_checkout(
     cx: &mut TestAppContext,
-    responder: crate::cloud::auth::Responder,
+    responder: po_client::cloud_access::account::Responder,
 ) -> (Entity<Shell>, &mut VisualTestContext, Linked) {
     linked_checkout_at(cx, responder, "http://127.0.0.1:18080/git/project-a.git")
 }
 /// [`linked_checkout`] whose `origin` is `remote`.
 fn linked_checkout_at<'a>(
     cx: &'a mut TestAppContext,
-    responder: crate::cloud::auth::Responder,
+    responder: po_client::cloud_access::account::Responder,
     remote: &str,
 ) -> (Entity<Shell>, &'a mut VisualTestContext, Linked) {
     let temp = tempfile::tempdir().unwrap();
@@ -283,7 +283,7 @@ fn linked_checkout_at<'a>(
         );
     }
     let (view, cx) = setup(cx);
-    let (broker, browser) = crate::cloud::auth::responding_account_fixture(responder);
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
     let kept = broker.clone();
     view.update(cx, |s, cx| {
         s.prefs
@@ -302,7 +302,7 @@ fn linked_checkout_at<'a>(
     settle_cloud(&view, cx, "the local project", &|s, cx| {
         s.workspace_root(cx).as_deref() == Some(root.as_path())
     });
-    let relogin = Box::new(move || crate::cloud::auth::relogin(&kept, "alice"));
+    let relogin = Box::new(move || po_client::cloud_access::account::relogin(&kept, "alice"));
     (
         view,
         cx,
@@ -339,7 +339,9 @@ pub(in crate::app) fn settle_cloud(
     }
 }
 /// `GET /projects/` with `project-a`, else `fallback`.
-fn with_catalog(fallback: crate::cloud::auth::Responder) -> crate::cloud::auth::Responder {
+fn with_catalog(
+    fallback: po_client::cloud_access::account::Responder,
+) -> po_client::cloud_access::account::Responder {
     std::sync::Arc::new(move |request| {
         if request.path.contains("/projects/") && !request.path.contains("/projects/project-a") {
             return Ok(serde_json::json!({"code": 0, "data": [

@@ -5,7 +5,7 @@ import type { EntrypointBadge } from '@/features/files/components/explorer/types
 import {
   isMcpProvider,
   isSandboxProvider,
-} from '@/lib/accessProviderRegistry';
+} from '@/client/application/access/providers';
 import { APP_Z_INDEX } from '@/lib/zIndex';
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';

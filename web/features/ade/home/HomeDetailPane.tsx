@@ -3,7 +3,7 @@
 import React from 'react';
 import { ArrowLeft, X } from 'lucide-react';
 import { ExplorerSessionProvider } from '@/features/files/explorerSession';
-import { ProjectSessionProvider } from '@/features/workspace/session';
+import { ProjectSessionProvider } from '@/contexts/workspace/session';
 import { VersionWebSocketProvider } from '@/contexts/VersionWebSocketContext';
 import { AdeFilesProvider } from '../drawer/AdeFilesProvider';
 import { DrawerFilesBrowser } from '../drawer/DrawerFilesBrowser';

@@ -5,7 +5,7 @@ import { TaskStatusWidget } from './TaskStatusWidget';
 import { ImportJobsWidget } from './ImportJobsWidget';
 import { UploadJobsWidget } from './UploadJobsWidget';
 import { SyncJobsWidget } from './SyncJobsWidget';
-import { useProjectActivity } from '@/lib/hooks/useActivity';
+import { useProjectActivity } from '@/hooks/useActivity';
 
 interface ActivityStackProps {
   projectId?: string;

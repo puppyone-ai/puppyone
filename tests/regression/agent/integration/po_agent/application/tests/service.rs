@@ -2340,7 +2340,7 @@ fn tab_lease_prevents_same_runtime_tabs_from_hijacking_each_others_sessions() {
 #[cfg(feature = "test-support")]
 #[test]
 fn slow_artifact_discovery_cannot_hold_a_completed_turn_or_repeat_the_baseline() {
-    use po_workspace::workspace::hosts::agent_session::artifact_discovery::scan_observer;
+    use crate::agent::application::artifact_discovery::scan_observer;
     use std::time::{Duration, Instant};
     run(async {
         let temp = tempfile::tempdir().unwrap();

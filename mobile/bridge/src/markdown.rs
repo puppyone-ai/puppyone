@@ -1,5 +1,5 @@
 //! UniFFI projection of core's Markdown AST and reference classifier
-//! (`po_client::features::chat_session::domain::markdown`).
+//! (`po_client::application::chat::domain::markdown`).
 //!
 //! Swift and Kotlin render these blocks directly without doing any Markdown
 //! parsing of their own: headings, paragraphs, nested & task lists, fenced code
@@ -7,7 +7,7 @@
 //! footnotes, and inline bold / italic / strike / inline code / validated links
 //! / workspace file references.
 
-use po_client::features::chat_session::domain::markdown::{
+use po_client::application::chat::domain::markdown::{
     ast::{Align, Block, Inline, plain},
     parse,
     reference::{FileChipKind, Target, classify_inline_code_path, classify_link},

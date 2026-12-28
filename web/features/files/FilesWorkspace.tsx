@@ -1,9 +1,11 @@
 'use client';
+import { useWorkspaceCache } from '@/lib/hooks/useWorkspaceCache';
+import { useProjectMutations } from '@/lib/hooks/useDirectory';
 import { useWorkspaceFiles } from '@/lib/hooks/useWorkspaceFiles';
 
 import { CopyResourceLink } from '@/features/files/components/CopyResourceLink';
 
-import { useWorkspaceRouter } from '@/features/workspace/navigation';
+import { useWorkspaceRouter } from '@/contexts/workspace/navigation';
 
 /**
  * Data Page - File/Folder Browser & Node Editor
@@ -16,25 +18,23 @@ import { useWorkspaceRouter } from '@/features/workspace/navigation';
 
 import type { BreadcrumbSegment } from '@/components/ProjectsHeader';
 import { useOrganization } from '@/contexts/OrganizationContext';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useAuth } from '@/contexts/AccountProvider';
 import { useTaskActions } from '@/contexts/TaskProvider';
 import { useDataLayout } from '@/features/files/DataLayoutContext';
 import {
-  refreshAllContentNodes,
   useContentNodes,
   useProject,
   useProjects,
 } from '@/lib/hooks/useData';
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
-import { type McpToolPermissions } from '@/lib/mcpApi';
+import { type McpToolPermissions } from '@/client/application/access/mcp';
 
 import { type AgentResource } from '@/features/files/components/views';
-import { refreshProjects } from '@/lib/hooks/useData';
 
 import { useAgent } from '@/contexts/AgentContext';
-import { useOnboarding } from '@/lib/hooks/useOnboarding';
+import { useOnboarding } from '@/contexts/OnboardingContext.tsx';
 
 // Extracted hooks
 import { useDataGridController } from '@/features/files/hooks/useDataGridController';
@@ -49,7 +49,7 @@ import { useStructuredNodeData } from '@/features/files/hooks/useStructuredNodeD
 import {
   useEditorSaveSession,
   type EditorSaveNodeType,
-} from '@/lib/hooks/useEditorSaveSession';
+} from '@/features/files/hooks/useEditorSaveSession';
 import { useExternalFileDropCatcher } from '@/lib/hooks/useExternalFileDropCatcher';
 import { useProjectImportJobs } from '@/lib/hooks/useImportJobs';
 
@@ -61,21 +61,22 @@ import {
   DataHeaderActions,
   type DataHeaderActionTarget,
 } from '@/features/files/components/DataHeaderActions';
-import { DataSyncCreateModalHost } from '@/features/files/components/DataSyncCreateModalHost';
 import { DataWorkspaceSurface } from '@/features/files/components/DataWorkspaceSurface';
 import { FileViewerHeaderActions } from '@/features/files/components/FileViewerHeaderActions';
 import { ProjectUnavailableShell } from '@/features/files/components/ProjectUnavailableShell';
 import type { EditorTarget } from '@/features/files/components/right-panel';
-import { useAccessPointEntries } from '@/features/files/hooks/useAccessPointEntries';
+import { useProviderIcons } from '@/features/files/hooks/useProviderIcons';
 import { useDataCreateFlow } from '@/features/files/hooks/useDataCreateFlow';
 import { isTextLikeCategory, resolveFormat } from '@/lib/fileFormats';
-import { projectAllows } from '@/lib/projectsApi';
+import { projectAllows } from '@/client/application/projects/catalog';
 
 export function FilesWorkspace({ projectId }: { projectId: string }) {
   const {files} = useWorkspaceFiles();
   const {writeFile} = files;
   const router = useWorkspaceRouter();
   const searchParams = useSearchParams();
+  const { refreshProjects } = useProjectMutations();
+  const { refreshAllContentNodes } = useWorkspaceCache();
   const { session, isAuthReady, userId } = useAuth();
   const { isActive: isTaskAccountActive } = useTaskActions();
   const { currentOrg } = useOrganization();
@@ -90,12 +91,8 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
     currentOrg?.id ?? null
   );
 
-  // Project-level data from layout (sync status, tools, endpoints, scopes, connectors)
+  // Project-level data from layout (tools, endpoints, scopes, connectors)
   const {
-    syncStatusData,
-    mutateSyncStatus,
-    projectTools,
-    syncEndpoints,
     nodeEndpointMap,
     scopes,
     connectorsByTarget,
@@ -105,17 +102,12 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
     mutateRepo,
   } = useDataLayout();
 
-  // Agent context (needed early for syncEndpoints merge)
   const {
     draftResources,
     currentAgentId,
     savedAgents,
     hoveredAgentId,
-    openSyncSetting,
     editingAgentId,
-    selectedSyncId,
-    selectedSyncNodeId,
-    hoveredSyncNodeId,
     refreshAgents,
   } = useAgent();
 
@@ -126,8 +118,6 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
   }, [savedAgents.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const {
-    viewType,
-    setViewType,
     editorType,
     setEditorType,
     htmlArtifactMode,
@@ -147,9 +137,6 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
 
   const [editorTarget, setEditorTarget] = useState<EditorTarget | null>(null);
   const [isEditorFullScreen, setIsEditorFullScreen] = useState(false);
-  const [hoverHighlightNodeId, setHoverHighlightNodeId] = useState<
-    string | null
-  >(null);
   const { emptyProjectOpened, openEmptyProject: handleOpenEmptyProject } =
     useEmptyProjectOpened({ projectId, hasSetupParam });
 
@@ -162,7 +149,6 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
     isResolvingPath,
     activeNodeId,
     activeNodeType,
-    activePreviewType,
     activeMimeType,
     serverTextContent,
     isLoadingText,
@@ -225,7 +211,7 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
   });
 
   const nodeActions = useNodeActions(projectId, currentFolderId);
-  const fileImport = useFileImport(projectId, session?.access_token, {
+  const fileImport = useFileImport(projectId, Boolean(session), {
     showToast: nodeActions.showToast,
     orgId: currentOrg?.id,
   });
@@ -269,18 +255,12 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
     panelState,
     openPanel,
     closePanel,
-    setAccessPanelNavigationGuard,
-    activeSyncId,
     rootGitRemoteUrl,
     accessOverviewOpen,
     quickAccessScope,
     quickAccessConnectors,
     createAccessInitialPath,
-    syncCreateInitialPath,
-    refreshRepoAndAgents,
     closeRightPanel,
-    openVersionHistoryPanel,
-    openSyncCreatePanel,
     openRootGitRemotePanel,
     openShareWithAI,
     openQuickAccessModal,
@@ -288,38 +268,18 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
     closeAccessOverviewModal,
     closeQuickAccessModal,
     closeCreateAccessModal,
-    closeSyncCreateModal,
     handleDataAccessCreated,
     openAccessFullSettings,
   } = useDataPanelController({
     projectId,
-    currentFolderId,
     effectiveNodeId,
-    syncEndpoints,
     scopes,
     connectorsByTarget,
     mutateRepo,
     refreshAgents,
     setEditorTarget,
     setIsEditorFullScreen,
-    setHoverHighlightNodeId,
   });
-
-  const handleSyncCreated = useCallback(
-    async (nodeId: string, synchronizeBindingId?: string) => {
-      await mutateSyncStatus();
-      refreshCurrentNodes();
-      openPanel({ type: 'sync_config', nodeId, synchronizeBindingId });
-    },
-    [mutateSyncStatus, refreshCurrentNodes, openPanel]
-  );
-
-  const handleSyncCreatedInModal = useCallback(async () => {
-    await mutateSyncStatus();
-    await mutateRepo();
-    refreshCurrentNodes();
-    closeSyncCreateModal();
-  }, [closeSyncCreateModal, mutateRepo, mutateSyncStatus, refreshCurrentNodes]);
 
   const {
     tableTools,
@@ -327,10 +287,8 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
     refreshTable,
     shouldLoadStructuredTableData,
     activeNodeDisplayName,
-    accessPoints,
     setAccessPoints,
     configuredAccessPoints,
-    tableNameById,
     syncToolsForPath,
     deleteAllToolsForPath,
     refreshToolsForActiveNode,
@@ -359,7 +317,6 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
     createMenuOpenForId,
     createMenuOpenAction,
     createMenuPosition,
-    createMenuAccessOnly,
     createMenuRef,
     createMenuActions,
     highlightNodeId,
@@ -370,8 +327,6 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
     projectId,
     currentFolderId,
     navigateTo: navigateTo,
-    openSyncCreatePanel,
-    openSyncSetting,
     openFilePickerForTarget: fileImport.openFilePickerForTarget,
     openFileImportDialogForTarget: fileImport.openFileImportDialogForTarget,
     showToast: nodeActions.showToast,
@@ -383,21 +338,17 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
       readonly: r.readonly ?? true,
     });
 
-    if (hoveredSyncNodeId) return [{ path: hoveredSyncNodeId, readonly: true }];
     if (hoveredAgentId) {
       const agent = savedAgents.find(a => a.id === hoveredAgentId);
       if (agent?.resources && agent.resources.length > 0)
         return agent.resources.map(toAgentResource);
     }
-    if (panelState.type === 'sync_create' || editingAgentId)
+    if (editingAgentId)
       return draftResources.map(toAgentResource);
     if (currentAgentId) {
       const agent = savedAgents.find(a => a.id === currentAgentId);
       if (agent?.resources && agent.resources.length > 0)
         return agent.resources.map(toAgentResource);
-    }
-    if (selectedSyncId && selectedSyncNodeId) {
-      return [{ path: selectedSyncNodeId, readonly: true }];
     }
     return [];
   }, [
@@ -406,10 +357,6 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
     currentAgentId,
     savedAgents,
     hoveredAgentId,
-    selectedSyncId,
-    selectedSyncNodeId,
-    hoveredSyncNodeId,
-    panelState.type,
   ]);
 
   const activeProject = useMemo(
@@ -443,14 +390,9 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
     return () => {
       window.removeEventListener('saas-task-completed', handler);
     };
-  }, [currentOrg?.id, projectId]);
+  }, [refreshAllContentNodes, refreshProjects, currentOrg?.id, projectId]);
 
-  const { accessPointEntries, providerIcons } = useAccessPointEntries({
-    nodeEndpointMap,
-    savedAgents,
-    tableNameById,
-    syncStatusData,
-  });
+  const providerIcons = useProviderIcons();
 
   const {
     items,
@@ -801,7 +743,6 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
         toast: nodeActions.toast,
         createMenuOpen,
         createMenuPosition,
-        createMenuAccessOnly,
         createMenuRef,
         createMenuActions,
       }}
@@ -837,14 +778,11 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
           onFilesDrop: fileImport.openFileImportForTarget,
           onMoveNode: nodeActions.handleMoveNode,
           activeSyncNodeId:
-            panelState.type === 'sync_config' ||
             panelState.type === 'workspace_chat' ||
-            panelState.type === 'mcp_config' ||
-            panelState.type === 'sandbox_config'
+            panelState.type === 'mcp_config'
               ? (panelState.nodeId ?? null)
               : null,
           highlightNodeId,
-          hoverHighlightNodeId,
           createMenuOpenForId,
           createMenuOpenAction,
         },
@@ -899,7 +837,7 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
           onCreateTool: nodeActions.handleCreateTool,
           onShareWithAI: openShareWithAI,
           agentResources,
-          highlightNodeId: hoverHighlightNodeId || highlightNodeId,
+          highlightNodeId: highlightNodeId,
           selectedIds: gridSelection.selectedIds,
           onToggleSelected: gridSelection.toggle,
           onRangeSelectTo: gridSelection.selectRangeTo,
@@ -913,17 +851,8 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
         panelState,
         projectId,
         activeNodeId,
-        activeSyncId,
         currentTableData,
-        syncStatusData,
-        projectTools,
-        savedAgents,
-        accessPointEntries,
-        providerIcons,
-        scopes,
-        connectorsByTarget,
         currentScopePath: currentFolderId || '',
-        repoIdentity,
         onClose: closeRightPanel,
         onEditorClose: () => {
           setEditorTarget(null);
@@ -964,17 +893,10 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
           if (shouldLoadStructuredTableData) refreshTable();
           refreshCurrentNodes();
         },
-        onSyncCreated: handleSyncCreated,
-        onAccessPointHover: setHoverHighlightNodeId,
-        onScopeMutated: refreshRepoAndAgents,
         onOpenPanel: openPanel,
-        onCreateAccessPoint: openCreateAccessModal,
-        onCreateIntegration: openSyncCreatePanel,
-        onOpenSyncSetting: openSyncSetting,
         onDataUpdate: async () => {
           if (shouldLoadStructuredTableData) await refreshTable();
         },
-        onAccessPanelNavigationGuardChange: setAccessPanelNavigationGuard,
       }}
       accessModalSlot={
         <>
@@ -994,12 +916,6 @@ export function FilesWorkspace({ projectId }: { projectId: string }) {
             onOpenFullSettings={openAccessFullSettings}
             onCloseCreateAccess={closeCreateAccessModal}
             onCreated={handleDataAccessCreated}
-          />
-          <DataSyncCreateModalHost
-            projectId={projectId}
-            initialPath={syncCreateInitialPath}
-            onClose={closeSyncCreateModal}
-            onSyncCreated={handleSyncCreatedInModal}
           />
         </>
       }

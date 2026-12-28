@@ -10,7 +10,7 @@ import {
   activityHeaderStyle,
   activityTitleStyle,
 } from './activityStyles';
-import type { ActivityItem } from '@/lib/activityApi';
+import type { ActivityItem } from '@/client/application/projects/activity';
 
 type UploadJobsWidgetProps = {
   activeItems: readonly ActivityItem[];

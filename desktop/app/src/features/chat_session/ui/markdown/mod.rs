@@ -42,7 +42,7 @@ pub type CopyFeedbackCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 /// Interactive navigation handlers and workspace media source passed into
 /// Markdown rendering so file/web chips and inline images open directly in
-/// Right Sidebar and load across Channel 2 (Local, Remote Host, or Cloud).
+/// Right Sidebar and load across Channel 2 (Local, Remote computer, or Cloud).
 #[derive(Clone, Default)]
 pub struct RenderActions {
     pub workspace_root: Option<PathBuf>,

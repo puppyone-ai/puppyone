@@ -18,11 +18,11 @@ use crate::ui::appearance::ActiveAppearance;
 use crate::ui::components::{
     ComputerBanner, ComputerIdentity, ComputerMark, ProductIcon, Spinner, SurfaceFrame,
 };
-use crate::workspace::cloud::catalog::CloudEntry;
-use crate::workspace::cloud::livery::{
+use po_client::cloud_access::catalog::CloudEntry;
+use po_client::cloud_access::livery::{
     LiverySpec, LiveryStarMember, livery_is_dark, resolve_machine_livery,
 };
-use crate::workspace::cloud::machines::OrganizationMembership;
+use po_client::cloud_access::organizations::OrganizationMembership;
 use gpui_kit::base::{POPUP_PRIORITY, Positioner, h_flex, v_flex};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -60,7 +60,7 @@ enum Guide {
 }
 
 /// The machine's name as the user's computer calls itself.
-pub(crate) use crate::features::hosts::this_machine_label;
+pub(crate) use crate::features::computers::this_machine_label;
 
 fn cloud_computer_label() -> &'static str {
     tr("puppytwo.machine.cloudComputer")
@@ -265,12 +265,12 @@ impl AgentBenchLauncher {
         self.active_installation().map(|i| i.runtime.icon_key())
     }
 
-    /// A chat is about to open in `root`: the Agent host may use it.
+    /// A chat is about to open in `root`: the Agent engine may use it.
     pub(crate) fn allow_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.follow_root(root, cx);
     }
 
-    /// The launcher now works for `root`: the Agent host may use it.
+    /// The launcher now works for `root`: the Agent engine may use it.
     fn follow_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let Some(workbench) = self.workbench.upgrade() else {
             return;
@@ -543,7 +543,7 @@ impl AgentBenchLauncher {
             .or_else(|| crate::features::cloud::owner_of(project_id, cx));
         let space = org_id.as_deref().and_then(|org| {
             crate::features::cloud::global_machines_read(cx)?
-                .machines()
+                .organizations()
                 .iter()
                 .find(|s| s.id == org)
                 .cloned()
@@ -862,7 +862,7 @@ impl AgentBenchLauncher {
                                 return None;
                             }
                             let uid = acc.binding.user;
-                            let member = crate::workspace::cloud::presence::self_member(
+                            let member = po_client::cloud_access::presence::self_member(
                                 &uid,
                                 None,
                                 Some(acc.email.as_str()),
@@ -1150,15 +1150,11 @@ impl AgentBenchLauncher {
         cx: &Context<Self>,
     ) -> Vec<Div> {
         let mut groups = Vec::new();
-        if !self
-            .preferences
-            .as_ref()
-            .is_some_and(|prefs| crate::features::flags::host_devices_enabled(prefs, cx))
-        {
+        if !crate::features::flags::personal_computers_available(cx) {
             return groups;
         }
         let (Some(catalog), Some(sessions), Some(account)) = (
-            crate::features::hosts::current(cx),
+            crate::features::computers::current(cx),
             self.sessions.as_ref().and_then(WeakEntity::upgrade),
             crate::app::cloud_authority::account_key(cx),
         ) else {
@@ -1575,7 +1571,9 @@ impl AgentBenchLauncher {
                 s.close_place_menu(slot, cx);
                 cx.emit(LauncherEvent::AddCloudFolder);
             }));
-        cloud_list = cloud_list.child(add_cloud_row);
+        if crate::features::flags::cloud_setup_visible(cx) {
+            cloud_list = cloud_list.child(add_cloud_row);
+        }
         cloud_group = cloud_group.child(cloud_list);
         cloud_group
     }

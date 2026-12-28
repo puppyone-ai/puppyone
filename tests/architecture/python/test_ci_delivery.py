@@ -21,8 +21,8 @@ with patch.object(sys, 'path', [str(ci_plan.ROOT / 'tests/smoke/installation/win
 class Delivery(unittest.TestCase):
     def test_desktop_matrix_retains_every_required_check_and_records_only_light(self):
         path = 'desktop/app/src/features/settings/main/view.rs'
-        for files in ([path], [path, 'host/src/lib.rs'], ['unowned'], [], None,
-                      [path.replace('view', 'updater')], ['tests/regression/chat/host.rs']):
+        for files in ([path], [path, 'server/app/src/lib.rs'], ['unowned'], [], None,
+                      [path.replace('view', 'updater')], ['tests/regression/chat/server.rs']):
             plan = ci_plan.plan('push', 'qubits', files, full=True)
             self.assertEqual(plan['installer'], 'light')
             for key in ci_sections.MATRIX:
@@ -38,7 +38,7 @@ class Delivery(unittest.TestCase):
                               ('workflow_dispatch', 'qubits')]:
             plan = ci_plan.plan(event, branch, [path], full=True)
             self.assertEqual(plan['installer'], 'light')
-            self.assertTrue(plan['host'])
+            self.assertTrue(plan['server'])
             self.assertEqual(plan['diagnostics'], event in ('schedule', 'workflow_dispatch'))
             self.assertFalse(plan['quick'])
             if event == 'pull_request':
@@ -46,7 +46,7 @@ class Delivery(unittest.TestCase):
 
     def test_conditional_platform_cannot_disappear_at_promotion(self):
         proof = ci_sections.matrix_evidence(ci_plan.plan('push', 'qubits', ['README.md'], full=True))
-        for files in (['core/contracts/foo.rs'], ['tools/release/targets/linux.py'], None):
+        for files in (['shared/rust/contracts/foo.rs'], ['tools/release/targets/linux.py'], None):
             with patch('ci_plan.changed_files', return_value=files), self.assertRaises(ValueError):
                 ci_sections.verify_scope(proof, 'a'*40, 'b'*40)
 
@@ -192,9 +192,9 @@ class Delivery(unittest.TestCase):
             binary = folder / 'target/package/release/puppy-one-rust'
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b'compiled')
-            cli = binary.with_name('computer')
+            cli = binary.with_name('puppyone')
             cli.write_bytes(b'CLI')
-            self.assertIn('release/computer.exe', ci_components.payload_files('app', True))
+            self.assertIn('release/puppyone.exe', ci_components.payload_files('app', True))
             out = folder / 'out'
             env = dict(GITHUB_SHA='a'*40, GITHUB_REF='refs/tags/v0.6.2', GITHUB_EVENT_NAME='workflow_dispatch',
                        GITHUB_RUN_NUMBER='10', COMPONENT_TIMESTAMP='2026-12-18T10:00:00.000Z',
@@ -217,7 +217,7 @@ class Delivery(unittest.TestCase):
                     with patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
                         ci_components.component('app', False)
                 self.assertEqual(cli.read_bytes(), b'CLI')
-                (folder / 'stable-app/release/computer').write_bytes(b'changed')
+                (folder / 'stable-app/release/puppyone').write_bytes(b'changed')
                 with self.assertRaises(ValueError):
                     ci_components.component('app', False)
                 cargo.assert_called_once()
@@ -266,6 +266,7 @@ class Delivery(unittest.TestCase):
                     (out / f'puppyone-{cmd[-1].stem}-x64-setup.exe').write_bytes(b'fixture')
                 else:
                     self.assertEqual(cmd[0].name, 'csc.exe')
+                    Path(next(p[5:] for p in cmd if str(p).startswith("/out:"))).write_bytes(b"fixture")
             with patch.object(light_nsis.subprocess, 'run', side_effect=simulate):
                 light_nsis.prepare(root, out)
             self.assertEqual(sign.call_count, 4)
@@ -287,7 +288,7 @@ class Delivery(unittest.TestCase):
         self.assertEqual(ci_audit.summarize({}, [job], 'now', 'url')['status'], 'BLOCKED')
 
     def test_snapshot_reaches_every_child_checkout(self):
-        for name in ('mobile-tests', 'mobile-ios', 'mobile-android', 'host-tests', 'rust-editor-gates',
+        for name in ('mobile-tests', 'mobile-ios', 'mobile-android', 'server-tests', 'rust-editor-gates',
                      'rust-cross-platform'):
             workflow = (ci_plan.ROOT / '.github/workflows' / (name + '.yml')).read_text()
             self.assertNotIn('  schedule:', workflow)

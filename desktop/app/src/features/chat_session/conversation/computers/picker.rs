@@ -3,7 +3,7 @@
 use super::{DraftComputer, Pick, rows};
 use crate::agent::contract::session_port::ChatComputer;
 use crate::features::chat_session::AgentTheme;
-use crate::features::{flags, hosts};
+use crate::features::{computers, flags};
 use crate::localization::t;
 use crate::theme;
 use crate::ui::components::{ComputerMark, Icon, peer_identity};
@@ -13,9 +13,9 @@ use gpui_kit::base::{POPUP_PRIORITY, h_flex, v_flex};
 use gpui_kit::component::Sizable as _;
 
 fn empty_message(local: bool, filtered: bool, cx: &App) -> &'static str {
-    if !local || !flags::host_devices_available(cx) {
+    if !local || !flags::personal_computers_available(cx) {
         t("agent.computer.localOnly")
-    } else if let Some(key) = hosts::catalog_notice(cx) {
+    } else if let Some(key) = computers::catalog_notice(cx) {
         t(key)
     } else if filtered {
         t("agent.computer.noMatch")
@@ -141,7 +141,7 @@ impl DraftComputer {
                     folders.push((i, folder));
                 }
                 if !folder.id.starts_with("device:")
-                    && let Some(root) = hosts::AttachmentRoot::capture(&peer.id, &folder.id, cx)
+                    && let Some(root) = computers::AttachmentRoot::capture(&peer.id, &folder.id, cx)
                 {
                     entries.push((folders.len(), Pick::Browse(root)));
                     folders.push((i, folder));
@@ -511,7 +511,7 @@ impl ComputerBar {
             return None;
         }
         let peers = rows(cx);
-        let account = hosts::saved_account_key(cx);
+        let account = computers::saved_account_key(cx);
         // Keep the prompt, permission and model in place even with many computers.
         let mut bar = h_flex()
             .id("chat-computers")

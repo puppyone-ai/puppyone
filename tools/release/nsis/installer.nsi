@@ -41,10 +41,33 @@ Function un.StopInstalledProcesses
   done:
 FunctionEnd
 
+!macro CliPath Action
+  InitPluginsDir
+  File /oname=$PLUGINSDIR\cli-path.ps1 "${CLI_PATH_SCRIPT}"
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "$PLUGINSDIR\cli-path.ps1" ${Action} "$INSTDIR" "${PRODUCT_ID}"'
+  Pop $0
+  Pop $1
+  ${If} $0 == 0
+    SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=2000
+  ${Else}
+    DetailPrint "PuppyOne CLI PATH ${Action} failed ($0): $1"
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Could not update your PATH. CLI location: $INSTDIR\puppyone.exe" /SD IDOK
+  ${EndIf}
+!macroend
+
 Section "Install"
   Call StopInstalledProcesses
   SetOutPath "$INSTDIR"
+  ; An in-place upgrade must not keep an old embedded SDK.
+  Delete "$INSTDIR\native-ui-sdk.tar.gz"
+  Delete "$INSTDIR\native-ui-sdk.parts"
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_ID}" "InstallLocation"
+  ${If} $0 == $INSTDIR
+    Delete "$INSTDIR\computer.exe"
+  ${EndIf}
   File /r "${STAGE_DIR}\*.*"
+
+  !insertmacro CliPath Install
 
   ; Create uninstaller
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -84,6 +107,7 @@ SectionEnd
 
 Section "Uninstall"
   Call un.StopInstalledProcesses
+  !insertmacro CliPath Remove
   Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
   Delete "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk"
   RMDir "$SMPROGRAMS\${PRODUCT_NAME}"

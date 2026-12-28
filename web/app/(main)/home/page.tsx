@@ -1,5 +1,6 @@
 'use client';
 
+import { useProjectMutations } from '@/lib/hooks/useDirectory';
 import React, {
   useCallback,
   useEffect,
@@ -8,22 +9,23 @@ import React, {
   useState,
 } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { refreshProjects, useProjects } from '@/lib/hooks/useData';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+import { useProjects } from '@/lib/hooks/useData';
+import { useAuth } from '@/contexts/AccountProvider';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import {
   DashboardLoadError,
   DashboardLoadingSkeleton,
   DashboardView,
 } from '@/components/dashboard/DashboardView';
-import { useOnboarding } from '@/lib/hooks/useOnboarding';
+import { useOnboarding } from '@/contexts/OnboardingContext.tsx';
 import { nextUntitledProjectName } from '@/lib/projectNames';
-import { createProject } from '@/lib/projectsApi';
+import { createProject } from '@/client/application/projects/catalog';
 import { getLastProjectId, rememberLastProject } from '@/lib/lastProject';
 
 function DashboardPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { refreshProjects } = useProjectMutations();
   const { isAuthReady } = useAuth();
   const {
     orgs,
@@ -97,7 +99,7 @@ function DashboardPageContent() {
           (error instanceof Error ? error.message : 'Unknown error')
       );
     }
-  }, [completeStep, currentOrg?.id, projects, router]);
+  }, [refreshProjects, completeStep, currentOrg?.id, projects, router]);
 
   // Handle ?create=true query param
   useEffect(() => {

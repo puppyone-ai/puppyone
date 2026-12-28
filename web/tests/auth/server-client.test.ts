@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import { createBrowserClient } from '@supabase/ssr';
-import { createAuthServerClient } from '@/features/auth/supabase/server-client';
+import { createAuthServerClient } from '@/app/auth/_shared/serverClient';
 
 afterEach(() => vi.unstubAllEnvs());
 

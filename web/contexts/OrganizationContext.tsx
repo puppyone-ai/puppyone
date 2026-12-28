@@ -1,14 +1,15 @@
 'use client';
 
+import { accountEnvironment } from '@/client/application/preferences';
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import useSWR from 'swr';
 import {
   getOrganizations,
   getMembers,
   type OrganizationInfo,
   type OrgMember,
-} from '@/lib/organizationsApi';
-import { useAuth } from '@/contexts/SupabaseAuthProvider';
+} from '@/client/application/projects/organizations';
+import { useDirectory, useWithdrawDirectories } from '@/lib/hooks/useDirectory';
+import { useAuth } from '@/contexts/AccountProvider';
 
 interface OrganizationContextValue {
   orgs: OrganizationInfo[];
@@ -33,21 +34,28 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
   const [selection, setSelection] = useState<{ userId: string; orgId: string } | null>(null);
 
   const {
-    data: orgs = EMPTY_ORGS,
+    data: published, rejected,
     isLoading: isOrgsLoading,
     error: orgsError,
     mutate: mutateOrgs,
-  } = useSWR(
+  } = useDirectory(
     session && userId ? ['organizations', userId] : null,
     () => getOrganizations(),
-    { dedupingInterval: 30000, revalidateOnFocus: false }
   );
+
+  const orgs = published ?? EMPTY_ORGS;
+  const withdraw = useWithdrawDirectories();
+  useEffect(() => {
+    // Only a complete membership result or a definitive rejection revokes
+    // a catalog. A transient failure keeps the last confirmed memberships.
+    if (userId && (published || rejected)) withdraw(userId, new Set(orgs.map(org => org.id)));
+  }, [orgs, published, rejected, userId, withdraw]);
 
   // Select in the render that receives the list, not one effect/render later.
   // Stored preferences are hints only and must belong to the authorized list.
   // localStorage is partitioned by web origin. Also separate API environments
   // when a single local frontend is pointed at different backends.
-  const environment = process.env.NEXT_PUBLIC_API_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
+  const environment = accountEnvironment();
   const storageKey = `puppyone_current_org:${environment ? environment + ':' : ''}${userId}`;
   let stored: string | null = null;
   try {
@@ -99,10 +107,9 @@ export function useOrganization({ includeMembers = false } = {}) {
   const orgId = ctx?.currentOrg?.id;
   // Only Team / member management needs the member directory. Merely mounting
   // the workspace must not enumerate every member (and their profile lookups).
-  const { data: members = EMPTY_MEMBERS, isLoading, error, mutate } = useSWR(
+  const { data: members = EMPTY_MEMBERS, isLoading, error, mutate } = useDirectory(
     includeMembers && userId && orgId ? ['org-members', userId, orgId] : null,
     () => getMembers(orgId!),
-    { dedupingInterval: 30000, revalidateOnFocus: false },
   );
   const refreshMembers = useCallback(async () => { await mutate(); }, [mutate]);
   if (!ctx) {

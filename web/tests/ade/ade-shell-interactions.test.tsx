@@ -1,7 +1,8 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { mocks, host, mockPersonalComputers } from './shellFixtures';
+import { render } from './renderWithDeployment';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 import {
   getWorkspacePreferences,
@@ -76,7 +77,7 @@ async function checkEarlyDraft() {
   host.connect.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
   const { container } = render(<AdeWorkspaceShell />);
   await waitFor(() => expect(host.connect).toHaveBeenCalledTimes(1));
-  expect(container.querySelector('.po-host-skeleton[data-kind="chat"]')).toBeTruthy();
+  expect(container.querySelector('.po-server-skeleton[data-kind="chat"]')).toBeTruthy();
   fireEvent.click(container.querySelector('.ade-chosen-header [aria-label="New chat"]')!);
   const input = container.querySelector('textarea')!;
   expect(document.activeElement).toBe(input);
@@ -171,13 +172,13 @@ function checkOfflineComputer() {
     expect(notice.querySelector('svg')?.getAttribute('width')).toBe('44');
     expect(notice.querySelector('button')).toBeNull();
     expect(container.querySelector('.ade-chosen-header button:disabled')).toBeTruthy();
-    expect(container.querySelector('.po-host-presence')?.textContent).toBe('Offline');
+    expect(container.querySelector('.po-server-presence')?.textContent).toBe('Offline');
     fireEvent.keyDown(window, { key: 'n', altKey: true });
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
     expect(container.querySelector('.ade-space-row, .ade-sidebar-search, textarea')).toBeNull();
     act(() => setAdeLanguage('zh'));
     expect(screen.getByText('Mac 已离线')).toBeTruthy();
-    expect(container.querySelector('.po-host-presence')?.textContent).toBe('离线');
+    expect(container.querySelector('.po-server-presence')?.textContent).toBe('离线');
     expect(host.connect).toHaveBeenCalledTimes(1);
   });
 
@@ -203,8 +204,8 @@ function checkOfflineComputer() {
     await refresh(false);
     expect(screen.getByText('Ding is offline')).toBeTruthy();
     expect(screen.getByText('Offline · Last online 2 hours ago')).toBeTruthy();
-    expect(container.querySelector('.po-host-path')?.textContent).toBe('SharedFiles only');
-    expect(container.querySelector('.po-host-unavailable')?.textContent).toBe('DingFiles');
+    expect(container.querySelector('.po-server-path')?.textContent).toBe('SharedFiles only');
+    expect(container.querySelector('.po-server-unavailable')?.textContent).toBe('DingFiles');
     expect(screen.getByText('Older chat').closest('[aria-disabled=true]')).toBeTruthy();
     expect(screen.queryByText('Existing response')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Search files' })).toBeNull();
@@ -220,7 +221,7 @@ function checkOfflineComputer() {
     await screen.findByText('Existing response');
     expect(screen.getByRole('button', { name: 'Older chat' }).getAttribute('aria-pressed')).toBe('true');
     expect(container.querySelector('textarea')?.value).toBe('');
-    expect(container.querySelector('.po-host-presence, .po-host-notice, .po-host-unavailable')).toBeNull();
+    expect(container.querySelector('.po-server-presence, .po-server-notice, .po-server-unavailable')).toBeNull();
     expect(host.connect).toHaveBeenCalledTimes(3);
   });
 
@@ -229,8 +230,8 @@ function checkOfflineComputer() {
     host.connect.mockRejectedValueOnce(new Error('failed'));
     const { container } = render(<AdeWorkspaceShell />);
     const retry = await screen.findByRole('button', { name: 'Retry' });
-    expect(container.querySelector('.po-host-notice strong')?.textContent).toBe('Ding');
-    expect(container.querySelector('.po-host-presence')).toBeNull();
+    expect(container.querySelector('.po-server-notice strong')?.textContent).toBe('Ding');
+    expect(container.querySelector('.po-server-presence')).toBeNull();
     fireEvent.click(retry);
     await screen.findByText('Existing response');
     expect(host.connect).toHaveBeenCalledTimes(2);
@@ -445,7 +446,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
     expect(host.files).not.toHaveBeenCalled();
     await checkPersonalDrawer(container);
     expect(composer.value).toBe('Unsent');
-    await act(async () => host.connect.mock.calls[0][3].abort());
+    await act(async () => host.connect.mock.calls[0][2].abort());
     await waitFor(() => expect(host.connect).toHaveBeenCalledTimes(2));
     expect(container.querySelector('textarea')).toBe(composer);
     expect(composer.value).toBe('Unsent');
@@ -569,7 +570,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
   it('loads files cleanly via published fallback on live 500 without retrying agent-config in a loop', async () => {
     setLeftSidebarLayout('default');
     mocks.apiRaw.mockImplementation(async (endpoint: string) => {
-      if (endpoint.includes('/api/v1/agent-config/')) {
+      if (endpoint.includes('/api/v1/agent-config?')) {
         return { code: 0, data: [{ id: 'agent-default', is_default: true }] };
       }
       if (endpoint.includes('/host/sessions')) {
@@ -649,7 +650,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
 
     // Agent config was fetched exactly ONCE (zero retry loop!)
     const agentConfigCalls = mocks.apiRaw.mock.calls.filter(c =>
-      String(c[0]).includes('/api/v1/agent-config/'),
+      String(c[0]).includes('/api/v1/agent-config?'),
     );
     expect(agentConfigCalls).toHaveLength(1);
 

@@ -2,9 +2,8 @@
 
 import React, { createContext, useContext, useState, useCallback, useEffect, type ReactNode } from 'react';
 import { type SavedAgent, type AgentType, type TriggerType, type TriggerConfig, type ExternalConfig } from '@/components/AgentRail';
-import { post, get, put, del } from '@/lib/apiClient';
-import { bootstrapSynchronizeBindings } from '@/lib/synchronizeApi';
-import { stat } from '@/lib/contentTreeApi';
+import { agentConfigurations } from '@/client/application/agentConfigurations';
+import { stat } from '@/client/application/repository/published';
 
 /**
  * Sidebar state machine:
@@ -96,9 +95,6 @@ interface AgentContextValue {
   draftCapabilities: Set<string>;
   draftResources: AccessResource[];
   
-  // Sync frequency mode
-  draftSyncMode: 'manual' | 'scheduled';
-  setDraftSyncMode: (mode: 'manual' | 'scheduled') => void;
 
   // Schedule Agent draft 状态
   draftTriggerType: TriggerType;
@@ -119,21 +115,10 @@ interface AgentContextValue {
   updateAgentResources: (agentId: string, resources: AccessResource[]) => Promise<void>;
   
   openSetting: () => void;
-  openSyncSetting: (provider: string, preBindResource?: AccessResource) => void;
-  pendingSyncProvider: string | null;
   editAgent: (agentId: string) => void;
   editingAgentId: string | null;
   cancelSetting: () => void;
   deployAgent: (name: string, icon: string) => Promise<string | null>;
-  deploySyncEndpoint: (params: {
-    provider: string;
-    direction: string;
-    config?: Record<string, unknown>;
-    credentialsRef?: string;
-    syncMode?: 'manual' | 'scheduled';
-    trigger?: { type: string; schedule?: string; timezone?: string };
-    uiMode?: 'sidebar' | 'inline';
-  }) => Promise<void>;
   setDraftType: (type: AgentType) => void;
   toggleDraftCapability: (id: string) => void;
   
@@ -153,12 +138,6 @@ interface AgentContextValue {
   // Runtime Actions
   toggleCapability: (id: string) => void;
   
-  // Sync sidebar
-  selectedSyncId: string | null;
-  selectedSyncNodeId: string | null;
-  hoveredSyncNodeId: string | null;
-  setHoveredSyncNodeId: (nodeId: string | null) => void;
-  selectSync: (syncId: string | null, nodeId?: string | null) => void;
 
   setSelectedCapabilities: (caps: Set<string>) => void;
 }
@@ -185,8 +164,6 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
   const [draftResources, setDraftResources] = useState<AccessResource[]>([]);
   const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
   
-  // Sync frequency mode
-  const [draftSyncMode, setDraftSyncMode] = useState<'manual' | 'scheduled'>('manual');
 
   // Schedule Agent 新增 draft 状态
   const [draftTriggerType, setDraftTriggerType] = useState<TriggerType>('manual');
@@ -195,9 +172,6 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
   const [draftTaskNodeId, setDraftTaskNodeId] = useState<string | null>(null);
   const [draftExternalConfig, setDraftExternalConfig] = useState<ExternalConfig | null>(null);
   
-  // Sync sidebar state
-  const [selectedSyncId, setSelectedSyncId] = useState<string | null>(null);
-  const [pendingSyncProvider, setPendingSyncProvider] = useState<string | null>(null);
 
   // Runtime State (for Deployed/Playground Mode)
   const [selectedCapabilities, setSelectedCapabilities] = useState<Set<string>>(new Set());
@@ -213,7 +187,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
     }
 
     try {
-      const agents = await get<Array<{
+      const agents = await agentConfigurations.list<Array<{
         id: string;
         name: string;
         icon: string;
@@ -235,7 +209,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
           node_name?: string;
           node_type?: string;
         }>;
-      }>>(`/api/v1/agent-config/?project_id=${projectId}`);
+      }>>(projectId);
 
       const hasInlineNodeInfo = agents.every(a =>
         (a.bash_accesses || []).every(b => b.node_name !== undefined)
@@ -311,7 +285,6 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
   // Select agent — callable from ANY state → always goes to deployed
   const selectAgent = useCallback((agentId: string | null) => {
     setEditingAgentId(null);
-    setSelectedSyncId(null);
 
     if (!agentId) {
       setCurrentAgentId(null);
@@ -325,23 +298,6 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
     setSelectedCapabilities(new Set(agent?.capabilities ?? []));
     setSidebarMode('deployed');
   }, [savedAgents]);
-
-  const [selectedSyncNodeId, setSelectedSyncNodeId] = useState<string | null>(null);
-  const [hoveredSyncNodeId, setHoveredSyncNodeId] = useState<string | null>(null);
-
-  const selectSync = useCallback((syncId: string | null, nodeId?: string | null) => {
-    setEditingAgentId(null);
-    if (!syncId) {
-      setSelectedSyncId(null);
-      setSelectedSyncNodeId(null);
-      setSidebarMode('closed');
-      return;
-    }
-    setCurrentAgentId(null);
-    setSelectedSyncId(syncId);
-    setSelectedSyncNodeId(nodeId ?? null);
-    setSidebarMode('deployed');
-  }, []);
 
   const resetDraftState = useCallback(() => {
     setEditingAgentId(null);
@@ -358,16 +314,6 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
   // Create new access — callable from ANY state
   const openSetting = useCallback(() => {
     resetDraftState();
-    setPendingSyncProvider(null);
-    setSidebarMode('setting');
-  }, [resetDraftState]);
-
-  const openSyncSetting = useCallback((provider: string, preBindResource?: AccessResource) => {
-    resetDraftState();
-    if (preBindResource) {
-      setDraftResources([preBindResource]);
-    }
-    setPendingSyncProvider(provider);
     setSidebarMode('setting');
   }, [resetDraftState]);
 
@@ -394,7 +340,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
       } else {
         // 尝试从后端加载
         try {
-          const data = await get<{
+          const data = await agentConfigurations.details<{
             id: string;
             name: string;
             icon: string;
@@ -404,7 +350,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
               path: string;
               readonly: boolean;
             }>;
-          }>(`/api/v1/agent-config/${agentId}`);
+          }>(agentId);
           
           const bashAccesses = data.bash_accesses || [];
           
@@ -440,7 +386,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
       let agentId: string;
 
       if (editingAgentId) {
-        await put<unknown>(`/api/v1/agent-config/${editingAgentId}`, {
+        await agentConfigurations.save(editingAgentId, {
           name,
           icon,
           type: draftType,
@@ -450,7 +396,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
           task_path: draftTaskNodeId,
           external_config: draftExternalConfig,
         });
-        await put<unknown>(`/api/v1/agent-config/${editingAgentId}/bash`, bashAccesses);
+        await agentConfigurations.configureShell(editingAgentId, bashAccesses);
         agentId = editingAgentId;
         
         // 更新本地 state
@@ -476,7 +422,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
         if (!projectId) {
           throw new Error('projectId is required to create agent');
         }
-        const response = await post<{
+        const response = await agentConfigurations.create<{
           id: string;
           name: string;
           icon: string;
@@ -488,7 +434,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
           task_path?: string;
           external_config?: ExternalConfig;
           bash_accesses: Array<{ id: string; path: string }>;
-        }>('/api/v1/agent-config/', {
+        }>({
           name,
           icon,
           type: draftType,
@@ -536,80 +482,6 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
     }
   }, [draftType, draftCapabilities, draftResources, editingAgentId, draftTriggerType, draftTriggerConfig, draftTaskContent, draftTaskNodeId, draftExternalConfig, projectId]);
 
-  // Deploy a sync endpoint (creates a sync record, NOT an agent)
-  const deploySyncEndpoint = useCallback(async (params: {
-    provider: string;
-    direction: string;
-    config?: Record<string, unknown>;
-    credentialsRef?: string;
-    syncMode?: 'manual' | 'scheduled';
-    trigger?: { type: string; schedule?: string; timezone?: string };
-    uiMode?: 'sidebar' | 'inline';
-  }) => {
-    if (!projectId) {
-      throw new Error('projectId is required to create sync endpoint');
-    }
-    const targetNode = draftResources[0];
-    if (!targetNode) {
-      throw new Error('target node is required');
-    }
-
-    try {
-      let syncId: string | null = null;
-      let nodePath: string = targetNode.path;
-
-      if (params.provider === 'mcp') {
-        const result = await post<{ id: string }>('/api/v1/mcp-endpoints', {
-          project_id: projectId,
-          path: nodePath,
-          name: (params.config?.name as string) || 'MCP Endpoint',
-          description: (params.config?.description as string) || null,
-          accesses: [{ path: nodePath, json_path: '', readonly: false }],
-        });
-        syncId = result.id || null;
-      } else if (params.provider === 'sandbox') {
-        const result = await post<{ id: string }>('/api/v1/sandbox-endpoints', {
-          project_id: projectId,
-          path: nodePath,
-          name: (params.config?.name as string) || 'Sandbox',
-          description: (params.config?.description as string) || null,
-          mounts: [{ path: nodePath, mount_path: '/workspace', permissions: { read: true, write: true, exec: false } }],
-        });
-        syncId = result.id || null;
-      } else {
-        const triggerPayload = params.syncMode === 'scheduled' && params.trigger
-          ? { type: 'scheduled', schedule: params.trigger.schedule, timezone: params.trigger.timezone }
-          : params.syncMode === 'manual'
-            ? { type: 'manual' }
-            : undefined;
-
-        await bootstrapSynchronizeBindings({
-          project_id: projectId,
-          provider: params.provider,
-          config: params.config || {},
-          target_path: nodePath,
-          credentials_ref: params.credentialsRef,
-          direction: params.direction,
-          conflict_strategy: 'three_way_merge',
-          sync_mode: params.syncMode || 'manual',
-          trigger: triggerPayload,
-        });
-      }
-
-      if (params.uiMode !== 'inline') {
-        if (syncId) {
-          selectSync(syncId, nodePath);
-        }
-        setSidebarMode('deployed');
-      }
-      setDraftResources([]);
-      setEditingAgentId(null);
-    } catch (error: any) {
-      // Rethrow so the caller (SyncConfigPanel) can show inline UI
-      throw error;
-    }
-  }, [projectId, draftResources]);
-
   // Legacy saveAgent (maps to deploy with current selected capabilities if possible, or simple save)
   const saveAgent = useCallback((name: string, icon: string, capabilities: string[]) => {
     const newAgent: SavedAgent = {
@@ -629,7 +501,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
   const deleteAgent = useCallback(async (agentId: string) => {
     try {
       // 调用后端 API 删除
-      await del(`/api/v1/agent-config/${agentId}`);
+      await agentConfigurations.remove(agentId);
       
       // 更新前端状态
       setSavedAgents(prev => {
@@ -656,7 +528,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
   const updateAgentInfo = useCallback(async (agentId: string, name: string, icon: string) => {
     try {
       // 调用后端 API 更新
-      await put(`/api/v1/agent-config/${agentId}`, { name, icon });
+      await agentConfigurations.save(agentId, { name, icon });
       
       // 更新前端状态
       setSavedAgents(prev => prev.map(a => 
@@ -679,7 +551,7 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
       }));
       
       // 调用后端 API 更新资源权限
-      await put<unknown>(`/api/v1/agent-config/${agentId}/bash`, bashAccesses);
+      await agentConfigurations.configureShell(agentId, bashAccesses);
       
       // 更新前端状态
       setSavedAgents(prev => prev.map(a => 
@@ -712,8 +584,6 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
   // Close Sidebar (internal — used by cancelSetting workflow)
   const closeSidebar = useCallback(() => {
     setSidebarMode('closed');
-    setSelectedSyncId(null);
-    setSelectedSyncNodeId(null);
   }, []);
 
   // Toggle Draft Capability
@@ -770,9 +640,6 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
         selectedCapabilities,
         refreshAgents,
         
-        // Sync frequency mode
-        draftSyncMode,
-        setDraftSyncMode,
 
         // Schedule Agent draft states
         draftTriggerType,
@@ -781,20 +648,12 @@ export function AgentProvider({ children, projectId }: AgentProviderProps) {
         draftTaskNodeId,
         draftExternalConfig,
         
-        selectedSyncId,
-        selectedSyncNodeId,
-        hoveredSyncNodeId,
-        setHoveredSyncNodeId,
-        selectSync,
         selectAgent,
         openSetting,
-        openSyncSetting,
-        pendingSyncProvider,
         editAgent,
         editingAgentId,
         cancelSetting,
         deployAgent,
-        deploySyncEndpoint,
         saveAgent,
         deleteAgent,
         updateAgentInfo,

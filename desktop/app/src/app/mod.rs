@@ -14,6 +14,7 @@ pub(crate) mod agent_bench;
 mod agent_sidebar;
 mod appearance;
 mod audience;
+pub(crate) mod background;
 mod chrome;
 mod dev;
 pub use chrome::Popover;
@@ -36,7 +37,7 @@ mod file_mode;
 mod file_sheet;
 mod header;
 mod home;
-mod host_sharing;
+mod computer_sharing;
 mod machine_place;
 pub(crate) mod menus;
 mod overview;
@@ -83,7 +84,7 @@ pub struct Shell {
     transfers: Entity<transfer::Transfers>,
     /// First-class Context core: editor area (main canvas in Files view, Context Drawer Preview in Agent view).
     editor: Entity<editor_area::EditorArea>,
-    /// First-class Context core auxiliaries: Git source control, Cloud history, and remote host tools.
+    /// First-class Context core auxiliaries: Git source control, Cloud history, and remote computer tools.
     context: context::ContextTools,
     /// Outer right-column coordinator rendering `FilesRightShell` (Files view) or `ContextDrawer` (Agent view).
     sidebar: Entity<right_sidebar::RightSidebar>,
@@ -149,14 +150,14 @@ impl Shell {
                 .unwrap_or(true)
         });
         crate::features::cloud::account::observe(window, cx, Self::account_changed).detach();
-        let hosts = crate::features::hosts::global(cx);
-        cx.observe_in(&hosts, window, |s, _, window, cx| {
+        let directory = crate::features::computers::global(cx);
+        cx.observe_in(&directory, window, |s, _, window, cx| {
             s.guard_device_binding(window, cx);
             s.restore_device(window, cx);
-            s.sync_host_tools(cx);
+            s.sync_computer_tools(cx);
         })
         .detach();
-        let feed = crate::features::hosts::host_status_feed(cx);
+        let feed = crate::features::computers::server_status_feed(cx);
         cx.observe_in(&feed, window, |s, _, window, cx| {
             s.guard_device_binding(window, cx);
         })
@@ -258,7 +259,7 @@ impl Shell {
                     panes: panes.clone(),
                     sidebar: sidebar.clone(),
                     source_control: context.source_control.clone(),
-                    host_tools: context.host_tools.clone(),
+                    computer_tools: context.computer_tools.clone(),
                     home: home.clone(),
                     cloud: cloud.clone(),
                     editor: editor.clone(),
@@ -320,6 +321,7 @@ impl Shell {
         let bench = s.agent.bench.clone();
         views::install_agent_bench_top_chrome(&bench, &s.chrome, &s.agent.bench_top_state, is_agent, cx);
         cx.observe_in(&bench, window, |s, bench, w, cx| {
+            background::tasks_changed(cx);
             s.gate_editors(w, cx);
             if s.is_agent_view(cx) {
                 let has_header = bench.read(cx).has_top_header();
@@ -726,14 +728,8 @@ impl Render for Shell {
         let folder_notices = if !home && !opening { self.folder_notices(cx) } else { Default::default() };
         let layers = if is_agent {
             let preview_open = self.right_shows(Surface::Preview, cx);
-            let selected = self
-                .prefs
-                .store
-                .read(cx)
-                .state
-                .experimental
-                .workbench_template
-                .clone();
+            let preferences = self.prefs.store.read(cx);
+            let selected = preferences.state.experimental.workbench_template.clone();
             let template = self
                 .agent
                 .template_frame(selected.as_deref(), &frame, window, cx);
