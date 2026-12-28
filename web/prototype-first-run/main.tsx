@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { SWRConfig } from 'swr';
 import { AdeWorkspaceShell } from '@/features/ade/AdeWorkspaceShell';
 
-// ?layout=computer_grid|default|... picks the sidebar layout; ?reset=1 starts as a first visit.
+// ?layout=computer_grid|tree|... picks the sidebar layout; ?reset=1 starts as a first visit.
 const params = new URLSearchParams(location.search);
 if (params.get('reset') === '1') localStorage.clear();
 // With no override, exercise the actual default and saved preferences.

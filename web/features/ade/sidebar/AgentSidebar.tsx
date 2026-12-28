@@ -326,7 +326,7 @@ function SidebarOverlays({
 type SharedLayoutProps = React.ComponentProps<typeof SidebarSectionsLayout>;
 
 /**
- * Default, Sections and Two-line: the list under the "New chat" row. With no
+ * Tree, Sections and Two-line: the list under the "New chat" row. With no
  * computer yet (or while they load) every layout shows its notices here.
  */
 function SidebarScrollBody({
@@ -409,7 +409,6 @@ function SidebarScrollBody({
                 key={row.key}
                 machine={row.machine}
                 isFirst={mIdx === 0}
-                layoutMode="default"
                 {...sharedLayoutProps}
               />
             );
