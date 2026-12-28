@@ -36,7 +36,26 @@ class DesktopFilm extends Film {
     this.col.el.querySelector('.acts').before(note);
   }
 
-  col_wait() {
+  // Browser authentication only replaces the controls on the current scene.
+  // Keep the camera, animation and progress indicator in place.
+  go(step, first) {
+    this.awaitingAuth = false;
+    super.go(step, first);
+  }
+
+  col_computers() {
+    return this.awaitingAuth ? this.authControls() : super.col_computers();
+  }
+
+  col_cloud() {
+    return this.awaitingAuth ? this.authControls() : super.col_cloud();
+  }
+
+  afterAuth() {
+    this.go(this.st.step === 'cloud' ? 'setup' : 'cloud');
+  }
+
+  authControls() {
     const t = T(), auth = this.auth;
     const error = this.refusal || auth?.authError;
     const waiting = !error && !auth?.reopen;
@@ -49,13 +68,17 @@ class DesktopFilm extends Film {
     const s = this.st, t = T();
     if (this.dead || this.submitting) return;
     this.notice('');
+    if (action === 'back' && this.awaitingAuth) {
+      this.awaitingAuth = false;
+      return this.rewrite();
+    }
     if (action === 'sign' || action === 'reopen') {
-      if (s.signed) return this.go(s.step === 'cloud' ? 'setup' : s.from);
+      if (s.signed) return this.afterAuth();
       this.previousError = this.auth?.authError;
       this.refusal = null;
       this.auth = null;
-      if (action === 'reopen') this.rewrite();
-      else super.act('sign');
+      this.awaitingAuth = true;
+      this.rewrite();
       this.started = Date.now();
       post('signIn');
     } else if (action === 'get' || action === 'agent') {
@@ -74,8 +97,6 @@ class DesktopFilm extends Film {
       this.notice(t.checking);
       this.rescanning = true;
       return post('refresh');
-    } else if (action === 'copy') {
-      return post('copy');
     } else if (action === 'create') {
       const f = s.form;
       if (!s.signed) return this.go('cloud');
@@ -116,14 +137,14 @@ class DesktopFilm extends Film {
     // Anchor looping demos to the step. A status poll must not advance the
     // still into the next loop, where the windows have not opened yet.
     const still = { computers: 11.6, cloud: 13 }[this.st.step];
-    const end = still ? this.t0 + still : this.T + (this.st.step === 'wait' ? 14 : 7);
+    const end = still ? this.t0 + still : this.T + 7;
     while (this.T + 0.1 < end && !this.dead) this.frame(this.T + 0.1, true);
     if (!this.dead) this.frame(end);
   }
 
   updateStatus(state, data) {
     const s = this.st;
-    const previous = s.peer, wasSigned = s.signed;
+    const wasSigned = s.signed;
     const changed = JSON.stringify(this.catalog) !== JSON.stringify(state.catalog);
     this.catalog = state.catalog;
     const workspaceChanged = s.workspace?.id !== state.workspace?.id;
@@ -141,8 +162,8 @@ class DesktopFilm extends Film {
       this.rescanning = false;
       if (s.step === 'agents') this.notice(data.scanFailed ? T().failedCheck : T().scanned, true);
     }
-    if (s.step === 'wait') {
-      if (s.signed) this.go(s.from);
+    if (this.awaitingAuth) {
+      if (s.signed) this.afterAuth();
       else {
         // Do not redisplay the previous attempt's error while the broker starts.
         if (data.signing) this.started = 0;
@@ -157,10 +178,7 @@ class DesktopFilm extends Film {
           this.rewrite();
         }
       }
-    } else if (s.step === 'link' && !s.signed) this.go('computers');
-    else if (s.step === 'link' && previous !== s.peer) this.go('link');
-    else if (s.step === 'computers' && wasSigned !== s.signed) this.rewrite();
-    else if (s.step === 'cloud' && wasSigned !== s.signed) this.rewrite();
+    } else if ((s.step === 'computers' || s.step === 'cloud') && wasSigned !== s.signed) this.rewrite();
     else if (s.step === 'setup' && !s.signed) this.go('cloud');
     else if (s.step === 'setup' && workspaceChanged) {
       const input = this.col.el.querySelector('[data-k=mail]');
@@ -178,7 +196,7 @@ class DesktopFilm extends Film {
 let film, state, lastStatus, refreshTimer;
 window.applyStatus = data => {
   const key = JSON.stringify(data);
-  if (lastStatus === key && film?.st.step !== 'wait' && !film?.rescanning) return;
+  if (lastStatus === key && !film?.awaitingAuth && !film?.rescanning) return;
   lastStatus = key;
   const catalog = data.agents.map(a => ({...a, native:a.id, id:a.id==='github-copilot'?'copilot':a.id}));
   const agents = catalog.filter(a=>a.state!=='missing').map(a=>[a.id,a.state]);
@@ -199,11 +217,9 @@ window.introReply = ({event, message}) => {
   film.installPending = false;
   if (event === 'requested') return post('status');
   if (event === 'refused') {
-    if (step !== 'wait') return;
+    if (!film.awaitingAuth) return;
     film.refusal = message || T().refused;
     film.rewrite();
-  } else if (event === 'copied') {
-    if (step === 'link') Film.prototype.act.call(film,'copy');
   } else if (step === 'agents') {
     film.notice(message || T()[event] || T().serviceError, event === 'guide' || event === 'missing');
   } else if (step === 'setup') {
@@ -221,7 +237,7 @@ window.navigateIntro = back => {
     if (!back) film.act('next');
   } else if (film.col?.el.classList.contains('on')) {
     if (back) film.act('back');
-    else if (step !== 'wait' && step !== 'setup') film.col.el.querySelector('.acts .btn')?.click();
+    else if (!film.awaitingAuth && step !== 'setup') film.col.el.querySelector('.acts .btn')?.click();
   }
 };
 
@@ -248,7 +264,6 @@ async function start() {
   });
   film.catalog = state?.catalog || [];
   film.onstep = () => {
-    if (film.st.step === 'link') post('discover');
     if (film.st.step === 'setup') post('prepareCloud');
     if (film.st.step !== 'home') return;
     film.dead = true;

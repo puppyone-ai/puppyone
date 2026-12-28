@@ -77,10 +77,8 @@ enum Message {
     Install { id: String },
     Agent { id: String },
     Refresh,
-    Discover,
     PrepareCloud,
     SignIn,
-    Copy,
     Restart,
 }
 
@@ -343,7 +341,6 @@ pub(in crate::app) fn handle_message(
                 cloud::global_machines(cx).update(cx, |m, cx| m.ensure(true, true, false, cx));
             }
         }
-        Message::Discover => computers::discover(&owner.prefs.store, true, cx),
         Message::Install { id } => intro_install(&id, board, w, cx),
         Message::Agent { id } => {
             if !PRODUCTS.contains(&id.as_str()) {
@@ -389,12 +386,6 @@ pub(in crate::app) fn handle_message(
             } else {
                 reply(&board, "refused", login_error(cx), cx);
             }
-        }
-        Message::Copy => {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                "https://www.puppyone.ai/download".into(),
-            ));
-            reply(&board, "copied", None, cx);
         }
         Message::Restart => (),
     }
