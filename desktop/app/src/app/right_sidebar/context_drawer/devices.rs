@@ -37,7 +37,7 @@ impl Resources {
 
 #[derive(Default)]
 pub(super) struct Devices {
-    // A user-confirmed local shortcut, scoped to this window and account.
+    // A local shortcut after the first video frame, scoped to this window and account.
     // Neither a phone identifier nor proof that Apple is still connected.
     added: bool,
     authority: Option<String>,
@@ -83,7 +83,7 @@ impl ContextDrawer {
         }
     }
 
-    /// A custom header owns its own layout. Never put a local picker on a
+    /// A custom header owns its own layout. Never put local mirroring on a
     /// remote host, the Home overlay, or a hand-authored template.
     pub(in crate::app::right_sidebar) fn two_rows(&self, cx: &App) -> bool {
         let skin = &self.files_browser.read(cx).skin;
@@ -135,19 +135,18 @@ impl ContextDrawer {
         if self.showing_phone() || !self.panes.read(cx).right().open || !self.phone_offered(cx) {
             return;
         }
-        let added = self.has_phone(cx);
-        let preview = cx.new(|cx| iphone::Preview::new(added, cx));
-        cx.subscribe(&preview, |drawer, source, _: &iphone::Confirmed, cx| {
+        let preview = cx.new(iphone::Preview::new);
+        cx.subscribe(&preview, |drawer, source, _: &iphone::FirstFrame, cx| {
             if drawer.devices.preview.as_ref() != Some(&source)
                 || !drawer.phone_offered(cx)
                 || !drawer.panes.read(cx).right().open
                 || drawer.devices.authority != cloud_authority::account_key(cx)
-                || !source.read(cx).can_confirm()
+                || drawer.devices.added
+                || !source.read(cx).has_picture()
             {
                 return;
             }
             drawer.devices.added = true;
-            source.update(cx, |p, cx| p.confirm(cx));
             cx.emit(ContextDrawerEvent::DevicesChanged);
             cx.notify();
         })

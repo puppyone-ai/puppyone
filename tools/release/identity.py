@@ -214,7 +214,7 @@ def info_plist(release, document_types, cli_declaration):
         }],
         'LSApplicationCategoryType': 'public.app-category.productivity',
         'LSMinimumSystemVersion': MINIMUM_SYSTEM_VERSION,
-        'NSScreenCaptureUsageDescription': 'Preview the iPhone Mirroring window you choose on this Mac.',
+        'NSScreenCaptureUsageDescription': 'Find the iPhone Mirroring window on this Mac and show only that window in PuppyOne.',
         'NSHighResolutionCapable': True,
     }
 

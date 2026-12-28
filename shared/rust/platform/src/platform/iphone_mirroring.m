@@ -8,7 +8,7 @@
 static NSString *const appPath = @"/System/Applications/iPhone Mirroring.app";
 static NSString *const appID = @"com.apple.ScreenContinuity";
 // Shared with iphone_mirroring.rs. Capturing describes a window, not the paired device.
-enum { Finding, Permission, Waiting, Capturing, Interrupted, Unavailable, Picking, Busy, WrongWindow };
+enum { Finding, Permission, Waiting, Capturing, Interrupted, Unavailable, Opening, Busy, Ambiguous };
 
 bool po_iphone_available(void) {
     if (![NSThread isMainThread]) return false;
@@ -18,20 +18,31 @@ bool po_iphone_available(void) {
     return false;
 }
 
-void po_iphone_activate(void) {
-    if (!po_iphone_available()) return;
+// Clicking the picture explicitly hands input to the Apple app. Connecting
+// uses the same system path without requesting foreground activation.
+static void openMirror(BOOL foreground, void (^completion)(NSRunningApplication *, NSError *)) {
     NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
-    config.activates = YES;
+    config.activates = foreground;
+    config.createsNewApplicationInstance = NO;
     [NSWorkspace.sharedWorkspace openApplicationAtURL:[NSURL fileURLWithPath:appPath]
-        configuration:config completionHandler:nil];
+        configuration:config completionHandler:completion];
 }
 
-void po_iphone_authorize(void) {
-    if (!po_iphone_available()) return;
-    if (!CGPreflightScreenCaptureAccess() && !CGRequestScreenCaptureAccess()) {
+void po_iphone_activate(void) {
+    if (po_iphone_available()) openMirror(YES, nil);
+}
+
+void po_iphone_open_settings(void) {
+    if (po_iphone_available() && !CGPreflightScreenCaptureAccess()) {
         [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
             @"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]];
     }
+}
+
+static BOOL systemMirror(NSRunningApplication *app) {
+    return app && !app.terminated && app.processIdentifier > 0 &&
+           [app.bundleIdentifier isEqualToString:appID] &&
+           [app.bundleURL.path isEqualToString:appPath];
 }
 
 // Restrict automatic discovery to a single large, on-screen window owned by
@@ -88,7 +99,7 @@ static CGSize sourceSize(NSDictionary *info) {
 }
 
 API_AVAILABLE(macos(15.0))
-@interface POPhoneWindow : NSObject <SCStreamOutput, SCStreamDelegate, SCContentSharingPickerObserver>
+@interface POPhoneWindow : NSObject <SCStreamOutput, SCStreamDelegate>
 @property(nonatomic) NSInteger state;
 @property(nonatomic, strong) NSRunningApplication *app;
 @property(nonatomic, strong) SCStream *stream;
@@ -97,14 +108,19 @@ API_AVAILABLE(macos(15.0))
 @property(nonatomic) CGSize outputSize;
 @property(nonatomic) CGSize requestedSize;
 @property(nonatomic) BOOL resizeScheduled;
-@property(nonatomic) BOOL usesPicker;
+@property(nonatomic) BOOL requestedAccess;
+@property(nonatomic) BOOL requestedOpen;
+@property(nonatomic) BOOL looking;
 @property(nonatomic) NSUInteger attempts;
-@property(nonatomic, strong) SCContentSharingPickerConfiguration *previousConfig;
-@property(nonatomic) BOOL previousActive;
+@property(nonatomic) NSTimeInterval deadline;
+@property(nonatomic) NSTimeInterval replacementDeadline;
+@property(nonatomic) NSUInteger replacements;
+- (BOOL)hasAccess;
+- (void)advance;
 @end
 
-// SCContentSharingPicker is process-scoped. One PuppyOne window may preview
-// the system mirror at a time. Closing it releases the slot synchronously.
+// The Apple mirror is shared by this process. Release the slot synchronously
+// as soon as the drawer closes, including during permission or launch.
 static __weak POPhoneWindow *owner API_AVAILABLE(macos(15.0));
 
 @implementation POPhoneWindow
@@ -120,13 +136,6 @@ static __weak POPhoneWindow *owner API_AVAILABLE(macos(15.0));
     [self clear];
     _state = state;
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
-    if (_usesPicker) {
-        SCContentSharingPicker *picker = SCContentSharingPicker.sharedPicker;
-        [picker removeObserver:self];
-        picker.defaultConfiguration = _previousConfig;
-        picker.active = _previousActive;
-        _usesPicker = NO;
-    }
     if (owner == self) owner = nil;
     [old stopCaptureWithCompletionHandler:nil];
 }
@@ -147,9 +156,32 @@ static __weak POPhoneWindow *owner API_AVAILABLE(macos(15.0));
     [self endStream:stream];
 }
 
+- (void)windowDisappeared:(SCStream *)stream {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self windowDisappeared:stream]; });
+        return;
+    }
+    if (_closed || !stream || _stream != stream) return;
+    // Apple can replace the initial setup window with the phone window.
+    // Follow only the same live process, without reopening or asking for
+    // access again. An explicit stream stop, user exit or sleep is terminal.
+    if (!systemMirror(_app) || _app.hidden || ![self hasAccess] || _replacements >= 3) {
+        [self stop:Interrupted];
+        return;
+    }
+    _stream = nil;
+    [self clear];
+    _resizeScheduled = NO;
+    _state = Finding;
+    _attempts = 0;
+    _requestedOpen = YES;
+    _replacements++;
+    _replacementDeadline = NSProcessInfo.processInfo.systemUptime + 12.;
+    [stream stopCaptureWithCompletionHandler:nil];
+}
+
 - (void)streamDidBecomeInactive:(SCStream *)stream {
-    // The app may stay open after its last shared window closes.
-    [self endStream:stream];
+    [self windowDisappeared:stream];
 }
 
 // Rotation, moving between displays, and changing the Apple window size can
@@ -159,11 +191,12 @@ static __weak POPhoneWindow *owner API_AVAILABLE(macos(15.0));
     _requestedSize = size;
     if (_resizeScheduled || CGSizeEqualToSize(size, _outputSize)) return;
     _resizeScheduled = YES;
+    __weak SCStream *origin = _stream;
     __weak POPhoneWindow *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150*NSEC_PER_MSEC),
                    dispatch_get_main_queue(), ^{
         POPhoneWindow *session = weakSelf;
-        if (!session || session.closed) return;
+        if (!session || session.closed || !origin || session.stream != origin) return;
         CGSize target = session.requestedSize;
         if (CGSizeEqualToSize(target, session.outputSize)) {
             session.resizeScheduled = NO;
@@ -206,8 +239,9 @@ static __weak POPhoneWindow *owner API_AVAILABLE(macos(15.0));
 }
 
 - (void)capture:(SCContentFilter *)filter window:(SCWindow *)window {
-    if (_closed || _stream || _app.terminated || !eligibleWindow(window, _app.processIdentifier)) {
-        [self stop:WrongWindow];
+    if (_closed) return;
+    if (_stream || !systemMirror(_app) || !eligibleWindow(window, _app.processIdentifier)) {
+        [self stop:Unavailable];
         return;
     }
     _state = Finding;
@@ -224,118 +258,160 @@ static __weak POPhoneWindow *owner API_AVAILABLE(macos(15.0));
         return;
     }
     _stream = stream;
+    _replacementDeadline = 0;
     [stream startCaptureWithCompletionHandler:^(NSError *error) {
         if (error) dispatch_async(dispatch_get_main_queue(), ^{
             if (self.stream == stream) [self stop:Interrupted];
         });
     }];
     __weak POPhoneWindow *weakSelf = self;
+    __weak SCStream *origin = stream;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         POPhoneWindow *session = weakSelf;
-        if (session && session.state == Finding) [session stop:Interrupted];
+        if (session && origin && session.stream == origin && session.state == Finding)
+            [session stop:Interrupted];
     });
 }
 
+// These narrow system calls also let the delegate tests exercise the
+// production state machine without invoking TCC or opening another app.
+- (BOOL)hasAccess { return CGPreflightScreenCaptureAccess(); }
+- (void)requestAccess { CGRequestScreenCaptureAccess(); }
+- (NSArray<NSRunningApplication *> *)runningMirrors {
+    return [NSRunningApplication runningApplicationsWithBundleIdentifier:appID];
+}
+
+- (void)didOpen:(NSRunningApplication *)app {
+    if (_closed || _state != Opening) return;
+    if (!systemMirror(app) || (_app && app.processIdentifier != _app.processIdentifier)) {
+        [self stop:Unavailable];
+        return;
+    }
+    _app = app;
+    if (app.hidden) [app unhide];
+    _state = Finding;
+    _attempts = 0;
+    [self advance];
+}
+
+- (void)launch {
+    __weak POPhoneWindow *weakSelf = self;
+    openMirror(NO, ^(NSRunningApplication *app, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf didOpen:error ? nil : app]; });
+    });
+}
+
+- (void)openOnce {
+    if (_closed || _requestedOpen) return;
+    _requestedOpen = YES;
+    _state = Opening;
+    _deadline = NSProcessInfo.processInfo.systemUptime + 15.;
+    [self launch];
+}
+
+- (void)streamWindow:(SCWindow *)window {
+    [self capture:[[SCContentFilter alloc] initWithDesktopIndependentWindow:window] window:window];
+}
+
+- (void)didFind:(NSArray<SCWindow *> *)windows error:(NSError *)error {
+    if (_closed || !_looking || _stream) return;
+    _looking = NO;
+    if (!systemMirror(_app) || (_replacementDeadline &&
+            (NSProcessInfo.processInfo.systemUptime >= _replacementDeadline ||
+             _app.hidden || ![self hasAccess]))) { [self stop:Interrupted]; return; }
+    if (error) {
+        if (![self hasAccess]) {
+            _state = Permission;
+            _requestedAccess = YES;
+        } else {
+            [self stop:Unavailable];
+        }
+        return;
+    }
+    SCWindow *candidate = nil;
+    for (SCWindow *window in windows) {
+        if (!eligibleWindow(window, _app.processIdentifier)) continue;
+        // A sheet or second large Apple window can be transient. Wait for
+        // one unambiguous source, without asking the user to pick a window.
+        if (candidate) { _state = Ambiguous; return; }
+        candidate = window;
+    }
+    if (candidate) { [self streamWindow:candidate]; return; }
+    // A running app may have no open window. Send it one reopen request.
+    if (!_requestedOpen && _attempts >= 2) { [self openOnce]; return; }
+    _state = _attempts >= 8 ? Waiting : Finding;
+}
+
 - (void)findWindow {
-    if (_closed) return;
-    if (_app.terminated) { [self stop:Interrupted]; return; }
+    __weak POPhoneWindow *weakSelf = self;
     [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
         completionHandler:^(SCShareableContent *content, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.closed) return;
-            if (error) {
-                [self stop:CGPreflightScreenCaptureAccess() ? Unavailable : Permission];
-                return;
-            }
-            SCWindow *candidate = nil;
-            for (SCWindow *w in content.windows) {
-                if (!eligibleWindow(w, self.app.processIdentifier)) continue;
-                if (candidate) { [self stop:Waiting]; return; }
-                candidate = w;
-            }
-            if (candidate) {
-                [self capture:[[SCContentFilter alloc] initWithDesktopIndependentWindow:candidate]
-                       window:candidate];
-                return;
-            }
-            if (++self.attempts >= 12) { [self stop:Waiting]; return; }
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC/2),
-                           dispatch_get_main_queue(), ^{ [self findWindow]; });
+            [weakSelf didFind:content.windows error:error];
         });
     }];
 }
 
-- (void)contentSharingPicker:(SCContentSharingPicker *)picker
-         didUpdateWithFilter:(SCContentFilter *)filter forStream:(SCStream *)stream {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.closed || !self.usesPicker) return;
-        // Never allow a running stream to switch to a different source.
-        if (@available(macOS 15.2, *)) {
-            if (!stream && self.state == Picking && filter.style == SCShareableContentStyleWindow &&
-                filter.includedWindows.count == 1) {
-                [self capture:filter window:filter.includedWindows.firstObject];
-                return;
-            }
+// Called only while the user is looking at the phone. Permission changes,
+// launch, new windows and transient ambiguity all resume the same request.
+// No overlapping discovery or automatic restart after a stopped stream.
+- (void)advance {
+    if (_closed) return;
+    if (_stream) {
+        if (_app.terminated || _app.hidden) [self stop:Interrupted];
+        return;
+    }
+    if (_app.terminated || (_replacementDeadline &&
+            (_app.hidden || NSProcessInfo.processInfo.systemUptime >= _replacementDeadline))) {
+        [self stop:Interrupted];
+        return;
+    }
+    if (_state == Opening || _looking) {
+        if (NSProcessInfo.processInfo.systemUptime >= _deadline) [self stop:Unavailable];
+        return;
+    }
+    if (![self hasAccess]) {
+        if (_replacementDeadline) { [self stop:Interrupted]; return; }
+        _state = Permission;
+        if (!_requestedAccess) {
+            _requestedAccess = YES;
+            // Run the system prompt outside the GPUI event handler. Only an
+            // explicit click to connect can reach this code.
+            __weak POPhoneWindow *weakSelf = self;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                POPhoneWindow *session = weakSelf;
+                if (session && !session.closed && session.state == Permission &&
+                    ![session hasAccess]) [session requestAccess];
+            });
         }
-        [self stop:WrongWindow];
-    });
-}
-
-- (void)contentSharingPicker:(SCContentSharingPicker *)picker didCancelForStream:(SCStream *)stream {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self.closed && self.state == Picking) [self stop:Waiting];
-    });
-}
-
-- (void)contentSharingPickerStartDidFailWithError:(NSError *)error {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self.closed && self.state == Picking) [self stop:Unavailable];
-    });
+        return;
+    }
+    if (!_app) {
+        for (NSRunningApplication *app in [self runningMirrors]) {
+            if (!systemMirror(app)) continue;
+            if (_app) { _app = nil; _state = Ambiguous; return; }
+            _app = app;
+        }
+        if (!_app || _app.hidden) { [self openOnce]; return; }
+    }
+    if (_state == Permission) _state = Finding;
+    _looking = YES;
+    _attempts++;
+    _deadline = NSProcessInfo.processInfo.systemUptime + 10.;
+    [self findWindow];
 }
 
 - (void)start {
+    if (_closed) return;
     if (owner) { [self stop:Busy]; return; }
     owner = self;
-    for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:appID]) {
-        if (app.terminated || ![app.bundleURL.path isEqualToString:appPath]) continue;
-        if (_app) { [self stop:Waiting]; return; }
-        _app = app;
-    }
-    if (!_app) { [self stop:Waiting]; return; }
     for (NSNotificationName name in @[NSWorkspaceWillSleepNotification,
                                        NSWorkspaceScreensDidSleepNotification,
                                        NSWorkspaceSessionDidResignActiveNotification]) {
         [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self
                 selector:@selector(pause:) name:name object:nil];
     }
-    if (CGPreflightScreenCaptureAccess()) {
-        __weak POPhoneWindow *weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8*NSEC_PER_SEC),
-                       dispatch_get_main_queue(), ^{
-            POPhoneWindow *session = weakSelf;
-            if (session && !session.closed && !session.stream) [session stop:Waiting];
-        });
-        [self findWindow];
-        return;
-    }
-    if (@available(macOS 15.2, *)) {
-        // Prefer a one-window system grant over requesting all-screen access.
-        // 15.2 added the includedWindows property needed to verify the choice.
-        _state = Picking;
-        _usesPicker = YES;
-        SCContentSharingPicker *picker = SCContentSharingPicker.sharedPicker;
-        _previousConfig = picker.defaultConfiguration;
-        _previousActive = picker.active;
-        SCContentSharingPickerConfiguration *config = [SCContentSharingPickerConfiguration new];
-        config.allowedPickerModes = SCContentSharingPickerModeSingleWindow;
-        config.allowsChangingSelectedContent = NO;
-        picker.defaultConfiguration = config;
-        [picker addObserver:self];
-        picker.active = YES;
-        [picker presentPickerUsingContentStyle:SCShareableContentStyleWindow];
-    } else {
-        [self stop:Permission];
-    }
+    [self advance];
 }
 @end
 
@@ -354,7 +430,7 @@ CVPixelBufferRef po_iphone_poll(void *session, int *state) {
     if (@available(macOS 15.0, *)) {
         POPhoneWindow *s = (__bridge POPhoneWindow *)session;
         if (!s) return NULL;
-        if (!s.closed && (s.app.terminated || s.app.hidden)) [s stop:Interrupted];
+        [s advance];
         *state = (int)s.state;
         CVPixelBufferRef frame = s.pending;
         s.pending = NULL; // transfer exactly one retained buffer to GPUI

@@ -130,10 +130,192 @@ static void checkResizeAndInactivity(void) {
     assert(!s.resizeScheduled);
 }
 
+// Only replace system effects. The real permission, launch, polling, window
+// validation, cancellation and first-frame logic run in the production class.
+@interface TestApplication : NSObject
+@property(nonatomic,copy) NSString *bundleIdentifier;
+@property(nonatomic,copy) NSURL *bundleURL;
+@property(nonatomic) pid_t processIdentifier;
+@property(nonatomic,getter=isTerminated) BOOL terminated;
+@property(nonatomic,getter=isHidden) BOOL hidden;
+@end
+@implementation TestApplication
+- (BOOL)unhide { self.hidden = NO; return YES; }
+@end
+
+@interface TestConnection : POPhoneWindow
+@property(nonatomic) BOOL authorized;
+@property(nonatomic) NSUInteger requests;
+@property(nonatomic) NSUInteger launches;
+@property(nonatomic) NSUInteger queries;
+@property(nonatomic) NSUInteger captures;
+@property(nonatomic,copy) NSArray *running;
+@property(nonatomic) CGWindowID selected;
+@end
+@implementation TestConnection
+- (BOOL)hasAccess { return self.authorized; }
+- (void)requestAccess { self.requests++; }
+- (NSArray *)runningMirrors { return self.running; }
+- (void)launch { self.launches++; }
+- (void)findWindow { self.queries++; }
+- (void)streamWindow:(SCWindow *)window {
+    self.captures++;
+    self.selected = window.windowID;
+    self.replacementDeadline = 0;
+    self.stream = (id)[TestStream new];
+    self.state = Finding;
+}
+@end
+
+static void drainMainQueue(void) {
+    __block BOOL done = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ done = YES; });
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2.];
+    while (!done && deadline.timeIntervalSinceNow > 0) {
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode
+                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    }
+    assert(done);
+}
+
+static TestWindow *mirrorWindow(CGWindowID windowID, pid_t processID) {
+    TestWindow *w = [TestWindow new];
+    w.windowID = windowID;
+    w.processID = processID;
+    w.bundleIdentifier = appID;
+    w.isOnScreen = YES;
+    w.frame = CGRectMake(-320, 0, 335, 690);
+    return w;
+}
+
+static void checkAutomaticConnection(void) {
+    TestApplication *mirror = [TestApplication new];
+    mirror.bundleURL = [NSURL fileURLWithPath:appPath];
+    mirror.processIdentifier = 42;
+    mirror.bundleIdentifier = appID;
+    TestApplication *other = [TestApplication new];
+    other.bundleURL = [NSURL fileURLWithPath:@"/Applications/Other.app"];
+    other.processIdentifier = 43;
+    other.bundleIdentifier = appID;
+    TestWindow *first = mirrorWindow(12, 42);
+    TestWindow *second = mirrorWindow(13, 42);
+    TestWindow *foreign = mirrorWindow(14, 43);
+    assert(systemMirror((id)mirror) && !systemMirror((id)other));
+
+    // Existing mirror connects without requests, launch, picker or confirmation.
+    TestConnection *s = [TestConnection new];
+    s.authorized = YES;
+    s.running = @[other, mirror];
+    [s start];
+    [s advance];
+    assert(s.queries == 1 && !s.launches && !s.requests);
+    [s didFind:(id)@[foreign, first] error:nil];
+    assert(s.captures == 1 && s.selected == 12);
+    sendFrame(s, s.stream, SCFrameStatusComplete);
+    int state = 0;
+    CVPixelBufferRef image = po_iphone_poll((__bridge void *)s, &state);
+    assert(image && state == Capturing && s.queries == 1);
+    CVPixelBufferRelease(image);
+    [s stop:Interrupted];
+
+    // First use asks once. Granting access progresses the same request.
+    s = [TestConnection new];
+    [s start];
+    [s advance]; [s advance];
+    drainMainQueue();
+    assert(s.state == Permission && s.requests == 1 && !s.queries && !s.launches);
+    s.authorized = YES;
+    [s advance]; [s advance];
+    assert(s.state == Opening && s.launches == 1 && s.queries == 0);
+    [s didOpen:(id)mirror];
+    assert(s.queries == 1);
+    [s didFind:(id)@[first,second] error:nil];
+    assert(s.state == Ambiguous && !s.captures);
+    [s advance];
+    [s didFind:(id)@[first] error:nil];
+    assert(s.selected == 12 && s.captures == 1 && s.launches == 1);
+    [s stop:Interrupted];
+
+    // No window yet, then one reopen even after long verification. Other
+    // windows never become a source and no manual click is needed to resume.
+    s = [TestConnection new];
+    s.running = @[mirror];
+    s.authorized = YES;
+    [s start];
+    [s didFind:(id)@[foreign] error:nil];
+    [s advance];
+    [s didFind:@[] error:nil];
+    assert(s.state == Opening && s.launches == 1 && !s.captures);
+    [s didOpen:(id)mirror];
+    for (int i = 0; i < 12; ++i) {
+        [s didFind:(id)@[foreign] error:nil];
+        [s advance];
+    }
+    assert(s.state == Waiting && s.launches == 1 && !s.captures);
+    [s didFind:(id)@[first] error:nil];
+    assert(s.selected == 12 && !s.requests);
+
+    // Replacing Apple's setup window clears pixels and follows only that
+    // same process. A late frame/stop from the previous stream is harmless.
+    SCStream *old = s.stream;
+    sendFrame(s, old, SCFrameStatusComplete);
+    [s windowDisappeared:old];
+    assert(s.state == Finding && !s.pending && !s.stream);
+    [s advance]; [s didFind:(id)@[foreign, second] error:nil];
+    assert(s.captures == 2 && s.selected == 13 && s.launches == 1);
+    [s endStream:old];
+    sendFrame(s, old, SCFrameStatusComplete);
+    assert(!s.pending && !s.closed);
+    sendFrame(s, s.stream, SCFrameStatusComplete);
+    assert(s.pending && s.state == Capturing);
+    [s windowDisappeared:s.stream];
+    s.replacementDeadline = 1;
+    [s advance];
+    assert(s.closed && s.state == Interrupted && !s.pending && !owner);
+
+    // An explicit user stop must never be silently restarted.
+    s = [TestConnection new]; s.authorized = YES; s.running = @[mirror];
+    [s start]; [s didFind:(id)@[first] error:nil];
+    [s stream:s.stream didStopWithError:[NSError errorWithDomain:SCStreamErrorDomain
+                                      code:SCStreamErrorUserStopped userInfo:nil]];
+    [s advance];
+    assert(s.closed && !s.stream && s.queries == 1 && !s.launches);
+
+    s = [TestConnection new]; s.authorized = YES; s.running = @[mirror];
+    [s start]; [s didFind:(id)@[first] error:nil];
+    s.authorized = NO;
+    [s windowDisappeared:s.stream];
+    [s advance];
+    assert(s.closed && s.state == Interrupted && !s.requests && !s.pending);
+
+    // Dismissal wins over each asynchronous boundary.
+    s = [TestConnection new];
+    [s start]; [s stop:Interrupted];
+    drainMainQueue();
+    assert(!s.requests && !s.launches && !s.queries);
+    s = [TestConnection new]; s.authorized = YES;
+    [s start]; [s stop:Interrupted];
+    [s didOpen:(id)mirror];
+    assert(!s.queries && s.state == Interrupted);
+    s = [TestConnection new]; s.authorized = YES; s.running = @[mirror];
+    [s start]; [s stop:Interrupted];
+    [s didFind:(id)@[first] error:nil];
+    assert(!s.captures && !s.pending && !owner);
+
+    s = [TestConnection new]; s.authorized = YES;
+    [s start]; [s didOpen:(id)other];
+    assert(s.closed && s.state == Unavailable && !s.queries);
+    s = [TestConnection new]; s.authorized = YES;
+    [s start]; s.deadline = 0; [s advance]; [s didOpen:(id)mirror];
+    assert(s.closed && !s.queries && !owner);
+    puts("PASS: reuse, single grant, automatic launch and reopen, ambiguous windows, delayed setup, window replacement, explicit stop, cancellation, timeout");
+}
+
 int main(void) {
     @autoreleasepool {
 
         checkWindow();
+        checkAutomaticConnection();
         checkOutput();
         checkResizeAndInactivity();
         for (NSNumber *cause in @[@(SCFrameStatusBlank), @(SCFrameStatusSuspended), @(SCFrameStatusStopped)]) {

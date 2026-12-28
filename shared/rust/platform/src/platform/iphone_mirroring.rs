@@ -1,4 +1,4 @@
-//! One user-selected Apple iPhone Mirroring window. No device enumeration,
+//! One automatically located Apple iPhone Mirroring window. No device enumeration,
 //! touch injection, network access or audio. The Apple adapter is linked only
 //! by macOS desktop builds with desktop-video enabled.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -10,9 +10,9 @@ pub enum State {
     Streaming,
     Interrupted,
     Unavailable,
-    Picking,
+    Opening,
     Busy,
-    WrongWindow,
+    Ambiguous,
 }
 
 #[cfg(target_os = "macos")]
@@ -28,7 +28,7 @@ mod mac {
         fn po_iphone_start() -> *mut c_void;
         fn po_iphone_poll(handle: *mut c_void, state: *mut i32) -> *mut CVPixelBuffer;
         fn po_iphone_stop(handle: *mut c_void);
-        fn po_iphone_authorize();
+        fn po_iphone_open_settings();
         fn po_iphone_activate();
     }
 
@@ -72,17 +72,17 @@ mod mac {
                 2 => State::Waiting,
                 3 => State::Streaming,
                 4 => State::Interrupted,
-                6 => State::Picking,
+                6 => State::Opening,
                 7 => State::Busy,
-                8 => State::WrongWindow,
+                8 => State::Ambiguous,
                 _ => State::Unavailable,
             };
             (state, frame)
         }
 
-        pub fn authorize(&self) {
+        pub fn open_settings(&self) {
             if self.0.is_some() {
-                unsafe { po_iphone_authorize() }
+                unsafe { po_iphone_open_settings() }
             }
         }
     }
@@ -146,7 +146,7 @@ mod unsupported {
         pub fn poll(&self) -> (State, Option<Frame>) {
             (State::Unavailable, None)
         }
-        pub fn authorize(&self) {}
+        pub fn open_settings(&self) {}
     }
 }
 #[cfg(not(target_os = "macos"))]
