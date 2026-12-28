@@ -1,26 +1,23 @@
 /* One take. The camera moves over the net; nothing is ever swapped for another page. */
 const M=HERO.mac,LAP=HERO.laptop,PH=HERO.phone,CL=HERO.cloud;
 const AT={start:{p:[0,0],f:[590,440],z:7},wide:{p:[0,0],f:[590,232],z:.78},agents:{p:[0,0],f:[392,608],z:12},
- pc:{p:[LAP.x,LAP.y],f:[392,322],z:8.39},duo:{p:[LAP.x,LAP.y],f:[392,222],z:6.1},pair:{p:[LAP.x,LAP.y],f:[392,126],z:3.2},got:{p:[LAP.x,LAP.y],f:[392,318],z:4.95},
- team:{p:[SKY.x,SKY.y],f:[392,386],z:2.5},make:{p:[CL.x,CL.y],f:[392,375],z:5.4},
+ duo:{p:[LAP.x,LAP.y],f:[392,222],z:6.1},pair:{p:[LAP.x,LAP.y],f:[392,126],z:3.2},got:{p:[LAP.x,LAP.y],f:[392,318],z:4.95},
+ team:{p:[CL.x,CL.y],f:[392,378],z:7.05},make:{p:[CL.x,CL.y],f:[392,372],z:6.5},
  dive:{p:[0,M.scr.y+M.scr.h/2],f:[590,380],z:1180/M.scr.w}};
-const SPOT={wide:M,start:M,agents:M,dive:M,pc:LAP,duo:LAP,pair:LAP,got:LAP,team:CL,make:CL};
+const SPOT={wide:M,start:M,agents:M,dive:M,duo:LAP,pair:LAP,got:LAP,team:CL,make:CL};
 const camOf=a=>({x:a.p[0]-(a.f[0]-590)/a.z,y:a.p[1]-(a.f[1]-380)/a.z,z:a.z});
 const PIP={agents:0,computers:1,wait:1,link:1,cloud:2,setup:2};
 /* every move: no speed at either end, no corner on the way */
 const EASE=t=>{t=Math.max(0,Math.min(1,t))**.88;return t*t*t*(10-15*t+6*t*t)};
 const arc=(a,b)=>{const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2,one=Math.abs(a[0]-b[0])>P*.5&&Math.abs(a[1]-b[1])>P*.5&&Math.abs(a[0]-b[0])<P*3,c=one?[lerp(mx,b[0],.5),lerp(my,a[1],.5)]:[mx,my],o=[];for(let i=0;i<=48;i++){const t=i/48,s=1-t;o.push([s*s*a[0]+2*s*t*c[0]+t*t*b[0],s*s*a[1]+2*s*t*c[1]+t*t*b[1]])}return o};
 const pts=(...a)=>a;
-/* the team's other three cloud computers, in the same hand as the big ones, with room on the screen */
-const MATES=[{n:[-3,0],late:1,h:106,w:104,s:[-46,-100,92,56,3],p:['M-31 0A31 18 0 0 1 31 0Z',rr(-4,-38,8,23,3),rr(-52,-106,104,68,6)]},
- {n:[-2,0],late:3,h:106,w:82,s:[-34,-99,68,50,5],p:[rr(-31,-13,62,13,3),rr(-41,-106,82,95,9),'M8 -31H29']},
- {n:[-3,1],late:0,h:106,w:104,s:[-36,-100,72,50,4],p:['M-45 -34H45L52 0H-52Z','M-37 -23H37M-40 -12H40','M-14 -44H14V-34H-14Z',rr(-43,-106,86,63,6)]}].map(d=>({...d,k:.8,x:d.n[0]*P,y:d.n[1]*P,hx:d.w*.4,hy:d.h*.4}));
-const AREA=[...MATES,{x:CL.x,y:CL.y,hx:CL.hx,hy:CL.hy}];
-const HOME=[[skyEdge(0,-1),0],[skyEdge(0,1),0],[skyEdge(P,-1),P],[skyEdge(P,1),P]];
-/* who goes over to whose computer, and when */
-const HOPS=[{who:1,t:3.8,d:1.5,way:[HOME[1],[AREA[0].x+AREA[0].hx+12,0]]},{who:0,t:6.7,d:1.5,way:[HOME[0],[-3*P,0],[-3*P,P-AREA[2].hy-11]]},{who:3,t:9.6,d:1.5,side:1,way:[HOME[3],[-2*P,P],[-2*P,AREA[1].hy+29]]}].map(h=>({...h,W:new Way(h.way,0)}));
-const SAID=[[.5,1.6,5.5,6.7],[.9,2.1,11.3,12.5],[1.3,2.6,8.4,9.6],[1.7,3]];
+/* four lines meet at one point of the net, so four people come in, one on each: out is where they stand, plug is where the line reaches the screen */
+const SEAT=(z=>[[0,-1],[-1,0],[1,0],[0,1]].map(([a,b])=>{const far=(a?CL.hx:CL.hy)+(b>0?56:44)/z,s=CL.scr,plug=a?(a<0?s.x:s.x+s.w):(b<0?s.y:s.y+s.h);return{a,b,out:[CL.x+a*far,CL.y+b*far],plug:a?[plug,CL.y]:[CL.x,plug],edge:[CL.x+a*CL.hx,CL.y+b*CL.hy]}}))(7.05);
+/* one round: when each chat gets its question and its answer, who asks second, and when the last one shuts their computer */
+const SAID=[[.6,2,6,7.5],[1,2.7,8.7,10.2],[1.4,3.2,11,12.4],[1.8,8]],LATE=[1,2,0],ROUND=16,OFF=[3.7,14.4];
+const MADE=[[2.7,'table-2',0,[6.3,7.9]],[8,'image',1],[10.2,'file-text',2]];
 
+const PRE=1.5,TAP=.72,LOOP=18.1;
 class Film{
  constructor(root,opt={}){
   this.root=root;this.still=!!opt.still;this.res=opt.res||2;this.st=Object.assign(this.fresh(),opt.state);
@@ -53,7 +50,7 @@ class Film{
  px(p){const c=this.cam;return[(p[0]-c.x)*c.z+590,(p[1]-c.y)*c.z+380]}
  jump(k){this.cam=camOf(AT[k]);this.focus=[...AT[k].p];this.at=k;this.fl=null;this.landed=this.T;this.vel=[0,0,0]}
  fly(k,o={}){const b=AT[k],a=[...this.focus],way=new Way(arc(a,b.p)),Z=smoothZoom(1180/this.cam.z,1180/b.z,way.len,o.q);
-  const fa=this.px(a),v=this.vel||[0,0,0];this.fl={k,b,way,Z,fa,t0:this.fl?this.lt??this.T:this.T,v:[v[0]-(fa[0]-590)*v[2],v[1]-(fa[1]-380)*v[2],v[2]],dur:o.dur||Math.max(1.5,Math.min(3.3,1+.56*Z.S)),ease:EASE};this.at=k;return this.fl.dur}
+  const fa=this.px(a),v=this.vel||[0,0,0];this.fl={k,b,way,Z,fa,t0:this.fl?this.lt??this.T:this.T,v:[v[0]-(fa[0]-590)*v[2],v[1]-(fa[1]-380)*v[2],v[2]],dur:o.dur||Math.max(1.5,Math.min(3.9,1+.6*Z.S)),ease:EASE};this.at=k;return this.fl.dur}
  light(p,dur,o={}){const way=new Way(p),t0=this.T+(o.wait||0);this.comets.push({way,u:t=>t<t0||t>t0+dur+.25?null:(o.ease||SWAY)(Math.min(1,(t-t0)/dur)),fade:t=>Math.min(1,(t-t0)/.15)*(1-ramp(t,t0+dur,.25)),end:t0+dur+.3})}
  look(){const f=this.fl,was=this.cam,t=this.T,dt=t-(this.lt??t);this.lt=t;
   if(f){const k=Math.min(1,(t-f.t0)/f.dur),e=f.ease(k),[u,w]=f.Z.at(e);let z=1180/w;const c=f.way.at(u),mx=lerp(f.fa[0],f.b.f[0],e),my=lerp(f.fa[1],f.b.f[1],e);
@@ -73,7 +70,7 @@ class Film{
    // pixel paper inside each screen, at the size it is read
    o.paper=(z,q=1)=>{const e=this.lens(grp(o.scr,{transform:`translate(${x} ${y}) scale(${q/(z*h.s)})`}),q/z);e.w=ww*h.s*z/q;e.h=hh*h.s*z/q;return e}}
   // the cloud computer once it has a look of its own
-  const pk=this.pick=this.lens(grp(w,{transform:`translate(${CL.x} ${CL.y}) scale(4) translate(-12 -12)`}),4);op(pk,0);
+  const pk=this.pick=this.lens(grp(w,{transform:`translate(${CL.x} ${CL.y}) scale(1.72) translate(-12 -12)`}),1.72);op(pk,0);
   // names
   this.names={};[['mac',t.mac],['laptop','ThinkPad'],['phone',t.ph],['cloud',t.cloudpc]].forEach(([k,s])=>{const h=HERO[k],g=this.pin(h.x,h.floor),c=k==='cloud';if(c)glyph(g,'cloud',14,11.5,17,'--mut');const n=say(g,c?37:15,25,s,{s:13,c:'--mut'});this.names[k]={g,n}});
   this.nl=-1;this.td=-1;this.buildAgents();this.buildLaptop();this.buildPhone();this.buildTeam();this.turn(this.duo||0);
@@ -99,16 +96,17 @@ class Film{
   put(pg,`M${mx} 38H${W}`,'--i58');if(!live.length)box(pg,mx+16,H-52,mw-32,38,8,'--i74');
   const plugs=s.agents.map(([id,st],i)=>{const g=grp(top),live=st==='ready',wire=put(g,'M0 0',live?'--i154':'--i74',{dash:!live}),dot=live?S('circle',{r:2.4,fill:'var(--i242)'},g):null,im=pic(g,id,-20,-20,40);this.born[id]??=this.T+i*.12;return{id,g,wire,dot,im,live,i,o:i-(n-1)/2}});
   this.ag={lx:mx+16,nodes:[pg,top],pg,top,rows,live,views,plugs,n}}
- /* the ThinkPad's desktop. Drawn once on its own screen and once on the phone, always at the same moment */
- desk(g){const t=T();S('path',{d:rr(0,0,298,180,0),fill:'var(--canvas)'},g);const sheet=sheetWin(g,12,10,172),mail=mailWin(g,118,38,168),chat=chatWin(g,82,72,204,'codex',t.cx,t.cxR),ring=ringOf(g),MX=118,MY=38;
-  return{at:u=>{ // where the agent's pointer is, where yours is, and how far the window has been dragged
-    const walk=w=>{let p=[w[0][1],w[0][2]];for(let i=0;i<w.length-1;i++){const[a,x,y]=w[i],[b,X,Y]=w[i+1];if(u>=a){const k=ramp(u,a,b-a,SWAY);p=[lerp(x,X,k),lerp(y,Y,k)]}}return p},pull=ramp(u,9.3,1.3,SWAY);
-    return{pull,cc:walk([[0,250,160],[1.4,178,40],[2.1,178,40],[3.2,178,94],[4.2,178,94],[5.2,104,150],[5.8,104,150],[7,mail.bx,mail.by],[8.2,mail.bx,mail.by],[11.4,250,160],[12.2,250,128],[99,250,128]]),me:[lerp(196,206,pull),lerp(50,128,pull)]}},
-   set(u,on){const p=this.at(u),vis=(q,a)=>op(q.g,on*(u<0?0:ramp(u,a,.35)));vis(sheet,.15);sheet.set(u-1.8);vis(mail,4.4);mail.g.setAttribute('transform',`translate(${MX+10*p.pull} ${MY+78*p.pull})`);mail.set(ramp(u,7.35,.15));ringAt(ring,mail.bx,mail.by,(u-7.1)/.6);vis(chat,11.8);chat.set(u-12.3)}}}
+ /* the ThinkPad's desktop. Drawn once on its own screen and once on the phone, always at the same moment. You open the file on the phone, then the agent takes over */
+ desk(g){const t=T();S('path',{d:rr(0,0,298,180,0),fill:'var(--canvas)'},g);const IX=40,IY=139,pick=box(g,IX-31,IY-17,62,41,5,null,'--sel');glyph(g,'table-2',IX-11,IY-14,22,dark()?'#8dc149':'#5f844a');say(g,IX,IY+19,t.sheet,{s:10,a:'middle'});
+  const sheet=sheetWin(g,12,10,172),mail=mailWin(g,118,38,168),chat=chatWin(g,82,72,204,'codex',t.cx,t.cxR),ring=ringOf(g),MX=118,MY=38;
+  return{at:q=>{ // where the agent's pointer is, where yours is, and how far the window has been dragged
+    const u=q-PRE,walk=w=>{let p=[w[0][1],w[0][2]];for(let i=0;i<w.length-1;i++){const[a,x,y]=w[i],[b,X,Y]=w[i+1];if(u>=a){const k=ramp(u,a,b-a,SWAY);p=[lerp(x,X,k),lerp(y,Y,k)]}}return p},pull=ramp(u,9.3,1.3,SWAY),come=ramp(q,.1,.5,SWAY);
+    return{pull,cc:walk([[0,250,160],[1.4,178,40],[2.1,178,40],[3.2,178,94],[4.2,178,94],[5.2,104,150],[5.8,104,150],[7,mail.bx,mail.by],[8.2,mail.bx,mail.by],[11.4,250,160],[12.2,250,128],[99,250,128]]),me:u<4?[lerp(IX+34,IX,come),lerp(IY-24,IY-8,come)]:[lerp(196,206,pull),lerp(50,128,pull)]}},
+   set(q,on){const p=this.at(q),u=q-PRE,vis=(w,a)=>op(w.g,on*(u<0?0:ramp(u,a,.35))),k=ramp(q,TAP+.12,.36,bez(.2,.8,.2,1));op(pick,on*ramp(q,TAP,.08)*(1-ramp(q,TAP+.9,.4)));op(sheet.g,on*Math.min(1,k*2.5));sheet.g.setAttribute('transform',`translate(${lerp(IX-10,12,k)} ${lerp(IY-8,10,k)}) scale(${.12+.88*k})`);sheet.set(u-1.8);vis(mail,4.4);mail.g.setAttribute('transform',`translate(${MX+10*p.pull} ${MY+78*p.pull})`);mail.set(ramp(u,7.35,.15));ringAt(ring,mail.bx,mail.by,(u-7.1)/.6);vis(chat,11.8);chat.set(u-12.3)}}}
  buildLaptop(){const t=T(),g=this.lapUI=this.hero.laptop.paper(8.39,1.5);this.lq=1.5/8.39;this.deskL=this.desk(g);
   const q=this.lapLogo=grp(this.hero.laptop.scr);pic(q,'claude',-11,-62,22);
-  const tag=(str,f)=>{const p=this.pin(0,0);S('path',{d:POINT,fill:f,stroke:'var(--canvas)','stroke-width':1.2,'stroke-linejoin':'round',transform:'scale(1.25)'},p);const R=pill(p,12,18,str,{s:12.5,f,c:'#fff',p:9,r:8,w:500}),L=pill(p,-3-R.w,18,str,{s:12.5,f,c:'#fff',p:9,r:8,w:500});p.flip=v=>{op(L,v?1:0);op(R,v?0:1)};p.flip(0);op(p,0);return p};
-  this.hands=t.act.map(a=>tag('Claude Code · '+a,CLAY));this.you=tag(t.you,BLUE)}
+  const tag=(str,f,dy=18)=>{const p=this.pin(0,0);S('path',{d:POINT,fill:f,stroke:'var(--canvas)','stroke-width':1.2,'stroke-linejoin':'round',transform:'scale(1.25)'},p);const R=pill(p,12,dy,str,{s:12.5,f,c:'#fff',p:9,r:8,w:500}),L=pill(p,-3-R.w,dy,str,{s:12.5,f,c:'#fff',p:9,r:8,w:500});p.flip=v=>{op(L,v?1:0);op(R,v?0:1)};p.flip(0);op(p,0);return p};
+  this.hands=t.act.map(a=>tag('Claude Code · '+a,CLAY));this.you=tag(t.you,BLUE,-1)}
  lapXY(x,y){return[LAP.scr.x+x*this.lq,LAP.scr.y+y*this.lq]}
  /* the phone slides up the line to the ThinkPad and turns on its side; what it shows stays upright */
  buildPhone(){const o=this.hero.phone,t=T();S('path',{d:rr(-19,-97,38,92,6),fill:'var(--canvas)'},o.scr);const m=this.mir=grp(o.scr);this.mirL=[m,1];this.lenses.push(this.mirL);this.deskP=this.desk(m);box(m,0,0,298,180,3,'--i74');
@@ -118,22 +116,24 @@ class Film{
   const p=this.finger=this.pin(0,0);S('circle',{r:12,fill:BLUE,opacity:.38},p);S('circle',{r:12,class:'s',stroke:BLUE},p);this.fingR=ringOf(p);pill(p,20,-12,t.youPh,{s:12.5,f:BLUE,c:'#fff',p:9,r:8,w:500});op(p,0)}
  turn(d){if(this.td===d)return;this.td=d;const k=EASE(d),ps=lerp(PH.s,.62,k),X=PH.x,Y=lerp(PH.y,LAP.y+LAP.hy+31,k),ms=lerp(38/298,38/180,k),o=this.hero.phone;o.g.setAttribute('transform',`translate(${X} ${Y}) rotate(${-90*k}) scale(${ps}) translate(0 51)`);this.mir.setAttribute('transform',`translate(0 -51) rotate(${90*k}) scale(${ms}) translate(-149 -90)`);
   this.phL[1]=ps;this.mirL[1]=ps*ms;this.nl=-1;this.ph={X,Y,u:ps*ms,top:Y-lerp(51,24,k)*ps,low:Y+lerp(51,24,k)*ps};this.names.phone.g.at(X,this.ph.low)}
- buildTeam(){const t=T(),z=2.5;this.crew=grp(this.w);this.folk=[];
-  const cell=(par,W,H,[name,id,a1,b1,a2,b2],who,late)=>{S('path',{d:rr(0,0,W,H,0),fill:'var(--canvas)'},par);const roll=grp(par),my=(i,q,y)=>{const b=grp(roll),w=wide(q,11)+16;pill(b,W-8-w,y,q,{s:11,p:8,r:8,f:'--bubble',w:400});face(b,W-8-w-12,y+10.7,t.ini[i],i,8);return b},an=(q,y)=>{const b=grp(roll);say(b,10,y,q,{s:11.5});return b};
-   const m=[my(who,a1,30),an(b1,68)];if(a2)m.push(my(late,a2,77),an(b2,115));S('path',{d:rr(0,0,W,23,0),fill:'var(--canvas)'},par);pic(par,id,9,5,13);say(par,27,15.6,name,{s:11.5,w:500});put(par,`M0 23H${W}`,'--i58');const spin=put(par,`M${W-13} 6.8A4.7 4.7 0 1 1 ${W-17.7} 11.5`,'--i154'),tick=glyph(par,'check',W-19,5.5,12,'--ok');return{m,roll,spin,tick,cx:W-13}};
-  this.cells=[];this.mates=grp(this.w);
-  MATES.forEach((d,i)=>{const g=this.lens(grp(this.mates,{transform:`translate(${d.x} ${d.y+d.h*d.k/2}) scale(${d.k})`}),d.k),[x,y,w,h,r]=d.s,id='c'+Film.n+i;S('path',{d:rr(...d.s)},S('clipPath',{id},this.svg.firstChild));d.p.forEach(q=>put(g,q,'--i207',{f:'--canvas'}));const c=grp(g,{'clip-path':`url(#${id})`}),e=this.lens(grp(c,{transform:`translate(${x} ${y}) scale(${1/(z*d.k)})`}),1/z);this.cells.push(cell(e,w*d.k*z,h*d.k*z,t.team[i],i,d.late));put(g,rr(...d.s),'--i207')});
-  const g=this.teamUI=this.hero.cloud.paper(z);this.cells.push(cell(g,g.w,g.h,t.team[3],3));
-  this.cloudLogo=grp(this.hero.cloud.scr);pic(this.cloudLogo,'codex',-11,-77,22);
-  // names under the computers, and what this all is
-  this.tags=[...MATES.map((d,i)=>[d.x,d.y+d.h*d.k/2,t.team[i][0]]),[CL.x,CL.floor,t.team[3][0]]].map(([x,y,s])=>{const g=this.pin(x,y);say(g,15,24,s,{s:13,c:'--mut'});return g});
-  const tab=this.tab=this.pin(SKY.x,SKY.y+SKY.base),tw=wide(t.teampc,13,500)+46;S('path',{d:rr(-tw/2,-14,tw,28,14),fill:'var(--canvas)',stroke:'var(--i154)','stroke-width':1},tab);glyph(tab,'cloud',-tw/2+12,-8.5,17,'--tx');say(tab,-tw/2+34,4.6,t.teampc,{s:13,w:500});
-  // the people, each standing where a line enters the cloud
-  this.staff=HOME.map((h,i)=>{const l=this.lens(grp(this.crew),1),w=put(l,'M0 0','--i207'),g=this.pin(h[0],h[1]);S('circle',{r:19,fill:'var(--canvas)'},g);face(g,0,0,t.ini[i],i,16);const under=say(g,0,34,t.names[i],{s:12.5,a:'middle',c:'--mut'}),side=say(g,24,4.5,t.names[i],{s:12.5,c:'--mut'});[under,side].forEach(n=>n.setAttribute('style','paint-order:stroke;stroke:var(--canvas);stroke-width:7;stroke-linejoin:round'));return{g,w,under,side}})}
+ /* one computer in the cloud, one screen, four chats on it and one shelf of files */
+ buildTeam(){const t=T(),z=7.05;this.crew=grp(this.w);this.folk=[];
+  const g=this.teamUI=this.hero.cloud.paper(z),W=g.w,H=g.h,FB=28,cw=W/2,ch=(H-FB)/2;S('path',{d:rr(0,0,W,H,0),fill:'var(--canvas)'},g);
+  this.cells=t.team.map(([name,id,a1,b1,a2,b2],i)=>{const par=grp(g,{transform:`translate(${i%2*cw} ${(i>>1)*ch})`}),roll=par;
+   const my=(who,q,y)=>{const b=grp(roll),w=wide(q,11)+16;pill(b,cw-10-w,y,q,{s:11,p:8,r:8,f:'--bubble',w:400});face(b,cw-10-w-12,y+10.7,t.ini[who],who,8);return b},an=(q,y)=>{const b=grp(roll);say(b,11,y,q,{s:11.5});return b};
+   const m=[my(i,a1,31),an(b1,70)];if(a2)m.push(my(LATE[i],a2,80),an(b2,119));pic(par,id,10,5.5,13);say(par,28,16.2,name,{s:11.5,w:500});put(par,`M0 24H${cw}`,'--i58');const spin=put(par,`M${cw-14} 7.3A4.7 4.7 0 1 1 ${cw-18.7} 12`,'--i154'),tick=glyph(par,'check',cw-20,6,12,'--ok');return{m,spin,tick,cx:cw-14}});
+  put(g,`M${cw} 0V${H-FB}M0 ${ch}H${W}M0 ${H-FB}H${W}`,'--i74');glyph(g,'folder-closed',10,H-FB+7,14,'--mut');let x=33;
+  this.files=MADE.map(([at,ico,n,use])=>{const q=grp(g),s=t.files[n],w=wide(s,11)+27,hot=box(q,x,H-FB+4.5,w,19,5,null,'--sel');glyph(q,ico,x+6,H-FB+7.5,13,n===0?(dark()?'#8dc149':'#5f844a'):'--mut');say(q,x+22,H-FB+18,s,{s:11});x+=w+4;return{q,hot,at,use}});
+  // from far away: the agents at work in there
+  this.cloudLogo=grp(this.hero.cloud.scr);t.team.forEach((c,i)=>pic(this.cloudLogo,c[1],-28+i%2*34,-71+(i>>1)*23,21));
+  const tab=this.tab=this.pin(CL.x,CL.floor),tw=wide(t.teampc,13,500)+46;
+  // the people, each at the end of a line that goes into the same screen
+  this.staff=SEAT.map((h,i)=>{const l=this.lens(grp(this.crew),1),w=put(l,poly([h.out,h.plug]),'--i154'),lit=put(l,'M0 0',FACE[i]),g=this.pin(...h.out);S('circle',{r:19,fill:'var(--canvas)'},g);const f=face(g,0,0,t.ini[i],i,16),side=!h.a,nm=side?say(g,25,4.5,t.names[i],{s:12.5,c:'--mut'}):say(g,0,34,t.names[i],{s:12.5,a:'middle',c:'--mut'}),off=i===3?say(g,25,4.5,t.off,{s:12.5,c:'--sub'}):null;[nm,off].forEach(n=>n&&n.setAttribute('style','paint-order:stroke;stroke:var(--canvas);stroke-width:7;stroke-linejoin:round'));const dot=this.pin(0,0);S('circle',{r:4,fill:FACE[i]},dot);op(dot,0);return{g,l,w,lit,f,nm,off,dot,h,len:Math.hypot(h.out[0]-h.plug[0],h.out[1]-h.plug[1])}});
+  this.w.appendChild(tab);S('path',{d:rr(-tw/2,-14,tw,28,14),fill:'var(--canvas)',stroke:'var(--i154)','stroke-width':1},tab);glyph(tab,'cloud',-tw/2+12,-8.5,17,'--tx');say(tab,-tw/2+34,4.6,t.teampc,{s:13,w:500})}
  people(){ // who may use the computer being made
   const t=T(),s=this.st,all=[t.me,...s.form.ppl.map(m=>m[0].toUpperCase())],k=all.join()+LANG+THEME;if(this.crewKey===k)return;this.nl=-1;this.crewKey=k;this.folk.forEach(f=>{f.g.remove();f.l.remove()});
-  this.pins=this.pins.filter(l=>l[0].isConnected);this.lenses=this.lenses.filter(l=>l[0].isConnected);const spot=[[-1,-.24],[1,-.24],[-1,.36],[1,.36]];
-  this.folk=all.slice(0,4).map((c,i)=>{const[a,b]=spot[i],x=CL.x+a*53,y=CL.y+b*39,l=this.lens(grp(this.crew),1),w=put(l,`M${x-a*3.6} ${y}H${CL.x+a*41.6}`,'--i154'),g=this.pin(x,y);face(g,0,0,c,i,20);return{g,l,w,i}})}
+  this.pins=this.pins.filter(l=>l[0].isConnected);this.lenses=this.lenses.filter(l=>l[0].isConnected);
+  this.folk=all.slice(0,4).map((c,i)=>{const h=SEAT[i],l=this.lens(grp(this.crew),1),w=put(l,poly([h.out,h.edge]),'--i154'),g=this.pin(...h.out);S('circle',{r:21,fill:'var(--canvas)'},g);face(g,0,0,c,i,18);return{g,l,w,i}})}
  shapeUp(){const f=this.st.step==='setup'?this.st.form:this.st.cloud||this.st.form,k=f.k+f.c+THEME,g=this.pick;if(g.key===k&&g.childNodes.length)return;g.key=k;g.innerHTML='';MARK[f.k].l.forEach(([d])=>S('path',{d,fill:'var(--canvas)'},g));MARK[f.k].l.forEach(([d])=>S('path',{d,class:'s',stroke:tint(f.c,dark()),style:'fill:var(--canvas);fill-rule:evenodd'},g))}
 
  /* ---------- words that fly with the board ---------- */
@@ -146,33 +146,31 @@ class Film{
  intro(){this.st.agents.forEach(([id],i)=>this.born[id]=1.05+i*.13);this.jump('start');this.st.step='open';this.tw=1.6;this.later(1.3,()=>this.fly('wide',{dur:3.7}));const c=[M.x,M.y];
   this.light(pts(c,[LAP.x,0],[LAP.x,LAP.y]),1.15,{wait:1.62});this.light(pts(c,[CL.x,0],[CL.x,CL.y]),1.15,{wait:1.7});this.light(pts(c,[0,-P]),.45,{wait:1.6})}
  go(step,first){const s=this.st,was=s.step,near=this.cam.z>5&&this.at==='agents';this.q=[];s.step=step;this.t0=this.T;this.s0=this.s1=1e9;if(!(step==='wait'&&s.from==='setup'))this.c0=this.c1=1e9;this.docked=0;const spot=SPOT[this.at];if(this.tw>-50)this.tw=Math.min(this.tw,this.T-1);
-  this.people();this.shapeUp();const at={open:'wide',agents:'agents',computers:'pc',wait:s.from==='setup'?'team':'pair',link:s.other?'got':'pair',cloud:'team',setup:'make',recap:'wide',home:'dive'}[step];
+  this.people();this.shapeUp();const at={open:'wide',agents:'agents',computers:'duo',wait:s.from==='setup'?'team':'pair',link:s.other?'got':'pair',cloud:'team',setup:'make',recap:'wide',home:'dive'}[step];
   this.write(step,at);this.pipsUp();this.onstep&&this.onstep();
   const trail=d=>{const b=SPOT[at];if(step!=='recap'&&b!==spot)this.light(between([spot.x,spot.y],[b.x,b.y]),d*.72,{wait:d*.1})};
   const run=o=>{const d=this.fly(at,o);trail(d);return d};
   if(step==='open')run();
   else if(step==='agents'){const d=run();this.a0=this.T+d*.75}
-  else if(step==='computers'){this.bub=this.T;const wait=near?.55:0,ride=()=>{const d=run({dur:2.9});this.ride=[this.T,d];this.later(d*.8,()=>{this.s0=this.T});this.later(d-.02,()=>{this.docked=1});this.later(d*.8+4.3,()=>{this.s1=this.T;this.fly('duo',{dur:1.9})})};wait?this.later(wait,ride):ride()}
+  else if(step==='computers'){this.bub=this.T;const wait=near?.55:0,ride=()=>{const d=run({dur:3});this.ride=[this.T,d];this.later(d-.02,()=>{this.docked=1;this.s1=this.T});this.later(d+.15,()=>{this.s0=this.T})};wait?this.later(wait,ride):ride()}
   else if(step==='wait'||step==='link')run();
-  else if(step==='cloud'){const d=run();this.c0=this.c1=this.T+d*.62;this.later(d*.62,()=>this.shift())}
+  else if(step==='cloud'){const d=run(spot===CL?{}:{dur:2.8});this.c0=this.c1=this.T+d*.62;this.later(d*.62,()=>this.shift())}
   else if(step==='setup')run();
   else if(step==='recap'){const d=run();if(s.other)this.light(pts([LAP.x,LAP.y],[LAP.x,0],[0,0]),.8,{wait:d-.35});if(s.cloud)this.light(pts([CL.x,CL.y],[CL.x,0],[0,0]),.8,{wait:d-.35});
    this.later(d+(s.other||s.cloud?.75:.35),()=>{const e=this.fly('dive',{dur:2.7,q:1});this.dv=[this.T,e];this.later(e,()=>{s.step='home';this.onstep&&this.onstep()})})}
   else if(step==='home'){this.jump('dive');this.dv=[this.T-9,1]}
  }
- shift(){ // one round of the team's day: three people go over to someone else's computer, then everyone is back at their own
-  this.c0=this.T;for(const h of HOPS)this.light(h.way,h.d*.96,{wait:h.t});this.later(16,()=>this.shift())}
+ shift(){this.c0=this.T;this.later(ROUND,()=>this.shift())} // one round of the team's day
  act(a,v){const s=this.st,step=s.step;
-  if(a==='next'){const n={open:'agents',agents:'computers',link:'cloud'}[step];if(n==='computers'&&s.signed)return this.go('link');this.go(n||'recap')}
+  if(a==='next'){const n={open:'agents',agents:'computers',computers:'link',link:'cloud'}[step];this.go(n||'recap')}
   else if(a==='later')this.go(step==='computers'?'cloud':'recap');
-  else if(a==='back')this.go({agents:'open',computers:'agents',link:'agents',cloud:s.signed?'link':'computers',wait:s.from==='link'?'computers':'cloud',setup:'cloud'}[step]||step);
-  else if(a==='pip')this.go(['agents',s.signed?'link':'computers','cloud'][v]);
+  else if(a==='back')this.go({agents:'open',computers:'agents',link:'computers',cloud:s.signed?'link':'computers',wait:s.from==='link'?'computers':'cloud',setup:'cloud'}[step]||step);
+  else if(a==='pip')this.go(['agents','computers','cloud'][v]);
   else if(a==='sign'){s.from=step==='cloud'?'setup':'link';this.go('wait')}
   else if(a==='new')this.go('setup');
   else if(a==='copy'){this.copied=true;this.rewrite();this.later(1.6,()=>{this.copied=false;this.rewrite()})}
   else if(a==='shape'){const i=PICKS.indexOf(s.form.k),k=PICKS[(i+ +v+PICKS.length)%PICKS.length];if(MARK[s.form.k].n===s.form.name)s.form.name=MARK[k].n;s.form.k=k;this.shapeUp();this.rewrite()}
   else if(a==='color'){s.form.c=v;this.shapeUp();this.rewrite()}
-
  }
  repaint(){ // new language or theme: same moment, drawn again
   const s=this.st;this.crewKey='';this.appKey='';this.build();this.people();this.rewrite();this.pipsUp()}
@@ -191,7 +189,14 @@ class Film{
   return this.head(t.aT,none||s.first?t.a0B:t.aB)+`<div class="rows">${s.first?top.map(id=>{const a=s.agents.find(x=>x[0]===id);return a?row(...a):get(id)}).join('')+s.agents.filter(a=>!top.includes(a[0])).map(a=>row(...a)).join(''):s.agents.map(a=>row(...a)).join('')}</div>`
    +(s.more.length>(s.first?top.length:0)?`<div class="more"><span>${t.also}</span>${s.more.filter(id=>!s.first||!top.includes(id)).map(id=>`<button data-a="get" data-v="${id}" aria-label="${NAMES[id]}"><img src="${logo(id)}" alt=""><em>${NAMES[id]}</em></button>`).join('')}</div>`:'')
    +this.btns(['next',none?t.later:t.next,none?'line':'solid'])}
- col_computers(){const t=T();return this.head(t.cT,'')+`<div class="pts">${t.pts.map(([i,n,d],k)=>`<div data-p="${k}">${ic(i)}<b>${n}</b><span>${d}</span></div>`).join('')}</div>`+this.btns(['sign',t.si,'solid'],['signup',t.su,'line'],['later',t.later,'ghost'])+`<div class="fine">${t.paid}</div>`}
+ // Always play the two screens before switching to the real pairing inventory.
+ col_computers(){
+  const t=T();
+  const actions=this.st.signed
+   ? this.btns(['next',t.next,'solid'])
+   : this.btns(['sign',t.si,'solid'],['signup',t.su,'line'],['later',t.later,'ghost'])+`<div class="fine">${t.paid}</div>`;
+  return this.head(t.cT,'')+`<div class="pts">${t.pts.map(([i,n,d],k)=>`<div data-p="${k}">${ic(i)}<b>${n}</b><span>${d}</span></div>`).join('')}</div>`+actions;
+ }
  col_link(){const t=T(),o=this.st.other,mk=(k,c)=>`<span style="width:20px;height:20px;flex:none;display:block">${markSvg(k,c,dark())}</span>`;
   return this.head(o?t.dT.replace('ThinkPad',()=>esc(this.st.peer||'ThinkPad')):t.lT,o?t.dB:t.lB)+`<div class="rows"><div class="row">${mk('macbook','5f6670')}<span class="nm">${t.mac}</span><span class="end">${ic('check')}${t.linked}</span></div>`
   +(o?`<div class="row">${mk('thinkpad','5d7d9c')}<span class="nm">${esc(this.st.peer||'ThinkPad')}</span>${this.st.peer?'':ic('os-win').replace('class="ic"','class="ic" style="width:12px;height:12px"')}<span class="end">${ic('check')}${t.linked}</span></div>`
@@ -205,7 +210,6 @@ class Film{
   <div class="who">${t.who}<span class="ppl">${f.ppl.length?'':`<span style="margin-right:12px">${t.only}</span>`}${avatar(t.me,0)}${f.ppl.map((m,i)=>`<button data-a="remove" data-v="${i}" title="${esc(t.remove+' '+m)}" aria-label="${esc(t.remove+' '+m)}">${avatar(m[0].toUpperCase(),i+1)}</button>`).join('')}</span></div>
   <div class="mailbox"><input data-k="mail" maxlength="254" placeholder="${t.mail}" type="text" spellcheck="false"><button class="btn small" style="box-shadow:none;color:var(--mut)" data-a="add">${t.add}</button></div>`
   +this.btns(['create',f.ppl.length||!this.st.workspace?t.review:t.create,'solid'],['back',t.back,'ghost'])+`<div class="fine">${this.st.workspace?esc(this.st.workspace.name)+' · ':''}${t.nF}</div>`}
-
  /* ---------- every frame ---------- */
  tween(k,to,d=.6){const w=this.tweens[k]||(this.tweens[k]={v:to,a:to,b:to,t:-9});if(w.b!==to){w.a=w.v;w.b=to;w.t=this.T}return w.v=lerp(w.a,w.b,ramp(this.T,w.t,d))}
  frame(T_,dry){
@@ -213,7 +217,7 @@ class Film{
   this.look();const T=this.T,s=this.st,step=s.step,c=this.cam,z=c.z,W=this.tw,wave=d=>W<-50?1:ramp(T-W,d*.235,.5,SWAY),lz=Math.min(1,Math.max(0,Math.log(z)/Math.log(12))),ending=step==='recap'||step==='home';
   this.comets=this.comets.filter(q=>q.end>T);const truth=step==='link'||ending||step==='wait'&&s.from==='link';this.real=this.tween('real',truth?1:0,.7);
   const other=this.tween('other',s.other||!truth?1:0,.5),conn=this.tween('conn',truth&&s.other?1:0,.6),cl=this.tween('cl',ending&&s.cloud?1:0,.6),near=(a,b)=>ramp(z,a,b-a,SWAY);
-  const inTeam=step==='cloud'||step==='wait'&&s.from==='setup';this.sky=this.tween('sky',inTeam&&T>=this.c1?1:0,.6);this.skyT=T-this.c1;this.duo=this.tween('duo',step==='computers'&&this.at==='duo'?1:0,1.9);this.turn(this.duo);
+  const inTeam=step==='cloud'||step==='wait'&&s.from==='setup';this.sky=this.tween('sky',inTeam&&T>=this.c1?1:0,.6);this.duo=this.tween('duo',step==='computers'&&this.at==='duo'?1:0,2.2);this.turn(this.duo);
   this.plugged=near(2.6,6)*(s.agents.length?1:0);this.rideOn=(1-this.real)*(1-this.tween('hush',step==='computers'||inTeam?1:0,.5))*(W<-50?1:ramp(T,W,.3));this.riding=RIDERS.map(R=>({...(riderAt(R,W<-50?T+31:T-W)||{}),id:R.id}));
   const gap=6/z**.85,way=[[M.hx+gap,0],[LAP.x,0],[LAP.x,LAP.y+LAP.hy+gap]];this.routes=[{pts:way,a:conn*.85},{pts:way,a:this.real*(1-conn)*(step==='link'||step==='wait'?.4:0),dash:1},{pts:[[-M.hx-gap,0],[CL.x,0],[CL.x,CL.y-CL.hy-gap]],a:cl*.85}];
   if(!dry){drawNet(this.back,this);drawRiders(this.back,this)}
@@ -226,7 +230,7 @@ class Film{
   ink(H.mac,W<-50?1:ramp(T,.1,1.5,DRAW));const again=this.ink&&step==='link'?ramp(T,this.ink,1,DRAW):1;ink(H.laptop,Math.min(wave(3),again));ink(H.phone,wave(2));ink(H.cloud,wave(3));
   const lapOn=truth?other:1,lapGhost=truth&&!s.other&&step!=='recap'&&step!=='home'?this.real:0;op(H.laptop.solid,H.laptop.k>0?lapOn:0);op(H.laptop.back,H.laptop.k>0?Math.max(lapOn,lapGhost):0);op(H.laptop.scr,lapOn*wave(3.6)*(again<1?ramp(T,this.ink+.6,.5):1));op(H.laptop.ghost,lapGhost);
   const phg=step==='link'||step==='wait'&&s.from==='link'?this.real:0;op(H.phone.solid,1-this.real);op(H.phone.scr,(1-this.real)*wave(2.6));op(H.phone.back,Math.max(1-this.real,phg));op(H.phone.ghost,phg);
-  const own=this.tween('own',step==='setup'||ending&&s.cloud?1:0,.5),cloudOn=(ending||truth?1-this.real:1)*(1-own);op(H.cloud.g,cloudOn);op(H.cloud.ghost,0);op(H.cloud.scr,wave(3.6));op(this.pick,own);op(H.mac.ghost,0);op(H.mac.p[1],ending&&this.tweens.app&&this.tweens.app.v>.5?0:1);
+  const own=this.tween('own',step==='setup'||ending&&s.cloud?1:0,.5),cloudOn=(ending||truth?1-this.real:1)*(1-own);op(H.cloud.g,Math.max(cloudOn,own));op(H.cloud.ghost,0);op(H.cloud.scr,wave(3.6)*(1-own));H.cloud.p.forEach((p,i)=>i&&op(p,1-own));op(this.pick,own);op(H.mac.ghost,0);op(H.mac.p[1],ending&&this.tweens.app&&this.tweens.app.v>.5?0:1);
   op(H.mac.scr,W<-50?1:ramp(T,.75,.5));
   // names
   const label=(k,o,str)=>{const n=this.names[k];op(n.g,o);if(str&&n.s!==str){n.s=str;n.n.textContent=str}};const t=TEXT[LANG];label('mac',W<-50?1:ramp(T,3.2,.5));label('laptop',Math.max(lapOn,lapGhost)*wave(4.4),truth&&!s.other?t.other:(truth&&s.peer||'ThinkPad'));label('phone',Math.max(1-this.real,phg)*wave(3.4));label('cloud',Math.max(cloudOn,own)*wave(4.4)*Math.max(0,1-this.sky*2.5),step==='setup'?s.form.name:s.cloud&&ending?s.cloud.name:t.cloudpc);
@@ -245,27 +249,28 @@ class Film{
   A.plugs.forEach(p=>{const b=this.born[p.id]||0,a=ramp(T,b,.45),x=p.o*gap,y=-(70-Math.abs(p.o)**1.6*3.6)*k-(1-a)*16-2.4*(1-Math.cos(T*2.1+p.i*1.3)),to=p.o*near,s=.95*k,hot=A.live[on]&&A.live[on].id===p.id;p.im.setAttribute('transform',`translate(${x} ${y}) scale(${s})`);op(p.im,a*(p.live?1:.42));const y0=y+27*k;p.wire.setAttribute('d',cubic(`${x} ${y0}`,`${x} ${y0+20*k}`,`${to} ${-24*k}`,`${to} -5`));op(p.wire,ramp(T,b+.25,.35));p.wire.style.stroke=hot?'var(--i242)':'';
    if(p.dot){const u=(T/(hot?.9:2.1)+p.i*.31)%1,v=1-u,B=(a,b,c,d)=>v*v*v*a+3*v*v*u*b+3*v*u*u*c+u*u*u*d;p.dot.setAttribute('cx',B(x,x,to,to));p.dot.setAttribute('cy',B(y0,y0+20*k,-24*k,-5));op(p.dot,ramp(T,b+.7,.3))}})}
  tickLaptop(T,z,near,lapOn){const st=this.st.step,ui=near(2,3);op(this.lapUI,ui);op(this.lapLogo,(1-near(1.2,2.1))*(this.tw<-50?1:ramp(T,this.tw+1.2,.3)));
-  const busy=st==='computers'&&this.s0<1e8,raw=busy?T-this.s0:-1,u=raw>=16.6?(raw-16.6)%16.6:raw,late=busy?1-ramp(u,15.9,.5):1,show=busy?u:st==='computers'?-1:15;
+  const busy=st==='computers'&&this.s0<1e8,raw=busy?T-this.s0:-1,u=raw>=LOOP?(raw-LOOP)%LOOP:raw,v=u-PRE,late=busy?1-ramp(u,LOOP-.7,.5):1,show=busy?u:st==='computers'?-1:15+PRE;
   this.deskL.set(show,late);op(this.mir,near(1.5,2.4)*(1-this.real));this.deskP.set(show,late);
-  const p=this.deskL.at(u),seg=!busy||u<.3?-1:u<4.3?0:u<11.2?1:2,hv=busy?ramp(u,.3,.3)*late*(1-ramp(u,8.4,.3)+ramp(u,11.3,.3)):0,mv=busy?ramp(u,8.7,.35)*(1-ramp(u,10.9,.3)):0,up=this.ph,far=EASE(this.duo);
+  const p=this.deskL.at(u),seg=!busy||u<.3?-1:v<4.3?0:v<11.2?1:2,hv=busy?ramp(v,.3,.3)*late*(1-ramp(v,8.4,.3)+ramp(v,11.3,.3)):0,mv=busy?ramp(u,0,.25)*(1-ramp(u,PRE-.1,.3))+ramp(v,8.7,.35)*(1-ramp(v,10.9,.3)):0,up=this.ph,far=EASE(this.duo);
   this.hands.forEach((h,i)=>{h.at(...this.lapXY(...p.cc));h.flip(p.cc[0]>200);op(h,seg===i?hv:0)});this.you.at(...this.lapXY(...p.me));op(this.you,mv);
-  this.curC.setAttribute('transform',`translate(${p.cc}) scale(1.5)`);op(this.curC,hv*far);this.curM.setAttribute('transform',`translate(${p.me}) scale(1.5)`);op(this.curM,mv);
-  this.finger.at(up.X+(p.me[0]-149)*up.u,up.Y+(p.me[1]-90)*up.u);op(this.finger,mv);ringAt(this.fingR,0,0,(u-9.05)/.6);
+  this.curC.setAttribute('transform',`translate(${p.cc}) scale(1.5)`);op(this.curC,hv*far);op(this.curM,0);
+  this.finger.at(up.X+(p.me[0]-149)*up.u,up.Y+(p.me[1]-90)*up.u);op(this.finger,mv);ringAt(this.fingR,0,0,(v<4?u-TAP:v-9.05)/.6);
   // what one shows, the other shows: light both ways on the short line between them
-  const a=LAP.y+LAP.hy+5/z,b=up.top-5/z,sy=far>.98&&b>a?ramp(T,this.s1+1.5,.5):0;op(this.sync,st==='computers'?sy:0);if(sy>0){this.syncW.setAttribute('d',`M${LAP.x} ${a}V${b}`);this.syncD.forEach((c,i)=>{const k=(T*.8+i*.5)%1,q=i<2?k:1-k;c.setAttribute('cx',LAP.x);c.setAttribute('cy',lerp(a,b,q));c.setAttribute('r',2.6/z);op(c,Math.sin(Math.PI*k))})}
+  const a=LAP.y+LAP.hy+5/z,b=up.top-5/z,sy=far>.98&&b>a?ramp(T,this.s1+.1,.5):0;op(this.sync,st==='computers'?sy:0);if(sy>0){this.syncW.setAttribute('d',`M${LAP.x} ${a}V${b}`);this.syncD.forEach((c,i)=>{const k=(T*.8+i*.5)%1,q=i<2?k:1-k;c.setAttribute('cx',LAP.x);c.setAttribute('cy',lerp(a,b,q));c.setAttribute('r',2.6/z);op(c,Math.sin(Math.PI*k))})}
   // the sentence: out of the Mac, along the line, onto the ThinkPad
-  const B=this.bubble;let o=0;if(st==='computers'){const dock=[LAP.x,LAP.y+(622-322)/8.39],go=this.ride&&this.ride[0]>=this.t0;
-   if(this.docked){B.at(...dock);o=1-ramp(T,this.s1,.4)}else if(go){const e=this.fl?Math.min(1,this.fl.ease(Math.min(1,this.k*1.08))):1,w=this.bw||(this.bw=new Way([[0,0],[LAP.x,0],dock],14));B.at(...w.at(e*w.len));o=1}else{B.at(0,-8*(1-ramp(T,this.t0+.35,.25,SWAY)));o=ramp(T,this.bub,.2)}
+  const B=this.bubble;let o=0;if(st==='computers'){const dock=[LAP.x,LAP.y+LAP.hy+51/6.1],go=this.ride&&this.ride[0]>=this.t0;
+   if(this.docked){B.at(dock[0],dock[1]-5*ramp(T,this.s1+1.1,.5,SWAY));o=1-ramp(T,this.s1+1.15,.4)}else if(go){const e=this.fl?Math.min(1,this.fl.ease(Math.min(1,this.k*1.08))):1,w=this.bw||(this.bw=new Way([[0,0],[LAP.x,0],dock],14));B.at(...w.at(e*w.len));o=1}else{B.at(0,-8*(1-ramp(T,this.t0+.35,.25,SWAY)));o=ramp(T,this.bub,.2)}
    const pop=go?1:.86+.14*ramp(T,this.bub,.35,bez(.3,1.6,.5,1));B.inner.setAttribute('transform',`scale(${pop}) translate(${-B.bw/2} -18)`)}
   op(B,o);if(this.col&&st==='computers')this.col.el.querySelectorAll('[data-p]').forEach(e=>e.classList.toggle('on',+e.dataset.p===seg))}
- tickTeam(T,z,near){const st=this.st.step,on=this.sky,first=T-this.c1,u=T-this.c0,back=ramp(u,14,1.3,SWAY);op(this.mates,on);op(this.cloudLogo,(1-near(1.2,1.9))*(this.tw<-50?1:ramp(T,this.tw+1.3,.3)));op(this.teamUI,near(1.3,2)*on);
-  this.cells.forEach((c,i)=>{const w=SAID[i],gone=1-ramp(u,14.6,.5);c.m.forEach((g,j)=>op(g,ramp(u,w[j],.35)*gone));c.roll.setAttribute('transform',`translate(0 ${-47*ramp(u,(w[2]??1e9)-.15,.45,SWAY)*(u<15.2?1:0)})`);const work=w.some((a,j)=>!(j&1)&&u>=a&&u<w[j+1]);op(c.spin,work?1:0);op(c.tick,u>w[1]&&!work?gone:0);c.spin.setAttribute('transform',`rotate(${T*300%360} ${c.cx} 11.5)`)});
-  this.tags.forEach(g=>op(g,Math.max(0,on*1.7-.7)));op(this.tab,on*ramp(first,.9,.4));
-  this.staff.forEach((f,i)=>{const h=HOPS.find(h=>h.who===i),k=h?ramp(u,h.t,h.d,SWAY)*(1-back):0,p=h?h.W.at(k*h.W.len):HOME[i],r=17/z,out=Math.min(...AREA.map(a=>Math.max(Math.abs(p[0]-a.x)-a.hx,Math.abs(p[1]-a.y)-a.hy))),v=on*ramp(first,.35+i*.22,.4)*Math.max(0,Math.min(1,(out+r*.2)/(r*.9)));
-   f.g.at(...p);op(f.g,v);const side=h&&i!==1&&k>.5?1:0;op(f.under,side?0:1);op(f.side,side);
-   // plugged in: a bright line from the person to the computer they are at
-   const near=AREA.map(a=>[a,Math.hypot(p[0]-a.x,p[1]-a.y)]).sort((a,b)=>a[1]-b[1])[0][0],flat=Math.abs(p[1]-near.y)<2,s=flat?Math.sign(near.x-p[0]):Math.sign(near.y-p[1]),still=!h||k<.002||k>.998,len=(flat?Math.abs(near.x-p[0])-near.hx:Math.abs(near.y-p[1])-near.hy)-r*1.1-3/z;
-   f.w.setAttribute('d',flat?`M${p[0]+s*r*1.1} ${p[1]}h${s*Math.max(.01,len)}`:`M${p[0]} ${p[1]+s*r*1.1}v${s*Math.max(.01,len)}`);op(f.w,v*this.tween('w'+i,still&&len>.5?1:0,.3))});
+ tickTeam(T,z,near){const st=this.st.step,on=this.sky,first=T-this.c1,u=T-this.c0,wipe=1-ramp(u,14.6,.5);op(this.cloudLogo,(1-near(1.6,2.6))*(this.tw<-50?1:ramp(T,this.tw+1.3,.3)));op(this.teamUI,near(1.8,3));
+  this.cells.forEach((c,i)=>{const w=SAID[i];c.m.forEach((g,j)=>op(g,ramp(u,w[j],.3)*wipe));const work=w.some((a,j)=>!(j&1)&&u>=a&&u<w[j+1]);op(c.spin,work?1:0);op(c.tick,u>w[1]&&!work?wipe:0);c.spin.setAttribute('transform',`rotate(${T*300%360} ${c.cx} 12)`)});
+  this.files.forEach(f=>{op(f.q,ramp(u,f.at,.35)*wipe);op(f.hot,Math.max(1-ramp(u,f.at+.9,.5),f.use?ramp(u,f.use[0],.25)*(1-ramp(u,f.use[1],.4)):0))});
+  op(this.tab,on*ramp(first,.1,.4));
+  const talk=SAID.flatMap((w,i)=>[[i,w[0]],...(w[2]?[[LATE[i],w[2]]]:[])]);
+  this.staff.forEach((f,i)=>{const come=on*ramp(first,.25+i*.2,.4),gone=i===3?ramp(u,OFF[0],.4)*(1-ramp(u,OFF[1],.4)):0,say=talk.find(([w,t])=>w===i&&u>t-.62&&u<t+.35);op(f.g,come);op(f.f,1-.62*gone);if(f.off){op(f.off,gone);op(f.nm,1-gone)}
+   const p=lerp(0,1,ramp(first,.35+i*.2,.45,SWAY)),q=[lerp(f.h.out[0],f.h.plug[0],p),lerp(f.h.out[1],f.h.plug[1],p)];f.w.setAttribute('d',poly([f.h.out,q]));f.w.classList.toggle('dash',gone>.5);op(f.w,come*(1-.45*gone));
+   // what they say runs down their line into the screen
+   let o=0;if(say){const r=16.5/z/f.len,k=Math.min(1,(u-say[1]+.62)/.62),e=lerp(r,1,SWAY(k)),t0=Math.max(r,e-.42),P=k=>[lerp(f.h.out[0],f.h.plug[0],k),lerp(f.h.out[1],f.h.plug[1],k)];o=come*(k<1?Math.min(1,k*6):1-ramp(u,say[1],.3));f.lit.setAttribute('d',poly([P(t0),P(e)]));f.dot.at(...P(e))}op(f.lit,o);op(f.dot,o)});
   this.folk.forEach(f=>{const v=this.tween('crew'+f.i,st==='setup'?1:0,.4)*near(3,4.4);op(f.g,v);op(f.l,v)})}
  tickApp(T,z,ending){const o=this.tween('app',ending&&(this.st.step==='home'||this.at==='dive'||z<1.4&&this.at==='wide')?1:0,.35);op(this.app,o);this.app.style.visibility=o<.01?'hidden':'';if(o>0){const k=this.appK();if(this.appKey!==k){this.appKey=k;this.app.innerHTML=this.home()}const kz=Math.min(1,Math.max(0,Math.log(z/2)/Math.log(13)));{const u=lerp(3.4,.65,kz**3);if(this.ru!==u){this.ru=u;const d=rr(...DEV.mac.s.slice(0,4),u);this.hero.mac.p[1].setAttribute('d',d);this.hero.mac.clip.setAttribute('d',d)}this.app.style.borderRadius=u*1180/64+'px';const sc=z*M.scr.w/1180;this.app.style.boxShadow=`0 0 0 ${1.25/sc}px var(--i207)`}const r=this.dv&&(this.at==='dive'||this.st.step==='home')?T-this.dv[0]-this.dv[1]*.62:-1;
     this.app.querySelectorAll('.rise').forEach((n,i)=>{const q=ramp(r,.12*i,.5);op(n,q);n.style.transform=`translateY(${(1-q)*10}px)`});this.app.querySelectorAll('.tile').forEach((n,i)=>{const q=ramp(r,.1+i*.13,.4,bez(.3,1.5,.5,1));n.style.transform=`scale(${.4+.6*q})`;op(n,Math.min(1,q*1.4))})}

@@ -1,4 +1,4 @@
-//! Desktop-only v3.1 scene. The canvas, SVG and type share the original
+//! Desktop-only v3.2 scene. The canvas, SVG and type share the original
 //! 1180 × 760 coordinate system. No file, network or navigation authority.
 use super::Shell;
 use crate::platform::local_agent_setup::{self as setup, activation::Status as InstallStatus};
@@ -299,7 +299,7 @@ impl Shell {
             Message::Ready => {
                 if cfg!(debug_assertions) {
                     eprintln!(
-                        "ADE onboarding v3.1 ready (replay={preview}, account broker={})",
+                        "ADE onboarding v3.2 ready (replay={preview}, account broker={})",
                         account::broker(cx).is_some()
                     );
                 }
