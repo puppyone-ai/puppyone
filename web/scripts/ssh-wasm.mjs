@@ -20,7 +20,8 @@ function hashes() {
   if (!standalone) {
     const digest = createHash('sha256');
     const sources = readdirSync(resolve(root, vendor + 'src'), { recursive: true })
-      .filter(name => name.endsWith('.rs')).sort().map(name => 'src/' + name);
+      .filter(name => name.endsWith('.rs'))
+      .map(name => 'src/' + name.replaceAll('\\', '/')).sort();
     for (const name of ['Cargo.toml', ...sources]) digest.update(name).update(read(vendor + name));
     result.russh = digest.digest('hex');
   }

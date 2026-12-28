@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { readdirSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { expect, it } from 'vitest';
 
 function files(directory: string): string[] {
@@ -50,7 +50,7 @@ it('workspace features delegate navigation instead of maintaining a second histo
   for (const path of [...files(resolve('features')), ...files(resolve('contexts/workspace'))]) {
     const source = readFileSync(path, 'utf8');
     expect(source, path).not.toMatch(/history\.(?:pushState|replaceState)|addEventListener\(['"]popstate/);
-    if (!path.includes('/workspace/navigation/')) {
+    if (!path.includes(resolve('contexts/workspace/navigation') + sep)) {
       expect(source, path).not.toMatch(/import\s*\{[^}]*\buseRouter\b[^}]*\}\s*from\s*['"]next\/navigation/);
     }
   }
