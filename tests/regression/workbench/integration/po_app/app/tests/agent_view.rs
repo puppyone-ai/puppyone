@@ -1625,8 +1625,8 @@ fn ade_intro_login_failure_retry_and_replay_share_the_account_broker(cx: &mut Te
     view.update_in(cx, |s, w, cx| s.intro.play(true, w, cx));
     draw(cx);
     control.hold();
-    send(r#"{"action":"signUp"}"#, cx);
-    settle_cloud(&view, cx, "retry via registration", &|_, cx| {
+    send(r#"{"action":"signIn"}"#, cx);
+    settle_cloud(&view, cx, "retry via shared login", &|_, cx| {
         account::signing_in(cx) && control.starts() == 2
     });
     control.complete("alice");
