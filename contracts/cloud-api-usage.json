@@ -122,92 +122,92 @@
       "method": "GET",
       "path": "/api/v1/billing/catalog",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:590"
+        "client/src/cloud_access/billing/mod.rs:641"
       ]
     },
     {
       "method": "PUT",
       "path": "/api/v1/billing/organizations/{param}/add-ons/{param}",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:641"
+        "client/src/cloud_access/billing/mod.rs:668"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/checkout",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:735"
+        "client/src/cloud_access/billing/mod.rs:762"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/operations",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:670"
+        "client/src/cloud_access/billing/mod.rs:697"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/operations/{param}",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:678"
+        "client/src/cloud_access/billing/mod.rs:705"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/plan/change",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:765"
+        "client/src/cloud_access/billing/mod.rs:792"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/plan/quote",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:686"
+        "client/src/cloud_access/billing/mod.rs:713"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/portal",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:801"
+        "client/src/cloud_access/billing/mod.rs:828"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/seats/change",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:765"
+        "client/src/cloud_access/billing/mod.rs:792"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/seats/quote",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:710"
+        "client/src/cloud_access/billing/mod.rs:737"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/billing/organizations/{param}/subscription/cancel",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:775",
-        "client/src/cloud_access/billing/mod.rs:788"
+        "client/src/cloud_access/billing/mod.rs:802",
+        "client/src/cloud_access/billing/mod.rs:815"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/summary",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:616"
+        "client/src/cloud_access/billing/mod.rs:650"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/billing/organizations/{param}/usage",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:625"
+        "client/src/cloud_access/billing/mod.rs:654"
       ]
     },
     {
@@ -228,7 +228,7 @@
       "method": "GET",
       "path": "/api/v1/content/{param}/ls",
       "sources": [
-        "client/src/cloud_access/projects/mod.rs:326"
+        "client/src/cloud_access/projects/mod.rs:339"
       ]
     },
     {
@@ -454,7 +454,7 @@
       "method": "GET",
       "path": "/api/v1/organizations/",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:662",
+        "client/src/cloud_access/billing/mod.rs:689",
         "client/src/cloud_access/organizations/mod.rs:192",
         "client/src/cloud_access/projects/publication/api.rs:323"
       ]
@@ -478,7 +478,7 @@
       "method": "GET",
       "path": "/api/v1/organizations/{param}/access",
       "sources": [
-        "client/src/cloud_access/billing/mod.rs:604"
+        "client/src/cloud_access/billing/mod.rs:645"
       ]
     },
     {
@@ -520,7 +520,7 @@
       "method": "GET",
       "path": "/api/v1/projects/",
       "sources": [
-        "client/src/cloud_access/catalog.rs:78"
+        "client/src/cloud_access/catalog.rs:81"
       ]
     },
     {
