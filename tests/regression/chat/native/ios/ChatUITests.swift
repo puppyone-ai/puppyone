@@ -184,8 +184,9 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(app.buttons["chat-title"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        edge.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        // Match ComputerPageNavigationUITests: let UIKit sample one edge pan over multiple frames.
+        edge.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "One edge swipe must return to the computer's chats")
         XCTAssertTrue(app.navigationBars["To-Do-List"].exists)
     }
 
