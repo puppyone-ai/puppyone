@@ -18,7 +18,12 @@ test("both release channels require the same isolated Linux builder without a pl
     assert.ok(job.includes(`needs.${gate}.outputs.built_at`));
     assert.ok(job.includes("inputs.personal_computers"));
     assert.ok(job.includes("uses: ./.github/workflows/desktop-linux-build.yml"));
-    assert.doesNotMatch(job, /secrets:|if:/);
+    assert.doesNotMatch(job, /secrets:/);
+    // Only the unconditional dependency check is allowed, never a platform switch.
+    const guards = job.split("\n").filter(line => /^\s*if:/.test(line));
+    assert.deepEqual(guards, channel === "internal"
+      ? ["    if: ${{ !cancelled() && needs.freeze.result == 'success' }}"]
+      : []);
     if (channel === "stable") assert.ok(job.includes("inputs.promotion_source_tag"));
     assert.ok(caller.includes("artifact-ids: ${{ needs.build-linux.outputs.artifact_id }}"));
   }
