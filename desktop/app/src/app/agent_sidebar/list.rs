@@ -1974,6 +1974,28 @@ impl AgentSidebar {
         let query = query_owned.as_deref();
         let searching = query.is_some();
         let animate = !cx.reduce_motion() && self.layout.mode == mode;
+        if self.sidebar_computers(cx) {
+            let s = self.sessions.read(cx);
+            let entries = self.visible_cloud_entries(s, cx);
+            let machines = self.resolve_machines(s, &entries, cx);
+            let owner = (!searching).then(|| s.active_machine());
+            let builder = LayoutBuilder::new(mode, row_stride, heading_height);
+            let Some(mut next) = self.device_chats(builder, s, &machines, query, row_stride, cx) else {
+                self.layout.rail_machines = machines;
+                return;
+            };
+            next.rail_machines = machines;
+            self.devices.reconcile(
+                &mut self.list_state,
+                &mut self.layout,
+                &next,
+                owner,
+                animate && !self.search_open,
+            );
+            self.layout = next;
+            return;
+        }
+        self.devices = Default::default();
 
         let (cloud_entries, active_hosted, motion_groups) = {
             let s = self.sessions.read(cx);
@@ -2030,24 +2052,13 @@ impl AgentSidebar {
                 cx,
             )
         };
-        // A newly selected computer can have thousands of unseen rows.
-        // Seed their stride so a scrollbar drag can reach the last chat
-        // before GPUI has measured the intervening rows.
-        let seed_chats = self.sidebar_computers(cx) && self.layout.row_keys != next_layout.row_keys;
-        let anchor = (self.layout.mode != mode || seed_chats)
-            .then(|| self.list_state.logical_scroll_top());
-        if seed_chats {
-            self.list_state
-                .reset_with_uniform_height(next_layout.rows.len(), px(row_stride));
-        } else {
-            layout::sync_list_state(
-                &self.list_state,
-                &self.layout.row_keys,
-                &next_layout.row_keys,
-            );
-        }
+        let anchor = (self.layout.mode != mode).then(|| self.list_state.logical_scroll_top());
+        layout::sync_list_state(
+            &self.list_state,
+            &self.layout.row_keys,
+            &next_layout.row_keys,
+        );
         if let Some(mut top) = anchor
-            && !(seed_chats && top.item_ix == 0 && top.offset_in_item == px(0.))
             && let Some((key, _)) = self.layout.row_keys.get(top.item_ix)
             && let Some(index) = next_layout.row_keys.iter().position(|(id, _)| id == key)
         {
@@ -2386,7 +2397,7 @@ impl AgentSidebar {
             .into_any_element()
     }
 
-    fn render_row_kind(
+    pub(super) fn render_row_kind(
         &self,
         s: &Sessions,
         row: &SidebarRow,
@@ -2570,7 +2581,21 @@ impl AgentSidebar {
                     ))
                     .into_any_element()
             }
-            SidebarRowKind::DeviceDraft => self.device_draft_row(row.height, t),
+            SidebarRowKind::DeviceDraft => self.device_draft_row(row.height, row.closing, t),
+            SidebarRowKind::DeviceEmpty { connecting } => h_flex()
+                .when(!row.closing, |d| d.debug_selector(|| "agent-sidebar-device-empty".into()))
+                .h(px(row.height))
+                .pl(px(self.machine_name_left()))
+                .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
+                .items_center()
+                .text_size(px(theme::ty().left.meta))
+                .text_color(t.ink_tertiary())
+                .child(div().min_w_0().truncate().child(tr(if *connecting {
+                    "ade.newMachine.step.connecting"
+                } else {
+                    "puppytwo.sidebar.noChatsYet"
+                })))
+                .into_any_element(),
             SidebarRowKind::DeviceSearchGroup(name) => h_flex()
                 .pl(px(self.machine_mark_left()))
                 .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))

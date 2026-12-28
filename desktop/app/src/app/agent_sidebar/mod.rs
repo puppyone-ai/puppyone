@@ -58,6 +58,7 @@ mod card_mark;
 mod card_row;
 mod computer_access;
 mod customize;
+mod device_stack;
 mod devices;
 pub(super) use devices::device_icon;
 mod drag;
@@ -252,6 +253,7 @@ pub(super) struct AgentSidebar {
     /// Virtualized list scroll state (renders only visible rows; clamps scroll
     /// offsets immediately in its wheel handler so top sticky headers never flicker).
     list_state: ListState,
+    devices: device_stack::DeviceStack,
     /// Cached flat row layout rebuilt only when sidebar data, folds, search,
     /// density, or disclosure motion changes — never while scrolling.
     layout: layout::SidebarLayout,
@@ -387,6 +389,7 @@ impl AgentSidebar {
             access: None,
             renaming: None,
             list_state: ListState::new(0, ListAlignment::Top, px(200.)),
+            devices: Default::default(),
             layout: layout::SidebarLayout::default(),
             layout_dirty: true,
             folded_groups: HashSet::new(),
@@ -485,8 +488,15 @@ impl AgentSidebar {
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
-        if self.search_open && self.sidebar_computers(cx) {
-            self.clear_search(window, cx);
+        if self.sidebar_computers(cx) && !self.overview {
+            if self.search_open {
+                self.clear_search(window, cx);
+            }
+            if focus.is_none()
+                && self.sessions.update(cx, |s, cx| s.refocus_shown(id, window, cx))
+            {
+                return;
+            }
         }
         self.sessions
             .update(cx, |s, cx| s.show_card(id, focus, window, cx));
@@ -909,6 +919,15 @@ impl AgentSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.sidebar_computers(cx) {
+            if self.search_open {
+                self.clear_search(window, cx);
+            }
+            self.devices.folded = false;
+            self.devices.composing = Some(machine.clone());
+            self.devices.reveal_draft = true;
+            self.mark_dirty(cx);
+        }
         match machine {
             Machine::Cloud(project_id) => self.new_cloud_chat(project_id, window, cx),
             Machine::Remote(device_id) => self.new_remote_chat(device_id, window, cx),
@@ -1693,6 +1712,7 @@ impl Render for AgentSidebar {
             }
         }
         self.ensure_layout(window, cx);
+        self.devices.tick(window, cx.reduce_motion());
         let slide_targets = self.drag.compute_row_targets(&self.layout);
         if self.drag.slides.sync(&slide_targets, !cx.reduce_motion()) {
             window.request_animation_frame();

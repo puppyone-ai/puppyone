@@ -1196,6 +1196,15 @@ impl Shell {
                 label,
             },
         };
+        // Selecting another conversation in a ready workspace changes only
+        // the chat. A pending file load, authority change or retry still binds.
+        if selected
+            && self.sidebar_computers(cx)
+            && self.explorer.session.read(cx).showing_target(&pending)
+            && self.sidebar.read(cx).same_destination(cloud.as_deref(), cx)
+        {
+            return;
+        }
         self.explorer
             .session
             .update(cx, |e, cx| e.begin_switch(pending, cx));
@@ -1572,7 +1581,8 @@ impl Shell {
                     active.intent(),
                     super::super::active_context::ContextIntent::NewDraft
                 ) && self.agent.overview.restoring_generation.take()
-                    != Some(*generation);
+                    != Some(*generation)
+                    && !self.agent.sidebar.read(cx).browsing_device(*generation);
                 self.set_popover(None, cx);
                 if !in_overview {
                     self.prepare_workspace_screen(

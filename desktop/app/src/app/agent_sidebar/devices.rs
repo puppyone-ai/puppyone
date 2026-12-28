@@ -26,6 +26,10 @@ impl AgentSidebar {
             .sidebar_computers
     }
 
+    pub(in crate::app) fn browsing_device(&self, generation: u64) -> bool {
+        self.devices.browsing_generation == Some(generation)
+    }
+
     /// Keep the list's measured height and scroll offset in chat coordinates.
     /// A long history must never move another computer off screen.
     pub(super) fn device_chats(
@@ -36,26 +40,53 @@ impl AgentSidebar {
         query: Option<&str>,
         stride: f32,
         cx: &App,
-    ) -> SidebarLayout {
-        let mut builder = builder.with_rail_machines(machines.to_vec());
+    ) -> Option<SidebarLayout> {
+        let mut builder = builder;
         let active = s.active_machine();
         let mut index = 0;
         for m in machines {
             if m.creating || (query.is_none() && m.machine != active) {
                 continue;
             }
+            let cards = self.overview_cards(s, &m.machine, cx);
             if query.is_none() {
                 Self::append_directory_issue(&mut builder, s, m, cx);
-                if Self::device_draft(s, m) {
+                let draft = Self::device_draft(s, m)
+                    && (self.devices.composing.as_ref() == Some(&active)
+                        || s.has_composer_content(cx));
+                // Titles, run state and selection are resolved when a visible row
+                // paints. Changing only those needs no new row model or scroll work.
+                if !draft && builder.cursor_y() == 0. && !cards.is_empty()
+                    && self.layout.mode == builder.mode && self.layout.row_stride == stride
+                    && self.devices.showing(&active)
+                    && self.layout.rows.len() == cards.len()
+                    && self.layout.rows.iter().zip(&cards).all(|(row, card)| {
+                        matches!(&row.kind, SidebarRowKind::Card { card_id, place, .. }
+                            if *card_id == card.id && place.machine == card.machine && place.space == card.space)
+                    })
+                    && self.layout.rail_machines.iter().map(|m| &m.machine)
+                        .eq(machines.iter().map(|m| &m.machine))
+                {
+                    return None;
+                }
+                if draft {
                     builder.push_row(
                         format!("device-draft:{}", m.key),
                         stride,
                         SidebarRowKind::DeviceDraft,
                     );
+                } else if cards.is_empty() && builder.cursor_y() == 0. {
+                    builder.push_row(
+                        format!("device-empty:{}", m.key),
+                        stride,
+                        SidebarRowKind::DeviceEmpty {
+                            connecting: m.connecting,
+                        },
+                    );
                 }
             }
             let mut first = true;
-            for card in self.overview_cards(s, &m.machine, cx) {
+            for card in cards {
                 if let Some(q) = query {
                     if !Self::card_matches(s, card, q) {
                         continue;
@@ -91,7 +122,7 @@ impl AgentSidebar {
                 SidebarRowKind::NoMatches,
             );
         }
-        builder.finish()
+        Some(builder.finish())
     }
 
     pub(super) fn device_sidebar(
@@ -109,7 +140,7 @@ impl AgentSidebar {
         let current = machines.iter().position(|m| m.machine == active);
         let can_chat = current
             .map(|i| &machines[i])
-            .filter(|m| !m.creating && !m.connecting && (!m.is_remote() || m.remote_can_chat));
+            .filter(|m| !m.creating && (!m.is_remote() || m.remote_can_chat));
         let top = h_flex()
             .h(px(header))
             .flex_none()
@@ -173,7 +204,8 @@ impl AgentSidebar {
             .min_h_0()
             .overflow_hidden()
             .pt(px(space.tight));
-        let add_group = |mut stack: Div, group: &[MachineDescriptor]| {
+        let mut list = list;
+        let mut add_group = |mut stack: Div, group: &[MachineDescriptor]| {
             for chunk in group.chunks(columns) {
                 let mut row = h_flex()
                     .flex_none()
@@ -191,24 +223,31 @@ impl AgentSidebar {
                     ));
                 }
                 stack = stack.child(row);
+                if !searching {
+                    for m in chunk {
+                        let live = if m.machine == active && !self.devices.folded {
+                            list.take()
+                        } else {
+                            None
+                        };
+                        stack = stack.children(self.device_body(m, live, t, cx));
+                    }
+                }
             }
             stack
         };
         stack = add_group(stack, before);
         stack = add_group(stack, selected);
+        stack = add_group(stack, after);
         if searching {
-            stack = add_group(stack, after);
-        }
-        stack = stack.child(
-            v_flex()
-                .flex_1()
-                .min_h_0()
-                .max_h(px(self.layout.total_height))
-                .overflow_hidden()
-                .children(list),
-        );
-        if !searching {
-            stack = add_group(stack, after);
+            stack = stack.child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .max_h(px(self.layout.total_height))
+                    .overflow_hidden()
+                    .children(list),
+            );
         }
         v_flex()
             .flex_1()
@@ -222,17 +261,18 @@ impl AgentSidebar {
 
     pub(super) fn device_draft(s: &Sessions, m: &MachineDescriptor) -> bool {
         (!m.is_remote() || m.remote_can_chat)
-            && !m.connecting
             && !s.has_pending_card()
             && s.shown()
                 .and_then(|id| s.library().card(id))
                 .is_none_or(|c| !s.listed(c))
     }
 
-    pub(super) fn device_draft_row(&self, height: f32, t: &Theme) -> AnyElement {
+    pub(super) fn device_draft_row(&self, height: f32, closing: bool, t: &Theme) -> AnyElement {
         let margin = visuals::spacing().normal;
         h_flex()
-            .debug_selector(|| "agent-sidebar-device-draft".into())
+            .when(!closing, |d| {
+                d.debug_selector(|| "agent-sidebar-device-draft".into())
+            })
             .h(px(height))
             .mx(px(margin))
             .items_center()
@@ -274,6 +314,8 @@ impl AgentSidebar {
         let busy = creating || m.connecting;
         let mark_id = format!("agent-sidebar-device-mark-{key}");
         let title_id = format!("agent-sidebar-device-title-{key}");
+        let toggle = !compact && !creating && !m.is_remote() && !self.search_open;
+        let chevron_id = format!("agent-sidebar-device-chevron-{key}");
         let size = Self::machine_title_size(
             self.view
                 .machine_header
@@ -316,8 +358,20 @@ impl AgentSidebar {
                 }
                 if side.search_open {
                     side.clear_search(w, cx);
+                } else if active && !machine.is_remote() {
+                    side.devices.folded = !side.devices.folded;
+                    side.mark_dirty(cx);
+                    return;
                 }
                 side.select_rail_machine(machine.clone(), e.position(), w, cx);
+                // Opening an empty computer mounts a blank launcher. It does
+                // not by itself express an intent to start cloud compute.
+                if let Machine::Cloud(project) = &machine {
+                    let context = side.sessions.read(cx).context();
+                    if context.matches_cloud(project) {
+                        side.devices.browsing_generation = Some(context.generation());
+                    }
+                }
             }))
             .when(!creating, |d| {
                 d.on_mouse_down(
@@ -333,13 +387,42 @@ impl AgentSidebar {
                     .debug_selector(move || mark_id.clone())
                     .flex_none()
                     .size(px(ROW_MARK))
+                    .relative()
                     .when(offline, |d| d.opacity(0.5))
                     .child(
-                        ComputerMark::from_identity(&m.identity)
-                            .size(ROW_MARK)
-                            .attached_phone(self.local_phone && m.is_local())
-                            .busy(m.working(), format!("device-busy-{key}")),
-                    ),
+                        div()
+                            .size_full()
+                            .when(toggle, |d| d.group_hover(group.clone(), |d| d.invisible()))
+                            .child(
+                                ComputerMark::from_identity(&m.identity)
+                                    .size(ROW_MARK)
+                                    .attached_phone(self.local_phone && m.is_local())
+                                    .busy(m.working(), format!("device-busy-{key}")),
+                            ),
+                    )
+                    .when(toggle, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .debug_selector(move || chevron_id.clone())
+                                .invisible()
+                                .group_hover(group.clone(), |d| d.visible())
+                                .child(
+                                    Icon::new("chevron-right")
+                                        .rotate(
+                                            self.devices.openness(&m.machine)
+                                                * std::f32::consts::FRAC_PI_2,
+                                        )
+                                        .small()
+                                        .stroke(visuals::sidebar().action_stroke)
+                                        .color(t.text),
+                                ),
+                        )
+                    }),
             )
             .when(!compact, |d| {
                 d.child(

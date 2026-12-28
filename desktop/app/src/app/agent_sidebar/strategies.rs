@@ -27,12 +27,6 @@ impl AgentSidebar {
         } else {
             CardRowStyle::Standard
         };
-        if self.sidebar_computers(cx) {
-            // Only the conversations belong to the virtual list. Device
-            // headings have their own space above and below its viewport.
-            let builder = LayoutBuilder::new(mode, row_stride, heading_height);
-            return self.device_chats(builder, s, machines, query, row_stride, cx);
-        }
         match mode.source {
             Source::MachineTree => self.build_default_tree_layout(
                 s,

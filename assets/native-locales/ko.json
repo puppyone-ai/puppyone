@@ -1296,6 +1296,7 @@
   "puppytwo.sidebar.delete": "삭제",
   "puppytwo.sidebar.deleteSpace": "그룹 삭제",
   "puppytwo.sidebar.dropHere": "여기로 대화를 드래그하세요",
+  "puppytwo.sidebar.noChatsYet": "아직 채팅이 없습니다",
   "puppytwo.sidebar.empty": "비어 있음",
   "puppytwo.sidebar.expand": "사이드바 표시",
   "puppytwo.sidebar.expandChats": "대화 펼치기",

@@ -1021,12 +1021,6 @@ impl AgentSidebar {
                 new_shortcut,
             ))
             .on_click(cx.listener(move |s, _, window, cx| {
-                if s.sidebar_computers(cx) {
-                    if s.search_open {
-                        s.clear_search(window, cx);
-                    }
-                    s.list_state.scroll_to(ListOffset::default());
-                }
                 s.new_chat_on_machine(new_machine.clone(), window, cx);
             }))
             .child(

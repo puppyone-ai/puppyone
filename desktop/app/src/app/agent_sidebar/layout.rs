@@ -174,6 +174,7 @@ pub(super) struct SidebarRow {
 #[derive(Clone)]
 pub(super) enum SidebarRowKind {
     DeviceDraft,
+    DeviceEmpty { connecting: bool },
     DeviceSearchGroup(SharedString),
     MachineHeading {
         machine_idx: usize,

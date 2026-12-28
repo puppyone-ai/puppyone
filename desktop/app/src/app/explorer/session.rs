@@ -469,6 +469,20 @@ impl ExplorerSession {
         }
     }
 
+    fn owns_switch_target(&self, target: &SwitchingTarget) -> bool {
+        self.workspace.as_ref().is_some_and(|ws| {
+            Self::workspace_matches_target(ws, target)
+                && self.tree_owner.as_deref() == Some(Self::workspace_key(ws).as_str())
+        })
+    }
+
+    pub(in crate::app) fn showing_target(&self, target: &SwitchingTarget) -> bool {
+        self.switching_error.is_none()
+            && self.switching_target.is_none()
+            && self.preview_target.is_none()
+            && self.owns_switch_target(target)
+    }
+
     /// Frame-0 optimistic switch notification from `Shell`:
     /// - If `target` is already active, clears any pending switch banner.
     /// - If `target`'s tree is cached in `retained`, swaps `self.tree`
@@ -478,10 +492,7 @@ impl ExplorerSession {
     ///   view-matched skeleton for `target` instead of freezing on stale files.
     pub fn begin_switch(&mut self, target: SwitchingTarget, cx: &mut Context<Self>) -> bool {
         self.switching_error = None;
-        if let Some(ws) = &self.workspace
-            && Self::workspace_matches_target(ws, &target)
-            && self.tree_owner.as_deref() == Some(Self::workspace_key(ws).as_str())
-        {
+        if self.owns_switch_target(&target) {
             self.switching_target = None;
             self.preview_target = None;
             cx.notify();

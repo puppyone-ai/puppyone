@@ -1296,6 +1296,7 @@
   "puppytwo.sidebar.delete": "削除",
   "puppytwo.sidebar.deleteSpace": "グループを削除",
   "puppytwo.sidebar.dropHere": "チャットをここにドラッグ",
+  "puppytwo.sidebar.noChatsYet": "まだチャットはありません",
   "puppytwo.sidebar.empty": "空",
   "puppytwo.sidebar.expand": "サイドバーを表示",
   "puppytwo.sidebar.expandChats": "チャットを展開",
