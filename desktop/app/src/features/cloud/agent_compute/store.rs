@@ -75,6 +75,12 @@ pub fn global_computer_agents(cx: &mut App) -> Entity<ComputerAgentStore> {
     entity
 }
 
+/// Read the last server probe without starting a connection or waking compute.
+pub(crate) fn computer_state<'a>(cx: &'a App, project_id: &str) -> Option<&'a ComputerState> {
+    let store = &cx.try_global::<GlobalComputerAgents>()?.0;
+    Some(&store.read(cx).project(project_id)?.state)
+}
+
 /// The Agent chosen on `project_id`'s cloud computer without mutating
 /// [`App`] (`None` before the global store exists, or for the hosted Agent).
 pub fn try_selected_agent(cx: &App, project_id: &str) -> Option<String> {

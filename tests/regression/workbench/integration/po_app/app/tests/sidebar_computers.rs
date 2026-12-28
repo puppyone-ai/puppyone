@@ -492,9 +492,7 @@ fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestCo
 }
 
 #[gpui::test]
-fn connecting_computer_uses_the_more_button_position_without_moving_the_title(
-    cx: &mut TestAppContext,
-) {
+fn computer_status_uses_the_more_button_position_without_moving_the_title(cx: &mut TestAppContext) {
     use crate::app::panes::Side;
     use crate::theme::metric;
 
@@ -524,35 +522,48 @@ fn connecting_computer_uses_the_more_button_position_without_moving_the_title(
         draw(cx);
         let heading = cx.debug_bounds(row).unwrap();
         let name = cx.debug_bounds(title).unwrap();
+        let dot = cx
+            .debug_bounds(status)
+            .expect("idle computers also have a status");
+        assert!(dot.size.width <= px(8.));
+        assert_eq!(dot.size.width, dot.size.height);
         connecting(cx, true);
-        let ring = cx.debug_bounds(status).expect("connecting indicator");
+        assert_eq!(cx.debug_bounds(status), Some(dot));
+        assert!(
+            cx.debug_bounds("agent-sidebar-presence-connecting-project-3")
+                .is_some()
+        );
         assert_eq!(cx.debug_bounds(title), Some(name));
         let inset = metric::TREE_ROW_ACTION_INSET + metric::TREE_ROW_ACTION_SIZE / 2.;
-        assert!((heading.right() - ring.center().x - px(inset)).abs() <= px(1.));
-        assert!((heading.center().y - ring.center().y).abs() <= px(1.));
+        assert!((heading.right() - dot.center().x - px(inset)).abs() <= px(1.));
+        assert!((heading.center().y - dot.center().y).abs() <= px(1.));
 
         cx.simulate_mouse_move(name.center(), None, Modifiers::none());
         draw(cx);
-        assert!(cx.debug_bounds(status).is_none(), "menu replaces the ring");
+        assert!(cx.debug_bounds(status).is_none(), "menu replaces the dot");
         let button = cx.debug_bounds(more).unwrap();
-        assert!((ring.center().x - button.center().x).abs() <= px(1.));
-        assert!((ring.center().y - button.center().y).abs() <= px(1.));
+        assert!((dot.center().x - button.center().x).abs() <= px(1.));
+        assert!((dot.center().y - button.center().y).abs() <= px(1.));
         assert!(name.right() <= button.left());
         assert_eq!(cx.debug_bounds(title), Some(name));
         cx.simulate_mouse_move(point(px(600.), px(100.)), None, Modifiers::none());
         draw(cx);
-        assert_eq!(cx.debug_bounds(status), Some(ring));
+        assert_eq!(cx.debug_bounds(status), Some(dot));
         connecting(cx, false);
-        assert!(cx.debug_bounds(status).is_none());
+        assert_eq!(cx.debug_bounds(status), Some(dot));
+        assert!(
+            cx.debug_bounds("agent-sidebar-presence-connecting-project-3")
+                .is_none()
+        );
         assert_eq!(cx.debug_bounds(title), Some(name));
     }
 
     let before = view.read_with(cx, |s, cx| s.active_context(cx).clone());
     connecting(cx, true);
-    let ring = cx.debug_bounds(status).unwrap();
-    cx.simulate_mouse_move(ring.center(), None, Modifiers::none());
+    let dot = cx.debug_bounds(status).unwrap();
+    cx.simulate_mouse_move(dot.center(), None, Modifiers::none());
     draw(cx);
-    cx.simulate_click(ring.center(), Modifiers::none());
+    cx.simulate_click(dot.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
     assert!(
@@ -563,6 +574,113 @@ fn connecting_computer_uses_the_more_button_position_without_moving_the_title(
         view.read_with(cx, |s, cx| s.active_context(cx).clone()),
         before
     );
+}
+
+#[gpui::test]
+fn computer_presence_follows_each_connection_independently_of_navigation(cx: &mut TestAppContext) {
+    use po_client::application::computers::cloud::ComputerState;
+    let (view, cx) = seven_computers(cx);
+    let (launcher, sidebar) = view.read_with(cx, |s, _| {
+        (s.agent.launcher.clone(), s.agent.sidebar.clone())
+    });
+    let store = cx.update(|_, cx| crate::features::cloud::global_computer_agents(cx));
+    store.update(cx, |s, cx| {
+        s.lab_set_state("project-1", ComputerState::Asleep);
+        s.lab_set_state("project-2", ComputerState::Unknown);
+        cx.notify();
+    });
+    sidebar.update(cx, |s, cx| {
+        s.set_cloud_context(Some("project-1".into()), None, cx)
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-online-local")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-asleep-project-1")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-unknown-project-2")
+            .is_some()
+    );
+    launcher.update(cx, |l, cx| {
+        l.begin_cloud_compute_wake("project-1", cx);
+        l.begin_cloud_compute_wake("project-2", cx);
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-connecting-project-1")
+            .is_some()
+    );
+    launcher.update(cx, |l, cx| {
+        assert!(l.fail_cloud_prewarm("project-1", "unavailable".into(), cx));
+        l.open_cloud_project_for_test("project-2");
+        cx.notify();
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-failed-project-1")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-online-project-2")
+            .is_some()
+    );
+    launcher.update(cx, |l, cx| l.begin_cloud_compute_wake("project-1", cx));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-connecting-project-1")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-online-project-2")
+            .is_some()
+    );
+}
+
+#[gpui::test]
+fn computer_presence_tracks_remote_and_unopened_cloud_registrations(cx: &mut TestAppContext) {
+    use po_client::application::computers::cloud::ComputerState;
+    let (_view, cx) = seven_computers(cx);
+    // The account fixture normally answers probes with an asleep computer.
+    // This one has only a registration and no server-probe result yet.
+    let store = cx.update(|_, cx| crate::features::cloud::global_computer_agents(cx));
+    store.update(cx, |s, cx| {
+        s.lab_set_state("project-4", ComputerState::Unknown);
+        cx.notify();
+    });
+    let directory = cx.update(|_, cx| crate::features::computers::global(cx));
+    let peer = "aaaa0000-0000-4111-8111-000000000002";
+    let local = "aaaa0000-0000-4111-8111-000000000001";
+    for (online, paused, status) in [
+        (true, false, "online"),
+        (false, false, "offline"),
+        (true, true, "paused"),
+    ] {
+        let catalog = serde_json::json!({"devices": [
+            {"id":local, "name":"Local", "platform":"darwin", "state":"active", "online":true},
+            {"id":peer, "name":"Desk", "platform":"windows", "state":"active", "online":online, "inbound_paused":paused},
+            {"id":"aaaa0000-0000-4111-8111-000000000003", "device_id":"vm:project-4", "name":"Cloud", "platform":"linux", "state":"active", "online":online}
+        ]});
+        directory.update(cx, |d, cx| {
+            d.install_fixture(&catalog, local, cx);
+            cx.notify();
+        });
+        draw(cx);
+        let key = format!("agent-sidebar-presence-{status}-{peer}");
+        assert!(
+            cx.debug_bounds(Box::leak(key.into_boxed_str())).is_some(),
+            "{status}"
+        );
+        let vm = if online {
+            "agent-sidebar-presence-online-project-4"
+        } else {
+            "agent-sidebar-presence-offline-project-4"
+        };
+        assert!(cx.debug_bounds(vm).is_some(), "missing {vm}");
+    }
 }
 
 #[gpui::test]
@@ -740,6 +858,24 @@ fn long_histories_scroll_between_all_seven_fixed_computer_rows(cx: &mut TestAppC
     cx.simulate_resize(size(px(700.), px(320.)));
     draw(cx);
     let rows = headings(cx);
+    for key in [
+        "local",
+        "project-1",
+        "project-2",
+        "project-3",
+        "project-4",
+        "project-5",
+        "project-6",
+    ] {
+        let dot = format!("agent-sidebar-device-status-{key}");
+        let row = format!("agent-sidebar-device-{key}");
+        let bounds = cx.debug_bounds(Box::leak(row.into_boxed_str())).unwrap();
+        let light = cx.debug_bounds(Box::leak(dot.into_boxed_str())).unwrap();
+        assert!(
+            bounds.contains(&light.center()),
+            "status stays in the compact heading for {key}"
+        );
+    }
     assert!(
         cx.debug_bounds("agent-sidebar-device-title-project-3")
             .is_some()

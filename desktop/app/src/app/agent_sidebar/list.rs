@@ -2582,19 +2582,22 @@ impl AgentSidebar {
                     .into_any_element()
             }
             SidebarRowKind::DeviceDraft => self.device_draft_row(row.height, row.closing, t, cx),
-            SidebarRowKind::DeviceEmpty { connecting } => h_flex()
-                .when(!row.closing, |d| d.debug_selector(|| "agent-sidebar-device-empty".into()))
+            SidebarRowKind::DeviceEmpty => h_flex()
+                .when(!row.closing, |d| {
+                    d.debug_selector(|| "agent-sidebar-device-empty".into())
+                })
                 .h(px(row.height))
                 .pl(px(self.machine_name_left()))
                 .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
                 .items_center()
                 .text_size(px(theme::ty().left.meta))
                 .text_color(t.ink_tertiary())
-                .child(div().min_w_0().truncate().child(tr(if *connecting {
-                    "ade.newMachine.step.connecting"
-                } else {
-                    "puppytwo.sidebar.noChatsYet"
-                })))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(tr("puppytwo.sidebar.noChatsYet")),
+                )
                 .into_any_element(),
             SidebarRowKind::DeviceSearchGroup(name) => h_flex()
                 .pl(px(self.machine_mark_left()))

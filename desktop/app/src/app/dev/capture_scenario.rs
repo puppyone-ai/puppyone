@@ -864,10 +864,20 @@ impl Shell {
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
             Step::SidebarComputers => {
+                use po_client::application::computers::cloud::ComputerState;
                 self.prefs.store.update(cx, |p, cx| {
                     p.change(|p| p.experimental.sidebar_computers = true, cx);
                 });
                 self.agent.sidebar.update(cx, |s, cx| s.lab_cloud(cx));
+                // Exercise every light in a single offline capture. Leave the
+                // last project unprobed to show the hollow unknown indicator.
+                crate::features::cloud::global_computer_agents(cx).update(cx, |store, cx| {
+                    store.lab_state("lab-puppy-issues", "ready", cx);
+                    store.lab_set_state("lab-5d5c", ComputerState::Asleep);
+                    store.lab_set_state("lab-68d5", ComputerState::Reaching);
+                    store.lab_set_state("lab-44f1", ComputerState::Failed("offline".into()));
+                    cx.notify();
+                });
             }
             Step::PresetFixture => self.agent.sessions.update(cx, |s, cx| s.lab_preset(cx)),
             Step::OverviewFixture => {

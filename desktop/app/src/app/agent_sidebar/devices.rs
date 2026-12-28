@@ -79,9 +79,7 @@ impl AgentSidebar {
                     builder.push_row(
                         format!("device-empty:{}", m.key),
                         stride,
-                        SidebarRowKind::DeviceEmpty {
-                            connecting: m.connecting,
-                        },
+                        SidebarRowKind::DeviceEmpty,
                     );
                 }
             }
@@ -321,8 +319,16 @@ impl AgentSidebar {
         };
         let more = menu.clone();
         let machine = m.machine.clone();
+        let presence = m.presence(self.sessions.read(cx), cx);
+        let label = format!("{} · {}", m.display_name, presence.label());
         let offline = m.remote_online == Some(false);
         let creating = m.creating;
+        // Running chats already animate the computer mark. Keep attention
+        // beside the name, separate from the computer's connection light.
+        let attention = m
+            .summary
+            .mark
+            .filter(|mark| !active && !creating && !offline && *mark != Mark::Running);
         let mark_id = format!("agent-sidebar-device-mark-{key}");
         let title_id = format!("agent-sidebar-device-title-{key}");
         let toggle = !compact && !creating && !m.is_remote() && !self.search_open;
@@ -353,15 +359,14 @@ impl AgentSidebar {
                     .gap(px(self.identity_gap()))
             })
             .when(compact, |d| {
-                d.justify_center()
-                    .tooltip(tooltip(m.display_name.to_string()))
-                    .when(active, |d| d.bg(t.selected))
+                d.justify_center().when(active, |d| d.bg(t.selected))
             })
             .rounded(px(metric::SIDEBAR_ROW_RADIUS))
             .items_center()
             .hover(move |d| d.bg(t.hover))
             .cursor(theme::clickable_cursor())
-            .aria_label(m.display_name.clone())
+            .aria_label(label.clone())
+            .tooltip(tooltip(label))
             .on_click(cx.listener(move |side, e: &ClickEvent, w, cx| {
                 if creating {
                     cx.emit(AgentSidebarEvent::ShowCreatingMachineStatus);
@@ -399,10 +404,10 @@ impl AgentSidebar {
                     .flex_none()
                     .size(px(ROW_MARK))
                     .relative()
-                    .when(offline, |d| d.opacity(0.5))
                     .child(
                         div()
                             .size_full()
+                            .when(offline, |d| d.opacity(0.5))
                             .when(toggle, |d| d.group_hover(group.clone(), |d| d.invisible()))
                             .child(
                                 ComputerMark::from_identity(&m.identity)
@@ -411,6 +416,20 @@ impl AgentSidebar {
                                     .busy(m.working(), format!("device-busy-{key}")),
                             ),
                     )
+                    .when(compact, |d| {
+                        d.child(
+                            h_flex()
+                                .absolute()
+                                .right(px(-3.))
+                                .bottom(px(-3.))
+                                .size(px(visuals::sidebar().led_outer))
+                                .rounded_full()
+                                .bg(t.sidebar)
+                                .items_center()
+                                .justify_center()
+                                .child(presence.light(key, t)),
+                        )
+                    })
                     .when(toggle, |d| {
                         d.child(
                             div()
@@ -437,19 +456,23 @@ impl AgentSidebar {
             )
             .when(!compact, |d| {
                 d.child(
-                    div()
+                    h_flex()
                         .debug_selector(move || title_id.clone())
                         .flex_1()
                         .min_w_0()
-                        .truncate()
+                        .items_center()
+                        .gap(px(visuals::spacing().mark))
                         .text_color(text)
                         .text_size(px(size))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(m.display_name.clone()),
+                        .child(div().min_w_0().truncate().child(m.display_name.clone()))
+                        .when_some(attention, |d, mark| {
+                            d.child(Self::status_mark(mark, key, visuals::sidebar().rail_icon))
+                        }),
                 )
             })
             .when(!compact, |d| {
-                d.child(self.device_trailing(m, active, group, more, t, cx))
+                d.child(self.device_trailing(m, presence.light(key, t), group, more, cx))
             })
     }
 
@@ -458,57 +481,28 @@ impl AgentSidebar {
     fn device_trailing(
         &self,
         m: &MachineDescriptor,
-        active: bool,
+        light: Div,
         group: SharedString,
         menu: MenuTarget,
-        t: &Theme,
         cx: &Context<Self>,
     ) -> Div {
         let key = &m.key;
         let open = self.menu.as_ref().is_some_and(|item| item.target == menu);
-        let status = if m.remote_online == Some(false) {
-            Some(
-                div()
-                    .text_size(px(visuals::labels().small))
-                    .text_color(t.muted)
-                    .child(tr("hosts.catalog.offline"))
-                    .into_any_element(),
-            )
-        } else if m.creating || m.connecting {
-            Some(
-                Spinner::new(
-                    SharedString::from(format!("device-opening-{key}")),
-                    t.hover,
-                    t.muted,
-                )
-                .into_any_element(),
-            )
-        } else if !active {
-            m.summary
-                .mark
-                .map(|mark| Self::status_mark(mark, key, visuals::sidebar().rail_icon))
-        } else {
-            None
-        };
         let edge = px(metric::TREE_ROW_ACTION_SIZE);
         h_flex()
             .relative()
             .flex_none()
-            .h(edge)
-            .min_w(edge)
+            .size(edge)
             .items_center()
             .justify_center()
-            .when_some(status, |d, status| {
-                let selector = format!("agent-sidebar-device-status-{key}");
-                d.child(
-                    h_flex()
-                        .when(open, |d| d.invisible())
-                        .when(!m.creating, |d| {
-                            d.group_hover(group.clone(), |d| d.invisible())
-                        })
-                        .child(div().debug_selector(move || selector.clone()).child(status)),
-                )
-            })
+            .child(
+                div()
+                    .when(open, |d| d.invisible())
+                    .when(!m.creating, |d| {
+                        d.group_hover(group.clone(), |d| d.invisible())
+                    })
+                    .child(light),
+            )
             .when(!m.creating, |d| {
                 let selector = format!("agent-sidebar-device-more-{key}");
                 d.child(
