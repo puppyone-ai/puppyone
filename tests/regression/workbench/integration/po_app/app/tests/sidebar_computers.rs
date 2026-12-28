@@ -145,6 +145,51 @@ fn computer_sidebar_hides_provider_marks_only_while_enabled(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn computer_sidebar_aligns_terminal_and_chat_titles_without_icons(cx: &mut TestAppContext) {
+    use crate::features::terminal::{TerminalItem, TerminalView};
+    use crate::platform::terminal::Terminal;
+
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (sessions, bench) =
+        view.read_with(cx, |s, _| (s.agent.sessions.clone(), s.agent.bench.clone()));
+    let tab = bench.read_with(cx, |b, cx| b.global_tabs(cx)[0].clone());
+    view.update_in(cx, |_, w, cx| {
+        let terminal =
+            cx.new(|cx| TerminalView::start(|wake| Terminal::bridged(wake).0, false, w, cx));
+        let item = TerminalItem::of(terminal, "repo".into(), None);
+        bench.update(cx, |b, cx| {
+            b.place(
+                tab.group.unwrap(),
+                Some(tab.tab),
+                std::rc::Rc::new(item),
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    let terminal = sessions.read_with(cx, |s, _| s.shown_for_test().unwrap());
+    let chat = sessions.update(cx, |s, cx| {
+        let id = s.add_saved_session_for_test("Review", None);
+        cx.notify();
+        id
+    });
+    let icon: &str = Box::leak(format!("agent-sidebar-card-mark-{terminal}").into_boxed_str());
+    let title: &str = Box::leak(format!("agent-sidebar-card-title-{terminal}").into_boxed_str());
+    let other: &str = Box::leak(format!("agent-sidebar-card-title-{chat}").into_boxed_str());
+    for enabled in [false, true, false] {
+        enable(&view, cx, enabled);
+        let label = cx.debug_bounds(title).expect("terminal remains listed");
+        assert_eq!(cx.debug_bounds(icon).is_none(), enabled);
+        assert_eq!(label.left(), cx.debug_bounds(other).unwrap().left());
+        assert_eq!(
+            sessions.read_with(cx, |s, _| s.shown_for_test()).as_deref(),
+            Some(terminal.as_str())
+        );
+    }
+}
+
+#[gpui::test]
 fn computer_sidebar_keeps_splits_without_overwriting_the_provider_badge_style(
     cx: &mut TestAppContext,
 ) {

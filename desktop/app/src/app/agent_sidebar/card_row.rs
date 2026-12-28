@@ -7,7 +7,7 @@
 //! design language (`ade-sidebar-redesign/language.html`): one piece of
 //! information in one place, drawn one way.
 //! - [`CardRowStyle::Standard`] places the status after the title. The computer
-//!   sidebar experiment omits provider logos, keeping terminal and split marks.
+//!   sidebar experiment omits chat and terminal icons, keeping split maps.
 //!   Other layouts lead with the provider logo or the chosen split mark.
 //! - [`CardRowStyle::TwoLine`]: the same status mark leads the title.
 //!   Line 2 holds time, provider logos and optional context.
@@ -152,7 +152,7 @@ impl AgentSidebar {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = card.id.clone();
-        let title_only = info.hide_provider && card.sessions.len() <= 1;
+        let title_only = !info.show_session_icon && card.sessions.len() <= 1;
         let align_to_machine = self.layout.mode.aligns_with_machine();
         use po_ui_templates::surface::Region;
         let card_style = self.card_skin.root(Region::ChatCard);
@@ -174,7 +174,7 @@ impl AgentSidebar {
             .when(!title_only, |r| {
                 // A split badge includes the focused provider. Use the neutral
                 // pane map in the experiment without changing the saved style.
-                let style = if self.sidebar_computers(cx) {
+                let style = if !info.show_session_icon {
                     crate::features::settings::LeftSidebarCardMark::Minimap
                 } else {
                     self.preferences
@@ -382,7 +382,8 @@ impl AgentSidebar {
                 running: matches!(info.mark, Some(Mark::Running)),
                 waiting: matches!(info.mark, Some(Mark::Waiting)),
                 title: Some(title.into_any_element()),
-                mark: (!info.hide_provider)
+                mark: info
+                    .show_session_icon
                     .then(|| info.provider_glyph(info.agent_icon_key.as_deref(), ROW_MARK, t)),
                 status: info.mark.map(|m| {
                     Self::styled_status_mark(m, &format!("{id}-{ghost}"), STATUS_MARK, None)
@@ -414,7 +415,7 @@ impl AgentSidebar {
             let children = parts::children(root, |node| {
                 let edge = node.paint.width_px().map(f32::from).unwrap_or(16.);
                 let el = match node.slot {
-                    Slot::AgentIcon if !info.hide_provider => parts::decorate(
+                    Slot::AgentIcon if info.show_session_icon => parts::decorate(
                         node,
                         info.provider_glyph(info.agent_icon_key.as_deref(), edge, t),
                     ),
