@@ -79,16 +79,19 @@ export function useComputerCatalog(
   ], [cloudRows, personalComputers, userId, waitingForIcons]);
   const cloudLoading = Boolean(directory.cloud && (projectsLoading || orgsLoading));
   const catalogSettled = !discoveryPending && !discoveryFailed && !cloudLoading;
-  const refreshMachines = useCallback(async () => {
-    refreshComputers();
+  const refreshCloudPermissions = useCallback(async () => {
     if (!directory.cloud) return;
     if (orgsError) await refreshOrgs();
     else await refreshProjectList();
-  }, [directory.cloud, refreshComputers, refreshProjectList, orgsError, refreshOrgs]);
+  }, [directory.cloud, refreshProjectList, orgsError, refreshOrgs]);
+  const refreshMachines = useCallback(async () => {
+    refreshComputers();
+    await refreshCloudPermissions();
+  }, [refreshComputers, refreshCloudPermissions]);
 
   return {
     machines, machineRows, projects, personalComputersFailed, personalLoading,
-    discoveryFailed, catalogSettled, publishProject, refreshMachines, refreshProjectList,
+    discoveryFailed, catalogSettled, publishProject, refreshMachines, refreshCloudPermissions,
     loading: discoveryPending || cloudLoading || waitingForIcons,
     machinesError: directory.cloud ? orgsError ?? projectsError ?? null : null,
   };

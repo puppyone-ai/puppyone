@@ -28,7 +28,6 @@ import {
 import {
   SidebarAccountFooter,
   SidebarContextMenu,
-  SidebarDeleteMachineModal,
   SidebarShareConfirmModal,
   type ShareConfirmTarget,
 } from './SidebarMenus';
@@ -233,18 +232,13 @@ function SidebarOverlays({
   customize,
   customizeTarget,
   shareTarget,
-  deleteTarget,
-  deleting,
   onCloseMenu,
   onStartRename,
   onOpenCustomize,
   onCloseCustomize,
-  onRequestDeleteMachine,
   onRequestShare,
   onCancelShare,
   onConfirmShare,
-  onCancelDelete,
-  onConfirmDelete,
   addToChat,
   onAddToChat,
   onCloseAddToChat,
@@ -253,18 +247,13 @@ function SidebarOverlays({
   customize: { projectId: string; x: number; y: number } | null;
   customizeTarget: CloudMachineCatalogItem | null;
   shareTarget: ShareConfirmTarget | null;
-  deleteTarget: CloudMachineCatalogItem | null;
-  deleting: boolean;
   onCloseMenu: () => void;
   onStartRename: (id: string, draft: string) => void;
   onOpenCustomize: (projectId: string, x: number, y: number) => void;
   onCloseCustomize: () => void;
-  onRequestDeleteMachine: (machine: CloudMachineCatalogItem) => void;
   onRequestShare: (target: ShareConfirmTarget) => void;
   onCancelShare: () => void;
   onConfirmShare: () => void;
-  onCancelDelete: () => void;
-  onConfirmDelete: () => Promise<void>;
   addToChat: AddToChatTarget | null;
   onAddToChat: (target: AddToChatTarget) => void;
   onCloseAddToChat: () => void;
@@ -278,7 +267,6 @@ function SidebarOverlays({
         onClose={onCloseMenu}
         onStartRename={onStartRename}
         onOpenCustomize={onOpenCustomize}
-        onRequestDeleteMachine={onRequestDeleteMachine}
         onRequestShare={onRequestShare}
         onAddToChat={onAddToChat}
       />
@@ -300,15 +288,6 @@ function SidebarOverlays({
           target={shareTarget}
           onCancel={onCancelShare}
           onConfirm={onConfirmShare}
-        />
-      )}
-
-      {deleteTarget && (
-        <SidebarDeleteMachineModal
-          target={deleteTarget}
-          deleting={deleting}
-          onCancel={onCancelDelete}
-          onConfirm={onConfirmDelete}
         />
       )}
 
@@ -486,8 +465,6 @@ export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
     machines,
     machineRows,
     libraryState, homeState,
-    deleteCloudMachine,
-    pushNotice,
   } = useAdeRuntime();
   const { unavailableCloud = [] } = usePersonal();
   const personal = target?.kind === 'personal';
@@ -501,10 +478,8 @@ export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
   const [customize, setCustomize] = useState<{ projectId: string; x: number; y: number } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<CloudMachineCatalogItem | null>(null);
   const [shareTarget, setShareTarget] = useState<ShareConfirmTarget | null>(null);
   const [addToChat, setAddToChat] = useState<AddToChatTarget | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const [dragCardId, setDragCardId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{
     cardId: string;
@@ -522,12 +497,10 @@ export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
       setAccountMenuOpen(false);
     } else if (shareTarget) {
       setShareTarget(null);
-    } else if (deleteTarget && !deleting) {
-      setDeleteTarget(null);
     } else {
       closeSearch();
     }
-  }, [accountMenuOpen, closeSearch, deleteTarget, deleting, menu, shareTarget]);
+  }, [accountMenuOpen, closeSearch, menu, shareTarget]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -679,8 +652,6 @@ export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
         customize={customize}
         customizeTarget={customizeTarget}
         shareTarget={shareTarget}
-        deleteTarget={deleteTarget}
-        deleting={deleting}
         onCloseMenu={() => setMenu(null)}
         onStartRename={(id, draft) => {
           setRenamingId(id);
@@ -688,7 +659,6 @@ export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
         }}
         onOpenCustomize={(projectId, x, y) => setCustomize({ projectId, x, y })}
         onCloseCustomize={() => setCustomize(null)}
-        onRequestDeleteMachine={setDeleteTarget}
         onRequestShare={setShareTarget}
         onCancelShare={() => setShareTarget(null)}
         onConfirmShare={() => {
@@ -704,19 +674,6 @@ export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
         addToChat={addToChat}
         onAddToChat={setAddToChat}
         onCloseAddToChat={() => setAddToChat(null)}
-        onCancelDelete={() => setDeleteTarget(null)}
-        onConfirmDelete={async () => {
-          if (!deleteTarget) return;
-          setDeleting(true);
-          try {
-            await deleteCloudMachine(deleteTarget.id);
-            setDeleteTarget(null);
-          } catch (error) {
-            pushNotice(error instanceof Error ? error.message : t('dr.deleteMachineFailed'), 'error');
-          } finally {
-            setDeleting(false);
-          }
-        }}
       />
 
       <span className="sr-only" data-active-machine={target?.kind === 'cloud' ? target.machine.id : ''} />

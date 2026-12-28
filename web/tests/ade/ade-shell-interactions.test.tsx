@@ -124,23 +124,164 @@ async function checkHostSubmission() {
   expect((permission as HTMLSelectElement).value).toBe('approval:default');
 }
 
-async function requestMachineDeletion() {
+async function openComputerMenu(id = 'proj-alpha') {
   setLeftSidebarLayout('tree');
   mocks.apiRaw.mockResolvedValue([]);
   mocks.publishedListDir.mockResolvedValue({ nodes: [] });
-  render(<AdeWorkspaceShell initialProjectId="proj-alpha" />);
+  const view = render(<AdeWorkspaceShell initialProjectId="proj-alpha" />);
   const header = await waitFor(() => {
-    const target = document.querySelector('[data-ade-machine-header="proj-alpha"]');
+    const target = document.querySelector('[data-ade-machine-header="' + id + '"]');
     expect(target).toBeTruthy();
     return target!;
   });
   fireEvent.contextMenu(header);
+  return view;
+}
+
+async function requestMachineDeletion() {
+  await openComputerMenu();
   fireEvent.click(await screen.findByRole('menuitem', { name: /Delete computer/ }));
   const dialog = screen.getByRole('dialog');
+  expect(document.activeElement).toBe(within(dialog).getByText('Cancel'));
   expect(dialog.textContent).toContain('Alpha Machine');
   expect(dialog.textContent).toContain('permanently removed');
   expect(mocks.deleteProject).not.toHaveBeenCalled();
   return dialog;
+}
+
+function checkComputerDeletion() {
+  it.each(['cancel', 'backdrop', 'Escape'])('does not delete the cloud computer on %s', async action => {
+    const dialog = await requestMachineDeletion();
+    if (action === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
+    else fireEvent.click(action === 'cancel' ? within(dialog).getByText('Cancel') : dialog.parentElement!);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(mocks.deleteProject).not.toHaveBeenCalled();
+  });
+
+  it('deletes exactly the confirmed machine once and locks dismissal until the request settles', async () => {
+    let finish!: () => void;
+    mocks.deleteProject.mockReturnValueOnce(new Promise<void>(done => { finish = done; }).then(() => ({
+      project_id: 'proj-alpha', deletion_job_id: 'job-1', status: 'pending',
+    })));
+    const dialog = await requestMachineDeletion();
+    const confirm = within(dialog).getByRole('button', { name: 'Delete computer' }) as HTMLButtonElement;
+    fireEvent.click(confirm);
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(confirm);
+    fireEvent.click(within(dialog).getByText('Cancel'));
+    fireEvent.click(dialog.parentElement!);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(mocks.deleteProject.mock.calls).toEqual([['proj-alpha']]);
+    finish();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it.each([
+    { project_id: 'another-id', status: 'pending' },
+    { project_id: 'proj-alpha', status: 'failed' },
+    { project_id: 'proj-alpha', status: 'unknown' },
+    { project_id: 'proj-alpha' },
+  ])('rejects an unsuccessful deletion receipt (%j)', async receipt => {
+    mocks.deleteProject.mockResolvedValueOnce(receipt);
+    const dialog = await requestMachineDeletion();
+    fireEvent.click(within(dialog).getByText('Delete computer'));
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    expect(document.querySelector('[data-ade-machine-header="proj-alpha"]')).toBeTruthy();
+    expect(mocks.deleteProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the computer and confirmation available after deletion fails', async () => {
+    mocks.deleteProject.mockRejectedValueOnce(new Error('Delete unavailable'));
+    const dialog = await requestMachineDeletion();
+    fireEvent.click(within(dialog).getByText('Delete computer'));
+    expect(await screen.findByText('Delete unavailable')).toBeTruthy();
+    expect(document.querySelector('[data-ade-machine-header="proj-alpha"]')).not.toBeNull();
+    fireEvent.click(within(dialog).getByText('Cancel'));
+    expect(mocks.deleteProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the same confirmation and warning from Computer settings', async () => {
+    await openComputerMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Computer settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete computer…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete cloud computer' });
+    expect(dialog.textContent).toContain('Alpha Machine');
+    expect(dialog.textContent).toContain('permanently removed for everyone');
+    fireEvent.click(within(dialog).getByText('Cancel'));
+    expect(mocks.deleteProject).not.toHaveBeenCalled();
+  });
+
+  it.each(['permission', 'account', 'organization', 'outage'])('discards the confirmation on %s change', async change => {
+    const original = mocks.projects;
+    try {
+      const view = await openComputerMenu();
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete computer…' }));
+      expect(screen.getByRole('dialog', { name: 'Delete cloud computer' })).toBeTruthy();
+      if (change === 'permission') mocks.projects = original.map(p => ({ ...p, capabilities: ['project.read'] }));
+      if (change === 'account') mocks.userId = 'user-2';
+      if (change === 'organization') {
+        mocks.teamWorkspace = true;
+        mocks.currentOrgId = 'org-2';
+        mocks.projects = original.map(p => ({ ...p, org_id: 'org-2' }));
+      }
+      if (change === 'outage') mocks.projectsError = { status: 503 };
+      view.rerender(<AdeWorkspaceShell initialProjectId="proj-alpha" />);
+      expect(screen.queryByRole('dialog', { name: 'Delete cloud computer' })).toBeNull();
+      mocks.userId = 'user-1';
+      mocks.currentOrgId = 'org-1';
+      mocks.projectsError = null;
+      mocks.projects = original;
+      view.rerender(<AdeWorkspaceShell initialProjectId="proj-alpha" />);
+      expect(screen.queryByRole('dialog', { name: 'Delete cloud computer' })).toBeNull();
+      expect(mocks.deleteProject).not.toHaveBeenCalled();
+    } finally {
+      mocks.projects = original;
+    }
+  });
+
+  it.each([
+    { capabilities: undefined },
+    { capabilities: ['project.delete', null] },
+    { capabilities: 'project.delete' },
+  ])(
+    'offers a read-only retry for an incomplete capability list (%j)', async ({ capabilities }) => {
+      const original = mocks.projects;
+      try {
+        mocks.projects = original.map(p => ({ ...p, capabilities: capabilities as string[] }));
+        await openComputerMenu();
+        const action = screen.getByRole('menuitem', {
+          name: 'Delete computer…', description: 'Couldn’t verify access',
+        });
+        expect(action.hasAttribute('disabled')).toBe(true);
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Check access again' }));
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(mocks.deleteProject).not.toHaveBeenCalled();
+      } finally {
+        mocks.projects = original;
+      }
+    },
+  );
+
+  it('deletes an inactive computer without leaving the active computer', async () => {
+    const original = mocks.projects;
+    try {
+      mocks.projects = [...original, { ...original[0]!, id: 'proj-beta', name: 'Beta Machine' }];
+      mocks.deleteProject.mockResolvedValueOnce({
+        project_id: 'proj-beta', deletion_job_id: 'job-2', status: 'pending',
+      });
+      const view = await openComputerMenu('proj-beta');
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete computer…' }));
+      const dialog = screen.getByRole('dialog', { name: 'Delete cloud computer' });
+      expect(dialog.textContent).toContain('Beta Machine');
+      fireEvent.click(within(dialog).getByText('Delete computer'));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(mocks.deleteProject.mock.calls).toEqual([['proj-beta']]);
+      expect(view.container.querySelector('[data-active-machine="proj-alpha"]')).toBeTruthy();
+    } finally {
+      mocks.projects = original;
+    }
+  });
 }
 
 function checkCloudLauncher() {
@@ -472,40 +613,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
   it('keeps New chat usable while the Host is connecting without overwriting its draft', checkEarlyDraft);
   it('sends model, effort and permission to the bound Host and clears one-turn approval', checkHostSubmission);
 
-  it.each(['cancel', 'backdrop', 'Escape'])('does not delete the cloud computer on %s', async action => {
-    const dialog = await requestMachineDeletion();
-    if (action === 'Escape') fireEvent.keyDown(window, { key: 'Escape' });
-    else fireEvent.click(action === 'cancel' ? within(dialog).getByText('Cancel') : dialog.parentElement!);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(mocks.deleteProject).not.toHaveBeenCalled();
-  });
-
-  it('deletes exactly the confirmed machine once and locks dismissal until the request settles', async () => {
-    let finish!: () => void;
-    mocks.deleteProject.mockReturnValueOnce(new Promise<void>(done => { finish = done; }));
-    const dialog = await requestMachineDeletion();
-    const confirm = within(dialog).getByRole('button', { name: 'Delete computer' }) as HTMLButtonElement;
-    fireEvent.click(confirm);
-    expect(confirm.disabled).toBe(true);
-    fireEvent.click(confirm);
-    fireEvent.click(within(dialog).getByText('Cancel'));
-    fireEvent.click(dialog.parentElement!);
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.getByRole('dialog')).toBe(dialog);
-    expect(mocks.deleteProject.mock.calls).toEqual([['proj-alpha']]);
-    finish();
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  });
-
-  it('keeps the computer and confirmation available after deletion fails', async () => {
-    mocks.deleteProject.mockRejectedValueOnce(new Error('Delete unavailable'));
-    const dialog = await requestMachineDeletion();
-    fireEvent.click(within(dialog).getByText('Delete computer'));
-    expect(await screen.findByText('Delete unavailable')).toBeTruthy();
-    expect(document.querySelector('[data-ade-machine-header="proj-alpha"]')).not.toBeNull();
-    fireEvent.click(within(dialog).getByText('Cancel'));
-    expect(mocks.deleteProject).toHaveBeenCalledTimes(1);
-  });
+  describe('deleting a cloud computer', checkComputerDeletion);
 
   it('defaults the workspace view to ADE like the desktop and switches cleanly to IDE and back', () => {
     resetWorkspacePreferencesForTests();

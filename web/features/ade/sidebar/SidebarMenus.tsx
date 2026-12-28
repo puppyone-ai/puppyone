@@ -28,6 +28,7 @@ import {
   Users,
 } from 'lucide-react';
 import { usePersonal } from '../personal/navigation';
+import { DeleteComputerAction } from '../computer/CloudComputerDeletion';
 import { cloudScreenAccess } from '../computer/power';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { spaceDisplayName } from '../store/machineCatalog';
@@ -38,7 +39,7 @@ import { memberAvatarColor, memberAvatarInitial } from '../livery/liveryEngine';
 import { cardDisplayTitle, isCardBusy, type ContextMenuState } from './sidebarHelpers';
 import { AddToChatMenuItem } from '../chatApps/AddToChatMenuItem';
 import type { AddToChatTarget } from '../chatApps/AddToChatDialog';
-import type { AdeCard, CloudMachineCatalogItem } from '../types';
+import type { AdeCard } from '../types';
 
 export interface ShareConfirmTarget {
   cardId: string;
@@ -460,7 +461,6 @@ export function SidebarContextMenu({
   onClose,
   onStartRename,
   onOpenCustomize,
-  onRequestDeleteMachine,
   onRequestShare,
   onAddToChat,
 }: {
@@ -468,7 +468,6 @@ export function SidebarContextMenu({
   onClose: () => void;
   onStartRename: (id: string, draft: string) => void;
   onOpenCustomize: (projectId: string, x: number, y: number) => void;
-  onRequestDeleteMachine: (machine: CloudMachineCatalogItem) => void;
   onRequestShare: (target: ShareConfirmTarget) => void;
   onAddToChat: (target: AddToChatTarget) => void;
 }) {
@@ -581,23 +580,8 @@ export function SidebarContextMenu({
           <SlidersHorizontal size={14} strokeWidth={1.7} />
           <span className="ade-menu-item-label">{t('sb.customize')}</span>
         </button>
-        {machine.canDelete && (
-          <>
-            <div className="ade-menu-divider" />
-            <button
-              type="button"
-              role="menuitem"
-              className="ade-menu-item ade-menu-item-danger"
-              onClick={() => {
-                onRequestDeleteMachine(machine);
-                onClose();
-              }}
-            >
-              <Trash2 size={14} strokeWidth={1.7} />
-              <span className="ade-menu-item-label">{t('sb.deleteComputerMore')}</span>
-            </button>
-          </>
-        )}
+        <div className="ade-menu-divider" />
+        <DeleteComputerAction machine={machine} onCloseMenu={onClose} />
       </AdeFloatingMenu>
     );
   }
@@ -693,56 +677,6 @@ export function SidebarShareConfirmModal({
           </button>
           <button type="button" className="ade-btn ade-btn-primary" onClick={onConfirm}>
             {t('sb.shareTeam')}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function SidebarDeleteMachineModal({
-  target,
-  deleting,
-  onCancel,
-  onConfirm,
-}: {
-  target: CloudMachineCatalogItem;
-  deleting: boolean;
-  onCancel: () => void;
-  onConfirm: () => Promise<void>;
-}) {
-  const { t } = useAdeI18n();
-  const { getIdentity } = useAdeRuntime();
-  return (
-    <div className="ade-modal-backdrop" onClick={() => !deleting && onCancel()}>
-      <div
-        role="dialog"
-        aria-modal="true"
-        className="ade-confirm-dialog"
-        onClick={e => e.stopPropagation()}
-      >
-        <h3 className="ade-confirm-title">{t('sb.deleteTitle')}</h3>
-        <p className="ade-confirm-desc">
-          {t('sb.deleteDesc', {
-            name: [getIdentity(target.id).name || target.name, target.spaceLabel].filter(Boolean).join(' · '),
-          })}
-        </p>
-        <div className="ade-confirm-actions">
-          <button
-            type="button"
-            className="ade-btn ade-btn-secondary"
-            disabled={deleting}
-            onClick={onCancel}
-          >
-            {t('cancel')}
-          </button>
-          <button
-            type="button"
-            className="ade-btn ade-btn-danger"
-            disabled={deleting}
-            onClick={() => void onConfirm()}
-          >
-            {deleting ? t('sb.deleting') : t('sb.deleteComputer')}
           </button>
         </div>
       </div>

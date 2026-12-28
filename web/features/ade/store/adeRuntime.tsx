@@ -20,6 +20,7 @@ import { useTheme } from 'next-themes';
 import { ByoStore, ByoStoreContext } from '../byo/byoStore';
 import { useComputerCatalog } from './useComputerCatalog';
 import type { MachineRow } from './machineCatalog';
+import { useComputerDeletion } from './useComputerDeletion';
 import { MachineCreationController, type MachineCreateInput } from './machineCreation';
 import type { AdeHomeStore, AdeWorkspaceView, HomeDetailSurface, HomePresentationState } from './homeStore';
 import {
@@ -34,7 +35,6 @@ import { useAdeNavigation } from './useAdeNavigation';
 import { useAuth } from '@/contexts/AccountProvider';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { useCloudAppearanceSync } from './appearanceSync';
-import { deleteProject } from '@/client/application/projects/catalog';
 import type { OrgMember, OrganizationInfo } from '@/client/application/projects/organizations';
 import type { AdeLibraryStore, AdeLibraryState } from './libraryStore';
 import type { AdeMachinePool, MachinePoolSnapshot } from './machinePool';
@@ -88,6 +88,7 @@ export interface AdeRuntimeContextValue {
   discoveryFailed: boolean;
   machinesError: string | null;
   refreshMachines: () => Promise<void>;
+  refreshCloudPermissions: () => Promise<void>;
   activeMachine: CloudMachineCatalogItem | null;
   activeCard: AdeCard | null;
   getIdentity: (projectId: string) => ComputerIdentity;
@@ -130,7 +131,9 @@ export interface AdeRuntimeContextValue {
   settingsTab: 'account' | 'appearance' | 'integrations' | 'experimental' | 'about' | null;
   openSettings: (tab?: 'account' | 'appearance' | 'integrations' | 'experimental' | 'about') => void;
   closeSettings: () => void;
-  deleteCloudMachine: (projectId: string) => Promise<void>;
+  requestComputerDeletion: (machine: CloudMachineCatalogItem | null) => void;
+  deleteTarget: CloudMachineCatalogItem | null;
+  confirmComputerDeletion: () => Promise<void>;
 }
 
 const AdeRuntimeContext = createContext<AdeRuntimeContextValue | null>(null);
@@ -459,7 +462,7 @@ export function AdeRuntimeProvider({
 
   const {
     machines, machineRows, projects, personalComputersFailed, personalLoading,
-    discoveryFailed, catalogSettled, loading, machinesError, publishProject, refreshMachines, refreshProjectList,
+    discoveryFailed, catalogSettled, loading, machinesError, publishProject, refreshMachines, refreshCloudPermissions,
   } = useComputerCatalog(session ? userId : null, organization, poolState, creatingMachine);
   useCloudAppearanceSync(library, projects);
   const visibleIds = useMemo(() => new Set(machines.map(m => m.id)), [machines]);
@@ -604,18 +607,16 @@ export function AdeRuntimeProvider({
     ],
   );
 
-  const deleteCloudMachine = useCallback(
-    async (projectId: string) => {
-      const targetOrgId = machines.find(m => m.id === projectId)?.orgId;
-      if (!targetOrgId || scope.current.orgId !== targetOrgId) throw new Error(adeT('sb.loadFailed'));
-      await deleteProject(projectId);
-      const leaving = home.getSnapshot().view === 'computer' && library.getSnapshot().active.projectId === projectId;
-      library.removeMachine(projectId);
-      if (leaving) goHome();
-      await refreshProjectList();
-    },
-    [goHome, home, library, machines, refreshProjectList],
-  );
+  const machinesLoading = !isAuthReady || !session || loading;
+  const onDeleted = useCallback((id: string) => {
+    if (scope.current.home !== home || scope.current.orgId !== orgId) return;
+    const leaving = home.getSnapshot().view === 'computer' && library.getSnapshot().active.projectId === id;
+    library.removeMachine(id);
+    if (leaving) goHome();
+  }, [goHome, home, library, orgId]);
+  const { requestComputerDeletion, deleteTarget, confirmComputerDeletion } = useComputerDeletion({
+    userId, orgId, machines, machinesLoading, machinesError, discoveryFailed, onDeleted,
+  });
 
   const value = useMemo<AdeRuntimeContextValue>(
     () => ({
@@ -641,11 +642,12 @@ export function AdeRuntimeProvider({
       machineRows,
       personalComputersFailed,
       personalComputersLoading: personalLoading,
-      machinesLoading: !isAuthReady || !session || loading,
+      machinesLoading,
       discoveryFailed,
       catalogSettled: catalogSettled && !personalLoading,
       machinesError,
       refreshMachines,
+      refreshCloudPermissions,
       activeMachine,
       activeCard,
       getIdentity,
@@ -680,17 +682,17 @@ export function AdeRuntimeProvider({
       settingsTab,
       openSettings: (tab = 'account') => setSettingsTab(tab),
       closeSettings: () => setSettingsTab(null),
-      deleteCloudMachine,
+      requestComputerDeletion, deleteTarget, confirmComputerDeletion,
     }),
     [
-      activeCard, activeMachine, catalogSettled, creatingMachine, currentOrg, dark, deleteCloudMachine,
-      discoveryFailed, loading, machinesError,
+      activeCard, activeMachine, catalogSettled, creatingMachine, currentOrg, dark, requestComputerDeletion, deleteTarget, confirmComputerDeletion,
+      discoveryFailed, machinesLoading, machinesError,
       dismissNotice, enterComputer, getIdentity, getMachineActivities, getMachineSummary, getPresence,
-      getSessionStatus, getSpaceAccess, goHome, home, homeState, isAuthReady, library, libraryState,
+      getSessionStatus, getSpaceAccess, goHome, home, homeState, library, libraryState,
       machines, machineRows, personalComputersFailed, personalLoading, newChatPickerOpen, newMachineOpen, cloudComputers, setNewMachineOpen, notices, openChatCard, openChatResource,
       moveDraft, openNewChat, orgs, pool, poolState,
-      pushNotice, refreshMachines, refreshOrgs, requestSidebarSearch, retryRouteSession, screen,
-      screenState, creation, createMachine, searchRequestTick, session, settingsTab, signOut, switchOrg,
+      pushNotice, refreshMachines, refreshCloudPermissions, refreshOrgs, requestSidebarSearch, retryRouteSession, screen,
+      screenState, creation, createMachine, searchRequestTick, settingsTab, signOut, switchOrg,
       userAvatarUrl, userEmail, userId, userName,
     ],
   );

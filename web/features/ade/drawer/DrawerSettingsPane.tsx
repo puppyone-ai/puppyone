@@ -11,9 +11,9 @@ import {
   ListTree,
   RefreshCw,
   Settings2,
-  Trash2,
 } from 'lucide-react';
 import { AdeSpinner } from '../loading/AdeLoadingMark';
+import { DeleteComputerAction } from '../computer/CloudComputerDeletion';
 import { ComputerMark } from '../computer/ComputerMark';
 import {
   COMPUTER_COLORS,
@@ -297,74 +297,6 @@ function ScreenSettingControl({
   );
 }
 
-function DeleteComputerZone({
-  displayName,
-  onDelete,
-}: {
-  displayName: string;
-  onDelete: () => Promise<void>;
-}) {
-  const { t } = useAdeI18n();
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-
-  if (!confirmDelete) {
-    return (
-      <div className="ade-settings-danger-zone">
-        <button
-          type="button"
-          className="ade-settings-danger-btn"
-          onClick={() => setConfirmDelete(true)}
-        >
-          <Trash2 size={14} strokeWidth={1.7} />
-          <span>{t('dr.deleteComputerMore')}</span>
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="ade-settings-danger-zone">
-      <div className="ade-settings-danger-confirm">
-        <p>Permanently delete &ldquo;{displayName}&rdquo; and all of its files?</p>
-        <div className="ade-confirm-actions">
-          <button
-            type="button"
-            className="ade-btn ade-btn-secondary"
-            disabled={deleting}
-            onClick={() => setConfirmDelete(false)}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="ade-btn ade-btn-danger"
-            disabled={deleting}
-            onClick={async () => {
-              setDeleting(true);
-              setDeleteError(null);
-              try {
-                await onDelete();
-                setConfirmDelete(false);
-              } catch (err) {
-                setDeleteError(
-                  err instanceof Error ? err.message : t('dr.deleteMachineFailed'),
-                );
-              } finally {
-                setDeleting(false);
-              }
-            }}
-          >
-            {deleting ? t('dr.deleting') : t('dr.deleteComputer')}
-          </button>
-        </div>
-        {deleteError && <div className="ade-drawer-error-bar">{deleteError}</div>}
-      </div>
-    </div>
-  );
-}
-
 function deriveMachineSandboxMeta(
   sandbox: ReturnType<typeof useAdeRuntime>['poolState']['sandbox'][string] | undefined,
   targetRef: string | null | undefined,
@@ -400,7 +332,6 @@ export function DrawerSettingsPane({
     activeMachine,
     getIdentity,
     getSpaceAccess,
-    deleteCloudMachine,
     pushNotice,
   } = useAdeRuntime();
   const [updatingSandbox, setUpdatingSandbox] = useState<string | null>(null);
@@ -568,12 +499,9 @@ export function DrawerSettingsPane({
           </div>
         )}
 
-        {activeMachine.canDelete && (
-          <DeleteComputerZone
-            displayName={displayName}
-            onDelete={() => deleteCloudMachine(activeMachine.id)}
-          />
-        )}
+        <div className="ade-settings-danger-zone">
+          <DeleteComputerAction machine={activeMachine} />
+        </div>
       </div>
     </div>
   );

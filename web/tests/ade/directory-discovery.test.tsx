@@ -174,6 +174,75 @@ it('adopts a published restriction after a rolling upgrade, even when a snapshot
 });
 
 
+it('requires a live grant after a directory outage and retries only the read', async () => {
+  await launch(200, config(true, true));
+  const tile = () => sidebar().getByRole('tab', { name: 'Alpha Machine' });
+  await screen.findByRole('tab', { name: 'Alpha Machine' });
+  projects.mockRejectedValueOnce(Object.assign(new Error('offline'), { status: 503 }));
+  await act(async () => { await refreshCloud(); });
+  fireEvent.contextMenu(tile());
+  const stale = screen.getByRole('menuitem', {
+    name: 'Delete computer…', description: 'Couldn’t verify access',
+  });
+  expect(stale.hasAttribute('disabled')).toBe(true);
+  fireEvent.click(stale);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const reads = cloud().length;
+  const personalReads = hosts().length;
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Check access again' }));
+  await waitFor(() => expect(cloud().length).toBeGreaterThan(reads));
+  await waitFor(() => expect(sidebar().queryByRole('button', { name: /load Cloud Computers.*Retry/ })).toBeNull());
+  expect(mocks.deleteProject).not.toHaveBeenCalled();
+  expect(hosts()).toHaveLength(personalReads);
+  fireEvent.contextMenu(tile());
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete computer…' }));
+  expect(screen.getByRole('dialog', { name: 'Delete cloud computer' })).toBeTruthy();
+  expect(mocks.deleteProject).not.toHaveBeenCalled();
+});
+
+it('removes an active cloud computer from settings and leaves personal computers intact', async () => {
+  await launch(200, config(true, true));
+  const tile = await screen.findByRole('tab', { name: 'Alpha Machine' });
+  const personal = await screen.findByRole('tab', { name: /Ding.*Online/ });
+  fireEvent.contextMenu(personal);
+  expect(screen.queryByRole('menuitem', { name: 'Delete computer…' })).toBeNull();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.contextMenu(tile);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Computer settings' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete computer…' }));
+  const dialog = screen.getByRole('dialog', { name: 'Delete cloud computer' });
+  expect(dialog.textContent).toContain('Alpha Machine');
+  expect(mocks.deleteProject).not.toHaveBeenCalled();
+  mocks.deleteProject.mockResolvedValueOnce({
+    project_id: 'proj-alpha', deletion_job_id: 'job-1', status: 'pending',
+  });
+  projects.mockResolvedValueOnce([]);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete computer' }));
+  await waitFor(() => expect(sidebar().queryByRole('tab', { name: 'Alpha Machine' })).toBeNull());
+  expect(sidebar().getByRole('tab', { name: /Ding.*Online/ })).toBeTruthy();
+  expect(document.querySelector('[data-active-machine="proj-alpha"]')).toBeNull();
+  expect(mocks.deleteProject.mock.calls).toEqual([['proj-alpha']]);
+});
+
+it('keeps an accepted deletion out of the directory even if the next list fails', async () => {
+  const other = { ...mocks.projects[0]!, id: 'proj-beta', name: 'Beta Machine' };
+  projects.mockResolvedValueOnce([...mocks.projects, other]);
+  await launch(200, config(true, true));
+  const beta = await screen.findByRole('tab', { name: 'Beta Machine' });
+  fireEvent.contextMenu(beta);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete computer…' }));
+  mocks.deleteProject.mockResolvedValueOnce({
+    project_id: 'proj-beta', deletion_job_id: 'job-1', status: 'pending',
+  });
+  projects.mockRejectedValueOnce(Object.assign(new Error('offline'), { status: 503 }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete computer' }));
+  await screen.findByRole('button', { name: /load Cloud Computers.*Retry/ });
+  expect(sidebar().queryByRole('tab', { name: 'Beta Machine' })).toBeNull();
+  expect(sidebar().getByRole('tab', { name: 'Alpha Machine' })).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(mocks.deleteProject.mock.calls).toEqual([['proj-beta']]);
+});
+
 it('withdraws a rejected directory even if the next read is a transient outage', async () => {
   await launch(200, config(true, true));
   await screen.findByRole('tab', { name: 'Alpha Machine' });

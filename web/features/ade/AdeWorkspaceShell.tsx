@@ -10,6 +10,7 @@ import { SlackIntegration } from './chatApps/SlackIntegration';
 import { ActivityStack } from '@/components/ActivityStack';
 import { useHasTaskProvider } from '@/contexts/TaskProvider';
 import { useWorkspacePreferences } from '@/lib/workspacePreferences';
+import { DeleteComputerDialog } from './computer/CloudComputerDeletion';
 import { AdeRuntimeProvider, useAdeRuntime } from './store/adeRuntime';
 import type { AdeWorkspaceView } from './store/homeStore';
 import { resolveVisibleReadingCardId } from './store/useAdeNavigation';
@@ -313,6 +314,7 @@ function AdeShellInner() {
       {mainWorkspace}
 
       <NewCloudMachineModal />
+      <DeleteComputerDialog />
       <HomeNewChatPickerDialog />
       <AdeNoticeStack notices={notices} onDismiss={dismissNotice} />
       {hasTaskProvider && <ActivityStack projectId={activeMachine?.id} />}
