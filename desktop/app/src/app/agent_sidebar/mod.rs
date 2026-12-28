@@ -133,7 +133,10 @@ pub(in crate::app) enum AgentSidebarEvent {
     RefreshCloudCatalog,
     /// Opens the shared Sign-In dialog from the sidebar's account footer.
     SignIn,
-    TopUp,
+    Members {
+        organization: String,
+        invite: bool,
+    },
     ManagePlan(String),
     /// Opens Settings from the sidebar footer or its account menu.
     OpenSettings(Page),
@@ -238,7 +241,6 @@ pub(super) struct AgentSidebar {
     section_expanded: HashSet<String>,
     /// Whether the shared bottom Account popover menu is open.
     account_menu_open: bool,
-    account_details: bool,
     account_billing: Option<account_billing::Readings>,
     menu: Option<SidebarMenu>,
     customizing: Option<customize::ComputerCustomize>,
@@ -360,7 +362,6 @@ impl AgentSidebar {
             local_folded: false,
             section_expanded: HashSet::new(),
             account_menu_open: false,
-            account_details: false,
             account_billing: None,
             menu: None,
             customizing: None,
@@ -1173,7 +1174,7 @@ impl AgentSidebar {
                 let open = open || crate::lab::billing_frame("account");
                 let mut popover = PopoverMenu::new("agent-sidebar-account-menu")
                     .anchor(Anchor::BottomLeft)
-                    .offset(px(4.))
+                    .offset(px(visuals::spacing().inline))
                     .open(open)
                     .on_open_change({
                         let host = host.clone();

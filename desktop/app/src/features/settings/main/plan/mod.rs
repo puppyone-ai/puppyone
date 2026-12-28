@@ -15,13 +15,40 @@ use super::super::settings_workspace_surface::SettingsWorkspaceSurface;
 use crate::features::cloud::{
     PlanSnapshot, billing_namespace, cached_billing, fetch_billing, settle_billing,
 };
+use gpui::{prelude::*, *};
 use po_client::application::account::spaces::Space;
 use po_client::cloud_access::{
     billing::{self, Keys, Operation, Plan, Quote},
     pricing::{self, PlanId},
     services::Error,
 };
-use gpui::{prelude::*, *};
+
+/// The menu and Plan captures exercise the same supported billing catalog.
+#[cfg(any(test, feature = "dev-capture"))]
+pub(crate) fn lab_catalog() -> serde_json::Value {
+    use serde_json::json;
+    const GB: u64 = 1_000_000_000;
+    let plan = |id: &str, name: &str, cents: u64, history: u64, gb: u64| {
+        json!({"id": id, "aliases": [], "name": name, "public": true, "purchasable": true,
+            "currency": "USD", "price_per_seat_cents": cents,
+            "seats": {"minimum": 1, "maximum": (cents == 2000).then_some(1)},
+            "features": {"team.member_roles": true, "billing.consolidated": true},
+            "runtime": {"fixed_units": 0, "units_per_seat": if cents == 2000 {2400} else {6000}},
+            "fixed_limits": {"history.retention_days": history, "upload.max_single_file_bytes": GB},
+            "per_seat_limits": {"projects.max": if cents == 2000 {5} else {20}, "storage.max_bytes": gb * GB}})
+    };
+    json!({"schema_version": "1.2", "runtime": {"unit_seconds": 60},
+        "plans": [
+            {"id": "free", "aliases": [], "name": "Free", "public": true, "purchasable": false,
+                "currency": "USD", "price_per_seat_cents": 0,
+                "seats": {"minimum": 1, "maximum": 1},
+                "runtime": {"fixed_units": 300, "units_per_seat": 0}, "per_seat_limits": {},
+                "fixed_limits": {"projects.max": 1, "storage.max_bytes": GB, "upload.max_single_file_bytes": 100_000_000,
+                    "history.retention_days": 30}},
+            plan("team_v2", "Pro", 2000, 30, 10),
+            plan("enterprise_v2", "Team", 4000, 365, 20)],
+        "add_ons": []})
+}
 
 /// `useCloudBillingController`'s state for one space: operations seen,
 /// the quote on the page and the action under way.
@@ -196,26 +223,7 @@ impl SettingsWorkspaceSurface {
                     "threshold_percent": 0},
             })
         };
-        let plan = |id: &str, name: &str, cents: u64, history: u64, gb: u64| {
-            json!({"id": id, "aliases": [], "name": name, "public": true, "purchasable": true,
-                "currency": "USD", "price_per_seat_cents": cents,
-                "seats": {"minimum": 1, "maximum": (cents == 2000).then_some(1)},
-                "features": {"team.member_roles": true, "billing.consolidated": true},
-                "runtime": {"fixed_units": 0, "units_per_seat": if cents == 2000 {2400} else {6000}},
-                "fixed_limits": {"history.retention_days": history, "upload.max_single_file_bytes": GB},
-                "per_seat_limits": {"projects.max": if cents == 2000 {5} else {20}, "storage.max_bytes": gb * GB}})
-        };
-        let catalog = json!({"schema_version": "1.2", "runtime": {"unit_seconds": 60},
-            "plans": [
-                {"id": "free", "aliases": [], "name": "Free", "public": true, "purchasable": false,
-                    "currency": "USD", "price_per_seat_cents": 0,
-                    "seats": {"minimum": 1, "maximum": 1},
-                    "runtime": {"fixed_units": 300, "units_per_seat": 0}, "per_seat_limits": {},
-                    "fixed_limits": {"projects.max": 1, "storage.max_bytes": GB, "upload.max_single_file_bytes": 100_000_000,
-                        "history.retention_days": 30}},
-                plan("team_v2", "Pro", 2000, 30, 10),
-                plan("enterprise_v2", "Team", 4000, 365, 20)],
-            "add_ons": []});
+        let catalog = lab_catalog();
         let (summary, usage) = match state {
             "pro" => (
                 json!({"org_id":"o1","plan_id":"team_v2","status":"active","seat_quantity":1,"portal_available":true,"seat_changes_available":true,"current_period_end":"2027-01-08T00:00:00Z","cancel_at_period_end":false}),

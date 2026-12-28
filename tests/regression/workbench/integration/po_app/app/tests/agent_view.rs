@@ -3662,7 +3662,7 @@ fn agent_sidebar_settings_reaches_appearance_without_an_account(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn organization_footer_shows_owner_balance_and_opens_billing(cx: &mut TestAppContext) {
+fn organization_footer_shows_owner_hours_and_opens_billing(cx: &mut TestAppContext) {
     use crate::features::cloud;
     use serde_json::json;
 
@@ -3715,23 +3715,29 @@ fn organization_footer_shows_owner_balance_and_opens_billing(cx: &mut TestAppCon
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     draw(cx);
-    let settings = cx.debug_bounds("ade-organization-settings").unwrap();
-    let plan = cx.debug_bounds("ade-account-plan").unwrap();
+    let header = cx.debug_bounds("ade-workspace-switcher").unwrap();
     let meter = cx.debug_bounds("ade-hours-meter").unwrap();
     let remaining = cx.debug_bounds("ade-hours-meter-left").unwrap();
-    let account = cx.debug_bounds("ade-personal-account").unwrap();
-    assert!(account.size.width <= px(300.) && meter.size.width <= px(274.));
-    assert!(remaining.size.width > px(0.) && remaining.bottom() <= meter.top());
-    assert!((remaining.right() - meter.right()).abs() <= px(1.));
-    assert!(meter.bottom() <= settings.top());
-    assert!(settings.bottom() <= plan.top());
-    assert_eq!(settings.left(), account.left());
-    assert_eq!(settings.right(), plan.right());
+    let plan = cx.debug_bounds("ade-account-plan").unwrap();
+    let members = cx.debug_bounds("ade-account-members").unwrap();
+    let account = cx.debug_bounds("ade-account-sign-out").unwrap();
+    assert!(account.size.width <= px(300.) && meter.size.width <= px(276.));
+    assert!(header.bottom() <= remaining.top() && remaining.bottom() <= meter.top());
+    assert!((remaining.left() - meter.left()).abs() <= px(1.));
+    assert_eq!(meter.size.height, px(6.));
+    assert!(meter.bottom() <= plan.top() && plan.bottom() <= members.top());
+    assert!(members.bottom() <= account.top());
+    assert_eq!(header.left(), account.left());
+    assert_eq!(header.right(), plan.right());
     assert_eq!(plan.size.width, account.size.width);
     assert!(cx.debug_bounds("ade-hours-meter-remaining-7").is_some());
     assert!(cx.debug_bounds("ade-hours-meter-remaining-8").is_none());
-    assert!(cx.debug_bounds("account-organization-org-personal").is_none());
-    assert!(cx.debug_bounds("account-organization-org-team").is_some());
+    assert!(
+        cx.debug_bounds("account-organization-org-personal")
+            .is_none()
+    );
+    assert!(cx.debug_bounds("account-organization-org-team").is_none());
+    assert!(cx.debug_bounds("ade-account-upgrade").is_none());
     assert!(cx.debug_bounds("ade-account-topup").is_none());
     cx.simulate_click(plan.center(), Modifiers::none());
     cx.run_until_parked();
@@ -3832,55 +3838,13 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
         .and_then(|s| s.account)
         .map(|a| a.email)
         .expect("signed-in account email");
-    let details = cx
-        .debug_bounds("ade-personal-account")
-        .expect("same menu opens personal credit and account");
+    assert!(!email.is_empty());
     assert!(cx.debug_bounds("ade-account-topup").is_none());
-    cx.simulate_click(details.center(), Modifiers::none());
-    draw(cx);
-    draw(cx);
-    let back = cx
-        .debug_bounds("ade-account-back")
-        .expect("back to organization");
-    cx.simulate_click(back.center(), Modifiers::none());
-    draw(cx);
-    draw(cx);
-    let details = cx
-        .debug_bounds("ade-personal-account")
-        .expect("organization menu restored");
-    cx.simulate_click(details.center(), Modifiers::none());
-    draw(cx);
-    draw(cx);
-    let email_row: &'static str = Box::leak(format!("menu-item:{email}").into_boxed_str());
-    let account_item: &'static str = Box::leak(
-        format!(
-            "menu-item:{}",
-            crate::localization::t("settings.sidebar.account")
-        )
-        .into_boxed_str(),
-    );
-    let settings_item: &'static str = Box::leak(
-        format!(
-            "menu-item:{}",
-            crate::localization::t("shell.navigation.settings")
-        )
-        .into_boxed_str(),
-    );
-    let sign_out_item: &'static str = Box::leak(
-        format!(
-            "menu-item:{}",
-            crate::localization::t("settings.account.signOut")
-        )
-        .into_boxed_str(),
-    );
-    assert!(cx.debug_bounds(email_row).is_some());
-    assert!(cx.debug_bounds(account_item).is_some());
-    assert!(cx.debug_bounds(settings_item).is_some());
-    let creative_item = format!("menu-item:{}", crate::localization::t("creative.title"));
-    assert!(cx.debug_bounds(Box::leak(creative_item.into_boxed_str())).is_none());
     let sign_out_bounds = cx
-        .debug_bounds(sign_out_item)
-        .expect("shared Account menu offers Sign out");
+        .debug_bounds("ade-account-sign-out")
+        .expect("the email and Sign out stay in the first menu");
+    assert!(cx.debug_bounds("ade-account-plan").is_none());
+    assert!(cx.debug_bounds("ade-hours-meter").is_none());
     cx.simulate_click(sign_out_bounds.center(), Modifiers::none());
     settle_cloud(&view, cx, "signed out via ADE sidebar menu", &|_, cx| {
         account::status(cx) == Some(Status::SignedOut) && !account::has_account(cx)
@@ -5409,7 +5373,17 @@ fn switch_organization_from_footer(cx: &mut VisualTestContext, row: &'static str
     cx.run_until_parked();
     draw(cx);
     draw(cx);
-    let choice = cx.debug_bounds(row).expect("organization in account menu");
+    let switch = cx
+        .debug_bounds("ade-workspace-switcher")
+        .expect("current workspace");
+    cx.simulate_click(switch.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    draw(cx);
+    let choice = cx
+        .debug_bounds(row)
+        .expect("organization in workspace flyout");
+    assert!(cx.debug_bounds("account-new-organization").is_some());
     cx.simulate_click(choice.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);

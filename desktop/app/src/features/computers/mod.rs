@@ -499,6 +499,7 @@ impl DesktopComputerDirectory {
             po_client::application::computers::parse_catalog(catalog).unwrap_or_default(),
         );
         self.directory.observe_local(LocalMachine {
+            device_id: this_device.parse().ok(),
             current: Some(this_device.to_owned()),
             ..Default::default()
         });
