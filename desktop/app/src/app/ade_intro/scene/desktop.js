@@ -49,17 +49,15 @@ class DesktopFilm extends Film {
     const s = this.st, t = T();
     if (this.dead || this.submitting) return;
     this.notice('');
-    if (['signup','sign','reopen'].includes(action)) {
+    if (action === 'sign' || action === 'reopen') {
       if (s.signed) return this.go(s.step === 'cloud' ? 'setup' : s.from);
       this.previousError = this.auth?.authError;
       this.refusal = null;
       this.auth = null;
-      if (action !== 'reopen') {
-        this.login = action === 'signup' ? 'signUp' : 'signIn';
-        super.act('sign');
-      } else this.rewrite();
+      if (action === 'reopen') this.rewrite();
+      else super.act('sign');
       this.started = Date.now();
-      post(this.login);
+      post('signIn');
     } else if (action === 'get' || action === 'agent') {
       const item = this.catalog.find(a => a.id === value);
       if (!item) return;
