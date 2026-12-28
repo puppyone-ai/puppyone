@@ -330,6 +330,34 @@ describe("atomic Stable Release Set publisher", () => {
 });
 
 describe("desktop release publisher workflow", () => {
+  for (const [caller, publisher, jobs, inspect] of [
+    ["desktop-internal-build", "desktop-release-publish", ["publish", "publish-windows"], inspectInternalReleaseWorkflow],
+    ["desktop-stable-release", "desktop-stable-release-publish", ["publish"], inspectStableReleaseWorkflow],
+  ]) {
+    it(`binds every environment secret explicitly for ${publisher} only`, () => {
+      const read = (name) => readFileSync(
+        new URL(`../../../../.github/workflows/${name}.yml`, import.meta.url), "utf8",
+      );
+      const source = read(caller);
+      const called = read(publisher);
+      const contract = called.split("\n    secrets:\n")[1].split("\n    inputs:")[0];
+      const names = new Set([...called.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]));
+      expect(names.has("CLOUDFLARE_ACCOUNT_ID")).toBe(true);
+      for (const name of names) {
+        expect(contract).toContain("      " + name + ":");
+        for (const job of jobs) {
+          const call = source.split("\n  " + job + ":\n")[1].split("\n    with:")[0];
+          expect(call).toContain("uses: ./.github/workflows/" + publisher + ".yml");
+          expect(call).toContain("      " + name + ": ${{ secrets." + name + " }}");
+        }
+      }
+      for (const unsafe of ["secrets: inherit", "AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
+        "AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}"]) {
+        expect(inspect(source.replace("jobs:\n", "jobs:\n  stray:\n    " + unsafe + "\n")).length > 0).toBe(true);
+      }
+    });
+  }
+
   it("publishes immutable GitHub and R2 records before mutable pointers", () => {
     const workflow = readFileSync(
       new URL("../../../../.github/workflows/desktop-release-publish.yml", import.meta.url),

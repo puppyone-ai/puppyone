@@ -125,16 +125,15 @@ pub fn select<'a>(
     if !device.online || device.state != "active" {
         return Err("computer_offline: The computer is offline.");
     }
-    if let Scope::Folder(value) = requested {
-        if device
+    if let Scope::Folder(value) = requested
+        && device
             .folders
             .iter()
             .filter(|f| matches(value, &f.id, &f.name))
             .count()
             > 1
-        {
-            return Err("folder_ambiguous: Specify the folder ID.");
-        }
+    {
+        return Err("folder_ambiguous: Specify the folder ID.");
     }
     let choices: Vec<_> = candidates(device)
         .into_iter()

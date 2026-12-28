@@ -474,7 +474,7 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
   });
 
   it('L01 / L03 / L07: exposes Home across all 5 sidebar layouts, preserves user folds, and uses computer picker for new chat in pure Home', async () => {
-    const layouts: AdeSidebarLayoutMode[] = ['default', 'computer_rail', 'computer_grid', 'machine_sections', 'two_line'];
+    const layouts: AdeSidebarLayoutMode[] = ['tree', 'computer_rail', 'computer_grid', 'machine_sections', 'two_line'];
     for (const layout of layouts) {
       updateWorkspacePreferences({ leftSidebarLayout: layout });
       const { container, unmount } = render(<AdeWorkspaceShell initialView="home" />);
@@ -485,7 +485,7 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
     }
 
     // L07: New chat in pure Home grid with multiple machines opens picker without waking anything; Cancel leaves clean.
-    updateWorkspacePreferences({ leftSidebarLayout: 'default' });
+    updateWorkspacePreferences({ leftSidebarLayout: 'tree' });
     const { container } = render(<AdeWorkspaceShell initialView="home" />);
     fireEvent.click(container.querySelector('.ade-new-chat-btn')!);
     const dialog = screen.getByRole('dialog', { name: 'Choose a computer for a new chat' });

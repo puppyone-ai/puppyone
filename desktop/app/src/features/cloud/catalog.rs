@@ -448,10 +448,10 @@ impl CloudCatalog {
         if !(own && matches!(self.state, State::Ready(_))) {
             match cached {
                 Some(mut entries) => {
-                    if apply_scope(&mut entries, cx) {
-                        if let (Some(dir), Some(scope)) = (&self.cache_dir, &scope) {
-                            cache::write_catalog(dir, scope, &entries);
-                        }
+                    if apply_scope(&mut entries, cx)
+                        && let (Some(dir), Some(scope)) = (&self.cache_dir, &scope)
+                    {
+                        cache::write_catalog(dir, scope, &entries);
                     }
                     self.state = State::Ready(entries);
                 }

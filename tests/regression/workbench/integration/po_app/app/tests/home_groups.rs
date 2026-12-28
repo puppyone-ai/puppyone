@@ -612,7 +612,8 @@ fn the_header_account_circle_names_the_account_and_signs_out(cx: &mut TestAppCon
     let row = cx.debug_bounds(sign_out).unwrap().center();
     cx.simulate_click(row, Modifiers::default());
     settle_cloud(&view, cx, "the signed-out account", &|_, cx| {
-        !crate::features::cloud::account::has_account(cx)
+        crate::features::cloud::account::status(cx)
+            == Some(crate::features::cloud::account::Status::SignedOut)
     });
     draw(cx);
     assert!(cx.debug_bounds("header-account").is_none());

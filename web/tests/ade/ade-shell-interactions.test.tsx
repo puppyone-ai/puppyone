@@ -125,7 +125,7 @@ async function checkHostSubmission() {
 }
 
 async function requestMachineDeletion() {
-  setLeftSidebarLayout('default');
+  setLeftSidebarLayout('tree');
   mocks.apiRaw.mockResolvedValue([]);
   mocks.publishedListDir.mockResolvedValue({ nodes: [] });
   render(<AdeWorkspaceShell initialProjectId="proj-alpha" />);
@@ -568,7 +568,7 @@ describe('Web ADE Shell End-to-End Interactions', () => {
   });
 
   it('loads files cleanly via published fallback on live 500 without retrying agent-config in a loop', async () => {
-    setLeftSidebarLayout('default');
+    setLeftSidebarLayout('tree');
     mocks.apiRaw.mockImplementation(async (endpoint: string) => {
       if (endpoint.includes('/api/v1/agent-config?')) {
         return { code: 0, data: [{ id: 'agent-default', is_default: true }] };

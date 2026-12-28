@@ -144,7 +144,7 @@ impl WindowPreferences {
         cx.set_window_appearance(native);
         let appearance = match native {
             Some(mode) => mode,
-            None if cfg!(target_os = "macos") => cx.window_appearance(),
+            None if crate::platform::conventions::USE_APP_WINDOW_APPEARANCE => cx.window_appearance(),
             None => window.appearance(),
         };
         self.dark = matches!(

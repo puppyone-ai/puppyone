@@ -587,7 +587,9 @@ fn signing_out_ends_the_agents_dialog_and_its_seat(cx: &mut TestAppContext) {
     open_invite(&view, cx);
     cx.update(|_, cx| crate::features::cloud::account::sign_out(cx));
     settle_cloud(&view, cx, "signing out", &|s, cx| {
-        !s.has_dialog("Agents", cx) && !crate::features::cloud::account::has_account(cx)
+        !s.has_dialog("Agents", cx)
+            && crate::features::cloud::account::status(cx)
+                == Some(crate::features::cloud::account::Status::SignedOut)
     });
     assert!(cx.debug_bounds("cloud-workspace-agents").is_none());
 }

@@ -92,5 +92,5 @@ fi
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/regression/platform/unit/po_platform/cli_path.rs"]
-mod tests;
+#[path = "../../../../../tests/regression/platform/integration/po_platform/cli_path.rs"]
+mod integration_tests;

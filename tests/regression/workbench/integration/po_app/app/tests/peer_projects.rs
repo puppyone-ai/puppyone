@@ -1225,7 +1225,8 @@ fn browsing_a_peer_does_not_read_its_first_file_and_manual_refusals_stay_in_the_
     use std::time::{Duration, Instant};
 
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    // Match the Server's stored grant, including Windows verbatim-prefix handling.
+    let root = crate::platform::paths::canonical_user_path(dir.path()).unwrap();
     let name = "NTUSER.DAT";
     std::fs::File::create(root.join(name))
         .unwrap()

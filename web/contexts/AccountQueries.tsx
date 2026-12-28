@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
 import { SWRConfig } from 'swr';
 import { useComputerDirectory } from './Deployment';
 import { useWithdrawDirectories } from '@/lib/hooks/useDirectory';
@@ -33,8 +34,12 @@ function QuerySession({ children }: { children: ReactNode }) {
 // the lifetime covers the whole workspace, including task actions and queries.
 export function AccountQueries({ children }: { children: ReactNode }) {
   const { userId, loginIntent } = useAuth();
-  // An isolated Desktop or website login never owns Web data.
-  const owner = loginIntent && loginIntent.kind !== 'web' ? null : userId;
+  // A password recovery credential never owns workspace data. Keep its
+  // confirmation mounted when the one-time session is revoked after success.
+  const recovering = usePathname() === '/reset-password';
+  const owner = recovering || (loginIntent && loginIntent.kind !== 'web') ? null : userId;
+  const anonymousScope = recovering ? 'recovery' : 'guest';
+  const scope = owner ? loginCacheKey(owner) : anonymousScope;
   // Observe both identities outside the keyed subtree.
   const previous = useRef(owner);
   useEffect(() => {
@@ -46,7 +51,7 @@ export function AccountQueries({ children }: { children: ReactNode }) {
     } catch { /* Storage may be disabled. */ }
   }, [owner]);
   return (
-    <QuerySession key={owner ? loginCacheKey(owner) : 'guest'}>
+    <QuerySession key={scope}>
       <CatalogScope owner={owner}>{children}</CatalogScope>
     </QuerySession>
   );

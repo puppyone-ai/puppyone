@@ -1118,7 +1118,8 @@ fn the_last_catalog_stands_in_until_the_fresh_one_and_leaves_on_sign_out(cx: &mu
     // Signing out removes the names.
     cx.update(|_, cx| crate::features::cloud::account::sign_out(cx));
     settle_cloud(&view, cx, "the signed-out account", &|_, cx| {
-        !crate::features::cloud::account::has_account(cx)
+        crate::features::cloud::account::status(cx)
+            == Some(crate::features::cloud::account::Status::SignedOut)
     });
     // The fixture account was installed after the window, so the shell
     // does not observe it; the app's account change refreshes the catalog.

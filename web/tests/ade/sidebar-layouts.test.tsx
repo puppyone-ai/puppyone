@@ -83,19 +83,31 @@ async function readySidebar() {
   return sidebar;
 }
 
-it('uses desktop grid widths for a fresh profile and keeps saved tree layouts and custom widths', () => {
+it('uses the grid for fresh and legacy defaults without resetting custom widths', () => {
   resetWorkspacePreferencesForTests();
   expect(getWorkspacePreferences().leftSidebarLayout).toBe('computer_grid');
   expect(hydrateLibraryState('fresh-layout')).toMatchObject({ sidebarWidth: 250, drawer: { width: 360 } });
   resetWorkspacePreferencesForTests();
   localStorage.setItem('puppyone_workspace_preferences_v1', JSON.stringify({ leftSidebarLayout: 'default', adeAllSpaces: true }));
-  expect(getWorkspacePreferences()).toMatchObject({ leftSidebarLayout: 'default' });
+  expect(getWorkspacePreferences().leftSidebarLayout).toBe('computer_grid');
+  expect(hydrateLibraryState('legacy-layout').sidebarWidth).toBe(250);
   expect(getWorkspacePreferences()).not.toHaveProperty('adeAllSpaces');
   localStorage.setItem('custom-layout', JSON.stringify({ sidebarWidth: 330, drawerWidth: 560 }));
   expect(hydrateLibraryState('custom-layout')).toMatchObject({ sidebarWidth: 330, drawer: { width: 560 } });
   localStorage.removeItem('custom-layout');
   resetWorkspacePreferencesForTests();
 });
+
+it.each(['tree', 'computer_rail', 'computer_grid', 'machine_sections', 'two_line'])(
+  'keeps an explicit %s layout and unrelated workspace settings',
+  leftSidebarLayout => {
+    resetWorkspacePreferencesForTests();
+    const saved = { leftSidebarLayout, workspaceView: 'ide', adeLanguage: 'zh', leftSidebarCardMark: 'badge' };
+    localStorage.setItem('puppyone_workspace_preferences_v1', JSON.stringify(saved));
+    expect(getWorkspacePreferences()).toMatchObject(saved);
+    resetWorkspacePreferencesForTests();
+  },
+);
 
 describe('ADE sidebar layouts follow the desktop', () => {
   beforeEach(() => {
@@ -114,8 +126,8 @@ describe('ADE sidebar layouts follow the desktop', () => {
     vi.unstubAllGlobals();
   });
 
-  it('keeps a top bar with the hide control above New chat in Default', async () => {
-    const sidebar = await renderShell('default');
+  it('keeps a top bar with the hide control above New chat in Tree', async () => {
+    const sidebar = await renderShell('tree');
     const top = sidebar.querySelector('.ade-sidebar-top') as HTMLElement;
     expect(within(top).getByRole('button', { name: 'Hide sidebar' })).toBeTruthy();
     expect(within(top).queryByRole('button', { name: 'Search chats' })).toBeNull();
@@ -134,7 +146,7 @@ describe('ADE sidebar layouts follow the desktop', () => {
   });
 
   it('turns only the chevron glyph, which lives in the computer logo slot', async () => {
-    const sidebar = await renderShell('default');
+    const sidebar = await renderShell('tree');
     const heading = sidebar.querySelector('[data-ade-machine-header="proj-alpha"]') as HTMLElement;
     const button = heading.querySelector('.ade-machine-mark-slot .ade-machine-chevron-btn') as HTMLElement;
     expect(button).toBeTruthy();

@@ -156,7 +156,6 @@ pub(super) fn unregister(handle: AnyWindowHandle, cx: &mut App) {
         cx.global_mut::<Registry>()
             .windows
             .retain(|(h, _)| *h != handle);
-        #[cfg(any(target_os = "macos", windows))]
         super::background::tasks_changed(cx);
     }
 }
@@ -236,10 +235,7 @@ fn last_close_policy(quitting: bool, background: Option<bool>, default_quit: boo
     quitting || background.map_or(default_quit, |enabled| !enabled)
 }
 pub fn last_close_quits(cx: &App) -> bool {
-    #[cfg(any(target_os = "macos", windows))]
     let background = super::background::enabled(cx);
-    #[cfg(not(any(target_os = "macos", windows)))]
-    let background = None;
     last_close_policy(
         quitting(cx),
         background,
@@ -277,7 +273,6 @@ pub fn quit_all(cx: &mut App) {
 /// A close or quit was refused (a document could not be saved): the app
 /// keeps running with the remaining windows.
 pub fn cancel_quit(cx: &mut App) {
-    #[cfg(any(target_os = "macos", windows))]
     super::background::cancel_quit(cx);
     if cx.has_global::<Registry>() {
         cx.global_mut::<Registry>().quitting = false;
@@ -782,7 +777,7 @@ pub fn parse_launch_args(
 /// link shows its card; a file opens in its file window, a folder in a new
 /// window; otherwise (or when that fails) a window comes forward.
 pub fn second_instance(args: Vec<std::ffi::OsString>, cwd: PathBuf, cx: &mut App) {
-    if args.len() == 1 && args[0] == po_server_runtime::process::BACKGROUND_ARGUMENT {
+    if args.len() == 1 && args[0] == crate::platform::conventions::BACKGROUND_ARGUMENT {
         return;
     }
     if args.iter().any(|arg| {
@@ -798,7 +793,6 @@ pub fn second_instance(args: Vec<std::ffi::OsString>, cwd: PathBuf, cx: &mut App
     reveal_or_create(cx);
 }
 
-#[cfg(any(target_os = "macos", windows))]
 pub(super) fn workspace_command(command: super::Command, cx: &mut App) {
     let workspace = active(cx).filter(|(_, s)| !s.read(cx).file_mode()).or_else(|| {
         live(cx).into_iter().rev().find(|(_, s)| !s.read(cx).file_mode())

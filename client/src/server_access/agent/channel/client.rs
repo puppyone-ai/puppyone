@@ -599,6 +599,15 @@ impl AgentClient {
         error
     }
 
+    /// Exercise the raw directory transport in cross-crate server tests.
+    #[cfg(feature = "test-support")]
+    pub fn projects_for_test(
+        &self,
+        edits: Vec<ProjectEdit>,
+    ) -> Result<(ProjectDirectory, tokio::sync::watch::Receiver<()>), SessionPortError> {
+        self.projects(edits)
+    }
+
     /// Register the invalidation listener before requesting page one, including on reconnect.
     /// An unsupported directory is an error, never an invitation to query list_sessions.
     pub(crate) fn projects(

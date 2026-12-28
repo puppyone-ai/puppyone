@@ -133,7 +133,6 @@ impl SettingsWorkspaceSurface {
                     }),
             )
         });
-        #[cfg(any(target_os = "macos", windows))]
         let background = crate::app::background::enabled(cx).map(|on| {
             let prefs = self.preferences.clone();
             let store = prefs.read(cx);
@@ -149,8 +148,6 @@ impl SettingsWorkspaceSurface {
                     }),
             )
         });
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let background = None::<SettingRow>;
         SettingsSection::new(tr(Page::General.title()))
             .child(
                 SettingsList::new()
