@@ -108,6 +108,7 @@ impl Render for Preview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.palette();
         let ty = theme::ty().right;
+        let spacing = theme::visuals::spacing();
         let column = v_flex()
             .id("iphone-panel")
             .debug_selector(|| "iphone-panel".into())
@@ -115,12 +116,14 @@ impl Render for Preview {
             .min_h_0()
             .items_center()
             .justify_center()
-            .gap(px(theme::visuals::spacing().section))
-            .p(px(theme::visuals::spacing().outer))
+            .gap(px(spacing.section))
             .text_color(t.text)
             .bg(t.auxiliary());
         if let Some(frame) = &self.frame {
             return column
+                .px(px(spacing.normal))
+                .pt(px(spacing.tight))
+                .pb(px(spacing.normal))
                 .child(
                     div()
                         .id("iphone-preview")
@@ -132,7 +135,7 @@ impl Render for Preview {
                         .cursor(theme::clickable_cursor())
                         .tooltip(tooltip(tr("ade.iphone.operate")))
                         .on_click(|_, _, _| iphone::activate())
-                        .child(iphone::surface(frame)),
+                        .child(iphone::surface(frame, t.auxiliary())),
                 )
                 .into_any_element();
         }
@@ -166,6 +169,7 @@ impl Render for Preview {
         };
         let permission = self.state == State::Permission;
         column
+            .p(px(spacing.outer))
             .overflow_y_scroll()
             .child(super::phone_mark(
                 t.muted,
@@ -176,7 +180,7 @@ impl Render for Preview {
                 h_flex()
                     .max_w_full()
                     .justify_center()
-                    .gap(px(theme::visuals::spacing().normal))
+                    .gap(px(spacing.normal))
                     .when(action.is_none(), |row| {
                         row.child(
                             div()
