@@ -2,6 +2,19 @@ name: Desktop Internal Release Publisher
 
 on:
   workflow_call:
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
+      CF_ACCESS_CLIENT_ID:
+        required: false
+      CF_ACCESS_CLIENT_SECRET:
+        required: false
+      PUPPYONE_INTERNAL_RELEASE_TOKEN:
+        required: false
+      R2_INTERNAL_ACCESS_KEY_ID:
+        required: false
+      R2_INTERNAL_SECRET_ACCESS_KEY:
+        required: false
     inputs:
       artifact_name:
         description: Name of the verified desktop release bundle artifact

@@ -783,6 +783,13 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/desktop-release-publish.yml
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+      PUPPYONE_INTERNAL_RELEASE_TOKEN: ${{ secrets.PUPPYONE_INTERNAL_RELEASE_TOKEN }}
+      R2_INTERNAL_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+      R2_INTERNAL_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
     with:
       artifact_name: ${{ needs.build.outputs.artifact_name }}
       generate_notes: false
@@ -797,6 +804,13 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/desktop-release-publish.yml
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+      PUPPYONE_INTERNAL_RELEASE_TOKEN: ${{ secrets.PUPPYONE_INTERNAL_RELEASE_TOKEN }}
+      R2_INTERNAL_ACCESS_KEY_ID: ${{ secrets.R2_INTERNAL_ACCESS_KEY_ID }}
+      R2_INTERNAL_SECRET_ACCESS_KEY: ${{ secrets.R2_INTERNAL_SECRET_ACCESS_KEY }}
     with:
       append_github_assets: true
       artifact_name: ${{ needs.build-windows.outputs.artifact_name }}

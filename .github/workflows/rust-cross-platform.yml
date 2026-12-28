@@ -45,7 +45,8 @@ jobs:
   check:
     name: Rust (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # A cold Windows build can take 88 minutes before actions/cache saves dependencies.
+    timeout-minutes: ${{ matrix.label == 'windows' && 120 || 90 }}
     env:
       PYTHONUTF8: "1"
       CARGO_INCREMENTAL: "0"

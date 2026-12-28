@@ -85,6 +85,7 @@ export function inspectInternalReleaseWorkflow(workflowSource) {
   requireJobSnippet(workflowSource, errors, "freeze", "needs: staging-preflight", "preflight live dependencies before compiling Internal");
   requireJobSnippet(workflowSource, errors, "attest", "needs: [build, build-windows, live]", "Internal provenance must follow both installations and live checks");
   requireJobSnippet(workflowSource, errors, "resolve", "group: ${{ needs.freeze.outputs.gate_group }}", "Internal must queue behind the selected acceptance");
+  inspectPublisherBindings(workflowSource, errors, ["publish", "publish-windows"], "R2_INTERNAL_");
   for (const job of ["build", "build-windows"]) {
     for (const snippet of [": write", "secrets.", "actions/attest@"]) {
       forbidJobSnippet(workflowSource, errors, job, snippet, "Internal packagers must have read-only access");
@@ -172,9 +173,9 @@ export function inspectStableReleaseWorkflow(workflowSource) {
     ["--promotion-source-tag", "Stable release metadata must retain Internal promotion evidence"],
   ]);
   requireJobSnippet(workflowSource, errors, "upgrade-windows", "product_upgrade.py signed-update", "signed Windows updates require the real product updater test");
+  inspectPublisherBindings(workflowSource, errors, ["publish"], "R2_");
   forbidSnippets(workflowSource, errors, [
     ["push:\n    tags:", "pushing a Stable tag must not publish without explicit candidate selection"],
-    ["R2_ACCESS_KEY_ID", "the stable build workflow must not receive R2 deployment credentials"],
     ["gh release create", "the stable build must delegate GitHub publication to the canonical publisher"],
     ["uses: ./.github/workflows/desktop-release-publish.yml", "Stable must not use the single-target publisher"],
     ["npm run prepare:windows:release", "Stable Windows builds must use the Rust GPUI packager instead of legacy Electron"],
@@ -523,6 +524,25 @@ function requireStageSnippet(source, errors, stageName, snippet, error) {
   const nextStage = source.indexOf("\n      - name:", stageStart + 1);
   const stageSource = source.slice(stageStart, nextStage < 0 ? undefined : nextStage);
   if (!stageSource.includes(snippet)) errors.push(error);
+}
+
+// Only the reusable publisher calls may bind R2 keys. The keys never
+// belong to a builder, an attestation job, or a workflow-wide env block.
+function inspectPublisherBindings(source, errors, jobs, prefix) {
+  for (const name of jobs) {
+    const job = getJobSource(source, name) ?? "";
+    let remaining = job;
+    for (const suffix of ["ACCESS_KEY_ID", "SECRET_ACCESS_KEY"]) {
+      const key = prefix + suffix;
+      const binding = "      " + key + ": ${{ secrets." + key + " }}";
+      if (!job.split("\n").includes(binding)) errors.push(name + " must explicitly bind " + key);
+      remaining = remaining.replace(binding, "");
+    }
+    source = source.replace(job, () => remaining);
+  }
+  if (/\bR2_(?:INTERNAL_)?(?:ACCESS_KEY_ID|SECRET_ACCESS_KEY)\b|secrets:\s*inherit/.test(source)) {
+    errors.push("R2 deployment credentials are restricted to explicit publisher bindings");
+  }
 }
 
 function requireJobSnippet(source, errors, jobName, snippet, error) {

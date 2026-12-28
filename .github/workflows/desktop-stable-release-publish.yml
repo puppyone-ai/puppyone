@@ -2,6 +2,17 @@ name: Desktop Stable Release Set Publisher
 
 on:
   workflow_call:
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
+      CF_ACCESS_CLIENT_ID:
+        required: false
+      CF_ACCESS_CLIENT_SECRET:
+        required: false
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
     inputs:
       macos_artifact_name:
         description: Verified macOS Stable release bundle artifact

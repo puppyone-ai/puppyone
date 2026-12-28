@@ -880,6 +880,13 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/desktop-stable-release-publish.yml
+    # Explicit bindings let the called jobs resolve their own environment secrets.
+    secrets:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
     with:
       macos_artifact_name: ${{ needs.build-macos.outputs.artifact_name }}
       windows_artifact_name: ${{ needs.build-windows.outputs.artifact_name }}
