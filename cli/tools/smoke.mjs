@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { version } from "../src/version.js";
@@ -22,6 +23,15 @@ try {
   assert.equal(manifest.version, version);
   assert.equal(manifest.bin.puppyone, "bin/puppyone.js");
   assert.equal(manifest.scripts?.postinstall, undefined);
+  const { nativePaths } = await import(pathToFileURL(join(pkg, "src/app/native.js")));
+  const binary = join(pkg, "runtime", process.platform + "-" + process.arch,
+    process.platform === "win32" ? "puppyone-native.exe" : "puppyone-native");
+  assert.deepEqual(nativePaths(), [binary]);
+  for (const name of ["PUPPYONE_MANAGED_AGENT", "PUPPYONE_COMPUTER_CONTEXT"]) {
+    process.env[name] = "1";
+    try { assert.ok(!nativePaths().includes(binary)); }
+    finally { delete process.env[name]; }
+  }
   const info = JSON.parse(command("version", "--json"));
   assert.equal(info.distribution, "npm");
   assert.equal(info.cli, version);

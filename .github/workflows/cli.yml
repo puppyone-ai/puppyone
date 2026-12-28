@@ -105,3 +105,32 @@ jobs:
             cli/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
+
+  install:
+    needs: pack
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, windows-2025, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: puppyone-npm-${{ github.sha }}
+          path: candidate
+      - name: Install the exact tarball on a fresh runner
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          node -e 'const fs = require("fs"); const [sum, file] = fs.readFileSync("SHA256SUMS", "utf8").trim().split(/\s+/); require("assert").strictEqual(require("crypto").createHash("sha256").update(fs.readFileSync(file)).digest("hex"), sum)'
+          npm install --prefix installed --ignore-scripts ./puppyone-*.tgz
+          ./installed/node_modules/.bin/puppyone version --json
+          node ../cli/tools/smoke.mjs installed/node_modules/puppyone
