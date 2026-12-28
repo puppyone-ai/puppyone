@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef } from 'react';
+import { useId, useRef } from 'react';
 import { CreditCard, LogOut, Settings, UserPlus, Users } from 'lucide-react';
 import { useOrganization } from '@/contexts/OrganizationContext';
 import { useAdeI18n } from '../i18n';
@@ -24,6 +24,7 @@ function AccountMenu({ dismiss, compact }: { dismiss: () => void; compact: boole
   const { plan, title, visible } = useWorkspacePlan(true);
   const open = (tab: SettingsTab) => { dismiss(); openSettings(tab); };
   const count = useMemberCount();
+  const emailId = useId();
   const manage = org?.role === 'owner' || (!org?.role && org?.can_manage_space);
   const People = manage ? UserPlus : Users;
   return (
@@ -42,9 +43,10 @@ function AccountMenu({ dismiss, compact }: { dismiss: () => void; compact: boole
         {typeof count === 'number' && <small>{count === 1 ? t('settings.member') : t('settings.members', { count })}</small>}
       </button>}
       <div className="ade-usage-divider" />
-      <button type="button" role="menuitem" className="ade-menu-item" onClick={() => { dismiss(); void signOut(); }}>
+      <button type="button" role="menuitem" className="ade-menu-item" aria-label={t('signOut')}
+        aria-describedby={userEmail ? emailId : undefined} onClick={() => { dismiss(); void signOut(); }}>
         <LogOut size={16} /><span>{t('signOut')}</span>
-        {userEmail && <small title={userEmail} className="ade-settings-clip">{userEmail}</small>}
+        {userEmail && <small id={emailId} title={userEmail} className="ade-settings-clip">{userEmail}</small>}
       </button>
     </AdeMenu>
   );
