@@ -475,6 +475,7 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
     let not_off = |key: &str| v.get(key) != Some(&Value::Bool(false));
     let experimental = Experimental {
         always_onboarding: false,
+        sidebar_computers: false,
         always_show_onboarding_coachmarks: on("enableAlwaysShowOnboardingCoachmarks"),
         cloud_workspace: match v.get("enableCloudWorkspace") {
             None => Experimental::default().cloud_workspace,

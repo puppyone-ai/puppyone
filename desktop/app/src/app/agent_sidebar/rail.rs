@@ -9,7 +9,7 @@ use crate::theme::visuals;
 use crate::ui::motion::{Loop, LoopExt};
 use po_ui_templates::sidebar::{Button as HeaderButton, Header};
 
-fn system_icon(platform: Option<&str>) -> &'static str {
+pub(super) fn system_icon(platform: Option<&str>) -> &'static str {
     match platform {
         Some("darwin" | "macos") => "os-apple",
         Some("win32" | "windows") => "os-win",
@@ -71,11 +71,11 @@ pub(super) struct PickerSlots {
 impl PickerSlots {
     const GAP: f32 = 4.;
 
-    fn leading() -> f32 {
+    pub(super) fn leading() -> f32 {
         title_bar::leading_inset(0.) + metric::TITLEBAR_CONTENT_START
     }
 
-    fn edge() -> f32 {
+    pub(super) fn edge() -> f32 {
         theme::control_compact().min(28.)
     }
 
@@ -285,7 +285,7 @@ impl AgentSidebar {
 
     /// Keep the entry point visible even before setup. The shell routes the
     /// click to sign-in, preferences or the creation dialog using live state.
-    fn add_computer_tile(
+    pub(super) fn add_computer_tile(
         &self,
         id: &'static str,
         size: f32,
@@ -313,7 +313,7 @@ impl AgentSidebar {
             )
     }
 
-    fn catalog_retry_tile(
+    pub(super) fn catalog_retry_tile(
         &self,
         edge: f32,
         t: &Theme,
@@ -346,8 +346,13 @@ impl AgentSidebar {
         )
     }
 
-    fn overview_tile(&self, edge: f32, t: &Theme, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        if !crate::features::flags::ade_overview_enabled(cx) {
+    pub(super) fn overview_tile(
+        &self,
+        edge: f32,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if !crate::features::flags::ade_overview_enabled(&self.preferences, cx) {
             return None;
         }
         let tile = self.tile_frame(

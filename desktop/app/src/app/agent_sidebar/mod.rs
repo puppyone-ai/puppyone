@@ -58,6 +58,8 @@ mod card_mark;
 mod card_row;
 mod computer_access;
 mod customize;
+mod devices;
+pub(super) use devices::device_icon;
 mod drag;
 mod edges;
 mod group_history;
@@ -858,7 +860,7 @@ impl AgentSidebar {
 
     // ------------------------------------------------------------ drawing
 
-    pub(super) fn status_mark(mark: Mark, id: &str, size: f32) -> AnyElement {
+    pub(in crate::app) fn status_mark(mark: Mark, id: &str, size: f32) -> AnyElement {
         Self::styled_status_mark(mark, id, size, None)
     }
 
@@ -895,7 +897,15 @@ impl AgentSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let machine = self.sessions.read(cx).active_machine();
+        self.new_chat_on_machine(self.sessions.read(cx).active_machine(), window, cx);
+    }
+
+    pub(in crate::app) fn new_chat_on_machine(
+        &mut self,
+        machine: Machine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match machine {
             Machine::Cloud(project_id) => self.new_cloud_chat(project_id, window, cx),
             Machine::Remote(device_id) => self.new_remote_chat(device_id, window, cx),
@@ -1628,6 +1638,13 @@ impl AgentSidebar {
 
 impl Render for AgentSidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.overview && self.sidebar_computers(cx) {
+            // On the device home only the account control occupies this slot.
+            return v_flex()
+                .id("device-home-account")
+                .w_full()
+                .child(self.render_account_footer(&cx.palette(), cx));
+        }
         if self.drag.active.is_some() && !cx.has_active_drag() {
             self.drag.active = None;
             self.drag.target = None;
@@ -1654,7 +1671,7 @@ impl Render for AgentSidebar {
                     != skin.layout(po_ui_templates::surface::Region::ChatCard);
                 self.card_skin = skin;
             }
-            if next.arc_dock(&self.preferences.read(cx).state) {
+            if !self.sidebar_computers(cx) && next.arc_dock(&self.preferences.read(cx).state) {
                 self.dock.get_or_insert_with(Default::default);
             } else {
                 self.dock = None;
@@ -1737,7 +1754,11 @@ impl Render for AgentSidebar {
         } else {
             scroll_frame.into_any_element()
         });
-        let body = if let Some(render) = self.card_skin.regions.sidebar {
+        // The experiment replaces the picker and list together. Retain the
+        // stored layout and skin so switching back is lossless.
+        let body = if self.sidebar_computers(cx) {
+            Some(self.device_sidebar(list_slot.take(), &t, cx))
+        } else if let Some(render) = self.card_skin.regions.sidebar {
             use po_ui_templates::sidebar::Kind;
             let rail = self.layout.mode.rail;
             let computers = if rail {
@@ -1830,9 +1851,14 @@ impl RenderOnce for AgentSidebarColumn {
         let sidebar = self.sidebar.read(cx);
         let prefs = &sidebar.preferences.read(cx).state;
         let templates = sidebar.templates.read(cx);
-        let slots = if self.header.is_some() && templates.uses_default_grid(prefs) {
+        let slots = if self.header.is_some()
+            && (prefs.experimental.sidebar_computers || templates.uses_default_grid(prefs))
+        {
             Some(rail::PickerSlots::titlebar(self.visible_width))
-        } else if self.visible_width > 0. && templates.resolve(prefs).arc_dock(prefs) {
+        } else if !prefs.experimental.sidebar_computers
+            && self.visible_width > 0.
+            && templates.resolve(prefs).arc_dock(prefs)
+        {
             let tile = templates
                 .skin(prefs.experimental.workbench_template.as_deref())
                 .resolve_computer_tile();

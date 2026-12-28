@@ -1451,6 +1451,7 @@
   "settings.appearance.style.sidebar": "サイドバー",
   "settings.appearance.style.sidebarOnly": "サイドバーのみ",
   "settings.appearance.style.title": "スタイル",
+  "settings.experimental.sidebarComputers.title": "サイドバーにコンピュータとチャットをまとめて表示",
   "settings.experimental.alwaysOnboarding.title": "オンボーディングを常に表示",
   "settings.experimental.groups.leftSidebar": "左サイドバー機能",
   "settings.experimental.groups.view": "表示",

@@ -103,7 +103,7 @@ impl AgentSidebar {
             cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::NewThread)),
             t,
         );
-        let overview = (crate::features::flags::ade_overview_enabled(cx)
+        let overview = (crate::features::flags::ade_overview_enabled(&self.preferences, cx)
             && !self.layout.mode.rail
             && !self.view.layout.contains(Kind::ComputerGrid))
         .then(|| {
@@ -1689,6 +1689,15 @@ impl AgentSidebar {
             ),
             MachineMeta::Creating { .. } => unreachable!("handled above"),
         };
+        if self.sidebar_computers(cx)
+            && let Some(desc) = self
+                .layout
+                .rail_machines
+                .iter()
+                .find(|m| m.machine == machine)
+        {
+            return self.device_heading(s, desc, pinned, t, cx);
+        }
         let key = if pinned {
             format!("pinned-section-{key_base}")
         } else {
@@ -1954,7 +1963,9 @@ impl AgentSidebar {
     /// or animated changed.
     pub(super) fn ensure_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mode = self.list_mode(cx);
-        let heading_height = if mode.source == Source::MachineSections {
+        let heading_height = if self.sidebar_computers(cx) {
+            Self::device_heading_height()
+        } else if mode.source == Source::MachineSections {
             layout::section_heading_height()
         } else {
             theme::control()
@@ -2559,6 +2570,9 @@ impl AgentSidebar {
                     ))
                     .into_any_element()
             }
+            SidebarRowKind::DeviceDraft => h_pad(div())
+                .child(self.device_draft_row(row.height, t))
+                .into_any_element(),
             SidebarRowKind::DirectoryIssue(message) => div()
                 .debug_selector(|| "agent-sidebar-directory-issue".into())
                 .w_full()
@@ -2787,7 +2801,11 @@ impl AgentSidebar {
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(theme::control()))
+                .h(px(if self.sidebar_computers(cx) {
+                    self.layout.heading_height
+                } else {
+                    theme::control()
+                }))
                 .overflow_hidden()
                 .child(
                     div()

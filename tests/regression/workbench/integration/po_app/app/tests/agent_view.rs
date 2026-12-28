@@ -9,6 +9,8 @@ use core::prelude::v1::test;
 mod iphone_drawer;
 #[path = "recent_groups.rs"]
 mod recent_groups;
+#[path = "sidebar_computers.rs"]
+mod sidebar_computers;
 #[path = "window_panels.rs"]
 mod window_panels;
 

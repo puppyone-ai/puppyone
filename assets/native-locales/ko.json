@@ -1451,6 +1451,7 @@
   "settings.appearance.style.sidebar": "사이드바",
   "settings.appearance.style.sidebarOnly": "사이드바만",
   "settings.appearance.style.title": "스타일",
+  "settings.experimental.sidebarComputers.title": "사이드바에 컴퓨터와 채팅 함께 표시",
   "settings.experimental.alwaysOnboarding.title": "온보딩 항상 표시",
   "settings.experimental.groups.leftSidebar": "왼쪽 사이드바 기능",
   "settings.experimental.groups.view": "보기",

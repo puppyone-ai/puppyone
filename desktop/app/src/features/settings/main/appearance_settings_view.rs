@@ -176,6 +176,12 @@ impl SettingsWorkspaceSurface {
                     SettingsSubsection::new()
                         .title(tr(Page::Experimental.title()))
                         .child(self.appearance_switch(
+                            "sidebarComputers",
+                            tr("settings.experimental.sidebarComputers.title").into(),
+                            state.experimental.sidebar_computers,
+                            |p, on| p.experimental.sidebar_computers = on,
+                        ))
+                        .child(self.appearance_switch(
                             "alwaysOnboarding",
                             tr("settings.experimental.alwaysOnboarding.title").into(),
                             state.experimental.always_onboarding,

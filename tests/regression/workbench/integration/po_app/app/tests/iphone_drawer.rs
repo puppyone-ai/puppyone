@@ -320,3 +320,33 @@ fn switching_local_projects_releases_the_capture_and_keeps_the_mac_shortcut(
     assert!(cx.debug_bounds("inspector-tab-files").is_some());
     assert_local(&view, cx, true);
 }
+
+#[gpui::test]
+fn sidebar_computers_phone_shortcut_enters_the_local_drawer_before_mirroring(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        cx.set_global(sample(State::Streaming));
+    });
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.sidebar_computers = true, cx)
+        });
+    });
+    command(&view, cx, Command::ToggleOverview);
+    draw(cx);
+    let screen = cx.debug_bounds("ade-overview-screen-local").unwrap();
+    let phone = cx.debug_bounds("device-home-phone").unwrap();
+    assert!(screen.contains(&phone.center()));
+    assert!(cx.debug_bounds("iphone-panel").is_none());
+    assert_local(&view, cx, false);
+    click_drawer_control(cx, "device-home-phone");
+    assert!(cx.debug_bounds("device-home").is_none());
+    assert!(cx.debug_bounds("iphone-preview").is_some());
+    assert_local(&view, cx, true);
+    click_drawer_control(cx, "agent-sidebar-overview");
+    assert!(cx.debug_bounds("iphone-preview").is_none());
+    assert!(cx.debug_bounds("device-home-phone").is_some());
+}

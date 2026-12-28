@@ -74,6 +74,7 @@ impl AgentSidebar {
     pub(in crate::app) fn computers(&self, cx: &App) -> Vec<Computer> {
         let s = self.sessions.read(cx);
         let machines = self.overview_scope(s, &self.visible_cloud_entries(s, cx), cx);
+        let devices = self.sidebar_computers(cx);
         machines
             .into_iter()
             .map(|m| {
@@ -82,26 +83,31 @@ impl AgentSidebar {
                 let mut waiting = false;
                 if !m.creating && m.remote_online != Some(false) {
                     for card in self.overview_cards(s, &m.machine, cx) {
-                        latest = latest.max(self.card_presentation(s, card, cx).updated_at_ms);
+                        let presentation = self.card_presentation(s, card, cx);
+                        latest = latest.max(presentation.updated_at_ms);
                         let mark = s.card_mark(card);
                         waiting |= mark == Some(Mark::Waiting);
-                        let Some(icon) = s
+                        let icon = s
                             .focused(card)
                             .or(card.sessions.first())
-                            .and_then(|slot| s.icon_key(slot, cx))
-                        else {
-                            continue;
+                            .and_then(|slot| s.icon_key(slot, cx));
+                        // Only the split overview groups conversations by Agent.
+                        let match_at = if devices {
+                            None
+                        } else {
+                            let Some(key) = icon.as_deref() else { continue };
+                            activities
+                                .iter()
+                                .position(|a| a.icon.as_deref() == Some(key))
                         };
-                        let match_at = activities
-                            .iter()
-                            .position(|a| a.icon.as_deref() == Some(icon.as_str()));
                         if match_at.is_some_and(|i| activities[i].mark >= mark) {
                             continue;
                         }
                         let a = Activity {
-                            icon: Some(icon),
+                            icon,
                             mark,
-                            title: self.card_presentation(s, card, cx).title,
+                            updated_at_ms: presentation.updated_at_ms,
+                            title: presentation.title,
                             card: card.id.clone(),
                         };
                         if let Some(i) = match_at {
@@ -111,7 +117,19 @@ impl AgentSidebar {
                         }
                     }
                 }
-                activities.sort_by_key(|a| std::cmp::Reverse(a.mark));
+                if devices {
+                    activities.sort_by_key(|a| {
+                        let priority = match a.mark {
+                            Some(Mark::Waiting) => 0,
+                            Some(Mark::Unread | Mark::Failed) => 1,
+                            Some(Mark::Running) => 2,
+                            None => 3,
+                        };
+                        (priority, std::cmp::Reverse(a.updated_at_ms))
+                    });
+                } else {
+                    activities.sort_by_key(|a| std::cmp::Reverse(a.mark));
+                }
                 activities.truncate(3);
                 let last_active = latest.or_else(|| m.entry.as_ref().and_then(|e| e.updated));
                 Computer {

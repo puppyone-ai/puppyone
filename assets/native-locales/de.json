@@ -1451,6 +1451,7 @@
   "settings.appearance.style.sidebar": "Seitenleiste",
   "settings.appearance.style.sidebarOnly": "Nur Seitenleiste",
   "settings.appearance.style.title": "Stil",
+  "settings.experimental.sidebarComputers.title": "Computer und Chats zusammen in der Seitenleiste anzeigen",
   "settings.experimental.alwaysOnboarding.title": "Einführung immer anzeigen",
   "settings.experimental.groups.leftSidebar": "Linke Seitenleiste",
   "settings.experimental.groups.view": "Ansicht",

@@ -1451,6 +1451,7 @@
   "settings.appearance.style.sidebar": "Sidebar",
   "settings.appearance.style.sidebarOnly": "Sidebar only",
   "settings.appearance.style.title": "Style",
+  "settings.experimental.sidebarComputers.title": "Show computers and chats together in the sidebar",
   "settings.experimental.alwaysOnboarding.title": "Always onboarding",
   "settings.experimental.groups.leftSidebar": "Left Sidebar Features",
   "settings.experimental.groups.view": "View",

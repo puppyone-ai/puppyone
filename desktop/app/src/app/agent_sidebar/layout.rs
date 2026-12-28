@@ -173,6 +173,7 @@ pub(super) struct SidebarRow {
 
 #[derive(Clone)]
 pub(super) enum SidebarRowKind {
+    DeviceDraft,
     MachineHeading {
         machine_idx: usize,
         top_pad: f32,

@@ -91,13 +91,16 @@ impl ContextDrawer {
             && skin.root(Region::Drawer).find(Slot::DrawerHeader).is_some()
     }
 
-    pub(super) fn phone_offered(&self, cx: &App) -> bool {
-        self.agent_shell
-            && self.allow_phone
-            && self.two_rows(cx)
+    /// The wall can link to the local phone without starting a preview.
+    pub(in crate::app::right_sidebar) fn supports_local_phone(&self, cx: &App) -> bool {
+        self.agent_shell && self.two_rows(cx) && iphone::available(cx)
+    }
+
+    pub(in crate::app::right_sidebar) fn phone_offered(&self, cx: &App) -> bool {
+        self.allow_phone
             && self.host.read(cx).project.is_none()
             && self.active_machine(cx) == Some(Machine::Local)
-            && iphone::available(cx)
+            && self.supports_local_phone(cx)
     }
 
     pub(in crate::app::right_sidebar) fn leave_phone(
@@ -131,7 +134,7 @@ impl ContextDrawer {
         }
     }
 
-    pub(super) fn select_phone(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app::right_sidebar) fn select_phone(&mut self, cx: &mut Context<Self>) {
         if self.showing_phone() || !self.panes.read(cx).right().open || !self.phone_offered(cx) {
             return;
         }

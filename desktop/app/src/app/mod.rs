@@ -642,7 +642,9 @@ impl Render for Shell {
             .read(cx)
             .frames_with_header(w, h, rail, header_h, settle);
         if is_agent && !file {
-            self.agent.overview.arrange(&mut panes, w);
+            self.agent
+                .overview
+                .arrange(&mut panes, w, self.sidebar_computers(cx));
         }
         let html_chat_shown = file
             && self.file.as_ref().is_some_and(|f| f.read(cx).is_html())

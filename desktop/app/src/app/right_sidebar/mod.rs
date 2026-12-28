@@ -486,6 +486,17 @@ impl RightSidebar {
         self.context_drawer.read(cx).has_phone(cx)
     }
 
+    pub(in crate::app) fn supports_local_phone(&self, cx: &App) -> bool {
+        self.context_drawer.read(cx).supports_local_phone(cx)
+    }
+
+    pub(in crate::app) fn open_phone(&mut self, cx: &mut Context<Self>) {
+        if self.context_drawer.read(cx).phone_offered(cx) {
+            self.set_open(true, cx);
+            self.context_drawer.update(cx, |d, cx| d.select_phone(cx));
+        }
+    }
+
     pub(in crate::app) fn reconcile_phone(&self, cx: &mut App) {
         self.context_drawer
             .update(cx, |d, cx| d.reconcile_phone(cx));

@@ -1451,6 +1451,7 @@
   "settings.appearance.style.sidebar": "Barra lateral",
   "settings.appearance.style.sidebarOnly": "Solo barra lateral",
   "settings.appearance.style.title": "Estilo",
+  "settings.experimental.sidebarComputers.title": "Mostrar equipos y chats juntos en la barra lateral",
   "settings.experimental.alwaysOnboarding.title": "Mostrar siempre la introducción",
   "settings.experimental.groups.leftSidebar": "Funciones de la barra lateral izquierda",
   "settings.experimental.groups.view": "Vista",
