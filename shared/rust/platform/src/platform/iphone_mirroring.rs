@@ -35,11 +35,18 @@ mod mac {
     #[link(name = "po_iphone_mirror", kind = "static")]
     unsafe extern "C" {
         fn po_iphone_available() -> bool;
+        fn po_iphone_has_access() -> bool;
         fn po_iphone_start() -> *mut c_void;
         fn po_iphone_poll(handle: *mut c_void, state: *mut i32) -> *mut CVPixelBuffer;
         fn po_iphone_stop(handle: *mut c_void);
         fn po_iphone_open_settings();
         fn po_iphone_activate();
+    }
+
+    /// Observe the running application's actual macOS grant without a prompt.
+    pub fn has_screen_access() -> bool {
+        // SAFETY: the Core Graphics preflight takes no pointers or callbacks.
+        unsafe { po_iphone_has_access() }
     }
 
     pub fn available() -> bool {
@@ -206,6 +213,9 @@ pub use mac::*;
 mod unsupported {
     use super::State;
 
+    pub fn has_screen_access() -> bool {
+        false
+    }
     pub fn available() -> bool {
         false
     }

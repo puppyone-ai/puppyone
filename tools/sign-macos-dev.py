@@ -15,6 +15,21 @@ import subprocess
 import tempfile
 
 
+def signed_requirement(app):
+    """Preserve the old app's identity when refreshing a signed wrapper."""
+    if not (app / 'Contents/_CodeSignature/CodeResources').is_file():
+        return None
+    result = subprocess.check_output(
+        ['/usr/bin/codesign', '-d', '-r-', app], stderr=subprocess.STDOUT, text=True)
+    for line in result.splitlines():
+        if line.startswith('designated => '):
+            requirement = line.removeprefix('designated => ').strip()
+            if requirement.startswith('cdhash '):
+                return None  # Linker signatures cannot survive a rebuild.
+            return requirement
+    raise SystemExit('Existing signed development app has no designated requirement')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('app', type=Path)
@@ -37,6 +52,7 @@ def main():
     info['PuppyOneDevelopmentCommit'] = subprocess.check_output(
         ['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
 
+    previous = signed_requirement(app)
     with tempfile.TemporaryDirectory(dir=dev) as tmp:
         staged = Path(tmp) / app.name
         mac = staged / 'Contents/MacOS'
@@ -53,7 +69,12 @@ def main():
         for target in [mac / 'puppyone', staged]:
             subprocess.run(['/usr/bin/codesign', '--force', '--sign', 'Apple Development',
                             '--timestamp=none', target], check=True)
-        subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', staged], check=True)
+        verify = ['/usr/bin/codesign', '--verify', '--deep', '--strict']
+        if previous:
+            verify.extend(['-R', '=' + previous])
+        # Abort before touching the running wrapper if the new signing
+        # identity cannot satisfy the old app's designated requirement.
+        subprocess.run([*verify, staged], check=True)
 
         # Replace only the generated wrapper files. Leave the Cargo outputs,
         # isolated user profile and any unrelated files alone.
@@ -64,7 +85,7 @@ def main():
                     parser.error('Refusing an external destination')
                 dest.parent.mkdir(exist_ok=True, parents=True)
                 file.replace(dest)
-        subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', app], check=True)
+        subprocess.run([*verify, app], check=True)
     print(f"Signed {app.name} at {info['PuppyOneDevelopmentCommit'][:9]}")
 
 
