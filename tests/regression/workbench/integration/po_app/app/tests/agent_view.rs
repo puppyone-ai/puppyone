@@ -1634,12 +1634,6 @@ fn ade_intro_login_failure_retry_and_replay_share_the_account_broker(cx: &mut Te
         account::has_account(cx)
     });
     send(r#"{"action":"status"}"#, cx);
-    send(r#"{"action":"copy"}"#, cx);
-    assert_eq!(
-        cx.update(|_, cx| cx.read_from_clipboard().and_then(|i| i.text()))
-            .as_deref(),
-        Some("https://www.puppyone.ai/download")
-    );
     send(r#"{"action":"finish"}"#, cx);
     assert!(!view.read_with(cx, |s, cx| {
         s.prefs.store.read(cx).state.ade_onboarding_completed

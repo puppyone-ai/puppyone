@@ -67,7 +67,30 @@ func check() {
         web.takeSnapshot(with: nil) { image, error in
             guard let image else { fatalError(String(describing: error)) }
             verifyScreens(image)
-            exit(0)
+            // The two-screen demo must lead straight to the team cloud,
+            // regardless of sign-in state or whether a second PC is online.
+            web.evaluateJavaScript("""
+                (() => {
+                    const click = action => document.querySelector('.leaf.on [data-a=' + action + ']').click();
+                    const onCloud = () => film.st.step === 'cloud' && film.at === 'team';
+                    click('next');
+                    if (!onCloud()) return false;
+                    navigateIntro(true);
+                    if (film.st.step !== 'computers' || film.at !== 'duo') return false;
+                    applyStatus({...account, signed:false});
+                    click('later');
+                    if (!onCloud()) return false;
+                    navigateIntro(true);
+                    click('sign');
+                    if (film.at !== 'duo') return false;
+                    applyStatus(account);
+                    return onCloud();
+                })()
+                """) { result, error in
+                precondition(result as? Bool == true, "Unexpected onboarding route: " + String(describing: error))
+                print("Continue, skip and login lead directly to cloud")
+                exit(0)
+            }
         }
     }
 }
