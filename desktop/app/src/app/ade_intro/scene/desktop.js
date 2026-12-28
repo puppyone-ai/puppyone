@@ -115,9 +115,11 @@ class DesktopFilm extends Film {
   // Run the same timeline to its resting frame without presenting motion.
   settle() {
     if (!CONFIG.reduced || this.dead) return;
-    const durations = { wait: 14, computers: 11 };
-    const end = this.T + (durations[this.st.step] || 7);
-    while (this.T < end && !this.dead) this.frame(this.T + 0.1, true);
+    // Anchor looping demos to the step. A status poll must not advance the
+    // still into the next loop, where the windows have not opened yet.
+    const still = { computers: 11.6, cloud: 13 }[this.st.step];
+    const end = still ? this.t0 + still : this.T + (this.st.step === 'wait' ? 14 : 7);
+    while (this.T + 0.1 < end && !this.dead) this.frame(this.T + 0.1, true);
     if (!this.dead) this.frame(end);
   }
 
@@ -159,7 +161,7 @@ class DesktopFilm extends Film {
       }
     } else if (s.step === 'link' && !s.signed) this.go('computers');
     else if (s.step === 'link' && previous !== s.peer) this.go('link');
-    else if (s.step === 'computers' && s.signed) this.go('link');
+    else if (s.step === 'computers' && wasSigned !== s.signed) this.rewrite();
     else if (s.step === 'cloud' && wasSigned !== s.signed) this.rewrite();
     else if (s.step === 'setup' && !s.signed) this.go('cloud');
     else if (s.step === 'setup' && workspaceChanged) {

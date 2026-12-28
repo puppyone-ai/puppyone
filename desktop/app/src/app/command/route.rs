@@ -3,6 +3,28 @@
 use super::super::*;
 
 impl Shell {
+    pub(in crate::app) fn intro_message(
+        &mut self,
+        id: EntityId,
+        body: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        ade_intro::handle_message(self, id, body, w, cx);
+    }
+
+    pub(in crate::app) fn close_intro_login(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let ade_intro::Intro::Playing { login, .. } = &mut self.intro
+            && let Some((runtime, _)) = login.take()
+        {
+            self.frame.focus.focus(w, cx);
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.check_intro_runtime(runtime, cx));
+            cx.notify();
+        }
+    }
+
     pub(in crate::app) fn finish_intro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ade_intro::Intro::Playing { preview, .. } = self.intro else {
             return;
@@ -561,7 +583,9 @@ impl Shell {
                 }
                 Command::Minimize => window.minimize_window(),
                 Command::Zoom => window.zoom_window(),
-                Command::Escape if matches!(self.intro, ade_intro::Intro::Playing { login: Some(_), .. }) => {
+                Command::Escape
+                    if matches!(self.intro, ade_intro::Intro::Playing { login: Some(_), .. }) =>
+                {
                     self.close_intro_login(window, cx)
                 }
                 Command::Escape if self.intro.previewing() => self.finish_intro(window, cx),

@@ -1,6 +1,8 @@
 //! ADE's opening scene occupies the first application window. Its lifetime
 //! does not follow the selected machine, draft, project or chat history.
 mod board;
+mod wire;
+pub(super) use board::handle_message;
 
 use super::{
     Shell,
@@ -10,6 +12,14 @@ use super::{
 use crate::file_bench::viewers::web::WebFrame;
 use crate::{theme, ui::appearance::ActiveAppearance};
 use gpui::{prelude::*, *};
+
+// Both the native frame and the fitted 1180 × 760 scene reserve this space.
+const TITLEBAR_INSET: f32 =
+    if crate::platform::conventions::Conventions::current().uses_custom_titlebar_controls {
+        theme::HEADER
+    } else {
+        0.
+    };
 
 pub(super) enum Intro {
     Waiting,
@@ -99,7 +109,7 @@ pub(super) fn page(
             div()
                 .size_full()
                 .debug_selector(|| "ade-onboarding-board".into())
-                .when(!cfg!(target_os = "macos"), |d| d.pt(px(theme::HEADER)))
+                .pt(px(TITLEBAR_INSET))
                 .child(board.clone()),
         ),
     };
