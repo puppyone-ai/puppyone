@@ -106,6 +106,87 @@ fn appearance_switch_round_trips_without_overwriting_the_current_layout(cx: &mut
 }
 
 #[gpui::test]
+fn computer_sidebar_hides_provider_marks_only_while_enabled(cx: &mut TestAppContext) {
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let card = view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            let id = sessions.add_saved_session_for_test("Review", None);
+            cx.notify();
+            id
+        })
+    });
+    let mark: &str = Box::leak(format!("agent-sidebar-card-mark-{card}").into_boxed_str());
+    let title: &str = Box::leak(format!("agent-sidebar-card-title-{card}").into_boxed_str());
+    for enabled in [false, true, false] {
+        enable(&view, cx, enabled);
+        let label = cx.debug_bounds(title).expect("chat remains visible");
+        assert_eq!(cx.debug_bounds(mark).is_none(), enabled);
+        if enabled {
+            let name = cx.debug_bounds("agent-sidebar-device-title-local").unwrap();
+            assert!((name.left() - label.left()).abs() <= px(1.));
+            cx.simulate_mouse_move(label.center(), None, Modifiers::none());
+            draw(cx);
+            assert!(cx.debug_bounds(mark).is_none());
+            assert_eq!(cx.debug_bounds(title).unwrap().left(), label.left());
+
+            command(&view, cx, Command::SearchSessions);
+            draw(cx);
+            cx.simulate_input("Review");
+            cx.run_until_parked();
+            draw(cx);
+            assert!(cx.debug_bounds("agent-sidebar-search").is_some());
+            assert_eq!(cx.debug_bounds(title).unwrap().left(), label.left());
+            assert!(cx.debug_bounds(mark).is_none());
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+        }
+    }
+}
+
+#[gpui::test]
+fn computer_sidebar_keeps_splits_without_overwriting_the_provider_badge_style(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::agent_bench::{AgentBenchEvent, Edge};
+    use crate::features::settings::LeftSidebarCardMark;
+
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (sessions, bench) = view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_card_mark = LeftSidebarCardMark::Badge,
+                cx,
+            )
+        });
+        (s.agent.sessions.clone(), s.agent.bench.clone())
+    });
+    let (first, second) = sessions.update_in(cx, |s, w, cx| {
+        let first = s.add_saved_session_for_test("First", None);
+        let second = s.add_saved_session_for_test("Second", None);
+        s.show_for_test(&first, w, cx);
+        (first, second)
+    });
+    cx.run_until_parked();
+    let tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&first))[0];
+    bench.update(cx, |_, cx| {
+        cx.emit(AgentBenchEvent::CardDropped {
+            card: second,
+            target: tab,
+            edge: Edge::Right,
+        });
+    });
+    let map: &str = Box::leak(format!("agent-sidebar-card-mark-minimap-{first}").into_boxed_str());
+    let badge: &str = Box::leak(format!("agent-sidebar-card-mark-badge-{first}").into_boxed_str());
+    for enabled in [true, false] {
+        enable(&view, cx, enabled);
+        assert_eq!(cx.debug_bounds(map).is_some(), enabled);
+        assert_eq!(cx.debug_bounds(badge).is_some(), !enabled);
+    }
+}
+
+#[gpui::test]
 fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAppContext) {
     let (view, cx) = setup_default(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
@@ -439,15 +520,15 @@ fn long_histories_scroll_between_all_seven_fixed_computer_rows(cx: &mut TestAppC
         }
         rows
     };
-    let mark = cx.debug_bounds("agent-sidebar-device-mark-local").unwrap();
+    let name = cx.debug_bounds("agent-sidebar-device-title-local").unwrap();
     let chat = cx
         .debug_bounds(Box::leak(
-            format!("agent-sidebar-card-mark-{newest}").into_boxed_str(),
+            format!("agent-sidebar-card-title-{newest}").into_boxed_str(),
         ))
         .unwrap();
     assert!(
-        (mark.center().x - chat.center().x).abs() <= px(1.),
-        "machine {mark:?}, chat {chat:?}"
+        (name.left() - chat.left()).abs() <= px(1.),
+        "machine {name:?}, chat {chat:?}"
     );
     assert!(cx.debug_bounds("agent-sidebar-device-new-local").is_none());
     assert!(cx.debug_bounds("agent-sidebar-device-add").is_none());
