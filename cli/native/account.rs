@@ -162,7 +162,7 @@ impl Session {
         let account = state
             .account
             .filter(|_| state.status == Status::Authenticated)
-            .ok_or("not_authenticated: Run 'puppyone login' to sign in.")?;
+            .ok_or("not_authenticated: Run 'puppyone account login' to sign in.")?;
         if let Action::Whoami { json } = action {
             if json {
                 println!("{}", serde_json::json!({"email": account.email}));
@@ -222,5 +222,5 @@ impl Session {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/computers/integration/po_app/computer_account.rs"]
+#[path = "../../tests/regression/computers/integration/po_app/computer_account.rs"]
 mod integration_tests;

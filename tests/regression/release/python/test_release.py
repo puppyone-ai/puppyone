@@ -616,7 +616,11 @@ class PackagedBuildTest(unittest.TestCase):
         executable.write_text(f"#!/bin/sh\ncat <<'JSON'\n{json.dumps(reported)}\nJSON\n")
         executable.chmod(executable.stat().st_mode | stat.S_IEXEC)
         cli = executable.with_name('puppyone')
-        cli.write_text(f'#!/bin/sh\necho "puppyone {build["version"]}"\n')
+        cli_version = identity.product_version(Path(__file__).resolve().parents[4] / 'cli')
+        details = json.dumps(dict(cli=cli_version, build=build["version"], distribution='native'))
+        cli.write_text(f"""#!/bin/sh
+if [ "$1" = version ]; then echo '{details}'; else echo "puppyone {cli_version}"; fi
+""")
         cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
         with (app / 'Contents/Info.plist').open('wb') as f:
             plistlib.dump(identity.info_plist(build, [], {}), f)
@@ -644,6 +648,9 @@ class PackagedBuildTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             app, _ = self.release(out)
             cli = app / 'Contents/MacOS/puppyone'
+            cli.write_text(cli.read_text().replace('"build": "', '"build": "wrong-'))
+            with self.assertRaisesRegex(ValueError, 'PuppyOne CLI build'):
+                packaged.verify_macos(out, 'internal', verify_icon=lambda a, c: None)
             cli.write_text('#!/bin/sh\necho "puppyone obsolete"\n')
             with self.assertRaisesRegex(ValueError, 'PuppyOne CLI version'):
                 packaged.verify_macos(out, 'internal', verify_icon=lambda a, c: None)

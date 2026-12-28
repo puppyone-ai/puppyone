@@ -33,6 +33,8 @@ So we built puppyone, a local & cloud folder for agents. Put your files in the c
 
    Want to self-host? [Deploy puppyone Cloud by yourself](https://github.com/puppyone-ai/puppyone-cloud#self-host).
 
+The [PuppyOne CLI](cli/README.md) provides terminal and Agent access. Its source, npm package and Skill live under `cli/`.
+
 ## Does it work with my agent?
 
 It depends on which agent you use and where your folder is.

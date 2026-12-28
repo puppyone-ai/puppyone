@@ -1,0 +1,67 @@
+{
+  "name": "puppyone",
+  "version": "0.8.0-rc.1",
+  "description": "PuppyOne CLI for personal computers, file preview and PuppyOne Cloud",
+  "type": "module",
+  "bin": {
+    "puppyone": "bin/puppyone.js"
+  },
+  "scripts": {
+    "test": "npm run test:unit",
+    "test:unit": "node tests/router.test.mjs && node tests/app_cli.test.mjs && node tests/skill.test.mjs && node tests/fs_golden.test.mjs && node tests/fs_cli_mapping.test.mjs && node tests/fs_surface.test.mjs && node tests/template_commands.test.mjs && node tests/upload_policy.test.mjs && node tests/upload_policy_source.test.mjs && node tests/api_headers.test.mjs && node tests/dashboard_commands.test.mjs && node tests/docs.test.mjs && node --test tests/hosts_commands.test.mjs",
+    "test:integration": "bash tests/run.sh",
+    "test:integration:verbose": "bash tests/run.sh --verbose",
+    "release:check": "npm test && npm audit --omit=dev --audit-level=high && npm pack --dry-run",
+    "prepublishOnly": "node tools/runtime.mjs verify && npm run release:check",
+    "runtime:stage": "node tools/runtime.mjs stage",
+    "runtime:verify": "node tools/runtime.mjs verify"
+  },
+  "files": [
+    "bin/",
+    "runtime/",
+    "src/",
+    "skills/",
+    "docs/",
+    "CHANGELOG.md",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "SECURITY.md"
+  ],
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "keywords": [
+    "puppyone",
+    "contextbase",
+    "ai-agent",
+    "mcp",
+    "llm",
+    "file-system",
+    "sync",
+    "connector",
+    "context",
+    "cli",
+    "macos",
+    "cloud"
+  ],
+  "author": "PuppyOne AI <team@puppyone.ai>",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/puppyone-ai/puppyone.git",
+    "directory": "cli"
+  },
+  "homepage": "https://github.com/puppyone-ai/puppyone/tree/main/cli#readme",
+  "bugs": {
+    "url": "https://github.com/puppyone-ai/puppyone/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "next"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.110.8",
+    "commander": "^13.1.0"
+  }
+}

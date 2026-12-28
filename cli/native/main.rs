@@ -1,6 +1,19 @@
 //! Terminal client shipped beside Desktop. No Server bootstrap or incoming Server requests.
 mod account;
 mod commands;
+mod skill;
+
+// Both native targets and the npm router take their public version from
+// the same manifest. Desktop and Host can ship this CLI on different schedules.
+fn version() -> &'static str {
+    #[derive(serde::Deserialize)]
+    struct Manifest<'a> {
+        version: &'a str,
+    }
+    serde_json::from_str::<Manifest>(include_str!("../package.json"))
+        .expect("invalid PuppyOne CLI manifest")
+        .version
+}
 
 use commands::Action;
 use po_client::application::computers::remote_commands::Scope;
@@ -9,9 +22,14 @@ use std::io::{self, Write};
 
 const HELP: &str = "PuppyOne CLI
 
-  puppyone login
-  puppyone logout
-  puppyone whoami [--json]
+  puppyone skill                           Print this build's Agent guide offline
+  puppyone skill install [--all]           Register the Skill for this user
+  puppyone skill uninstall                 Remove unchanged native entries
+  puppyone version --json                  Report CLI and containing build versions
+  puppyone account login
+  puppyone account logout
+  puppyone account whoami [--json]
+  puppyone login | logout | whoami         Native compatibility aliases
   puppyone ls [--json]
   puppyone @COMPUTER inspect [--json]
   puppyone @COMPUTER execute [--scope computer | --folder NAME_OR_ID] 'COMMAND'
@@ -52,12 +70,32 @@ fn main() {
             0
         }
         Some(Action::Version) => {
+            println!("puppyone {}", version());
+            0
+        }
+        Some(Action::VersionJson) => {
             println!(
-                "puppyone {}",
-                option_env!("PUPPYONE_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+                "{}",
+                serde_json::json!({
+                    "cli": version(),
+                    "build": option_env!("PUPPYONE_BUILD_VERSION").filter(|v| !v.is_empty()),
+                    "distribution": "native",
+                    "platform": std::env::consts::OS,
+                    "arch": std::env::consts::ARCH,
+                })
             );
             0
         }
+        Some(Action::Skill) => {
+            i32::from(skill::guide(&mut io::stdout().lock(), version()).is_err())
+        }
+        Some(Action::ManageSkill(mode)) => match skill::manage(mode) {
+            Ok(()) => 0,
+            Err(reason) => {
+                let _ = writeln!(io::stderr(), "puppyone skill: {reason}");
+                125
+            }
+        },
         Some(action) => match run(action) {
             Ok(code) => code as i32,
             Err(reason) => {
@@ -130,5 +168,5 @@ fn run(action: Action<'_>) -> Result<u32, String> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/regression/computers/integration/po_app/computer.rs"]
+#[path = "../../tests/regression/computers/integration/po_app/computer.rs"]
 mod integration_tests;

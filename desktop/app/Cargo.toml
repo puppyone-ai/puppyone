@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [[bin]]
 name = "puppyone"
-path = "computer-cli/main.rs"
+path = "../../cli/native/main.rs"
 
 [lib]
 name = "puppyone_desktop"
