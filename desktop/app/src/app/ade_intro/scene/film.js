@@ -194,7 +194,7 @@ class Film{
   const t=T();
   const actions=this.st.signed
    ? this.btns(['next',t.next,'solid'])
-   : this.btns(['sign',t.si,'solid'],['signup',t.su,'line'],['later',t.later,'ghost'])+`<div class="fine">${t.paid}</div>`;
+   : this.btns(['sign',t.auth,'solid'],['later',t.later,'ghost'])+`<div class="fine">${t.paid}</div>`;
   return this.head(t.cT,'')+`<div class="pts">${t.pts.map(([i,n,d],k)=>`<div data-p="${k}">${ic(i)}<b>${n}</b><span>${d}</span></div>`).join('')}</div>`+actions;
  }
  col_link(){const t=T(),o=this.st.other,mk=(k,c)=>`<span style="width:20px;height:20px;flex:none;display:block">${markSvg(k,c,dark())}</span>`;
@@ -202,7 +202,7 @@ class Film{
   +(o?`<div class="row">${mk('thinkpad','5d7d9c')}<span class="nm">${esc(this.st.peer||'ThinkPad')}</span>${this.st.peer?'':ic('os-win').replace('class="ic"','class="ic" style="width:12px;height:12px"')}<span class="end">${ic('check')}${t.linked}</span></div>`
    :`<div class="row"><span class="off" style="width:20px;height:20px;flex:none">${markSvg('macbook','5f6670',dark())}</span><span class="two"><span class="nm">${t.other}</span><span class="ds">${t.otherD}</span></span><span class="end"><button class="btn small" data-a="copy">${this.copied?t.copied:t.copy}</button></span></div>`)
   +`<div class="row"><span class="ic" style="width:20px;height:20px;padding:1px">${ICON['globe-2']}</span><span class="two"><span class="nm">${t.phone}</span><span class="ds">${t.phoneD}</span></span></div></div>`+this.btns(['next',t.next,'solid'])}
- col_cloud(){const t=T();return this.head(t.tT,t.tB)+this.btns([this.st.signed?'new':'sign',this.st.signed?t.tN:t.tS,'solid'],['later',t.later,'ghost'])+`<div class="fine">${t.tF}</div>`}
+ col_cloud(){const t=T();return this.head(t.tT,t.tB)+this.btns([this.st.signed?'new':'sign',this.st.signed?t.tN:t.auth,'solid'],['later',t.later,'ghost'])+`<div class="fine">${t.tF}</div>`}
  col_setup(){const t=T(),f=this.st.form,i=PICKS.indexOf(f.k),nb=d=>PICKS[(i+d+PICKS.length)%PICKS.length];
   return`<h2 class="plain">${t.nT}</h2><div class="pickr"><button data-a="shape" data-v="-1">${ic('chevron-left')}</button><span class="side">${markSvg(nb(-1),'5f6670',dark())}</span><span style="width:72px;height:72px;display:block">${markSvg(f.k,f.c,dark())}</span><span class="side">${markSvg(nb(1),'5f6670',dark())}</span><button data-a="shape" data-v="1">${ic('chevron-right')}</button></div>
   <input class="nameit" data-k="name" value="${esc(f.name)}" maxlength="24" aria-label="name"><div class="real">${MARK[f.k].real}</div>

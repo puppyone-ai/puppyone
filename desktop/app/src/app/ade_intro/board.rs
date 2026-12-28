@@ -80,7 +80,6 @@ enum Message {
     Discover,
     PrepareCloud,
     SignIn,
-    SignUp,
     Copy,
     Restart,
 }
@@ -382,13 +381,9 @@ pub(in crate::app) fn handle_message(
                 reply(&board, "checking", None, cx);
             }
         }
-        Message::SignIn | Message::SignUp => {
-            let accepted = account::unavailable(cx).is_none()
-                && if matches!(msg, Message::SignUp) {
-                    account::sign_up(cx)
-                } else {
-                    account::sign_in_or_reopen(cx)
-                };
+        Message::SignIn => {
+            // The browser's default /login page offers both sign-in and registration.
+            let accepted = account::unavailable(cx).is_none() && account::sign_in_or_reopen(cx);
             if accepted || account::has_account(cx) {
                 reply(&board, "requested", None, cx);
             } else {

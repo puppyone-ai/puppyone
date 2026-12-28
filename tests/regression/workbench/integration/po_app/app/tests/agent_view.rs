@@ -1625,8 +1625,8 @@ fn ade_intro_login_failure_retry_and_replay_share_the_account_broker(cx: &mut Te
     view.update_in(cx, |s, w, cx| s.intro.play(true, w, cx));
     draw(cx);
     control.hold();
-    send(r#"{"action":"signUp"}"#, cx);
-    settle_cloud(&view, cx, "retry via registration", &|_, cx| {
+    send(r#"{"action":"signIn"}"#, cx);
+    settle_cloud(&view, cx, "retry via shared login", &|_, cx| {
         account::signing_in(cx) && control.starts() == 2
     });
     control.complete("alice");
@@ -1647,7 +1647,7 @@ fn ade_intro_login_failure_retry_and_replay_share_the_account_broker(cx: &mut Te
 }
 
 #[gpui::test]
-fn ade_intro_opens_native_browser_login_and_signup(cx: &mut TestAppContext) {
+fn ade_intro_opens_shared_browser_auth_without_forcing_a_mode(cx: &mut TestAppContext) {
     use crate::features::cloud::account;
     use po_client::cloud_access::account::{Status, account_fixture};
     let (view, cx) = setup_agent_view(cx);
@@ -1655,33 +1655,27 @@ fn ade_intro_opens_native_browser_login_and_signup(cx: &mut TestAppContext) {
     cx.update(|_, cx| account::install_fixture(broker.clone(), browser, cx));
     cx.update(|_, cx| account::sign_out(cx));
     enter_ade_startup(&view, cx);
-    for action in ["signIn", "signUp"] {
-        settle_cloud(&view, cx, "signed out", &|_, cx| {
-            account::status(cx) == Some(Status::SignedOut)
-        });
-        view.update_in(cx, |s, w, cx| {
-            let ade_intro::Intro::Playing { board, .. } = &s.intro else {
-                panic!("missing intro")
-            };
-            let body = serde_json::json!({"action":action}).to_string();
-            s.intro_message(board.entity_id(), &body, w, cx);
-        });
-        settle_cloud(&view, cx, "browser handoff", &|_, cx| {
-            account::snapshot(cx).is_some_and(|s| s.can_reopen)
-        });
-        cx.run_until_parked();
-        let url = url::Url::parse(&cx.opened_url().expect("desktop launched browser")).unwrap();
-        assert_eq!(url.path(), "/login");
-        assert_eq!(
-            url.query_pairs().any(|(k, v)| k == "mode" && v == "signup"),
-            action == "signUp"
-        );
-        assert!(
-            url.query_pairs()
-                .any(|(k, v)| k == "desktop_callback" && v.starts_with("http://127.0.0.1:"))
-        );
-        broker.cancel();
-    }
+    settle_cloud(&view, cx, "signed out", &|_, cx| {
+        account::status(cx) == Some(Status::SignedOut)
+    });
+    view.update_in(cx, |s, w, cx| {
+        let ade_intro::Intro::Playing { board, .. } = &s.intro else {
+            panic!("missing intro")
+        };
+        s.intro_message(board.entity_id(), r#"{"action":"signIn"}"#, w, cx);
+    });
+    settle_cloud(&view, cx, "browser handoff", &|_, cx| {
+        account::snapshot(cx).is_some_and(|s| s.can_reopen)
+    });
+    cx.run_until_parked();
+    let url = url::Url::parse(&cx.opened_url().expect("desktop launched browser")).unwrap();
+    assert_eq!(url.path(), "/login");
+    assert!(!url.query_pairs().any(|(key, _)| key == "mode"));
+    assert!(
+        url.query_pairs()
+            .any(|(k, v)| k == "desktop_callback" && v.starts_with("http://127.0.0.1:"))
+    );
+    broker.cancel();
 }
 
 #[gpui::test]
