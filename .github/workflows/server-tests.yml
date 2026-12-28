@@ -62,7 +62,9 @@ jobs:
           version="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "puppyone-server"))')"
           PUPPYONE_BUILD_VERSION="$version" cargo build --locked --release -p po-client --features headless-cli --bin puppyone-headless-cli
           cp target/release/puppyone-headless-cli target/release/puppyone
-          target/release/puppyone skill | grep -Fx "[puppyone:skill] end of guide v$version"
+          cli_version="$(python3 -c 'import json;print(json.load(open("cli/package.json"))["version"])')"
+          target/release/puppyone skill | grep -Fx "[puppyone:skill] end of guide v$cli_version"
+          target/release/puppyone version --json | python3 -c 'import json,sys; assert json.load(sys.stdin)["build"] == sys.argv[1]' "$version"
           ldd target/release/puppyone
       - name: Package
         run: |

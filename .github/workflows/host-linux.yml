@@ -25,7 +25,7 @@ on:
       - 'tests/regression/**/puppyone_stream/**'
       - 'tests/config/**'
       - 'client/**'
-      - 'desktop/app/computer-cli/**'
+      - 'cli/**'
       - 'agent/**'
       - 'shared/rust/**'
       - 'vendor/**'

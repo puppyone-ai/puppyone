@@ -10,6 +10,10 @@ fn guide_is_complete_and_examples_use_the_native_parser() {
     assert!(body.ends_with("[puppyone:skill] end of guide vtest.3\n"));
     assert_eq!(body.matches("[puppyone:skill]").count(), 2);
     for args in [
+        vec!["version", "--json"],
+        vec!["account", "login"],
+        vec!["account", "logout"],
+        vec!["account", "whoami", "--json"],
         vec!["skill"],
         vec!["skill", "install", "--all"],
         vec!["ls", "--json"],
@@ -27,6 +31,12 @@ fn guide_is_complete_and_examples_use_the_native_parser() {
         assert!(Action::parse(&args).is_some());
     }
     assert!(Action::parse(&["skill".into(), "pay".into()]).is_none());
+    assert!(Action::parse(&["account".into(), "ls".into()]).is_none());
+    assert_eq!(
+        crate::version(),
+        serde_json::from_str::<serde_json::Value>(include_str!("../../../../../cli/package.json"))
+            .unwrap()["version"]
+    );
 }
 
 #[test]

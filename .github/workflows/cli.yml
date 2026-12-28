@@ -1,0 +1,107 @@
+name: PuppyOne CLI
+
+on:
+  pull_request:
+    paths: ['cli/**', '.github/workflows/cli.yml']
+  push:
+    branches: [qubits, main]
+    paths: ['cli/**', '.github/workflows/cli.yml']
+  workflow_dispatch:
+
+# Build only. An npm owner reviews the exact tarball before publishing with 2FA.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        node: ['22.14.0', '24']
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --ignore-scripts
+      - run: npm run release:check
+
+  native:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: darwin-arm64 }
+          - { os: macos-15-intel, target: darwin-x64 }
+          - { os: ubuntu-24.04, target: linux-x64, image: 'rust:1.97.1-bookworm' }
+          - { os: ubuntu-24.04-arm, target: linux-arm64, image: 'rust:1.97.1-bookworm' }
+          - { os: windows-2025, target: win32-x64, suffix: '.exe' }
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.image }}
+    env:
+      PUPPYONE_BUILD_VERSION: ${{ github.sha }}
+      PUPPYONE_HOST_DEVICES_ENABLED: '1'
+      VITE_DESKTOP_CLOUD_API_URL: https://api.puppyone.ai/api/v1
+      VITE_DESKTOP_CLOUD_WEB_URL: https://try.puppyone.ai
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - if: runner.os == 'Linux'
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          apt-get update
+          apt-get install -y --no-install-recommends pkg-config libssl-dev libdbus-1-dev
+      - run: cargo build --locked --release -p po-client --features headless-cli --bin puppyone-headless-cli
+      - run: node cli/tools/runtime.mjs stage target/release/puppyone-headless-cli${{ matrix.suffix }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ matrix.target }}
+          path: cli/runtime/${{ matrix.target }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  pack:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: cli/runtime
+      - working-directory: cli
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          npm run runtime:verify
+          npm pack
+          sha256sum puppyone-*.tgz > SHA256SUMS
+          npm install --global --ignore-scripts --prefix "$RUNNER_TEMP/prefix" ./puppyone-*.tgz
+          "$RUNNER_TEMP/prefix/bin/puppyone" version --json
+          node tools/smoke.mjs "$RUNNER_TEMP/prefix/lib/node_modules/puppyone"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: puppyone-npm-${{ github.sha }}
+          path: |
+            cli/puppyone-*.tgz
+            cli/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

@@ -18,7 +18,7 @@ bench = false
 # The cloud image runs the same terminal client without linking GPUI.
 [[bin]]
 name = "puppyone-headless-cli"
-path = "../desktop/app/computer-cli/main.rs"
+path = "../cli/native/main.rs"
 required-features = ["headless-cli"]
 test = false
 bench = false
