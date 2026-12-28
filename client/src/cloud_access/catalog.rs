@@ -64,6 +64,9 @@ pub struct CloudEntry {
     /// The space that holds it (`org_id`), when the catalog states it.
     pub org: Option<String>,
     pub updated: Option<i64>,
+    /// False for a missing or malformed capability list. An explicit empty
+    /// list is a verified denial, even though both cases grant no actions.
+    pub capabilities_known: bool,
     /// `projectAllows(project, "project.settings.manage")`.
     pub can_rename: bool,
     /// `projectAllows(project, "project.delete")`.
@@ -101,16 +104,18 @@ pub fn parse_projects(value: &Value) -> Vec<CloudEntry> {
     for p in value["data"].as_array().into_iter().flatten() {
         let Some(id) = p["id"].as_str() else { continue };
         let entry = CloudComputerRef::read(p).map(|identity| {
+            let capabilities = p["capabilities"]
+                .as_array()
+                .filter(|values| values.iter().all(Value::is_string));
             let allows = |capability: &str| {
-                p["capabilities"]
-                    .as_array()
-                    .is_some_and(|c| c.iter().any(|v| v.as_str() == Some(capability)))
+                capabilities.is_some_and(|c| c.iter().any(|v| v.as_str() == Some(capability)))
             };
             CloudEntry {
                 id: identity.id.0.to_owned(),
                 name: p["name"].as_str().unwrap_or("Cloud computer").to_owned(),
                 org: identity.owner.map(|o| o.0.to_owned()),
                 updated: parse_time(&p["updated_at"]),
+                capabilities_known: capabilities.is_some(),
                 can_rename: allows("project.settings.manage"),
                 can_delete: allows("project.delete"),
                 can_manage_members: allows("project.member.manage"),

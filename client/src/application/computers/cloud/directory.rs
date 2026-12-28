@@ -378,6 +378,7 @@ impl Creation {
             login: self.login,
             access_epoch: self.access_epoch,
             entry: CloudEntry {
+                capabilities_known: !created.capabilities.is_empty(),
                 can_rename: created.can("project.settings.manage"),
                 can_delete: created.can("project.delete"),
                 can_manage_members: created.can("project.member.manage"),

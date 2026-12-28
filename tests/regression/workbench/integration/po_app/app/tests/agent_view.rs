@@ -6418,10 +6418,130 @@ fn computer_menu_scopes_access_to_the_target_and_confirms_member_changes(cx: &mu
 }
 
 #[gpui::test]
-fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut TestAppContext) {
-    use po_client::cloud_access::account::model::ApiRequest;
+fn ade_delete_cloud_computer_requires_fresh_access_and_keeps_inactive_target_inactive(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud::account;
+    use po_client::cloud_access::account::{Error, model::ApiRequest};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    let offline = Arc::new(AtomicBool::new(false));
+    let deletes = Arc::new(AtomicUsize::new(0));
+    let down = offline.clone();
+    let requests = deletes.clone();
+    let base = cloud_project_responder();
+    let responder = Arc::new(move |request: &ApiRequest| {
+        match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/projects/") if down.load(Ordering::SeqCst) => Err(Error::Unavailable),
+            ("GET", "/projects/") => {
+                let rows = if requests.load(Ordering::SeqCst) == 0 {
+                    serde_json::json!([{
+                        "id": "project-a", "org_id": "org-personal", "name": "Bondi",
+                        "capabilities": ["project.delete"]
+                    }])
+                } else {
+                    serde_json::json!([])
+                };
+                Ok(serde_json::json!({"code": 0, "data": rows}))
+            }
+            ("DELETE", path) => {
+                assert_eq!(path, "/projects/project-a");
+                requests.fetch_add(1, Ordering::SeqCst);
+                Ok(serde_json::json!({"code": 0, "data": {
+                    "project_id": "project-a", "deletion_job_id": "job", "status": "pending"
+                }}))
+            }
+            _ => base(request),
+        }
+    });
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.left_sidebar_layout = Default::default();
+                },
+                cx,
+            );
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    let ready = |s: &Shell, cx: &App| {
+        s.cloud
+            .read(cx)
+            .catalog
+            .read(cx)
+            .delete_permission("project-a", cx)
+            .is_ok()
+    };
+    settle_cloud(&view, cx, "verified delete grant", &ready);
+    let menu = |cx: &mut VisualTestContext, selector: &'static str| {
+        draw(cx);
+        let pt = cx.debug_bounds(selector).expect("computer tile").center();
+        cx.simulate_mouse_down(pt, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(pt, MouseButton::Right, Modifiers::none());
+        draw(cx);
+    };
+    menu(cx, "agent-sidebar-grid-machine-local");
+    assert!(cx.debug_bounds("agent-sidebar-inspect-settings").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-delete-computer").is_none());
+    cx.simulate_keystrokes("escape");
+    menu(cx, "agent-sidebar-grid-machine-project-a");
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
+    view.update(cx, |s, cx| {
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("ConfirmProject"));
+        offline.store(true, Ordering::SeqCst);
+        s.refresh_cloud_catalog(true, cx);
+    });
+    settle_cloud(
+        &view,
+        cx,
+        "failed refresh revokes pending confirmation",
+        &|s, cx| s.cloud.read(cx).catalog.read(cx).refresh_failed && s.top_dialog(cx).is_none(),
+    );
+    menu(cx, "agent-sidebar-grid-machine-project-a");
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
+    view.read_with(cx, |s, cx| assert!(s.top_dialog(cx).is_none()));
+    offline.store(false, Ordering::SeqCst);
+    click_drawer_control(cx, "agent-sidebar-retry-permissions");
+    settle_cloud(&view, cx, "retry restores access", &ready);
+    assert_eq!(deletes.load(Ordering::SeqCst), 0);
+    menu(cx, "agent-sidebar-grid-machine-project-a");
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
+    view.update_in(cx, |s, window, cx| {
+        let actions = s.chrome.read(cx).project_actions.clone();
+        actions.update(cx, |a, cx| {
+            a.confirm_project_change(window, cx);
+            a.confirm_project_change(window, cx);
+        });
+    });
+    settle_cloud(&view, cx, "inactive computer deleted", &|s, cx| {
+        deletes.load(Ordering::SeqCst) > 0
+            && s.cloud
+                .read(cx)
+                .catalog
+                .read(cx)
+                .visible_projects(cx)
+                .is_empty()
+            && s.top_dialog(cx).is_none()
+    });
+    assert_eq!(deletes.load(Ordering::SeqCst), 1);
+    view.read_with(cx, |s, cx| {
+        assert!(s.active_context(cx).machine().is_local())
+    });
+}
+
+#[gpui::test]
+fn ade_delete_cloud_computer_menu_and_settings_share_confirmation(cx: &mut TestAppContext) {
     use crate::features::cloud::{CatalogState, account};
     use crate::ui::components::{ComputerIdentity, ComputerShape};
+    use po_client::cloud_access::account::model::ApiRequest;
     use std::sync::{Arc, Mutex};
 
     let deleted_ids: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -6498,7 +6618,7 @@ fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut 
     });
     draw(cx);
 
-    // 1. Right-clicking read-only `project-b` (can_delete=false) must NOT offer Delete.
+    // A read-only row explains the unavailable action without opening a dialog.
     let readonly_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-b")
         .expect("project-b heading");
@@ -6506,13 +6626,36 @@ fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut 
     cx.simulate_mouse_down(ro_pt, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(ro_pt, MouseButton::Right, Modifiers::none());
     draw(cx);
-    assert!(
-        cx.debug_bounds("agent-sidebar-delete-computer").is_none(),
-        "computers without project.delete capability must not offer Delete"
-    );
     assert!(cx.debug_bounds("agent-sidebar-manage-access").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-retry-permissions").is_none());
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
+    view.read_with(cx, |s, cx| assert!(s.top_dialog(cx).is_none()));
+    assert!(deleted_ids.lock().unwrap().is_empty());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
 
-    // 2. Click `project-a` to activate it and open its Computer Settings in the right drawer.
+    // The menu targets the clicked computer, even while This Mac is active.
+    let cloud_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-a")
+        .expect("project-a heading");
+    let pt = point(cloud_row.origin.x + px(42.), cloud_row.center().y);
+    cx.simulate_mouse_down(pt, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(pt, MouseButton::Right, Modifiers::none());
+    draw(cx);
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
+    view.update_in(cx, |s, window, cx| {
+        assert!(s.active_context(cx).machine().is_local());
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("ConfirmProject"));
+        let actions = s.chrome.read(cx).project_actions.clone();
+        let confirm = actions.read(cx).confirm.as_ref().unwrap();
+        assert!(confirm.computer_copy);
+        assert_eq!(confirm.target.name(), "My Bondi");
+        actions.update(cx, |a, cx| a.close_project_dialog(window, cx));
+    });
+    draw(cx);
+    assert!(deleted_ids.lock().unwrap().is_empty());
+
+    // The settings entry point remains available for the active computer.
     let cloud_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-a")
         .expect("project-a heading");
@@ -6556,7 +6699,7 @@ fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut 
     draw(cx);
     assert!(deleted_ids.lock().unwrap().is_empty());
 
-    // Even for an owner, deletion is available only inside Settings.
+    // Confirming from the menu removes exactly the intended computer.
     let cloud_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-a")
         .expect("project-a heading");
@@ -6564,9 +6707,7 @@ fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut 
     cx.simulate_mouse_down(click_pt, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(click_pt, MouseButton::Right, Modifiers::none());
     draw(cx);
-    assert!(cx.debug_bounds("agent-sidebar-delete-computer").is_none());
-    click_drawer_control(cx, "agent-sidebar-inspect-settings");
-    click_drawer_control(cx, "inspector-settings-delete-computer");
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
     view.update_in(cx, |s, window, cx| {
         assert_eq!(s.top_dialog(cx).as_deref(), Some("ConfirmProject"));
         let actions = s.chrome.read(cx).project_actions.clone();

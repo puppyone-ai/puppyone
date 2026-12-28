@@ -34,6 +34,25 @@ pub enum State {
     Ready(Vec<CloudEntry>),
     Failed,
 }
+/// Both computer menus and settings use the same live grant. Cached rows
+/// remain visible across a failed listing but must never authorize deletion.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DeleteUnavailable {
+    Checking,
+    Denied,
+    Unavailable,
+}
+
+impl DeleteUnavailable {
+    pub fn reason_key(self) -> &'static str {
+        match self {
+            Self::Checking => "puppytwo.computer.checkingPermissions",
+            Self::Denied => "puppytwo.computer.deleteDenied",
+            Self::Unavailable => "puppytwo.computer.permissionsUnavailable",
+        }
+    }
+}
+
 pub struct CloudCatalog {
     pub state: State,
     /// Cloud Computer currently being created & provisioned (shared across
@@ -224,6 +243,25 @@ impl CloudCatalog {
         }
         self.permissions
             .for_project(id, super::current_memberships(cx)?)
+    }
+
+    pub fn delete_permission(&self, id: &str, cx: &App) -> Result<Management, DeleteUnavailable> {
+        if self.refresh_failed {
+            return Err(DeleteUnavailable::Unavailable);
+        }
+        if !self.fresh || self.is_creating(id) {
+            return Err(DeleteUnavailable::Checking);
+        }
+        if !self
+            .projects()
+            .iter()
+            .any(|entry| entry.id == id && entry.capabilities_known)
+        {
+            return Err(DeleteUnavailable::Unavailable);
+        }
+        self.management(id, cx)
+            .filter(Management::can_delete)
+            .ok_or(DeleteUnavailable::Denied)
     }
 
     /// Loaded project entries (`State::Ready`), or an empty slice otherwise.

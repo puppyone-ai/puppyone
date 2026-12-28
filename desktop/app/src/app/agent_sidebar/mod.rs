@@ -25,7 +25,7 @@ use crate::theme::visuals;
 use crate::{
     features::{
         agent_bench::{CardDrag, Id, PaneDrag},
-        cloud::{CatalogState, CloudCatalog},
+        cloud::{CatalogState, CloudCatalog, DeleteUnavailable},
         settings::{Page, PreferencesStore},
         ui_templates::{self, TemplateStore},
     },
@@ -110,6 +110,11 @@ pub(in crate::app) enum AgentSidebarEvent {
     InspectComputer {
         machine: Machine,
         surface: InspectComputerSurface,
+    },
+    /// Request confirmation for the clicked computer without entering it.
+    DeleteCloudComputer {
+        management: crate::features::cloud::Management,
+        name: String,
     },
     /// Opens a hosted Cloud Project from the sidebar (optionally starting a
     /// fresh hosted task once inside).
@@ -1214,6 +1219,58 @@ impl AgentSidebar {
             })
     }
 
+    fn with_delete_computer(
+        &self,
+        menu: Menu,
+        project: &str,
+        name: String,
+        cx: &Context<Self>,
+    ) -> Menu {
+        let catalog = self.catalog.read(cx);
+        if catalog.is_creating(project) {
+            return menu;
+        }
+        let menu = menu.separator();
+        let item = MenuItem::new(tr("puppytwo.computer.delete"))
+            .selector("agent-sidebar-delete-computer")
+            .icon("trash-2");
+        let sidebar = cx.weak_entity();
+        match catalog.delete_permission(project, cx) {
+            Ok(management) => menu.item(item.danger().on_click(move |_, cx| {
+                let _ = sidebar.update(cx, |s, cx| {
+                    s.menu = None;
+                    cx.emit(AgentSidebarEvent::DeleteCloudComputer {
+                        management: management.clone(),
+                        name: name.clone(),
+                    });
+                    cx.notify();
+                });
+            })),
+            Err(reason) => {
+                let menu = menu.item(
+                    item.fact(true)
+                        .color(cx.palette().subtle)
+                        .detail_below(tr(reason.reason_key())),
+                );
+                if reason != DeleteUnavailable::Unavailable {
+                    return menu;
+                }
+                menu.item(
+                    MenuItem::new(tr("puppytwo.computer.retryPermissions"))
+                        .selector("agent-sidebar-retry-permissions")
+                        .icon("refresh-cw")
+                        .on_click(move |_, cx| {
+                            let _ = sidebar.update(cx, |s, cx| {
+                                s.menu = None;
+                                cx.emit(AgentSidebarEvent::RefreshCloudCatalog);
+                                cx.notify();
+                            });
+                        }),
+                )
+            }
+        }
+    }
+
     fn render_menu(&self, s: &Sessions, cx: &Context<Self>) -> Option<AnyElement> {
         let open = self.menu.as_ref()?;
         let this = cx.weak_entity();
@@ -1405,6 +1462,11 @@ impl AgentSidebar {
                     .resolve_computer_identities(&ids)
                     .remove(&key)
                     .unwrap_or_else(ComputerIdentity::local_default);
+                let delete_name = identity
+                    .name
+                    .clone()
+                    .filter(|alias| !alias.trim().is_empty())
+                    .unwrap_or_else(|| name.clone());
                 let at = open.at;
                 let customize = this.clone();
                 menu = menu.item(
@@ -1446,6 +1508,9 @@ impl AgentSidebar {
                         .separator();
                 }
                 menu = menu.item(self.computer_settings_item(machine, cx));
+                if let Some(entry) = entry {
+                    menu = self.with_delete_computer(menu, &entry.id, delete_name, cx);
+                }
             }
             MenuTarget::RemoteProjects(device) => {
                 menu = self.project_menu(menu, device, s, cx)?;

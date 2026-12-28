@@ -65,7 +65,6 @@ struct ResolvedComputer {
     busy: bool,
     running: bool,
     hosted: bool,
-    can_delete: bool,
     workspace_label: String,
 }
 
@@ -452,18 +451,12 @@ impl ContextDrawer {
         hosted_fallback: bool,
         cx: &App,
     ) -> ResolvedComputer {
-        let cloud_entries: Vec<(String, String, bool)> = self
+        let cloud_entries: Vec<_> = self
             .cloud_catalog
             .as_ref()
-            .map(|catalog| {
-                let catalog = catalog.read(cx);
-                let list = catalog.visible_projects(cx);
-                list.into_iter()
-                    .map(|e| (e.id, e.name, e.can_delete))
-                    .collect()
-            })
+            .map(|catalog| catalog.read(cx).visible_projects(cx))
             .unwrap_or_default();
-        let cloud_ids: Vec<&str> = cloud_entries.iter().map(|(id, _, _)| id.as_str()).collect();
+        let cloud_ids: Vec<&str> = cloud_entries.iter().map(|e| e.id.as_str()).collect();
         let sessions_entity = self.sessions.as_ref().and_then(WeakEntity::upgrade);
         let identities = if let Some(sessions) = &sessions_entity {
             sessions
@@ -510,7 +503,6 @@ impl ContextDrawer {
                 running: sessions.read(cx).remote_access(cx)
                     == Some(crate::app::sessions::RemoteAccess::Ready),
                 hosted: false,
-                can_delete: false,
                 workspace_label: remote
                     .and_then(|(_, host)| {
                         let (_, folder) =
@@ -527,11 +519,11 @@ impl ContextDrawer {
                 .get(project_id)
                 .cloned()
                 .unwrap_or_else(ComputerIdentity::local_default);
-            let (default_name, can_delete) = cloud_entries
+            let default_name = cloud_entries
                 .iter()
-                .find(|(id, _, _)| id == project_id)
-                .map(|(_, name, can_delete)| (name.clone(), *can_delete))
-                .unwrap_or_else(|| (tr("cloud.home.location.cloud").to_owned(), false));
+                .find(|e| e.id == project_id)
+                .map(|e| e.name.clone())
+                .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned());
             let label = identity
                 .name
                 .clone()
@@ -558,7 +550,6 @@ impl ContextDrawer {
                 busy,
                 running: is_live || screen_working,
                 hosted: true,
-                can_delete,
                 workspace_label,
             };
         }
@@ -571,7 +562,6 @@ impl ContextDrawer {
                 busy: false,
                 running: screen_working,
                 hosted: true,
-                can_delete: false,
                 workspace_label,
             };
         }
@@ -603,7 +593,6 @@ impl ContextDrawer {
             busy,
             running: screen_working,
             hosted: false,
-            can_delete: false,
             workspace_label,
         }
     }
