@@ -18,7 +18,8 @@ pub(super) fn activate(
         let (shell, action, position) = (shell.clone(), action.clone(), e.position());
         window.defer(cx, move |w, cx| {
             let _ = shell.update(cx, |s, cx| {
-                if s.agent.overview.open() && !s.modal(cx) {
+                let shown = s.agent.overview.open() || s.sidebar.read(cx).computers_panel().is_some();
+                if shown && !s.modal(cx) {
                     action(s, position, w, cx);
                 }
             });

@@ -19,10 +19,10 @@ pub use agent_routing_preferences::{
 pub(crate) use main::plan::lab_catalog;
 pub(crate) use main::plan::prompt::{BillingIntent, usage_summary};
 pub use preference_types::{
-    AdeFilesView, ExplorerPins, FilesVisibility, GitSidebarLayout, HeaderCoachmarks,
-    HomeSpaceLayout, HomepageLayout, HomepageSort, LeftSidebarCardMark, LeftSidebarLayout,
-    PinnedFile, Preferences, RecentProject, RightSidebarSurface, SetupSuggestions, SubThemeIds,
-    ThemeMode, WorkspaceView, supported_project_name,
+    AdeFilesView, ComputersPanel, ExplorerPins, FilesVisibility, GitSidebarLayout,
+    HeaderCoachmarks, HomeSpaceLayout, HomepageLayout, HomepageSort, LeftSidebarCardMark,
+    LeftSidebarLayout, PinnedFile, Preferences, RecentProject, RightSidebarSurface,
+    SetupSuggestions, SubThemeIds, ThemeMode, WorkspaceView, supported_project_name,
 };
 pub use preferences_store::{PreferencesChanged, PreferencesStore, Slice, observe_slice};
 pub use settings_workspace_surface::{ComputerAction, SettingsEvent, SettingsWorkspaceSurface};

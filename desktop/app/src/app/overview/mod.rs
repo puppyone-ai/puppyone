@@ -6,6 +6,7 @@ mod device_wall;
 mod focus;
 mod grid;
 mod motion;
+mod panel;
 
 use super::{
     Shell,
@@ -65,12 +66,21 @@ pub(super) struct Computer {
 pub(super) struct OverviewLayers {
     /// Full-width Home computers surface (when no Chat is open in Home).
     pub main: Option<AnyElement>,
-    /// Right-pane Home computers surface (when a Chat is open on the left).
-    pub end: Option<AnyElement>,
+    /// The right pane, when it shows computers instead of the drawer.
+    pub end: Option<EndSurface>,
     /// Resizable center/right divider when Home shows Chat beside computers.
     pub sash: Vec<AnyElement>,
     /// Shared screen transition flight when explicitly entering/leaving a machine.
     pub flight: Option<AnyElement>,
+}
+
+/// What takes the ordinary drawer's place in the right pane.
+pub(super) struct EndSurface {
+    pub content: AnyElement,
+    /// Home's half of the window, beside the chat it opened.
+    pub home: bool,
+    /// The drawer is mounted inside it, with its own notices.
+    pub drawer: bool,
 }
 
 /// Borrow the same handles as the regular ADE shell, never a second bench or
@@ -113,6 +123,8 @@ pub(super) struct Overview {
     /// Window-local bookmarks only. Sessions owns tabs, drafts and the execution context.
     chat: Option<(Machine, String)>,
     focused: Option<Machine>,
+    /// The computer whose screen the right side shows beside the chat.
+    beside: Option<Machine>,
     authority: Option<String>,
     pub restoring_generation: Option<u64>,
     pub layout_mode: GridLayout,
@@ -179,6 +191,7 @@ impl Overview {
         if self.focused.as_ref().is_some_and(|m| !m.is_local()) {
             self.back_to_grid();
         }
+        self.beside = None;
         self.selected = None;
         self.reflow = None;
         self.tiles.borrow_mut().clear();
@@ -188,11 +201,27 @@ impl Overview {
     }
 
     pub fn focused_machine(&self) -> Option<&Machine> {
-        self.open().then_some(self.focused.as_ref()).flatten()
+        if self.open() {
+            self.focused.as_ref()
+        } else {
+            self.beside.as_ref()
+        }
     }
 
-    /// True while Home is zoomed into a non-local computer and therefore owns
-    /// `MachineScreen` target binding and stage placement.
+    /// Point the monitor beside the chat at another computer. Returns whether
+    /// it has to be bound again.
+    pub fn set_beside(&mut self, machine: Option<Machine>) -> bool {
+        if self.beside == machine {
+            return false;
+        }
+        self.cancel_cloud_lookup();
+        self.beside = machine;
+        true
+    }
+
+    /// True while Home is zoomed into a non-local computer, or the right side
+    /// looks at one, and therefore owns `MachineScreen` target binding and
+    /// stage placement.
     pub fn owns_screen(&self) -> bool {
         self.focused_machine().is_some_and(|m| !m.is_local())
     }
@@ -367,14 +396,19 @@ impl Scene<'_> {
         frame: &views::ViewFrame<'_>,
         window: &Window,
         cx: &Context<Shell>,
-    ) -> (Option<AnyElement>, Option<AnyElement>) {
+    ) -> (Option<AnyElement>, Option<EndSurface>) {
         if !self.agent.overview.open() {
-            return (None, None);
+            return (None, self.computers_panel(frame, window, cx));
         }
+        let home = |content| EndSurface {
+            content,
+            home: true,
+            drawer: false,
+        };
         let in_end = self.agent.overview.showing_chat();
         if in_end && self.sidebar.read(cx).home_detail() {
             self.agent.overview.reflow = None;
-            return (None, Some(self.sidebar.clone().into_any_element()));
+            return (None, Some(home(self.sidebar.clone().into_any_element())));
         }
         let panel = if in_end {
             frame.layout.auxiliary
@@ -388,7 +422,16 @@ impl Scene<'_> {
                 None,
             );
         }
-        let transition = self.screen_reflow(&computers, in_end, window, cx);
+        let t = cx.palette();
+        let ground = if in_end { t.auxiliary() } else { t.canvas };
+        let transition = self.screen_reflow(
+            &computers,
+            ground,
+            theme::HEADER,
+            |scene, m, fade, cx| scene.transition_glass(m, true, fade, cx),
+            window,
+            cx,
+        );
         let content = if self.agent.overview.focused.is_some() {
             self.overview_focus(computers, panel, in_end, frame, window, cx)
         } else {
@@ -402,7 +445,7 @@ impl Scene<'_> {
             .children(transition)
             .into_any_element();
         if in_end {
-            (None, Some(content))
+            (None, Some(home(content)))
         } else {
             (Some(content), None)
         }

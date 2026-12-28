@@ -2,7 +2,7 @@
 use super::*;
 use crate::features::settings::{LeftSidebarLayout, Page, Preferences};
 
-fn click(cx: &mut VisualTestContext, selector: &str) {
+pub(super) fn click(cx: &mut VisualTestContext, selector: &str) {
     let b = cx
         .debug_bounds(Box::leak(selector.to_owned().into_boxed_str()))
         .unwrap_or_else(|| panic!("missing {selector}"));
@@ -27,7 +27,7 @@ fn setup_default(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestCont
     (view, cx)
 }
 
-fn enable(view: &Entity<Shell>, cx: &mut VisualTestContext, enabled: bool) {
+pub(super) fn enable(view: &Entity<Shell>, cx: &mut VisualTestContext, enabled: bool) {
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
             p.change(
@@ -39,6 +39,12 @@ fn enable(view: &Entity<Shell>, cx: &mut VisualTestContext, enabled: bool) {
             )
         });
     });
+    cx.run_until_parked();
+    draw(cx);
+}
+
+fn show_home(view: &Entity<Shell>, cx: &mut VisualTestContext) {
+    view.update_in(cx, |s, w, cx| s.show_overview(w, cx));
     cx.run_until_parked();
     draw(cx);
 }
@@ -106,7 +112,12 @@ fn appearance_switch_round_trips_without_overwriting_the_current_layout(cx: &mut
             cx.debug_bounds("agent-sidebar-device-local").is_some(),
             enabled
         );
-        assert_eq!(cx.debug_bounds("agent-sidebar-overview").is_some(), enabled);
+        // The computers open beside the chat, from the button at the top right.
+        assert!(cx.debug_bounds("agent-sidebar-overview").is_none());
+        assert_eq!(
+            cx.debug_bounds("toggle-right-sidebar-mark").is_none(),
+            enabled
+        );
         assert_eq!(
             cx.debug_bounds("agent-sidebar-computer-grid").is_some(),
             !enabled
@@ -369,14 +380,14 @@ fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAp
     click(cx, "agent-sidebar-device-new-chat");
     assert!(cx.debug_bounds("agent-sidebar-device-draft").is_some());
     let draft = view.read_with(cx, |s, cx| s.agent.sessions.read(cx).shown_for_test());
-    click(cx, "agent-sidebar-overview");
+    show_home(&view, cx);
     assert!(cx.debug_bounds("device-home").is_some());
     click(cx, "ade-overview-name-local");
     assert_eq!(
         view.read_with(cx, |s, cx| s.agent.sessions.read(cx).shown_for_test()),
         draft
     );
-    click(cx, "agent-sidebar-overview");
+    show_home(&view, cx);
     enable(&view, cx, false);
     assert!(cx.debug_bounds("device-home").is_none());
     assert!(
@@ -419,7 +430,7 @@ fn device_home_respects_onboarding_and_handles_an_empty_machine(cx: &mut TestApp
     click(cx, "device-home-new-local");
     assert!(cx.debug_bounds("device-home").is_none());
     assert!(cx.debug_bounds("agent-sidebar-device-draft").is_some());
-    click(cx, "agent-sidebar-overview");
+    show_home(&view, cx);
     click(cx, "ade-overview-screen-local");
     assert!(cx.debug_bounds("device-home").is_none());
     assert!(view.read_with(cx, |s, cx| s.right_shows(Surface::Files, cx)));
@@ -460,7 +471,7 @@ fn device_sidebar_temporarily_replaces_the_dock(cx: &mut TestAppContext) {
     );
 }
 
-fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+pub(super) fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     use crate::features::cloud::{CatalogState, account};
     let (view, cx) = setup_default(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
@@ -703,7 +714,7 @@ fn seven_computers_reflow_and_search_returns_to_the_sidebar(cx: &mut TestAppCont
     for pair in rows.windows(2) {
         assert!(pair[0].bottom() <= pair[1].top());
     }
-    click(cx, "agent-sidebar-overview");
+    show_home(&view, cx);
     for (w, h, cols) in [(1180., 760., 4), (890., 660., 3), (700., 530., 2)] {
         cx.simulate_resize(size(px(w), px(h)));
         cx.run_until_parked();

@@ -13,6 +13,13 @@ pub(super) struct DrawerNavigation {
     previews: HashSet<WorkspaceTarget>,
 }
 
+impl DrawerNavigation {
+    /// Which computer's screen shows is no longer remembered per chat.
+    pub(super) fn forget_screens(&mut self) {
+        self.screens.clear();
+    }
+}
+
 impl RightSidebar {
     pub(in crate::app) fn same_destination(&self, host: Option<&str>, cx: &App) -> bool {
         self.is_agent_shell()
@@ -31,6 +38,10 @@ impl RightSidebar {
 
     pub(super) fn remember_resource(&mut self, surface: Surface, cx: &App) {
         if !self.is_agent_shell() || self.home_pane.is_some() {
+            return;
+        }
+        // The computer in view is chosen here, never remembered per chat.
+        if self.computers.is_some() && surface == Surface::Screen {
             return;
         }
         let Some((machine, workspace)) = self.context_drawer.read(cx).destination(cx) else {
@@ -75,6 +86,18 @@ impl RightSidebar {
             }
         }
         let changed = nav.current.as_ref() != Some(&next);
+        if self.computers.is_some() {
+            let from = nav.current.as_ref().map(|(machine, _)| machine.clone());
+            let moved = from.filter(|machine| *machine != next.0);
+            if moved.is_some() || self.surface == Surface::Screen {
+                nav.current = Some(next);
+                if changed {
+                    self.chat_moved(moved, cx);
+                }
+                return;
+            }
+        }
+        let nav = &mut self.navigation;
         let preview_ready = next.1.as_ref().is_some_and(|target| {
             nav.previews.contains(target)
                 && self

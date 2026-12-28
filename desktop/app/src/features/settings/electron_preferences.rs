@@ -475,6 +475,7 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
     let not_off = |key: &str| v.get(key) != Some(&Value::Bool(false));
     let experimental = Experimental {
         sidebar_computers: false,
+        computers_panel: Default::default(),
         hide_sidebar_session_icons: false,
         iphone_mirroring: false,
         always_show_onboarding_coachmarks: on("enableAlwaysShowOnboardingCoachmarks"),

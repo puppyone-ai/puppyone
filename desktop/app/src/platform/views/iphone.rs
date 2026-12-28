@@ -9,9 +9,10 @@ pub(crate) fn available() -> bool {
     !cfg!(test) && native::available()
 }
 
-#[cfg(test)]
+/// A sample phone for tests and captures, which never open the real one.
+#[cfg(any(test, feature = "dev-capture"))]
 pub(crate) struct TestPhone(pub State, pub Option<Frame>);
-#[cfg(test)]
+#[cfg(any(test, feature = "dev-capture"))]
 impl gpui::Global for TestPhone {}
 
 // Startup only observes. Entering the phone always checks the live process

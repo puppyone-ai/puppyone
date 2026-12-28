@@ -503,7 +503,8 @@ impl Shell {
             && view.device.is_none())
         .then(|| view.root.clone())
         .flatten();
-        let in_overview = self.agent.overview.open();
+        // The screen of the computer in view is not the workspace's to choose.
+        let in_overview = self.agent.overview.open() || self.computers_shown(cx);
         // A Home monitor can arrive before its file workspace. Until the
         // matching descriptor arrives, don't swap it for a cold/previous one.
         let screen = self.cloud.read(cx).screen.read(cx);

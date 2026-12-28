@@ -5,9 +5,13 @@ mod appearance;
 mod computer_settings;
 mod devices;
 mod header;
+mod panel;
 mod preview_bar;
 mod screen_activate;
 mod settings_navigation;
+
+pub(in crate::app) use devices::phone_mark;
+pub(in crate::app) use panel::{PanelHeader, collapse_button, panel_button, panel_tab};
 
 use super::{
     ActiveDrawerHost, SettingsPage, Surface,
@@ -22,7 +26,11 @@ use crate::{
         panes::PaneLayout,
         sessions::{Machine, Sessions},
     },
-    features::{cloud::CloudCatalog, screen::ScreenState, settings::PreferencesStore},
+    features::{
+        cloud::CloudCatalog,
+        screen::ScreenState,
+        settings::{ComputersPanel, PreferencesStore},
+    },
     localization::t as tr,
     theme::{self, metric},
     ui::{appearance::ActiveAppearance, components::ComputerIdentity},
@@ -40,6 +48,8 @@ pub(in crate::app) fn inspector_header_height() -> f32 {
 pub(super) enum ContextDrawerEvent {
     DevicesChanged,
     OpenFiles,
+    /// From one computer back to all of them.
+    BackToComputers,
     OpenFile(PathBuf),
     ChooseRemoteFolder { device: String, at: Point<Pixels> },
     ConnectChatApp { project: String },
@@ -87,6 +97,8 @@ pub(super) struct ContextDrawer {
     templates: Entity<crate::features::ui_templates::TemplateStore>,
     skin_retry: bool,
     agent_shell: bool,
+    /// The right side looks at computers of its own: one row on top.
+    panel: Option<ComputersPanel>,
     devices: devices::Devices,
     history_buttons: (bool, bool),
     allow_phone: bool,
@@ -173,6 +185,7 @@ impl ContextDrawer {
             context,
             skin_retry: false,
             agent_shell: false,
+            panel: None,
             devices: Default::default(),
             history_buttons: (false, false),
             allow_phone: false,
@@ -745,7 +758,9 @@ impl Render for ContextDrawer {
             .relative()
             .overflow_hidden()
             .when(
-                root.slot == Slot::Row && skin.regions.drawer_header.is_none(),
+                self.panel.is_none()
+                    && root.slot == Slot::Row
+                    && skin.regions.drawer_header.is_none(),
                 |d| d.flex_row(),
             )
             .gap(px(root.gap_px() as f32))

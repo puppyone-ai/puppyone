@@ -394,7 +394,7 @@ fn sidebar_computers_phone_shortcut_enters_the_local_drawer_before_mirroring(
             p.change(|p| p.experimental.sidebar_computers = true, cx)
         });
     });
-    command(&view, cx, Command::ToggleOverview);
+    view.update_in(cx, |s, w, cx| s.show_overview(w, cx));
     draw(cx);
     assert!(cx.debug_bounds("device-home-phone").is_none());
     set_mirroring(&view, cx, true);
@@ -407,11 +407,52 @@ fn sidebar_computers_phone_shortcut_enters_the_local_drawer_before_mirroring(
     assert!(cx.debug_bounds("device-home").is_none());
     assert!(cx.debug_bounds("iphone-preview").is_some());
     assert_local(&view, cx, true);
-    click_drawer_control(cx, "agent-sidebar-overview");
+    view.update_in(cx, |s, w, cx| s.show_overview(w, cx));
+    cx.run_until_parked();
+    draw(cx);
     assert!(cx.debug_bounds("iphone-preview").is_none());
     assert!(cx.debug_bounds("device-home-phone").is_some());
     set_mirroring(&view, cx, false);
     assert!(cx.debug_bounds("device-home-phone").is_none());
+    assert_local(&view, cx, false);
+}
+
+/// On the right side a phone is one more device: it takes the large place, and
+/// gives it back to its computer when it is disconnected.
+#[gpui::test]
+fn a_phone_is_one_of_the_devices_on_the_right_side(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        cx.set_global(sample(State::Streaming));
+    });
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.sidebar_computers = true, cx)
+        });
+    });
+    command(&view, cx, Command::ToggleRightSidebar);
+    draw(cx);
+    assert!(cx.debug_bounds("computers-panel-phone").is_none());
+    set_mirroring(&view, cx, true);
+    assert!(cx.debug_bounds("inspector-device-connect").is_none());
+    click_drawer_control(cx, "computers-panel-phone");
+    assert!(cx.debug_bounds("iphone-preview").is_some());
+    assert!(cx.debug_bounds("computers-panel-phone").is_none());
+    let phone = cx.debug_bounds("iphone-preview").unwrap();
+    let mac = cx.debug_bounds("computers-panel-tile-local").unwrap();
+    assert!(mac.top() >= phone.bottom(), "the Mac waits below its phone");
+    assert_local(&view, cx, true);
+
+    click_drawer_control(cx, "computers-panel-tile-local");
+    assert!(cx.debug_bounds("iphone-preview").is_none());
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+    click_drawer_control(cx, "computers-panel-phone");
+    assert!(cx.debug_bounds("iphone-preview").is_some());
+
+    click_drawer_control(cx, "computers-panel-disconnect");
+    assert!(cx.debug_bounds("iphone-preview").is_none());
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
     assert_local(&view, cx, false);
 }
 

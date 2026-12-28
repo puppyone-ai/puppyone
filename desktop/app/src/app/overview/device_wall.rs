@@ -8,21 +8,15 @@ use crate::features::{flags, settings::Page};
 use gpui_kit::component::Sizable as _;
 
 impl Scene<'_> {
-    fn device_picture(&self, m: &Computer, width: f32, cx: &App) -> Div {
+    /// The screen it already has, or a tinted plate with its mark. `words`
+    /// says on the plate why there is no picture.
+    pub(super) fn device_picture(&self, m: &Computer, width: f32, words: bool, cx: &App) -> Div {
         let radius = visuals::corners().dialog;
-        let status = match self.glass_view(m, radius, cx) {
-            view @ (GlassView::Picture(_) | GlassView::Last(_, _)) => return glass(view),
-            GlassView::Says { text, .. }
-                if m.offline
-                    || m.creating
-                    || m.connecting
-                    || text == "ade.overview.glass.asleep"
-                    || text == "ade.overview.glass.starting" =>
-            {
-                Some(text)
-            }
-            _ => None,
-        };
+        let view = self.glass_view(m, radius, cx);
+        if matches!(view, GlassView::Picture(_) | GlassView::Last(..)) {
+            return glass(view);
+        }
+        let status = Self::state_words(m, &view).filter(|_| words);
         let color = theme::computer_mark_body(m.identity.color, true);
         let base = theme::screen_bezel_surface();
         v_flex()
@@ -59,6 +53,30 @@ impl Scene<'_> {
                         .child(tr(label)),
                 )
             })
+    }
+
+    /// Why a computer has nothing to show, when that is worth a word.
+    fn state_words(m: &Computer, view: &GlassView) -> Option<&'static str> {
+        match view {
+            GlassView::Says { text, .. }
+                if m.offline
+                    || m.creating
+                    || m.connecting
+                    || *text == "ade.overview.glass.asleep"
+                    || *text == "ade.overview.glass.starting" =>
+            {
+                Some(text)
+            }
+            _ => None,
+        }
+    }
+
+    /// The same for the computer in view, whose connection is this window's.
+    pub(super) fn device_state(&self, m: &Computer, cx: &App) -> Option<&'static str> {
+        match self.glass_view(m, 0., cx) {
+            GlassView::Says { text, .. } => Some(text),
+            _ => None,
+        }
     }
 
     fn device_chat(machine: &Machine, chat: Activity, cx: &Context<Shell>) -> AnyElement {
@@ -148,7 +166,7 @@ impl Scene<'_> {
                     })
                     .hover(move |d| d.border_color(t.sidebar_divider)),
             )
-            .child(self.device_picture(&m, width, cx));
+            .child(self.device_picture(&m, width, true, cx));
         let preview = div()
             .relative()
             .w_full()
@@ -162,36 +180,17 @@ impl Scene<'_> {
                 } else {
                     tr("ade.iphone.connect")
                 };
-                let h = width / ASPECT * 0.7;
                 d.child(
-                    v_flex()
+                    phone_body(width / ASPECT * 0.7, added, t.canvas, &t)
                         .id("device-home-phone")
                         .debug_selector(|| "device-home-phone".into())
                         .absolute()
                         .right(px(-space.normal))
                         .bottom(px(-space.normal))
-                        .w(px(h * 0.49))
-                        .h(px(h))
-                        .rounded(px(visuals::corners().dialog))
-                        .border_2()
-                        .border_color(t.canvas)
-                        .bg(t.sidebar)
-                        .items_center()
-                        .justify_center()
-                        .gap(px(space.compact))
                         .aria_label(label)
                         .tooltip(tooltip(label))
                         .cursor(theme::clickable_cursor())
                         .hover(move |d| d.bg(t.hover))
-                        .when(!added, |d| {
-                            d.child(Icon::new("plus").small().color(t.muted))
-                        })
-                        .child(
-                            div()
-                                .text_size(px(visuals::labels().small))
-                                .text_color(t.muted)
-                                .child("iPhone"),
-                        )
                         .on_click(activate(cx, |shell, _, w, cx| {
                             shell.enter_computer(&Machine::Local, w, cx);
                             if !shell.agent.overview.open() {
@@ -431,4 +430,31 @@ impl Scene<'_> {
             )
             .into_any_element()
     }
+}
+
+/// A phone the size its neighbour allows. Its name fits only a large one.
+pub(super) fn phone_body(height: f32, added: bool, edge: Rgba, t: &theme::Theme) -> Div {
+    let width = height * 0.49;
+    v_flex()
+        .w(px(width))
+        .h(px(height))
+        .flex_none()
+        .rounded(px(visuals::corners().dialog.min(width * 0.24)))
+        .border_2()
+        .border_color(edge)
+        .bg(t.sidebar)
+        .items_center()
+        .justify_center()
+        .gap(px(visuals::spacing().compact))
+        .when(!added, |d| {
+            d.child(Icon::new("plus").small().color(t.muted))
+        })
+        .when(width >= 48., |d| {
+            d.child(
+                div()
+                    .text_size(px(visuals::labels().small))
+                    .text_color(t.muted)
+                    .child("iPhone"),
+            )
+        })
 }

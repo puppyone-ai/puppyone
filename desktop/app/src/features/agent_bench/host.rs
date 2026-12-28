@@ -128,4 +128,6 @@ pub struct PaneLocation {
     pub machine: String,
     pub segments: Vec<String>,
     pub path: Option<String>,
+    /// Pressing it shows this computer on the right.
+    pub opens: bool,
 }

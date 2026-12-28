@@ -230,6 +230,18 @@ pub enum HomeSpaceLayout {
     Tabs,
 }
 
+/// How the right side shows the computers while the left sidebar lists them
+/// (`sidebar_computers`). The chat never decides which computer it shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ComputersPanel {
+    /// The computer looked at is large, all the others are small below it.
+    #[default]
+    OnePage,
+    /// Every computer first; selecting one goes inside it.
+    TwoLevels,
+}
+
 /// `ExperimentalSettings` backed by native consumers (`project_switcher_rail`
 /// keeps its earlier top-level field for stored-preference compatibility).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -237,6 +249,8 @@ pub enum HomeSpaceLayout {
 pub struct Experimental {
     /// Show a device home and list computers inline with the active computer's chats.
     pub sidebar_computers: bool,
+    /// Only used together with `sidebar_computers`.
+    pub computers_panel: ComputersPanel,
     /// Hide chat and terminal icons across the Default style's sidebar layouts.
     pub hide_sidebar_session_icons: bool,
     /// Opt in to local iPhone Mirroring and its startup permission check.
@@ -295,6 +309,7 @@ impl Default for Experimental {
     fn default() -> Self {
         Self {
             sidebar_computers: false,
+            computers_panel: ComputersPanel::OnePage,
             hide_sidebar_session_icons: false,
             iphone_mirroring: false,
             always_show_onboarding_coachmarks: false,

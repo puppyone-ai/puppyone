@@ -153,7 +153,6 @@ impl AgentSidebar {
                 )
             })
             .when(!titlebar, |d| d.pl(px(metric::SIDEBAR_ROW_LEFT_GAP)))
-            .children(self.overview_tile(edge, t, cx))
             .child(
                 title_bar::drag_area("header-drag-sidebar")
                     .flex_1()

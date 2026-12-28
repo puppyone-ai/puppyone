@@ -192,6 +192,7 @@ impl Shell {
         {
             self.panes.update(cx, |p, cx| p.restore(stored, cx));
         }
+        self.sync_computers(cx);
     }
     /// The window appearance or an installed Sub Theme changed.
     pub(in crate::app) fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -351,7 +352,8 @@ impl Shell {
                 if self.agent.overview.owns_screen()
                     && let Some(sessions::Machine::Cloud(project_id)) =
                         self.agent.overview.focused_machine().cloned()
-                    && self.hosted_project(cx).as_deref() != Some(project_id.as_str())
+                    && (self.computers_shown(cx)
+                        || self.hosted_project(cx).as_deref() != Some(project_id.as_str()))
                 {
                     self.agent
                         .overview
@@ -1524,6 +1526,12 @@ impl Shell {
         if self.agent.overview.open() {
             return;
         }
+        // The right side keeps the computer it looks at, whatever the chat does.
+        if self.computers_shown(cx) {
+            return self
+                .cloud
+                .update(cx, |c, cx| c.release_screen_control(cx));
+        }
         let keep = self.is_agent_view(cx)
             && self.sidebar.read(cx).viewing_screen(cx)
             && self.cloud.read(cx).screen.read(cx).bound_machine().as_ref() == Some(machine);
@@ -1663,20 +1671,10 @@ impl Shell {
             window,
             cx,
         );
-        // A screen can belong to a different computer than the chat, so the
-        // workspace's authority guard alone cannot retire a removed monitor.
-        cx.observe(&self.agent.sidebar, |s, sidebar, cx| {
-            let Some(target) = s.agent.overview.focused_machine() else {
-                return;
-            };
-            if !target.is_local() && !sidebar.read(cx).overview_available(target, cx) {
-                let screen = s.cloud.read(cx).screen.clone();
-                screen.update(cx, |screen, cx| screen.retire_home_monitor(target, cx));
-                s.agent.overview.back_to_grid();
-                cx.notify();
-            }
-        })
-        .detach();
+        cx.observe(&self.agent.sidebar, |s, _, cx| s.retire_removed_screen(cx))
+            .detach();
+        cx.observe(&self.sidebar, |s, _, cx| s.sync_computers(cx))
+            .detach();
         self.ensure_server_status_feed(cx);
         let prefs = self.prefs.store.clone();
         cx.observe(&prefs, |s, _, cx| s.ensure_server_status_feed(cx))
@@ -2110,6 +2108,7 @@ impl Shell {
                 self.open_settings(Page::ModelConnections, window, cx)
             }
             AgentBenchEvent::OpenAccount => self.open_credit_sheet(window, cx),
+            AgentBenchEvent::ShowComputer => self.look_at_chat_computer(window, cx),
             AgentBenchEvent::OpenAgentFile { .. } | AgentBenchEvent::OpenAgentUrl(_)
                 if self.agent.overview.open() && !self.agent.overview.showing_chat() => {}
             AgentBenchEvent::OpenAgentFile { root, path } => {
@@ -3206,6 +3205,7 @@ impl Shell {
                 self.push_explorer_host(window, cx);
                 self.guard_cloud_history(cx);
                 self.gate_editors(window, cx);
+                self.sync_computers(cx);
             }
             PaneEvent::PulledOut => self.sidebar.update(cx, |s, cx| s.pulled_out(cx)),
         }

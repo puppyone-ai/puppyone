@@ -116,55 +116,14 @@ impl Scene<'_> {
         } else {
             (None, 0.)
         };
-        let monitor = &self.cloud.read(cx).screen;
-        let screen = monitor.read(cx);
-        let bound = screen.bound_machine().as_ref() == Some(target);
-        let mounted = bound
-            && screen.home_monitor_ready(cx)
-            && !self.agent.overview.lookup_failed
-            && self.agent.overview.lookup.is_none()
-            && !focused.offline
-            && !focused.creating;
         // A change of transport must not move the strip. The stage always has
         // room for the same hardware controls that the workspace uses.
         let controls_h = MachineScreen::monitor_controls_height();
         let height = (panel.h - theme::HEADER - rail_h - 2. * padding - controls_h).max(1.);
         let width = available.min(height * ASPECT);
-        let picture = if mounted {
-            monitor.clone().into_any_element()
-        } else {
-            self.computer_glass(focused, cx).into_any_element()
-        };
-        let action = if !mounted && let Machine::Cloud(project) = target {
-            self.cloud_action(project, screen, bound, cx)
-        } else {
-            None
-        };
-        let stage = div()
-            .id("ade-overview-focus-stage")
-            .debug_selector(|| "ade-overview-focus-stage".into())
-            .w(px(width))
-            .h(px(width / ASPECT + if mounted { controls_h } else { 0. }))
-            .flex_none()
-            .relative()
-            .child(picture)
-            .child(
-                self.agent
-                    .overview
-                    .measure_tile(target, mounted.then(|| monitor.clone())),
-            )
-            .when_some(action, |d, action| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom(px(spacing.panel))
-                        .flex()
-                        .justify_center()
-                        .child(action),
-                )
-            });
+        let stage = self
+            .monitor_stage(focused, width, true, false, cx)
+            .debug_selector(|| "ade-overview-focus-stage".into());
         v_flex()
             .id("ade-overview-focus")
             .debug_selector(|| "ade-overview-focus".into())
@@ -184,6 +143,67 @@ impl Scene<'_> {
                     .child(stage),
             )
             .into_any_element()
+    }
+
+    /// The selected computer: with `live`, its monitor as soon as it is
+    /// connected, otherwise a picture and what can be done about it. `plate`
+    /// shows the computer's mark in place of a dark glass.
+    pub(super) fn monitor_stage(
+        &self,
+        m: &Computer,
+        width: f32,
+        live: bool,
+        plate: bool,
+        cx: &Context<Shell>,
+    ) -> Stateful<Div> {
+        let target = &m.machine;
+        let monitor = &self.cloud.read(cx).screen;
+        let screen = monitor.read(cx);
+        let bound = screen.bound_machine().as_ref() == Some(target);
+        let ready = bound
+            && screen.home_monitor_ready(cx)
+            && !self.agent.overview.lookup_failed
+            && self.agent.overview.lookup.is_none()
+            && !m.offline
+            && !m.creating;
+        let mounted = live && ready;
+        let picture = if mounted {
+            monitor.clone().into_any_element()
+        } else if plate {
+            self.device_picture(m, width, false, cx).into_any_element()
+        } else {
+            self.computer_glass(m, cx).into_any_element()
+        };
+        let action = if !ready && let Machine::Cloud(project) = target {
+            self.cloud_action(project, screen, bound, cx)
+        } else {
+            None
+        };
+        let controls_h = MachineScreen::monitor_controls_height();
+        div()
+            .id("ade-overview-focus-stage")
+            .w(px(width))
+            .h(px(width / ASPECT + if mounted { controls_h } else { 0. }))
+            .flex_none()
+            .relative()
+            .child(picture)
+            .child(
+                self.agent
+                    .overview
+                    .measure_tile(target, mounted.then(|| monitor.clone())),
+            )
+            .when_some(action, |d, action| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(visuals::spacing().panel))
+                        .flex()
+                        .justify_center()
+                        .child(action),
+                )
+            })
     }
 
     /// The horizontal scroll viewport also clips vertically. The image, name

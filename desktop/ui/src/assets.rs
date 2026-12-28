@@ -153,6 +153,7 @@ embedded! {
     "icons" / "message-circle.svg",
     "icons" / "message-square.svg",
     "icons" / "message-square-plus.svg",
+    "icons" / "minimize-2.svg",
     "icons" / "minus.svg",
     "icons" / "monitor.svg",
     "icons" / "moon.svg",

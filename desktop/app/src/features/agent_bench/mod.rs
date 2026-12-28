@@ -183,6 +183,8 @@ pub enum AgentBenchEvent {
     OpenModelConnections,
     /// A chat asked for the account (`onOpenAccount`).
     OpenAccount,
+    /// The computer named beside the shown chat's title was pressed.
+    ShowComputer,
     /// A chat opened `path` of the project at `root` (`onOpenFile`).
     OpenAgentFile {
         root: PathBuf,

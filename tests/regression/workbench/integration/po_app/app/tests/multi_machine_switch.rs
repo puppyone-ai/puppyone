@@ -1045,7 +1045,9 @@ fn sidebar_computers_switches_one_expanded_group_and_opens_the_selected_cloud_ch
     click(cx, "agent-sidebar-device-local");
     assert!(cx.debug_bounds(local_title).is_some());
     assert!(cx.debug_bounds(cloud_title).is_none());
-    click(cx, "agent-sidebar-overview");
+    view.update_in(cx, |s, w, cx| s.show_overview(w, cx));
+    cx.run_until_parked();
+    draw(cx);
     let a = cx.debug_bounds("ade-overview-screen-local").unwrap();
     let b = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
     assert_eq!(a.size, b.size);

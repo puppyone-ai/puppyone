@@ -432,7 +432,7 @@ pub(in crate::app) fn end_column(
 
 /// The waiting right sidebar column; without a Header its top still moves
 /// the window.
-fn waiting_end(headerless: bool, cx: &App) -> AnyElement {
+pub(in crate::app) fn waiting_end(headerless: bool, cx: &App) -> AnyElement {
     v_flex()
         .id("right-sidebar-waiting")
         .debug_selector(|| "right-sidebar-waiting".into())

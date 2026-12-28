@@ -94,13 +94,18 @@ impl ContextDrawer {
 
     /// The wall can link to the local phone without starting a preview.
     pub(in crate::app::right_sidebar) fn supports_local_phone(&self, cx: &App) -> bool {
-        self.agent_shell && iphone_mirroring_enabled(&self.preferences, cx) && self.two_rows(cx)
+        self.agent_shell
+            && iphone_mirroring_enabled(&self.preferences, cx)
+            && (self.panel.is_some() || self.two_rows(cx))
     }
 
     pub(in crate::app::right_sidebar) fn phone_offered(&self, cx: &App) -> bool {
         self.allow_phone
-            && self.host.read(cx).project.is_none()
-            && self.active_machine(cx) == Some(Machine::Local)
+            // Beside the chat's own computer it is This Mac's; on a side that
+            // shows every device it does not depend on the chat.
+            && (self.panel.is_some()
+                || (self.host.read(cx).project.is_none()
+                    && self.active_machine(cx) == Some(Machine::Local)))
             && self.supports_local_phone(cx)
     }
 
@@ -255,7 +260,7 @@ impl ContextDrawer {
     }
 }
 
-fn phone_mark(color: Rgba, height: f32, empty: bool) -> AnyElement {
+pub(in crate::app) fn phone_mark(color: Rgba, height: f32, empty: bool) -> AnyElement {
     let edge = height * 0.53;
     div()
         .w(px(edge))

@@ -105,6 +105,11 @@ pub struct MachineScreen {
     pub(crate) drawer_skin: Option<std::sync::Arc<crate::features::ui_templates::Skin>>,
     preferences: Entity<PreferencesStore>,
     focus: FocusHandle,
+    #[cfg(feature = "dev-capture")]
+    lab_screens: std::collections::HashMap<
+        po_client::application::computers::ConnectionTarget,
+        ScreenSurface,
+    >,
     personal: Option<(String, Binding)>,
     /// What this window last saw of other machines: a small still (never This
     /// Mac's, never after the person switched it off) or that it has no screen.
@@ -243,6 +248,8 @@ impl MachineScreen {
             drawer_skin: None,
             preferences,
             focus,
+            #[cfg(feature = "dev-capture")]
+            lab_screens: Default::default(),
             personal: None,
             seen: Default::default(),
             display_id: None,
@@ -1056,6 +1063,10 @@ impl MachineScreen {
         self.in_home() || self.drawer_skin.is_some()
     }
 
+    pub(crate) fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
     pub(crate) fn home_monitor_ready(&self, cx: &App) -> bool {
         self.in_home() && self.is_shown(cx) && self.surface_ready(cx)
     }
@@ -1285,6 +1296,15 @@ impl MachineScreen {
     ) -> Glance {
         if target.is_local() {
             return Glance::Here;
+        }
+        #[cfg(feature = "dev-capture")]
+        if let Some(surface) = self.lab_screens.get(target) {
+            return Glance::Live(
+                surface
+                    .paint_contained(radius)
+                    .size_full()
+                    .into_any_element(),
+            );
         }
         if self.bound_machine().as_ref() == Some(target) {
             if self.live(cx)
@@ -1703,6 +1723,34 @@ impl MachineScreen {
     #[cfg(feature = "dev-capture")]
     pub fn open_for_lab(&mut self, cx: &mut Context<Self>) {
         self.show(cx);
+    }
+
+    /// A still picture stands in for the stream of `target`.
+    #[cfg(feature = "dev-capture")]
+    pub fn show_for_lab(
+        &mut self,
+        target: po_client::application::computers::ConnectionTarget,
+        png: &[u8],
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(picture) = image::load_from_memory(png) else {
+            return;
+        };
+        let mut picture = picture.to_rgba8();
+        let (width, height) = picture.dimensions();
+        for pixel in picture.pixels_mut() {
+            pixel.0.swap(0, 2);
+        }
+        if let Some(surface) =
+            ScreenSurface::from_bgra_frame(po_client::server_access::screen::stream::ScreenFrame {
+                width,
+                height,
+                bgra: picture.into_raw(),
+            })
+        {
+            self.lab_screens.insert(target, surface);
+        }
+        cx.notify();
     }
 
     #[cfg(feature = "dev-capture")]

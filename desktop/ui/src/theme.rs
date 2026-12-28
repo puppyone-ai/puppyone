@@ -1794,6 +1794,8 @@ pub mod pane {
         DEFAULT_RIGHT_SIDEBAR_WIDTH, MIN_EXPLORER_WIDTH, MIN_RIGHT_SIDEBAR_WIDTH,
     };
     pub const MAX_EXPLORER_WIDTH: f32 = 520.;
+    /// The right sidebar while a computer's screen in it is used directly.
+    pub const WIDE_RIGHT_SIDEBAR_WIDTH: f32 = 570.;
     pub const MIN_MAIN_PANE_WIDTH: f32 = 320.;
     pub const EXPLORER_RESIZE_GUTTER_WIDTH: f32 = 8.;
     /// `EXPLORER_COLLAPSE_THRESHOLD` / `RIGHT_SIDEBAR_COLLAPSE_THRESHOLD`:

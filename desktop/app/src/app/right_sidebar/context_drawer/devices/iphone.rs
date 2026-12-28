@@ -155,12 +155,12 @@ impl Preview {
                 .map(Capture::poll)
                 .unwrap_or((State::Unavailable, None))
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "dev-capture"))]
         let (state, frame) = match cx.try_global::<iphone::TestPhone>() {
             Some(stub) => (stub.0, stub.1.clone()),
             None => sample(),
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "dev-capture")))]
         let (state, frame) = sample();
         let first = state == State::Streaming && frame.is_some() && !self.has_picture();
         if state != State::Streaming && self.state == State::Streaming {

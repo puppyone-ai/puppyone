@@ -109,7 +109,7 @@ pub fn close_personal_computers_rollout(cx: &mut App) {
 
 /// The settings switch is visible only where local mirroring is supported.
 pub(crate) fn iphone_mirroring_available(_cx: &App) -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "dev-capture"))]
     if _cx.has_global::<crate::platform::iphone::TestPhone>() {
         return true;
     }

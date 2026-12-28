@@ -12,13 +12,21 @@
 //! `EditorArea`, `MachineScreen`, `SourceControl`, `CloudHistory`, `ComputerTools`
 //! all live as first-class cores on `Shell`). Whether the right column is open
 //! and how wide is owned by [`super::panes::PaneLayout`].
+//!
+//! While the left sidebar lists the computers, the column looks at any of them
+//! instead of following the chat ([`computers`]).
 mod browser;
+mod computers;
 mod context_drawer;
 mod files_browser;
 mod files_shell;
 mod navigation;
 
-pub(in crate::app) use context_drawer::ActiveComputerBadge;
+pub(in crate::app) use computers::Look;
+pub(in crate::app) use context_drawer::{
+    ActiveComputerBadge, PanelHeader, collapse_button, inspector_header_height, panel_button,
+    panel_tab, phone_mark,
+};
 pub(in crate::app) use files_browser::{FilesBrowser, file_control, grid_row};
 
 use super::{context::ContextHandles, panes::PaneLayout};
@@ -188,6 +196,8 @@ pub(super) struct RightSidebar {
     home_visible: bool,
     /// None: normal workspace drawer. Home never writes its pane preference.
     home_pane: Option<HomePane>,
+    /// The column looks at a computer of its own (`sidebar_computers`).
+    computers: Option<computers::Computers>,
     /// Last computer badge projected for the collapsed top-right trigger so
     /// `sessions`/`cloud_catalog` observers only notify when the badge changes.
     last_badge: Option<ActiveComputerBadge>,
@@ -248,10 +258,12 @@ impl RightSidebar {
         });
         cx.subscribe(&context_drawer, |s, _, event, cx| match event {
             ContextDrawerEvent::DevicesChanged => {
+                s.settle_phone(cx);
                 s.notify_if_badge_changed(cx);
                 cx.notify();
             }
             ContextDrawerEvent::OpenFiles => s.open_files(cx),
+            ContextDrawerEvent::BackToComputers => s.show_wall(cx),
             ContextDrawerEvent::ChooseRemoteFolder { device, at } => {
                 cx.emit(SidebarEvent::ChooseRemoteFolder {
                     device: device.clone(),
@@ -270,6 +282,8 @@ impl RightSidebar {
                 cx.emit(SidebarEvent::FocusChatScreen);
             }
             ContextDrawerEvent::OpenScreen => s.open_screen(cx),
+            // The side that shows the screen also shows how to turn it on.
+            ContextDrawerEvent::ActivateScreen if s.computers.is_some() => s.reveal_screen(cx),
             ContextDrawerEvent::ActivateScreen => {
                 s.reveal_screen(cx);
                 s.context
@@ -390,6 +404,7 @@ impl RightSidebar {
             }),
             home_visible: false,
             home_pane: None,
+            computers: None,
             last_badge: None,
             restored: false,
             file_mode: false,
@@ -484,6 +499,9 @@ impl RightSidebar {
     }
 
     pub(in crate::app) fn open_phone(&mut self, cx: &mut Context<Self>) {
+        if self.computers.is_some() {
+            return self.look_at_phone(cx);
+        }
         if self.context_drawer.read(cx).phone_offered(cx) {
             self.set_open(true, cx);
             self.context_drawer.update(cx, |d, cx| d.select_phone(cx));
@@ -503,11 +521,12 @@ impl RightSidebar {
     /// The screen, pointer, flight animation and explorer share the same origin.
     pub(in crate::app) fn header_height(&self, cx: &App) -> f32 {
         let drawer = self.context_drawer.read(cx);
-        let below = if drawer.two_rows(cx) && drawer.resources(cx).visible() {
-            crate::theme::visuals::drawer().files.toolbar
-        } else {
-            0.
-        };
+        let below =
+            if self.computers.is_none() && drawer.two_rows(cx) && drawer.resources(cx).visible() {
+                crate::theme::visuals::drawer().files.toolbar
+            } else {
+                0.
+            };
         context_drawer::inspector_header_height() + below
     }
 
@@ -526,7 +545,8 @@ impl RightSidebar {
                 !self.home_visible && self.home_pane.is_none(),
                 navigation,
                 cx,
-            )
+            );
+            drawer.set_panel(self.computers_panel(), cx);
         });
     }
 
@@ -543,7 +563,8 @@ impl RightSidebar {
     /// Falls back from `Surface::Screen` to `Surface::Files` whenever the active
     /// computer has no Screen tab (e.g. a disabled Cloud Screen experiment).
     fn guard_screen_surface(&mut self, cx: &App) -> bool {
-        if self.home_pane.is_some() || self.screen_tab_available(cx) {
+        // A look at another computer does not depend on the chat's own screen.
+        if self.home_pane.is_some() || self.computers.is_some() || self.screen_tab_available(cx) {
             return false;
         }
         if self.agent_surface == Surface::Screen {
@@ -688,9 +709,11 @@ impl RightSidebar {
             return;
         }
         // The template is owned by ContextDrawer. Home borrows only the monitor.
-        self.context
-            .machine_screen
-            .update(cx, |s, cx| s.present_in_home(open, cx));
+        if self.computers.is_none() {
+            self.context
+                .machine_screen
+                .update(cx, |s, cx| s.present_in_home(open, cx));
+        }
         if !open {
             self.sync_destination(cx);
             let fell_back = self.guard_screen_surface(cx);
@@ -706,7 +729,8 @@ impl RightSidebar {
     /// Keeps the shared `MachineScreen` visibility aligned with the ADE View's
     /// `Screen` resource tab (no-op in IDE View where Header owns the screen).
     fn sync_screen_visibility(&self, cx: &mut App) {
-        if !self.is_agent_shell() || self.home_pane.is_some() {
+        // The window binds the screen of the computer in view, not the chat's.
+        if !self.is_agent_shell() || self.home_pane.is_some() || self.computers.is_some() {
             return;
         }
         let remote = self.context_drawer.read(cx).remote_device(cx);
@@ -780,6 +804,8 @@ impl RightSidebar {
     pub(super) fn needs_cloud_compute(&self, cx: &App) -> bool {
         self.is_agent_shell()
             && !self.context_drawer.read(cx).showing_phone()
+            // Looking never wakes a computer; its own button does.
+            && !(self.computers.is_some() && self.surface == Surface::Screen)
             && po_client::application::account::wake_policy::surface_needs_compute(
                 self.open(cx),
                 self.surface.compute_surface(),
@@ -790,6 +816,7 @@ impl RightSidebar {
         if !open {
             self.leave_phone(cx);
             self.leave_settings(cx);
+            self.set_wide(false, cx);
         }
         if !open || self.surface != Surface::Git {
             self.context
@@ -959,7 +986,10 @@ impl RightSidebar {
     /// Open a remote screen or its activation prompt. This Mac opens Files.
     pub fn open_screen(&mut self, cx: &mut Context<Self>) {
         self.reveal_screen(cx);
-        if self.shows(Surface::Screen, cx) && self.screen_tab_available(cx) {
+        if self.computers.is_none()
+            && self.shows(Surface::Screen, cx)
+            && self.screen_tab_available(cx)
+        {
             self.context
                 .machine_screen
                 .update(cx, |s, cx| s.request_screen_access(cx));
@@ -967,6 +997,9 @@ impl RightSidebar {
     }
 
     pub(in crate::app) fn reveal_screen(&mut self, cx: &mut Context<Self>) {
+        if self.computers.is_some() {
+            return self.look_at(self.own_machine(cx), cx);
+        }
         if !self.screen_tab_available(cx) {
             return self.open_files(cx);
         }
@@ -1219,6 +1252,9 @@ impl RightSidebar {
 
     /// The keyboard, computer button and edge gesture reopen the same resource.
     fn reopen_drawer(&mut self, cx: &mut Context<Self>) {
+        if self.computers.is_some() {
+            return self.open_computers(cx);
+        }
         match self.surface {
             Surface::Files | Surface::Preview | Surface::Browser => {}
             Surface::Screen => return self.open_screen(cx),

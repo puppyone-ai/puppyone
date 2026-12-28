@@ -1,7 +1,7 @@
 //! Appearance follows the other settings lists. Each chooser uses the existing
 //! dialog stack, while Creative Mode opens the standalone editor.
 use super::super::{
-    preference_types::{ThemeMode, WorkspaceView},
+    preference_types::{ComputersPanel, ThemeMode, WorkspaceView},
     settings_workspace_surface::{SettingsEvent, SettingsWorkspaceSurface},
 };
 use super::Page;
@@ -182,6 +182,11 @@ impl SettingsWorkspaceSurface {
                             state.experimental.sidebar_computers,
                             |p, on| p.experimental.sidebar_computers = on,
                         ))
+                        .children(
+                            state.experimental.sidebar_computers.then(|| {
+                                self.computers_panel_row(state.experimental.computers_panel)
+                            }),
+                        )
                         .children(default_style.then(|| {
                             self.appearance_switch(
                                 "hideSidebarSessionIcons",
@@ -213,6 +218,28 @@ impl SettingsWorkspaceSurface {
             section = section.child(self.template_settings(cx));
         }
         section.into_any_element()
+    }
+
+    /// Follows the switch above it: without the computers in the sidebar the
+    /// right side keeps its ordinary drawer and there is nothing to choose.
+    fn computers_panel_row(&self, current: ComputersPanel) -> SettingRow {
+        let segments = [
+            (ComputersPanel::OnePage, "onePage"),
+            (ComputersPanel::TwoLevels, "twoLevels"),
+        ]
+        .map(|(choice, key)| {
+            let prefs = self.preferences.clone();
+            Segment::new(tr(&format!("settings.experimental.computersPanel.{key}")))
+                .selector(format!("computers-panel-{key}"))
+                .selected(current == choice)
+                .on_select(move |_, cx| {
+                    prefs.update(cx, |p, cx| {
+                        p.change(|p| p.experimental.computers_panel = choice, cx)
+                    })
+                })
+        });
+        SettingRow::new(tr("settings.experimental.computersPanel.title"))
+            .control(SegmentedControl::new("computers-panel").segments(segments))
     }
 
     /// One button, including the illustration and trailing action. The existing
