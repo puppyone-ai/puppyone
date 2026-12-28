@@ -419,7 +419,7 @@
   "hosts.settings.sessionEnded": "Access to this computer was revoked. Sign in again, then reconnect it.",
   "hosts.settings.accessOff": "Access off",
   "hosts.settings.accessOn": "Access on",
-  "hosts.settings.separateProfile": "This profile uses a separate local server. Automatic connection is unavailable. You can still see your other computers.",
+  "hosts.settings.separateProfile": "This profile uses a separate server on this computer. Automatic connection is unavailable. You can still see your other computers.",
   "hosts.settings.discoveryFailed": "Couldn’t check which computers are available. Check your connection and retry.",
   "hosts.settings.personalUnavailable": "Personal computers are unavailable for this build or service.",
   "hosts.settings.screenUnavailable": "This service does not offer screen sharing.",

@@ -419,7 +419,7 @@
   "hosts.settings.sessionEnded": "Se revocó el acceso a este equipo. Vuelve a iniciar sesión y a conectar este equipo.",
   "hosts.settings.accessOff": "Acceso desactivado",
   "hosts.settings.accessOn": "Acceso activado",
-  "hosts.settings.separateProfile": "Este perfil usa un servidor local independiente. La conexión automática no está disponible. Puedes seguir viendo tus otros equipos.",
+  "hosts.settings.separateProfile": "Este perfil usa un servidor independiente en este equipo. La conexión automática no está disponible. Puedes seguir viendo tus otros equipos.",
   "hosts.settings.discoveryFailed": "No se pudo comprobar qué equipos están disponibles. Revisa la conexión y vuelve a intentarlo.",
   "hosts.settings.personalUnavailable": "Los equipos personales no están disponibles en esta versión o servicio.",
   "hosts.settings.screenUnavailable": "Este servicio no permite compartir la pantalla.",

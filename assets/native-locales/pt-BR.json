@@ -419,7 +419,7 @@
   "hosts.settings.sessionEnded": "O acesso a este computador foi revogado. Entre novamente e reconecte o computador.",
   "hosts.settings.accessOff": "Acesso desativado",
   "hosts.settings.accessOn": "Acesso ativado",
-  "hosts.settings.separateProfile": "Este perfil usa um servidor local separado. A conexão automática não está disponível. Você ainda pode ver seus outros computadores.",
+  "hosts.settings.separateProfile": "Este perfil usa um servidor separado neste computador. A conexão automática não está disponível. Você ainda pode ver seus outros computadores.",
   "hosts.settings.discoveryFailed": "Não foi possível verificar quais computadores estão disponíveis. Verifique a conexão e tente de novo.",
   "hosts.settings.personalUnavailable": "Os computadores pessoais não estão disponíveis nesta versão ou neste serviço.",
   "hosts.settings.screenUnavailable": "Este serviço não oferece compartilhamento de tela.",
