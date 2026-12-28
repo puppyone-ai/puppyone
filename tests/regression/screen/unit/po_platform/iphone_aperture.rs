@@ -64,7 +64,7 @@ fn dark_starting_frames_only_use_a_narrow_known_window_shape() {
 #[test]
 fn connected_display_wins_over_a_fainter_outer_bezel() {
     let a = measure(670, 1470, |x, y| {
-        if x >= 7 && x < 663 && y >= 40 && y < 1463 {
+        if (7..663).contains(&x) && (40..1463).contains(&y) {
             180
         } else if x == 4 || x == 665 || y == 10 || y == 1465 {
             54
@@ -86,6 +86,14 @@ fn a_stable_transition_recalibrates_without_resize_or_jitter() {
     assert_eq!(tracker.update(size, || live), setup);
     assert_eq!(tracker.update(size, || live), live);
     assert_eq!(tracker.update(size, || setup), live);
+    // A dark screen can hide the rim and trigger a very different
+    // fallback estimate. It must not replace an observed crop.
+    let dark = measure(size.0, size.1, |_, _| 0);
+    assert_ne!(dark, live);
+    assert_ne!(dark, setup);
+    for _ in 0..32 {
+        assert_eq!(tracker.update(size, || dark), live);
+    }
     let noise = setup.inset(11, 44).unwrap();
     for _ in 0..32 {
         assert_eq!(tracker.update(size, || noise), live);
