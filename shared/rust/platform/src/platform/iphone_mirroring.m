@@ -32,8 +32,14 @@ void po_iphone_activate(void) {
     if (po_iphone_available()) openMirror(YES, nil);
 }
 
+// This is the same non-interactive check used by the preview. It must
+// neither request permission nor enumerate any windows.
+bool po_iphone_has_access(void) {
+    return CGPreflightScreenCaptureAccess();
+}
+
 void po_iphone_open_settings(void) {
-    if (po_iphone_available() && !CGPreflightScreenCaptureAccess()) {
+    if (po_iphone_available() && !po_iphone_has_access()) {
         [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
             @"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"]];
     }
@@ -280,7 +286,7 @@ static BOOL promptedForScreenAccess;
 
 // These narrow system calls also let the delegate tests exercise the
 // production state machine without invoking TCC or opening another app.
-- (BOOL)hasAccess { return CGPreflightScreenCaptureAccess(); }
+- (BOOL)hasAccess { return po_iphone_has_access(); }
 - (void)requestAccess { CGRequestScreenCaptureAccess(); }
 - (NSArray<NSRunningApplication *> *)runningMirrors {
     return [NSRunningApplication runningApplicationsWithBundleIdentifier:appID];

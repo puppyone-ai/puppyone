@@ -111,6 +111,16 @@ pub(crate) fn run() {
         po_platform::outputln!("{}", features::build_info::executable_identity());
         return;
     }
+    // Run in the signed dev app via Launch Services, before forwarding to
+    // another instance. A valid signature alone does not prove a TCC grant.
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--puppyone-mirror-access"))
+        && platform::build_identity::current().channel == platform::build_identity::Channel::Dev
+    {
+        let granted = platform::iphone_mirroring::has_screen_access();
+        po_platform::outputln!("screen_capture_access={granted} pid={}", std::process::id());
+        return;
+    }
     // PuppyOne Server: no windows, its own state and lock. It owns this
     // computer's only Agent engine (every window reaches it over the local
     // Server socket, and its turns outlive the App), and answers other
