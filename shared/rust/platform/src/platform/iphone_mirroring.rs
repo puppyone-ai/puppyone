@@ -1,6 +1,11 @@
 //! One automatically located Apple iPhone Mirroring window. No device enumeration,
 //! touch injection, network access or audio. The Apple adapter is linked only
 //! by macOS desktop builds with desktop-video enabled.
+#[cfg(any(target_os = "macos", test))]
+mod aperture;
+#[cfg(target_os = "macos")]
+pub use aperture::Aperture;
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     #[default]
@@ -17,10 +22,15 @@ pub enum State {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::State;
+    use super::{Aperture, State, aperture};
     use objc2_core_foundation::CFRetained;
-    use objc2_core_video::CVPixelBuffer;
-    use std::{ffi::c_void, ptr::NonNull, sync::OnceLock};
+    use objc2_core_video::{
+        CVPixelBuffer, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
+        CVPixelBufferGetHeight, CVPixelBufferGetHeightOfPlane, CVPixelBufferGetWidth,
+        CVPixelBufferGetWidthOfPlane, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
+        CVPixelBufferUnlockBaseAddress,
+    };
+    use std::{cell::Cell, ffi::c_void, ptr::NonNull, sync::OnceLock};
 
     #[link(name = "po_iphone_mirror", kind = "static")]
     unsafe extern "C" {
@@ -42,21 +52,68 @@ mod mac {
         })
     }
 
-    pub type Frame = CFRetained<CVPixelBuffer>;
-    pub struct Capture(Option<NonNull<c_void>>);
+    #[derive(Clone)]
+    pub struct Frame {
+        pub pixels: CFRetained<CVPixelBuffer>,
+        pub aperture: Aperture,
+    }
+
+    // The native callback only admits complete, full-range NV12 frames.
+    // Lock the luma plane at the first frame and after geometry changes only.
+    fn measure(pixels: &CVPixelBuffer, width: usize, height: usize) -> Aperture {
+        let flags = CVPixelBufferLockFlags::ReadOnly;
+        // SAFETY: the buffer is retained for this scope. The read-only lock is
+        // paired below even when the plane is absent or has a padded stride.
+        if unsafe { CVPixelBufferLockBaseAddress(pixels, flags) } != 0 {
+            return Aperture::whole(width, height);
+        }
+        let pitch = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0);
+        let base = CVPixelBufferGetBaseAddressOfPlane(pixels, 0).cast::<u8>();
+        let result = if !base.is_null()
+            && CVPixelBufferGetWidthOfPlane(pixels, 0) == width
+            && CVPixelBufferGetHeightOfPlane(pixels, 0) == height
+            && pitch >= width
+            && pitch
+                .checked_mul(height)
+                .is_some_and(|n| n <= isize::MAX as usize)
+        {
+            aperture::measure(width, height, |x, y| {
+                debug_assert!(x < width && y < height);
+                // SAFETY: plane zero is one byte per pixel. The scanner is
+                // bounded by the checked dimensions and the lock above.
+                unsafe { *base.add(y * pitch + x) }
+            })
+        } else {
+            Aperture::whole(width, height)
+        };
+        // SAFETY: matches the successful lock above. No pixel pointers escape.
+        unsafe {
+            CVPixelBufferUnlockBaseAddress(pixels, flags);
+        }
+        result
+    }
+
+    pub struct Capture {
+        handle: Option<NonNull<c_void>>,
+        aperture: Cell<Option<Aperture>>,
+    }
 
     impl Capture {
         pub fn start() -> Self {
-            Self(if available() {
+            let handle = if available() {
                 // SAFETY: takes sole ownership of a retained POPhoneWindow.
                 NonNull::new(unsafe { po_iphone_start() })
             } else {
                 None
-            })
+            };
+            Self {
+                handle,
+                aperture: Cell::default(),
+            }
         }
 
         pub fn poll(&self) -> (State, Option<Frame>) {
-            let Some(handle) = self.0 else {
+            let Some(handle) = self.handle else {
                 return (State::Unavailable, None);
             };
             let mut raw = 0;
@@ -77,11 +134,25 @@ mod mac {
                 8 => State::Ambiguous,
                 _ => State::Unavailable,
             };
+            if state != State::Streaming {
+                self.aperture.set(None);
+            }
+            let frame = frame.map(|pixels| {
+                let w = CVPixelBufferGetWidth(&pixels);
+                let h = CVPixelBufferGetHeight(&pixels);
+                let aperture = self
+                    .aperture
+                    .get()
+                    .filter(|a| a.source == (w, h))
+                    .unwrap_or_else(|| measure(&pixels, w, h));
+                self.aperture.set(Some(aperture));
+                Frame { pixels, aperture }
+            });
             (state, frame)
         }
 
         pub fn open_settings(&self) {
-            if self.0.is_some() {
+            if self.handle.is_some() {
                 unsafe { po_iphone_open_settings() }
             }
         }
@@ -96,7 +167,7 @@ mod mac {
 
     impl Drop for Capture {
         fn drop(&mut self) {
-            if let Some(handle) = self.0.take() {
+            if let Some(handle) = self.handle.take() {
                 // SAFETY: unique handle, balanced with po_iphone_start above.
                 unsafe { po_iphone_stop(handle.as_ptr()) }
             }
@@ -120,7 +191,10 @@ mod mac {
                 NonNull::from(&mut ptr),
             );
             assert_eq!(status, 0);
-            Frame::from_raw(NonNull::new(ptr).unwrap())
+            Frame {
+                pixels: CFRetained::from_raw(NonNull::new(ptr).unwrap()),
+                aperture: Aperture::whole(32, 64),
+            }
         }
     }
 }

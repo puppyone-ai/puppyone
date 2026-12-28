@@ -81,7 +81,13 @@ fn one_click_projects_the_first_frame_without_changing_the_workspace(cx: &mut Te
     let screen = cx.debug_bounds("inspector-tab-screen").unwrap();
     assert!(drawer_tab_fill(cx, phone).is_some());
     assert!(phone.bottom() <= resources.top() && resources.contains(&screen.center()));
-    assert!(screen.bottom() <= cx.debug_bounds("iphone-preview").unwrap().top());
+    let preview = cx.debug_bounds("iphone-preview").unwrap();
+    let panel = cx.debug_bounds("iphone-panel").unwrap();
+    assert!(screen.bottom() <= preview.top());
+    assert_eq!(preview.top() - panel.top(), px(4.));
+    assert_eq!(panel.bottom() - preview.bottom(), px(8.));
+    assert_eq!(preview.left() - panel.left(), px(8.));
+    assert_eq!(panel.right() - preview.right(), px(8.));
     for id in [
         "inspector-tab-files",
         "ade-files-nav-back",

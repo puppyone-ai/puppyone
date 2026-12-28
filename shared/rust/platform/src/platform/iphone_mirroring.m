@@ -123,6 +123,11 @@ API_AVAILABLE(macos(15.0))
 // as soon as the drawer closes, including during permission or launch.
 static __weak POPhoneWindow *owner API_AVAILABLE(macos(15.0));
 
+// The OS prompt belongs to the app, not to one drawer. Closing, reopening
+// or switching workspaces while macOS awaits consent must not ask again.
+// Only consume the prompt when it runs, never on a cancelled connection.
+static BOOL promptedForScreenAccess;
+
 @implementation POPhoneWindow
 - (void)clear {
     if (_pending) CVPixelBufferRelease(_pending);
@@ -373,7 +378,7 @@ static __weak POPhoneWindow *owner API_AVAILABLE(macos(15.0));
     if (![self hasAccess]) {
         if (_replacementDeadline) { [self stop:Interrupted]; return; }
         _state = Permission;
-        if (!_requestedAccess) {
+        if (!_requestedAccess && !promptedForScreenAccess) {
             _requestedAccess = YES;
             // Run the system prompt outside the GPUI event handler. Only an
             // explicit click to connect can reach this code.
@@ -381,7 +386,10 @@ static __weak POPhoneWindow *owner API_AVAILABLE(macos(15.0));
             dispatch_async(dispatch_get_main_queue(), ^{
                 POPhoneWindow *session = weakSelf;
                 if (session && !session.closed && session.state == Permission &&
-                    ![session hasAccess]) [session requestAccess];
+                    !promptedForScreenAccess && ![session hasAccess]) {
+                    promptedForScreenAccess = YES;
+                    [session requestAccess];
+                }
             });
         }
         return;
