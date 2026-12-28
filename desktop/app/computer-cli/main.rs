@@ -1,6 +1,12 @@
 //! Terminal client shipped beside Desktop. No Server bootstrap or incoming Server requests.
 mod account;
 mod commands;
+mod skill;
+
+const VERSION: &str = match option_env!("PUPPYONE_BUILD_VERSION") {
+    Some(version) if !version.is_empty() => version,
+    _ => env!("CARGO_PKG_VERSION"),
+};
 
 use commands::Action;
 use po_client::application::computers::remote_commands::Scope;
@@ -9,6 +15,9 @@ use std::io::{self, Write};
 
 const HELP: &str = "PuppyOne CLI
 
+  puppyone skill                           Print this build's Agent guide offline
+  puppyone skill install [--all]           Register the Skill for this user
+  puppyone skill uninstall                 Remove unchanged native entries
   puppyone login
   puppyone logout
   puppyone whoami [--json]
@@ -52,12 +61,17 @@ fn main() {
             0
         }
         Some(Action::Version) => {
-            println!(
-                "puppyone {}",
-                option_env!("PUPPYONE_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
-            );
+            println!("puppyone {VERSION}");
             0
         }
+        Some(Action::Skill) => i32::from(skill::guide(&mut io::stdout().lock(), VERSION).is_err()),
+        Some(Action::ManageSkill(mode)) => match skill::manage(mode) {
+            Ok(()) => 0,
+            Err(reason) => {
+                let _ = writeln!(io::stderr(), "puppyone skill: {reason}");
+                125
+            }
+        },
         Some(action) => match run(action) {
             Ok(code) => code as i32,
             Err(reason) => {

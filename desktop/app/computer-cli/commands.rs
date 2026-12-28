@@ -15,6 +15,8 @@ use std::io::{self, IsTerminal, Write};
 pub(super) enum Action<'a> {
     Help,
     Version,
+    Skill,
+    ManageSkill(super::skill::Mode),
     Login,
     Logout,
     Whoami {
@@ -50,6 +52,11 @@ impl<'a> Action<'a> {
         match first.as_str() {
             "help" | "-h" | "--help" if rest.is_empty() => Some(Self::Help),
             "-V" | "--version" if rest.is_empty() => Some(Self::Version),
+            "skill" if rest.is_empty() => Some(Self::Skill),
+            "skill" if matches!(rest, [flag] if flag == "--help" || flag == "-h") => {
+                Some(Self::Help)
+            }
+            "skill" => super::skill::Mode::parse(rest).map(Self::ManageSkill),
             "login" if rest.is_empty() => Some(Self::Login),
             "logout" if rest.is_empty() => Some(Self::Logout),
             "ls" => Some(Self::List { json: json(rest)? }),

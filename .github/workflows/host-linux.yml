@@ -25,6 +25,7 @@ on:
       - 'tests/regression/**/puppyone_stream/**'
       - 'tests/config/**'
       - 'client/**'
+      - 'desktop/app/computer-cli/**'
       - 'agent/**'
       - 'shared/rust/**'
       - 'vendor/**'
@@ -73,5 +74,5 @@ jobs:
             | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "puppyone-server"))')"
           gh release create "host-v${version}" --draft --target "${GITHUB_SHA}" \
             --title "PuppyOne Server ${version} (Linux)" \
-            --notes "Headless PuppyOne Server for cloud computers. Pin each build in the cloud image by its sha256." \
+            --notes "PuppyOne Server and native CLI for cloud computers. Pin each archive in the cloud image by its sha256." \
             puppyone-host-linux-*.tar.gz puppyone-host-linux-*.tar.gz.sha256

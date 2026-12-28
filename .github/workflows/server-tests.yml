@@ -55,10 +55,19 @@ jobs:
       # on a headless Debian image without personal screen capture libraries.
       - name: Build the cloud Server
         run: cargo build --locked --release -p puppyone-server --no-default-features --features agent-runtime,git,terminal
+      - name: Build the companion CLI without the Desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "puppyone-server"))')"
+          PUPPYONE_BUILD_VERSION="$version" cargo build --locked --release -p po-client --features headless-cli --bin puppyone-headless-cli
+          cp target/release/puppyone-headless-cli target/release/puppyone
+          target/release/puppyone skill | grep -Fx "[puppyone:skill] end of guide v$version"
+          ldd target/release/puppyone
       - name: Package
         run: |
           asset="puppyone-host-linux-${{ matrix.arch }}.tar.gz"
-          tar -czf "$asset" -C target/release puppyone-host
+          tar -czf "$asset" -C target/release puppyone-host puppyone
           sha256sum "$asset" | tee "$asset.sha256"
           # The image runs it on Debian 12: no newer glibc than bookworm's.
           ldd target/release/puppyone-host
