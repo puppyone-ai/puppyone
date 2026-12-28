@@ -23,7 +23,7 @@ export function nativePaths(platform = process.platform, env = process.env) {
 export function installedPaths(platform = process.platform, env = process.env) {
   if (platform === "darwin") {
     return ["PuppyOne.app", "PuppyOne Internal.app"].flatMap((app) =>
-      defaultApplicationDirectories().map((base) => path.join(base, app, "Contents/MacOS/puppyone")));
+      defaultApplicationDirectories().map((base) => path.posix.join(base, app, "Contents/MacOS/puppyone")));
   }
   if (platform === "win32") {
     const paths = [];

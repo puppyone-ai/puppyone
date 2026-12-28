@@ -20,6 +20,7 @@ vi.mock('@/features/ade/store/overview', () => ({ overviewEnabled: true }));
 
 const mocks = vi.hoisted(() => ({
   userId: 'u1',
+  signOut: vi.fn(),
   navigate: vi.fn(),
   switchOrg: vi.fn(),
   apiRaw: vi.fn(),
@@ -64,7 +65,7 @@ vi.mock('@/contexts/AccountProvider', () => ({
     },
     userId: mocks.userId,
     isAuthReady: true,
-    signOut: vi.fn(),
+    signOut: mocks.signOut,
   }),
 }));
 vi.mock('@/contexts/OrganizationContext', () => ({
@@ -284,6 +285,14 @@ afterEach(() => {
 });
 
 describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)', () => {
+  it('keeps Sign out addressable by its label and describes which account will sign out', async () => {
+    const { container } = render(<AdeWorkspaceShell initialView="home" />);
+    await screen.findByText('Chat A1');
+    fireEvent.click(container.querySelector('.ade-account-footer-btn')!);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out', description: 'u1@puppyone.ai' }));
+    expect(mocks.signOut).toHaveBeenCalledOnce();
+  });
+
   it('switches Home spaces only from the footer and keeps duplicate machine names distinguishable on hover', async () => {
     resetWorkspacePreferencesForTests();
     mocks.projectsByOrg['org-x'] = [PROJ_A];

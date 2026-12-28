@@ -162,6 +162,23 @@ describe("macOS internal release workflow", () => {
     }
   });
 
+  it("keeps all three rehearsal builds reachable after the publish-only preflight is skipped", () => {
+    const workflow = readFileSync(
+      new URL("../../../../.github/workflows/desktop-internal-build.yml", import.meta.url), "utf8",
+    ).replaceAll("\r\n", "\n");
+    const jobs = new Map([...workflow.matchAll(/^  ([\w-]+):\n((?:    .*\n|\n)+)/gm)]
+      .map(([, name, body]) => [name, body]));
+    for (const name of ["mac-app", "mac-sdk", "win-app", "win-sdk", "build-linux", "resolve", "build", "build-windows"]) {
+      const job = jobs.get(name);
+      const deps = job.match(/^    needs: (.+)$/m)[1].replace(/[\[\]]/g, "").split(", ");
+      const required = deps.map(id => "needs." + id + ".result == 'success'");
+      expect(job).toContain("    if: ${{ !cancelled() && " + required.join(" && ") + " }}\n");
+    }
+    for (const name of ["staging-preflight", "live", "attest", "publish", "publish-windows", "publish-linux", "promotion-ready"]) {
+      expect(jobs.get(name).match(/^    if: (.+)$/m)[1]).toContain("inputs.publish_release");
+    }
+  });
+
   it("builds once and delegates atomic publication", () => {
     const workflow = readFileSync(
       new URL("../../../../.github/workflows/desktop-internal-build.yml", import.meta.url),

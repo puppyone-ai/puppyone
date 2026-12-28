@@ -9,7 +9,9 @@ use core::prelude::v1::test;
 
 /// Click the actual setting, scrolling the parent list when needed.
 pub(super) fn click_appearance(cx: &mut VisualTestContext, id: &'static str) {
-    let viewport = cx.update(|w, _| w.viewport_size());
+    // The centered settings dialog can be shorter than the window. Offscreen
+    // controls still have layout bounds, but the dialog clips their hit targets.
+    let viewport = cx.debug_bounds("settings-content-viewport").expect("settings content");
     for _ in 0..8 {
         let bounds = cx.update(|w, _| {
             gpui_kit::base::test_support::snapshots(w)
@@ -18,13 +20,13 @@ pub(super) fn click_appearance(cx: &mut VisualTestContext, id: &'static str) {
                 .unwrap_or_else(|| panic!("missing {id}"))
                 .bounds()
         });
-        if bounds.bottom() <= viewport.height - px(32.) {
+        if viewport.contains(&bounds.center()) {
             cx.simulate_click(bounds.center(), Modifiers::none());
             cx.run_until_parked();
             draw(cx);
             return;
         }
-        wheel_down(cx, point(viewport.width / 2., viewport.height / 2.));
+        wheel_down(cx, viewport.center());
         cx.run_until_parked();
         draw(cx);
     }

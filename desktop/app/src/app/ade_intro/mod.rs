@@ -2,7 +2,7 @@
 //! does not follow the selected machine, draft, project or chat history.
 mod board;
 mod wire;
-pub(super) use board::handle_message;
+pub(super) use board::{Draft, handle_message};
 
 use super::{
     Shell,

@@ -83,12 +83,12 @@ enum Message {
 }
 
 #[derive(Deserialize)]
-struct Draft {
-    shape: String,
-    color: String,
-    name: String,
-    emails: Vec<String>,
-    workspace: Option<String>,
+pub(in crate::app) struct Draft {
+    pub(in crate::app) shape: String,
+    pub(in crate::app) color: String,
+    pub(in crate::app) name: String,
+    pub(in crate::app) emails: Vec<String>,
+    pub(in crate::app) workspace: Option<String>,
 }
 
 // Only IDs with a bundled mark may cross this bridge. Never accept a URL,
@@ -296,17 +296,10 @@ pub(in crate::app) fn handle_message(
             }
             owner.finish_intro(w, cx);
             owner.open_new_cloud_machine(w, cx);
-            owner.agent.new_machine.update(cx, |m, cx| {
-                m.prefill_intro(
-                    &d.shape,
-                    &d.color,
-                    &d.name,
-                    &d.emails,
-                    d.workspace.as_deref(),
-                    w,
-                    cx,
-                )
-            });
+            owner
+                .agent
+                .new_machine
+                .update(cx, |m, cx| m.prefill_intro(&d, w, cx));
         }
         Message::Ready => {
             if cfg!(debug_assertions) {
@@ -426,7 +419,7 @@ fn intro_install(id: &str, board: Entity<WebFrame>, w: &mut Window, cx: &mut Con
     let weak = board.downgrade();
     cx.spawn(async move |_, cx| {
         let result = task.await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             if let Some(board) = weak.upgrade() {
                 match result {
                     Ok(()) => reply(&board, "installing", None, cx),

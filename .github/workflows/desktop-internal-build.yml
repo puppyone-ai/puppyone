@@ -93,8 +93,11 @@ jobs:
             echo "### Rehearsal only — no publication or Stable promotion" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+  # Rehearsals skip staging-preflight. GitHub's implicit success() also checks
+  # skipped ancestors, so require each direct dependency explicitly through packaging.
   mac-app:
     needs: freeze
+    if: ${{ !cancelled() && needs.freeze.result == 'success' }}
     uses: ./.github/workflows/desktop-compile-component.yml
     with:
       channel: internal
@@ -104,6 +107,7 @@ jobs:
       built_at: ${{ needs.freeze.outputs.built_at }}
   mac-sdk:
     needs: freeze
+    if: ${{ !cancelled() && needs.freeze.result == 'success' }}
     uses: ./.github/workflows/desktop-compile-component.yml
     with:
       channel: internal
@@ -113,6 +117,7 @@ jobs:
       built_at: ${{ needs.freeze.outputs.built_at }}
   win-app:
     needs: freeze
+    if: ${{ !cancelled() && needs.freeze.result == 'success' }}
     uses: ./.github/workflows/desktop-compile-component.yml
     with:
       channel: internal
@@ -122,6 +127,7 @@ jobs:
       built_at: ${{ needs.freeze.outputs.built_at }}
   win-sdk:
     needs: freeze
+    if: ${{ !cancelled() && needs.freeze.result == 'success' }}
     uses: ./.github/workflows/desktop-compile-component.yml
     with:
       channel: internal
@@ -132,6 +138,7 @@ jobs:
 
   build-linux:
     needs: freeze
+    if: ${{ !cancelled() && needs.freeze.result == 'success' }}
     uses: ./.github/workflows/desktop-linux-build.yml
     with:
       channel: internal
@@ -152,6 +159,7 @@ jobs:
   resolve:
     name: Verify pinned acceptance after component compilation
     needs: [freeze, mac-app, mac-sdk]
+    if: ${{ !cancelled() && needs.freeze.result == 'success' && needs.mac-app.result == 'success' && needs.mac-sdk.result == 'success' }}
     # Let Actions queue this read-only job behind the pinned desktop CI.
     # Publication jobs never participate in candidate cancellation.
     concurrency:
@@ -219,6 +227,7 @@ jobs:
   build:
     name: Build ad-hoc macOS release once
     needs: [resolve, mac-app, mac-sdk]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.mac-app.result == 'success' && needs.mac-sdk.result == 'success' }}
     runs-on: macos-15
     # Verify the full candidate receipt and exercise the packaged artifacts.
     timeout-minutes: 240
@@ -498,6 +507,7 @@ jobs:
   build-windows:
     name: Build unsigned Windows x64 Rust release once
     needs: [freeze, win-app, win-sdk]
+    if: ${{ !cancelled() && needs.freeze.result == 'success' && needs.win-app.result == 'success' && needs.win-sdk.result == 'success' }}
     runs-on: windows-2025
     timeout-minutes: 120
     permissions:
@@ -881,3 +891,11 @@ jobs:
         run: |
           [[ -n "$MAC_TAG" && "$MAC_TAG" == "$WINDOWS_TAG" && "$MAC_TAG" == "$LINUX_TAG" ]]
           echo "### $MAC_TAG · $GITHUB_SHA · all three installations, live checks and distribution passed" >> "$GITHUB_STEP_SUMMARY"
+
+  testflight:
+    needs: [build, promotion-ready]
+    if: inputs.publish_release && vars.IOS_TESTFLIGHT_ENABLED == 'true'
+    uses: ./.github/workflows/ios-testflight.yml
+    with:
+      channel: internal
+      internal_tag: ${{ needs.build.outputs.release_tag }}

@@ -691,11 +691,7 @@ impl NewCloudMachine {
     /// Sharing still goes through the native access review.
     pub(in crate::app) fn prefill_intro(
         &mut self,
-        shape: &str,
-        color: &str,
-        name: &str,
-        emails: &[String],
-        workspace: Option<&str>,
+        draft: &crate::app::ade_intro::Draft,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -705,25 +701,27 @@ impl NewCloudMachine {
         if !matches!(sheet.phase, Phase::Pick) {
             return;
         }
-        if let Some(shape) = ComputerShape::parse_id(shape)
+        if let Some(shape) = ComputerShape::parse_id(&draft.shape)
             && ComputerShape::CLOUD_PICKER_ORDER.contains(&shape)
         {
             sheet.shape = shape;
         }
-        if let Ok(color) = u32::from_str_radix(color, 16)
+        if let Ok(color) = u32::from_str_radix(&draft.color, 16)
             && po_client::application::computers::identity::COMPUTER_COLORS.contains(&color)
         {
             sheet.color = color;
         }
-        let name = name.trim();
+        let name = draft.name.trim();
         if !name.is_empty() && name.chars().count() <= 24 {
             sheet.name_input.update(cx, |i, cx| i.set_text(name, cx));
             sheet.named = true;
         }
-        if !emails.is_empty() && emails.len() <= 3 {
-            sheet.invite_input.update(cx, |i, cx| i.set_text(&emails.join(", "), cx));
+        if !draft.emails.is_empty() && draft.emails.len() <= 3 {
+            sheet
+                .invite_input
+                .update(cx, |i, cx| i.set_text(draft.emails.join(", "), cx));
             self.open_access(window, cx);
-        } else if workspace.is_some() && sheet.organization_id.as_deref() == workspace {
+        } else if draft.workspace.is_some() && sheet.organization_id == draft.workspace {
             self.submit(window, cx);
         }
         cx.notify();
