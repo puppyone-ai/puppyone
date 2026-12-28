@@ -1962,6 +1962,14 @@ impl Shell {
                 self.sync_remote_sessions(device_id.clone(), cx);
                 return;
             }
+            AgentSidebarEvent::DeleteCloudComputer { management, name } => {
+                return self.confirm_delete_cloud_computer(
+                    management.clone(),
+                    name.clone(),
+                    window,
+                    cx,
+                );
+            }
             AgentSidebarEvent::RefreshCloudCatalog => {
                 self.refresh_cloud_catalog(true, cx);
             }

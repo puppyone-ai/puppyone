@@ -197,7 +197,8 @@ export interface CloudMachineCatalogItem {
   description?: string | null;
   visibility?: 'private' | 'org';
   updatedAt?: string;
-  canDelete: boolean;
+  /** Null means the directory did not supply a usable capability list. */
+  canDelete: boolean | null;
   canManage: boolean;
   /** `content.write`: files on this computer can be edited and saved. */
   canWrite: boolean;

@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
       description: '',
       visibility: 'private',
       updated_at: '2026-12-05T10:00:00Z',
-      permissions: ['project.read', 'project.write', 'project.settings.manage', 'project.delete'],
+      capabilities: ['project.read', 'content.write', 'project.settings.manage', 'project.delete'],
     },
     {
       id: 'proj-beta',
@@ -35,7 +35,7 @@ const mocks = vi.hoisted(() => ({
       description: '',
       visibility: 'private',
       updated_at: '2026-12-04T10:00:00Z',
-      permissions: ['project.read', 'project.write', 'project.settings.manage', 'project.delete'],
+      capabilities: ['project.read', 'content.write', 'project.settings.manage', 'project.delete'],
     },
   ],
 }));
@@ -174,6 +174,7 @@ describe('ADE sidebar layouts follow the desktop', () => {
     fireEvent.click(more);
     expect(more.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('menuitem', { name: 'Open screen' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('menuitem', { name: 'Delete computer…' }).hasAttribute('disabled')).toBe(false);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(more.getAttribute('aria-expanded')).toBe('false');
     expect(within(header).getByRole('button', { name: 'New chat' })).toBeTruthy();

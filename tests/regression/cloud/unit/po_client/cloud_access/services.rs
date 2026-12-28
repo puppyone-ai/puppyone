@@ -62,8 +62,35 @@ fn identifiers_never_reach_a_path_unescaped() {
 struct Recorded(std::sync::Mutex<Vec<ApiRequest>>, Value);
 impl Transport for Recorded {
     fn request(&self, request: ApiRequest) -> Result<Value> {
+        let deleted = request.method == Method::DELETE && request.path == "/projects/p";
         self.0.lock().unwrap().push(request);
+        if deleted {
+            return Ok(json!({"data": {
+                "project_id": "p", "deletion_job_id": "job", "status": "pending"
+            }}));
+        }
         Ok(self.1.clone())
+    }
+}
+
+#[test]
+fn project_deletion_accepts_only_a_matching_job_or_empty_success() {
+    for status in ["pending", "running", "completed"] {
+        let receipt = json!({"project_id": "p", "deletion_job_id": "job", "status": status});
+        assert_eq!(client(receipt).delete_project("p"), Ok(()));
+    }
+    assert_eq!(client(json!({"data": null})).delete_project("p"), Ok(()));
+    for receipt in [
+        json!({"project_id": "other", "status": "pending"}),
+        json!({"project_id": "p", "status": "failed"}),
+        json!({"project_id": "p", "status": "unknown"}),
+        json!({"project_id": "p"}),
+        json!({}),
+    ] {
+        assert_eq!(
+            client(json!({"data": receipt})).delete_project("p"),
+            Err(Error::Unknown)
+        );
     }
 }
 
@@ -367,9 +394,12 @@ fn fixture_cleanup_rejects_unbound_or_foreign_devices() {
         );
     }
     assert!(
-        client(json!({"personal_agent": null}))
-            .remove_test_project("p")
-            .is_ok()
+        Client::new(Arc::new(Recorded(
+            Default::default(),
+            json!({"personal_agent": null}),
+        )))
+        .remove_test_project("p")
+        .is_ok()
     );
 }
 

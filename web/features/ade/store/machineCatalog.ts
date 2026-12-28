@@ -1,6 +1,17 @@
 import type { OrganizationInfo } from '@/client/application/projects/organizations';
-import { projectAllows, type ProjectInfo } from '@/client/application/projects/catalog';
+import { hasProjectCapabilities, projectAllows, type ProjectInfo } from '@/client/application/projects/catalog';
 import type { AdeCreatingMachine, CloudMachineCatalogItem } from '../types';
+
+/** A cached computer is still useful for display after a directory outage.
+ * Only the current listing can authorize a destructive action. */
+export function deleteBlocker(machine: CloudMachineCatalogItem, catalog: {
+  machinesError: string | null; discoveryFailed: boolean; machinesLoading: boolean;
+}) {
+  if (catalog.machinesError || catalog.discoveryFailed) return 'sb.permissionsUnavailable';
+  if (catalog.machinesLoading) return 'sb.checkingPermissions';
+  if (machine.canDelete == null) return 'sb.permissionsUnavailable';
+  return machine.canDelete ? null : 'sb.deleteDenied';
+}
 
 export function spaceDisplayName(org: OrganizationInfo, personalLabel: string): string {
   // The default organization is a navigation preference, not ownership.
@@ -24,7 +35,8 @@ export function matchesComputer(row: ProjectInfo, organizationId?: string): row 
 
 export function authorizedComputers(rows: readonly ProjectInfo[], orgs: readonly OrganizationInfo[]) {
   const memberships = new Set(orgs.map(o => o.id));
-  const grants = (row: ProjectInfo) => JSON.stringify([...new Set(row.capabilities ?? [])].sort());
+  const grants = (row: ProjectInfo) => hasProjectCapabilities(row)
+    ? JSON.stringify([...new Set(row.capabilities)].sort()) : null;
   const byId = new Map<string, OwnedComputer | null>();
   for (const row of rows) {
     const prior = byId.get(row.id);
@@ -86,7 +98,7 @@ export function buildMachineCatalog({
         description: project.description,
         visibility: project.visibility,
         updatedAt: project.updated_at,
-        canDelete: projectAllows(project, 'project.delete'),
+        canDelete: hasProjectCapabilities(project) ? projectAllows(project, 'project.delete') : null,
         canManage: projectAllows(project, 'project.settings.manage'),
         canWrite: projectAllows(project, 'content.write'),
         canRun: projectAllows(project, 'agent.run'),

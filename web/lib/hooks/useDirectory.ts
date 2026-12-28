@@ -51,6 +51,15 @@ export function useProjectMutations() {
       void mutate('orphan-tables').catch(() => {});
       return mutate(key);
     },
+    async removeProjectCache(org: string, projectId: string) {
+      const key = projectListKey(org, userId);
+      if (!key) return;
+      return mutate<ProjectInfo[] | RejectedDirectory>(
+        key, current => Array.isArray(current)
+          ? current.filter(row => row.id !== projectId || row.org_id !== org)
+          : current,
+      );
+    },
     async upsertProjectCache(org: string, project: ProjectInfo) {
       const key = projectListKey(org, userId);
       if (!key || project.org_id !== org) return;

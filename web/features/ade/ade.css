@@ -4857,19 +4857,22 @@ button[aria-expanded='true'] > .ade-space-chevron {
   cursor: default;
 }
 
-.ade-settings-danger-btn:hover {
+.ade-settings-danger-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--po-danger) 10%, transparent);
 }
 
-.ade-settings-danger-confirm {
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--po-danger) 30%, transparent);
-  background: color-mix(in srgb, var(--po-danger) 6%, transparent);
-  font-size: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.ade-settings-danger-btn:disabled,
+.ade-delete-computer:disabled {
+  color: var(--po-text-subtle);
+  opacity: 1;
+}
+
+.ade-delete-hint {
+  margin: -2px 8px 6px 30px;
+  color: var(--po-text-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: normal;
 }
 
 .ade-subview-header {
@@ -5621,6 +5624,7 @@ button[aria-expanded='true'] > .ade-space-chevron {
 }
 
 .ade-confirm-desc {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 13px;
   line-height: 1.5;
