@@ -73,6 +73,11 @@ class TestFlightTest(unittest.TestCase):
                 (widget / 'Info.plist').write_bytes(plistlib.dumps({**info, key: value}))
                 with self.assertRaisesRegex(ValueError, key):
                     ios.verify_archive(archive, '0.7.2', '75.0.1', 'internal')
+            (widget / 'Info.plist').write_bytes(plistlib.dumps(info))
+            manifest = app / 'PrivacyInfo.xcprivacy'
+            manifest.write_bytes(manifest.read_bytes().replace(b'C617.1', b''))
+            with self.assertRaisesRegex(ValueError, 'FileTimestamp'):
+                ios.verify_archive(archive, '0.7.2', '75.0.1', 'internal')
 
     def test_unsigned_archive_never_exports(self):
         with patch.object(ios.subprocess, 'run') as run, patch.object(ios, 'verify_archive') as verify:

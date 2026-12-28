@@ -77,10 +77,12 @@ def verify_archive(archive, version, build, channel):
     if json.loads((app / 'desktop-cloud.json').read_text()) != identity.cloud_configuration(api, web):
         raise ValueError('Archived cloud endpoints do not match the release channel')
     privacy = plistlib.loads((app / 'PrivacyInfo.xcprivacy').read_bytes())
-    if not any(entry.get('NSPrivacyAccessedAPIType') == 'NSPrivacyAccessedAPICategoryUserDefaults'
-               and 'CA92.1' in entry.get('NSPrivacyAccessedAPITypeReasons', [])
-               for entry in privacy.get('NSPrivacyAccessedAPITypes', [])):
-        raise ValueError('Missing UserDefaults privacy declaration')
+    # App preferences and metadata for drafts and state in the app container.
+    for category, reason in [('UserDefaults', 'CA92.1'), ('FileTimestamp', 'C617.1')]:
+        if not any(entry.get('NSPrivacyAccessedAPIType') == 'NSPrivacyAccessedAPICategory' + category
+                   and reason in entry.get('NSPrivacyAccessedAPITypeReasons', [])
+                   for entry in privacy.get('NSPrivacyAccessedAPITypes', [])):
+            raise ValueError(f'Missing {category} privacy declaration')
 
 
 def build_archive(output, version, build, channel, team='', auth=()):
