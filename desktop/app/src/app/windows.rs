@@ -155,7 +155,7 @@ pub(super) fn register(window: &Window, cx: &mut Context<Shell>) {
     registry.windows.push((handle, shell));
     if crate::platform::iphone::take_resume(phone_scope, cx) {
         cx.defer_in(window, |s, window, cx| {
-            if !s.is_agent_view(cx) || s.modal(cx) {
+            if !s.is_agent_view(cx) || s.modal(cx) || !s.sidebar.read(cx).supports_local_phone(cx) {
                 return;
             }
             s.enter_computer(&super::sessions::Machine::Local, window, cx);
@@ -300,6 +300,10 @@ pub fn cancel_quit(cx: &mut App) {
 }
 
 // Keep the regular unsaved-document and running-task close barriers.
+pub(crate) fn phone_enabled(cx: &App) -> bool {
+    preferences(cx).is_some_and(|p| crate::features::flags::iphone_mirroring_enabled(&p, cx))
+}
+
 fn phone_scope(cx: &App) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
@@ -316,7 +320,10 @@ pub(super) fn restart_for_phone(cx: &mut App) {
 }
 
 pub fn finish_phone_restart(cx: &mut App) -> bool {
-    if quitting(cx) && let Some(scope) = cx.global_mut::<Registry>().phone_restart.take() {
+    if quitting(cx)
+        && let Some(scope) = cx.global_mut::<Registry>().phone_restart.take()
+        && phone_enabled(cx)
+    {
         crate::platform::iphone::resume_after_restart(scope);
         cx.restart();
         return true;

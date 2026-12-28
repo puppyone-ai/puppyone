@@ -1459,6 +1459,7 @@
   "settings.appearance.style.sidebar": "サイドバー",
   "settings.appearance.style.sidebarOnly": "サイドバーのみ",
   "settings.appearance.style.title": "スタイル",
+  "settings.experimental.iphoneMirroring.title": "iPhoneミラーリング",
   "settings.experimental.sidebarComputers.title": "サイドバーにコンピュータとチャットをまとめて表示",
   "settings.experimental.replayOnboarding": "オンボーディングを再生",
   "settings.experimental.groups.leftSidebar": "左サイドバー機能",

@@ -1459,6 +1459,7 @@
   "settings.appearance.style.sidebar": "Barra lateral",
   "settings.appearance.style.sidebarOnly": "Só barra lateral",
   "settings.appearance.style.title": "Estilo",
+  "settings.experimental.iphoneMirroring.title": "Espelhamento do iPhone",
   "settings.experimental.sidebarComputers.title": "Mostrar computadores e conversas juntos na barra lateral",
   "settings.experimental.replayOnboarding": "Rever a introdução",
   "settings.experimental.groups.leftSidebar": "Recursos da barra lateral esquerda",

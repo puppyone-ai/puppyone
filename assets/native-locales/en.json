@@ -1459,6 +1459,7 @@
   "settings.appearance.style.sidebar": "Sidebar",
   "settings.appearance.style.sidebarOnly": "Sidebar only",
   "settings.appearance.style.title": "Style",
+  "settings.experimental.iphoneMirroring.title": "iPhone Mirroring",
   "settings.experimental.sidebarComputers.title": "Show computers and chats together in the sidebar",
   "settings.experimental.replayOnboarding": "Replay onboarding",
   "settings.experimental.groups.leftSidebar": "Left Sidebar Features",

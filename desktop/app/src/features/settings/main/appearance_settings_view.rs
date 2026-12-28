@@ -6,7 +6,7 @@ use super::super::{
 };
 use super::Page;
 use crate::{
-    features::{sub_theme_catalog, ui_templates},
+    features::{flags, sub_theme_catalog, ui_templates},
     localization::t as tr,
     theme::{self, Theme},
     ui::appearance::ActiveAppearance,
@@ -181,6 +181,14 @@ impl SettingsWorkspaceSurface {
                             state.experimental.sidebar_computers,
                             |p, on| p.experimental.sidebar_computers = on,
                         ))
+                        .children(flags::iphone_mirroring_available(cx).then(|| {
+                            self.appearance_switch(
+                                "iphoneMirroring",
+                                tr("settings.experimental.iphoneMirroring.title").into(),
+                                state.experimental.iphone_mirroring,
+                                |p, on| p.experimental.iphone_mirroring = on,
+                            )
+                        }))
                         .child(
                             h_flex().px(px(10.)).child(
                                 Button::new("replay-onboarding")

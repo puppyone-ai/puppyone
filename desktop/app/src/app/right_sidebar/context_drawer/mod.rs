@@ -162,6 +162,7 @@ impl ContextDrawer {
         cx.observe(&context.computer_tools, |_, _, cx| cx.notify())
             .detach();
         cx.observe(&preferences, |s, _, cx| {
+            s.reconcile_phone(cx);
             s.sync_skin(cx);
             cx.notify();
         })

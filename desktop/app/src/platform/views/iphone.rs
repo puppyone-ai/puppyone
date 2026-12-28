@@ -9,6 +9,11 @@ pub(crate) fn available() -> bool {
     !cfg!(test) && native::available()
 }
 
+#[cfg(test)]
+pub(crate) struct TestPhone(pub State, pub Option<Frame>);
+#[cfg(test)]
+impl gpui::Global for TestPhone {}
+
 // Startup only observes. Entering the phone always checks the live process
 // again, even when the previous snapshot reported both grants.
 #[cfg(test)]

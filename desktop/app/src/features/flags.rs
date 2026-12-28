@@ -107,6 +107,19 @@ pub fn close_personal_computers_rollout(cx: &mut App) {
     cx.set_global(ComputersRollout(false));
 }
 
+/// The settings switch is visible only where local mirroring is supported.
+pub(crate) fn iphone_mirroring_available(_cx: &App) -> bool {
+    #[cfg(test)]
+    if _cx.has_global::<crate::platform::iphone::TestPhone>() {
+        return true;
+    }
+    crate::platform::iphone::available()
+}
+
+pub(crate) fn iphone_mirroring_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
+    preferences.read(cx).state.experimental.iphone_mirroring && iphone_mirroring_available(cx)
+}
+
 /// The device home and its keyboard routes follow the same window preference.
 pub(crate) fn ade_overview_enabled(preferences: &Entity<PreferencesStore>, cx: &App) -> bool {
     #[cfg(any(test, feature = "dev-capture"))]

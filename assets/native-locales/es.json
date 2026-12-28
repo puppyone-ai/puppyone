@@ -1459,6 +1459,7 @@
   "settings.appearance.style.sidebar": "Barra lateral",
   "settings.appearance.style.sidebarOnly": "Solo barra lateral",
   "settings.appearance.style.title": "Estilo",
+  "settings.experimental.iphoneMirroring.title": "Duplicación del iPhone",
   "settings.experimental.sidebarComputers.title": "Mostrar equipos y chats juntos en la barra lateral",
   "settings.experimental.replayOnboarding": "Volver a ver la introducción",
   "settings.experimental.groups.leftSidebar": "Funciones de la barra lateral izquierda",

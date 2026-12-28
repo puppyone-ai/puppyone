@@ -1459,6 +1459,7 @@
   "settings.appearance.style.sidebar": "Barre latérale",
   "settings.appearance.style.sidebarOnly": "Barre latérale seule",
   "settings.appearance.style.title": "Style",
+  "settings.experimental.iphoneMirroring.title": "Recopie de l’iPhone",
   "settings.experimental.sidebarComputers.title": "Afficher les ordinateurs et les discussions dans la barre latérale",
   "settings.experimental.replayOnboarding": "Revoir la présentation",
   "settings.experimental.groups.leftSidebar": "Fonctions de la barre latérale gauche",

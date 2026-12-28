@@ -237,6 +237,8 @@ pub enum HomeSpaceLayout {
 pub struct Experimental {
     /// Show a device home and list computers inline with the active computer's chats.
     pub sidebar_computers: bool,
+    /// Opt in to local iPhone Mirroring and its startup permission check.
+    pub iphone_mirroring: bool,
     pub always_show_onboarding_coachmarks: bool,
     pub editor_tabs_in_header: bool,
     /// Native only: no Header bar in a project window. The place and the
@@ -291,6 +293,7 @@ impl Default for Experimental {
     fn default() -> Self {
         Self {
             sidebar_computers: false,
+            iphone_mirroring: false,
             always_show_onboarding_coachmarks: false,
             editor_tabs_in_header: false,
             hidden_header: true,

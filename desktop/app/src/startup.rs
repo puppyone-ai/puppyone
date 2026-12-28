@@ -180,9 +180,6 @@ pub(crate) fn run() {
         let _ = open_tx.try_send(urls);
     });
     application.run(move |cx: &mut App| {
-        if !isolated {
-            platform::iphone::preflight(cx);
-        }
         if developer && std::env::var_os("PUPPYONE_NATIVE_READY").is_some() {
             let (commands, parent) = async_channel::bounded(4);
             std::thread::spawn(move || {
@@ -304,6 +301,10 @@ pub(crate) fn run() {
             && !cfg!(test) && !isolated && !background && !launched_by_cli
             && app::background::install(cx)
             && std::env::args_os().skip(1).any(|arg| arg == crate::platform::conventions::BACKGROUND_ARGUMENT);
+        // The regular GUI launch has now loaded its shared preferences.
+        if !isolated && !background && app::windows::phone_enabled(cx) {
+            platform::iphone::preflight(cx);
+        }
         // Captures paint a development build's analytics state without files.
         #[cfg(feature = "dev-capture")]
         if background {

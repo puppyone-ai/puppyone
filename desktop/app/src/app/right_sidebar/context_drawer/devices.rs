@@ -3,6 +3,7 @@
 use super::{ContextDrawer, ContextDrawerEvent, ResolvedComputer};
 use crate::{
     app::{cloud_authority, sessions::Machine},
+    features::flags::iphone_mirroring_enabled,
     localization::t as tr,
     theme::{self, visuals},
     ui::{
@@ -60,7 +61,7 @@ impl Devices {
 
 impl ContextDrawer {
     pub(in crate::app::right_sidebar) fn has_phone(&self, cx: &App) -> bool {
-        self.devices.added(cx)
+        iphone_mirroring_enabled(&self.preferences, cx) && self.devices.added(cx)
     }
 
     pub(in crate::app::right_sidebar) fn showing_phone(&self) -> bool {
@@ -93,7 +94,7 @@ impl ContextDrawer {
 
     /// The wall can link to the local phone without starting a preview.
     pub(in crate::app::right_sidebar) fn supports_local_phone(&self, cx: &App) -> bool {
-        self.agent_shell && self.two_rows(cx) && iphone::available(cx)
+        self.agent_shell && iphone_mirroring_enabled(&self.preferences, cx) && self.two_rows(cx)
     }
 
     pub(in crate::app::right_sidebar) fn phone_offered(&self, cx: &App) -> bool {
@@ -125,7 +126,8 @@ impl ContextDrawer {
 
     pub(in crate::app::right_sidebar) fn reconcile_phone(&mut self, cx: &mut Context<Self>) {
         let forget = (self.devices.added || self.showing_phone())
-            && self.devices.authority != cloud_authority::account_key(cx);
+            && (!iphone_mirroring_enabled(&self.preferences, cx)
+                || self.devices.authority != cloud_authority::account_key(cx));
         if forget
             || (self.showing_phone()
                 && (!self.phone_offered(cx) || !self.panes.read(cx).right().open))

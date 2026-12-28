@@ -19,13 +19,6 @@ mod files_shell;
 mod navigation;
 
 pub(in crate::app) use context_drawer::ActiveComputerBadge;
-#[cfg(test)]
-pub(in crate::app) struct TestPhone(
-    pub(crate) crate::platform::iphone::State,
-    pub(crate) Option<crate::platform::iphone::Frame>,
-);
-#[cfg(test)]
-impl Global for TestPhone {}
 pub(in crate::app) use files_browser::{FilesBrowser, file_control, grid_row};
 
 use super::{context::ContextHandles, panes::PaneLayout};

@@ -1459,6 +1459,7 @@
   "settings.appearance.style.sidebar": "侧栏",
   "settings.appearance.style.sidebarOnly": "仅侧栏",
   "settings.appearance.style.title": "风格",
+  "settings.experimental.iphoneMirroring.title": "iPhone 镜像",
   "settings.experimental.sidebarComputers.title": "在侧边栏中显示电脑和对话",
   "settings.experimental.replayOnboarding": "重播新手引导",
   "settings.experimental.groups.leftSidebar": "左侧栏功能",

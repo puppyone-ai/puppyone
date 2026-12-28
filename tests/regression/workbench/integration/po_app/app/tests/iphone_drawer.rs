@@ -1,11 +1,21 @@
 //! Exercise the actual GPUI controls without opening an app, pairing or asking
 //! for screen recording permission. No real desktop or phone frames are read.
 use super::*;
-use crate::app::right_sidebar::TestPhone;
+use crate::platform::iphone::TestPhone;
 use crate::platform::iphone_mirroring::{State, fixture_frame};
 
 fn sample(state: State) -> TestPhone {
     TestPhone(state, (state == State::Streaming).then(fixture_frame))
+}
+
+fn set_mirroring(view: &Entity<Shell>, cx: &mut VisualTestContext, enabled: bool) {
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.iphone_mirroring = enabled, cx)
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
 }
 
 fn setup_phone(cx: &mut TestAppContext, state: State) -> (Entity<Shell>, &mut VisualTestContext) {
@@ -14,6 +24,7 @@ fn setup_phone(cx: &mut TestAppContext, state: State) -> (Entity<Shell>, &mut Vi
         cx.set_reduce_motion(true);
         cx.set_global(sample(state));
     });
+    set_mirroring(&view, cx, true);
     command(&view, cx, Command::ToggleFiles);
     draw(cx);
     let device = cx.debug_bounds("inspector-drawer-header").unwrap();
@@ -67,6 +78,52 @@ fn assert_local(view: &Entity<Shell>, cx: &mut VisualTestContext, remembered: bo
         let screen = s.cloud.read(cx).screen.read(cx);
         assert!(screen.bound_machine().is_none() && !screen.has_live_frame());
     });
+}
+
+#[gpui::test]
+fn appearance_opt_in_controls_the_drawer_and_forgets_live_phones(cx: &mut TestAppContext) {
+    use crate::features::settings::Page;
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        cx.set_global(sample(State::Streaming));
+    });
+    cx.simulate_resize(size(px(1440.), px(960.)));
+    command(&view, cx, Command::ToggleFiles);
+    draw(cx);
+    for enabled in [true, false] {
+        assert_eq!(cx.debug_bounds("iphone-preview").is_some(), !enabled);
+        assert!(cx.debug_bounds("inspector-device-connect").is_none());
+        view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        let selector = "experimental-switch-iphoneMirroring";
+        if cx.debug_bounds(selector).is_none() {
+            super::super::appearance_settings::click_appearance(cx, "advanced-style-tools");
+        }
+        let switch = sidebar_setting(cx, selector);
+        cx.simulate_click(switch.center(), Modifiers::none());
+        cx.run_until_parked();
+        command(&view, cx, Command::Escape);
+        cx.run_until_parked();
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("inspector-device-connect").is_some(),
+            enabled
+        );
+        assert!(cx.debug_bounds("inspector-device-iphone").is_none());
+        assert!(cx.debug_bounds("iphone-panel").is_none());
+        assert!(cx.debug_bounds("inspector-tab-files").is_some());
+        assert_local(&view, cx, false);
+        if enabled {
+            click_drawer_control(cx, "inspector-device-connect");
+            assert_local(&view, cx, true);
+        }
+    }
+    set_mirroring(&view, cx, true);
+    assert!(cx.debug_bounds("inspector-device-connect").is_some());
+    assert!(cx.debug_bounds("inspector-device-iphone").is_none());
+    assert!(cx.debug_bounds("iphone-preview").is_none());
 }
 
 #[gpui::test]
@@ -339,6 +396,8 @@ fn sidebar_computers_phone_shortcut_enters_the_local_drawer_before_mirroring(
     });
     command(&view, cx, Command::ToggleOverview);
     draw(cx);
+    assert!(cx.debug_bounds("device-home-phone").is_none());
+    set_mirroring(&view, cx, true);
     let screen = cx.debug_bounds("ade-overview-screen-local").unwrap();
     let phone = cx.debug_bounds("device-home-phone").unwrap();
     assert!(screen.contains(&phone.center()));
@@ -351,6 +410,9 @@ fn sidebar_computers_phone_shortcut_enters_the_local_drawer_before_mirroring(
     click_drawer_control(cx, "agent-sidebar-overview");
     assert!(cx.debug_bounds("iphone-preview").is_none());
     assert!(cx.debug_bounds("device-home-phone").is_some());
+    set_mirroring(&view, cx, false);
+    assert!(cx.debug_bounds("device-home-phone").is_none());
+    assert_local(&view, cx, false);
 }
 
 #[gpui::test]

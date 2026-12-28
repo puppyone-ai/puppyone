@@ -1459,6 +1459,7 @@
   "settings.appearance.style.sidebar": "Seitenleiste",
   "settings.appearance.style.sidebarOnly": "Nur Seitenleiste",
   "settings.appearance.style.title": "Stil",
+  "settings.experimental.iphoneMirroring.title": "iPhone-Synchronisierung",
   "settings.experimental.sidebarComputers.title": "Computer und Chats zusammen in der Seitenleiste anzeigen",
   "settings.experimental.replayOnboarding": "Einführung erneut anzeigen",
   "settings.experimental.groups.leftSidebar": "Linke Seitenleiste",

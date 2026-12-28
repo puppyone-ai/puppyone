@@ -1459,6 +1459,7 @@
   "settings.appearance.style.sidebar": "사이드바",
   "settings.appearance.style.sidebarOnly": "사이드바만",
   "settings.appearance.style.title": "스타일",
+  "settings.experimental.iphoneMirroring.title": "iPhone 미러링",
   "settings.experimental.sidebarComputers.title": "사이드바에 컴퓨터와 채팅 함께 표시",
   "settings.experimental.replayOnboarding": "온보딩 다시 보기",
   "settings.experimental.groups.leftSidebar": "왼쪽 사이드바 기능",

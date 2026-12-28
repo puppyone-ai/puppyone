@@ -13,17 +13,6 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use std::time::{Duration, Instant};
 
-pub(super) fn available(_cx: &App) -> bool {
-    #[cfg(test)]
-    if _cx
-        .try_global::<crate::app::right_sidebar::TestPhone>()
-        .is_some()
-    {
-        return true;
-    }
-    iphone::available()
-}
-
 pub(super) struct FirstFrame;
 impl EventEmitter<FirstFrame> for Preview {}
 
@@ -167,7 +156,7 @@ impl Preview {
                 .unwrap_or((State::Unavailable, None))
         };
         #[cfg(test)]
-        let (state, frame) = match cx.try_global::<crate::app::right_sidebar::TestPhone>() {
+        let (state, frame) = match cx.try_global::<iphone::TestPhone>() {
             Some(stub) => (stub.0, stub.1.clone()),
             None => sample(),
         };
@@ -179,10 +168,7 @@ impl Preview {
             self.input_issue = None;
         }
         #[cfg(test)]
-        if cx
-            .try_global::<crate::app::right_sidebar::TestPhone>()
-            .is_some()
-        {
+        if cx.has_global::<iphone::TestPhone>() {
             self.grants = cx
                 .try_global::<iphone::TestGrants>()
                 .map(|g| g.0)

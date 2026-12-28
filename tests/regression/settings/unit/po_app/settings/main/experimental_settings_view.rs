@@ -114,3 +114,20 @@ fn computer_access_is_not_an_experiment_and_payments_still_require_an_account() 
         ]
     );
 }
+
+#[test]
+fn iphone_mirroring_requires_an_explicit_opt_in_even_after_upgrade() {
+    use crate::features::settings::Preferences;
+    let mut prefs = Preferences::default();
+    assert!(!prefs.experimental.iphone_mirroring);
+    prefs.experimental.iphone_mirroring = true;
+    let mut saved = serde_json::to_value(&prefs).unwrap();
+    let restored: Preferences = serde_json::from_value(saved.clone()).unwrap();
+    assert!(restored.experimental.iphone_mirroring);
+    saved["experimental"]
+        .as_object_mut()
+        .unwrap()
+        .remove("iphone_mirroring");
+    let legacy: Preferences = serde_json::from_value(saved).unwrap();
+    assert!(!legacy.experimental.iphone_mirroring);
+}
