@@ -38,9 +38,23 @@ pub enum Delivery {
     Stale,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Permissions {
+    pub screen: bool,
+    pub control: bool,
+}
+
+impl Permissions {
+    pub fn ready(self) -> bool {
+        self.screen && self.control
+    }
+}
+
+pub const PERMISSION_PROBE: &str = "--puppyone-mirror-permissions";
+
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{Aperture, Delivery, Gesture, State, aperture};
+    use super::{Aperture, Delivery, Gesture, Permissions, State, aperture};
     use objc2_core_foundation::CFRetained;
     use objc2_core_video::{
         CVPixelBuffer, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
@@ -70,12 +84,32 @@ mod mac {
         ) -> i32;
         fn po_iphone_can_send() -> bool;
         fn po_iphone_control_settings();
+        fn po_iphone_resume_after_restart(scope: u64);
+        fn po_iphone_take_resume() -> u64;
     }
 
     /// Observe the running application's actual macOS grant without a prompt.
     pub fn has_screen_access() -> bool {
         // SAFETY: the Core Graphics preflight takes no pointers or callbacks.
         unsafe { po_iphone_has_access() }
+    }
+
+    pub fn permissions() -> Permissions {
+        Permissions {
+            screen: has_screen_access(),
+            // SAFETY: CGPreflightPostEventAccess is a non-interactive query.
+            control: unsafe { po_iphone_can_send() },
+        }
+    }
+
+    pub fn resume_after_restart(scope: u64) {
+        // SAFETY: the app stores only an opaque integer and expiration date.
+        unsafe { po_iphone_resume_after_restart(scope) }
+    }
+
+    pub fn take_resume() -> u64 {
+        // SAFETY: called at normal GUI startup, no pointer arguments.
+        unsafe { po_iphone_take_resume() }
     }
 
     pub fn available() -> bool {
@@ -229,10 +263,6 @@ mod mac {
                 _ => Delivery::Stale,
             }
         }
-        pub fn can_send(&self) -> bool {
-            // SAFETY: non-interactive preflight without callbacks or arguments.
-            self.handle.is_some() && unsafe { po_iphone_can_send() }
-        }
         pub fn control_settings(&self) {
             if self.handle.is_some() {
                 // SAFETY: explicit user action on the main queue.
@@ -283,6 +313,13 @@ pub use mac::*;
 mod unsupported {
     use super::State;
 
+    pub fn permissions() -> super::Permissions {
+        super::Permissions::default()
+    }
+    pub fn resume_after_restart(_: u64) {}
+    pub fn take_resume() -> u64 {
+        0
+    }
     pub fn has_screen_access() -> bool {
         false
     }
@@ -308,9 +345,6 @@ mod unsupported {
             _: (f64, f64),
         ) -> super::Delivery {
             super::Delivery::Stale
-        }
-        pub fn can_send(&self) -> bool {
-            false
         }
         pub fn control_settings(&self) {}
     }

@@ -134,6 +134,8 @@ fn one_click_projects_the_first_frame_without_changing_the_workspace(cx: &mut Te
 fn permission_launch_and_window_discovery_resume_without_more_clicks(cx: &mut TestAppContext) {
     let (view, cx) = setup_phone(cx, State::Permission);
     assert!(cx.debug_bounds("iphone-settings").is_some());
+    assert!(cx.debug_bounds("iphone-view-grant").is_some());
+    assert!(cx.debug_bounds("iphone-control-grant").is_some());
     assert!(cx.debug_bounds("iphone-reconnect").is_none());
     assert_local(&view, cx, false);
     for state in [
@@ -349,4 +351,18 @@ fn sidebar_computers_phone_shortcut_enters_the_local_drawer_before_mirroring(
     click_drawer_control(cx, "agent-sidebar-overview");
     assert!(cx.debug_bounds("iphone-preview").is_none());
     assert!(cx.debug_bounds("device-home-phone").is_some());
+}
+
+#[gpui::test]
+fn control_is_visible_before_the_first_gesture_and_clears_on_grant(cx: &mut TestAppContext) {
+    use crate::platform::iphone::{Permissions, TestGrants};
+    let (view, cx) = setup_phone(cx, State::Permission);
+    for control in [false, true, false] {
+        cx.update(|_, cx| cx.set_global(TestGrants(Permissions { screen: true, control }, false)));
+        system_change(cx, State::Streaming);
+        assert!(cx.debug_bounds("iphone-preview").is_some());
+        assert_eq!(cx.debug_bounds("iphone-control-settings").is_some(), !control);
+        assert!(cx.debug_bounds("iphone-settings").is_none());
+        assert_local(&view, cx, true);
+    }
 }

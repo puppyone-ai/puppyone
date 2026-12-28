@@ -147,6 +147,8 @@ static void checkResizeAndInactivity(void) {
 
 @interface TestConnection : POPhoneWindow
 @property(nonatomic) BOOL authorized;
+@property(nonatomic) BOOL controlDenied;
+@property(nonatomic) NSUInteger controlRequests;
 @property(nonatomic) NSUInteger requests;
 @property(nonatomic, copy) NSString *lastPrompt;
 @property(nonatomic) NSUInteger launches;
@@ -159,6 +161,8 @@ static void checkResizeAndInactivity(void) {
 - (BOOL)hasPrompted:(NSString *)key { return [self.lastPrompt isEqualToString:key]; }
 - (void)rememberPrompt:(NSString *)key { self.lastPrompt = key; }
 - (BOOL)hasAccess { return self.authorized; }
+- (BOOL)canSend { return !self.controlDenied; }
+- (void)requestControl { self.controlRequests++; }
 - (void)requestAccess { self.requests++; }
 - (NSArray *)runningMirrors { return self.running; }
 - (void)launch { self.launches++; }
@@ -227,6 +231,30 @@ static void checkAutomaticConnection(void) {
     s = [TestConnection new];
     [s start]; [s stop:Interrupted]; drainMainQueue();
     assert(!s.requests && !promptedForScreenAccess);
+
+    // If both are missing, only control may prompt until it is granted.
+    s = [TestConnection new]; s.controlDenied = YES;
+    [s start]; [s stop:Interrupted]; drainMainQueue();
+    assert(!s.controlRequests && !promptedForControl);
+    s = [TestConnection new]; s.controlDenied = YES;
+    [s start]; [s advance]; drainMainQueue(); [s advance]; drainMainQueue();
+    assert(s.state == Permission && s.controlRequests == 1 && !s.requests && !s.launches);
+    s.controlDenied = NO;
+    [s advance]; [s advance]; drainMainQueue();
+    assert(s.controlRequests == 1 && s.requests == 1);
+    [s stop:Interrupted];
+    promptedForScreenAccess = NO;
+    // Screen-only users get a picture immediately, even before the first tap.
+    promptedForControl = NO;
+    s = [TestConnection new]; s.controlDenied = YES; s.authorized = YES;
+    [s start]; drainMainQueue();
+    assert(s.launches == 1 && s.controlRequests == 1 && !s.requests);
+    [s stop:Interrupted];
+    promptedForControl = NO;
+    s = [TestConnection new]; s.controlDenied = YES; s.lastPrompt = controlPrompt;
+    [s start]; [s advance]; drainMainQueue();
+    assert(!s.controlRequests && !s.requests && !s.launches);
+    [s stop:Interrupted];
 
     // First use asks once. Granting access progresses the same request.
     s = [TestConnection new];
@@ -345,7 +373,6 @@ static void checkAutomaticConnection(void) {
 
 @interface InputConnection : TestConnection
 @property(nonatomic) BOOL allowed;
-@property(nonatomic) NSUInteger controlRequests;
 @property(nonatomic) NSUInteger sent;
 @property(nonatomic) CGRect bounds;
 @property(nonatomic) CGEventType lastType;
@@ -357,7 +384,6 @@ static void checkAutomaticConnection(void) {
 
 @implementation InputConnection
 - (BOOL)canSend { return self.allowed; }
-- (void)requestControl { self.controlRequests++; }
 - (CGRect)currentBounds { return self.bounds; }
 - (void)sendEvent:(CGEventRef)event {
     assert((CGWindowID)[NSEvent eventWithCGEvent:event].windowNumber == self.windowID);
@@ -395,9 +421,9 @@ static void checkInput(void) {
     void *h = (__bridge void *)s;
     assert(po_iphone_input(h,7,-1,.5,.2,0,.02) == InputPermission && !s.controlRequests);
     for(int i=0; i<3; i++) assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputPermission);
-    assert(s.controlRequests==1 && !s.sent && !s.requests);
+    assert(!s.controlRequests && !s.sent && !s.requests);
     promptedForControl = NO;
-    assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputPermission && s.controlRequests==1);
+    assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputPermission && !s.controlRequests);
     s.allowed = YES;
     assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputSent);
     assert(s.sent==2 && s.lastType==kCGEventLeftMouseUp && CGPointEqualToPoint(s.lastPoint, CGPointMake(-330,248)));

@@ -111,6 +111,13 @@ pub(crate) fn run() {
         po_platform::outputln!("{}", features::build_info::executable_identity());
         return;
     }
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(platform::iphone_mirroring::PERMISSION_PROBE))
+    {
+        let grants = platform::iphone_mirroring::permissions();
+        po_platform::outputln!("screen={} control={}", grants.screen, grants.control);
+        return;
+    }
     // Run in the signed dev app via Launch Services, before forwarding to
     // another instance. A valid signature alone does not prove a TCC grant.
     if std::env::args_os().nth(1).as_deref()
@@ -173,6 +180,9 @@ pub(crate) fn run() {
         let _ = open_tx.try_send(urls);
     });
     application.run(move |cx: &mut App| {
+        if !isolated {
+            platform::iphone::preflight(cx);
+        }
         if developer && std::env::var_os("PUPPYONE_NATIVE_READY").is_some() {
             let (commands, parent) = async_channel::bounded(4);
             std::thread::spawn(move || {
@@ -502,7 +512,9 @@ pub(crate) fn run() {
                 if developer && app::windows::quitting(cx) {
                     features::ui_templates::finished_quitting();
                 }
-                cx.quit();
+                if !app::windows::finish_phone_restart(cx) {
+                    cx.quit();
+                }
             }
         })
         .detach();

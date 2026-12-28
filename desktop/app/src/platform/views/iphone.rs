@@ -1,10 +1,62 @@
 //! Desktop presentation adapter. Test windows use the explicit sample source
 //! instead of launching applications or reading WindowServer content.
 use crate::platform::iphone_mirroring as native;
-pub(crate) use native::{Capture, Delivery, Frame, Gesture, State};
+pub(crate) use native::{
+    Capture, Delivery, Frame, Gesture, Permissions, State, permissions, resume_after_restart,
+};
 
 pub(crate) fn available() -> bool {
     !cfg!(test) && native::available()
+}
+
+// Startup only observes. Entering the phone always checks the live process
+// again, even when the previous snapshot reported both grants.
+#[cfg(test)]
+pub(crate) struct TestGrants(pub Permissions, pub bool);
+#[cfg(test)]
+impl gpui::Global for TestGrants {}
+
+struct Preflight {
+    initial: Permissions,
+    resume: u64,
+}
+impl gpui::Global for Preflight {}
+
+pub(crate) fn preflight(cx: &mut gpui::App) {
+    if available() {
+        cx.set_global(Preflight {
+            initial: permissions(),
+            resume: native::take_resume(),
+        });
+    }
+}
+
+pub(crate) fn take_resume(scope: impl FnOnce(&gpui::App) -> u64, cx: &mut gpui::App) -> bool {
+    if !cx.has_global::<Preflight>() {
+        return false;
+    }
+    let state = cx.global_mut::<Preflight>();
+    let intent = std::mem::take(&mut state.resume);
+    intent != 0 && state.initial.ready() && intent == scope(cx) && permissions().ready()
+}
+
+// Called on a worker only after returning from Settings. A cached denial in
+// the GUI process must not trap the user in a loop of opening Settings.
+// The helper is this bundle's executable and exits before single-instance
+// forwarding, AppKit initialization, or any permission request.
+pub(crate) fn ready_after_restart() -> bool {
+    if !cfg!(target_os = "macos") || cfg!(test) {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    crate::platform::process::command(exe)
+        .arg(native::PERMISSION_PROBE)
+        .output()
+        .is_ok_and(|result| {
+            result.status.success() && result.stdout == b"screen=true control=true\n"
+        })
 }
 
 use gpui::{Bounds, Pixels, Point, ScrollWheelEvent, TouchPhase, px};

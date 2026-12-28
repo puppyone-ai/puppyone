@@ -179,15 +179,9 @@ enum { InputSent, InputPermission, InputStale };
         !_windowID || _resizeScheduled || !systemMirror(_app) || _app.hidden ||
         !(point.x >= 0 && point.x < 1 && point.y >= 0 && point.y < 1) ||
         !isfinite(delta.x) || !isfinite(delta.y) || ![self hasAccess]) return InputStale;
-    if (![self canSend]) {
-        if (!promptedForControl && phase == 0 && ![self hasPrompted:controlPrompt]) {
-            promptedForControl = YES;
-            [self rememberPrompt:controlPrompt];
-            [self requestControl];
-        }
-        // Never replay a gesture after a permission change.
-        return InputPermission;
-    }
+    // Consent is handled at connection time. Never request it from a
+    // gesture, or replay a gesture after a permission change.
+    if (![self canSend]) return InputPermission;
     CGRect bounds = [self currentBounds];
     CGFloat w = bounds.size.width, h = bounds.size.height;
     if (CGRectIsEmpty(bounds) || !isfinite(w) || !isfinite(h) ||
@@ -501,6 +495,8 @@ enum { InputSent, InputPermission, InputStale };
     if (![self hasAccess]) {
         if (_replacementDeadline) { [self stop:Interrupted]; return; }
         _state = Permission;
+        // Finish control setup before the step that can require a relaunch.
+        if (![self canSend]) return;
         if (!_requestedAccess && !promptedForScreenAccess && ![self hasPrompted:screenPrompt]) {
             _requestedAccess = YES;
             // Run the system prompt outside the GPUI event handler. Only an
@@ -509,7 +505,7 @@ enum { InputSent, InputPermission, InputStale };
             dispatch_async(dispatch_get_main_queue(), ^{
                 POPhoneWindow *session = weakSelf;
                 if (session && !session.closed && session.state == Permission &&
-                    !promptedForScreenAccess && ![session hasAccess]) {
+                    !promptedForScreenAccess && [session canSend] && ![session hasAccess]) {
                     promptedForScreenAccess = YES;
                     [session rememberPrompt:screenPrompt];
                     [session requestAccess];
@@ -541,6 +537,19 @@ enum { InputSent, InputPermission, InputStale };
     if (_closed) return;
     if (owner) { [self stop:Busy]; return; }
     owner = self;
+    // Only the explicit connect action may ask. When viewing is already
+    // allowed, continue discovery even if control is declined.
+    if (![self canSend] && !promptedForControl && ![self hasPrompted:controlPrompt]) {
+        __weak POPhoneWindow *weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            POPhoneWindow *session = weakSelf;
+            if (!session || session != owner || session.closed || promptedForControl ||
+                [session canSend] || [session hasPrompted:controlPrompt]) return;
+            promptedForControl = YES;
+            [session rememberPrompt:controlPrompt];
+            [session requestControl];
+        });
+    }
     for (NSNotificationName name in @[NSWorkspaceWillSleepNotification,
                                        NSWorkspaceScreensDidSleepNotification,
                                        NSWorkspaceSessionDidResignActiveNotification]) {
@@ -605,4 +614,23 @@ void po_iphone_control_settings(void) {
         [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
             @"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
     }
+}
+
+// A short-lived, single-use intent for an explicit "Restart and connect".
+// No permission state is persisted. Consume even if the next launch can't resume.
+static NSString *const resumeKey = @"PuppyOneMirrorResume";
+void po_iphone_resume_after_restart(uint64_t scope) {
+    [NSUserDefaults.standardUserDefaults setObject:@{@"scope": @(scope), @"time": NSDate.date}
+                                             forKey:resumeKey];
+}
+
+uint64_t po_iphone_take_resume(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSDictionary *entry = [defaults dictionaryForKey:resumeKey];
+    if (!entry) return 0;
+    [defaults removeObjectForKey:resumeKey];
+    NSDate *when = entry[@"time"];
+    if (![when isKindOfClass:NSDate.class] || ![entry[@"scope"] isKindOfClass:NSNumber.class]) return 0;
+    NSTimeInterval age = -when.timeIntervalSinceNow;
+    return (age >= 0 && age < 60.) ? [entry[@"scope"] unsignedLongLongValue] : 0;
 }
