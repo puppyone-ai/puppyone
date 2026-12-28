@@ -218,6 +218,11 @@ static void checkAutomaticConnection(void) {
     CVPixelBufferRelease(image);
     [s stop:Interrupted];
 
+    // Cancelling before the dispatched request must not consume the prompt.
+    s = [TestConnection new];
+    [s start]; [s stop:Interrupted]; drainMainQueue();
+    assert(!s.requests && !promptedForScreenAccess);
+
     // First use asks once. Granting access progresses the same request.
     s = [TestConnection new];
     [s start];
@@ -234,6 +239,16 @@ static void checkAutomaticConnection(void) {
     [s advance];
     [s didFind:(id)@[first] error:nil];
     assert(s.selected == 12 && s.captures == 1 && s.launches == 1);
+    [s stop:Interrupted];
+
+    // A new drawer in the same process only observes the current grant.
+    // It may continue when access is allowed, but must not prompt again.
+    s = [TestConnection new];
+    [s start]; [s advance]; drainMainQueue();
+    assert(s.state == Permission && !s.requests && !s.launches && !s.queries);
+    s.authorized = YES;
+    [s advance];
+    assert(s.state == Opening && s.launches == 1 && !s.requests);
     [s stop:Interrupted];
 
     // No window yet, then one reopen even after long verification. Other
