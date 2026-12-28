@@ -30,6 +30,12 @@ test("the ssh config pins the device key, refuses forwarding and renews the cert
   }
 });
 
+test("Match exec keeps the shell arguments inside one pair of double quotes", { skip: process.platform === "win32" }, () => {
+  const config = sshConfig([], { cli: ["/opt/Node JS/node", "/opt/Puppy One/cli.js"] });
+  assert.ok(config.includes(`Match host po-* exec "'/opt/Node JS/node' '/opt/Puppy One/cli.js' hosts certificate %n"`));
+  assert.throws(() => sshConfig([], { cli: ['/opt/a"b/node'] }), /Match exec/);
+});
+
 test("known_hosts carries only an Ed25519 device key under the device's alias", () => {
   assert.equal(knownHostsLine(device, "ssh-ed25519 AAAAC3Nza"), `puppyone-${device} ssh-ed25519 AAAAC3Nza`);
   assert.throws(() => knownHostsLine(device, "ssh-rsa AAAA"));
@@ -112,7 +118,7 @@ test("OpenSSH reads the config: it renews the certificate first, even from a pat
   const dir = mkdtempSync(join(tmpdir(), "po hosts "));
   try {
     // A stand-in CLI at a path with a space; it records how ssh called it.
-    const script = join(dir, "fake cli.mjs");
+    const script = join(dir, "Ada's fake cli.mjs");
     writeFileSync(script, `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(join(dir, "calls"))}, process.argv.slice(2).join(" ") + "\\n");\n`);
     chmodSync(script, 0o755);
     const [entry] = folderEntries({ devices: [{ id: device, name: "Studio Mac", folders: [{ id: folder, name: "notes" }] }] });

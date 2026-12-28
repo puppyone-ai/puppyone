@@ -45,7 +45,19 @@ export function folderEntries(catalog) {
   return entries;
 }
 
-const quote = (value) => (/^[A-Za-z0-9_./:@%+=-]+$/.test(value) ? value : `"${String(value).replace(/(["\\])/g, "\\$1")}"`);
+const plainArg = /^[A-Za-z0-9_./:@%+=-]+$/;
+const quote = (value) => (plainArg.test(value) ? value : `"${String(value).replace(/(["\\])/g, "\\$1")}"`);
+
+// Older OpenSSH versions stop parsing Match exec at the first inner double
+// quote, even when escaped. Use shell single quotes inside the config string.
+function matchArg(value) {
+  if (process.platform === "win32") return quote(value).replace(/"/g, '\\"');
+  if (/["\r\n]/.test(value)) throw new Error("OpenSSH Match exec cannot represent this CLI path.");
+  if (plainArg.test(value)) return value;
+  // Escape once for the shell, then for the enclosing ssh_config string.
+  const shellArg = "'" + String(value).replaceAll("'", "'\\''") + "'";
+  return shellArg.replaceAll("\\", "\\\\");
+}
 
 /** The ssh_config for every folder. `cli` is how ssh should run this CLI. */
 export function sshConfig(entries, { cli, dir = SSH_DIR }) {
@@ -55,7 +67,7 @@ export function sshConfig(entries, { cli, dir = SSH_DIR }) {
     `#   Include ${dir}/config`,
     "",
     // Evaluated while ssh reads its config, before it loads keys: a fresh certificate every time.
-    `Match host ${PREFIX}* exec "${command.replace(/"/g, '\\"')} hosts certificate %n"`,
+    `Match host ${PREFIX}* exec "${cli.map(matchArg).join(" ")} hosts certificate %n"`,
     "",
   ];
   for (const entry of entries) {
