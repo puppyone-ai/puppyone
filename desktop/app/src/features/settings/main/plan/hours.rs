@@ -31,6 +31,10 @@ impl HoursLeft {
         })
     }
 
+    pub(crate) fn low(&self) -> bool {
+        f::low_hours(self.remaining / self.total * 100.)
+    }
+
     pub(crate) fn view(&self, id: &'static str, compact: bool, t: Theme) -> Div {
         let ty = theme::ty();
         let spacing = visuals::spacing();
@@ -46,6 +50,59 @@ impl HoursLeft {
             .map(f::short_date)
             .filter(|s| !s.is_empty())
             .map(|date| tf("native.plan.hoursReset", &[("date", date.into())]));
+        let reading = v_flex()
+            .w_full()
+            .min_w_0()
+            .line_height(px(ty.left.line_height));
+        if compact {
+            let exhausted = self.remaining == 0.;
+            let description = if exhausted {
+                tr("settings.menu.empty").to_owned()
+            } else {
+                tf(
+                    "settings.menu.hours",
+                    &[
+                        ("left", left.into()),
+                        ("total", format_decimal(self.total, 1).into()),
+                    ],
+                )
+            };
+            return reading
+                .gap(px(8.))
+                .text_size(px(ty.left.content))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(t.muted)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_x(px(4.))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("{id}-left"))
+                                .text_color(if self.low() { t.danger } else { t.text })
+                                .child(description),
+                        )
+                        .children(reset.map(|s| div().text_size(px(ty.left.meta)).child(s))),
+                )
+                .child(cells(id, Some(percent), true, t))
+                .when(exhausted, |d| {
+                    d.child(
+                        div()
+                            .text_size(px(ty.left.meta))
+                            .line_height(px(18.))
+                            .child(tf(
+                                "settings.menu.local",
+                                &[(
+                                    "local",
+                                    crate::features::computers::this_machine_label().into(),
+                                )],
+                            )),
+                    )
+                });
+        }
         let total = tf(
             "native.plan.hoursTotal",
             &[("hours", format_decimal(self.total, 1).into())],
@@ -58,42 +115,6 @@ impl HoursLeft {
                 "settings.plan.hoursRemaining",
                 &[("hours", left.into())],
             ));
-        let reading = v_flex()
-            .w_full()
-            .min_w_0()
-            .line_height(px(ty.left.line_height));
-        if compact {
-            return reading
-                .gap(px(spacing.inline))
-                .text_size(px(ty.left.content))
-                .font_weight(FontWeight::NORMAL)
-                .text_color(t.text)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .gap(px(spacing.compact))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(tr("native.plan.computerHours")),
-                        )
-                        .child(remaining),
-                )
-                .child(cells(id, Some(percent), true, t))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .justify_between()
-                        .flex_wrap()
-                        .gap(px(spacing.inline))
-                        .text_size(px(ty.left.meta))
-                        .text_color(t.muted)
-                        .child(total)
-                        .children(reset),
-                );
-        }
         let color = if f::low_hours(percent) {
             t.danger
         } else {
@@ -150,12 +171,8 @@ pub(super) fn cells(id: &'static str, percent: Option<f64>, compact: bool, t: Th
         .flex()
         .w_full()
         .min_w_0()
-        .h(px(if compact {
-            spacing.inline
-        } else {
-            spacing.block
-        }))
-        .gap(px(if compact { spacing.micro } else { spacing.thin }))
+        .h(px(if compact { 6. } else { spacing.block }))
+        .gap(px(if compact { 2. } else { spacing.thin }))
         .children((0..f::CELLS).map(|i| {
             div()
                 .debug_selector(move || format!("{id}-cell-{i}"))

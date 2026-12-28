@@ -127,6 +127,7 @@ pub(super) enum Modal {
 
 /// What the layer asks of the shell.
 pub(super) enum DialogEvent {
+    Computer(crate::features::settings::ComputerAction),
     RequestSignIn,
     DesignStyle(PathBuf, String),
     /// A dialog's button: the shell runs the command.
@@ -284,6 +285,18 @@ impl DialogLayer {
                     cx.emit(DialogEvent::OpenImport);
                 }
                 SettingsEvent::RequestSignIn => cx.emit(DialogEvent::RequestSignIn),
+                SettingsEvent::Computer(action) => {
+                    use crate::features::settings::ComputerAction;
+                    if matches!(
+                        action,
+                        ComputerAction::AddCloud
+                            | ComputerAction::AddPersonal
+                            | ComputerAction::DeleteCloud { .. }
+                    ) {
+                        s.close_tasks(cx);
+                    }
+                    cx.emit(DialogEvent::Computer(action.clone()));
+                }
                 SettingsEvent::AddSharedFolder => cx.emit(DialogEvent::AddSharedFolder),
                 SettingsEvent::FolderSharing { folder, name } => {
                     cx.emit(DialogEvent::FolderSharing {

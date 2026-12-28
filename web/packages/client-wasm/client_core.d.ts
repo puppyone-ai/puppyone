@@ -52,6 +52,10 @@ export class ScreenRecovery {
     transport(offer: string, webrtc_ready: boolean): string;
 }
 
+export function billing_overview(org: string, summary: string, usage: string, catalog: string): string | undefined;
+
+export function billing_owner(user: string, org: string, raw: string): boolean;
+
 export function deployment_retry_after_ms(failures: number): number;
 
 export function discover_deployment(base: string, status: number, raw: string): string | undefined;
@@ -104,6 +108,8 @@ export interface InitOutput {
     readonly __wbg_computerlist_free: (a: number, b: number) => void;
     readonly __wbg_displayselection_free: (a: number, b: number) => void;
     readonly __wbg_screenrecovery_free: (a: number, b: number) => void;
+    readonly billing_overview: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly billing_owner: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly computerlist_begin: (a: number, b: number) => void;
     readonly computerlist_cancel: (a: number) => void;
     readonly computerlist_failed: (a: number, b: number, c: bigint, d: number, e: number, f: number) => void;

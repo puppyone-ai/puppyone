@@ -1,5 +1,7 @@
 'use client';
 
+import { useSidebarComputers } from '../store/sidebarComputers';
+
 import { DirectoryNotice, DirectoryRetry } from '../computer/DirectoryNotice';
 import { DeploymentFeature } from '@/contexts/Deployment';
 import { overviewEnabled } from '../store/overview';
@@ -134,7 +136,8 @@ function SidebarSearchRow({
 }
 
 function useSessionSearch(target: ComputerTarget | null, singleComputer: boolean) {
-  const { searchRequestTick, machines, machineRows, libraryState, openChatCard } = useAdeRuntime();
+  const machineRows = useSidebarComputers();
+  const { searchRequestTick, machines, libraryState, openChatCard } = useAdeRuntime();
   const [query, setQuery] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const lastSearch = useRef(searchRequestTick);
@@ -332,8 +335,8 @@ function SidebarScrollBody({
   onOpenMenu: (menu: ContextMenuState) => void;
 }) {
   const { t } = useAdeI18n();
+  const machineRows = useSidebarComputers();
   const {
-    machineRows,
     machinesLoading,
     machinesError,
     refreshMachines,
@@ -459,11 +462,11 @@ function useSidebarControls(layout: ReturnType<typeof computerLayout>) {
 
 export function AgentSidebar({ target }: { target: ComputerTarget | null }) {
   const { t } = useAdeI18n();
+  const machineRows = useSidebarComputers();
   const {
     library,
     pool,
     machines,
-    machineRows,
     libraryState, homeState,
   } = useAdeRuntime();
   const { unavailableCloud = [] } = usePersonal();

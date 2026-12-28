@@ -153,6 +153,7 @@ impl SettingsWorkspaceSurface {
                 SettingsList::new()
                     .lead(true)
                     .child(SettingRow::new(tr("settings.language.selectorLabel")).control(language))
+                    .children(self.start_at_login(cx))
                     .children(background)
                     .child(SettingRow::new(tr("settings.general.version")).control(version_value))
                     .child(auto_download)

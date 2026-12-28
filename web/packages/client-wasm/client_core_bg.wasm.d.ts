@@ -4,6 +4,8 @@ export const memory: WebAssembly.Memory;
 export const __wbg_computerlist_free: (a: number, b: number) => void;
 export const __wbg_displayselection_free: (a: number, b: number) => void;
 export const __wbg_screenrecovery_free: (a: number, b: number) => void;
+export const billing_overview: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+export const billing_owner: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
 export const computerlist_begin: (a: number, b: number) => void;
 export const computerlist_cancel: (a: number) => void;
 export const computerlist_failed: (a: number, b: number, c: bigint, d: number, e: number, f: number) => void;

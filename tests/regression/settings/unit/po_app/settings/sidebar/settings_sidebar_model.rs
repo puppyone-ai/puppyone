@@ -99,11 +99,9 @@ fn experimental_is_ide_only_even_with_an_account_and_cloud() {
     assert!(available(Page::Experimental, ide));
 }
 
-/// Agents first and untitled, then Computers and App; Privacy lives on
-/// General, Typography lives on Appearance, Integrations is hidden, and
-/// Files & Git shows only in IDE view (`ide_view`).
+/// The first two groups are separated visually, without repeating Computers.
 #[test]
-fn the_directory_puts_agents_first_and_scopes_files_and_git_to_ide_view() {
+fn preferences_then_computers_and_tools_keep_ide_pages_separate() {
     let ade = Visibility::default();
     assert!(!available(Page::Git, ade));
     assert!(!available(Page::Files, ade));
@@ -117,7 +115,11 @@ fn the_directory_puts_agents_first_and_scopes_files_and_git_to_ide_view() {
     assert!(!available(Page::OtherComputers, ade));
     assert_eq!(fallback(Page::Privacy, ade), Page::General);
     assert_eq!(fallback(Page::Typography, ade), Page::Appearance);
-    assert_eq!(headings(ade), [None, Some("settings.nav.app")]);
+    assert_eq!(headings(ade), [None, None]);
+    assert_eq!(
+        pages(&groups(ade)[1].items),
+        [Page::LocalAgents, Page::ModelConnections]
+    );
 
     let ade_all = Visibility {
         ide_view: false,
@@ -131,26 +133,34 @@ fn the_directory_puts_agents_first_and_scopes_files_and_git_to_ide_view() {
         cloud_computer_available: true,
     };
     let ade_groups = groups(ade_all);
-    assert_eq!(
-        ade_groups.iter().map(|g| g.key).collect::<Vec<_>>(),
-        [
-            None,
-            Some("settings.nav.computers"),
-            Some("settings.nav.app"),
-        ]
-    );
+    assert_eq!(headings(ade_all), [None, None]);
     assert_eq!(
         pages(&ade_groups[0].items),
-        [Page::LocalAgents, Page::ModelConnections]
+        [Page::General, Page::Appearance]
     );
     assert_eq!(
         pages(&ade_groups[1].items),
-        [Page::OtherComputers, Page::CloudComputer]
+        [
+            Page::OtherComputers,
+            Page::LocalAgents,
+            Page::ModelConnections
+        ]
     );
-    assert_eq!(
-        pages(&ade_groups[2].items),
-        [Page::General, Page::Appearance]
-    );
+    assert!(available(Page::CloudComputer, ade_all));
+    assert!(!available(
+        Page::CloudComputer,
+        Visibility {
+            cloud_computer_available: false,
+            ..ade_all
+        }
+    ));
+    assert!(available(
+        Page::OtherComputers,
+        Visibility {
+            personal_computers: false,
+            ..ade_all
+        }
+    ));
 
     let ide_all = Visibility {
         ide_view: true,
@@ -162,15 +172,12 @@ fn the_directory_puts_agents_first_and_scopes_files_and_git_to_ide_view() {
         ide_groups.iter().map(|g| g.key).collect::<Vec<_>>(),
         [
             None,
-            Some("settings.nav.computers"),
+            None,
             Some("settings.nav.app"),
             Some("settings.nav.filesGit"),
         ]
     );
-    assert_eq!(
-        pages(&ide_groups[2].items),
-        [Page::General, Page::Appearance, Page::Experimental]
-    );
+    assert_eq!(pages(&ide_groups[2].items), [Page::Experimental]);
     assert_eq!(
         pages(&ide_groups[3].items),
         [

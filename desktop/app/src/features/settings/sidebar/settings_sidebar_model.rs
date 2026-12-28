@@ -1,12 +1,5 @@
-//! Settings' directory, Agents first (`settings-ade-first/v1.2.html`):
-//! the Agents and their models untitled at the top, then Computers and App
-//! (General absorbs Privacy; Appearance absorbs Typography). The legacy IDE
-//! `Files & Git` group appears only in IDE view (`ide_view`). The space
-//! Settings manages sits at the foot, as the account row sits at the foot of
-//! the ADE sidebar: its switcher, and in its menu the space's own pages.
-//! Personal is the person: their account and plan. A team space has its
-//! members, its plan and, for its owner, its settings. Page order and
-//! visibility only, independent from the GPUI sidebar.
+//! Global preferences first, then computers and the tools that run on them.
+//! Scope-specific routes stay available independently of the current computer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
     Account,
@@ -23,7 +16,7 @@ pub enum Page {
     OtherAppImports,
     Integrations,
     Privacy,
-    /// Computer access (`other-computers`), behind `HOST_DEVICES_AVAILABLE`.
+    /// The shared shelf of local, remote and hosted computers.
     OtherComputers,
     Experimental,
     LocalAgents,
@@ -45,9 +38,8 @@ pub struct Group {
     pub key: Option<&'static str>,
     pub items: Vec<Item>,
 }
-/// The directory's foot: the space Settings manages, as a switcher whose
-/// menu holds the space's pages, or the account's pages as plain rows
-/// while no space is known.
+/// Workspace pages and the signed-in account. Organization management
+/// remains reachable from the workspace switcher for authorized owners.
 pub struct Foot {
     pub switcher: bool,
     pub items: Vec<Item>,
@@ -91,7 +83,7 @@ impl Page {
             Self::OtherAppImports => "settings.experimental.otherAppImports.title",
             Self::Integrations => "native.chatApps.integrations",
             Self::Privacy => "settings.privacy.title",
-            Self::OtherComputers => "settings.sidebar.otherComputers",
+            Self::OtherComputers => "settings.nav.computers",
             Self::Experimental => "settings.experimental.title",
             Self::LocalAgents => "settings.localAgents.title",
             Self::ModelConnections => "settings.modelConnections.title",
@@ -112,28 +104,21 @@ const fn item(page: Page, key: &'static str, icon: &'static str) -> Item {
 /// `Experimental` and `Files & Git`.
 pub fn groups(visibility: Visibility) -> Vec<Group> {
     use Page::*;
-    let mut computers = vec![];
-    if visibility.personal_computers {
-        computers.push(item(
-            OtherComputers,
-            "settings.sidebar.otherComputers",
-            "product-local",
-        ));
+    let mut tools = vec![];
+    if visibility.personal_computers
+        || visibility.cloud_enabled
+        || visibility.cloud_computer_available
+    {
+        tools.push(item(OtherComputers, "settings.nav.computers", "laptop"));
     }
-    if visibility.cloud_computer_available {
-        computers.push(item(
-            CloudComputer,
-            "cloud.settings.tab.computer",
-            "monitor",
-        ));
-    }
-    let mut app = vec![
-        item(General, "settings.sidebar.general", "settings"),
-        item(Appearance, "settings.sidebar.appearance", "monitor"),
-    ];
+    tools.extend([
+        item(LocalAgents, "settings.nav.agents", "bot"),
+        item(ModelConnections, "settings.nav.models", "plug"),
+    ]);
+    let mut extra = vec![];
     let mut files = vec![];
     if visibility.ide_view {
-        app.push(item(
+        extra.push(item(
             Experimental,
             "settings.sidebar.experimental",
             "flask-conical",
@@ -157,7 +142,7 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
             ]);
         }
     } else if visibility.other_app_imports {
-        app.push(item(
+        extra.push(item(
             OtherAppImports,
             "settings.sidebar.otherAppImports",
             "folder-input",
@@ -167,17 +152,17 @@ pub fn groups(visibility: Visibility) -> Vec<Group> {
         Group {
             key: None,
             items: vec![
-                item(LocalAgents, "settings.nav.agents", "bot"),
-                item(ModelConnections, "settings.nav.models", "plug"),
+                item(General, "settings.sidebar.general", "settings"),
+                item(Appearance, "settings.sidebar.appearance", "sun"),
             ],
         },
         Group {
-            key: Some("settings.nav.computers"),
-            items: computers,
+            key: None,
+            items: tools,
         },
         Group {
             key: Some("settings.nav.app"),
-            items: app,
+            items: extra,
         },
         Group {
             key: Some("settings.nav.filesGit"),
@@ -196,10 +181,10 @@ pub fn foot(visibility: Visibility) -> Foot {
         items.push(item(Account, "settings.sidebar.account", "user-round"));
     }
     if scope.is_some() {
-        items.push(item(Space, "settings.space.membersAndSettings", "users"));
+        items.push(item(Space, "settings.nav.members", "users"));
     }
     if visibility.cloud_enabled && visibility.payments_enabled {
-        items.push(item(Plan, "settings.sidebar.seats", "credit-card"));
+        items.push(item(Plan, "native.organization.billing", "credit-card"));
     }
     if scope.is_some_and(|s| s.owner) {
         items.push(item(
@@ -215,6 +200,10 @@ pub fn foot(visibility: Visibility) -> Foot {
 }
 /// `isSettingsSectionAvailable`.
 pub fn available(page: Page, visibility: Visibility) -> bool {
+    // Preserve the project-specific deep link without a second Computers row.
+    if page == Page::CloudComputer {
+        return visibility.cloud_computer_available;
+    }
     groups(visibility)
         .iter()
         .flat_map(|g| &g.items)

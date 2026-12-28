@@ -68,6 +68,8 @@ interface UserMenuPanelProps {
   onClose: () => void;
   initialTab?: UserMenuTab;
   chatIntegration?: React.ReactNode;
+  /** The ADE settings dialog supplies navigation, focus and dismissal. */
+  embedded?: boolean;
 }
 
 export type UserMenuTab = 'account' | 'appearance' | 'experimental' | 'integrations' | 'about';
@@ -172,16 +174,18 @@ export default function UserMenuPanel({
   onClose,
   initialTab = 'account',
   chatIntegration,
+  embedded = false,
 }: UserMenuPanelProps) {
   const mobilePanelRef = useRef<HTMLDivElement>(null);
-  const { billing } = useDeployment();
+  const billing = useDeployment().billing && !embedded;
   const router = useRouter();
   const { session, signOut, isAuthReady } = useAuth();
   const { refreshProjects } = useProjectMutations();
   const { currentOrg } = useOrganization();
   const [isRendered, setIsRendered] = React.useState(false);
   const [animateIn, setAnimateIn] = React.useState(false);
-  const [activeTab, setActiveTab] = React.useState<UserMenuTab>(initialTab);
+  const [selectedTab, setActiveTab] = React.useState<UserMenuTab>(initialTab);
+  const activeTab = embedded ? initialTab : selectedTab;
 
   const accountIdentityLoading = !isAuthReady || !session;
   const email = session?.user?.email ?? '';
@@ -460,16 +464,16 @@ export default function UserMenuPanel({
 
   // ESC to close
   React.useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || embedded) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [embedded, isOpen, onClose]);
 
   useEffect(() => {
-    if (!isOpen || !isRendered) return;
+    if (embedded || !isOpen || !isRendered) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const panel = mobilePanelRef.current;
     const firstVisible = Array.from(panel?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []).find(button => button.getClientRects().length);
@@ -489,7 +493,7 @@ export default function UserMenuPanel({
       document.removeEventListener('keydown', trap);
       if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
-  }, [isOpen, isRendered]);
+  }, [embedded, isOpen, isRendered]);
 
   // Each launcher owns the user's entry point: the avatar opens Account,
   // while the gear opens Appearance. Reset only when the dialog opens so
@@ -500,6 +504,7 @@ export default function UserMenuPanel({
 
   // Animation handling
   React.useEffect(() => {
+    if (embedded) return;
     if (isOpen) {
       setIsRendered(true);
       setAnimateIn(false);
@@ -517,9 +522,9 @@ export default function UserMenuPanel({
       const t = setTimeout(() => setIsRendered(false), 450);
       return () => clearTimeout(t);
     }
-  }, [isOpen]);
+  }, [embedded, isOpen]);
 
-  if (!isRendered) return null;
+  if (embedded ? !isOpen : !isRendered) return null;
 
   // Left-rail nav row. Pulls its row spec from the AppSidebar so the
   // two rails look like the same widget when stacked. 32px tall,
@@ -636,238 +641,8 @@ export default function UserMenuPanel({
     },
   ];
 
-  return (
-    <ModalPortal>
-    <div
-      role='dialog'
-      aria-modal='true'
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: APP_Z_INDEX.modal,
-        opacity: animateIn ? 1 : 0,
-        transition: 'opacity 450ms cubic-bezier(0.22, 1, 0.36, 1)',
-      }}
-    >
-      {/* Backdrop */}
-      <div
-        onClick={onClose}
-        style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'var(--po-backdrop)',
-          backdropFilter: 'blur(2px)',
-          opacity: animateIn ? 1 : 0,
-          transition: 'opacity 400ms ease',
-        }}
-      />
-
-      {/* Panel — flat surface with a translucent hairline. The
-          earlier copy used a dark-only gradient plus a hardcoded border,
-          which is a treatment nothing else in the product uses; it
-          made the modal feel like a different surface from
-          everything around it. The flat `var(--po-panel)` over `T.border`
-          + a soft drop-shadow now matches the rest of the chrome
-          (page cards, dropdown menus, dialogs). */}
-      <div
-        className='workspace-account-dialog'
-        ref={mobilePanelRef}
-        onClick={e => e.stopPropagation()}
-        style={{
-          position: 'fixed',
-          top: '50%',
-          left: '50%',
-          transform: `translate(-50%, -50%) scale(${animateIn ? 1 : 0.97})`,
-          opacity: animateIn ? 1 : 0,
-          width: 'min(720px, 96vw)',
-          height: '480px',
-          overflow: 'hidden',
-          background: 'var(--po-panel)',
-          border: `1px solid ${T.border}`,
-          borderRadius: 14,
-          boxShadow:
-            '0 20px 48px var(--po-shadow), 0 0 0 1px var(--po-hover)',
-          transition: 'all 400ms cubic-bezier(0.22, 1, 0.36, 1)',
-        }}
-      >
-        <button type='button' className='workspace-account-close' aria-label='Close account settings' onClick={onClose}>
-          <svg width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' aria-hidden='true'><path d='m6 6 12 12M18 6 6 18' /></svg>
-        </button>
-        <div
-          className='workspace-account-layout'
-          style={{
-            display: 'flex',
-            height: '100%',
-            fontSize: 13,
-            color: T.text1,
-            fontFamily: T.fontSans,
-          }}
-        >
-          {/* Left Navigation — uses the same border-alpha as every
-              other rail divider in the product. */}
-          <div
-            className='workspace-account-nav'
-            style={{
-              width: 176,
-              height: '100%',
-              borderRight: `1px solid ${T.border}`,
-              background: 'transparent',
-              padding: '12px 0',
-            }}
-          >
-            <nav
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 2,
-                padding: '0 8px',
-              }}
-            >
-              <NavBtn
-                id='account'
-                label='Account'
-                icon={
-                  <svg
-                    width='16'
-                    height='16'
-                    viewBox='0 0 24 24'
-                    fill='none'
-                    stroke='currentColor'
-                    strokeWidth='2'
-                    strokeLinecap='round'
-                    strokeLinejoin='round'
-                  >
-                    <circle cx='12' cy='8' r='4' />
-                    <path d='M4 22c0-4 4-7 8-7s8 3 8 7' />
-                  </svg>
-                }
-              />
-              <NavBtn
-                id='appearance'
-                label='Appearance'
-                icon={
-                  <svg
-                    width='16'
-                    height='16'
-                    viewBox='0 0 24 24'
-                    fill='none'
-                    stroke='currentColor'
-                    strokeWidth='2'
-                    strokeLinecap='round'
-                    strokeLinejoin='round'
-                  >
-                    <circle cx='12' cy='12' r='4' />
-                    <path d='M12 2v2' />
-                    <path d='M12 20v2' />
-                    <path d='m4.93 4.93 1.41 1.41' />
-                    <path d='m17.66 17.66 1.41 1.41' />
-                    <path d='M2 12h2' />
-                    <path d='M20 12h2' />
-                    <path d='m6.34 17.66-1.41 1.41' />
-                    <path d='m19.07 4.93-1.41 1.41' />
-                  </svg>
-                }
-              />
-              <NavBtn
-                id='experimental'
-                label='Experimental'
-                icon={
-                  <svg
-                    width='16'
-                    height='16'
-                    viewBox='0 0 24 24'
-                    fill='none'
-                    stroke='currentColor'
-                    strokeWidth='2'
-                    strokeLinecap='round'
-                    strokeLinejoin='round'
-                  >
-                    <path d='M10 2v7.31' />
-                    <path d='M14 9.3V1.99' />
-                    <path d='M8.5 2h7' />
-                    <path d='M14 9.3a6.5 6.5 0 1 1-4 0' />
-                    <path d='M5.52 16h12.96' />
-                  </svg>
-                }
-              />
-              <NavBtn
-                id='integrations'
-                label='Integrations'
-                icon={
-                  <svg
-                    width='16'
-                    height='16'
-                    viewBox='0 0 24 24'
-                    fill='none'
-                    stroke='currentColor'
-                    strokeWidth='2'
-                    strokeLinecap='round'
-                    strokeLinejoin='round'
-                  >
-                    <path d='M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83' />
-                  </svg>
-                }
-              />
-              <NavBtn
-                id='about'
-                label='About'
-                icon={
-                  <svg
-                    width='16'
-                    height='16'
-                    viewBox='0 0 24 24'
-                    fill='none'
-                    stroke='currentColor'
-                    strokeWidth='2'
-                    strokeLinecap='round'
-                    strokeLinejoin='round'
-                  >
-                    <circle cx='12' cy='12' r='10' />
-                    <line x1='12' y1='16' x2='12' y2='12' />
-                    <line x1='12' y1='8' x2='12.01' y2='8' />
-                  </svg>
-                }
-              />
-            </nav>
-          </div>
-
-          {/* Right Content */}
-          <div className='workspace-account-content'
-            style={{
-              flex: 1,
-              display: 'flex',
-              flexDirection: 'column',
-              padding: '20px 20px 24px',
-              overflowY: 'auto',
-              minHeight: 0,
-            }}
-          >
-            {/* Tab heading — 14px / 600 / `T.text1`. A notch smaller
-                than the previous 16px so the heading doesn't shout
-                over the 15px card titles directly below it
-                (workspace name / billing handoff), and the modal feels
-                like the same scale as the page-level Settings header
-                (13px / 500 across /(main)). */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'flex-start',
-                marginBottom: 14,
-              }}
-            >
-              <div
-                style={{
-                  fontSize: 14,
-                  fontWeight: 600,
-                  color: T.text1,
-                  letterSpacing: '-0.005em',
-                }}
-              >
-                {USER_MENU_TAB_TITLES[activeTab]}
-              </div>
-            </div>
-
+  const content = (
+    <>
             {/* Account Tab */}
             {activeTab === 'account' && (
               <div
@@ -1522,10 +1297,10 @@ export default function UserMenuPanel({
                 )}
               </div>
             )}
-          </div>
-        </div>
-      </div>
-
+    </>
+  );
+  const confirmation = (
+    <>
       {/* Disconnect Confirmation Modal */}
       {disconnectConfirmation.visible && disconnectConfirmation.platformId && (
         <div
@@ -1633,6 +1408,248 @@ export default function UserMenuPanel({
           </div>
         </div>
       )}
+    </>
+  );
+  if (embedded) return <>{content}{confirmation}</>;
+
+  return (
+    <ModalPortal>
+    <div
+      role='dialog'
+      aria-modal='true'
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: APP_Z_INDEX.modal,
+        opacity: animateIn ? 1 : 0,
+        transition: 'opacity 450ms cubic-bezier(0.22, 1, 0.36, 1)',
+      }}
+    >
+      {/* Backdrop */}
+      <div
+        onClick={onClose}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'var(--po-backdrop)',
+          backdropFilter: 'blur(2px)',
+          opacity: animateIn ? 1 : 0,
+          transition: 'opacity 400ms ease',
+        }}
+      />
+
+      {/* Panel — flat surface with a translucent hairline. The
+          earlier copy used a dark-only gradient plus a hardcoded border,
+          which is a treatment nothing else in the product uses; it
+          made the modal feel like a different surface from
+          everything around it. The flat `var(--po-panel)` over `T.border`
+          + a soft drop-shadow now matches the rest of the chrome
+          (page cards, dropdown menus, dialogs). */}
+      <div
+        className='workspace-account-dialog'
+        ref={mobilePanelRef}
+        onClick={e => e.stopPropagation()}
+        style={{
+          position: 'fixed',
+          top: '50%',
+          left: '50%',
+          transform: `translate(-50%, -50%) scale(${animateIn ? 1 : 0.97})`,
+          opacity: animateIn ? 1 : 0,
+          width: 'min(720px, 96vw)',
+          height: '480px',
+          overflow: 'hidden',
+          background: 'var(--po-panel)',
+          border: `1px solid ${T.border}`,
+          borderRadius: 14,
+          boxShadow:
+            '0 20px 48px var(--po-shadow), 0 0 0 1px var(--po-hover)',
+          transition: 'all 400ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }}
+      >
+        <button type='button' className='workspace-account-close' aria-label='Close account settings' onClick={onClose}>
+          <svg width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.8' aria-hidden='true'><path d='m6 6 12 12M18 6 6 18' /></svg>
+        </button>
+        <div
+          className='workspace-account-layout'
+          style={{
+            display: 'flex',
+            height: '100%',
+            fontSize: 13,
+            color: T.text1,
+            fontFamily: T.fontSans,
+          }}
+        >
+          {/* Left Navigation — uses the same border-alpha as every
+              other rail divider in the product. */}
+          <div
+            className='workspace-account-nav'
+            style={{
+              width: 176,
+              height: '100%',
+              borderRight: `1px solid ${T.border}`,
+              background: 'transparent',
+              padding: '12px 0',
+            }}
+          >
+            <nav
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 2,
+                padding: '0 8px',
+              }}
+            >
+              <NavBtn
+                id='account'
+                label='Account'
+                icon={
+                  <svg
+                    width='16'
+                    height='16'
+                    viewBox='0 0 24 24'
+                    fill='none'
+                    stroke='currentColor'
+                    strokeWidth='2'
+                    strokeLinecap='round'
+                    strokeLinejoin='round'
+                  >
+                    <circle cx='12' cy='8' r='4' />
+                    <path d='M4 22c0-4 4-7 8-7s8 3 8 7' />
+                  </svg>
+                }
+              />
+              <NavBtn
+                id='appearance'
+                label='Appearance'
+                icon={
+                  <svg
+                    width='16'
+                    height='16'
+                    viewBox='0 0 24 24'
+                    fill='none'
+                    stroke='currentColor'
+                    strokeWidth='2'
+                    strokeLinecap='round'
+                    strokeLinejoin='round'
+                  >
+                    <circle cx='12' cy='12' r='4' />
+                    <path d='M12 2v2' />
+                    <path d='M12 20v2' />
+                    <path d='m4.93 4.93 1.41 1.41' />
+                    <path d='m17.66 17.66 1.41 1.41' />
+                    <path d='M2 12h2' />
+                    <path d='M20 12h2' />
+                    <path d='m6.34 17.66-1.41 1.41' />
+                    <path d='m19.07 4.93-1.41 1.41' />
+                  </svg>
+                }
+              />
+              <NavBtn
+                id='experimental'
+                label='Experimental'
+                icon={
+                  <svg
+                    width='16'
+                    height='16'
+                    viewBox='0 0 24 24'
+                    fill='none'
+                    stroke='currentColor'
+                    strokeWidth='2'
+                    strokeLinecap='round'
+                    strokeLinejoin='round'
+                  >
+                    <path d='M10 2v7.31' />
+                    <path d='M14 9.3V1.99' />
+                    <path d='M8.5 2h7' />
+                    <path d='M14 9.3a6.5 6.5 0 1 1-4 0' />
+                    <path d='M5.52 16h12.96' />
+                  </svg>
+                }
+              />
+              <NavBtn
+                id='integrations'
+                label='Integrations'
+                icon={
+                  <svg
+                    width='16'
+                    height='16'
+                    viewBox='0 0 24 24'
+                    fill='none'
+                    stroke='currentColor'
+                    strokeWidth='2'
+                    strokeLinecap='round'
+                    strokeLinejoin='round'
+                  >
+                    <path d='M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83' />
+                  </svg>
+                }
+              />
+              <NavBtn
+                id='about'
+                label='About'
+                icon={
+                  <svg
+                    width='16'
+                    height='16'
+                    viewBox='0 0 24 24'
+                    fill='none'
+                    stroke='currentColor'
+                    strokeWidth='2'
+                    strokeLinecap='round'
+                    strokeLinejoin='round'
+                  >
+                    <circle cx='12' cy='12' r='10' />
+                    <line x1='12' y1='16' x2='12' y2='12' />
+                    <line x1='12' y1='8' x2='12.01' y2='8' />
+                  </svg>
+                }
+              />
+            </nav>
+          </div>
+
+          {/* Right Content */}
+          <div className='workspace-account-content'
+            style={{
+              flex: 1,
+              display: 'flex',
+              flexDirection: 'column',
+              padding: '20px 20px 24px',
+              overflowY: 'auto',
+              minHeight: 0,
+            }}
+          >
+            {/* Tab heading — 14px / 600 / `T.text1`. A notch smaller
+                than the previous 16px so the heading doesn't shout
+                over the 15px card titles directly below it
+                (workspace name / billing handoff), and the modal feels
+                like the same scale as the page-level Settings header
+                (13px / 500 across /(main)). */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'flex-start',
+                marginBottom: 14,
+              }}
+            >
+              <div
+                style={{
+                  fontSize: 14,
+                  fontWeight: 600,
+                  color: T.text1,
+                  letterSpacing: '-0.005em',
+                }}
+              >
+                {USER_MENU_TAB_TITLES[activeTab]}
+              </div>
+            </div>
+
+            {content}
+          </div>
+        </div>
+      </div>
+
+      {confirmation}
     </div>
     </ModalPortal>
   );

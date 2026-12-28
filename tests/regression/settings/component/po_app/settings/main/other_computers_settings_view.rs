@@ -93,6 +93,9 @@ impl Fixture {
             w.draw(cx).clear(cx);
         });
     }
+    fn reset_text(&mut self) {
+        self.text.0.lock().unwrap().clear();
+    }
     fn click(&mut self, id: &'static str) {
         let pos = self
             .cx
@@ -136,102 +139,91 @@ fn device(id: &str, name: &str, online: bool, folders: serde_json::Value) -> ser
             "state": "active", "revision": 1, "folders": folders})
 }
 
-/// The two sections keep separate actions, permissions and device status.
+const PEER_TILE: &str = "computer-dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+fn inbound_switch(enabled: bool) -> &'static str {
+    let name = tr(
+        if crate::platform::conventions::Conventions::current().os == crate::platform::os::Os::Macos
+        {
+            "settings.computers.useMac"
+        } else {
+            "settings.computers.useLocal"
+        },
+    );
+    Box::leak(format!("switch:{name}:{}", if enabled { "on" } else { "off" }).into_boxed_str())
+}
+
 #[test]
-fn this_computer_and_the_others_read_as_the_server_and_the_directory_say() {
+fn the_shelf_and_panels_track_local_sharing_and_directory_changes() {
     let mut f = Fixture::mount(true);
-    // Nothing read yet of the computers: this computer still shows.
     f.sharing(Some(LocalServerStatus {
         state: "off".into(),
         ..Default::default()
     }));
-    assert!(f.said("Computer access") && f.said("Only your other verified computers"));
-    assert!(f.said("Access off") && f.said("Shared folders"));
-    assert!(f.said("No folders available"));
+    assert!(f.said("Computers") && f.said("Only computers signed in to your account."));
     assert!(!f.said("Sharing from") && !f.said("Homepage"));
-
     assert!(f.cx.debug_bounds("sharing-pause").is_none());
-    assert!(!f.said("Allow access at login"));
-    // Only this computer: no others yet.
-    f.catalog(
-        serde_json::json!([device(THIS, "MacBook Pro", true, serde_json::json!([]))]),
-        THIS,
-    );
-    assert!(!f.said("No other computers."));
-    f.click("access-more");
-    assert!(f.said("No other computers."));
-    f.click("access-back");
-    // Sharing one folder, view only, with another computer offline.
-    let notes = serde_json::json!([{"id": "notes", "name": "Notes", "state": "active",
-            "revision": 1, "capabilities": ["folder.read"]}]);
+    let notes = serde_json::json!([{"id":"aa000000-1111-4444-8888-000000000001",
+        "name":"Notes", "state":"active", "revision":1, "capabilities":["folder.read"]}]);
+    let me = device(THIS, "MacBook Pro", true, notes);
     f.catalog(
         serde_json::json!([
-            device(THIS, "MacBook Pro", true, notes),
+            me,
             device(OFFICE, "Office PC", false, serde_json::json!([]))
         ]),
         THIS,
     );
-    f.sharing(Some(LocalServerStatus {
+    let mut online = LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         folders: vec![SharedFolder {
-            folder_id: "notes".into(),
+            folder_id: "aa000000-1111-4444-8888-000000000001".into(),
             name: "Notes".into(),
             ..Default::default()
         }],
         ..Default::default()
-    }));
-    assert!(f.said("without making changes"));
-    assert!(f.cx.debug_bounds("sharing-pause").is_some());
-    assert!(f.cx.debug_bounds("computer-this-computer").is_some());
-    f.click("access-folders");
-    assert!(f.cx.debug_bounds("sharing-add-folder").is_some());
-    f.click("access-back");
-    f.click("access-more");
-    for said in [
-        "MacBook Pro",
-        "Access on",
-        "Notes",
-        "View only",
-        "Pause",
-        "Office PC",
-        "Offline",
-        "Last online 3 hours ago",
-    ] {
-        assert!(f.said(said), "{said}");
-    }
-    assert!(
-        f.cx.debug_bounds("computer-dddddddd-dddd-4ddd-8ddd-dddddddddddd")
-            .is_some()
-    );
+    };
+    f.sharing(Some(online.clone()));
+    let local = f.cx.debug_bounds("computer-this-computer").unwrap();
+    let peer = f.cx.debug_bounds(PEER_TILE).unwrap();
+    let add = f.cx.debug_bounds("computers-add").unwrap();
+    assert!(local.right() < peer.left() && peer.right() < add.left());
+    assert_eq!(peer.size, local.size);
+    assert_eq!(local.size.height, px(116.));
     assert!(
         f.cx.debug_bounds("computer-0d9b7f61-1111-4c2a-8b2e-7a6b5c4d3e2f")
             .is_none()
     );
-    f.click("access-back");
-    // Paused: Resume where Pause was.
-    f.sharing(Some(LocalServerStatus {
-        state: "online".into(),
-        device_id: Some(THIS.into()),
-        paused: true,
-        folders: vec![SharedFolder {
-            folder_id: "notes".into(),
-            name: "Notes".into(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    }));
-    assert!(f.said("Paused") && f.said("Resume"));
+    assert!(f.cx.debug_bounds(inbound_switch(true)).is_some());
+    assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
+    f.click("access-folders");
+    assert!(f.cx.debug_bounds("sharing-add-folder").is_some());
+    assert!(f.said("View only") && f.said("Notes"));
+    f.click("access-folders");
+    assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
+    for said in ["MacBook Pro", "Office PC", "Offline"] {
+        assert!(f.said(said), "{said}");
+    }
+    f.reset_text();
+    f.click(PEER_TILE);
+    for said in ["Last online 3 hours ago", "Show in the sidebar"] {
+        assert!(f.said(said), "{said}");
+    }
+    assert!(f.cx.debug_bounds("access-folders").is_none());
+    assert!(f.cx.debug_bounds(inbound_switch(true)).is_none());
+    f.catalog(serde_json::json!([me]), THIS);
+    assert!(f.cx.debug_bounds(PEER_TILE).is_none());
+    assert!(f.cx.debug_bounds(inbound_switch(true)).is_some());
+    online.paused = true;
+    f.sharing(Some(online));
+    assert!(f.cx.debug_bounds(inbound_switch(false)).is_some());
+    assert!(f.cx.debug_bounds("access-folders").is_none());
     f.cx.update(|_, cx| computers::global(cx).update(cx, |c, _| c.reauth = true));
     f.draw();
     assert!(f.cx.debug_bounds("computer-access-account").is_some());
     assert!(f.cx.debug_bounds("sharing-pause").is_none());
     assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
     assert!(f.cx.debug_bounds("computer-this-computer").is_some());
-    assert!(
-        f.cx.debug_bounds("computer-dddddddd-dddd-4ddd-8ddd-dddddddddddd")
-            .is_none()
-    );
 }
 
 /// Signed out it keeps its purpose and offers signing in.
@@ -239,7 +231,7 @@ fn this_computer_and_the_others_read_as_the_server_and_the_directory_say() {
 fn signed_out_it_keeps_its_purpose_and_offers_sign_in() {
     let mut f = Fixture::mount(false);
     assert!(f.said("Sign in to let your other computers access this one."));
-    assert!(f.cx.debug_bounds("access-more").is_none());
+    assert!(f.cx.debug_bounds("access-folders").is_none());
     assert!(!f.said("revoked"));
     assert!(f.said("Sign in"));
     assert!(f.cx.debug_bounds("computer-this-computer").is_some());
@@ -264,7 +256,7 @@ fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
         ..Default::default()
     }));
     assert!(f.cx.debug_bounds("sharing-pause").is_some());
-    assert!(f.said("Pause") && f.cx.debug_bounds("access-more").is_none());
+    assert!(f.said("Pause") && f.cx.debug_bounds("access-folders").is_none());
     assert!(f.cx.debug_bounds("computer-access-account").is_some());
     assert!(f.cx.debug_bounds("sharing-add-folder").is_none());
     assert!(!f.said("Private path"));
@@ -273,7 +265,7 @@ fn expired_cloud_login_does_not_hide_local_stop_controls_or_expose_paths() {
 }
 
 #[test]
-fn removed_computer_explains_recovery_and_keeps_both_permissions_visible() {
+fn removed_computer_explains_recovery_without_granting_access() {
     let mut f = Fixture::mount(true);
     f.cx.update(|_, cx| computers::global(cx).update(cx, |c, _| c.reauth = true));
     f.sharing(Some(LocalServerStatus {
@@ -284,10 +276,9 @@ fn removed_computer_explains_recovery_and_keeps_both_permissions_visible() {
     let local = f.cx.debug_bounds("computer-this-computer").unwrap();
     let sign_in = f.cx.debug_bounds("computer-access-account").unwrap();
     assert!(f.cx.debug_bounds("sharing-sign-in").is_none());
-    let view = f.cx.debug_bounds("host-screen-view").unwrap();
-    let control = f.cx.debug_bounds("host-screen-control").unwrap();
-    assert!(local.contains(&sign_in.center()));
-    assert!(view.origin.y > local.origin.y && control.origin.y == view.origin.y);
+    assert!(sign_in.top() >= local.bottom());
+    assert!(f.cx.debug_bounds("host-screen-mode").is_none());
+    assert!(f.said("Screen") && f.said("Off"));
     assert!(f.said("Access to this computer was revoked"));
     assert!(f.said("Verify your account"));
     assert!(!f.said("Sign in with browser"));
@@ -306,12 +297,14 @@ fn remote_status_and_permissions_describe_the_machine_without_opening_it() {
     let mut remote = device(OFFICE, "CNM", true, folders);
     remote["platform"] = "win32".into();
     f.catalog(serde_json::json!([remote]), THIS);
-    f.click("access-more");
+    f.click(PEER_TILE);
     assert!(f.said("Online") && f.said("CNM"));
-    assert!(f.said("Hide from sidebar") && f.said("Manage devices"));
-    assert!(!f.said("Revoke access"));
-    assert!(f.said("Windows · 2 shared folders") && f.said("Can edit (1) · Agent (1)"));
-    assert!(!f.said("Terminal") && !f.said("Notes") && !f.said("Last online"));
+    assert!(f.said("Show in the sidebar"));
+    assert!(f.said("Work") && f.said("Notes") && !f.said("Old"));
+    assert!(!f.said("Last online"));
+    assert!(f.cx.debug_bounds("host-screen-mode").is_none());
+    assert!(f.cx.debug_bounds("host-device-exec").is_none());
+    assert!(f.cx.debug_bounds("access-folders").is_none());
     remote["state"] = "paused".into();
     f.text.0.lock().unwrap().clear();
     f.catalog(serde_json::json!([remote]), THIS);
@@ -357,13 +350,9 @@ fn home_scope_stays_with_its_folder_and_screen_modes_are_grouped() {
         ],
         ..Default::default()
     }));
-    let off = f.cx.debug_bounds("host-screen-off").unwrap();
-    let view = f.cx.debug_bounds("host-screen-view").unwrap();
-    let control = f.cx.debug_bounds("host-screen-control").unwrap();
-    assert!(off.right() <= view.left() && view.right() <= control.left());
-    assert_eq!(view.center().y, control.center().y);
-    assert!(f.said("2 shared folders") && !f.said("run agents as you"));
-    assert!(f.cx.debug_bounds("access-more").unwrap().bottom() < px(600.));
+    assert!(f.cx.debug_bounds("host-screen-mode").is_some());
+    assert!(f.cx.debug_bounds("host-screen-control").is_none());
+    assert!(f.said("Work") && f.said("Home") && !f.said("Edit and run Agents"));
     f.click("access-folders");
     let work =
         f.cx.debug_bounds("shared-folder-aa000000-1111-4444-8888-000000000002")
@@ -371,8 +360,17 @@ fn home_scope_stays_with_its_folder_and_screen_modes_are_grouped() {
     let home =
         f.cx.debug_bounds("shared-folder-aa000000-1111-4444-8888-000000000001")
             .unwrap();
-    assert!(f.said("run agents as you") && f.said("Can edit · Agent"));
-    assert!(home.size.height > work.size.height && work.bottom() <= home.top());
+    assert!(f.said("Edit and run Agents"));
+    assert_eq!(home.size.height, px(38.));
+    assert!(work.bottom() <= home.top());
+    f.click("permissions-aa000000-1111-4444-8888-000000000001");
+    for option in [
+        "folder-aa000000-1111-4444-8888-000000000001-0",
+        "folder-aa000000-1111-4444-8888-000000000001-1",
+        "folder-aa000000-1111-4444-8888-000000000001-2",
+    ] {
+        assert!(f.cx.debug_bounds(option).is_some(), "{option}");
+    }
 }
 
 #[test]
@@ -390,29 +388,34 @@ fn the_mention_and_control_buttons_explain_scope_before_granting() {
         ..Default::default()
     };
     f.sharing(Some(status.clone()));
-    assert!(f.said("@Studio-Mac"));
+    f.click("computers-add");
     f.click("access-help");
+    assert!(f.said("@Studio-Mac"));
     assert!(f.said("Open a shared folder") && f.said("The agent stays on your other computer"));
     assert!(f.cx.debug_bounds("access-confirm").is_none());
     f.click("access-cancel");
-    f.click("switch:Agent and CLI commands:off");
+    f.click("host-device-exec");
+    f.click("host-commands-on");
     assert!(f.said("How much disk space") && f.said("delete files"));
     assert!(f.cx.debug_bounds("access-confirm").is_some());
     f.click("access-cancel");
-    assert!(
-        f.cx.debug_bounds("switch:Agent and CLI commands:off")
-            .is_some()
-    );
+    assert!(f.cx.debug_bounds("host-device-exec").is_some());
+    f.click("host-screen-mode");
+    let off = f.cx.debug_bounds("host-screen-off").unwrap();
+    let view = f.cx.debug_bounds("host-screen-view").unwrap();
+    let control = f.cx.debug_bounds("host-screen-control").unwrap();
+    assert!(off.bottom() <= view.top() && view.bottom() <= control.top());
     f.click("host-screen-control");
     assert!(f.said("move the pointer"));
     f.click("access-cancel");
     assert!(f.cx.debug_bounds("access-confirm").is_none());
-    f.click("access-example");
+    f.click("host-device-exec");
+    f.click("host-commands-on");
     status.paused = true;
     f.sharing(Some(status));
     assert!(f.said("Your session changed"));
     f.click("access-cancel");
-    f.click("host-screen-control");
+    assert!(f.cx.debug_bounds("host-screen-mode").is_none());
     assert!(f.cx.debug_bounds("access-confirm").is_none());
 }
 
@@ -429,31 +432,17 @@ fn the_switch_changes_local_auto_connect_and_never_fakes_a_successful_registrati
         state: "off".into(),
         ..Default::default()
     }));
-    assert!(f.said("Connect this computer automatically"));
-    let switching_on =
-        f.cx.debug_bounds("switch:Connect this computer automatically:off")
-            .is_some();
-    let (before, after) = if switching_on {
-        (
-            "switch:Connect this computer automatically:off",
-            "switch:Connect this computer automatically:on",
-        )
-    } else {
-        (
-            "switch:Connect this computer automatically:on",
-            "switch:Connect this computer automatically:off",
-        )
-    };
-    assert!(f.said("Access off"));
-    f.click(before);
-    assert!(f.cx.debug_bounds(after).is_some());
-    assert!(!f.said("Access on"));
+    let on = f.cx.debug_bounds(inbound_switch(true)).is_some();
+    f.click(inbound_switch(on));
+    assert!(f.cx.debug_bounds(inbound_switch(!on)).is_some());
+    assert!(f.cx.debug_bounds("host-device-exec").is_none());
+    assert!(!f.said("Online"));
     f.sharing(Some(LocalServerStatus {
         state: "online".into(),
         device_id: Some(THIS.into()),
         ..Default::default()
     }));
-    assert!(f.said("Access on"));
+    assert!(f.cx.debug_bounds(inbound_switch(true)).is_some());
 }
 
 #[test]
@@ -461,18 +450,34 @@ fn deployment_failure_and_withdrawal_offer_retry_and_preserve_stop_only_controls
     use po_client::application::deployment::{Deployment, DeploymentStatus};
     let mut f = Fixture::mount(true);
     for (status, expected) in [
-        (DeploymentStatus { snapshot:None, stale:true }, "Couldn’t check which computers"),
-        (DeploymentStatus {
-            snapshot:Deployment::discover("https://qubits-api.puppyone.ai", 403, &serde_json::Value::Null),
-            stale:false
-        }, "Personal computers are unavailable"),
+        (
+            DeploymentStatus {
+                snapshot: None,
+                stale: true,
+            },
+            "Couldn’t check which computers",
+        ),
+        (
+            DeploymentStatus {
+                snapshot: Deployment::discover(
+                    "https://qubits-api.puppyone.ai",
+                    403,
+                    &serde_json::Value::Null,
+                ),
+                stale: false,
+            },
+            "Personal computers are unavailable",
+        ),
     ] {
         f.cx.update(|_, cx| crate::features::cloud::account::fixture_deployment(status, cx));
         f.sharing(Some(LocalServerStatus {
             state: "online".into(),
             device_id: Some(THIS.into()),
             screen_viewing: true,
-            folders: vec![SharedFolder { name: "Private Path".into(), ..Default::default() }],
+            folders: vec![SharedFolder {
+                name: "Private Path".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         }));
         assert!(f.said(expected), "{expected}");

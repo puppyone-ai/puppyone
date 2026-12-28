@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     localization::t as tr,
-    theme::{self, metric},
+    theme::metric,
     ui::{
         appearance::ActiveAppearance,
         components::{Button, Icon, IconButton, MutedRow, SettingsSection},
@@ -20,7 +20,28 @@ use gpui_kit::{
 };
 use std::path::PathBuf;
 #[derive(Clone)]
+pub enum ComputerAction {
+    AddPersonal,
+    AddCloud,
+    FolderPermission {
+        folder: String,
+        name: String,
+        writable: bool,
+        agent: bool,
+    },
+    SetShape {
+        management: crate::features::cloud::Management,
+        shape: crate::ui::components::ComputerShape,
+    },
+    DeleteCloud {
+        management: crate::features::cloud::Management,
+        name: String,
+    },
+}
+
+#[derive(Clone)]
 pub enum SettingsEvent {
+    Computer(ComputerAction),
     RequestSignIn,
     Billing(bool),
     AppearancePicker(bool),
@@ -79,6 +100,7 @@ pub struct SettingsWorkspaceSurface {
     pub(super) create_new_menu: Option<super::main::CreateNewMenu>,
     /// Computer access: the computer whose actions are open (id, name,
     /// this computer, where), and the catalog and Server it follows.
+    pub(super) cloud_details: super::main::CloudDetails,
     pub(super) access_page: super::main::AccessPage,
     pub(super) access_dialog: Option<super::main::AccessDialog>,
     pub(super) computers: Vec<Subscription>,
@@ -108,7 +130,14 @@ impl SettingsWorkspaceSurface {
         page: super::main::AccessPage,
         cx: &mut Context<Self>,
     ) {
-        self.access_page = page;
+        if self.access_page != page {
+            self.dismiss_access_dialog(cx);
+            self.clear_cloud_details(cx);
+            self.access_page = page;
+            if let super::main::AccessPage::Cloud(id) = self.access_page.clone() {
+                self.load_cloud_details(&id, cx);
+            }
+        }
         self.content_scroll.set_offset(Point::default());
         cx.notify();
     }
@@ -238,6 +267,7 @@ impl SettingsWorkspaceSurface {
     /// flags, and resolved `settings_organization`, clearing stale org data when
     /// signed out or when Cloud / Payments turns off.
     pub(super) fn follow_space(&mut self, cx: &mut Context<Self>) {
+        self.follow_shelf_catalog(cx);
         let expected_space = self.settings_organization(cx).and_then(|space| {
             let (_, binding) = crate::features::cloud::account::broker_and_binding(cx)?;
             Some((
@@ -439,6 +469,7 @@ impl SettingsWorkspaceSurface {
             patterns,
             copied: None,
             create_new_menu: None,
+            cloud_details: super::main::CloudDetails::new(window, cx),
             access_page: Default::default(),
             access_dialog: None,
             computers: Vec::new(),
@@ -529,6 +560,19 @@ impl SettingsWorkspaceSurface {
         }
         self.follow_space(cx);
     }
+    #[cfg(feature = "dev-capture")]
+    pub fn lab_computers(&mut self, case: &str, peer: &str, cx: &mut Context<Self>) {
+        use super::main::AccessPage;
+        self.show_access_page(
+            match case {
+                "computers-folders" => AccessPage::Folders,
+                "computers-peer" => AccessPage::Peer(peer.into()),
+                "computers-cloud" => AccessPage::Cloud("project-a".into()),
+                _ => AccessPage::Overview,
+            },
+            cx,
+        );
+    }
     /// Track the open project; Settings reads repository facts lazily.
     pub fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.root != root {
@@ -612,8 +656,7 @@ impl SettingsWorkspaceSurface {
 impl Render for SettingsWorkspaceSurface {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.palette();
-        // `grid-template-columns: clamp(164px, 24vw, 196px)` of the window width.
-        let width = (f32::from(window.viewport_size().width) * 0.24).clamp(164., 196.);
+        let width = (f32::from(window.viewport_size().width) * 0.24).clamp(164., 206.);
         if let Some(page) = self.capture_page
             && available(page, self.visibility(cx))
         {
@@ -625,6 +668,12 @@ impl Render for SettingsWorkspaceSurface {
         if !available(self.page, visibility) {
             self.page = fallback(self.page, visibility);
         }
+        let computers = self.page == Page::OtherComputers;
+        let inset = if computers {
+            30.
+        } else {
+            metric::UTILITY_PADDING_INLINE
+        };
         let content = if !self.preferences.read(cx).loaded {
             SettingsSection::new(tr(self.page.title()))
                 .child(MutedRow::new(tr("settings.git.reading")))
@@ -648,13 +697,12 @@ impl Render for SettingsWorkspaceSurface {
             });
         // The ADE View's dialog in either view: no title band; "Settings"
         // heads the directory and the close button sits in the page's corner.
-        let close = div().absolute().top(px(10.)).right(px(10.)).child(
-            // `DesktopDialogCloseButton`: 32×28, its own 16-unit cross at 14px.
+        let close = div().absolute().top(px(14.)).right(px(16.)).child(
             IconButton::new("settings-close", Icon::new("dialog-close").small())
                 .label(tr("common.action.close"))
                 .no_tooltip()
                 .color(t.muted)
-                .w(px(theme::control()))
+                .w(px(28.))
                 .rounded(px(metric::TOOLBAR_ACTION_RADIUS))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close))),
         );
@@ -679,13 +727,12 @@ impl Render for SettingsWorkspaceSurface {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .pt(px(44.))
+                            .pt(px(if computers { 42. } else { 44. }))
                             .pb(px(metric::UTILITY_PADDING_BOTTOM))
-                            .pl(px(metric::UTILITY_PADDING_INLINE))
+                            .pl(px(inset))
                             // `data-po-scrollbar="content"`: an overflowing page
                             // gives its 12px scrollbar a gutter.
-                            .pr(px(metric::UTILITY_PADDING_INLINE
-                                + if self.content_overflows { 12. } else { 0. }))
+                            .pr(px(inset + if self.content_overflows { 12. } else { 0. }))
                             .overflow_y_scroll()
                             .track_scroll(&self.content_scroll)
                             .child(content)

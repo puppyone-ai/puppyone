@@ -22,9 +22,9 @@ use gpui_kit::{
 #[derive(Default)]
 pub(in crate::features::settings) struct ComputerPage {
     scope: Option<CloudProject>,
-    loaded: Option<ComputerSettings>,
-    saving: Option<SavingKey>,
-    error: Option<SandboxError>,
+    pub(super) loaded: Option<ComputerSettings>,
+    pub(super) saving: Option<SavingKey>,
+    pub(super) error: Option<SandboxError>,
     task: Option<Task<()>>,
     pub(in crate::features::settings) label: Option<String>,
     pub(in crate::features::settings) identity: Option<ComputerIdentity>,
@@ -32,7 +32,7 @@ pub(in crate::features::settings) struct ComputerPage {
 }
 
 impl ComputerPage {
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         if let Some(scope) = self.scope.take() {
             scope.retire();
         }
@@ -52,9 +52,18 @@ impl Drop for ComputerPage {
 }
 
 impl SettingsWorkspaceSurface {
+    /// Selecting a cloud tile must never switch the window's open project.
+    fn computer_target(&self) -> Option<&str> {
+        match (&self.page, &self.access_page) {
+            (Page::OtherComputers, super::AccessPage::Cloud(id)) => Some(id),
+            (Page::CloudComputer, _) => self.cloud_project.as_deref(),
+            _ => None,
+        }
+    }
+
     fn computer_active(&self, scope: &CloudProject, cx: &App) -> bool {
         crate::features::flags::cloud_computer_settings_enabled(&self.preferences, cx)
-            && self.cloud_project.as_ref().is_some_and(|project| {
+            && self.computer_target().is_some_and(|project| {
                 account::broker_and_binding(cx)
                     .is_some_and(|(_, login)| scope.matches(&login, project))
             })
@@ -64,7 +73,7 @@ impl SettingsWorkspaceSurface {
         if self.computer_page.scope.as_ref().is_some_and(|scope| self.computer_active(scope, cx)) {
             return;
         }
-        if self.page == Page::CloudComputer {
+        if self.computer_target().is_some() {
             self.load_cloud_computer(cx);
         } else {
             self.computer_page.clear();
@@ -78,8 +87,12 @@ impl SettingsWorkspaceSurface {
         if !crate::features::flags::cloud_computer_settings_enabled(&self.preferences, cx) {
             return;
         }
-        let Some(project) = self.cloud_project.clone() else { return };
-        let Some((broker, binding)) = account::broker_and_binding(cx) else { return };
+        let Some(project) = self.computer_target().map(str::to_owned) else {
+            return;
+        };
+        let Some((broker, binding)) = account::broker_and_binding(cx) else {
+            return;
+        };
         let scope = CloudProject::new(broker, binding, project, Default::default());
         self.computer_page.scope = Some(scope.clone());
         self.computer_page.task = Some(cx.spawn(async move |this, cx| {
@@ -98,13 +111,24 @@ impl SettingsWorkspaceSurface {
         }));
     }
 
-    fn save_cloud_computer(&mut self, key: SavingKey, value: bool, cx: &mut Context<Self>) {
-        let Some(scope) = self.computer_page.scope.clone() else { return };
+    pub(super) fn save_cloud_computer(
+        &mut self,
+        key: SavingKey,
+        value: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(scope) = self.computer_page.scope.clone() else {
+            return;
+        };
         if self.computer_page.saving.is_some() || !self.computer_active(&scope, cx) {
             return;
         }
-        let Some(project) = self.cloud_project.clone() else { return };
-        let Some(loaded) = self.computer_page.loaded.clone() else { return };
+        let Some(project) = self.computer_target().map(str::to_owned) else {
+            return;
+        };
+        let Some(loaded) = self.computer_page.loaded.clone() else {
+            return;
+        };
         self.computer_page.saving = Some(key);
         self.computer_page.error = None;
         cx.notify();
@@ -123,7 +147,7 @@ impl SettingsWorkspaceSurface {
                     }
                     Err(err) => {
                         s.computer_page.error = Some(err);
-                        if value && key == SavingKey::Stream && s.page == Page::CloudComputer {
+                        if value && key == SavingKey::Stream && s.computer_target().is_some() {
                             s.review_computer_billing(err, project, cx);
                         }
                     }
@@ -144,11 +168,12 @@ impl SettingsWorkspaceSurface {
             SandboxError::HoursExhausted => BillingIntent::Hours(project),
             SandboxError::PlanRequired => BillingIntent::Screen {
                 target: po_client::application::computers::ConnectionTarget::Cloud(project),
-                name: self
-                    .computer_page
-                    .label
-                    .clone()
-                    .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned()),
+                name: if self.page == Page::OtherComputers {
+                    Some(self.cloud_details.name.read(cx).text().to_owned())
+                } else {
+                    self.computer_page.label.clone()
+                }
+                .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned()),
             },
             _ => return,
         };

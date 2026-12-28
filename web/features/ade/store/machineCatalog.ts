@@ -100,6 +100,7 @@ export function buildMachineCatalog({
         updatedAt: project.updated_at,
         canDelete: hasProjectCapabilities(project) ? projectAllows(project, 'project.delete') : null,
         canManage: projectAllows(project, 'project.settings.manage'),
+        canManageMembers: projectAllows(project, 'project.member.manage'),
         canWrite: projectAllows(project, 'content.write'),
         canRun: projectAllows(project, 'agent.run'),
         isTeamSpace: isTeamOrg(org),

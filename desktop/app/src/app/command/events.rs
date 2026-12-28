@@ -836,6 +836,71 @@ impl Shell {
                     c.open_sign_in(window, cx);
                 }
             }),
+            DialogEvent::Computer(action) => {
+                use crate::features::settings::ComputerAction;
+                match action {
+                    ComputerAction::AddCloud => self.open_new_cloud_machine(window, cx),
+                    ComputerAction::AddPersonal => self.cloud.update(cx, |c, cx| {
+                        c.open_ade_sign_in(window_cloud::sign_in::Reason::AddComputer, window, cx);
+                    }),
+                    ComputerAction::FolderPermission {
+                        folder,
+                        name,
+                        writable,
+                        agent,
+                    } => {
+                        if crate::features::flags::personal_computers_available(cx) {
+                            let target = super::super::computer_sharing::Target::Settings {
+                                folder: folder.clone(),
+                                name: name.clone(),
+                            };
+                            self.cloud.update(cx, |c, cx| {
+                                c.open_computer_sharing(target, false, window, cx);
+                                c.choose_folder_permission(*writable, *agent, cx);
+                            });
+                        }
+                    }
+                    ComputerAction::SetShape { management, shape } => {
+                        let project = management.project();
+                        if management.can_rename()
+                            && self
+                                .cloud
+                                .read(cx)
+                                .catalog
+                                .read(cx)
+                                .management(project, cx)
+                                .as_ref()
+                                == Some(management)
+                        {
+                            let (_, mut identity) =
+                                self.resolve_cloud_computer_identity(project, cx);
+                            identity.shape = *shape;
+                            self.agent.sessions.update(cx, |s, cx| {
+                                s.set_computer_identity(project.to_owned(), identity, cx)
+                            });
+                        }
+                    }
+                    ComputerAction::DeleteCloud { management, name } => {
+                        if self
+                            .cloud
+                            .read(cx)
+                            .catalog
+                            .read(cx)
+                            .delete_permission(management.project(), cx)
+                            .as_ref()
+                            .ok()
+                            == Some(management)
+                        {
+                            self.confirm_delete_cloud_computer(
+                                management.clone(),
+                                name.clone(),
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                }
+            }
             DialogEvent::AddSharedFolder => {
                 if crate::features::flags::personal_computers_available(cx) {
                     self.cloud
@@ -1979,7 +2044,12 @@ impl Shell {
                     c.open_ade_sign_in(window_cloud::sign_in::Reason::Account, window, cx)
                 });
             }
-            AgentSidebarEvent::TopUp => self.open_credit_sheet(window, cx),
+            AgentSidebarEvent::Members {
+                organization,
+                invite,
+            } => {
+                self.open_space_settings(organization.clone(), *invite, window, cx);
+            }
             AgentSidebarEvent::ManagePlan(org) => self.show_settings(
                 Some(crate::features::settings::Page::Plan),
                 Some(org.clone()),
