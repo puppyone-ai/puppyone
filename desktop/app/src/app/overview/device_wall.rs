@@ -1,6 +1,6 @@
 //! The opt-in home is a destination, not a second workbench. Only the
 //! existing drawer can request a stream. Cards use its already available
-//! picture or a photograph that stands for it.
+//! picture or a drawn one that stands for it.
 use super::grid::{GlassView, activate, glass, stamp};
 use super::*;
 use crate::app::agent_sidebar::device_icon;
