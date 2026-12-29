@@ -2,8 +2,8 @@
 //! selection never changes the chat, the workspace, or the remote display.
 use super::{ContextDrawer, ContextDrawerEvent, ResolvedComputer};
 use crate::{
-    app::{cloud_authority, sessions::Machine},
-    features::flags::iphone_mirroring_enabled,
+    app::sessions::Machine,
+    features::{cloud::account, flags::iphone_mirroring_enabled, settings::PreferencesStore},
     localization::t as tr,
     platform::views::screen::ScreenSurface,
     theme::{self, visuals},
@@ -38,14 +38,54 @@ impl Resources {
     }
 }
 
+/// The entry belongs to one local profile and account. The preview and
+/// last frame have the narrower lifetime of this window and login.
+#[derive(PartialEq, Eq)]
+enum PhoneOwner {
+    Local,
+    Account(po_client::cloud_access::account::model::Binding),
+}
+
+impl PhoneOwner {
+    fn current(cx: &App) -> Option<Self> {
+        use po_client::cloud_access::account::Status;
+        if let Some((_, binding)) = account::broker_and_binding(cx) {
+            return Some(Self::Account(binding));
+        }
+        // Never fall back to the signed-out entry while a login is resolving.
+        (!account::available(cx) || account::status(cx) == Some(Status::SignedOut))
+            .then_some(Self::Local)
+    }
+
+    fn storage_key(&self) -> String {
+        match self {
+            Self::Local => "local".into(),
+            Self::Account(binding) => {
+                // Match the existing per-account cache scope across sign-ins.
+                // Neither the login epoch nor the user id goes on disk here.
+                use po_client::application::account::organizations_store::OrganizationStore;
+                let scope = OrganizationStore::scope(binding);
+                blake3::hash(scope.as_bytes()).to_hex().to_string()
+            }
+        }
+    }
+
+    fn saved(preferences: &Entity<PreferencesStore>, cx: &App) -> Option<Self> {
+        let owners = &preferences.read(cx).state.local_iphone_owners;
+        if owners.is_empty() || !iphone_mirroring_enabled(preferences, cx) {
+            return None;
+        }
+        Self::current(cx).filter(|owner| owners.contains(&owner.storage_key()))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Devices {
-    // A local shortcut after the first video frame, scoped to this window and account.
-    // Neither a phone identifier nor proof that Apple is still connected.
-    added: bool,
-    authority: Option<String>,
+    owner: Option<PhoneOwner>,
+    #[cfg(any(test, feature = "dev-capture"))]
+    fixture: bool,
     preview: Option<Entity<iphone::Preview>>,
-    /// What the phone last showed, and when. Memory only, like the shortcut.
+    /// What the phone last showed, and when. Memory only.
     last: Option<(ScreenSurface, i64)>,
 }
 
@@ -54,8 +94,11 @@ impl Devices {
         self.preview.is_some()
     }
 
-    pub(super) fn added(&self, cx: &App) -> bool {
-        self.added && self.authority == cloud_authority::account_key(cx)
+    pub(super) fn restore(preferences: &Entity<PreferencesStore>, cx: &App) -> Self {
+        Self {
+            owner: PhoneOwner::saved(preferences, cx),
+            ..Self::default()
+        }
     }
 
     fn remember(&mut self, last: Option<(ScreenSurface, i64)>, cx: &mut App) {
@@ -71,7 +114,9 @@ impl Devices {
 
 impl ContextDrawer {
     pub(in crate::app::right_sidebar) fn has_phone(&self, cx: &App) -> bool {
-        iphone_mirroring_enabled(&self.preferences, cx) && self.devices.added(cx)
+        self.devices.owner.is_some()
+            && iphone_mirroring_enabled(&self.preferences, cx)
+            && self.devices.owner == PhoneOwner::current(cx)
     }
 
     /// A phone that was looked at before, with what it showed then.
@@ -81,8 +126,8 @@ impl ContextDrawer {
         picture: Option<&[u8]>,
         cx: &mut Context<Self>,
     ) {
-        self.devices.added = true;
-        self.devices.authority = cloud_authority::account_key(cx);
+        self.devices.owner = PhoneOwner::current(cx);
+        self.devices.fixture = true;
         let last = picture
             .and_then(ScreenSurface::from_png)
             .map(|still| (still, crate::clock::now_ms() - 3 * 60 * 60 * 1_000));
@@ -145,7 +190,7 @@ impl ContextDrawer {
         forget: bool,
         cx: &mut Context<Self>,
     ) {
-        let change = self.showing_phone() || (forget && self.devices.added);
+        let change = self.showing_phone() || (forget && self.devices.owner.is_some());
         if !change {
             return;
         }
@@ -165,15 +210,43 @@ impl ContextDrawer {
         cx.notify();
     }
 
-    pub(in crate::app::right_sidebar) fn reconcile_phone(&mut self, cx: &mut Context<Self>) {
-        let forget = (self.devices.added || self.showing_phone())
-            && (!iphone_mirroring_enabled(&self.preferences, cx)
-                || self.devices.authority != cloud_authority::account_key(cx));
-        if forget
-            || (self.showing_phone()
-                && (!self.phone_offered(cx) || !self.panes.read(cx).right().open))
+    /// Only a deliberate disconnect removes the entry. Losing the preview,
+    /// closing a window or switching accounts only releases window resources.
+    pub(in crate::app::right_sidebar) fn disconnect_phone(&mut self, cx: &mut Context<Self>) {
+        if self.showing_phone()
+            && self.has_phone(cx)
+            && let Some(owner) = &self.devices.owner
         {
-            self.leave_phone(forget, cx);
+            self.preferences.update(cx, |store, cx| {
+                store.change(
+                    |prefs| {
+                        prefs.local_iphone_owners.remove(&owner.storage_key());
+                    },
+                    cx,
+                )
+            });
+        }
+        self.leave_phone(true, cx);
+    }
+
+    pub(in crate::app::right_sidebar) fn reconcile_phone(&mut self, cx: &mut Context<Self>) {
+        #[cfg(any(test, feature = "dev-capture"))]
+        let fixture = self.devices.fixture && self.has_phone(cx);
+        #[cfg(not(any(test, feature = "dev-capture")))]
+        let fixture = false;
+        if !fixture {
+            let saved = PhoneOwner::saved(&self.preferences, cx);
+            if self.devices.owner != saved {
+                self.leave_phone(true, cx);
+                if saved.is_some() {
+                    self.devices.owner = saved;
+                    cx.emit(ContextDrawerEvent::DevicesChanged);
+                    cx.notify();
+                }
+            }
+        }
+        if self.showing_phone() && (!self.phone_offered(cx) || !self.panes.read(cx).right().open) {
+            self.leave_phone(false, cx);
         }
     }
 
@@ -197,10 +270,23 @@ impl ContextDrawer {
         if self.showing_phone() || !self.panes.read(cx).right().open || !self.phone_offered(cx) {
             return;
         }
-        if preview.read(cx).has_picture() {
-            self.devices.added = true;
+        if !self.has_phone(cx) {
+            // Only the wizard can hand over a verified first picture.
+            let Some(owner) = PhoneOwner::current(cx).filter(|_| preview.read(cx).has_picture())
+            else {
+                preview.update(cx, |p, cx| p.stop(cx));
+                return;
+            };
+            self.preferences.update(cx, |store, cx| {
+                store.change(
+                    |prefs| {
+                        prefs.local_iphone_owners.insert(owner.storage_key());
+                    },
+                    cx,
+                )
+            });
+            self.devices.owner = Some(owner);
         }
-        self.devices.authority = cloud_authority::account_key(cx);
         self.devices.preview = Some(preview);
         self.actions_menu_open = false;
         self.preview_crumbs_menu_open = false;

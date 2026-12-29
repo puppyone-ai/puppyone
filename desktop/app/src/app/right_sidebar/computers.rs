@@ -428,10 +428,8 @@ impl RightSidebar {
     }
 
     pub(in crate::app) fn disconnect_phone(&mut self, cx: &mut Context<Self>) {
-        self.context_drawer.update(cx, |d, cx| {
-            let added = d.has_phone(cx);
-            d.leave_phone(added, cx);
-        });
+        self.context_drawer
+            .update(cx, |d, cx| d.disconnect_phone(cx));
     }
 
     /// Back to every computer (two levels).

@@ -410,7 +410,7 @@ impl ContextDrawer {
                         .selector("inspector-menu-disconnect-phone")
                         .icon("x")
                         .on_click(move |_, cx| {
-                            let _ = host.update(cx, |drawer, cx| drawer.leave_phone(added, cx));
+                            let _ = host.update(cx, |drawer, cx| drawer.disconnect_phone(cx));
                         }),
                     );
                 }

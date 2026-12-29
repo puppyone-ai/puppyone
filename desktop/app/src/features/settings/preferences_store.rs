@@ -152,6 +152,11 @@ impl PreferencesStore {
         }
         let before = self.state.clone();
         edit(&mut self.state);
+        // Turning off mirroring is a profile-wide opt-out. Clear its entries
+        // in the same write, even when there is no drawer mounted.
+        if before.experimental.iphone_mirroring && !self.state.experimental.iphone_mirroring {
+            self.state.local_iphone_owners.clear();
+        }
         self.state.create_new.normalize();
         if self.state == before {
             return;

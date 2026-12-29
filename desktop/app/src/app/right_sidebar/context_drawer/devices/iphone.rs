@@ -65,7 +65,7 @@ impl Preview {
     }
 
     pub(in crate::app) fn finish_setup(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.guided || !self.has_picture() || !self.grants.ready() {
+        if !self.guided || self.setup_state() != Stage::Ready {
             return false;
         }
         self.guided = false;

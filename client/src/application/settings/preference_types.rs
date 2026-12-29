@@ -518,6 +518,10 @@ pub struct Preferences {
     /// `puppyone.desktop.headerCoachmarks.v1`: introductions acknowledged.
     pub header_coachmarks: HeaderCoachmarks,
     pub experimental: Experimental,
+    /// Local iPhone Mirroring entries by account. No frame, phone identifier
+    /// or permission is part of a remembered entry.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub local_iphone_owners: std::collections::BTreeSet<String>,
     /// Connect this computer after sign-in. Never gates viewing the owner's directory.
     pub automatic_computer_access: bool,
     /// Keep the native menu active after the last desktop window closes.
@@ -647,6 +651,7 @@ impl Default for Preferences {
             agent_routing: Default::default(),
             header_coachmarks: HeaderCoachmarks::default(),
             experimental: Experimental::default(),
+            local_iphone_owners: Default::default(),
             automatic_computer_access: crate::server_access::AVAILABLE,
             run_in_background: true,
             recent_projects: vec![],

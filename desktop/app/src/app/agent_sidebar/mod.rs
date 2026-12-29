@@ -295,6 +295,7 @@ impl AgentSidebar {
         sidebar: &Entity<super::right_sidebar::RightSidebar>,
         cx: &mut Context<Self>,
     ) {
+        self.local_phone = sidebar.read(cx).has_local_phone(cx);
         cx.observe(sidebar, |s, sb, cx| {
             let attached = sb.read(cx).has_local_phone(cx);
             if s.local_phone != attached {

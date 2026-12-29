@@ -187,7 +187,7 @@ impl ContextDrawer {
             skin_retry: false,
             agent_shell: false,
             panel: None,
-            devices: Default::default(),
+            devices: devices::Devices::restore(&preferences, cx),
             history_buttons: (false, false),
             allow_phone: false,
             templates,
