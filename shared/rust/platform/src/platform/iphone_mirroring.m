@@ -4,7 +4,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <math.h>
-#import <dlfcn.h>
+#import "iphone_mirroring/input.h"
 
 static NSString *const appPath = @"/System/Applications/iPhone Mirroring.app";
 static NSString *const appID = @"com.apple.ScreenContinuity";
@@ -115,6 +115,8 @@ API_AVAILABLE(macos(15.0))
 @property(nonatomic) CGSize windowSize;
 @property(nonatomic) uint64_t generation;
 @property(nonatomic) short eventNumber;
+@property(nonatomic, copy) void (^pendingRelease)(void);
+@property(nonatomic) BOOL inputFailed;
 @property(nonatomic) CGSize outputSize;
 @property(nonatomic) CGSize requestedSize;
 @property(nonatomic) BOOL resizeScheduled;
@@ -140,22 +142,7 @@ static BOOL promptedForScreenAccess;
 static BOOL promptedForControl;
 static NSString *const screenPrompt = @"PuppyOneMirrorScreenPromptSeen";
 static NSString *const controlPrompt = @"PuppyOneMirrorControlPromptSeen";
-enum { InputSent, InputPermission, InputStale };
-
-// Core Graphics carries the screen point and the window point separately.
-// AppKit can derive locationInWindow from a screen point, but the mirror
-// reads the top-left window point, which otherwise stays at (-1, -1).
-// This setter is not part of the public SDK. Resolve it only for input and
-// decline delivery if unavailable, without falling back to a global click.
-typedef void (*WindowLocationSetter)(CGEventRef, CGPoint);
-static WindowLocationSetter windowLocationSetter(void) {
-    static WindowLocationSetter setLocation;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        setLocation = (WindowLocationSetter)dlsym(RTLD_DEFAULT, "CGEventSetWindowLocation");
-    });
-    return setLocation;
-}
+enum { InputSent, InputPermission, InputStale, InputPreview };
 
 @implementation POPhoneWindow
 // Input is addressed to the very same Apple window as the last delivered
@@ -186,76 +173,97 @@ static WindowLocationSetter windowLocationSetter(void) {
     return rect;
 }
 
+- (BOOL)inputAvailable {
+    return !_inputFailed && mirrorAPI() != NULL;
+}
+
+- (BOOL)postButton:(POMirrorButton)button {
+    return postMirrorButton(_app.processIdentifier, button);
+}
+
 - (void)sendEvent:(CGEventRef)event {
     CGEventPostToPid(_app.processIdentifier, event);
 }
 
-- (int)input:(int)phase point:(CGPoint)point delta:(CGPoint)delta generation:(uint64_t)generation {
-    if (_closed || _state != Capturing || !_stream || !generation || generation != _generation ||
-        !_windowID || _resizeScheduled || !systemMirror(_app) || _app.hidden ||
-        !(point.x >= 0 && point.x < 1 && point.y >= 0 && point.y < 1) ||
-        !isfinite(delta.x) || !isfinite(delta.y) || ![self hasAccess]) return InputStale;
-    // Consent is handled at connection time. Never request it from a
-    // gesture, or replay a gesture after a permission change.
+- (int)checkTarget:(uint64_t)generation bounds:(CGRect *)outBounds {
+    if (self != owner || _closed || _state != Capturing || !_stream ||
+        !generation || generation != _generation || !_windowID || _resizeScheduled ||
+        !systemMirror(_app) || _app.hidden || ![self hasAccess]) return InputStale;
     if (![self canSend]) return InputPermission;
+    if (![self inputAvailable]) return InputPreview;
     CGRect bounds = [self currentBounds];
     CGFloat w = bounds.size.width, h = bounds.size.height;
     if (CGRectIsEmpty(bounds) || !isfinite(w) || !isfinite(h) ||
         !isfinite(bounds.origin.x) || !isfinite(bounds.origin.y) ||
         fabs(_windowSize.width - w) > 1 || fabs(_windowSize.height - h) > 1) return InputStale;
-    WindowLocationSetter setWindowLocation = windowLocationSetter();
-    if (!setWindowLocation) return InputStale;
-    CGPoint windowPoint = CGPointMake(w * point.x, h * point.y);
-    CGPoint global = CGPointMake(bounds.origin.x + windowPoint.x, bounds.origin.y + windowPoint.y);
-    CGEventRef events[3] = {NULL};
-    int count = phase == 0 ? 3 : 1;
+    *outBounds = bounds;
+    return InputSent;
+}
+
+// Do not block the GPUI event loop or send an old release to a replacement
+// window. A second gesture ends the prior press before starting its own.
+- (void)releasePress {
+    void (^finish)(void) = _pendingRelease;
+    _pendingRelease = nil;
+    if (finish) finish();
+}
+
+- (int)tap:(CGPoint)local bounds:(CGRect)bounds count:(int)count duration:(uint32_t)milliseconds {
+    uint64_t generation = _generation;
+    CGWindowID window = _windowID;
+    pid_t pid = _app.processIdentifier;
+    __weak SCStream *source = _stream;
+    _eventNumber = _eventNumber == SHRT_MAX ? 1 : _eventNumber + 1;
+    int16_t number = _eventNumber;
+    if (![self postButton:makeMirrorButton(window, bounds, local, number, count, YES)]) {
+        _inputFailed = YES;
+        return InputPreview;
+    }
+    __weak POPhoneWindow *weakSelf = self;
+    self.pendingRelease = ^{
+        POPhoneWindow *s = weakSelf;
+        CGRect live;
+        if (!s || s.windowID != window || s.app.processIdentifier != pid || s.stream != source ||
+            [s checkTarget:generation bounds:&live] != InputSent || !CGRectEqualToRect(live, bounds))
+            return;
+        if (![s postButton:makeMirrorButton(window, live, local, number, count, NO)])
+            s.inputFailed = YES;
+    };
+    // The drawer resolves tap vs. drag on release. Keep enough separation for
+    // the mirror to observe both edges, including a deliberate long press.
+    int64_t delay = (int64_t)MIN(850u, MAX(50u, milliseconds)) * NSEC_PER_MSEC;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay), dispatch_get_main_queue(), ^{
+        POPhoneWindow *s = weakSelf;
+        if (s && s.generation == generation && s.eventNumber == number) [s releasePress];
+    });
+    return InputSent;
+}
+
+- (int)input:(int)phase point:(CGPoint)point delta:(CGPoint)delta generation:(uint64_t)generation
+    duration:(uint32_t)milliseconds count:(int)count {
+    if (!(point.x >= 0 && point.x < 1 && point.y >= 0 && point.y < 1) ||
+        !isfinite(delta.x) || !isfinite(delta.y)) return InputStale;
     if (phase == 0) {
-        // Put the pointer over the target before the press, in this process
-        // only. The NSEvent constructor expects an AppKit (bottom-left) point.
-        NSPoint local = NSMakePoint(windowPoint.x, h - windowPoint.y);
-        NSEventType types[] = {NSEventTypeMouseMoved, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp};
-        for (int i = 0; i < count; i++) {
-            NSEvent *mouse = [NSEvent mouseEventWithType:types[i] location:local modifierFlags:0
-                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:_windowID context:nil
-                eventNumber:_eventNumber clickCount:i == 0 ? 0 : 1 pressure:i == 1 ? 1 : 0];
-            if (mouse.CGEvent) events[i] = CGEventCreateCopy(mouse.CGEvent);
-        }
-        _eventNumber = _eventNumber == SHRT_MAX ? 1 : _eventNumber + 1;
-    } else {
-        if (phase != kCGScrollPhaseBegan && phase != kCGScrollPhaseChanged &&
-            phase != kCGScrollPhaseEnded && phase != kCGScrollPhaseCancelled && phase != -1)
-            return InputStale;
-        int32_t dx = (int32_t)round(fmax(-w, fmin(w, w * delta.x)));
-        int32_t dy = (int32_t)round(fmax(-h, fmin(h, h * delta.y)));
-        events[0] = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, dy, dx);
-        if (events[0]) {
-            // Scroll events have no NSEvent window-number initializer. Use
-            // the same WindowServer routing field AppKit sets for clicks.
-            CGEventSetIntegerValueField(events[0], (CGEventField)51, _windowID);
-            CGEventSetIntegerValueField(events[0], kCGScrollWheelEventIsContinuous, 1);
-            CGEventSetIntegerValueField(events[0], kCGScrollWheelEventScrollPhase, MAX(0, phase));
-        }
+        if (count != 1 && count != 2) return InputStale;
+    } else if (phase != kCGScrollPhaseBegan && phase != kCGScrollPhaseChanged &&
+               phase != kCGScrollPhaseEnded && phase != kCGScrollPhaseCancelled && phase != -1) {
+        return InputStale;
     }
-    // A partial tap could leave the receiving view in a pressed state.
-    BOOL ready = YES;
-    for (int i = 0; i < count; i++) {
-        if (!events[i]) ready = NO;
+    CGRect bounds;
+    int status = [self checkTarget:generation bounds:&bounds];
+    if (status != InputSent) return status;
+    if (_pendingRelease) {
+        [self releasePress];
+        status = [self checkTarget:generation bounds:&bounds];
+        if (status != InputSent) return status;
     }
-    for (int i = 0; i < count; i++) {
-        if (!events[i]) continue;
-        CGEventSetLocation(events[i], global);
-        CGEventSetFlags(events[i], 0);
-        CGEventSetIntegerValueField(events[i], kCGEventTargetUnixProcessID, _app.processIdentifier);
-        if (phase == 0) {
-            CGEventSetIntegerValueField(events[i], kCGMouseEventWindowUnderMousePointer, _windowID);
-            CGEventSetIntegerValueField(events[i], kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, _windowID);
-        }
-        // Stamp last: CGEventSetLocation alone does not populate this field.
-        setWindowLocation(events[i], windowPoint);
-        if (ready) [self sendEvent:events[i]];
-        CFRelease(events[i]);
-    }
-    return ready ? InputSent : InputStale;
+    CGPoint local = CGPointMake(bounds.size.width * point.x, bounds.size.height * point.y);
+    if (!phase) return [self tap:local bounds:bounds count:count duration:milliseconds];
+    CGEventRef scroll = mirrorScroll(_app.processIdentifier, _windowID, bounds, local, delta, phase);
+    if (!scroll) return InputPreview;
+    [self sendEvent:scroll];
+    CFRelease(scroll);
+    return InputSent;
 }
 
 - (void)clear {
@@ -264,6 +272,7 @@ static WindowLocationSetter windowLocationSetter(void) {
 }
 
 - (void)stop:(NSInteger)state {
+    _pendingRelease = nil;
     _closed = YES;
     SCStream *old = _stream;
     _stream = nil;
@@ -304,6 +313,7 @@ static WindowLocationSetter windowLocationSetter(void) {
         return;
     }
     _stream = nil;
+    _pendingRelease = nil;
     [self clear];
     _resizeScheduled = NO;
     _state = Finding;
@@ -372,6 +382,7 @@ static WindowLocationSetter windowLocationSetter(void) {
         CGRect screen;
         if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[SCStreamFrameInfoScreenRect], &screen)
             && !CGSizeEqualToSize(_windowSize, screen.size)) {
+            _pendingRelease = nil;
             _windowSize = screen.size;
             _generation++;
         }
@@ -622,13 +633,35 @@ uint64_t po_iphone_generation(void *session) {
     return 0;
 }
 
-int po_iphone_input(void *session, uint64_t generation, int phase, double x, double y, double dx, double dy) {
+int po_iphone_input(void *session, uint64_t generation, int phase, double x, double y, double dx, double dy,
+                    uint32_t milliseconds, int count) {
     if (@available(macOS 15.0, *)) {
         POPhoneWindow *s = (__bridge POPhoneWindow *)session;
         if (s && NSThread.isMainThread && s == owner)
-            return [s input:phase point:CGPointMake(x,y) delta:CGPointMake(dx,dy) generation:generation];
+            return [s input:phase point:CGPointMake(x,y) delta:CGPointMake(dx,dy)
+                  generation:generation duration:milliseconds count:count];
     }
     return InputStale;
+}
+
+bool po_iphone_input_available(void *session) {
+    if (@available(macOS 15.0, *)) {
+        POPhoneWindow *s = (__bridge POPhoneWindow *)session;
+        return NSThread.isMainThread && s && s == owner && !s.closed && [s inputAvailable];
+    }
+    return false;
+}
+
+// Explicit button only. Never change focus as a side effect of a gesture.
+void po_iphone_show_mirror(void *session) {
+    if (@available(macOS 15.0, *)) {
+        POPhoneWindow *s = (__bridge POPhoneWindow *)session;
+        if (NSThread.isMainThread && s && s == owner && !s.closed && systemMirror(s.app) &&
+            s.state == Capturing && !CGRectIsEmpty([s currentBounds])) {
+            [NSApp yieldActivationToApplication:s.app];
+            [s.app activateWithOptions:0];
+        }
+    }
 }
 
 bool po_iphone_can_send(void) {

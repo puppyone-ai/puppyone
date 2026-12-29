@@ -160,6 +160,8 @@ struct Press {
     start: Point<Pixels>,
     last: Point<Pixels>,
     dragging: bool,
+    started: std::time::Instant,
+    clicks: u8,
 }
 
 #[derive(Default)]
@@ -170,12 +172,14 @@ pub(crate) struct Pointer {
 }
 
 impl Pointer {
-    pub fn down(&mut self, p: Point<Pixels>) -> bool {
+    pub fn down(&mut self, p: Point<Pixels>, clicks: usize) -> bool {
         self.press = self.painted.get().filter(|t| t.hit(p)).map(|target| Press {
             target,
             start: p,
             last: p,
             dragging: false,
+            started: std::time::Instant::now(),
+            clicks: if clicks == 2 { 2 } else { 1 },
         });
         self.press.is_some()
     }
@@ -220,7 +224,10 @@ impl Pointer {
             if f32::from(delta.x).hypot(f32::from(delta.y)) >= 4. {
                 return None;
             }
-            Gesture::Tap
+            Gesture::Tap {
+                hold_ms: press.started.elapsed().as_millis().min(u32::MAX as u128) as u32,
+                count: press.clicks,
+            }
         };
         Some(press.target.command(gesture, press.start, Point::default()))
     }

@@ -21,21 +21,22 @@ pub enum State {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(i32)]
 pub enum Gesture {
-    Tap = 0,
-    Wheel = -1,
-    Begin = 1,
-    Change = 2,
-    End = 4,
-    Cancel = 8,
+    Tap { hold_ms: u32, count: u8 },
+    Wheel,
+    Begin,
+    Change,
+    End,
+    Cancel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
+    /// Submitted to the Mac window. There is no iOS acknowledgement.
     Sent,
     Permission,
     Stale,
+    PreviewOnly,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,7 +83,11 @@ mod mac {
             y: f64,
             dx: f64,
             dy: f64,
+            milliseconds: u32,
+            count: i32,
         ) -> i32;
+        fn po_iphone_input_available(handle: *mut c_void) -> bool;
+        fn po_iphone_show_mirror(handle: *mut c_void);
         fn po_iphone_can_send() -> bool;
         fn po_iphone_control_settings();
         fn po_iphone_resume_after_restart(scope: u64);
@@ -242,6 +247,19 @@ mod mac {
             }
         }
 
+        pub fn input_available(&self) -> bool {
+            // SAFETY: only queries the borrowed main-thread session.
+            self.handle
+                .is_some_and(|h| unsafe { po_iphone_input_available(h.as_ptr()) })
+        }
+
+        pub fn show_mirror(&self) {
+            if let Some(h) = self.handle {
+                // SAFETY: explicit button action, no retained handle.
+                unsafe { po_iphone_show_mirror(h.as_ptr()) }
+            }
+        }
+
         pub fn send(
             &self,
             generation: u64,
@@ -252,20 +270,32 @@ mod mac {
             let Some(handle) = self.handle else {
                 return Delivery::Stale;
             };
-            // SAFETY: the unique session is borrowed across a synchronous call.
+            // macOS scroll phases and the separate, timed button path.
+            let (phase, hold, count) = match gesture {
+                Gesture::Tap { hold_ms, count } => (0, hold_ms, i32::from(count)),
+                Gesture::Wheel => (-1, 0, 0),
+                Gesture::Begin => (1, 0, 0),
+                Gesture::Change => (2, 0, 0),
+                Gesture::End => (4, 0, 0),
+                Gesture::Cancel => (8, 0, 0),
+            };
+            // SAFETY: the native timer retains only a weak reference to the session.
             match unsafe {
                 po_iphone_input(
                     handle.as_ptr(),
                     generation,
-                    gesture as i32,
+                    phase,
                     at.0,
                     at.1,
                     delta.0,
                     delta.1,
+                    hold,
+                    count,
                 )
             } {
                 0 => Delivery::Sent,
                 1 => Delivery::Permission,
+                3 => Delivery::PreviewOnly,
                 _ => Delivery::Stale,
             }
         }
@@ -344,6 +374,10 @@ mod unsupported {
             (State::Unavailable, None)
         }
         pub fn open_settings(&self) {}
+        pub fn input_available(&self) -> bool {
+            false
+        }
+        pub fn show_mirror(&self) {}
         pub fn send(
             &self,
             _: u64,

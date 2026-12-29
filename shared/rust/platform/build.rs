@@ -29,6 +29,7 @@ fn main() {
     #[cfg(feature = "desktop-video")]
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/platform/iphone_mirroring.m");
+        println!("cargo:rerun-if-changed=src/platform/iphone_mirroring/input.h");
         cc::Build::new()
             .file("src/platform/iphone_mirroring.m")
             .flags(["-fobjc-arc", "-fblocks"])

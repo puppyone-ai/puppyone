@@ -672,6 +672,26 @@ fn assert_tap_reaches_preview(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|_, cx| {
         let taps = std::mem::take(&mut cx.default_global::<TestGestures>().0);
-        assert_eq!(taps, vec![Gesture::Tap]);
+        assert!(matches!(taps.as_slice(), [Gesture::Tap { count: 1, .. }]));
     });
+}
+
+#[gpui::test]
+fn a_system_dialog_replacing_the_phone_disables_gestures(cx: &mut TestAppContext) {
+    use crate::platform::iphone::TestGestures;
+    let (_view, cx) = setup_phone(cx, State::Streaming);
+    cx.update(|_, cx| cx.set_global(TestPhone(State::Streaming, Some(fixture_frame()))));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(80));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("iphone-control-settings").is_some());
+    let center = cx.debug_bounds("iphone-preview").unwrap().center();
+    cx.simulate_mouse_down(center, gpui::MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(center, gpui::MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(cx.default_global::<TestGestures>().0.is_empty()));
+    system_change(cx, State::Streaming);
+    assert!(cx.debug_bounds("iphone-control-settings").is_none());
+    assert_tap_reaches_preview(cx);
 }

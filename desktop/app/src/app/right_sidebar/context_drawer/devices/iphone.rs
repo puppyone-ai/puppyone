@@ -193,7 +193,19 @@ impl Preview {
         }
     }
 
+    fn accepts_input(&self) -> bool {
+        self.has_picture()
+            && !self.guided
+            && !self.restart
+            && self.grants.ready()
+            && self.input_issue.is_none()
+            && self.frame.as_ref().is_some_and(iphone::phone_shaped)
+    }
+
     fn dispatch(&mut self, command: Option<iphone::Command>, cx: &mut Context<Self>) {
+        if !self.accepts_input() {
+            return;
+        }
         #[cfg(test)]
         if let Some(command) = command
             && cx.has_global::<iphone::TestPhone>()
@@ -276,6 +288,20 @@ impl Preview {
                 return Some(450);
             }
         }
+        // A transport failure may arrive from a delayed release, even if
+        // the phone has not produced another frame.
+        if state == State::Streaming
+            && !self.guided
+            && self
+                .capture
+                .as_ref()
+                .is_some_and(|cap| !cap.input_available())
+            && self.input_issue != Some(iphone::Delivery::PreviewOnly)
+        {
+            self.pointer = iphone::Pointer::default();
+            self.input_issue = Some(iphone::Delivery::PreviewOnly);
+            cx.notify();
+        }
         if self.state != state || frame.is_some() {
             self.frame = if state == State::Streaming {
                 frame
@@ -332,10 +358,12 @@ impl Render for Preview {
             .text_color(t.text)
             .bg(t.auxiliary());
         if let Some(frame) = &self.frame {
-            let issue = if self.grants.control && !self.restart {
-                self.input_issue
-            } else {
+            let issue = if !self.grants.ready() || self.restart {
                 Some(iphone::Delivery::Permission)
+            } else if !iphone::phone_shaped(frame) {
+                Some(iphone::Delivery::PreviewOnly)
+            } else {
+                self.input_issue
             };
             return column
                 .px(px(spacing.normal))
@@ -349,11 +377,11 @@ impl Render for Preview {
                         .min_h_0()
                         .w_full()
                         .overflow_hidden()
-                        .when(self.grants.ready(), |d| d.cursor(theme::clickable_cursor()))
+                        .when(issue.is_none(), |d| d.cursor(theme::clickable_cursor()))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                                if s.grants.ready() && s.pointer.down(e.position) {
+                                if s.accepts_input() && s.pointer.down(e.position, e.click_count) {
                                     cx.stop_propagation();
                                 }
                             }),
@@ -381,7 +409,7 @@ impl Render for Preview {
                             }),
                         )
                         .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
-                            if !s.grants.ready() {
+                            if !s.accepts_input() {
                                 return;
                             }
                             let cmd = s.pointer.scroll(e);
@@ -391,6 +419,7 @@ impl Render for Preview {
                 )
                 .when_some(issue, |d, issue| {
                     let permission = issue == iphone::Delivery::Permission;
+                    let preview = issue == iphone::Delivery::PreviewOnly;
                     d.child(
                         h_flex()
                             .w_full()
@@ -405,6 +434,8 @@ impl Render for Preview {
                                         "ade.iphone.restartHint"
                                     } else if permission {
                                         "ade.iphone.control"
+                                    } else if preview {
+                                        "ade.iphone.previewOnly"
                                     } else {
                                         "ade.iphone.unavailable"
                                     })),
@@ -415,6 +446,8 @@ impl Render for Preview {
                                     .variant(ButtonVariant::Solid)
                                     .label(tr(if permission {
                                         self.next_step()
+                                    } else if preview {
+                                        "ade.iphone.showMirror"
                                     } else {
                                         "ade.iphone.retry"
                                     }))
@@ -424,6 +457,10 @@ impl Render for Preview {
                                         }
                                         if permission {
                                             s.settings(cx);
+                                        } else if preview {
+                                            if let Some(cap) = &s.capture {
+                                                cap.show_mirror();
+                                            }
                                         } else if s.input_issue == Some(issue) {
                                             s.start(cx);
                                         }
