@@ -55,6 +55,15 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!macro AgentSkill Action
+  nsExec::ExecToStack /TIMEOUT=10000 '"$INSTDIR\puppyone.exe" skill ${Action}'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    DetailPrint "PuppyOne Skill ${Action} failed ($0): $1"
+  ${EndIf}
+!macroend
+
 Section "Install"
   Call StopInstalledProcesses
   SetOutPath "$INSTDIR"
@@ -68,6 +77,7 @@ Section "Install"
   File /r "${STAGE_DIR}\*.*"
 
   !insertmacro CliPath Install
+  !insertmacro AgentSkill ensure
 
   ; Create uninstaller
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -107,6 +117,7 @@ SectionEnd
 
 Section "Uninstall"
   Call un.StopInstalledProcesses
+  !insertmacro AgentSkill uninstall
   !insertmacro CliPath Remove
   Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
   Delete "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk"

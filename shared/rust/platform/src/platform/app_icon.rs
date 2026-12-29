@@ -23,7 +23,8 @@ pub const fn channel_icon_source(channel: Channel) -> &'static str {
 }
 
 #[cfg(target_os = "macos")]
-const DEV_APP_ICON_PNG: &[u8] = include_bytes!("../../../../../assets/release/puppy-app-image-gpui-dev.png");
+const DEV_APP_ICON_PNG: &[u8] =
+    include_bytes!("../../../../../assets/release/puppy-app-image-gpui-dev.png");
 
 /// When an unstamped development binary is launched directly out of Cargo's
 /// `target/{debug,release}/puppy-one-rust`, materialize `<app_name>.app` beside
@@ -57,15 +58,22 @@ pub fn reexec_in_development_bundle(app_name: &str) {
         if !in_cargo_target {
             return;
         }
-        let Some(bundled_exe) = materialize_dev_bundle(profile_dir, &exe, app_name) else {
-            return;
+        let bundled_exe = match development_executable(profile_dir, &exe, app_name) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("Could not refresh signed development bundle: {error}");
+                std::process::exit(1);
+            }
         };
         use std::os::unix::process::CommandExt as _;
         let args: Vec<_> = std::env::args_os().skip(1).collect();
-        let _ = crate::platform::process::command(&bundled_exe)
+        let error = crate::platform::process::command(&bundled_exe)
             .args(args)
             .env("PUPPYONE_DEV_BUNDLED", "1")
             .exec();
+        eprintln!("Could not launch {}: {error}", bundled_exe.display());
+        std::process::exit(1);
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -132,22 +140,60 @@ fn decode_dev_dock_icon() -> Option<objc2::rc::Retained<objc2_app_kit::NSImage>>
 }
 
 #[cfg(target_os = "macos")]
-fn materialize_dev_bundle(
+fn development_executable(
     profile_dir: &Path,
     exe: &Path,
     app_name: &str,
-) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::MetadataExt as _;
+) -> std::io::Result<Option<std::path::PathBuf>> {
     let bundle_name: String = app_name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '[' | ']' | '.'))
         .collect();
     let bundle_name = bundle_name.trim();
     if bundle_name.is_empty() {
-        return None;
+        return Ok(None);
     }
     let app_dir = profile_dir.join(format!("{bundle_name}.app"));
     let contents = app_dir.join("Contents");
+    // Never replace a signed wrapper with a hard link to Cargo's ad-hoc
+    // executable. That changes the identity macOS checks on the next launch.
+    if contents.join("_CodeSignature/CodeResources").try_exists()? {
+        let root = profile_dir
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| std::io::Error::other("missing development workspace"))?;
+        let result = crate::platform::process::command("/usr/bin/python3")
+            .args(["-I", "-B"])
+            .arg(root.join("tools/sign-macos-dev.py"))
+            .arg("--ensure")
+            .arg(&app_dir)
+            .status()?;
+        if !result.success() {
+            return Err(std::io::Error::other(format!(
+                "{} ({result})",
+                app_dir.display()
+            )));
+        }
+        return Ok(Some(contents.join("MacOS/puppy-one-rust")));
+    }
+    Ok(materialize_dev_bundle(
+        profile_dir,
+        exe,
+        app_name,
+        bundle_name,
+        &contents,
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn materialize_dev_bundle(
+    profile_dir: &Path,
+    exe: &Path,
+    app_name: &str,
+    bundle_name: &str,
+    contents: &Path,
+) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::MetadataExt as _;
     let macos_dir = contents.join("MacOS");
     let resources_dir = contents.join("Resources");
     std::fs::create_dir_all(&macos_dir).ok()?;
@@ -167,7 +213,7 @@ fn materialize_dev_bundle(
 
     // Keep the dev wrapper in sync with cargo builds, including atomic replacements.
     let legacy = macos_dir.join("computer");
-    if std::fs::read_link(&legacy).is_ok_and(|dest|dest == Path::new("../../../computer")) {
+    if std::fs::read_link(&legacy).is_ok_and(|dest| dest == Path::new("../../../computer")) {
         let _ = std::fs::remove_file(legacy);
     }
     let cli = macos_dir.join("puppyone");
@@ -206,6 +252,8 @@ fn materialize_dev_bundle(
     <string>{version}</string>
     <key>CFBundleVersion</key>
     <string>{version}</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Find the iPhone Mirroring window on this Mac and show only that window in PuppyOne.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

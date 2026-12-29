@@ -75,6 +75,28 @@ fn member_or_failed_access_never_exposes_cached_owner_readings() {
     assert!(usage_summary(&s, "acme").is_none());
 }
 #[test]
+fn the_menu_uses_only_a_current_authoritative_offer_and_reports_payment_failure() {
+    let mut s = snapshot();
+    let summary = s.summary.as_mut().unwrap();
+    summary.status = "past_due".into();
+    let paid = usage_summary(&s, "acme").unwrap();
+    assert!(paid.payment_failed && paid.pro_offer.is_none());
+    s.summary = Some(
+        serde_json::from_value(
+            json!({"org_id":"acme","plan_id":"free","seat_quantity":1,"status":"free"}),
+        )
+        .unwrap(),
+    );
+    assert!(usage_summary(&s, "acme").unwrap().pro_offer.is_none());
+    s.catalog = Some(serde_json::from_value(super::super::lab_catalog()).unwrap());
+    let free = usage_summary(&s, "acme").unwrap();
+    let (price, benefits) = free.pro_offer.unwrap();
+    assert!(price.contains("20") && benefits.contains("40"));
+    assert!(free.hours.unwrap().low());
+    s.catalog_unavailable = true;
+    assert!(usage_summary(&s, "acme").unwrap().pro_offer.is_none());
+}
+#[test]
 fn stale_pack_catalog_cannot_authorize_sales() {
     let s = snapshot();
     let view = super::pricing::resolve_catalog(s.catalog.as_ref());

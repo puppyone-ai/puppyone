@@ -80,7 +80,7 @@ describe('Web computer workspace', () => {
     expect(container.querySelector('.ade-launcher-column textarea')).toBe(document.activeElement);
   });
 
-  it.each(['default', 'machine_sections', 'two_line', 'computer_rail'] as const)(
+  it.each(['tree', 'machine_sections', 'two_line', 'computer_rail'] as const)(
     'respects the selected sidebar layout on a personal computer (%s)', async layout => {
       mockPersonalComputers();
       setLeftSidebarLayout(layout);

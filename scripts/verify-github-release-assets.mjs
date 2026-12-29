@@ -60,7 +60,8 @@ try {
     const companionTargetAsset = allowCompanionTargets && (
       /^puppyone-[0-9A-Za-z.-]+-x64-setup\.exe(?:\.blockmap)?$/.test(name)
       || /^puppyone-[0-9A-Za-z.-]+-win-(?:x64|arm64)\.zip$/.test(name)
-      || /^(?:internal|stable)\.yml$/.test(name)
+      || /^puppyone-[0-9A-Za-z.-]+-linux-x64\.(?:deb|AppImage)$/.test(name)
+      || /^(?:internal|stable)(?:-linux)?\.yml$/.test(name)
     );
     if (!allowExtraAssets && !expectedFiles.has(name) && !optionalBackfillMetadata && !companionTargetAsset) {
       errors.push(`unexpected GitHub asset ${name}`);

@@ -540,8 +540,9 @@ impl Shell {
         let panes = self.panes.read(cx);
         let (frame, open) = if self.is_agent_view(cx) {
             let mut frame = panes.open_plane(Side::End, w, h, rail);
-            frame.y += right_sidebar::inspector_header_height();
-            frame.h = (frame.h - right_sidebar::inspector_header_height()).max(0.);
+            let header = self.sidebar.read(cx).header_height(cx);
+            frame.y += header;
+            frame.h = (frame.h - header).max(0.);
             (frame, self.right_shows(Surface::Files, cx))
         } else {
             (

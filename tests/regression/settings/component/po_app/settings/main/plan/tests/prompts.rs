@@ -211,6 +211,7 @@ fn set_machine_space(h: &mut BillingFixture, org: &str) {
                 org: Some(org.into()),
                 updated: None,
                 windows: false,
+                capabilities_known: false,
                 can_rename: false,
                 can_delete: false,
                 can_manage_members: false,

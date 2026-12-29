@@ -20,6 +20,7 @@ vi.mock('@/features/ade/store/overview', () => ({ overviewEnabled: true }));
 
 const mocks = vi.hoisted(() => ({
   userId: 'u1',
+  signOut: vi.fn(),
   navigate: vi.fn(),
   switchOrg: vi.fn(),
   apiRaw: vi.fn(),
@@ -64,7 +65,7 @@ vi.mock('@/contexts/AccountProvider', () => ({
     },
     userId: mocks.userId,
     isAuthReady: true,
-    signOut: vi.fn(),
+    signOut: mocks.signOut,
   }),
 }));
 vi.mock('@/contexts/OrganizationContext', () => ({
@@ -284,6 +285,14 @@ afterEach(() => {
 });
 
 describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)', () => {
+  it('keeps Sign out addressable by its label and describes which account will sign out', async () => {
+    const { container } = render(<AdeWorkspaceShell initialView="home" />);
+    await screen.findByText('Chat A1');
+    fireEvent.click(container.querySelector('.ade-account-footer-btn')!);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out', description: 'u1@puppyone.ai' }));
+    expect(mocks.signOut).toHaveBeenCalledOnce();
+  });
+
   it('switches Home spaces only from the footer and keeps duplicate machine names distinguishable on hover', async () => {
     resetWorkspacePreferencesForTests();
     mocks.projectsByOrg['org-x'] = [PROJ_A];
@@ -296,16 +305,19 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
     expect(screen.queryByText("u1's Workspace")).toBeNull();
     const footer = within(container.querySelector<HTMLElement>('.ade-sidebar-footer')!);
     fireEvent.click(footer.getByRole('button', { name: 'Personal' }));
+    expect(footer.queryByRole('menuitemradio')).toBeNull();
+    fireEvent.click(footer.getByRole('menuitem', { name: 'Switch workspace' }));
     expect(footer.getByRole('menuitemradio', { name: 'Personal', checked: true })).toBeTruthy();
     expect(footer.queryByText('All organizations')).toBeNull();
     expect(footer.getByText('Pro')).toBeTruthy();
-    expect(footer.getByText('Create organization')).toBeTruthy();
+    expect(footer.getByText('New workspace')).toBeTruthy();
     fireEvent.click(footer.getByRole('menuitemradio', { name: 'Space Y' }));
     await waitFor(() => expect(container.querySelector('[data-home-name="proj-b"]')).toBeTruthy());
     expect(container.querySelector('[data-home-name="proj-a"]')).toBeNull();
     expect(screen.queryByText('Chat A1')).toBeNull();
     expect(container.querySelector('[data-home-name="proj-b"]')!.textContent).toBe(PROJ_A.name);
     fireEvent.click(footer.getByRole('button', { name: 'Space Y' }));
+    fireEvent.click(footer.getByRole('menuitem', { name: 'Switch workspace' }));
     expect(footer.getByRole('menuitemradio', { name: 'Space Y', checked: true })).toBeTruthy();
     fireEvent.click(footer.getByRole('menuitemradio', { name: 'Personal' }));
     expect(container.querySelector('[data-home-name="proj-b"]')).toBeNull();
@@ -322,6 +334,7 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
     const add = header.getByRole('button', { name: 'Add computer…' });
     expect(header.getAllByRole('button')).toEqual([add]);
     fireEvent.click(container.querySelector('.ade-account-footer-btn')!);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Switch workspace' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Space Y' }));
     const grid = await header.findByRole('button', { name: 'Grid view' });
     const list = header.getByRole('button', { name: 'Single column' });
@@ -331,6 +344,7 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
     fireEvent.click(grid);
     expect(grid.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(container.querySelector('.ade-account-footer-btn')!);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Switch workspace' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Personal' }));
     fireEvent.click(await screen.findByText('Chat A1'));
     expect(container.querySelector('[data-in-end="true"] > .ade-home-header h1')?.textContent).toBe('All computers');
@@ -474,7 +488,7 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
   });
 
   it('L01 / L03 / L07: exposes Home across all 5 sidebar layouts, preserves user folds, and uses computer picker for new chat in pure Home', async () => {
-    const layouts: AdeSidebarLayoutMode[] = ['default', 'computer_rail', 'computer_grid', 'machine_sections', 'two_line'];
+    const layouts: AdeSidebarLayoutMode[] = ['tree', 'computer_rail', 'computer_grid', 'machine_sections', 'two_line'];
     for (const layout of layouts) {
       updateWorkspacePreferences({ leftSidebarLayout: layout });
       const { container, unmount } = render(<AdeWorkspaceShell initialView="home" />);
@@ -485,7 +499,7 @@ describe('ADE Home End-to-End Workbench Acceptance (A01 / N / L / C / R / K / P)
     }
 
     // L07: New chat in pure Home grid with multiple machines opens picker without waking anything; Cancel leaves clean.
-    updateWorkspacePreferences({ leftSidebarLayout: 'default' });
+    updateWorkspacePreferences({ leftSidebarLayout: 'tree' });
     const { container } = render(<AdeWorkspaceShell initialView="home" />);
     fireEvent.click(container.querySelector('.ade-new-chat-btn')!);
     const dialog = screen.getByRole('dialog', { name: 'Choose a computer for a new chat' });
@@ -660,6 +674,7 @@ describe('Desktop navigation across Home and computers', () => {
     const footer = within(container.querySelector<HTMLElement>('.ade-sidebar-footer')!);
     const selectTeam = () => {
       fireEvent.click(footer.getByRole('button', { name: 'Personal' }));
+      fireEvent.click(footer.getByRole('menuitem', { name: 'Switch workspace' }));
       fireEvent.click(footer.getByRole('menuitemradio', { name: 'Space Y' }));
     };
     mocks.navigate.mockReturnValueOnce(false);

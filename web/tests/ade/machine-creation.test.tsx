@@ -54,7 +54,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   resetWorkspacePreferencesForTests();
-  updateWorkspacePreferences({ workspaceView: 'ade', leftSidebarLayout: 'default' });
+  updateWorkspacePreferences({ workspaceView: 'ade', leftSidebarLayout: 'tree' });
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   orgs = [org];
@@ -117,7 +117,7 @@ it('keeps the same single status entry across layouts, collapsed rail and place 
   await create([existing]);
   await waitFor(() => expect(wake).toHaveBeenCalledTimes(1));
   await act(async () => { await mutate(catalogKey, [bondi, existing], { revalidate: false }); });
-  for (const layout of ['default', 'machine_sections', 'two_line', 'computer_grid', 'computer_rail'] as const) {
+  for (const layout of ['tree', 'machine_sections', 'two_line', 'computer_grid', 'computer_rail'] as const) {
     act(() => { updateWorkspacePreferences({ leftSidebarLayout: layout }); });
     expect(sidebar().querySelectorAll('.ade-machine-creating-row, .ade-computer-tile-creating')).toHaveLength(1);
     expect(sidebar().querySelector('[data-ade-machine-header="new"], [role="tab"][aria-label="Bondi"]')).toBeNull();

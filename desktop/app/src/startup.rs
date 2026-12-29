@@ -111,6 +111,23 @@ pub(crate) fn run() {
         po_platform::outputln!("{}", features::build_info::executable_identity());
         return;
     }
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(platform::iphone_mirroring::PERMISSION_PROBE))
+    {
+        let grants = platform::iphone_mirroring::permissions();
+        po_platform::outputln!("screen={} control={}", grants.screen, grants.control);
+        return;
+    }
+    // Run in the signed dev app via Launch Services, before forwarding to
+    // another instance. A valid signature alone does not prove a TCC grant.
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--puppyone-mirror-access"))
+        && platform::build_identity::current().channel == platform::build_identity::Channel::Dev
+    {
+        let granted = platform::iphone_mirroring::has_screen_access();
+        po_platform::outputln!("screen_capture_access={granted} pid={}", std::process::id());
+        return;
+    }
     // PuppyOne Server: no windows, its own state and lock. It owns this
     // computer's only Agent engine (every window reaches it over the local
     // Server socket, and its turns outlive the App), and answers other
@@ -284,6 +301,10 @@ pub(crate) fn run() {
             && !cfg!(test) && !isolated && !background && !launched_by_cli
             && app::background::install(cx)
             && std::env::args_os().skip(1).any(|arg| arg == crate::platform::conventions::BACKGROUND_ARGUMENT);
+        // The regular GUI launch has now loaded its shared preferences.
+        if !isolated && !background && app::windows::phone_enabled(cx) {
+            platform::iphone::preflight(cx);
+        }
         // Captures paint a development build's analytics state without files.
         #[cfg(feature = "dev-capture")]
         if background {
@@ -492,7 +513,9 @@ pub(crate) fn run() {
                 if developer && app::windows::quitting(cx) {
                     features::ui_templates::finished_quitting();
                 }
-                cx.quit();
+                if !app::windows::finish_phone_restart(cx) {
+                    cx.quit();
+                }
             }
         })
         .detach();

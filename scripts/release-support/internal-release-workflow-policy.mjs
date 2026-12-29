@@ -44,9 +44,10 @@ export function inspectInternalReleaseWorkflow(workflowSource) {
   requireSnippets(workflowSource, errors, [
     ["runs-on: macos-15", "the internal build must use the pinned arm64 macOS runner"],
     ["build-windows:", "the Internal workflow must build Windows in its own native job"],
+    ["build-linux:", "the Internal workflow must build Linux in its own native job"],
     ["runs-on: windows-2025", "the Internal Windows build must use the pinned Windows runner"],
     ["publish_release:", "the internal workflow must expose one atomic publish switch"],
-    ["needs: [build, build-windows, live, attest]", "Internal needs real installation and live staging checks before publication"],
+    ["needs: [build, build-windows, build-linux, live, attest]", "Internal needs real installation and live staging checks before publication"],
     ["test \"$CI_RUN_ID\" = \"$PINNED_PUSH\"", "Internal must not silently switch acceptance runs"],
     ["product_upgrade.py internal", "Internal must launch and uninstall the actual Windows product"],
     ["Test shared release-infrastructure and Rust release tooling", "the internal build must run shared release-infrastructure and Rust release tooling tests on macOS"],
@@ -76,17 +77,19 @@ export function inspectInternalReleaseWorkflow(workflowSource) {
     ["actions/attest@", "published internal binaries must receive build provenance"],
     ["uses: ./.github/workflows/desktop-release-publish.yml", "the internal workflow must use the canonical publisher"],
     ["publish-windows:", "the internal workflow must publish the Windows Internal bundle"],
+    ["publish-linux:", "the internal workflow must publish the Linux Internal bundle"],
     ["target_id: windows-x64", "the internal Windows publisher must declare the windows-x64 target"],
+    ["target_id: linux-x64", "the internal Linux publisher must declare the linux-x64 target"],
     ["r2-prefix \"desktop/internal/mac/${RELEASE_TAG}\"", "the internal manifest must use the internal R2 channel"],
   ]);
-  requireJobSnippet(workflowSource, errors, "promotion-ready", "needs: [freeze, build, build-windows, live, attest, publish, publish-windows]", "only a published pair may qualify for Stable");
+  requireJobSnippet(workflowSource, errors, "promotion-ready", "needs: [freeze, build, build-windows, build-linux, live, attest, publish, publish-windows, publish-linux]", "only a published release set may qualify for Stable");
   requireJobSnippet(workflowSource, errors, "staging-preflight", "environment: staging-live-tests", "check protected staging access before compilation");
   requireJobSnippet(workflowSource, errors, "staging-preflight", "CLOUD_SCREEN_DOCKER_CONTAINER", "preflight the Screen runner before compilation");
   requireJobSnippet(workflowSource, errors, "freeze", "needs: staging-preflight", "preflight live dependencies before compiling Internal");
-  requireJobSnippet(workflowSource, errors, "attest", "needs: [build, build-windows, live]", "Internal provenance must follow both installations and live checks");
+  requireJobSnippet(workflowSource, errors, "attest", "needs: [build, build-windows, build-linux, live]", "Internal provenance must follow all three installations and live checks");
   requireJobSnippet(workflowSource, errors, "resolve", "group: ${{ needs.freeze.outputs.gate_group }}", "Internal must queue behind the selected acceptance");
-  inspectPublisherBindings(workflowSource, errors, ["publish", "publish-windows"], "R2_INTERNAL_");
-  for (const job of ["build", "build-windows"]) {
+  inspectPublisherBindings(workflowSource, errors, ["publish", "publish-windows", "publish-linux"], "R2_INTERNAL_");
+  for (const job of ["build", "build-windows", "build-linux"]) {
     for (const snippet of [": write", "secrets.", "actions/attest@"]) {
       forbidJobSnippet(workflowSource, errors, job, snippet, "Internal packagers must have read-only access");
     }
@@ -133,9 +136,10 @@ export function inspectStableReleaseWorkflow(workflowSource) {
     ["Resolve one cross-platform build timestamp", "Stable targets must share one canonical build timestamp"],
     ["build-macos:", "Stable must build macOS in its own native job"],
     ["build-windows:", "Stable must build Windows in its own native job"],
+    ["build-linux:", "Stable must build Linux in its own native job"],
     ["runs-on: macos-15", "the stable build must pin its macOS runner"],
     ["runs-on: windows-2025", "the stable build must pin its Windows runner"],
-    ["needs: [build-macos, build-windows, upgrade-windows]", "Stable publication must wait for both target builds and the actual product upgrade"],
+    ["needs: [build-macos, build-windows, upgrade-windows, build-linux, attest-linux]", "Stable publication must wait for all target builds and the actual product upgrade"],
     ["product_upgrade.py upgrade", "Stable must exercise an actual previous public Windows release"],
     ["CANDIDATE_SHA256: ${{ needs.build-windows.outputs.installer_digest }}", "Stable upgrade must consume the exact verified installer"],
     ["name: desktop-signing", "both Stable builders must share the protected signing approval"],
@@ -169,6 +173,9 @@ export function inspectStableReleaseWorkflow(workflowSource) {
     ["uses: ./.github/workflows/desktop-stable-release-publish.yml", "Stable releases must use the atomic Release Set publisher"],
     ["macos_artifact_name: ${{ needs.build-macos.outputs.artifact_name }}", "Stable publication must hand off the macOS bundle"],
     ["windows_artifact_name: ${{ needs.build-windows.outputs.artifact_name }}", "Stable publication must hand off the Windows bundle"],
+    ["--target linux-x64", "Stable promotion must verify the matching Linux Internal source"],
+    ["desktop/internal/linux/x64/appimage/releases.json", "Stable must use the Linux Internal catalog"],
+    ["linux_artifact_name: ${{ needs.build-linux.outputs.artifact_name }}", "Stable publication must hand off the Linux bundle"],
     ["--build-info generated/desktop-build-info.json", "Stable release metadata must consume Build Identity"],
     ["--promotion-source-tag", "Stable release metadata must retain Internal promotion evidence"],
   ]);
@@ -227,26 +234,29 @@ export function inspectAtomicStableReleasePublisherWorkflow(workflowSource) {
   const errors = inspectSource(workflowSource, "atomic Stable release publisher workflow");
   if (errors.length > 0) return errors;
   for (const [stage, task] of [
-    ["Upload both immutable R2 releases", "upload_bundle"],
-    ["Upload both target asset sets to the draft", "upload_asset_set"],
-    ["Stage non-pointer latest payloads for both platforms", "stage_bundle"],
+    ["Upload all immutable R2 releases", "upload_bundle"],
+    ["Upload all target asset sets to the draft", "upload_asset_set"],
+    ["Stage non-pointer latest payloads for all platforms", "stage_bundle"],
   ]) {
     requireStageSnippet(workflowSource, errors, stage,
       "source scripts/release-support/parallel-release-targets.sh",
       `${stage} must load the shared writer-draining transfer helper`);
     requireStageSnippet(workflowSource, errors, stage, `run_release_targets ${task}`,
-      `${stage} must upload both targets concurrently and wait for both writers`);
+      `${stage} must upload all targets concurrently and wait for all writers`);
   }
   for (const [stage, targets, extra] of [
-    ["Verify both immutable releases and commit the Release Set", [
+    ["Verify all immutable releases and commit the Release Set", [
       '--target "${MACOS_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${MACOS_R2_PREFIX}"',
       '--target "${WINDOWS_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${WINDOWS_R2_PREFIX}"',
+      '--target "${LINUX_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${LINUX_R2_PREFIX}"',
     ], "--include-metadata true"],
     ["Verify complete public Stable transaction", [
       '--target "${MACOS_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${MACOS_LATEST_PREFIX}"',
       '--target "${WINDOWS_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${WINDOWS_LATEST_PREFIX}"',
+      '--target "${LINUX_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${LINUX_LATEST_PREFIX}"',
       '--target "${MACOS_BUNDLE_DIRECTORY}" "${PUBLIC_UPDATE_ORIGIN}/${MACOS_LATEST_PREFIX}"',
       '--target "${WINDOWS_BUNDLE_DIRECTORY}" "${PUBLIC_UPDATE_ORIGIN}/${WINDOWS_LATEST_PREFIX}"',
+      '--target "${LINUX_BUNDLE_DIRECTORY}" "${PUBLIC_UPDATE_ORIGIN}/${LINUX_LATEST_PREFIX}"',
     ], "--include-aliases true"],
   ]) {
     for (const snippet of [...targets, "--concurrency 3", extra]) {
@@ -267,27 +277,34 @@ export function inspectAtomicStableReleasePublisherWorkflow(workflowSource) {
     ["name: desktop-stable", "Stable publishing secrets must remain environment-scoped"],
     ["MACOS_BUNDLE_DIRECTORY:", "the publisher must consume the macOS bundle"],
     ["WINDOWS_BUNDLE_DIRECTORY:", "the publisher must consume the Windows bundle"],
+    ["LINUX_BUNDLE_DIRECTORY:", "the publisher must consume the Linux bundle"],
     ["Download macOS build-once release bundle", "the publisher must download the macOS build-once artifact"],
     ["Download Windows build-once release bundle", "the publisher must download the Windows build-once artifact"],
-    ["Validate complete macOS and Windows Release Set before mutation", "both target bundles must validate before publication mutates external state"],
+    ["Download Linux build-once release bundle", "the publisher must download the Linux build-once artifact"],
+    ["Validate complete macOS, Windows and Linux Release Set before mutation", "all target bundles must validate before publication mutates external state"],
     ["create-desktop-release-set.mjs", "the publisher must enforce the required-target Release Set policy"],
-    ["Reject non-monotonic versions and unhealthy existing feeds before publication", "both existing Stable channels must pass preflight"],
-    ["Upload both immutable R2 releases", "the publisher must stage both immutable target bundles"],
-    ["Verify both immutable releases and commit the Release Set", "the publisher must verify both immutable target bundles"],
+    ["Reject non-monotonic versions and unhealthy existing feeds before publication", "all existing Stable channels must pass preflight"],
+    ["Upload all immutable R2 releases", "the publisher must stage all immutable target bundles"],
+    ["Verify all immutable releases and commit the Release Set", "the publisher must verify all immutable target bundles"],
     ["desktop/stable/release-sets/${RELEASE_TAG}/release-set.json", "the complete Release Set must have an immutable commit marker"],
-    ["Create one GitHub draft for the complete release set", "the publisher must create one draft for both target sets"],
-    ["Upload both target asset sets to the draft", "both target asset sets must reach the same GitHub draft"],
-    ["Verify both target asset sets before publication", "both target asset sets must be digest-verified before publication"],
-    ["Snapshot current mutable Stable state", "the publisher must snapshot both mutable targets before commit"],
-    ["Stage non-pointer latest payloads for both platforms", "the publisher must stage non-pointer payloads before the public commit"],
+    ["Create one GitHub draft for the complete release set", "the publisher must create one draft for all target sets"],
+    ["Upload all target asset sets to the draft", "all target asset sets must reach the same GitHub draft"],
+    ["Verify all target asset sets before publication", "all target asset sets must be digest-verified before publication"],
+    ["Snapshot current mutable Stable state", "the publisher must snapshot all mutable targets before commit"],
+    ["Stage non-pointer latest payloads for all platforms", "the publisher must stage non-pointer payloads before the public commit"],
     ["Publish the verified complete GitHub Release", "the publisher must publish one verified cross-platform GitHub Release"],
-    ["Commit both Stable pointer sets and catalogs", "both target pointers and catalogs must be committed together"],
+    ["Commit all Stable pointer sets and catalogs", "all target pointers and catalogs must be committed together"],
     ["Verify complete public Stable transaction", "the publisher must verify the complete public transaction"],
-    ["Roll back both mutable target states after an incomplete commit", "an incomplete mutable commit must compensate both target states"],
-    ["--key desktop/stable/latest.json", "publish the paired website pointer"],
+    ["Roll back all mutable target states after an incomplete commit", "an incomplete mutable commit must compensate all target states"],
+    ["--key desktop/stable/latest.json", "publish the website pointer"],
     ["--if-match", "protect the website commit against concurrent changes"],
     ["steps.transaction_complete.outcome != 'success'", "rollback must remain armed until complete transaction verification"],
     ["verify-desktop-stable-update-feed.mjs --expected-version", "the macOS feed must match the published version"],
+    ["verify-desktop-linux-update-feed.mjs --expected-version", "the Linux feed must match the published version"],
+    ["--linux-candidate", "check Linux history before publishing"],
+    ["--linux-bundle", "verify the Linux bundle before publication"],
+    ["restore_prefix \"${LINUX_LATEST_PREFIX}\"", "restore Linux latest on failure"],
+    ["restore_catalog \"${LINUX_CATALOG_KEY}\"", "restore Linux catalog on failure"],
     ["verify-desktop-windows-update-feed.mjs --expected-version", "the Windows feed must match the published version"],
   ]);
   forbidSnippets(workflowSource, errors, [
@@ -297,22 +314,23 @@ export function inspectAtomicStableReleasePublisherWorkflow(workflowSource) {
   assertOrder(workflowSource, errors, [
     "Download macOS build-once release bundle",
     "Download Windows build-once release bundle",
-    "Validate complete macOS and Windows Release Set before mutation",
+    "Download Linux build-once release bundle",
+    "Validate complete macOS, Windows and Linux Release Set before mutation",
     "Reject non-monotonic versions and unhealthy existing feeds before publication",
-    "Inspect both immutable R2 release prefixes",
-    "Upload both immutable R2 releases",
-    "Verify both immutable releases and commit the Release Set",
+    "Inspect all immutable R2 release prefixes",
+    "Upload all immutable R2 releases",
+    "Verify all immutable releases and commit the Release Set",
     "Create one GitHub draft for the complete release set",
-    "Upload both target asset sets to the draft",
-    "Verify both target asset sets before publication",
+    "Upload all target asset sets to the draft",
+    "Verify all target asset sets before publication",
     "Snapshot current mutable Stable state",
-    "Stage non-pointer latest payloads for both platforms",
+    "Stage non-pointer latest payloads for all platforms",
     "Publish the verified complete GitHub Release",
-    "Commit both Stable pointer sets and catalogs",
-    "Clean stale mutable files for both platforms",
+    "Commit all Stable pointer sets and catalogs",
+    "Clean stale mutable files for all platforms",
     "Verify complete public Stable transaction",
-    "Commit the verified pair to the website",
-    "Roll back both mutable target states after an incomplete commit",
+    "Commit the verified release set to the website",
+    "Roll back all mutable target states after an incomplete commit",
   ], "atomic Stable publication");
   inspectPinnedActions(workflowSource, errors);
   return errors;

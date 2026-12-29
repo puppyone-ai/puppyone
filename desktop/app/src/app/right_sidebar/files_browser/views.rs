@@ -1,9 +1,8 @@
 //! Stateless presentation helpers for the ADE View `Files` browser following
 //! `ade-drawer-cleanup/v3.1.html` (streamlined so low-frequency view switching
 //! lives inside `···` and `Settings`):
-//! - Row 2 (path bar): `<` Back / `>` Forward, interactive folder path
-//!   breadcrumbs (collapsing deep trails into a clickable `…` ancestor menu),
-//!   and inline search (the drawer header opens the field in Row 2).
+//! - The resource row carries Back, Forward and Search. Named roots and
+//!   subfolders show a breadcrumb below it, replaced by inline search.
 //! - `Icons` (Grid) view using canonical `48×48` v1.2.3 tactile skeuomorphic
 //!   [`FileTileIcon`] tiles with fixed `82px` width + `4px` gap and smooth
 //!   `240ms` Plan A FLIP column-reflow glide.
@@ -56,6 +55,57 @@ impl FilesBrowser {
                 .root(Region::Files)
                 .find(Slot::FilesToolbar)
                 .is_some()
+    }
+
+    pub(in crate::app::right_sidebar) fn history_buttons(&self, cx: &App) -> (bool, bool) {
+        let browsing = self.view_mode(cx) != AdeFilesView::Tree;
+        (
+            browsing && self.nav.can_back(),
+            browsing && (self.nav.can_forward() || self.forward_file.is_some()),
+        )
+    }
+
+    pub(in crate::app::right_sidebar) fn navigation_buttons(
+        browser: Entity<Self>,
+        cx: &App,
+    ) -> [AnyElement; 2] {
+        let (back, forward) = browser.read(cx).history_buttons(cx);
+        Self::navigation_buttons_for(browser, back, forward, cx)
+    }
+
+    fn navigation_buttons_for(
+        browser: Entity<Self>,
+        back: bool,
+        forward: bool,
+        cx: &App,
+    ) -> [AnyElement; 2] {
+        let previous = browser.clone();
+        [
+            file_control(
+                "ade-files-nav-back",
+                "chevron-left",
+                tr("ade.files.back"),
+                back,
+                false,
+                cx,
+            )
+            .when(back, |b| {
+                b.on_click(move |_, _, cx| previous.update(cx, |s, cx| s.go_back(cx)))
+            })
+            .into_any_element(),
+            file_control(
+                "ade-files-nav-forward",
+                "chevron-right",
+                tr("ade.files.forward"),
+                forward,
+                false,
+                cx,
+            )
+            .when(forward, |b| {
+                b.on_click(move |_, _, cx| browser.update(cx, |s, cx| s.go_forward(cx)))
+            })
+            .into_any_element(),
+        ]
     }
 
     pub(in crate::app::right_sidebar) fn search_button(
@@ -262,31 +312,9 @@ impl FilesBrowser {
         let colors = t.drawer_colors();
         let hover_bg = colors.hover;
 
-        let can_back = !tree_mode && self.nav.can_back();
-        let can_fwd = !tree_mode && (self.nav.can_forward() || self.forward_file.is_some());
-
-        let back_btn = file_control(
-            "ade-files-nav-back",
-            "chevron-left",
-            tr("ade.files.back"),
-            can_back,
-            false,
-            cx,
-        )
-        .when(can_back, |button| {
-            button.on_click(cx.listener(|s, _, _, cx| s.go_back(cx)))
-        });
-        let fwd_btn = file_control(
-            "ade-files-nav-forward",
-            "chevron-right",
-            tr("ade.files.forward"),
-            can_fwd,
-            false,
-            cx,
-        )
-        .when(can_fwd, |button| {
-            button.on_click(cx.listener(|s, _, _, cx| s.go_forward(cx)))
-        });
+        let (can_back, can_fwd) = self.history_buttons(cx);
+        let [back_btn, fwd_btn] = Self::navigation_buttons_for(cx.entity(), can_back, can_fwd, cx);
+        let in_header = self.search_in_header();
 
         let bar = h_flex()
             .id("ade-files-toolbar")
@@ -339,8 +367,7 @@ impl FilesBrowser {
                         .child("Esc"),
                 );
             return vec![
-                bar.child(back_btn)
-                    .child(fwd_btn)
+                bar.when(!in_header, |bar| bar.child(back_btn).child(fwd_btn))
                     .child(find_box)
                     .into_any_element(),
                 div()
@@ -448,12 +475,12 @@ impl FilesBrowser {
         }
         let mut body = Some(body);
         if root.find(Slot::FilesToolbar).is_some() {
-            let mut toolbar = Some(
-                bar.child(back_btn)
-                    .child(fwd_btn)
+            let show_path = !in_header || !crumbs.is_empty() || !self.root_repeats_header(cx);
+            let mut toolbar = show_path.then(|| {
+                bar.when(!in_header, |bar| bar.child(back_btn).child(fwd_btn))
                     .child(trail)
-                    .when(!self.search_in_header(), |bar| bar.child(search_btn())),
-            );
+                    .when(!in_header, |bar| bar.child(search_btn()))
+            });
             return parts::children(root, |n| match n.slot {
                 Slot::FilesToolbar => Some(
                     n.paint

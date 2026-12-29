@@ -28,12 +28,13 @@ fn automatic_connection_failure_reports_offline_and_offers_retry() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(f.said("Offline") && f.said(tr("hosts.settings.reconnectFailure")));
-    assert!(!f.said("Access on") && !f.said("Access off"));
+    assert!(f.said(tr("hosts.settings.reconnectFailure")));
+    assert!(!f.said("Online"));
+    f.text.0.lock().unwrap().clear();
     f.cx.update(|_, cx| {
         computers::local_server(cx).update(cx, |link, cx| link.ensure_presence(false, cx));
     });
     f.draw();
-    assert!(f.said("Access off"));
+    assert!(!f.said(tr("hosts.settings.reconnectFailure")));
     assert!(f.cx.debug_bounds("sharing-retry").is_none());
 }

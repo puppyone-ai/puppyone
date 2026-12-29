@@ -1114,13 +1114,18 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
     let files = cx.debug_bounds("inspector-tab-files").unwrap();
     let screen = cx.debug_bounds("inspector-tab-screen").unwrap();
     let more = cx.debug_bounds("inspector-computer-more").unwrap();
-    use super::agent_view::drawer_tab_fill;
-    let assert_selected = |cx: &mut VisualTestContext, selected, other| {
-        assert_eq!(cx.debug_bounds("inspector-tab-files"), Some(files));
-        assert_eq!(cx.debug_bounds("inspector-tab-screen"), Some(screen));
-        let fill = drawer_tab_fill(cx, selected).expect("active tab keeps its rounded fill");
-        assert_ne!(Some(fill), drawer_tab_fill(cx, other));
-    };
+    let assert_selected =
+        |cx: &mut VisualTestContext, selected: Bounds<Pixels>, other: Bounds<Pixels>| {
+            assert_eq!(cx.debug_bounds("inspector-tab-files"), Some(files));
+            assert_eq!(cx.debug_bounds("inspector-tab-screen"), Some(screen));
+            let label = cx.debug_bounds("inspector-selected-resource").unwrap();
+            assert!(selected.contains(&label.center()));
+            assert!(!other.contains(&label.center()));
+            let resources = cx.debug_bounds("inspector-resource-row").unwrap();
+            assert!(resources.contains(&files.center()) && resources.contains(&screen.center()));
+            assert!(cx.debug_bounds("inspector-device-connect").is_none());
+            assert!(cx.debug_bounds("inspector-device-iphone").is_none());
+        };
     if !custom {
         assert_selected(cx, files, screen);
         let search = cx.debug_bounds("ade-files-search-toggle").unwrap();
@@ -1128,7 +1133,8 @@ fn check_agent_screen(cx: &mut TestAppContext, custom: bool) {
         assert!(
             files.right() <= screen.left()
                 && screen.right() < search.left()
-                && search.right() <= more.left()
+                && (search.center().y - files.center().y).abs() <= px(0.5)
+                && more.bottom() <= search.top()
                 && more.right() <= toggle.left()
         );
         assert!(cx.debug_bounds("inspector-expand-screen").is_none());

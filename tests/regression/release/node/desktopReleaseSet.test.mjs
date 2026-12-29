@@ -8,11 +8,12 @@ import {
 const sha = (character) => character.repeat(64);
 
 describe("desktop release set", () => {
-  it("requires macOS and Windows in one stable release set without changing its release identity", () => {
+  it("requires macOS, Windows and Linux in one stable release set without changing its release identity", () => {
     const release = releaseIdentity("stable");
     const releaseSet = createDesktopReleaseSet({
       releaseIdentity: release,
       targetBundles: [
+        targetBundle("linux-x64", "linux", {}),
         macBundle({ signed: true, notarized: true, stapled: true }),
         targetBundle("windows-x64", "authenticode", {
           signed: false,
@@ -25,15 +26,16 @@ describe("desktop release set", () => {
     expect(releaseSet).toMatchObject({
       schemaVersion: 1,
       release,
-      targetPolicy: { required: ["macos-arm64", "windows-x64"], optional: [] },
+      targetPolicy: { required: ["macos-arm64", "windows-x64", "linux-x64"], optional: [] },
       targets: [
+        { targetId: "linux-x64", updateTrack: "appimage" },
         { targetId: "macos-arm64", updateTrack: "squirrel" },
         { targetId: "windows-x64", updateTrack: "nsis" },
       ],
     });
   });
 
-  it("allows optional Windows and Linux Internal bundles under one release identity", () => {
+  it("requires Linux alongside macOS for Internal bundles under one release identity", () => {
     const releaseSet = createDesktopReleaseSet({
       releaseIdentity: releaseIdentity("internal"),
       targetBundles: [
@@ -52,8 +54,8 @@ describe("desktop release set", () => {
     });
 
     expect(releaseSet.targetPolicy).toEqual({
-      required: ["macos-arm64"],
-      optional: ["windows-x64", "linux-x64"],
+      required: ["macos-arm64", "linux-x64"],
+      optional: ["windows-x64"],
     });
     expect(releaseSet.targets.map((target) => target.targetId)).toEqual([
       "linux-x64",
@@ -72,6 +74,13 @@ describe("desktop release set", () => {
       releaseIdentity: releaseIdentity("stable"),
       targetBundles: [macBundle({})],
     })).toThrow(/missing required targets: windows-x64/);
+
+    for (const channel of ["stable", "internal"]) {
+      expect(() => createDesktopReleaseSet({
+        releaseIdentity: releaseIdentity(channel),
+        targetBundles: [macBundle({}), targetBundle("windows-x64", "authenticode", {})],
+      })).toThrow(/missing required targets: linux-x64/);
+    }
 
     const internal = releaseIdentity("internal");
     expect(() => createDesktopReleaseSet({

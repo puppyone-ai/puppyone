@@ -33,6 +33,7 @@ pub fn catalog(dir: &Path, scope: &str) -> Option<Vec<CloudEntry>> {
                     org: p["org_id"].as_str().map(str::to_owned),
                     updated: p["updated"].as_i64(),
                     windows: p["windows"] == true,
+                    capabilities_known: false,
                     can_rename: p["can_rename"].as_bool().unwrap_or(false),
                     can_delete: p["can_delete"].as_bool().unwrap_or(false),
                     can_manage_members: p["can_manage_members"].as_bool().unwrap_or(false),

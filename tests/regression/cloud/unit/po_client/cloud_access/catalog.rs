@@ -145,6 +145,22 @@ fn computer_routes_keep_the_legacy_id_and_never_route_to_an_organization() {
 }
 
 #[test]
+fn computer_capabilities_distinguish_incomplete_grants_from_a_verified_denial() {
+    let rows = parse_projects(&serde_json::json!({"data":[
+        {"id":"legacy", "org_id":"A"},
+        {"id":"partial", "org_id":"A", "capabilities":["project.delete", null]},
+        {"id":"reader", "org_id":"A", "capabilities":[]},
+        {"id":"admin", "org_id":"A", "capabilities":["project.delete"]}
+    ]}));
+    assert_eq!(
+        rows.iter()
+            .map(|c| (c.capabilities_known, c.can_delete))
+            .collect::<Vec<_>>(),
+        [(false, false), (false, false), (true, false), (true, true)]
+    );
+}
+
+#[test]
 fn computer_directory_rejects_conflicting_owners_routes_and_duplicates() {
     let rows = parse_projects(&serde_json::json!({"data":[
         {"id":"one","org_id":"A"},

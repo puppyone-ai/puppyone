@@ -182,6 +182,8 @@ export async function createDesktopReleaseManifest({
           publisherNames: normalizePublisherNames(publisherNames),
           digestAlgorithm: "sha256",
         }
+      : targetDefinition.platform === "linux"
+      ? { kind: "linux", provenanceAttested: false, packageSignature: null, repositorySignature: null }
       : {
           developerIdSigned: developerIdSigned === true,
           notarized: notarized === true,
@@ -320,13 +322,26 @@ export function inspectDesktopReleaseManifest(manifest) {
     if (!Array.isArray(manifest?.security?.publisherNames)) {
       errors.push("Windows security evidence must list publisher names");
     }
+  }
+  if (target?.platform === "linux") {
+    if (manifest?.build?.runtime !== "gpui") errors.push("Linux desktop requires the GPUI runtime");
+    const security = manifest.security;
+    if (security?.kind !== "linux" || security.provenanceAttested !== false
+        || security.packageSignature !== null || security.repositorySignature !== null) {
+      errors.push("Linux bundles must declare unsigned packages before workflow attestation");
+    }
+    if (manifest.r2?.prefix !== `desktop/${manifest.channel}/linux/${manifest.tag}/x64`) {
+      errors.push("Linux immutable release prefix does not match target");
+    }
+  }
+  if (target?.platform === "windows" || target?.platform === "linux") {
     const expectedLatestPrefix = createDesktopLatestReleasePrefix({
       channel: manifest?.channel,
       target,
       updateTrack: target.updateTrack,
     });
     if (manifest?.r2?.latestPrefix !== expectedLatestPrefix) {
-      errors.push(`Windows r2.latestPrefix must be ${expectedLatestPrefix}`);
+      errors.push(`${target.id} r2.latestPrefix must be ${expectedLatestPrefix}`);
     }
     const expectedCatalogKey = createDesktopReleaseCatalogKey({
       channel: manifest?.channel,
@@ -334,7 +349,7 @@ export function inspectDesktopReleaseManifest(manifest) {
       updateTrack: target.updateTrack,
     });
     if (manifest?.r2?.catalogKey !== expectedCatalogKey) {
-      errors.push(`Windows r2.catalogKey must be ${expectedCatalogKey}`);
+      errors.push(`${target.id} r2.catalogKey must be ${expectedCatalogKey}`);
     }
   } else if (
     typeof manifest?.security?.developerIdSigned !== "boolean"
@@ -352,7 +367,7 @@ export function inspectDesktopReleaseManifest(manifest) {
         if (manifest?.security?.timestamped !== false) errors.push("unsigned stable Windows releases cannot claim a trusted timestamp");
         if (manifest?.security?.publisherNames?.length > 0) errors.push("unsigned stable Windows releases cannot claim publisher names");
       }
-    } else {
+    } else if (target?.platform === "macos") {
       if (manifest?.security?.developerIdSigned !== true) errors.push("stable releases must be Developer ID signed");
       if (manifest?.security?.notarized !== true) errors.push("stable releases must be notarized");
     }
@@ -405,7 +420,9 @@ export function inspectDesktopReleaseManifest(manifest) {
   }
 
   if (manifest?.channel !== "archive") {
-    const requiredKinds = target?.platform === "windows"
+    const requiredKinds = target?.platform === "linux"
+      ? ["appimage", "deb", "updater-metadata"]
+      : target?.platform === "windows"
       ? (manifest?.build?.runtime === "gpui" ? ["nsis", "zip"] : ["nsis", "blockmap"])
       : ["dmg", "zip"];
     for (const requiredKind of requiredKinds) {
@@ -414,7 +431,15 @@ export function inspectDesktopReleaseManifest(manifest) {
       }
     }
   }
-  if (manifest?.channel === "stable" && !manifest.assets.some((asset) => asset.kind === "updater-metadata")) {
+  if (target?.platform === "linux") {
+    const stem = `puppyone-${manifest.version}-linux-x64`;
+    const expected = [stem + ".AppImage", stem + ".deb", manifest.channel + "-linux.yml"];
+    for (const asset of manifest.assets) {
+      if (!expected.includes(asset?.name) || asset.kind !== inferAssetKind(asset.name)) {
+        errors.push(`Unexpected Linux release asset: ${asset?.name}`);
+      }
+    }
+  } else if (manifest?.channel === "stable" && !manifest.assets.some((asset) => asset.kind === "updater-metadata")) {
     errors.push(target?.platform === "windows"
       ? "stable Windows release assets must include stable.yml"
       : "stable release assets must include stable-mac.yml");
@@ -635,6 +660,8 @@ export function jsonFile(value) {
 function inferAssetKind(name) {
   if (/^(?:internal|stable)-mac\.yml$/.test(name)) return "updater-metadata";
   if (name.endsWith(".dmg")) return "dmg";
+  if (name.endsWith(".AppImage")) return "appimage";
+  if (name.endsWith(".deb")) return "deb";
   if (name.endsWith(".exe")) return "nsis";
   if (name.endsWith(".zip")) return "zip";
   if (name.endsWith(".blockmap")) return "blockmap";

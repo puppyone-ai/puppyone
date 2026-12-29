@@ -67,9 +67,12 @@ class RoutingTests(unittest.TestCase):
         mac = select('tools/release/package-macos.py')
         self.assertFalse(mac['cross'] or mac['mobile'])
         self.assertTrue(mac['mac'])
-        linux = select('tests/smoke/installation/linux/smoke_linux_packages.py')
-        self.assertTrue(linux['linux_packages'])
-        self.assertFalse(linux['mac'] or linux['windows'])
+        for path in ('tests/smoke/installation/linux/smoke_linux_packages.py',
+                     '.github/workflows/desktop-linux-build.yml',
+                     '.github/actions/linux-packaging/action.yml'):
+            linux = select(path)
+            self.assertTrue(linux['linux_packages'] and linux['linux'], path)
+            self.assertFalse(linux['mac'] or linux['windows'] or linux['mobile'], path)
 
     def test_installer_regressions_exercise_the_matching_package(self):
         for path in ('shared/rust/platform/src/platform/updates/installer/windows.rs',
@@ -197,13 +200,14 @@ class RoutingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ci_quick.command('NAMED', invalid)
 
-    def test_every_central_mobile_folder_reaches_the_right_runner(self):
+    def test_native_swift_and_kotlin_tests_reach_the_right_runner(self):
         for suffix, os_name in [('swift', 'ios'), ('kt', 'android')]:
             paths = list((ci_plan.ROOT / 'tests').rglob(f'*.{suffix}'))
             self.assertTrue(paths)
             for path in paths:
                 relative = path.relative_to(ci_plan.ROOT).as_posix()
-                self.assertEqual(ci_plan.classify(relative), {os_name}, relative)
+                expected = 'mac' if '/native/macos/' in relative else os_name
+                self.assertEqual(ci_plan.classify(relative), {expected}, relative)
 
     def test_android_shares_one_bridge_build_with_the_emulator(self):
         workflow = (ci_plan.ROOT / '.github/workflows/mobile-android.yml').read_text()

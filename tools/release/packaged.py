@@ -51,8 +51,14 @@ def verify_macos(directory, channel, *, report=read_identity, verify_icon=icon.v
     if not computer.is_file() or not computer.stat().st_mode & 0o111:
         raise ValueError('Missing executable PuppyOne CLI')
     cli = subprocess.run([str(computer), '--version'], capture_output=True, text=True, timeout=15)
-    if cli.returncode or cli.stdout.strip() != f'puppyone {version}':
-        raise ValueError('PuppyOne CLI version does not match Desktop')
+    manifest = Path(__file__).resolve().parents[2] / 'cli/package.json'
+    cli_version = json.loads(manifest.read_text(encoding='utf-8'))['version']
+    if cli.returncode or cli.stdout.strip() != f'puppyone {cli_version}':
+        raise ValueError('PuppyOne CLI version does not match the CLI manifest')
+    metadata = subprocess.run([str(computer), 'version', '--json'], capture_output=True, text=True, timeout=15)
+    details = json.loads(metadata.stdout) if metadata.returncode == 0 else {}
+    if details.get('build') != version or details.get('cli') != cli_version or details.get('distribution') != 'native':
+        raise ValueError('PuppyOne CLI build does not match Desktop')
 
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
     expected = {

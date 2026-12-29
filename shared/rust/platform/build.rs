@@ -26,6 +26,24 @@ const AHEAD_CATALOGS: [&str; 6] = [
 ];
 
 fn main() {
+    #[cfg(feature = "desktop-video")]
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/platform/iphone_mirroring.m");
+        cc::Build::new()
+            .file("src/platform/iphone_mirroring.m")
+            .flags(["-fobjc-arc", "-fblocks"])
+            .compile("po_iphone_mirror");
+        for framework in [
+            "ScreenCaptureKit",
+            "AppKit",
+            "CoreMedia",
+            "CoreVideo",
+            "CoreGraphics",
+        ] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+    }
+
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir.join("../../..");
 

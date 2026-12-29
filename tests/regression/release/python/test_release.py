@@ -324,7 +324,7 @@ class CrossPlatformFeedAndIdentityTest(unittest.TestCase):
         )
         self.assertEqual(
             identity.platform_feed('internal', 'linux'),
-            'https://downloads.puppyone.ai/desktop/internal/linux/latest',
+            'https://downloads.puppyone.ai/desktop/internal/linux/x64/appimage/latest',
         )
         self.assertIsNone(identity.platform_feed('dev', 'windows'))
         release = identity.release_identity('0.4.5', 'stable', COMMIT, '10', built_at='2026-11-20T00:00:00.000Z')
@@ -336,7 +336,11 @@ class CrossPlatformFeedAndIdentityTest(unittest.TestCase):
         )
         linux_env = identity.build_environment(release, target_os='linux')
         self.assertNotIn('MACOSX_DEPLOYMENT_TARGET', linux_env)
-        self.assertEqual(linux_env['PUPPYONE_UPDATE_FEED_URL'], 'https://updates.puppyone.ai/desktop/stable/linux/latest')
+        self.assertEqual(
+            identity.platform_feed('stable', 'linux', arch='arm64'),
+            'https://updates.puppyone.ai/desktop/stable/linux/arm64/appimage/latest',
+        )
+        self.assertEqual(linux_env['PUPPYONE_UPDATE_FEED_URL'], 'https://updates.puppyone.ai/desktop/stable/linux/x64/appimage/latest')
         self.assertEqual(linux_env['PUPPYONE_LINUX_RELEASE_MARKER'], 'release:stable:0.4.5')
         dev_release = identity.release_identity('0.4.5', 'dev', COMMIT, built_at='2026-11-20T00:00:00.000Z')
         self.assertNotIn('PUPPYONE_LINUX_RELEASE_MARKER', identity.build_environment(dev_release, target_os='linux'))
@@ -612,7 +616,11 @@ class PackagedBuildTest(unittest.TestCase):
         executable.write_text(f"#!/bin/sh\ncat <<'JSON'\n{json.dumps(reported)}\nJSON\n")
         executable.chmod(executable.stat().st_mode | stat.S_IEXEC)
         cli = executable.with_name('puppyone')
-        cli.write_text(f'#!/bin/sh\necho "puppyone {build["version"]}"\n')
+        cli_version = identity.product_version(Path(__file__).resolve().parents[4] / 'cli')
+        details = json.dumps(dict(cli=cli_version, build=build["version"], distribution='native'))
+        cli.write_text(f"""#!/bin/sh
+if [ "$1" = version ]; then echo '{details}'; else echo "puppyone {cli_version}"; fi
+""")
         cli.chmod(cli.stat().st_mode | stat.S_IEXEC)
         with (app / 'Contents/Info.plist').open('wb') as f:
             plistlib.dump(identity.info_plist(build, [], {}), f)
@@ -640,6 +648,9 @@ class PackagedBuildTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             app, _ = self.release(out)
             cli = app / 'Contents/MacOS/puppyone'
+            cli.write_text(cli.read_text().replace('"build": "', '"build": "wrong-'))
+            with self.assertRaisesRegex(ValueError, 'PuppyOne CLI build'):
+                packaged.verify_macos(out, 'internal', verify_icon=lambda a, c: None)
             cli.write_text('#!/bin/sh\necho "puppyone obsolete"\n')
             with self.assertRaisesRegex(ValueError, 'PuppyOne CLI version'):
                 packaged.verify_macos(out, 'internal', verify_icon=lambda a, c: None)

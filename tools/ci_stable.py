@@ -31,7 +31,7 @@ def internal_commit(receipt, sha, run_id, repository):
 
 
 def require_internal(repo, branch, source, tag, push):
-    """Require a published pair, not just a successful rehearsal or a partial catalog write."""
+    """Require successful publication of every Internal target for the approved CI run."""
     data = subprocess.check_output(['gh', 'api', '--method', 'GET',
         f'repos/{repo}/actions/workflows/desktop-internal-build.yml/runs',
         '-f', 'event=workflow_dispatch', '-f', f'branch={branch}', '-f', f'head_sha={source}',

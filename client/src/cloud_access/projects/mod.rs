@@ -316,7 +316,20 @@ impl Client {
     /// removes the stored objects afterwards.
     pub(crate) fn delete_project(&self, id: &str) -> Result<()> {
         let path = format!("/projects/{}", segment(id)?);
-        self.send(Method::DELETE, path, None, None).map(|_| ())
+        let receipt = unwrap(self.send(Method::DELETE, path, None, None)?);
+        // Older servers return an empty success. When a cleanup job is
+        // returned, only an accepted job for this project can remove its row.
+        if receipt.is_null()
+            || (receipt["project_id"].as_str() == Some(id)
+                && matches!(
+                    receipt["status"].as_str(),
+                    Some("pending" | "running" | "completed")
+                ))
+        {
+            Ok(())
+        } else {
+            Err(Error::Unknown)
+        }
     }
     /// `listCloudRoot`: top-level entries of a Cloud project (`/content/{id}/ls?path=`)
     /// without reading file contents.

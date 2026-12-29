@@ -36,7 +36,7 @@ function handleModShortcut(event: KeyboardEvent, ctx: Runtime, selectView: Retur
       return true;
     }
     if (event.key === ',') {
-      ctx.openSettings('account');
+      ctx.openSettings('general');
       return true;
     }
     return false;

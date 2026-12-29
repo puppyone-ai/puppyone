@@ -2,7 +2,7 @@
 use super::{ContextDrawer, ContextDrawerEvent};
 use crate::theme::visuals;
 use crate::{
-    features::{screen::ScreenState, settings::AdeFilesView},
+    features::{cloud::DeleteUnavailable, screen::ScreenState, settings::AdeFilesView},
     localization::t as tr,
     theme,
     ui::{
@@ -19,6 +19,30 @@ use gpui_kit::{
 };
 
 impl ContextDrawer {
+    fn delete_permission_hint(&self, reason: DeleteUnavailable, cx: &Context<Self>) -> AnyElement {
+        h_flex()
+            .flex_wrap()
+            .px(px(visuals::spacing().content))
+            .gap(px(visuals::spacing().normal))
+            .text_size(px(theme::ty().left.meta))
+            .text_color(cx.palette().muted)
+            .child(tr(reason.reason_key()))
+            .when(reason == DeleteUnavailable::Unavailable, |row| {
+                row.child(
+                    Button::new("inspector-retry-permissions")
+                        .variant(ButtonVariant::Outline)
+                        .label(tr("puppytwo.computer.retryPermissions"))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            let enabled = crate::features::flags::cloud_enabled(&s.preferences, cx);
+                            if let Some(catalog) = &s.cloud_catalog {
+                                catalog.update(cx, |c, cx| c.ensure(enabled, true, cx));
+                            }
+                        })),
+                )
+            })
+            .into_any_element()
+    }
+
     pub(super) fn render_settings_overview(&self, cx: &mut Context<Self>) -> AnyElement {
         let drawer_metrics = visuals::drawer();
         let computer = self.resolve_computer(cx);
@@ -453,13 +477,16 @@ impl ContextDrawer {
         }
 
         if computer.hosted
-            && computer.can_delete
-            && let Some(management) = self
-                .cloud_catalog
-                .as_ref()
-                .and_then(|catalog| catalog.read(cx).management(&computer.key, cx))
-                .filter(|permission| permission.can_delete())
+            && let Some(catalog) = self.cloud_catalog.as_ref()
+            && !catalog.read(cx).is_creating(&computer.key)
         {
+            let permission = catalog.read(cx).delete_permission(&computer.key, cx);
+            let reason = permission.as_ref().err().copied();
+            let color = if permission.is_ok() {
+                t.danger
+            } else {
+                t.muted
+            };
             let delete_name = computer.label.clone();
             let danger_hover = colors.danger_hover;
             sections.push((
@@ -483,23 +510,28 @@ impl ContextDrawer {
                             .rounded(px(visuals::corners().field))
                             .text_size(px(ty.left.content))
                             .line_height(px(ty.left.line_height))
-                            .text_color(t.danger)
-                            .cursor(theme::clickable_cursor())
-                            .hover(move |s| s.bg(danger_hover))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(ContextDrawerEvent::DeleteCloudComputer {
-                                    management: management.clone(),
-                                    name: delete_name.clone(),
-                                });
-                            }))
+                            .text_color(color)
+                            .when_some(permission.ok(), |row, management| {
+                                row.cursor(theme::clickable_cursor())
+                                    .hover(move |s| s.bg(danger_hover))
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.emit(ContextDrawerEvent::DeleteCloudComputer {
+                                            management: management.clone(),
+                                            name: delete_name.clone(),
+                                        });
+                                    }))
+                            })
                             .child(
                                 Icon::new("trash-2")
                                     .with_size(px(drawer_metrics.controls.action_icon))
                                     .stroke(drawer_metrics.lines.action)
-                                    .color(t.danger),
+                                    .color(color),
                             )
                             .child(tr("puppytwo.computer.delete")),
                     )
+                    .when_some(reason, |section, reason| {
+                        section.child(self.delete_permission_hint(reason, cx))
+                    })
                     .into_any_element(),
             ));
         }

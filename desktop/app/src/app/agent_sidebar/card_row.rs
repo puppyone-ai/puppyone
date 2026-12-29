@@ -5,13 +5,11 @@
 //! spring-load feedback, inline rename, teammate owner avatar, private-task
 //! lock icon, and hover `...` menu button). Every row follows the sidebar's
 //! design language (`ade-sidebar-redesign/language.html`): one piece of
-//! information in one place, drawn one way, and every row names its provider
-//! — providers are equals, no computer has a default one.
-//! - [`CardRowStyle::Standard`] (every single-line layout): the provider's
-//!   one-colour logo (or a multi-session card's split mark) leads, the status
-//!   mark sits at the end.
+//! information in one place, drawn one way.
+//! - [`CardRowStyle::Standard`] places the status after the title. Hiding
+//!   session icons keeps the split map and the title column in every layout.
 //! - [`CardRowStyle::TwoLine`]: the same status mark leads the title.
-//!   Line 2 holds time, provider logos and optional context.
+//!   Line 2 holds time, optional provider logos and context.
 use super::layout::{CardRowStyle, two_line_row_height};
 use super::model::{CardPresentation, format_compact_time};
 use super::*;
@@ -153,31 +151,21 @@ impl AgentSidebar {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = card.id.clone();
-        let card_mark_style = self
-            .preferences
-            .read(cx)
-            .state
-            .experimental
-            .left_sidebar_card_mark;
-        let leading_mark =
-            if info.remote && info.agent_icon_key.is_none() && card.sessions.len() == 1 {
-                info.provider_glyph(None, ROW_MARK, t)
-            } else {
-                card_mark::render_card_mark(
-                    s,
-                    card,
-                    card_mark_style,
-                    info.shown,
-                    row_group,
-                    ghost,
-                    t,
-                    cx,
-                )
-            };
+        let title_only = !info.show_session_icon && card.sessions.len() <= 1;
         let align_to_machine = self.layout.mode.aligns_with_machine();
-        let leading_selector = format!("agent-sidebar-card-mark-{id}");
         use po_ui_templates::surface::Region;
         let card_style = self.card_skin.root(Region::ChatCard);
+        let devices = self.sidebar_computers(cx);
+        let gap = if devices {
+            self.identity_gap()
+        } else {
+            card_style.gap_px().into()
+        };
+        let mark_gap = if inset.is_none() && !devices {
+            visuals::sidebar().mark_gap
+        } else {
+            0.
+        };
         let colors =
             self.card_skin
                 .resolve_chat_card(t, info.shown || menu_open, info.draft, info.unread);
@@ -193,14 +181,37 @@ impl AgentSidebar {
             })
             .selected(info.shown)
             .open(menu_open)
-            .leading(
-                div()
-                    .when(inset.is_none(), |d| d.mr(px(visuals::sidebar().mark_gap)))
-                    .when(!ghost, |d| {
-                        d.debug_selector(move || leading_selector.clone())
-                    })
-                    .child(leading_mark),
-            )
+            // Reserve the same column as a split map without painting a
+            // placeholder icon or overriding nested rows' own indentation.
+            .when(title_only, |r| r.leading(div().w(px(ROW_MARK + mark_gap))))
+            .when(!title_only, |r| {
+                // A split badge includes the focused provider. Use the neutral
+                // pane map in the experiment without changing the saved style.
+                let style = if !info.show_session_icon {
+                    crate::features::settings::LeftSidebarCardMark::Minimap
+                } else {
+                    self.preferences
+                        .read(cx)
+                        .state
+                        .experimental
+                        .left_sidebar_card_mark
+                };
+                let mark = if info.remote
+                    && info.agent_icon_key.is_none()
+                    && card.sessions.len() == 1
+                {
+                    info.provider_glyph(None, ROW_MARK, t)
+                } else {
+                    card_mark::render_card_mark(s, card, style, info.shown, row_group, ghost, t, cx)
+                };
+                let selector = format!("agent-sidebar-card-mark-{id}");
+                r.leading(
+                    div()
+                        .mr(px(mark_gap))
+                        .when(!ghost, |d| d.debug_selector(move || selector.clone()))
+                        .child(mark),
+                )
+            })
             .text_color(colors.title)
             .when_some(colors.selected_title, |r, c| r.hover_ink(c))
             .when(info.unread, |r| {
@@ -253,8 +264,10 @@ impl AgentSidebar {
                     t,
                 ))
             }
-            None if info.loading => row.child(info.title_element(index, t)),
-            None => row.label(info.title.clone()),
+            None => row.child(info.title_element(index, t).when(!ghost, |d| {
+                let selector = format!("agent-sidebar-card-title-{id}");
+                d.debug_selector(move || selector.clone())
+            })),
         };
 
         if let Some(chat_badge) = Self::chat_origin_element(&id, info, ghost, t) {
@@ -290,7 +303,7 @@ impl AgentSidebar {
         };
         row = paint
             .apply(row, false)
-            .gap(px(card_style.gap_px().into()))
+            .gap(px(gap))
             .when_some(colors.hover, |r, color| r.hover_tint(color))
             .when_some(colors.selected_bg, |r, color| r.bg(color));
         if !ghost && let Some(spring) = self.drag.spring_visual_for(&id) {
@@ -373,7 +386,9 @@ impl AgentSidebar {
                 running: matches!(info.mark, Some(Mark::Running)),
                 waiting: matches!(info.mark, Some(Mark::Waiting)),
                 title: Some(title.into_any_element()),
-                mark: Some(info.provider_glyph(info.agent_icon_key.as_deref(), ROW_MARK, t)),
+                mark: info
+                    .show_session_icon
+                    .then(|| info.provider_glyph(info.agent_icon_key.as_deref(), ROW_MARK, t)),
                 status: info.mark.map(|m| {
                     Self::styled_status_mark(m, &format!("{id}-{ghost}"), STATUS_MARK, None)
                 }),
@@ -404,7 +419,7 @@ impl AgentSidebar {
             let children = parts::children(root, |node| {
                 let edge = node.paint.width_px().map(f32::from).unwrap_or(16.);
                 let el = match node.slot {
-                    Slot::AgentIcon => parts::decorate(
+                    Slot::AgentIcon if info.show_session_icon => parts::decorate(
                         node,
                         info.provider_glyph(info.agent_icon_key.as_deref(), edge, t),
                     ),

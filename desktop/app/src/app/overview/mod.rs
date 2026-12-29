@@ -1,10 +1,8 @@
-//! All computers (ADE Home) is an all-in-one presentation of the current ADE
-//! window: chats open on the left/center while all computers remain visible on
-//! the right, and clicking any computer screen zooms only the screens surface
-//! without changing `ActiveContext` or leaving Home. Only explicit machine
-//! selection (the left computer rail / computer heading, or ⌥S) enters a single
-//! computer's dedicated workspace.
+//! ADE Home. The sidebar experiment uses a full-window device wall and
+//! opens a computer workspace on selection. The split overview fixture
+//! keeps chat and screen focus inside Home.
 mod connection;
+mod device_wall;
 mod focus;
 mod grid;
 mod motion;
@@ -46,6 +44,7 @@ pub(super) struct Activity {
     pub card: String,
     pub title: SharedString,
     pub mark: Option<Mark>,
+    pub updated_at_ms: Option<i64>,
 }
 
 pub(super) struct Computer {
@@ -292,9 +291,16 @@ impl Overview {
     /// - With Chat: splits `[editor.x .. width]` between Chat (`editor`) and
     ///   Home Computers (`auxiliary` / `panes.end`), keeping `PaneLayout.right`
     ///   and its stored drawer preferences untouched.
-    pub fn arrange(&self, panes: &mut panes::PaneFrames, width: f32) {
+    pub fn arrange(&self, panes: &mut panes::PaneFrames, width: f32, device_home: bool) {
         if !self.open() {
             return;
+        }
+        if device_home {
+            // Hide the column for this frame only. Preserve the user's pane
+            // width and visibility for the workspace they return to.
+            panes.start = None;
+            panes.start_phase = panes::PanePhase::Closed;
+            panes.layout.editor.x = 0.;
         }
         let x0 = panes.layout.editor.x;
         let avail = (width - x0).max(0.);
@@ -376,6 +382,12 @@ impl Scene<'_> {
             frame.layout.editor
         };
         let computers = self.agent.sidebar.read(cx).computers(cx);
+        if self.agent.sidebar.read(cx).sidebar_computers(cx) {
+            return (
+                Some(self.device_wall(computers, panel, frame, window, cx)),
+                None,
+            );
+        }
         let transition = self.screen_reflow(&computers, in_end, window, cx);
         let content = if self.agent.overview.focused.is_some() {
             self.overview_focus(computers, panel, in_end, frame, window, cx)

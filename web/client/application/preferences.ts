@@ -1,12 +1,8 @@
 export type WorkspaceViewMode = 'ade' | 'ide';
 export type AdeSidebarCardMark = 'minimap' | 'badge';
 export type AdeFilesViewMode = 'icons' | 'list' | 'outline';
-export type AdeSidebarLayoutMode =
-  | 'default'
-  | 'computer_rail'
-  | 'computer_grid'
-  | 'machine_sections'
-  | 'two_line';
+const SIDEBAR_LAYOUTS = ['computer_grid', 'tree', 'computer_rail', 'machine_sections', 'two_line'] as const;
+export type AdeSidebarLayoutMode = typeof SIDEBAR_LAYOUTS[number];
 export type AdeSubTheme = 'neutral' | 'warm' | 'graphite' | 'github' | 'newspaper';
 export type AdeUiScale = 'small' | 'medium' | 'large';
 /** `system` follows the browser's languages, like the desktop's default. */
@@ -53,13 +49,6 @@ export interface WorkspacePreferences {
   adeLoadingStyle: AdeLoadingStyle;
 }
 
-const VALID_SIDEBAR_LAYOUTS = new Set<AdeSidebarLayoutMode>([
-  'default',
-  'computer_rail',
-  'computer_grid',
-  'machine_sections',
-  'two_line',
-]);
 const VALID_SUB_THEMES = new Set<AdeSubTheme>([
   'neutral',
   'warm',
@@ -118,8 +107,9 @@ function parsePreferences(raw: string | null): WorkspacePreferences {
         parsed.leftSidebarCardMark === 'badge' || parsed.leftSidebarCardMark === 'minimap'
           ? parsed.leftSidebarCardMark
           : DEFAULT_WORKSPACE_PREFERENCES.leftSidebarCardMark,
+      // Like Desktop, read the old "default" as the grid. Only an explicit "tree" selects Tree.
       leftSidebarLayout:
-        parsed.leftSidebarLayout && VALID_SIDEBAR_LAYOUTS.has(parsed.leftSidebarLayout)
+        parsed.leftSidebarLayout && SIDEBAR_LAYOUTS.includes(parsed.leftSidebarLayout)
           ? parsed.leftSidebarLayout
           : DEFAULT_WORKSPACE_PREFERENCES.leftSidebarLayout,
       leftSidebarHideComputerLogo: flag(

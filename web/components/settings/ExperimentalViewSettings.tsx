@@ -219,9 +219,9 @@ export function ExperimentalViewSettings() {
   ];
 
   const layoutOptions: { id: AdeSidebarLayoutMode; label: SettingsKey; hint: SettingsKey }[] = [
-    { id: 'default', label: 'settings.tree', hint: 'settings.treeHint' },
-    { id: 'computer_rail', label: 'settings.rail', hint: 'settings.railHint' },
     { id: 'computer_grid', label: 'settings.grid', hint: 'settings.gridHint' },
+    { id: 'tree', label: 'settings.tree', hint: 'settings.treeHint' },
+    { id: 'computer_rail', label: 'settings.rail', hint: 'settings.railHint' },
     { id: 'machine_sections', label: 'settings.sections', hint: 'settings.sectionsHint' },
     { id: 'two_line', label: 'settings.two', hint: 'settings.twoHint' },
   ];

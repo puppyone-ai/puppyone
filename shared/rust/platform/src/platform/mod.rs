@@ -39,6 +39,8 @@ pub mod host_budget;
 pub mod server_login;
 pub mod html_page_store;
 pub mod image_transcode;
+#[cfg(feature = "desktop-video")]
+pub mod iphone_mirroring;
 pub mod key_repeat;
 pub mod local_agent_setup;
 pub mod local_ipc;

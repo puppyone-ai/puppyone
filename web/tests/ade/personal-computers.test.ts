@@ -26,10 +26,21 @@ describe('Web personal computer inventory', () => {
       { ...mac, state: 'revoked' }, { ...mac, registration_id: folder },
       { ...mac, id: 'bad' }, null,
     ] })).toEqual([{
-      deviceId: device, registrationId: registration, name: 'Ding', status: 'online', platform: 'darwin', folders: [],
+      deviceId: device, registrationId: registration, name: 'Ding', status: 'online', platform: 'darwin', folders: [], commandsEnabled: false,
     }]);
     expect(personalComputers({ devices: [mac, { ...mac, id: folder, registration_id: folder }] })).toEqual([]);
     expect(() => personalComputers({})).toThrow();
+  });
+
+  it('distinguishes computer commands from a folder shell without exposing the grant id', () => {
+    const folders = [{ ...read, capabilities: ['folder.read', 'folder.write', 'folder.shell'] }];
+    const row = (patch: object) => personalComputers({ devices: [{ ...mac, folders, ...patch }] })[0];
+    expect(row({}).commandsEnabled).toBe(false);
+    expect(row({ exec_grant: device })).toMatchObject({ commandsEnabled: true });
+    expect(row({ exec_grant: device })).not.toHaveProperty('exec_grant');
+    expect(row({ exec_grant: device, client_disabled: ['exec'] }).commandsEnabled).toBe(false);
+    expect(row({ exec_grant: device, online: false }).commandsEnabled).toBeUndefined();
+    expect(row({ exec_grant: device, state: 'paused' }).commandsEnabled).toBeUndefined();
   });
 
   it('uses Desktop presence rounding, only with a timestamp from the inventory', () => {

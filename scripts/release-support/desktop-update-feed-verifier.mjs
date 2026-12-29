@@ -83,11 +83,18 @@ export function parseDesktopUpdaterMetadata(source, { platform = "macos" } = {})
       errors.push(`${file.url || "update file"} must declare a positive byte size`);
     }
   }
-  const payloadPattern = platform === "windows"
-    ? /\.exe(?:$|[?#])/i
-    : /\.zip(?:$|[?#])/i;
-  if (!metadata.files.some(({ url }) => payloadPattern.test(String(url)))) {
-    errors.push(`${platform === "windows" ? "Windows" : "macOS"} updater metadata must include a ${platform === "windows" ? "NSIS executable" : "ZIP"} payload`);
+  if (platform === "linux") {
+    const stem = `puppyone-${metadata.version}-linux-x64`;
+    const names = metadata.files.map(({ url }) => url);
+    if (metadata.path !== stem + ".AppImage" || names.length !== 2 || !names.includes(stem + ".deb")) {
+      errors.push("Linux updates require both versioned x64 installers with AppImage as the primary payload");
+    }
+  } else {
+    const windows = platform === "windows";
+    const payloadPattern = windows ? /\.exe(?:$|[?#])/i : /\.zip(?:$|[?#])/i;
+    if (!metadata.files.some(({ url }) => payloadPattern.test(String(url)))) {
+      errors.push(`${windows ? "Windows" : "macOS"} updater metadata must include a ${windows ? "NSIS executable" : "ZIP"} payload`);
+    }
   }
   const primaryFile = metadata.files.find(({ url }) => url === metadata.path);
   if (!metadata.path || !primaryFile) {

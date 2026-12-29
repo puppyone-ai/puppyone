@@ -4,7 +4,7 @@
 //! - [`FilesRightShell`] (`WorkspaceView::Files` and HTML File Mode): renders
 //!   `AgentBench`, `SourceControl`, `CloudHistory`, and `ComputerTools`.
 //! - [`ContextDrawer`] (`WorkspaceView::Agent`): renders the computer drawer
-//!   (`[Computer] …                         Screen | Files`) over
+//!   (`[Computer | Phone] above [Files | Screen]`) over
 //!   `Explorer`, `EditorArea`, `MachineScreen`, `SourceControl`, `CloudHistory`,
 //!   and `ComputerTools`.
 //!
@@ -18,7 +18,7 @@ mod files_browser;
 mod files_shell;
 mod navigation;
 
-pub(in crate::app) use context_drawer::{ActiveComputerBadge, inspector_header_height};
+pub(in crate::app) use context_drawer::ActiveComputerBadge;
 pub(in crate::app) use files_browser::{FilesBrowser, file_control, grid_row};
 
 use super::{context::ContextHandles, panes::PaneLayout};
@@ -247,6 +247,10 @@ impl RightSidebar {
             )
         });
         cx.subscribe(&context_drawer, |s, _, event, cx| match event {
+            ContextDrawerEvent::DevicesChanged => {
+                s.notify_if_badge_changed(cx);
+                cx.notify();
+            }
             ContextDrawerEvent::OpenFiles => s.open_files(cx),
             ContextDrawerEvent::ChooseRemoteFolder { device, at } => {
                 cx.emit(SidebarEvent::ChooseRemoteFolder {
@@ -325,6 +329,7 @@ impl RightSidebar {
         })
         .detach();
         cx.observe(&panes, |s, _, cx| {
+            s.reconcile_phone(cx);
             if s.panes.read(cx).right().open {
                 s.context_drawer.update(cx, |d, cx| d.clear_collapsing(cx));
             } else if !s.home_detail() && s.surface == Surface::ComputerSettings {
@@ -470,6 +475,42 @@ impl RightSidebar {
             .active_computer_badge(hosted_override, hosted_fallback, cx)
     }
 
+    pub(in crate::app) fn has_local_phone(&self, cx: &App) -> bool {
+        self.context_drawer.read(cx).has_phone(cx)
+    }
+
+    pub(in crate::app) fn supports_local_phone(&self, cx: &App) -> bool {
+        self.context_drawer.read(cx).supports_local_phone(cx)
+    }
+
+    pub(in crate::app) fn open_phone(&mut self, cx: &mut Context<Self>) {
+        if self.context_drawer.read(cx).phone_offered(cx) {
+            self.set_open(true, cx);
+            self.context_drawer.update(cx, |d, cx| d.select_phone(cx));
+        }
+    }
+
+    pub(in crate::app) fn reconcile_phone(&self, cx: &mut App) {
+        self.context_drawer
+            .update(cx, |d, cx| d.reconcile_phone(cx));
+    }
+
+    fn leave_phone(&self, cx: &mut App) {
+        self.context_drawer
+            .update(cx, |d, cx| d.leave_phone(false, cx));
+    }
+
+    /// The screen, pointer, flight animation and explorer share the same origin.
+    pub(in crate::app) fn header_height(&self, cx: &App) -> f32 {
+        let drawer = self.context_drawer.read(cx);
+        let below = if drawer.two_rows(cx) && drawer.resources(cx).visible() {
+            crate::theme::visuals::drawer().files.toolbar
+        } else {
+            0.
+        };
+        context_drawer::inspector_header_height() + below
+    }
+
     fn sync_shells(&self, cx: &mut App) {
         let surface = self.surface;
         self.files_shell
@@ -479,7 +520,13 @@ impl RightSidebar {
                 .settings
                 .as_ref()
                 .map(|visit| (visit.page, visit.back_target()));
-            drawer.set_surface(surface, self.is_agent_shell(), navigation, cx)
+            drawer.set_surface(
+                surface,
+                self.is_agent_shell(),
+                !self.home_visible && self.home_pane.is_none(),
+                navigation,
+                cx,
+            )
         });
     }
 
@@ -510,6 +557,7 @@ impl RightSidebar {
     }
 
     fn set_surface(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        self.leave_phone(cx);
         self.settings = None;
         self.surface = surface;
         if self.is_agent_shell() && self.home_pane.is_none() {
@@ -622,6 +670,7 @@ impl RightSidebar {
             return;
         }
         if previous.is_none() && open {
+            self.leave_phone(cx);
             self.leave_settings(cx);
             self.agent_surface = self.surface;
         }
@@ -631,6 +680,7 @@ impl RightSidebar {
             HomePane::Wall
         });
         if previous != self.home_pane {
+            self.sync_shells(cx);
             self.sync_bench_visibility(cx);
             cx.notify();
         }
@@ -729,6 +779,7 @@ impl RightSidebar {
     /// or `CloudHistory`).
     pub(super) fn needs_cloud_compute(&self, cx: &App) -> bool {
         self.is_agent_shell()
+            && !self.context_drawer.read(cx).showing_phone()
             && po_client::application::account::wake_policy::surface_needs_compute(
                 self.open(cx),
                 self.surface.compute_surface(),
@@ -737,6 +788,7 @@ impl RightSidebar {
 
     pub(super) fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if !open {
+            self.leave_phone(cx);
             self.leave_settings(cx);
         }
         if !open || self.surface != Surface::Git {
@@ -797,7 +849,7 @@ impl RightSidebar {
 
     /// The sidebar is open on `surface`.
     pub fn shows(&self, surface: Surface, cx: &App) -> bool {
-        self.open(cx) && self.surface == surface
+        self.open(cx) && self.surface == surface && !self.context_drawer.read(cx).showing_phone()
     }
 
     /// Updates right-column metadata when a local or hosted workspace is entered.
@@ -869,7 +921,7 @@ impl RightSidebar {
 
     /// Toggles the Agent-view right Context Drawer's Files tab.
     pub fn toggle_files(&mut self, cx: &mut Context<Self>) {
-        if self.open(cx) && self.surface == Surface::Files {
+        if self.shows(Surface::Files, cx) {
             return self.set_open(false, cx);
         }
         self.open_files(cx);

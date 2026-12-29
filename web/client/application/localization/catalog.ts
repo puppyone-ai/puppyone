@@ -7,6 +7,7 @@ import { SIDEBAR_EN, SIDEBAR_ZH } from './strings/sidebar';
 import { BENCH_EN, BENCH_ZH } from './strings/bench';
 import { DRAWER_EN, DRAWER_ZH } from './strings/drawer';
 import { COMPUTER_EN, COMPUTER_ZH } from './strings/computer';
+import { SETTINGS_EN, SETTINGS_ZH } from './strings/settings';
 import { HOME_EN, HOME_ZH } from './strings/home';
 
 export const ADE_EN = {
@@ -16,6 +17,7 @@ export const ADE_EN = {
   ...DRAWER_EN,
   ...COMPUTER_EN,
   ...HOME_EN,
+  ...SETTINGS_EN,
   // Shell
   newChat: 'New chat',
   search: 'Search',
@@ -135,6 +137,7 @@ export const ADE_ZH: Partial<Record<AdeMessageKey, string>> = {
   ...DRAWER_ZH,
   ...COMPUTER_ZH,
   ...HOME_ZH,
+  ...SETTINGS_ZH,
   newChat: '新对话',
   search: '搜索',
   newCloudMachine: '新建云端电脑',

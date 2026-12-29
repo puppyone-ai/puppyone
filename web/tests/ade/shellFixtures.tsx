@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   apiRaw: vi.fn(),
   apiStream: vi.fn(),
   deleteProject: vi.fn(),
+  userId: 'user-1',
+  currentOrgId: 'org-1',
   publishedListDir: vi.fn(),
   publishedReadFile: vi.fn(),
   projectsLoading: false,
@@ -26,8 +28,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next-themes', () => ({ useTheme: () => ({ resolvedTheme: 'light', setTheme: vi.fn() }) }));
 vi.mock('@/contexts/AccountProvider', () => ({
   useAuth: () => ({
-    session: { revision: 1, user: { id: 'user-1', email: 'dev@puppyone.ai', user_metadata: { name: 'Dev' } } },
-    userId: 'user-1',
+    session: { revision: 1, user: { id: mocks.userId, email: 'dev@puppyone.ai', user_metadata: { name: 'Dev' } } },
+    userId: mocks.userId,
     isAuthReady: true,
   }),
 }));
@@ -37,7 +39,7 @@ vi.mock('@/contexts/OrganizationContext', () => ({
       { id: 'org-1', name: 'Design', type: 'team', member_count: 3 },
       { id: 'org-2', name: 'Second', type: 'personal', member_count: 1 },
     ] : [{ id: 'org-1', name: 'Personal', type: 'personal', member_count: 1 }],
-    currentOrg: { id: 'org-1', name: 'Personal', type: 'personal', member_count: 1 },
+    currentOrg: { id: mocks.currentOrgId, name: 'Personal', type: 'personal', member_count: 1 },
     switchOrg: vi.fn(),
     refreshOrgs: vi.fn(),
     isLoading: false,
@@ -143,6 +145,8 @@ beforeEach(() => {
   window.sessionStorage.clear();
   resetWorkspacePreferencesForTests();
   mocks.apiRaw.mockReset();
+  mocks.userId = 'user-1';
+  mocks.currentOrgId = 'org-1';
   mocks.projectsLoading = false;
   mocks.projectsError = null;
   mocks.teamWorkspace = false;

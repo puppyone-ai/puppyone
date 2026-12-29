@@ -22,6 +22,10 @@ on:
         description: Verified Windows Stable release bundle artifact
         required: true
         type: string
+      linux_artifact_name:
+        description: Verified Linux Stable release bundle artifact
+        required: true
+        type: string
       release_name:
         description: Human-readable GitHub Release title
         required: true
@@ -51,6 +55,7 @@ jobs:
       AWS_PAGER: ""
       MACOS_BUNDLE_DIRECTORY: ${{ github.workspace }}/artifacts/desktop-release-bundles/macos-arm64
       WINDOWS_BUNDLE_DIRECTORY: ${{ github.workspace }}/artifacts/desktop-release-bundles/windows-x64
+      LINUX_BUNDLE_DIRECTORY: ${{ github.workspace }}/artifacts/desktop-release-bundles/linux-x64
       RELEASE_SET_DIRECTORY: ${{ github.workspace }}/artifacts/desktop-release-set
       PUBLIC_DOWNLOAD_ORIGIN: https://downloads.puppyone.ai
       PUBLIC_UPDATE_ORIGIN: https://updates.puppyone.ai
@@ -77,18 +82,25 @@ jobs:
           name: ${{ inputs.windows_artifact_name }}
           path: ${{ env.WINDOWS_BUNDLE_DIRECTORY }}
 
+      - name: Download Linux build-once release bundle
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.linux_artifact_name }}
+          path: ${{ env.LINUX_BUNDLE_DIRECTORY }}
+
       - name: Download macOS build-once viewer packs
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ inputs.macos_artifact_name }}-viewer-packs
           path: ${{ github.workspace }}/artifacts/viewer-packs
 
-      - name: Validate complete macOS and Windows Release Set before mutation
+      - name: Validate complete macOS, Windows and Linux Release Set before mutation
         id: release
         env:
           EXPECTED_TAG: ${{ inputs.release_tag }}
           MACOS_ARTIFACT_NAME: ${{ inputs.macos_artifact_name }}
           WINDOWS_ARTIFACT_NAME: ${{ inputs.windows_artifact_name }}
+          LINUX_ARTIFACT_NAME: ${{ inputs.linux_artifact_name }}
         shell: bash
         run: |
           set -euo pipefail
@@ -96,16 +108,19 @@ jobs:
           node scripts/create-desktop-release-set.mjs \
             --macos-bundle "${MACOS_BUNDLE_DIRECTORY}" \
             --windows-bundle "${WINDOWS_BUNDLE_DIRECTORY}" \
+            --linux-bundle "${LINUX_BUNDLE_DIRECTORY}" \
             --macos-artifact "${MACOS_ARTIFACT_NAME}" \
             --windows-artifact "${WINDOWS_ARTIFACT_NAME}" \
+            --linux-artifact "${LINUX_ARTIFACT_NAME}" \
             --tag "${EXPECTED_TAG}" \
             --commit "${GITHUB_SHA}" \
             --output "${RELEASE_SET_DIRECTORY}/release-set.json"
 
           MACOS_MANIFEST="${MACOS_BUNDLE_DIRECTORY}/release.json"
           WINDOWS_MANIFEST="${WINDOWS_BUNDLE_DIRECTORY}/release.json"
+          LINUX_MANIFEST="${LINUX_BUNDLE_DIRECTORY}/release.json"
           node scripts/desktop-stable-pointer.mjs "${RELEASE_SET_DIRECTORY}/release-set.json" \
-            "${MACOS_MANIFEST}" "${WINDOWS_MANIFEST}" "${RELEASE_SET_DIRECTORY}/latest.json"
+            "${MACOS_MANIFEST}" "${WINDOWS_MANIFEST}" "${LINUX_MANIFEST}" "${RELEASE_SET_DIRECTORY}/latest.json"
           read_manifest() {
             node -e 'const p=require("node:path"); const m=require(p.resolve(process.argv[1])); const value=process.argv.slice(2).reduce((v,k)=>v?.[k],m); if(value==null) process.exit(2); process.stdout.write(String(value))' "$@"
           }
@@ -117,8 +132,11 @@ jobs:
             echo "tag=$(read_manifest "${MACOS_MANIFEST}" tag)"
             echo "version=$(read_manifest "${MACOS_MANIFEST}" version)"
             echo "windows_catalog_key=$(read_manifest "${WINDOWS_MANIFEST}" r2 catalogKey)"
+            echo "linux_catalog_key=$(read_manifest "${LINUX_MANIFEST}" r2 catalogKey)"
             echo "windows_latest_prefix=$(read_manifest "${WINDOWS_MANIFEST}" r2 latestPrefix)"
+            echo "linux_latest_prefix=$(read_manifest "${LINUX_MANIFEST}" r2 latestPrefix)"
             echo "windows_r2_prefix=$(read_manifest "${WINDOWS_MANIFEST}" r2 prefix)"
+            echo "linux_r2_prefix=$(read_manifest "${LINUX_MANIFEST}" r2 prefix)"
           } >> "${GITHUB_OUTPUT}"
 
       - name: Reject non-monotonic versions and unhealthy existing feeds before publication
@@ -135,6 +153,8 @@ jobs:
             --candidate-version "${RELEASE_VERSION}" \
             --catalog-url "${PUBLIC_DOWNLOAD_ORIGIN}/desktop/stable/windows/x64/nsis/releases.json" \
             --latest-pointer-url "${PUBLIC_DOWNLOAD_ORIGIN}/desktop/stable/windows/x64/nsis/latest/latest.json"
+          node scripts/verify-desktop-release-version.mjs \
+            --channel stable --candidate-version "${RELEASE_VERSION}" --linux-candidate
           node scripts/verify-desktop-stable-update-feed.mjs
           node scripts/verify-desktop-windows-update-feed.mjs
 
@@ -164,6 +184,12 @@ jobs:
           name: ${{ inputs.windows_artifact_name }}-creative-sdk
           path: artifacts/creative-sdk/windows
 
+      - name: Download matching linux Creative SDK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ inputs.linux_artifact_name }}-creative-sdk
+          path: artifacts/creative-sdk/linux
+
       - name: Publish and verify immutable Creative SDK parts before the desktop release
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -174,19 +200,21 @@ jobs:
           set -euo pipefail
           python3 -B tools/release/creative_sdk.py publish artifacts/creative-sdk/macos stable
           python3 -B tools/release/creative_sdk.py publish artifacts/creative-sdk/windows stable
+          python3 -B tools/release/creative_sdk.py publish artifacts/creative-sdk/linux stable
 
-      - name: Inspect both immutable R2 release prefixes
+      - name: Inspect all immutable R2 release prefixes
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MACOS_R2_PREFIX: ${{ steps.release.outputs.macos_r2_prefix }}
           WINDOWS_R2_PREFIX: ${{ steps.release.outputs.windows_r2_prefix }}
+          LINUX_R2_PREFIX: ${{ steps.release.outputs.linux_r2_prefix }}
         shell: bash
         run: |
           set -euo pipefail
           ENDPOINT="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          for prefix in "${MACOS_R2_PREFIX}" "${WINDOWS_R2_PREFIX}"; do
+          for prefix in "${MACOS_R2_PREFIX}" "${WINDOWS_R2_PREFIX}" "${LINUX_R2_PREFIX}"; do
             if aws s3api head-object \
               --bucket "${R2_BUCKET}" \
               --key "${prefix}/release.json" \
@@ -206,13 +234,14 @@ jobs:
             fi
           done
 
-      - name: Upload both immutable R2 releases
+      - name: Upload all immutable R2 releases
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MACOS_R2_PREFIX: ${{ steps.release.outputs.macos_r2_prefix }}
           WINDOWS_R2_PREFIX: ${{ steps.release.outputs.windows_r2_prefix }}
+          LINUX_R2_PREFIX: ${{ steps.release.outputs.linux_r2_prefix }}
         shell: bash
         run: |
           set -euo pipefail
@@ -247,7 +276,8 @@ jobs:
           source scripts/release-support/parallel-release-targets.sh
           run_release_targets upload_bundle \
             "${MACOS_BUNDLE_DIRECTORY}" "${MACOS_R2_PREFIX}" \
-            "${WINDOWS_BUNDLE_DIRECTORY}" "${WINDOWS_R2_PREFIX}"
+            "${WINDOWS_BUNDLE_DIRECTORY}" "${WINDOWS_R2_PREFIX}" \
+            "${LINUX_BUNDLE_DIRECTORY}" "${LINUX_R2_PREFIX}"
 
       - name: Publish and verify on-demand Viewer Packs on R2 CDN
         env:
@@ -264,7 +294,7 @@ jobs:
             --public-origin "${PUBLIC_DOWNLOAD_ORIGIN}" \
             --require-non-empty
 
-      - name: Verify both immutable releases and commit the Release Set
+      - name: Verify all immutable releases and commit the Release Set
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -274,12 +304,14 @@ jobs:
           MACOS_R2_PREFIX: ${{ steps.release.outputs.macos_r2_prefix }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           WINDOWS_R2_PREFIX: ${{ steps.release.outputs.windows_r2_prefix }}
+          LINUX_R2_PREFIX: ${{ steps.release.outputs.linux_r2_prefix }}
         shell: bash
         run: |
           set -euo pipefail
           node scripts/verify-desktop-release-remote.mjs \
             --target "${MACOS_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${MACOS_R2_PREFIX}" \
             --target "${WINDOWS_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${WINDOWS_R2_PREFIX}" \
+            --target "${LINUX_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${LINUX_R2_PREFIX}" \
             --concurrency 3 \
             --include-metadata true
           ENDPOINT="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
@@ -364,6 +396,10 @@ jobs:
             echo
             cat "${WINDOWS_BUNDLE_DIRECTORY}/release-notes.md"
             echo
+            echo "## Linux x64"
+            echo
+            cat "${LINUX_BUNDLE_DIRECTORY}/release-notes.md"
+            echo
             gh api \
               --method POST \
               "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
@@ -389,7 +425,7 @@ jobs:
             --notes-file "${RELEASE_NOTES}" \
             --verify-tag
 
-      - name: Upload both target asset sets to the draft
+      - name: Upload all target asset sets to the draft
         env:
           EXISTING_DRAFT: ${{ steps.github_state.outputs.draft }}
           GH_TOKEN: ${{ github.token }}
@@ -434,7 +470,8 @@ jobs:
           source scripts/release-support/parallel-release-targets.sh
           run_release_targets upload_asset_set \
             "${MACOS_BUNDLE_DIRECTORY}" true \
-            "${WINDOWS_BUNDLE_DIRECTORY}" false
+            "${WINDOWS_BUNDLE_DIRECTORY}" false \
+            "${LINUX_BUNDLE_DIRECTORY}" false
 
       - name: Attach Cloud API usage manifest to GitHub Release draft
         env:
@@ -465,7 +502,7 @@ jobs:
           fi
           gh release upload "${RELEASE_TAG}" "${manifest_file}"
 
-      - name: Verify both target asset sets before publication
+      - name: Verify all target asset sets before publication
         env:
           EXPECT_DRAFT: ${{ steps.github_state.outputs.draft }}
           GH_TOKEN: ${{ github.token }}
@@ -493,6 +530,12 @@ jobs:
                 --release-json "${response}" \
                 --expect-draft "${EXPECT_DRAFT}" \
                 --include-metadata false \
+                --allow-extra-assets true \
+              && node scripts/verify-github-release-assets.mjs \
+                --bundle "${LINUX_BUNDLE_DIRECTORY}" \
+                --release-json "${response}" \
+                --expect-draft "${EXPECT_DRAFT}" \
+                --include-metadata false \
                 --allow-extra-assets true; then
               exit 0
             fi
@@ -510,35 +553,46 @@ jobs:
           MACOS_CATALOG_KEY: ${{ steps.release.outputs.macos_catalog_key }}
           MACOS_LATEST_PREFIX: ${{ steps.release.outputs.macos_latest_prefix }}
           WINDOWS_CATALOG_KEY: ${{ steps.release.outputs.windows_catalog_key }}
+          LINUX_CATALOG_KEY: ${{ steps.release.outputs.linux_catalog_key }}
           WINDOWS_LATEST_PREFIX: ${{ steps.release.outputs.windows_latest_prefix }}
+          LINUX_LATEST_PREFIX: ${{ steps.release.outputs.linux_latest_prefix }}
         shell: bash
         run: |
           set -euo pipefail
           ENDPOINT="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
           snapshot_root="${RUNNER_TEMP}/stable-release-rollback"
-          mkdir -p "${snapshot_root}/macos-latest" "${snapshot_root}/windows-latest"
-          # Bootstrapped once from the last published pair. Fail closed on a missing head.
+          mkdir -p "${snapshot_root}"/{macos,windows,linux}-latest
+          # Require the previous global pointer, including on the first Linux release.
           aws s3api get-object --bucket "${R2_BUCKET}" --key desktop/stable/latest.json \
             --endpoint-url "${ENDPOINT}" --query ETag --output text "${snapshot_root}/head.json" > "${snapshot_root}/head.etag"
           aws s3 sync "s3://${R2_BUCKET}/${MACOS_LATEST_PREFIX}" "${snapshot_root}/macos-latest" --endpoint-url "${ENDPOINT}" --only-show-errors
           aws s3 sync "s3://${R2_BUCKET}/${WINDOWS_LATEST_PREFIX}" "${snapshot_root}/windows-latest" --endpoint-url "${ENDPOINT}" --only-show-errors
-          for target in macos windows; do
-            if [ "${target}" = macos ]; then key="${MACOS_CATALOG_KEY}"; else key="${WINDOWS_CATALOG_KEY}"; fi
-            if aws s3api head-object --bucket "${R2_BUCKET}" --key "${key}" --endpoint-url "${ENDPOINT}" >/dev/null 2>&1; then
+          aws s3 sync "s3://${R2_BUCKET}/${LINUX_LATEST_PREFIX}" "${snapshot_root}/linux-latest" --endpoint-url "${ENDPOINT}" --only-show-errors
+          for target in macos windows linux; do
+            case "$target" in
+              macos) key="${MACOS_CATALOG_KEY}" ;;
+              windows) key="${WINDOWS_CATALOG_KEY}" ;;
+              linux) key="${LINUX_CATALOG_KEY}" ;;
+            esac
+            if aws s3api head-object --bucket "${R2_BUCKET}" --key "${key}" --endpoint-url "${ENDPOINT}" >/dev/null 2>"${snapshot_root}/head-error"; then
               aws s3 cp "s3://${R2_BUCKET}/${key}" "${snapshot_root}/${target}-catalog.json" --endpoint-url "${ENDPOINT}" --only-show-errors
               echo "${target}_catalog_exists=true" >> "${GITHUB_OUTPUT}"
-            else
+            elif [[ "$target" == linux ]] && grep -q '(404)' "${snapshot_root}/head-error"; then
               echo "${target}_catalog_exists=false" >> "${GITHUB_OUTPUT}"
+            else
+              cat "${snapshot_root}/head-error" >&2
+              exit 1
             fi
           done
 
-      - name: Stage non-pointer latest payloads for both platforms
+      - name: Stage non-pointer latest payloads for all platforms
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MACOS_LATEST_PREFIX: ${{ steps.release.outputs.macos_latest_prefix }}
           WINDOWS_LATEST_PREFIX: ${{ steps.release.outputs.windows_latest_prefix }}
+          LINUX_LATEST_PREFIX: ${{ steps.release.outputs.linux_latest_prefix }}
         shell: bash
         run: |
           set -euo pipefail
@@ -559,7 +613,8 @@ jobs:
           source scripts/release-support/parallel-release-targets.sh
           run_release_targets stage_bundle \
             "${MACOS_BUNDLE_DIRECTORY}" "${MACOS_LATEST_PREFIX}" \
-            "${WINDOWS_BUNDLE_DIRECTORY}" "${WINDOWS_LATEST_PREFIX}"
+            "${WINDOWS_BUNDLE_DIRECTORY}" "${WINDOWS_LATEST_PREFIX}" \
+            "${LINUX_BUNDLE_DIRECTORY}" "${LINUX_LATEST_PREFIX}"
 
       - name: Publish the verified complete GitHub Release
         if: ${{ steps.github_state.outputs.draft == 'true' }}
@@ -580,7 +635,7 @@ jobs:
             -F prerelease=false \
             -f make_latest=true >/dev/null
 
-      - name: Commit both Stable pointer sets and catalogs
+      - name: Commit all Stable pointer sets and catalogs
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -588,7 +643,9 @@ jobs:
           MACOS_CATALOG_KEY: ${{ steps.release.outputs.macos_catalog_key }}
           MACOS_LATEST_PREFIX: ${{ steps.release.outputs.macos_latest_prefix }}
           WINDOWS_CATALOG_KEY: ${{ steps.release.outputs.windows_catalog_key }}
+          LINUX_CATALOG_KEY: ${{ steps.release.outputs.linux_catalog_key }}
           WINDOWS_LATEST_PREFIX: ${{ steps.release.outputs.windows_latest_prefix }}
+          LINUX_LATEST_PREFIX: ${{ steps.release.outputs.linux_latest_prefix }}
         shell: bash
         run: |
           set -euo pipefail
@@ -619,6 +676,7 @@ jobs:
 
           commit_bundle "${MACOS_BUNDLE_DIRECTORY}" "${MACOS_LATEST_PREFIX}"
           commit_bundle "${WINDOWS_BUNDLE_DIRECTORY}" "${WINDOWS_LATEST_PREFIX}"
+          commit_bundle "${LINUX_BUNDLE_DIRECTORY}" "${LINUX_LATEST_PREFIX}"
 
           snapshot_root="${RUNNER_TEMP}/stable-release-rollback"
           node scripts/update-desktop-release-catalog.mjs \
@@ -631,20 +689,29 @@ jobs:
             --release "${WINDOWS_BUNDLE_DIRECTORY}/release.json" \
             --channels stable \
             --output "${RUNNER_TEMP}/windows-catalog-next.json"
+          node scripts/update-desktop-release-catalog.mjs \
+            --existing "${snapshot_root}/linux-catalog.json" \
+            --release "${LINUX_BUNDLE_DIRECTORY}/release.json" \
+            --channels stable \
+            --output "${RUNNER_TEMP}/linux-catalog-next.json"
           aws s3 cp "${RUNNER_TEMP}/macos-catalog-next.json" "s3://${R2_BUCKET}/${MACOS_CATALOG_KEY}" \
             --endpoint-url "${ENDPOINT}" --content-type "application/json; charset=utf-8" \
             --cache-control "public, no-cache, must-revalidate" --only-show-errors
           aws s3 cp "${RUNNER_TEMP}/windows-catalog-next.json" "s3://${R2_BUCKET}/${WINDOWS_CATALOG_KEY}" \
             --endpoint-url "${ENDPOINT}" --content-type "application/json; charset=utf-8" \
             --cache-control "public, no-cache, must-revalidate" --only-show-errors
+          aws s3 cp "${RUNNER_TEMP}/linux-catalog-next.json" "s3://${R2_BUCKET}/${LINUX_CATALOG_KEY}" \
+            --endpoint-url "${ENDPOINT}" --content-type "application/json; charset=utf-8" \
+            --cache-control "public, no-cache, must-revalidate" --only-show-errors
 
-      - name: Clean stale mutable files for both platforms
+      - name: Clean stale mutable files for all platforms
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MACOS_LATEST_PREFIX: ${{ steps.release.outputs.macos_latest_prefix }}
           WINDOWS_LATEST_PREFIX: ${{ steps.release.outputs.windows_latest_prefix }}
+          LINUX_LATEST_PREFIX: ${{ steps.release.outputs.linux_latest_prefix }}
         shell: bash
         run: |
           set -euo pipefail
@@ -666,6 +733,7 @@ jobs:
           }
           clean_bundle "${MACOS_BUNDLE_DIRECTORY}" "${MACOS_LATEST_PREFIX}" "${RUNNER_TEMP}/macos-latest-objects.json"
           clean_bundle "${WINDOWS_BUNDLE_DIRECTORY}" "${WINDOWS_LATEST_PREFIX}" "${RUNNER_TEMP}/windows-latest-objects.json"
+          clean_bundle "${LINUX_BUNDLE_DIRECTORY}" "${LINUX_LATEST_PREFIX}" "${RUNNER_TEMP}/linux-latest-objects.json"
 
       - name: Verify complete public Stable transaction
         env:
@@ -677,7 +745,9 @@ jobs:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           RELEASE_VERSION: ${{ steps.release.outputs.version }}
           WINDOWS_CATALOG_KEY: ${{ steps.release.outputs.windows_catalog_key }}
+          LINUX_CATALOG_KEY: ${{ steps.release.outputs.linux_catalog_key }}
           WINDOWS_LATEST_PREFIX: ${{ steps.release.outputs.windows_latest_prefix }}
+          LINUX_LATEST_PREFIX: ${{ steps.release.outputs.linux_latest_prefix }}
         shell: bash
         run: |
           set -euo pipefail
@@ -689,22 +759,32 @@ jobs:
           node scripts/verify-github-release-assets.mjs \
             --bundle "${WINDOWS_BUNDLE_DIRECTORY}" --release-json "${response}" \
             --expect-draft false --include-metadata false --allow-extra-assets true
+          node scripts/verify-github-release-assets.mjs \
+            --bundle "${LINUX_BUNDLE_DIRECTORY}" --release-json "${response}" \
+            --expect-draft false --include-metadata false --allow-extra-assets true
 
           # One pool bounds ALL platform/origin requests, including latest aliases.
           node scripts/verify-desktop-release-remote.mjs \
             --target "${MACOS_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${MACOS_LATEST_PREFIX}" \
             --target "${WINDOWS_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${WINDOWS_LATEST_PREFIX}" \
+            --target "${LINUX_BUNDLE_DIRECTORY}" "${PUBLIC_DOWNLOAD_ORIGIN}/${LINUX_LATEST_PREFIX}" \
             --target "${MACOS_BUNDLE_DIRECTORY}" "${PUBLIC_UPDATE_ORIGIN}/${MACOS_LATEST_PREFIX}" \
             --target "${WINDOWS_BUNDLE_DIRECTORY}" "${PUBLIC_UPDATE_ORIGIN}/${WINDOWS_LATEST_PREFIX}" \
+            --target "${LINUX_BUNDLE_DIRECTORY}" "${PUBLIC_UPDATE_ORIGIN}/${LINUX_LATEST_PREFIX}" \
             --concurrency 3 \
             --include-aliases true
           node scripts/verify-desktop-stable-update-feed.mjs --expected-version "${RELEASE_VERSION}"
           node scripts/verify-desktop-windows-update-feed.mjs --expected-version "${RELEASE_VERSION}"
+          node scripts/verify-desktop-linux-update-feed.mjs --expected-version "${RELEASE_VERSION}"
           node scripts/verify-desktop-release-version.mjs --channel stable --require-latest-history-head
           node scripts/verify-desktop-release-version.mjs \
             --channel stable --require-latest-history-head \
             --catalog-url "${PUBLIC_DOWNLOAD_ORIGIN}/${WINDOWS_CATALOG_KEY}" \
             --latest-pointer-url "${PUBLIC_DOWNLOAD_ORIGIN}/${WINDOWS_LATEST_PREFIX}/latest.json"
+          node scripts/verify-desktop-release-version.mjs \
+            --channel stable --require-latest-history-head \
+            --catalog-url "${PUBLIC_DOWNLOAD_ORIGIN}/${LINUX_CATALOG_KEY}" \
+            --latest-pointer-url "${PUBLIC_DOWNLOAD_ORIGIN}/${LINUX_LATEST_PREFIX}/latest.json"
 
           CURL_ARGS=(--fail --location --max-redirs 0 --retry 5 --retry-all-errors --silent --show-error -H "Cache-Control: no-cache")
           if [ -n "${CF_ACCESS_CLIENT_ID}" ] && [ -n "${CF_ACCESS_CLIENT_SECRET}" ]; then
@@ -712,10 +792,12 @@ jobs:
           fi
           curl "${CURL_ARGS[@]}" --output "${RUNNER_TEMP}/macos-catalog-public.json" "${PUBLIC_DOWNLOAD_ORIGIN}/${MACOS_CATALOG_KEY}"
           curl "${CURL_ARGS[@]}" --output "${RUNNER_TEMP}/windows-catalog-public.json" "${PUBLIC_DOWNLOAD_ORIGIN}/${WINDOWS_CATALOG_KEY}"
+          curl "${CURL_ARGS[@]}" --output "${RUNNER_TEMP}/linux-catalog-public.json" "${PUBLIC_DOWNLOAD_ORIGIN}/${LINUX_CATALOG_KEY}"
           cmp "${RUNNER_TEMP}/macos-catalog-next.json" "${RUNNER_TEMP}/macos-catalog-public.json"
           cmp "${RUNNER_TEMP}/windows-catalog-next.json" "${RUNNER_TEMP}/windows-catalog-public.json"
+          cmp "${RUNNER_TEMP}/linux-catalog-next.json" "${RUNNER_TEMP}/linux-catalog-public.json"
 
-      - name: Commit the verified pair to the website
+      - name: Commit the verified release set to the website
         id: transaction_complete
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -728,7 +810,7 @@ jobs:
           snapshot="${RUNNER_TEMP}/stable-release-rollback"
           next="${RELEASE_SET_DIRECTORY}/latest.json"
           opts=(--bucket "${R2_BUCKET}" --key desktop/stable/latest.json --endpoint-url "$endpoint")
-          # The sole commit point. A lost acknowledgement must not roll back a committed pair.
+          # The sole commit point. A lost acknowledgement must not roll back a committed release set.
           if ! aws s3api put-object "${opts[@]}" --body "$next" --content-type application/json \
             --cache-control "no-cache, must-revalidate" --if-match "$(cat "$snapshot/head.etag")"; then
             echo "uncertain=true" >> "$GITHUB_OUTPUT"
@@ -740,7 +822,7 @@ jobs:
             cmp "$next" "$snapshot/observed.json"
           fi
 
-      - name: Roll back both mutable target states after an incomplete commit
+      - name: Roll back all mutable target states after an incomplete commit
         if: ${{ failure() && steps.snapshot.outcome == 'success' && steps.transaction_complete.outcome != 'success' && steps.transaction_complete.outputs.uncertain != 'true' }}
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -753,8 +835,11 @@ jobs:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           RELEASE_WAS_DRAFT: ${{ steps.github_state.outputs.draft }}
           WINDOWS_CATALOG_EXISTS: ${{ steps.snapshot.outputs.windows_catalog_exists }}
+          LINUX_CATALOG_EXISTS: ${{ steps.snapshot.outputs.linux_catalog_exists }}
           WINDOWS_CATALOG_KEY: ${{ steps.release.outputs.windows_catalog_key }}
+          LINUX_CATALOG_KEY: ${{ steps.release.outputs.linux_catalog_key }}
           WINDOWS_LATEST_PREFIX: ${{ steps.release.outputs.windows_latest_prefix }}
+          LINUX_LATEST_PREFIX: ${{ steps.release.outputs.linux_latest_prefix }}
         shell: bash
         run: |
           set -euo pipefail
@@ -782,8 +867,10 @@ jobs:
           }
           restore_prefix "${MACOS_LATEST_PREFIX}" "${snapshot_root}/macos-latest"
           restore_prefix "${WINDOWS_LATEST_PREFIX}" "${snapshot_root}/windows-latest"
+          restore_prefix "${LINUX_LATEST_PREFIX}" "${snapshot_root}/linux-latest"
           restore_catalog "${MACOS_CATALOG_KEY}" "${MACOS_CATALOG_EXISTS}" "${snapshot_root}/macos-catalog.json"
           restore_catalog "${WINDOWS_CATALOG_KEY}" "${WINDOWS_CATALOG_EXISTS}" "${snapshot_root}/windows-catalog.json"
+          restore_catalog "${LINUX_CATALOG_KEY}" "${LINUX_CATALOG_EXISTS}" "${snapshot_root}/linux-catalog.json"
           if [ "${RELEASE_WAS_DRAFT}" = "true" ]; then
             release_id="$(gh api --paginate \
               "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
@@ -798,6 +885,7 @@ jobs:
           MACOS_LATEST_PREFIX: ${{ steps.release.outputs.macos_latest_prefix }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           WINDOWS_LATEST_PREFIX: ${{ steps.release.outputs.windows_latest_prefix }}
+          LINUX_LATEST_PREFIX: ${{ steps.release.outputs.linux_latest_prefix }}
         shell: bash
         run: |
           {
@@ -808,4 +896,5 @@ jobs:
             echo "- Release Set: ${PUBLIC_DOWNLOAD_ORIGIN}/desktop/stable/release-sets/${RELEASE_TAG}/release-set.json"
             echo "- macOS latest: ${PUBLIC_DOWNLOAD_ORIGIN}/${MACOS_LATEST_PREFIX}/latest.json"
             echo "- Windows latest: ${PUBLIC_DOWNLOAD_ORIGIN}/${WINDOWS_LATEST_PREFIX}/latest.json"
+            echo "- Linux latest: ${PUBLIC_DOWNLOAD_ORIGIN}/${LINUX_LATEST_PREFIX}/latest.json"
           } >> "${GITHUB_STEP_SUMMARY}"

@@ -6,6 +6,7 @@ import { PersonalComputerMark } from '../computer/PersonalComputer';
 import { useAdeI18n } from '../i18n';
 import { AdeSidebarSkeleton } from '../loading/AdeLoadingMark';
 import { SIDEBAR_RAIL_WIDTH } from '../motion/useAdePanes';
+import { useComputerVisibility } from '../store/sidebarComputers';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { projectIconKey, transientInventoryFailure, type PersonalComputerRow } from '@/client/application/computers';
 import { usePersonal } from './navigation';
@@ -69,7 +70,9 @@ interface Props {
   choose: (key: string) => void;
 }
 
-export function StartupSidebar({ personalComputers, cloud, preferred, choose }: Props) {
+export function StartupSidebar({ personalComputers: devices, cloud, preferred, choose }: Props) {
+  const { hidden } = useComputerVisibility();
+  const personalComputers = devices.filter(item => preferred === 'device:' + item.deviceId || !hidden.has(item.deviceId));
   const { t } = useAdeI18n();
   const { libraryState, personalComputersLoading, dark, getIdentity } = useAdeRuntime();
   const { leftSidebarLayout } = useWorkspacePreferences();

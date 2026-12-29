@@ -6,7 +6,7 @@ use super::super::{
 };
 use super::Page;
 use crate::{
-    features::{sub_theme_catalog, ui_templates},
+    features::{flags, sub_theme_catalog, ui_templates},
     localization::t as tr,
     theme::{self, Theme},
     ui::appearance::ActiveAppearance,
@@ -172,15 +172,42 @@ impl SettingsWorkspaceSurface {
                 );
             }
             if state.workspace_view == WorkspaceView::Agent {
+                let default_style = ui_templates::global(cx).read(cx).uses_default_style(&state);
                 section = section.child(
                     SettingsSubsection::new()
                         .title(tr(Page::Experimental.title()))
                         .child(self.appearance_switch(
-                            "alwaysOnboarding",
-                            tr("settings.experimental.alwaysOnboarding.title").into(),
-                            state.experimental.always_onboarding,
-                            |p, on| p.experimental.always_onboarding = on,
-                        )),
+                            "sidebarComputers",
+                            tr("settings.experimental.sidebarComputers.title").into(),
+                            state.experimental.sidebar_computers,
+                            |p, on| p.experimental.sidebar_computers = on,
+                        ))
+                        .children(default_style.then(|| {
+                            self.appearance_switch(
+                                "hideSidebarSessionIcons",
+                                tr("settings.experimental.hideSidebarSessionIcons.title").into(),
+                                state.experimental.hide_sidebar_session_icons,
+                                |p, on| p.experimental.hide_sidebar_session_icons = on,
+                            )
+                        }))
+                        .children(flags::iphone_mirroring_available(cx).then(|| {
+                            self.appearance_switch(
+                                "iphoneMirroring",
+                                tr("settings.experimental.iphoneMirroring.title").into(),
+                                state.experimental.iphone_mirroring,
+                                |p, on| p.experimental.iphone_mirroring = on,
+                            )
+                        }))
+                        .child(
+                            h_flex().px(px(10.)).child(
+                                Button::new("replay-onboarding")
+                                    .icon("rotate-ccw")
+                                    .label(tr("settings.experimental.replayOnboarding"))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(SettingsEvent::ReplayOnboarding)
+                                    })),
+                            ),
+                        ),
                 );
             }
             section = section.child(self.template_settings(cx));

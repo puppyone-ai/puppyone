@@ -1,0 +1,13 @@
+PuppyOne CLI
+Copyright 2025-2026 PuppyOne authors
+
+This product includes software developed at PuppyOne
+(https://www.puppyone.ai/).
+
+Licensed under the Apache License, Version 2.0. You may obtain a copy of the
+License in the LICENSE file in this repository or at
+https://www.apache.org/licenses/LICENSE-2.0.
+
+This product depends on third-party open-source software, including
+Commander.js and the Supabase JavaScript client. Each component remains
+subject to its own license.

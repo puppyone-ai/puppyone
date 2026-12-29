@@ -220,8 +220,8 @@ def package(args):
         os.environ.get('VITE_DESKTOP_CLOUD_WEB_URL'),
     )
     policy = identity.policy(args.channel)
-    stamps = identity.build_environment(release, args.update_feed_url, target_os=TARGET_OS)
     arch, deb_arch = _arch()
+    stamps = identity.build_environment(release, args.update_feed_url, target_os=TARGET_OS, arch=arch)
     out = args.out if args.flat_out else args.out / args.channel
     stem = f'puppyone-{release["version"]}-linux-{arch}'
 

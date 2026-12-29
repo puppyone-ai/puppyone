@@ -133,7 +133,7 @@ impl AgentSidebar {
         }
     }
 
-    fn append_directory_issue(
+    pub(super) fn append_directory_issue(
         builder: &mut LayoutBuilder,
         s: &Sessions,
         desc: &MachineDescriptor,

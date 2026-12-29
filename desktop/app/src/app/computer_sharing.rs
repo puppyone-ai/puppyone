@@ -22,6 +22,7 @@ pub(super) enum Target {
 enum Ask {
     Share,
     Widen {
+        previous: SharedFolder,
         writable: bool,
         execution: Execution,
     },
@@ -34,6 +35,8 @@ pub(super) struct ComputerSharing {
     pending: bool,
     error: Option<String>,
     ask: Option<Ask>,
+    /// A preset chosen from Computers returns directly to that page.
+    from_preset: bool,
     /// Who was signed in (and which sign-in) when it was asked: an answer
     /// given under anyone else changes nothing.
     account: Option<(String, u64)>,
@@ -98,6 +101,7 @@ impl WindowCloud {
             pending: false,
             error: None,
             ask: stop.then_some(Ask::Stop),
+            from_preset: false,
             account: signed_in(cx),
         });
         self.open_dialog(DialogKey::ComputerSharing, cx);
@@ -210,21 +214,55 @@ impl WindowCloud {
             }
             (
                 Ask::Widen {
+                    previous,
                     writable,
                     execution,
                 },
                 Target::Settings { .. },
             ) => {
-                if let Some(folder) = self.shared_folder(cx) {
+                if self.shared_folder(cx).as_ref() == Some(&previous) {
                     link.update(cx, |l, cx| {
-                        l.set_access(&folder, writable, execution, cx, finish(false))
+                        l.set_access(
+                            &previous,
+                            writable,
+                            execution,
+                            cx,
+                            finish(sharing.from_preset),
+                        )
                     });
+                } else {
+                    self.sharing_done(Err(tr("hosts.folder.revoked").into()), false, cx);
                 }
             }
             _ => self.sharing_done(Ok(()), false, cx),
         }
         cx.notify();
     }
+    /// A preset from Computers changes only write and Agent access. Keep
+    /// independently configured shell/Git grants when editing stays enabled.
+    pub(super) fn choose_folder_permission(
+        &mut self,
+        writable: bool,
+        agent: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(folder) = self.shared_folder(cx) else {
+            return;
+        };
+        let execution = if writable {
+            Execution {
+                agent,
+                ..folder.execution
+            }
+        } else {
+            Execution::default()
+        };
+        if let Some(sharing) = &mut self.computer_sharing {
+            sharing.from_preset = true;
+        }
+        self.sharing_choose(writable, execution, cx);
+    }
+
     /// A choice in the dialog: asked first when it widens, applied at once
     /// when it narrows.
     fn sharing_choose(&mut self, writable: bool, execution: Execution, cx: &mut Context<Self>) {
@@ -248,6 +286,7 @@ impl WindowCloud {
         let sharing = self.computer_sharing.as_mut().unwrap();
         sharing.error = None;
         sharing.ask = Some(Ask::Widen {
+            previous: folder,
             writable,
             execution,
         });
@@ -347,6 +386,7 @@ impl WindowCloud {
                 Ask::Widen {
                     writable,
                     execution,
+                    ..
                 } => {
                     let run = execution.terminal || execution.git || execution.agent;
                     let current = folder.as_ref().map(|f| f.execution).unwrap_or_default();
@@ -411,14 +451,15 @@ impl WindowCloud {
                         .disabled(pending)
                         .track_focus(&self.dialog_focus.clone())
                         .on_click(cx.listener(|s, _, _, cx| {
-                            let stopping = s.computer_sharing.as_ref().is_some_and(|h| {
-                                h.ask == Some(Ask::Stop)
-                                    && matches!(h.target, Target::Settings { .. })
+                            let returning = s.computer_sharing.as_ref().is_some_and(|h| {
+                                h.from_preset
+                                    || h.ask == Some(Ask::Stop)
+                                        && matches!(h.target, Target::Settings { .. })
                             });
                             if let Some(sharing) = s.computer_sharing.as_mut() {
                                 sharing.ask = None;
                             }
-                            if stopping {
+                            if returning {
                                 s.close_computer_sharing(cx);
                             }
                             cx.notify();
