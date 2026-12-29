@@ -562,11 +562,77 @@ fn reading_the_computer_wakes_nothing() {
     assert_eq!(step.jobs.len(), 1);
     drive(&mut agents, step, &access);
     assert_eq!(*cloud.opened.lock().unwrap(), 0);
-    assert_eq!(
-        agents.project("proj-1").unwrap().state,
-        ComputerState::Asleep
-    );
+    assert!(matches!(&agents.project("proj-1").unwrap().state,
+        ComputerState::Observed(row) if row.power == ComputeStatus::Asleep));
     assert!(agents.probe_status("proj-1", Some(access)).jobs.is_empty());
+}
+
+#[test]
+fn history_and_discovery_agree_without_ever_opening_compute() {
+    struct Fixture(Value);
+    impl services::Transport for Fixture {
+        fn request(&self, request: ApiRequest) -> services::Result<Value> {
+            assert_eq!(request.method.as_str(), "GET", "{}", request.path);
+            if request.path.ends_with("/personal-agent") {
+                return Ok(json!({"personal_agent": self.0}));
+            }
+            assert!(request.path.ends_with("/catalog"));
+            Ok(json!({"agents":[]}))
+        }
+    }
+    let cloud = Cloud::new(None);
+    let (mut access, _temp) = access_on(&cloud, &Arc::new(TestCloudServer::default()));
+    for (row, power, code) in [
+        (Value::Null, ComputeStatus::NotCreated, None),
+        (json!({"id":"w","state":"paused"}), ComputeStatus::Asleep, None),
+        (json!({"id":"w","state":"paused","operation":{"error":"workbench_hours_exhausted"}}),
+            ComputeStatus::Asleep, Some("workspace-hours-exhausted")),
+        (json!({"id":"w","state":"retained","operation":{"error":"workbench_plan_required"}}),
+            ComputeStatus::Retained, Some("workspace-plan-required")),
+        (json!({"id":"w","state":"resuming","operation":{"pending":true,"phase":"connecting"}}),
+            ComputeStatus::Waking, None),
+        (json!({"id":"w","state":"running","host_workbench_id":"other"}), ComputeStatus::Running, None),
+        (json!({"id":"w","state":"pausing"}), ComputeStatus::Pausing, None),
+        (json!({"id":"w","state":"resuming","operation":{"pending":true,"deadline":"2001-01-01T00:00:00Z"}}),
+            ComputeStatus::Unknown, Some("workspace-start-timeout")),
+        (json!({"id":"w","state":"starting","operation":{"error":"workbench_billing_pending","retryable":true}}),
+            ComputeStatus::Unknown, Some("workspace-billing-pending")),
+        (json!({"id":"w","state":"running","project_id":"wrong"}), ComputeStatus::Unknown, Some("workspace-open-failed")),
+    ] {
+        access.client = Client::new(Arc::new(Fixture(row)));
+        let history = list_sessions(&access.client, "proj-1");
+        assert_eq!(history.compute, power);
+        assert_eq!(history.observation.failure.map(|f| f.code), code);
+        let mut agents = ComputerAgents::new(Pace::FAST);
+        let step = agents.probe_status("proj-1", Some(access.clone()));
+        drive(&mut agents, step, &access);
+        assert_eq!(agents.project("proj-1").unwrap().state, ComputerState::Observed(history.observation));
+    }
+}
+
+#[test]
+fn old_probe_cannot_win_after_a_project_is_removed_and_added_back() {
+    let cloud = Cloud::new(None);
+    let (access, _temp) = access_on(&cloud, &Arc::new(TestCloudServer::default()));
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let old = agents.probe_status("p", Some(access.clone())).jobs.remove(0).run();
+    agents.forget("p");
+    let new = agents.probe_status("p", Some(access.clone()));
+    assert!(agents.finish(old, Some(access.clone())).jobs.is_empty());
+    assert_eq!(agents.project("p").unwrap().state, ComputerState::Checking);
+    drive(&mut agents, new, &access);
+    assert!(matches!(agents.project("p").unwrap().state, ComputerState::Observed(_)));
+}
+
+#[test]
+fn inspecting_a_running_agent_does_not_open_it_or_its_linked_host() {
+    let cloud = Cloud::new(Some(0));
+    *cloud.running.lock().unwrap() = true;
+    let (access, _temp) = access_on(&cloud, &Arc::new(TestCloudServer::default()));
+    let mut agents = ComputerAgents::new(Pace::FAST);
+    let step = agents.probe_status("proj-1", Some(access.clone()));
+    drive(&mut agents, step, &access);
+    assert_eq!(*cloud.opened.lock().unwrap(), 0);
 }
 
 /// The built-in PuppyOne Agent runs directly on the cloud computer's Server
@@ -798,7 +864,7 @@ fn probe_reads_backend_catalog_without_waking_and_prefers_server_capabilities() 
     drive(&mut agents, step, &access);
     assert_eq!(*cloud.opened.lock().unwrap(), 0, "probe must not wake");
     let computer = agents.project("proj-1").unwrap();
-    assert_eq!(computer.state, ComputerState::Asleep);
+    assert!(matches!(&computer.state, ComputerState::Observed(row) if row.power == ComputeStatus::Asleep));
     assert_eq!(computer.cloud_cli_ids(), vec!["claude", "github-copilot"]);
     assert_eq!(computer.cli_label("claude"), "Claude Code (Cloud)");
 
@@ -965,7 +1031,7 @@ fn sleeping_cloud_computer_lists_sessions_and_reads_history_without_waking() {
     drive(&mut agents, step, &access);
     assert_eq!(*cloud.opened.lock().unwrap(), 0, "probe must not wake");
     let computer = agents.project("proj-1").unwrap();
-    assert_eq!(computer.state, ComputerState::Asleep);
+    assert!(matches!(&computer.state, ComputerState::Observed(row) if row.power == ComputeStatus::Asleep));
     assert_eq!(computer.server_device_id.as_deref(), Some(DEVICE));
     assert_eq!(computer.chats.len(), 1);
     assert_eq!(computer.chats[0].id, "sess-sleep-1");

@@ -48,7 +48,7 @@ struct ShapeInfo: Decodable, Equatable {
 }
 
 enum ComputerStatus: String, Codable {
-    case unknown, running, online, asleep, offline, waking, restarting, creating
+    case unknown, running, online, asleep, offline, waking, restarting, creating, notCreated, pausing, retained
     var label: String {
         switch self {
         case .unknown: "Status unavailable"
@@ -59,6 +59,9 @@ enum ComputerStatus: String, Codable {
         case .waking: "Waking…"
         case .restarting: "Restarting…"
         case .creating: "Setting up…"
+        case .notCreated: "Not created yet"
+        case .pausing: "Pausing…"
+        case .retained: "Recovery required"
         }
     }
     var isUp: Bool { self == .running || self == .online }
@@ -71,6 +74,7 @@ struct Computer: Decodable, Identifiable, Hashable {
     var color: String
     var kind: String          // "local" or "cloud"
     var status: ComputerStatus
+    var computeIssue: String? = nil
     var size: String?
     var region: String?
     var hw: String?
@@ -113,7 +117,8 @@ struct Computer: Decodable, Identifiable, Hashable {
 
     var isCloud: Bool { kind == "cloud" }
     var statusText: String {
-        status == .offline ? "Offline · last seen \(seen ?? "a while ago")" : status.label
+        if let computeIssue { return status.label + " · " + computeIssue }
+        return status == .offline ? "Offline · last seen \(seen ?? "a while ago")" : status.label
     }
     enum CodingKeys: String, CodingKey { case id, name, shape, color, kind, status, size, region, hw, seen, folders }
 }

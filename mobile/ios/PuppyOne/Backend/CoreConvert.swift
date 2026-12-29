@@ -94,7 +94,11 @@ extension Computer {
         case .running: status = .running
         case .asleep: status = .asleep
         case .waking: status = .waking
+        case .notCreated: status = .notCreated
+        case .pausing: status = .pausing
+        case .retained: status = .retained
         }
+        computeIssue = v.computeIssue
         organizationId = v.spaceId
         space = v.spaceName
         updated = v.updatedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }

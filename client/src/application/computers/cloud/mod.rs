@@ -22,6 +22,9 @@ mod catalog;
 pub mod creation;
 pub mod directory;
 mod history;
+mod observation;
+mod presence;
+pub use presence::{Presence, WorkspaceState, resolve_presence};
 #[cfg(test)]
 #[path = "../../../../../tests/regression/chat/integration/po_client/application/computers/cloud/tests.rs"]
 mod integration_tests;
@@ -40,9 +43,8 @@ pub use catalog::{
     account_name, agent_icon_key, agent_label, built_in_agent, cloud_agent, cloud_agents,
     cloud_computer_agent, is_built_in_agent, plan_name,
 };
-pub use history::{
-    ComputeStatus, SessionList, list_sessions, map_run_state, session_record_to_summary,
-};
+pub use history::{SessionList, list_sessions, map_run_state, session_record_to_summary};
+pub use observation::{ComputeStatus, Observation};
 pub use port::{AgentChoice, CloudComputerSessionPort, SignedOut};
 pub use reach::{CloudComputerEndpoint, Reach, SERVER_PHASE, is_missing_server, reach, reach_with};
 pub use status::{StatusAction, StatusRow, StatusTone, status_row, status_row_for};

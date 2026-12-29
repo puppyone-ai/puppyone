@@ -30,11 +30,15 @@ pub enum ComputeStatus {
     Running,
     Waking,
     Asleep,
+    NotCreated,
+    Pausing,
+    Retained,
 }
 
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct ComputerInfo {
     pub compute: ComputeStatus,
+    pub compute_issue: Option<String>,
     pub id: String,
     pub name: String,
     pub kind: ComputerKind,
@@ -282,8 +286,9 @@ impl State {
         for computer in &mut computers {
             if let Some(old) = self.computers.iter().find(|c| c.id == computer.id) {
                 computer.compute = old.compute;
+                computer.compute_issue = old.compute_issue.clone();
             } else if created == Some(&computer.id) {
-                computer.compute = ComputeStatus::Asleep;
+                computer.compute = ComputeStatus::NotCreated;
             }
         }
         let removed = self.computers.iter()
@@ -304,6 +309,7 @@ fn build_computers(rows: Vec<Row>) -> Vec<ComputerInfo> {
         space_name: organization,
         updated_ms: entry.updated,
         compute: ComputeStatus::Unknown,
+        compute_issue: None,
         can_rename: entry.can_rename,
         can_delete: entry.can_delete,
         kind: ComputerKind::Cloud,
@@ -386,7 +392,16 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
             Power::Waking => ComputeStatus::Waking,
             Power::Asleep => ComputeStatus::Asleep,
             Power::Unknown => ComputeStatus::Unknown,
+            Power::NotCreated => ComputeStatus::NotCreated,
+            Power::Pausing => ComputeStatus::Pausing,
+            Power::Retained => ComputeStatus::Retained,
         };
+        let issue = listing.observation.failure.and_then(|failure| {
+            use po_client::application::computers::cloud::Presence;
+            let status = Presence::refusal(failure.code, false);
+            (!matches!(status, Presence::Failed) && compute != ComputeStatus::Running)
+                .then(|| po_platform::localization::t(status.label_key()).to_owned())
+        });
         let result = listing.rows.map(|records| records.into_iter().filter_map(|record| {
             let mut row = server_session_info(&computer_id, &session_record_to_summary(&record))?;
             row.activity = activity(record.last_state.as_deref());
@@ -402,7 +417,10 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
         slot.loading = again;
         let routes_changed = listing.registration.is_some_and(|id| p.peers.link(&computer_id, id));
         let changed = p.computers.iter_mut().find(|c| c.id == computer_id).is_some_and(|c| {
-            std::mem::replace(&mut c.compute, compute) != compute
+            let changed = c.compute != compute || c.compute_issue != issue;
+            c.compute = compute;
+            c.compute_issue = issue;
+            changed
         });
         drop(p);
         if changed || routes_changed { s.events.changed(Change::Computers); }

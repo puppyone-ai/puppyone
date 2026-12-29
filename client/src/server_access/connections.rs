@@ -485,6 +485,35 @@ impl ServerConnections {
             .await
     }
 
+    /// Read through a single already-authorized Agent connection, if any.
+    /// Never start a tunnel, bind a folder or guess between multiple folders.
+    pub(crate) async fn existing_agent_session(
+        &self,
+        device: &str,
+    ) -> Option<super::agent_session::RemoteAgentSessionClient> {
+        self.check_login().ok()?;
+        let (slot, scope, access) = {
+            let slots = self.slots.lock().unwrap();
+            let mut matching = slots.values().filter_map(|slot| {
+                let guard = slot.open.try_lock().ok()?;
+                let entry = guard.as_ref()?;
+                (entry.scope.device.eq_ignore_ascii_case(device)
+                    && entry.scope.access.allows(Capability::Agent)
+                    && !entry.access.is_closed()
+                    && slot.latest.lock().unwrap().as_ref() == Some(&entry.scope))
+                    .then(|| (slot.clone(), entry.scope.clone(), entry.access.clone()))
+            });
+            let found = matching.next()?;
+            if matching.next().is_some() {
+                return None;
+            }
+            found
+        };
+        let session = self.while_active(access.agent_session()).await.ok()?;
+        let active = self.slots.lock().unwrap().values().any(|s| Arc::ptr_eq(s, &slot));
+        (active && slot.latest.lock().unwrap().as_ref() == Some(&scope)).then_some(session)
+    }
+
     /// Display only. Never interpret a peer's native path on this computer.
     pub fn display_path(&self, device: &str, folder: &str) -> Option<String> {
         self.check_login().ok()?;

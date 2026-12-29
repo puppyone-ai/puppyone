@@ -46,14 +46,27 @@ pub fn reach_with(
     servers: &ServerConnections,
     project_id: &str,
     pace: Pace,
+    on_phase: impl FnMut(&str),
+) -> Result<CloudComputerEndpoint, SessionPortError> {
+    reach_reporting(client, servers, project_id, pace, on_phase, |_| {})
+}
+
+pub(super) fn reach_reporting(
+    client: &Client,
+    servers: &ServerConnections,
+    project_id: &str,
+    pace: Pace,
     mut on_phase: impl FnMut(&str),
+    on_failure: impl FnOnce(crate::cloud_access::failure::Described),
 ) -> Result<CloudComputerEndpoint, SessionPortError> {
     let computer = open_and_wait_until_running_detailed(client, project_id, pace, &mut on_phase)
         .map_err(|error| {
+            let detail = error.description();
+            on_failure(detail);
             SessionPortError::new(
                 SessionPortErrorCode::Unavailable,
                 format_wake_error(error),
-                true,
+                detail.action == crate::cloud_access::failure::Action::Retry,
             )
         })?;
     on_phase(SERVER_PHASE);
@@ -124,7 +137,7 @@ fn answering(devices: &[Device], id: &str) -> Option<CloudComputerEndpoint> {
     })
 }
 
-fn blocking<T>(future: impl std::future::Future<Output = T>) -> T {
+pub(super) fn blocking<T>(future: impl std::future::Future<Output = T>) -> T {
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => tokio::task::block_in_place(|| handle.block_on(future)),
         Err(_) => runtime().block_on(future),

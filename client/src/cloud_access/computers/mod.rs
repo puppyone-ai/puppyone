@@ -17,6 +17,8 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct PersonalAgentOperation {
     #[serde(default)]
+    pub deadline: Option<String>,
+    #[serde(default)]
     pub id: Option<String>,
     #[serde(default)]
     pub pending: bool,
@@ -32,6 +34,10 @@ pub struct PersonalAgentOperation {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct PersonalAgentWorkbench {
     pub id: String,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<String>,
     #[serde(default)]
     pub state: String,
     #[serde(default)]
@@ -252,6 +258,9 @@ impl Client {
             idempotency_key: None,
         })?;
         let env: PersonalAgentEnvelope = services::decode(value, "personal agent status")?;
+        if env.personal_agent.as_ref().and_then(|w| w.project_id.as_deref()).is_some_and(|id| id != project_id) {
+            return Err(Error::Invalid("personal agent project"));
+        }
         Ok(env.personal_agent)
     }
 

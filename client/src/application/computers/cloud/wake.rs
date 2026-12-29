@@ -54,7 +54,31 @@ pub enum WakeError {
     },
 }
 
+impl WakeError {
+    pub(super) fn description(&self) -> crate::cloud_access::failure::Described {
+        match self {
+            Self::Api(error) => super::observation::api_failure(error),
+            Self::Operation(code) => super::observation::operation_failure(code, None),
+            Self::TimedOut { .. } => super::observation::operation_failure("workbench_start_timeout", Some(true)),
+        }
+    }
+}
+
+fn refusal_message(code: &str) -> Option<String> {
+    match code {
+        "workspace-hours-exhausted" | "workspace-plan-required" |
+        "workspace-billing-pending" | "workspace-billing-conflict" |
+        "workspace-billing-unavailable" | "workspace-access-denied" |
+        "workspace-start-timeout" | "workspace-recovery-required" =>
+            Some(t(&format!("cloud.message.{code}")).to_owned()),
+        _ => None,
+    }
+}
+
 pub fn format_wake_error(err: WakeError) -> String {
+    if let Some(message) = refusal_message(err.description().code) {
+        return message;
+    }
     match err {
         WakeError::Api(api) => format_api_error(api),
         WakeError::Operation(code) => {
@@ -78,6 +102,9 @@ pub fn format_wake_error(err: WakeError) -> String {
 }
 
 pub fn format_api_error(err: ServiceError) -> String {
+    if let Some(message) = refusal_message(super::observation::api_failure(&err).code) {
+        return message;
+    }
     let raw = format!("{err:?}");
     let status_text = err
         .status_code()

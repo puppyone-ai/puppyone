@@ -89,7 +89,8 @@ struct NewChatSheet: View {
     }
 
     private func note(_ c: Computer) -> String? {
-        switch c.status {
+        if c.computeIssue != nil { return c.statusText }
+        return switch c.status {
         case .asleep: "Asleep · wakes when you send"
         case .offline: "Offline · runs when it’s back"
         case .waking, .restarting: c.status.label

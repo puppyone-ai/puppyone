@@ -141,6 +141,10 @@ impl BillingReads {
         self.access.activate(namespace);
     }
 
+    pub fn can_manage(&self, namespace: &str, org: &str, now: Instant) -> bool {
+        self.access.fresh(namespace, org, now).is_some_and(|a| a.can_manage_billing)
+    }
+
     pub fn cached(&mut self, namespace: &str, org: &str, now: Instant) -> Cached {
         self.activate(namespace);
         Cached {

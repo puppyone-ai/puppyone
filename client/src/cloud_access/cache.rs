@@ -47,6 +47,15 @@ impl<V: Clone> Cache<V> {
             self.order.push_back(key);
         }
     }
+    /// Read-only consumers must not activate a login or use stale permissions.
+    pub fn fresh(&self, namespace: &str, key: &str, now: Instant) -> Option<&V> {
+        if self.namespace.as_deref() != Some(namespace) {
+            return None;
+        }
+        let (stored, value) = self.entries.get(key)?;
+        (now.saturating_duration_since(*stored) < self.ttl).then_some(value)
+    }
+
     /// The stored value and whether it is still fresh at `now`.
     pub fn read(&mut self, key: &str, now: Instant) -> Option<(V, bool)> {
         let (stored, value) = self.entries.get(key)?.clone();
