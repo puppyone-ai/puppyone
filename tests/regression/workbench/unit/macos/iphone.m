@@ -512,6 +512,34 @@ static void checkInput(void) {
     puts("PASS: window-scoped click, scroll, coordinates, permissions, replacement, rotation, invalid targets and stop");
 }
 
+static void checkFineScroll(void) {
+    InputConnection *s = fixtureInput();
+    s.allowed = YES;
+    void *h = (__bridge void *)s;
+    // Ten sub-pixel samples must travel the same distance as one combined move.
+    for (int wheel = 0; wheel <= 1; wheel++) {
+        int x = 0, y = 0;
+        for (int i = 0; i < 10; i++) {
+            int phase = wheel ? -1 : (i ? kCGScrollPhaseChanged : kCGScrollPhaseBegan);
+            assert(po_iphone_input(h,7,phase,.5,.2,.4/340.,-.3/740.,0,0) == InputSent);
+            x += s.dx;
+            y += s.dy;
+        }
+        assert(x == 4 && y == -3);
+        if (wheel) [s endWheel];
+        else assert(po_iphone_input(h,7,kCGScrollPhaseEnded,.5,.2,0,0,0,0) == InputSent);
+        assert(!s.dx && !s.dy);
+    }
+    for (int i = 0; i < 2; i++) {
+        assert(po_iphone_input(h,7,kCGScrollPhaseBegan,.5,.2,.4/340.,-.3/740.,0,0) == InputSent);
+        assert(!s.dx && !s.dy);
+        assert(po_iphone_input(h,7,kCGScrollPhaseCancelled,.5,.2,0,0,0,0) == InputSent);
+        assert(!s.dx && !s.dy);
+    }
+    [s stop:Interrupted];
+    puts("PASS: fractional scroll distance and gesture isolation");
+}
+
 static void checkTimedDelivery(void) {
     InputConnection *s = fixtureInput();
     s.allowed = YES;
@@ -621,6 +649,7 @@ int main(void) {
         checkAutomaticConnection();
         checkOutput();
         checkInput();
+        checkFineScroll();
         checkTimedDelivery();
         checkNavigation();
         checkResizeAndInactivity();

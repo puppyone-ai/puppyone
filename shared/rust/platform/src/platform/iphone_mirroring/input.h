@@ -98,13 +98,20 @@ static CGEventRef mirrorHover(pid_t pid, CGWindowID window, CGRect bounds,
     return hover;
 }
 
+// The preview and the Apple window can have very different scales. Round
+// the distance travelled across a gesture, not every small movement alone.
+static int32_t mirrorScrollPixels(CGFloat delta, CGFloat extent, CGFloat *remainder) {
+    if (delta == 0) return 0;
+    CGFloat distance = fmax(-extent, fmin(extent, extent * delta + *remainder));
+    int32_t pixels = (int32_t)round(distance);
+    *remainder = distance - pixels;
+    return pixels;
+}
+
 static CGEventRef mirrorScroll(pid_t pid, CGWindowID window, CGRect bounds,
-                                CGPoint point, CGPoint delta, int phase) CF_RETURNS_RETAINED {
+                                CGPoint point, int32_t dx, int32_t dy, int phase) CF_RETURNS_RETAINED {
     const POMirrorAPI *api = mirrorAPI();
     if (!api) return NULL;
-    CGFloat w = bounds.size.width, h = bounds.size.height;
-    int32_t dx = (int32_t)round(fmax(-w, fmin(w, w * delta.x)));
-    int32_t dy = (int32_t)round(fmax(-h, fmin(h, h * delta.y)));
     CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, dy, dx);
     if (!event) return NULL;
     stampMirrorPointer(event, pid, window, bounds, point, api);

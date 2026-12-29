@@ -119,6 +119,7 @@ API_AVAILABLE(macos(15.0))
 @property(nonatomic, copy) void (^pendingRelease)(void);
 @property(nonatomic, copy) void (^pendingScrollEnd)(void);
 @property(nonatomic) uint64_t scrollNumber;
+@property(nonatomic) CGPoint scrollRemainder;
 @property(nonatomic) BOOL inputFailed;
 @property(nonatomic, strong) POMirrorSwipes *swipes;
 @property(nonatomic) CGSize outputSize;
@@ -246,7 +247,10 @@ enum { InputSent, InputPermission, InputStale, InputPreview, NavigationUnavailab
 - (void)endWheel {
     void (^end)(void) = _pendingScrollEnd;
     _pendingScrollEnd = nil;
-    if (end) end();
+    if (end) {
+        _scrollRemainder = CGPointZero;
+        end();
+    }
 }
 
 // A wheel has no finger-lift event. Group its ticks, then explicitly lift
@@ -264,7 +268,7 @@ enum { InputSent, InputPermission, InputStale, InputPreview, NavigationUnavailab
         if (!s || s.scrollNumber != number || s.windowID != window || s.stream != source ||
             s.app.processIdentifier != pid || [s checkTarget:generation bounds:&live] != InputSent ||
             !CGRectEqualToRect(live, bounds)) return;
-        CGEventRef end = mirrorScroll(pid, window, live, local, CGPointZero, kCGScrollPhaseEnded);
+        CGEventRef end = mirrorScroll(pid, window, live, local, 0, 0, kCGScrollPhaseEnded);
         if (end) {
             [s sendEvent:end];
             CFRelease(end);
@@ -310,7 +314,7 @@ enum { InputSent, InputPermission, InputStale, InputPreview, NavigationUnavailab
         // Both preparatory events are local to the captured window.
         CGEventRef hover = mirrorHover(_app.processIdentifier, _windowID, bounds, local);
         CGEventRef contact = mirrorScroll(_app.processIdentifier, _windowID, bounds, local,
-                                          CGPointZero, kCGScrollPhaseMayBegin);
+                                          0, 0, kCGScrollPhaseMayBegin);
         if (hover && contact) {
             [self sendEvent:hover];
             [self sendEvent:contact];
@@ -318,8 +322,13 @@ enum { InputSent, InputPermission, InputStale, InputPreview, NavigationUnavailab
         if (hover) CFRelease(hover);
         if (contact) CFRelease(contact);
     }
-    if (phase == kCGScrollPhaseEnded || phase == kCGScrollPhaseCancelled) delta = CGPointZero;
-    CGEventRef scroll = mirrorScroll(_app.processIdentifier, _windowID, bounds, local, delta, phase);
+    if (phase != kCGScrollPhaseChanged) _scrollRemainder = CGPointZero;
+    int32_t dx = 0, dy = 0;
+    if (phase == kCGScrollPhaseBegan || phase == kCGScrollPhaseChanged) {
+        dx = mirrorScrollPixels(delta.x, bounds.size.width, &_scrollRemainder.x);
+        dy = mirrorScrollPixels(delta.y, bounds.size.height, &_scrollRemainder.y);
+    }
+    CGEventRef scroll = mirrorScroll(_app.processIdentifier, _windowID, bounds, local, dx, dy, phase);
     if (!scroll) return InputPreview;
     [self sendEvent:scroll];
     CFRelease(scroll);
@@ -475,6 +484,7 @@ enum { InputSent, InputPermission, InputStale, InputPreview, NavigationUnavailab
             && !CGSizeEqualToSize(_windowSize, screen.size)) {
             _pendingRelease = nil;
             _pendingScrollEnd = nil;
+            _scrollRemainder = CGPointZero;
             _windowSize = screen.size;
             _generation++;
         }
@@ -493,6 +503,7 @@ enum { InputSent, InputPermission, InputStale, InputPreview, NavigationUnavailab
     }
     _state = Finding;
     _windowID = window.windowID;
+    _scrollRemainder = CGPointZero;
     _windowSize = window.frame.size;
     _generation++;
     _eventNumber = 1;
