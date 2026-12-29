@@ -240,8 +240,6 @@ pub(super) struct AgentSidebar {
     templates: Entity<TemplateStore>,
     view: std::sync::Arc<ui_templates::SidebarView>,
     card_skin: std::sync::Arc<ui_templates::Skin>,
-    /// Cloud Project id currently opening in this window (if any).
-    opening_cloud: Option<String>,
     /// Fallback display name for an active hosted Cloud Project not yet in `catalog`.
     active_cloud_name: Option<String>,
     /// Explicit user fold overrides per Cloud Computer id (`true` = folded,
@@ -388,7 +386,6 @@ impl AgentSidebar {
             card_skin: ui_templates::official(),
             templates,
             view,
-            opening_cloud: None,
             active_cloud_name: None,
             cloud_folded: HashMap::new(),
             remote_folded: HashMap::new(),
@@ -475,16 +472,13 @@ impl AgentSidebar {
             .update(cx, |m, cx| m.ensure(true, true, false, cx));
     }
 
-    /// Updates the sidebar's view of any Cloud Project currently opening or
-    /// active in this window so loading spinners and fallback titles stay live.
-    pub fn set_cloud_context(
+    /// Preserve the active project's title until it appears in the catalog.
+    pub fn set_active_cloud_name(
         &mut self,
-        opening_cloud: Option<String>,
         active_cloud_name: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.opening_cloud != opening_cloud || self.active_cloud_name != active_cloud_name {
-            self.opening_cloud = opening_cloud;
+        if self.active_cloud_name != active_cloud_name {
             self.active_cloud_name = active_cloud_name;
             self.mark_dirty(cx);
         }

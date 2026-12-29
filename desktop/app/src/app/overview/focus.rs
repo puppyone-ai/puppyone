@@ -75,8 +75,14 @@ impl Scene<'_> {
             )
             .child(pane_title(&t).child(focused.title.clone()))
             .when(matches!(focused.machine, Machine::Cloud(_)), |h| {
-                h.child(div().min_w_0().truncate().text_color(t.muted)
-                    .text_size(px(visuals::labels().small)).child(focused.presence.label()))
+                h.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(t.muted)
+                        .text_size(px(visuals::labels().small))
+                        .child(focused.presence.label()),
+                )
             })
             .child(if frame.headerless {
                 chrome::window_frame::title_bar::drag_area("ade-overview-drag")

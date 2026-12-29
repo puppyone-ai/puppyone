@@ -12,7 +12,7 @@ mod wall;
 use super::{
     Shell,
     agent_bench::AgentCore,
-    agent_sidebar::AgentSidebar,
+    agent_sidebar::{AgentSidebar, device_presence::DevicePresence},
     at, chrome, panes,
     right_sidebar::RightSidebar,
     sessions::{Machine, Mark},
@@ -32,6 +32,18 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+fn presence_dot(id: String, presence: DevicePresence, cx: &App) -> impl IntoElement {
+    div()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id.clone())
+        .flex_none()
+        .rounded_full()
+        .size(px(visuals::sidebar().led_core))
+        .bg(presence.ink(&cx.palette()))
+        .aria_label(presence.label())
+        .tooltip(tooltip(presence.label()))
+}
+
 pub(super) const ASPECT: f32 = 16. / 10.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,7 +62,7 @@ pub(super) struct Activity {
 }
 
 pub(super) struct Computer {
-    pub presence: crate::app::agent_sidebar::device_presence::DevicePresence,
+    pub presence: DevicePresence,
     pub machine: Machine,
     pub key: String,
     pub identity: ComputerIdentity,

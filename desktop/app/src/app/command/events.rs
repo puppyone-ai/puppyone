@@ -3124,7 +3124,12 @@ impl Shell {
     }
     pub(in crate::app) fn sync_cloud_attempts(&mut self, cx: &mut App) {
         let files = self.files(cx);
-        if files.cloud_attempts().eq(self.session.cloud_attempts.iter().map(|(id, n)| (id.as_str(), *n))) {
+        if files.cloud_attempts().eq(self
+            .session
+            .cloud_attempts
+            .iter()
+            .map(|(id, n)| (id.as_str(), *n)))
+        {
             return;
         }
         self.session.cloud_attempts = files.cloud_attempts()

@@ -65,7 +65,10 @@ pub(crate) struct CloudFailure {
 #[cfg(test)]
 impl From<&str> for CloudFailure {
     fn from(message: &str) -> Self {
-        Self { code: "workspace-open-failed", message: message.to_owned() }
+        Self {
+            code: "workspace-open-failed",
+            message: message.to_owned(),
+        }
     }
 }
 
@@ -190,7 +193,12 @@ impl MachinePool {
         for (id, generation) in tasks {
             if !self.is_live(id) && !self.accepts(id, *generation) {
                 self.boot_stages.remove(id);
-                self.states.insert(id.clone(), ConnectionState::Connecting { generation: *generation });
+                self.states.insert(
+                    id.clone(),
+                    ConnectionState::Connecting {
+                        generation: *generation,
+                    },
+                );
                 changed = true;
             }
         }

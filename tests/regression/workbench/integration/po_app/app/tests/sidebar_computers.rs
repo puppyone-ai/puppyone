@@ -568,19 +568,25 @@ fn computer_status_uses_the_more_button_position_without_moving_the_title(cx: &m
 
 #[gpui::test]
 fn computer_presence_follows_each_connection_independently_of_navigation(cx: &mut TestAppContext) {
-    use po_client::application::computers::cloud::ComputerState;
+    use po_client::application::computers::cloud::{ComputerState, ComputeStatus, Observation};
     let (view, cx) = seven_computers(cx);
     let (launcher, sidebar) = view.read_with(cx, |s, _| {
         (s.agent.launcher.clone(), s.agent.sidebar.clone())
     });
     let store = cx.update(|_, cx| crate::features::cloud::global_computer_agents(cx));
     store.update(cx, |s, cx| {
-        s.lab_set_state("project-1", ComputerState::Observed(po_client::application::computers::cloud::Observation { power: po_client::application::computers::cloud::ComputeStatus::Asleep, ..Default::default() }));
+        s.lab_set_state(
+            "project-1",
+            ComputerState::Observed(Observation {
+                power: ComputeStatus::Asleep,
+                ..Default::default()
+            }),
+        );
         s.lab_set_state("project-2", ComputerState::Unknown);
         cx.notify();
     });
     sidebar.update(cx, |s, cx| {
-        s.set_cloud_context(Some("project-1".into()), None, cx)
+        s.set_active_cloud_name(Some("Project 1".into()), cx)
     });
     draw(cx);
     assert!(
@@ -866,12 +872,18 @@ fn long_histories_scroll_between_all_seven_fixed_computer_rows(cx: &mut TestAppC
 #[gpui::test]
 fn browsing_an_empty_cloud_computer_never_fakes_a_connection(cx: &mut TestAppContext) {
     use crate::app::agent_bench::CloudConnectionState;
-    use po_client::application::computers::cloud::ComputerState;
+    use po_client::application::computers::cloud::{ComputerState, ComputeStatus, Observation};
     let (view, cx) = seven_computers(cx);
     let store = cx.update(|_, cx| crate::features::cloud::global_computer_agents(cx));
     let asleep = |cx: &mut VisualTestContext| {
         store.update(cx, |s, cx| {
-            s.lab_set_state("project-3", ComputerState::Observed(po_client::application::computers::cloud::Observation { power: po_client::application::computers::cloud::ComputeStatus::Asleep, ..Default::default() }));
+            s.lab_set_state(
+                "project-3",
+                ComputerState::Observed(Observation {
+                    power: ComputeStatus::Asleep,
+                    ..Default::default()
+                }),
+            );
             cx.notify();
         });
         draw(cx);

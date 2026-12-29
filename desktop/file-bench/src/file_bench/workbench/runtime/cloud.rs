@@ -12,10 +12,16 @@ impl Runtime {
     /// Only accepted tasks, never navigation intent. A cache hit has no task.
     /// The runtime owns cancellation, eviction and foreground promotion.
     pub fn cloud_attempts(&self) -> impl Iterator<Item = (&str, u64)> {
-        self.preparing_cloud.as_ref().zip(self.preparing.as_ref())
+        self.preparing_cloud
+            .as_ref()
+            .zip(self.preparing.as_ref())
             .map(|((project, _), docs)| (project.as_str(), docs.cloud_attempt))
             .into_iter()
-            .chain(self.prewarming.iter().map(|(id, (_, docs))| (id.as_str(), docs.cloud_attempt)))
+            .chain(
+                self.prewarming
+                    .iter()
+                    .map(|(id, (_, docs))| (id.as_str(), docs.cloud_attempt)),
+            )
     }
 
     /// Explicit Cloud opening in this window (`useCloudWorkspaceSwitch`):
@@ -130,7 +136,11 @@ impl Runtime {
             return;
         }
         if self.prewarming.len() >= MAX_CONCURRENT_PREWARMS
-            && let Some(oldest_key) = self.prewarming.keys().next().cloned()
+            && let Some(oldest_key) = self
+                .prewarming
+                .iter()
+                .min_by_key(|(_, (_, docs))| docs.cloud_attempt)
+                .map(|(project, _)| project.clone())
             && let Some((_, mut oldest)) = self.prewarming.remove(&oldest_key)
         {
             oldest.cancel_cloud();
@@ -184,7 +194,10 @@ impl Runtime {
     /// pre-warms (called when Cloud authority changes or is revoked).
     pub fn clear_cloud_pool(&mut self) {
         self.cloud_pool.clear();
-        self.preparing_cloud = None;
+        if self.preparing_cloud.is_some() {
+            self.revoke_preparing();
+        }
+        self.last_cloud_failure = None;
         for (_, (_, mut docs)) in std::mem::take(&mut self.prewarming) {
             docs.cancel_cloud();
         }

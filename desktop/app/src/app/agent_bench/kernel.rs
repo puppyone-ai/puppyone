@@ -78,9 +78,15 @@ impl AgentCore {
                     },
                     move |id, cx| {
                         use crate::app::agent_sidebar::device_presence::DevicePresence;
-                        let files = weak_launcher.upgrade().map(|l| l.read(cx).cloud_state(id)).unwrap_or_default();
+                        let files = weak_launcher
+                            .upgrade()
+                            .map(|l| l.read(cx).cloud_state(id))
+                            .unwrap_or_default();
                         let status = DevicePresence::cloud(id, files, cx);
-                        (status.key(), status.0 == po_client::application::computers::cloud::Presence::Online)
+                        (
+                            status.key(),
+                            status.0 == po_client::application::computers::cloud::Presence::Online,
+                        )
                     },
                     cx,
                 );

@@ -207,6 +207,7 @@ enum End {
 
 /// What a device says for itself, the same in every look.
 struct Caption {
+    presence: Option<DevicePresence>,
     name: SharedString,
     system: (&'static str, &'static str),
     words: SharedString,
@@ -536,6 +537,12 @@ impl Scene<'_> {
                 chat.title.clone()
             };
             (words, End::Busy)
+        } else if matches!(
+            m.presence.0,
+            po_client::application::computers::cloud::Presence::Running
+                | po_client::application::computers::cloud::Presence::Partial
+        ) {
+            (m.presence.label().into(), time())
         } else if m.machine.is_local() {
             (tr("ade.overview.glass.here").into(), End::Nothing)
         } else {
@@ -547,6 +554,7 @@ impl Scene<'_> {
         };
         let system = m.system.as_deref();
         Caption {
+            presence: matches!(m.machine, Machine::Cloud(_)).then_some(m.presence),
             name: m.title.clone(),
             system: (
                 crate::app::agent_sidebar::system_icon(system),
@@ -608,6 +616,7 @@ impl Scene<'_> {
                 picture,
                 screen: last.is_some(),
                 caption: Caption {
+                    presence: None,
                     name: "iPhone".into(),
                     system: ("os-apple", "iOS"),
                     words: tr("ade.computers.phoneNote").into(),
@@ -823,6 +832,9 @@ impl Scene<'_> {
                             .text_color(inks.name)
                             .child(caption.name.clone()),
                     )
+                    .when_some(caption.presence, |row, presence| {
+                        row.child(presence_dot(format!("{id}-status"), presence, cx))
+                    })
                     // The cell below must not take this click too.
                     .children(
                         end.map(|end| div().flex_none().when(acts, |d| d.occlude()).child(end)),

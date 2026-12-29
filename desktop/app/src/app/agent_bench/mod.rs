@@ -621,6 +621,11 @@ impl AgentBenchLauncher {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.pool.has_chat_plane(project_id) {
+            use crate::features::cloud::agent_compute::store::computer_observation;
+            if computer_observation(cx, project_id).is_some_and(|agent| agent.observation_stale()) {
+                crate::features::cloud::global_computer_agents(cx)
+                    .update(cx, |store, cx| store.probe_status(project_id, cx));
+            }
             return true;
         }
         let Some((broker, binding)) = crate::features::cloud::account::broker_and_binding(cx)
@@ -654,7 +659,11 @@ impl AgentBenchLauncher {
         }
     }
 
-    pub(in crate::app) fn sync_cloud_attempts(&mut self, tasks: &[(String, u64)], cx: &mut Context<Self>) {
+    pub(in crate::app) fn sync_cloud_attempts(
+        &mut self,
+        tasks: &[(String, u64)],
+        cx: &mut Context<Self>,
+    ) {
         if self.pool.reconcile_attempts(tasks) {
             if self.pending_cloud_prompt.as_ref().is_some_and(|p| {
                 !self.pool.is_connecting(&p.project_id) && !self.pool.is_live(&p.project_id)

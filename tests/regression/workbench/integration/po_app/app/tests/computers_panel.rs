@@ -820,7 +820,7 @@ fn an_agent_that_waits_can_be_answered_from_the_page(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_sleeping_computer_keeps_its_picture_and_can_be_woken(cx: &mut TestAppContext) {
-    use po_client::application::computers::cloud::ComputerState;
+    use po_client::application::computers::cloud::{ComputerState, ComputeStatus, Observation};
     let (view, cx) = computers(cx);
     change(&view, cx, |p| {
         p.experimental.computers_panel = ComputersPanel::TwoLevels
@@ -841,7 +841,13 @@ fn a_sleeping_computer_keeps_its_picture_and_can_be_woken(cx: &mut TestAppContex
     });
     cx.update(|_, cx| {
         crate::features::cloud::global_computer_agents(cx).update(cx, |s, cx| {
-            s.lab_set_state("project-2", ComputerState::Asleep);
+            s.lab_set_state(
+                "project-2",
+                ComputerState::Observed(Observation {
+                    power: ComputeStatus::Asleep,
+                    ..Default::default()
+                }),
+            );
             cx.notify();
         })
     });
@@ -859,6 +865,7 @@ fn a_sleeping_computer_keeps_its_picture_and_can_be_woken(cx: &mut TestAppContex
             .debug_bounds("computers-panel-tile-project-2-wake")
             .unwrap();
         assert!(wake.top() >= cell.top() && wake.bottom() <= cell.bottom(), "{look_:?}");
+        assert!(has(cx, "computers-panel-tile-project-2-status"));
         assert!(!has(cx, "computers-panel-tile-local-wake"));
     }
 }

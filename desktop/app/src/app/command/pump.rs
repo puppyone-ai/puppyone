@@ -74,7 +74,11 @@ impl Shell {
         }
         // A Cloud opening that failed says why (`ProjectNavigationFailure`).
         if let Some(failed) = pumped.cloud_failure
-            && self.agent.launcher.read(cx).accepts_cloud_attempt(&failed.project, failed.attempt)
+            && self
+                .agent
+                .launcher
+                .read(cx)
+                .accepts_cloud_attempt(&failed.project, failed.attempt)
         {
             let project = failed.project;
             let failure = failed.failure;
@@ -129,7 +133,12 @@ impl Shell {
                 .update(cx, |l, cx| l.mark_cloud_compute_sleeping(&project_id, cx));
         }
         for failed in pumped.failed_prewarms {
-            if !self.agent.launcher.read(cx).accepts_cloud_attempt(&failed.project, failed.attempt) {
+            if !self
+                .agent
+                .launcher
+                .read(cx)
+                .accepts_cloud_attempt(&failed.project, failed.attempt)
+            {
                 continue;
             }
             let project = failed.project;
@@ -498,7 +507,7 @@ impl Shell {
             .map(|_| view.name.clone())
             .filter(|n| !n.trim().is_empty());
         self.agent.sidebar.update(cx, |s, cx| {
-            s.set_cloud_context(opening_cloud.clone(), active_cloud_name, cx)
+            s.set_active_cloud_name(active_cloud_name, cx)
         });
         let sidebar_hosted = if self.is_agent_view(cx) {
             match self.sidebar.read(cx).place(cx) {

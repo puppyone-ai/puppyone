@@ -40,6 +40,14 @@ impl Scene<'_> {
 
     /// Why a computer has nothing to show, when that is worth a word.
     pub(super) fn state_words(m: &Computer, view: &GlassView) -> Option<&'static str> {
+        use po_client::application::computers::cloud::Presence;
+        if matches!(m.machine, Machine::Cloud(_)) {
+            // A stored picture and the screen session never determine power.
+            return match m.presence.0 {
+                Presence::Starting | Presence::Connecting | Presence::Creating => Some(m.presence.key()),
+                _ => m.away,
+            };
+        }
         // A picture kept from before does not wake it.
         if let Some(away) = m.away
             && !(m.offline || m.creating || m.connecting)
@@ -188,9 +196,11 @@ impl Scene<'_> {
             )
             .child(div().min_w_0().truncate().child(m.title))
             .when(matches!(m.machine, Machine::Cloud(_)), |row| {
-                row.child(div().id(SharedString::from(format!("wall-status-{}", m.key)))
-                    .flex_none().rounded_full().size(px(visuals::sidebar().led_core))
-                    .bg(m.presence.ink(&t)).aria_label(m.presence.label()).tooltip(tooltip(m.presence.label())))
+                row.child(presence_dot(
+                    format!("wall-status-{}", m.key),
+                    m.presence,
+                    cx,
+                ))
             })
             .child(
                 Icon::new(device_icon(&m.machine, cx))

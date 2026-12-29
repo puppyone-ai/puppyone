@@ -1190,13 +1190,7 @@ impl AgentSidebar {
     ) -> Stateful<Div> {
         let machine = Machine::Cloud(entry.id.clone());
         let is_folded = folded.is_some();
-        let is_live = s.is_cloud_live(&entry.id, cx);
-        let is_connecting = !is_live
-            && (self.opening_cloud.as_deref() == Some(entry.id.as_str())
-                || matches!(
-                    s.cloud_state(&entry.id, cx),
-                    CloudConnectionState::Connecting { .. }
-                ));
+        let is_connecting = self.is_cloud_connecting(s, &entry.id, cx);
         let summary = Self::machine_summary(s, &machine);
         let is_working = summary.running > 0;
         let key = if pinned {

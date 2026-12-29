@@ -881,7 +881,7 @@ impl Shell {
             }
             Step::SidebarFixture => self.agent.sessions.update(cx, |s, cx| s.lab_fixture(cx)),
             Step::SidebarComputers => {
-                use po_client::application::computers::cloud::ComputerState;
+                use po_client::application::computers::cloud::{ComputerState, ComputeStatus, Observation};
                 self.prefs.store.update(cx, |p, cx| {
                     p.change(|p| p.experimental.sidebar_computers = true, cx);
                 });
@@ -890,7 +890,13 @@ impl Shell {
                 // last project unprobed to show the hollow unknown indicator.
                 crate::features::cloud::global_computer_agents(cx).update(cx, |store, cx| {
                     store.lab_state("lab-puppy-issues", "ready", cx);
-                    store.lab_set_state("lab-5d5c", ComputerState::Observed(po_client::application::computers::cloud::Observation { power: po_client::application::computers::cloud::ComputeStatus::Asleep, ..Default::default() }));
+                    store.lab_set_state(
+                        "lab-5d5c",
+                        ComputerState::Observed(Observation {
+                            power: ComputeStatus::Asleep,
+                            ..Default::default()
+                        }),
+                    );
                     store.lab_set_state("lab-68d5", ComputerState::Reaching);
                     store.lab_set_state("lab-44f1", ComputerState::Failed("offline".into()));
                     cx.notify();
