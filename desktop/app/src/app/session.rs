@@ -171,6 +171,9 @@ impl DocumentSession {
 }
 
 pub(super) struct WindowSession {
+    /// Last file tasks delivered to this window's launcher. No per-frame
+    /// allocation or launcher update while the task set is unchanged.
+    pub cloud_attempts: Vec<(String, u64)>,
     /// The documents runtime.
     pub docs: Entity<DocumentSession>,
     /// The project this window shows and how it came to show it.
@@ -192,6 +195,7 @@ impl WindowSession {
             project,
             key,
             title: None,
+            cloud_attempts: Vec::new(),
         }
     }
 }

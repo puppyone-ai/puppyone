@@ -88,6 +88,7 @@ pub struct RecoveryError {
 
 /// Keep the identity of the failed attempt, not the window's latest selection.
 pub struct FailedCloudOpen {
+    pub attempt: u64,
     pub action_generation: Option<u64>,
     pub authority: crate::documents::AuthorityKey,
     pub project: String,
@@ -112,6 +113,7 @@ pub struct Runtime {
     /// `ProjectNavigationFailure`: a local Project that could not open.
     pub root_failure: Option<(PathBuf, String)>,
     last_cloud_failure: Option<FailedCloudOpen>,
+    next_cloud_attempt: u64,
     /// A quiet reopen of the hosted Project shown, whose lease the service
     /// ended ([`Runtime::recover_cloud`]): prepared out of sight.
     recovering: Option<Documents>,

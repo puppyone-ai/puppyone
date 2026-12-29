@@ -1,127 +1,82 @@
 //! Connection lights for the combined computer and chat sidebar.
 use super::model::MachineDescriptor;
 use super::*;
-use crate::features::cloud::agent_compute::store::computer_state;
-use po_client::application::computers::{DeviceId, cloud::ComputerState};
+use crate::features::cloud::{agent_compute::store::computer_observation, can_manage_project_billing};
+use po_client::application::computers::{
+    DeviceId,
+    cloud::{Presence, WorkspaceState, resolve_presence},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum DevicePresence {
-    Online,
-    Offline,
-    Asleep,
-    Paused,
-    Unknown,
-    Checking,
-    Creating,
-    Connecting,
-    Failed,
-}
+pub(in crate::app) struct DevicePresence(pub Presence);
 
 impl MachineDescriptor {
-    /// Browsing a cloud chat can open the workspace UI without waking the
-    /// computer. Neither that navigation nor a chat's activity is reachability.
     pub(super) fn presence(&self, sessions: &Sessions, cx: &App) -> DevicePresence {
-        use DevicePresence::*;
-        match &self.machine {
+        use Presence::*;
+        DevicePresence(match &self.machine {
             Machine::Local => Online,
             Machine::Remote(id) => {
-                let Some(directory) = crate::features::computers::current(cx) else {
-                    return Unknown;
-                };
-                if directory.error() {
-                    Unknown
-                } else if directory.other_device(id).is_some_and(|dev| dev.paused()) {
-                    Paused
-                } else if self.remote_online == Some(true) {
-                    Online
-                } else {
-                    Offline
+                match crate::features::computers::current(cx).filter(|d| !d.error()) {
+                    None => Unknown,
+                    Some(d) if d.other_device(id).is_some_and(|dev| dev.paused()) => Paused,
+                    _ if self.remote_online == Some(true) => Online,
+                    _ => Offline,
                 }
             }
             Machine::Cloud(_) if self.creating => Creating,
-            Machine::Cloud(id) => match sessions.cloud_state(id, cx) {
-                CloudConnectionState::Live => Online,
-                CloudConnectionState::Connecting { .. } => Connecting,
-                CloudConnectionState::Failed(_) => Failed,
-                // A server can answer even before the file workspace opens.
-                CloudConnectionState::Cold => match computer_state(cx, id) {
-                    Some(ComputerState::Reached(_)) => Online,
-                    Some(ComputerState::Reaching) => Connecting,
-                    Some(ComputerState::Checking) => Checking,
-                    Some(ComputerState::Asleep) => Asleep,
-                    Some(ComputerState::Failed(_)) => Failed,
-                    Some(
-                        ComputerState::NoServer
-                        | ComputerState::Unsupported
-                        | ComputerState::Unknown,
-                    )
-                    | None => DevicePresence::registered_vm(id, cx),
-                },
-            },
-        }
+            Machine::Cloud(id) => return DevicePresence::cloud(id, sessions.cloud_state(id, cx), cx),
+        })
     }
 }
 
 impl DevicePresence {
-    // A VM can be in the signed-in device catalog before it has ever
-    // been opened in this window. Never infer reachability from its chats.
-    fn registered_vm(project: &str, cx: &App) -> Self {
-        let Some(directory) = crate::features::computers::current(cx).filter(|d| !d.error()) else {
-            return Self::Unknown;
+    pub(in crate::app) fn cloud(project: &str, files: CloudConnectionState, cx: &App) -> Self {
+        let workspace = match files {
+            CloudConnectionState::Cold => WorkspaceState::Idle,
+            CloudConnectionState::Live => WorkspaceState::Live,
+            CloudConnectionState::Connecting { .. } => WorkspaceState::Opening,
+            CloudConnectionState::Failed(failure) => WorkspaceState::Failed(failure.code),
         };
+        let agent = computer_observation(cx, project);
+        let has_failure = matches!(workspace, WorkspaceState::Failed(_))
+            || agent.is_some_and(|p| p.refusal.is_some() || matches!(
+                &p.state, po_client::application::computers::cloud::ComputerState::Observed(row) if row.failure.is_some()
+            ));
+        Self(resolve_presence(workspace, agent, Self::registered_vm(project, cx),
+            has_failure && can_manage_project_billing(project, cx)))
+    }
+
+    fn registered_vm(project: &str, cx: &App) -> Option<bool> {
+        let directory = crate::features::computers::current(cx).filter(|d| !d.error())?;
         let id = DeviceId::cloud(project);
-        let Some(device) = directory
-            .registry()
-            .devices()
-            .iter()
-            .find(|d| d.id == id.as_str())
-        else {
-            return Self::Unknown;
-        };
-        if directory.reachable(device, cx) {
-            Self::Online
-        } else {
-            Self::Offline
+        let device = directory.registry().devices().iter().find(|d| d.id == id.as_str())?;
+        Some(directory.reachable(device, cx))
+    }
+
+    pub(in crate::app) fn key(self) -> &'static str {
+        self.0.label_key()
+    }
+
+    pub(in crate::app) fn label(self) -> &'static str {
+        tr(self.key())
+    }
+
+    pub(in crate::app) fn ink(self, t: &Theme) -> gpui::Rgba {
+        use Presence::*;
+        match self.0 {
+            Online => t.success,
+            Creating | Connecting | Running | Starting | Pausing | Partial | Restricted |
+            Hours | Plan | BillingCheck => theme::sidebar_status_waiting(t.dark),
+            Failed | Recovery | BillingProblem | Denied => theme::sidebar_status_failed(t.dark),
+            _ => t.ink_tertiary(),
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
-        tr(match self {
-            Self::Online => "hosts.catalog.online",
-            Self::Offline => "hosts.catalog.offline",
-            Self::Asleep => "ade.overview.glass.asleep",
-            Self::Paused => "hosts.sharing.paused",
-            Self::Unknown => "cloud.status.unknown",
-            Self::Checking => "cloud.common.checking",
-            Self::Creating => "ade.newMachine.creatingBadge",
-            Self::Connecting => "hosts.sharing.connecting",
-            Self::Failed => "cloud.placeMenu.link.unreachable",
-        })
-    }
-
     pub(super) fn light(self, key: &str, t: &Theme) -> Div {
-        let ink = match self {
-            Self::Online => t.success,
-            Self::Creating | Self::Connecting => theme::sidebar_status_waiting(t.dark),
-            Self::Failed => theme::sidebar_status_failed(t.dark),
-            _ => t.ink_tertiary(),
-        };
+        let ink = self.ink(t);
         let status = format!("agent-sidebar-device-status-{key}");
-        let state = format!(
-            "agent-sidebar-presence-{}-{key}",
-            match self {
-                Self::Online => "online",
-                Self::Offline => "offline",
-                Self::Asleep => "asleep",
-                Self::Paused => "paused",
-                Self::Unknown => "unknown",
-                Self::Checking => "checking",
-                Self::Creating => "creating",
-                Self::Connecting => "connecting",
-                Self::Failed => "failed",
-            }
-        );
-        let hollow = matches!(self, Self::Unknown | Self::Checking);
+        let state = format!("agent-sidebar-presence-{}-{key}", format!("{:?}", self.0).to_ascii_lowercase());
+        let hollow = matches!(self.0, Presence::Unknown | Presence::Checking);
         div()
             .debug_selector(move || status.clone())
             .size(px(visuals::sidebar().led_core))

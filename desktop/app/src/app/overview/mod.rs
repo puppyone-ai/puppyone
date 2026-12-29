@@ -49,6 +49,7 @@ pub(super) struct Activity {
 }
 
 pub(super) struct Computer {
+    pub presence: crate::app::agent_sidebar::device_presence::DevicePresence,
     pub machine: Machine,
     pub key: String,
     pub identity: ComputerIdentity,
@@ -134,7 +135,7 @@ pub(super) struct Overview {
     dragging_split: bool,
     split_focus: Option<FocusHandle>,
     lookup: Option<connection::Lookup>,
-    lookup_failed: bool,
+    lookup_error: Option<po_client::cloud_access::computers::sandbox::SandboxError>,
     pub cycling: bool,
     scroll: ScrollHandle,
     // Keep the drawer's position when a device replaces the wall, independent of Home.
@@ -241,7 +242,7 @@ impl Overview {
 
     pub fn cancel_cloud_lookup(&mut self) {
         self.lookup = None;
-        self.lookup_failed = false;
+        self.lookup_error = None;
     }
 
     pub fn show(&mut self, current: Machine, returning: Option<Computer>) {

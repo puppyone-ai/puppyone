@@ -1456,12 +1456,10 @@ impl Shell {
         else {
             return;
         };
-        self.agent
-            .launcher
-            .update(cx, |l, cx| l.begin_cloud_compute_wake(&project_id, cx));
         self.session
             .docs
             .update(cx, |d, _| d.prewarm_cloud(broker, binding, project_id));
+        self.sync_cloud_attempts(cx);
     }
     /// `IntentWakeRouter`: wakes a Cloud
     /// Machine's Compute / Sandbox Plane only for explicit compute intents
@@ -1606,8 +1604,6 @@ impl Shell {
                 self.agent.launcher.update(cx, |l, cx| {
                     if chat {
                         l.begin_cloud_switch(project_id.clone(), cx);
-                    } else {
-                        l.begin_cloud_compute_wake(&project_id, cx);
                     }
                 });
             }
@@ -3126,6 +3122,16 @@ impl Shell {
         self.sync_session_view(cx);
         cx.notify();
     }
+    pub(in crate::app) fn sync_cloud_attempts(&mut self, cx: &mut App) {
+        let files = self.files(cx);
+        if files.cloud_attempts().eq(self.session.cloud_attempts.iter().map(|(id, n)| (id.as_str(), *n))) {
+            return;
+        }
+        self.session.cloud_attempts = files.cloud_attempts()
+            .map(|(id, attempt)| (id.to_owned(), attempt)).collect();
+        self.agent.launcher.update(cx, |l, cx| l.sync_cloud_attempts(&self.session.cloud_attempts, cx));
+    }
+
     pub(in crate::app) fn open_cloud(&mut self, project: String, cx: &mut Context<Self>) {
         if let Err(error) = self
             .session
@@ -3143,6 +3149,7 @@ impl Shell {
         } else if !self.session.project.read(cx).record.restoring_open {
             self.mark_cloud_action(&project, cx);
         }
+        self.sync_cloud_attempts(cx);
         cx.notify();
     }
     pub(in crate::app) fn open_cloud_silently(&mut self, project: String, cx: &mut Context<Self>) {
@@ -3163,6 +3170,7 @@ impl Shell {
             }
             self.show_error(error, cx);
         }
+        self.sync_cloud_attempts(cx);
         cx.notify();
     }
     /// A machine without a usable path owns all three panes, but no

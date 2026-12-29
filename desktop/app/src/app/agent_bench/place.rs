@@ -251,7 +251,6 @@ impl AgentBenchLauncher {
         self.page_mut(slot, cx).set_target(DraftTarget::Cloud(project_id.clone()));
         self.active_cloud_target = Some(project_id.clone());
         self.ensure_cloud_chat_plane(&project_id, cx);
-        self.pool.begin_connect(&project_id);
         self.sync_placeholders(cx);
         self.focus_page(slot, group, Some(tab), window, cx);
         cx.notify();

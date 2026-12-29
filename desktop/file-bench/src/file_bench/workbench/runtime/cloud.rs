@@ -4,6 +4,20 @@ use super::{Documents, Runtime, in_cloud};
 use crate::{model::Node, wake::Wake};
 
 impl Runtime {
+    fn new_cloud_attempt(&mut self) -> u64 {
+        self.next_cloud_attempt = self.next_cloud_attempt.wrapping_add(1).max(1);
+        self.next_cloud_attempt
+    }
+
+    /// Only accepted tasks, never navigation intent. A cache hit has no task.
+    /// The runtime owns cancellation, eviction and foreground promotion.
+    pub fn cloud_attempts(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.preparing_cloud.as_ref().zip(self.preparing.as_ref())
+            .map(|((project, _), docs)| (project.as_str(), docs.cloud_attempt))
+            .into_iter()
+            .chain(self.prewarming.iter().map(|(id, (_, docs))| (id.as_str(), docs.cloud_attempt)))
+    }
+
     /// Explicit Cloud opening in this window (`useCloudWorkspaceSwitch`):
     /// - Warm `WorkspacePool` hit (`0ms`): reuses the already-authorized live
     ///   `Host` in `self.hosts` without rerunning `opening::prepare`.
@@ -55,6 +69,7 @@ impl Runtime {
         // 3. Cold Cloud preparation.
         let mut preparing = Documents::default();
         preparing.set_clock(self.clock.clone());
+        preparing.cloud_attempt = self.new_cloud_attempt();
         preparing.open_cloud(broker, binding, project.clone(), wake);
         self.preparing = Some(preparing);
         self.preparing_cloud = Some((project, authority));
@@ -122,6 +137,7 @@ impl Runtime {
         }
         let mut docs = Documents::default();
         docs.set_clock(self.clock.clone());
+        docs.cloud_attempt = self.new_cloud_attempt();
         docs.prewarm_cloud(broker, binding, project.clone(), wake);
         self.prewarming.insert(project, (authority, docs));
     }

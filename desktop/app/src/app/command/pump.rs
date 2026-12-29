@@ -73,7 +73,9 @@ impl Shell {
                 .update(cx, |l, cx| l.update_cloud_boot_stage(&project, stage, cx));
         }
         // A Cloud opening that failed says why (`ProjectNavigationFailure`).
-        if let Some(failed) = pumped.cloud_failure {
+        if let Some(failed) = pumped.cloud_failure
+            && self.agent.launcher.read(cx).accepts_cloud_attempt(&failed.project, failed.attempt)
+        {
             let project = failed.project;
             let failure = failed.failure;
             let present = failure.code != "workspace-hours-exhausted"
@@ -97,7 +99,7 @@ impl Shell {
                 .update(cx, |e, cx| e.fail_switch(&project, reason.clone(), cx));
             self.agent
                 .launcher
-                .update(cx, |l, cx| l.fail_cloud_switch(&project, reason, cx));
+                .update(cx, |l, cx| l.fail_cloud_switch(&project, crate::app::agent_bench::CloudFailure { code: failure.code, message: reason }, cx));
             if present {
                 self.cloud
                     .update(cx, |c, cx| c.show_recovery(project, failure, cx));
@@ -127,6 +129,9 @@ impl Shell {
                 .update(cx, |l, cx| l.mark_cloud_compute_sleeping(&project_id, cx));
         }
         for failed in pumped.failed_prewarms {
+            if !self.agent.launcher.read(cx).accepts_cloud_attempt(&failed.project, failed.attempt) {
+                continue;
+            }
             let project = failed.project;
             if !crate::features::cloud::account::broker_and_binding(cx).is_some_and(|(_, b)| {
                 crate::documents::AuthorityKey::from_binding(&b) == failed.authority
@@ -138,7 +143,7 @@ impl Shell {
             let handled = self
                 .agent
                 .launcher
-                .update(cx, |l, cx| l.fail_cloud_prewarm(&project, reason, cx));
+                .update(cx, |l, cx| l.fail_cloud_prewarm(&project, crate::app::agent_bench::CloudFailure { code: failure.code, message: reason }, cx));
             // Only a current submit or the foreground boot sheet is actionable.
             // Neither grants permission to start compute or send the draft again.
             if handled

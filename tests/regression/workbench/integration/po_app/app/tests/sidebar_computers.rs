@@ -497,11 +497,8 @@ fn computer_status_uses_the_more_button_position_without_moving_the_title(cx: &m
     let more = "agent-sidebar-device-more-project-3";
     let connecting = |cx: &mut VisualTestContext, busy: bool| {
         launcher.update(cx, |l, cx| {
-            if busy {
-                l.begin_cloud_compute_wake("project-3", cx);
-            } else {
-                l.clear_pending_cloud(cx);
-            }
+            let tasks = busy.then(|| ("project-3".to_owned(), 1));
+            l.sync_cloud_attempts(tasks.as_slice(), cx);
         });
         cx.run_until_parked();
         draw(cx);
@@ -578,7 +575,7 @@ fn computer_presence_follows_each_connection_independently_of_navigation(cx: &mu
     });
     let store = cx.update(|_, cx| crate::features::cloud::global_computer_agents(cx));
     store.update(cx, |s, cx| {
-        s.lab_set_state("project-1", ComputerState::Asleep);
+        s.lab_set_state("project-1", ComputerState::Observed(po_client::application::computers::cloud::Observation { power: po_client::application::computers::cloud::ComputeStatus::Asleep, ..Default::default() }));
         s.lab_set_state("project-2", ComputerState::Unknown);
         cx.notify();
     });
@@ -874,7 +871,7 @@ fn browsing_an_empty_cloud_computer_never_fakes_a_connection(cx: &mut TestAppCon
     let store = cx.update(|_, cx| crate::features::cloud::global_computer_agents(cx));
     let asleep = |cx: &mut VisualTestContext| {
         store.update(cx, |s, cx| {
-            s.lab_set_state("project-3", ComputerState::Asleep);
+            s.lab_set_state("project-3", ComputerState::Observed(po_client::application::computers::cloud::Observation { power: po_client::application::computers::cloud::ComputeStatus::Asleep, ..Default::default() }));
             cx.notify();
         });
         draw(cx);

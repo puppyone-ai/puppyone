@@ -515,8 +515,10 @@ impl Shell {
     }
     fn receive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::platform::watchdog::activity("shell.receive");
+        self.sync_cloud_attempts(cx);
         let pumped = self.session.project.update(cx, |p, cx| p.pump(cx));
         self.route_pumped(pumped, window, cx);
+        self.sync_cloud_attempts(cx);
         if self.agent.sessions.read(cx).waiting_for_launch && !self.launch_folder_pending(cx) {
             self.agent
                 .sessions

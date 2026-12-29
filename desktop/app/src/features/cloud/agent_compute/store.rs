@@ -76,9 +76,9 @@ pub fn global_computer_agents(cx: &mut App) -> Entity<ComputerAgentStore> {
 }
 
 /// Read the last server probe without starting a connection or waking compute.
-pub(crate) fn computer_state<'a>(cx: &'a App, project_id: &str) -> Option<&'a ComputerState> {
+pub(crate) fn computer_observation<'a>(cx: &'a App, project_id: &str) -> Option<&'a po_client::application::computers::cloud::Computer> {
     let store = &cx.try_global::<GlobalComputerAgents>()?.0;
-    Some(&store.read(cx).project(project_id)?.state)
+    store.read(cx).project(project_id)
 }
 
 /// The Agent chosen on `project_id`'s cloud computer without mutating
@@ -265,8 +265,7 @@ impl ComputerAgentStore {
         cx.notify();
     }
 
-    /// Reads whether the computer runs (no wake); asks its Server which Agents
-    /// it runs if it does.
+    /// Reads lifecycle, pinned Agents and saved history without a Server connection.
     pub fn probe_status(&mut self, project_id: &str, cx: &mut Context<Self>) {
         let access = self.access(cx);
         let step = self.agents.probe_status(project_id, access);

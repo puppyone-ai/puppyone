@@ -28,6 +28,7 @@ pub use agent_compute::{
     cloud_trigger_summary, cloud_visible_installations, global_computer_agents,
     render_cloud_status_row, retained_computer_chat,
 };
+pub(crate) use billing::can_manage_project_billing;
 pub use billing::{
     PlanSnapshot, cached as cached_billing, fetch as fetch_billing, namespace as billing_namespace,
     settle as settle_billing,

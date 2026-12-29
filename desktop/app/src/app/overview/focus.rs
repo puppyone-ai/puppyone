@@ -74,6 +74,10 @@ impl Scene<'_> {
                 ),
             )
             .child(pane_title(&t).child(focused.title.clone()))
+            .when(matches!(focused.machine, Machine::Cloud(_)), |h| {
+                h.child(div().min_w_0().truncate().text_color(t.muted)
+                    .text_size(px(visuals::labels().small)).child(focused.presence.label()))
+            })
             .child(if frame.headerless {
                 chrome::window_frame::title_bar::drag_area("ade-overview-drag")
                     .flex_1()
@@ -162,7 +166,7 @@ impl Scene<'_> {
         let bound = screen.bound_machine().as_ref() == Some(target);
         let ready = bound
             && screen.home_monitor_ready(cx)
-            && !self.agent.overview.lookup_failed
+            && self.agent.overview.lookup_error.is_none()
             && self.agent.overview.lookup.is_none()
             && !m.offline
             && !m.creating;
@@ -290,7 +294,7 @@ impl Scene<'_> {
         cx: &Context<Shell>,
     ) -> Option<AnyElement> {
         let project = project.to_owned();
-        if self.agent.overview.lookup_failed {
+        if self.agent.overview.lookup_error.is_some() {
             return Some(
                 Button::new("ade-home-retry-screen")
                     .label(tr("ade.newMachine.retry"))

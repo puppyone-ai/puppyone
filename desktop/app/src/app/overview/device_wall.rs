@@ -180,6 +180,11 @@ impl Scene<'_> {
                     .still(true),
             )
             .child(div().min_w_0().truncate().child(m.title))
+            .when(matches!(m.machine, Machine::Cloud(_)), |row| {
+                row.child(div().id(SharedString::from(format!("wall-status-{}", m.key)))
+                    .flex_none().rounded_full().size(px(visuals::sidebar().led_core))
+                    .bg(m.presence.ink(&t)).aria_label(m.presence.label()).tooltip(tooltip(m.presence.label())))
+            })
             .child(
                 Icon::new(device_icon(&m.machine, cx))
                     .with_size(px(visuals::labels().meta))

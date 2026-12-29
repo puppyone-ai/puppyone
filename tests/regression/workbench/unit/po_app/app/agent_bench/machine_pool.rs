@@ -102,3 +102,25 @@ fn control_plane_and_compute_plane_remain_decoupled_and_upgrade_in_place() {
     assert!(!pool.mark_compute_sleeping("proj-a"));
     assert!(pool.is_connecting("proj-a"));
 }
+
+#[test]
+fn file_attempts_join_evict_and_ignore_old_results_per_window() {
+    let mut first = MachinePool::default();
+    let mut second = MachinePool::default();
+    let a = ("a".to_owned(), 1);
+    let b = ("b".to_owned(), 2);
+    let c = ("c".to_owned(), 3);
+    assert!(first.reconcile_attempts(&[a.clone(), b.clone()]));
+    assert!(!first.reconcile_attempts(&[b.clone(), a.clone()]));
+    assert!(second.reconcile_attempts(std::slice::from_ref(&a)));
+    assert!(first.reconcile_attempts(&[b, c]));
+    assert!(!first.accepts("a", 1));
+    assert!(second.accepts("a", 1));
+    assert!(first.accepts("b", 2));
+    assert!(first.reconcile_attempts(&[("b".into(), 4)]));
+    assert!(!first.accepts("b", 2));
+    assert!(first.accepts("b", 4));
+    assert!(first.reconcile_attempts(&[]));
+    assert_eq!(first.state("b"), ConnectionState::Cold);
+    assert!(second.accepts("a", 1));
+}

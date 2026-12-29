@@ -58,7 +58,7 @@ mod card_mark;
 mod card_row;
 mod computer_access;
 mod customize;
-mod device_presence;
+pub(in crate::app) mod device_presence;
 mod device_stack;
 mod devices;
 pub(super) use devices::device_icon;

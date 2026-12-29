@@ -249,8 +249,14 @@ impl Scene<'_> {
             return says("ade.newMachine.creatingBadge", None, false);
         }
         let focused = self.agent.overview.focused_machine() == Some(&m.machine);
-        if focused && self.agent.overview.lookup_failed {
-            return says("native.screen.disconnected", None, false);
+        if focused && let Some(error) = self.agent.overview.lookup_error {
+            use po_client::cloud_access::computers::sandbox::SandboxError;
+            return says(match error {
+                SandboxError::HoursExhausted => "cloud.device.restricted",
+                SandboxError::PlanRequired => "cloud.settings.computer.planRequired",
+                SandboxError::Busy => "cloud.message.workspace-start-conflict",
+                SandboxError::Failed => "native.screen.disconnected",
+            }, None, false);
         }
         let connecting = m.connecting || (focused && self.agent.overview.lookup.is_some());
         let screen = self.cloud.read(cx).screen.read(cx);
@@ -521,6 +527,11 @@ impl Scene<'_> {
             .px(px(spacing.tight))
             .gap(px(spacing.inline))
             .child(caption_title)
+            .when(matches!(m.machine, Machine::Cloud(_)), |row| {
+                row.child(div().id(SharedString::from(format!("overview-status-{}", m.key)))
+                    .flex_none().rounded_full().size(px(visuals::sidebar().led_core))
+                    .bg(m.presence.ink(&t)).aria_label(m.presence.label()).tooltip(tooltip(m.presence.label())))
+            })
             .when_some(status, |row, label| {
                 row.child(
                     div()

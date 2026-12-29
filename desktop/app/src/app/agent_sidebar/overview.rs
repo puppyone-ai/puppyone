@@ -157,6 +157,7 @@ impl AgentSidebar {
                 activities.truncate(3);
                 let last_active = latest.or_else(|| m.entry.as_ref().and_then(|e| e.updated));
                 Computer {
+                    presence: m.presence(s, cx),
                     machine: m.machine,
                     key: m.key,
                     title: m.display_name,

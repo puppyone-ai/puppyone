@@ -77,17 +77,10 @@ impl AgentCore {
                             .map(|s| s.read(cx).library().resolve_computer_identities(ids))
                     },
                     move |id, cx| {
-                        use super::CloudConnectionState;
-                        match weak_launcher.upgrade().map(|l| l.read(cx).cloud_state(id)) {
-                            Some(CloudConnectionState::Live) => ("hosts.catalog.online", true),
-                            Some(CloudConnectionState::Connecting { .. }) => {
-                                ("hosts.sharing.connecting", false)
-                            }
-                            Some(CloudConnectionState::Failed(_)) => {
-                                ("hosts.catalog.offline", false)
-                            }
-                            _ => ("ade.overview.glass.asleep", false),
-                        }
+                        use crate::app::agent_sidebar::device_presence::DevicePresence;
+                        let files = weak_launcher.upgrade().map(|l| l.read(cx).cloud_state(id)).unwrap_or_default();
+                        let status = DevicePresence::cloud(id, files, cx);
+                        (status.key(), status.0 == po_client::application::computers::cloud::Presence::Online)
                     },
                     cx,
                 );

@@ -33,7 +33,7 @@ mod remote;
 mod state;
 mod view;
 pub(in crate::app) use kernel::AgentCore;
-pub(in crate::app) use machine_pool::ConnectionState as CloudConnectionState;
+pub(in crate::app) use machine_pool::{CloudFailure, ConnectionState as CloudConnectionState};
 pub(in crate::app) use new_machine::{NewCloudMachine, NewCloudMachineEvent};
 pub(crate) use place::this_machine_label;
 pub(in crate::app) use state::LauncherSlot;
@@ -646,11 +646,27 @@ impl AgentBenchLauncher {
 
     /// Transitions `project_id`'s Compute Plane into `Connecting` (`Waking`)
     /// without disturbing the active Chat Control Plane or blank launcher.
+    #[cfg(test)]
     pub(crate) fn begin_cloud_compute_wake(&mut self, project_id: &str, cx: &mut Context<Self>) {
         if !self.pool.is_live(project_id) && !self.pool.is_connecting(project_id) {
             self.pool.begin_connect(project_id);
             cx.notify();
         }
+    }
+
+    pub(in crate::app) fn sync_cloud_attempts(&mut self, tasks: &[(String, u64)], cx: &mut Context<Self>) {
+        if self.pool.reconcile_attempts(tasks) {
+            if self.pending_cloud_prompt.as_ref().is_some_and(|p| {
+                !self.pool.is_connecting(&p.project_id) && !self.pool.is_live(&p.project_id)
+            }) {
+                self.pending_cloud_prompt = None;
+            }
+            cx.notify();
+        }
+    }
+
+    pub(in crate::app) fn accepts_cloud_attempt(&self, id: &str, attempt: u64) -> bool {
+        self.pool.accepts(id, attempt)
     }
 
     /// Resets `project_id`'s Compute Plane back to `Cold` (`Sleeping`) and
@@ -663,12 +679,10 @@ impl AgentBenchLauncher {
         }
     }
 
-    /// Marks `project_id` as connecting in `MachinePool` (unless already `Live`)
-    /// and points the active blank launcher tab in ADE View at `project_id` in
+    /// Points the active blank launcher tab in ADE View at `project_id` in
     /// place — zero tab teardown, zero `TextInput` rebuild.
     pub(crate) fn begin_cloud_switch(&mut self, project_id: String, cx: &mut Context<Self>) {
         self.ensure_cloud_chat_plane(&project_id, cx);
-        self.pool.begin_connect(&project_id);
         self.active_cloud_target = Some(project_id.clone());
         if let Some(workbench) = self.workbench.upgrade()
             && workbench.read(cx).is_global_tabs()
@@ -686,10 +700,9 @@ impl AgentBenchLauncher {
         cx.notify();
     }
 
-    /// Marks `project_id` as connecting again and asks the window to retry
+    /// Asks the window to retry
     /// opening the Cloud Machine from an inline pending-card recovery button.
     pub(super) fn request_cloud_retry(&mut self, project_id: String, cx: &mut Context<Self>) {
-        self.pool.begin_connect(&project_id);
         self.active_cloud_target = Some(project_id.clone());
         cx.emit(LauncherEvent::OpenCloudProject { project_id });
         cx.notify();
@@ -699,7 +712,7 @@ impl AgentBenchLauncher {
     pub(crate) fn fail_cloud_prewarm(
         &mut self,
         project_id: &str,
-        reason: String,
+        reason: CloudFailure,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.pool.is_connecting(project_id) {
@@ -710,7 +723,7 @@ impl AgentBenchLauncher {
         true
     }
 
-    fn mark_cloud_failure(&mut self, project_id: &str, reason: String) {
+    fn mark_cloud_failure(&mut self, project_id: &str, reason: CloudFailure) {
         self.pool.mark_failed(project_id, reason);
         // Keep the composer intact, but a later wake must not flush the rejected send.
         if self
@@ -727,7 +740,7 @@ impl AgentBenchLauncher {
     pub(crate) fn fail_cloud_switch(
         &mut self,
         project_id: &str,
-        reason: String,
+        reason: CloudFailure,
         cx: &mut Context<Self>,
     ) {
         self.mark_cloud_failure(project_id, reason);
@@ -745,7 +758,6 @@ impl AgentBenchLauncher {
     /// refused before starting or cancelled). Never tears down already-`Live`
     /// Cloud Machines in `MachinePool`.
     pub(crate) fn clear_pending_cloud(&mut self, cx: &mut Context<Self>) {
-        self.pool.cancel_all_connecting();
         self.pending_cloud_prompt = None;
         if let Some(active) = self.active_cloud_target.clone()
             && !self.pool.is_live(&active)
