@@ -19,6 +19,18 @@ pub(crate) fn phone_shaped(frame: &Frame) -> bool {
     match *frame {}
 }
 
+/// Use the visible screen proportions so the controls stay beside the image
+/// even when the drawer is much wider than the phone.
+pub(crate) fn aspect_ratio(frame: &Frame) -> f32 {
+    #[cfg(target_os = "macos")]
+    {
+        let area = frame.aperture;
+        area.width.max(1) as f32 / area.height.max(1) as f32
+    }
+    #[cfg(not(target_os = "macos"))]
+    match *frame {}
+}
+
 /// A sample phone for tests and captures, which never open the real one.
 #[cfg(any(test, feature = "dev-capture"))]
 pub(crate) struct TestPhone(pub State, pub Option<Frame>);

@@ -146,6 +146,22 @@ fn appearance_opt_in_controls_the_drawer_and_forgets_live_phones(cx: &mut TestAp
     assert!(cx.debug_bounds("iphone-preview").is_none());
 }
 
+fn assert_phone_controls_on_right(cx: &mut VisualTestContext) {
+    let panel = cx.debug_bounds("iphone-panel").unwrap();
+    let preview = cx.debug_bounds("iphone-preview").unwrap();
+    let [home, switcher, search] =
+        ["iphone-home", "iphone-switcher", "iphone-search"].map(|id| cx.debug_bounds(id).unwrap());
+    assert_eq!(preview.top() - panel.top(), px(4.));
+    assert_eq!(panel.bottom() - preview.bottom(), px(4.));
+    assert!(preview.left() >= panel.left() && search.right() <= panel.right());
+    assert!(preview.size.width > px(0.));
+    assert_eq!(home.left() - preview.right(), px(8.));
+    assert!(home.bottom() < switcher.top() && switcher.bottom() < search.top());
+    assert_eq!(home.left(), switcher.left());
+    assert_eq!(search.left(), switcher.left());
+    assert!((switcher.center().y - preview.center().y).abs() <= px(0.5));
+}
+
 #[gpui::test]
 fn opening_the_ready_mirror_preserves_the_workspace(cx: &mut TestAppContext) {
     let (view, cx) = setup_phone(cx, State::Streaming);
@@ -159,14 +175,8 @@ fn opening_the_ready_mirror_preserves_the_workspace(cx: &mut TestAppContext) {
     assert!(drawer_tab_fill(cx, phone).is_some());
     assert!(phone.bottom() <= resources.top() && resources.contains(&screen.center()));
     let preview = cx.debug_bounds("iphone-preview").unwrap();
-    let panel = cx.debug_bounds("iphone-panel").unwrap();
     assert!(screen.bottom() <= preview.top());
-    assert_eq!(preview.top() - panel.top(), px(4.));
-    let controls = cx.debug_bounds("iphone-home").unwrap();
-    assert_eq!(controls.top() - preview.bottom(), px(4.));
-    assert_eq!(panel.bottom() - controls.bottom(), px(4.));
-    assert_eq!(preview.left() - panel.left(), px(8.));
-    assert_eq!(panel.right() - preview.right(), px(8.));
+    assert_phone_controls_on_right(cx);
     for id in [
         "inspector-tab-files",
         "ade-files-nav-back",
@@ -397,6 +407,7 @@ fn narrow_drawer_keeps_device_actions_and_separates_phone_from_file_controls(
     check(cx, "inspector-device-connect");
     system_change(cx, State::Streaming);
     open_picture(cx);
+    assert_phone_controls_on_right(cx);
     check(cx, "inspector-device-iphone");
     click_drawer_control(cx, "inspector-device-computer");
     check(cx, "inspector-device-iphone");
@@ -694,6 +705,7 @@ fn phone_has_its_own_row_and_returns_to_the_same_place_in_two_levels(cx: &mut Te
     click_drawer_control(cx, "computers-panel-add");
     click_drawer_control(cx, "setup-iphone");
     open_picture(cx);
+    assert_phone_controls_on_right(cx);
     assert_tap_reaches_preview(cx);
     click_drawer_control(cx, "computers-panel-back");
     let mac = cx.debug_bounds("computers-panel-tile-local").unwrap();
@@ -792,6 +804,10 @@ fn navigation_uses_the_open_phone_only_and_keeps_the_computer_selected(cx: &mut 
         ..Default::default()
     });
     draw(cx);
+    let reset = cx.debug_bounds("iphone-reset-zoom").unwrap();
+    assert!(reset.left() > screen.right());
+    assert!(reset.top() > cx.debug_bounds("iphone-search").unwrap().bottom());
+    assert_eq!(cx.debug_bounds("iphone-preview"), Some(screen));
     click_drawer_control(cx, "iphone-reset-zoom");
     assert!(cx.debug_bounds("iphone-reset-zoom").is_none());
     for phase in [
@@ -818,7 +834,7 @@ fn navigation_uses_the_open_phone_only_and_keeps_the_computer_selected(cx: &mut 
         ("iphone-search", Navigation::Search),
     ] {
         let button = cx.debug_bounds(id).unwrap();
-        assert!(button.top() >= screen.bottom());
+        assert!(button.left() > screen.right());
         click_drawer_control(cx, id);
         cx.update(|_, cx| {
             assert_eq!(

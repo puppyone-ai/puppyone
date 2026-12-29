@@ -247,17 +247,16 @@ impl Preview {
         use iphone::Navigation::{Home, Search, Switcher};
         let dims = theme::visuals::drawer();
         let color = cx.palette().muted;
-        let mut row = h_flex()
-            .w_full()
+        let mut buttons = v_flex()
+            .items_center()
             .flex_none()
-            .justify_center()
             .gap(px(theme::visuals::spacing().normal));
         for (id, icon, label, action) in [
             ("iphone-home", "house", "ade.iphone.home", Home),
             ("iphone-switcher", "layers", "ade.iphone.switcher", Switcher),
             ("iphone-search", "search", "ade.iphone.search", Search),
         ] {
-            row = row.child(
+            buttons = buttons.child(
                 IconButton::new(
                     id,
                     Icon::new(icon)
@@ -276,23 +275,24 @@ impl Preview {
                 })),
             );
         }
-        row.when(self.pointer.zoomed(), |row| {
-            row.child(
-                IconButton::new(
-                    "iphone-reset-zoom",
-                    Icon::new("minimize-2").with_size(px(dims.controls.icon)),
+        buttons
+            .when(self.pointer.zoomed(), |buttons| {
+                buttons.child(
+                    IconButton::new(
+                        "iphone-reset-zoom",
+                        Icon::new("minimize-2").with_size(px(dims.controls.icon)),
+                    )
+                    .debug_selector(|| "iphone-reset-zoom".into())
+                    .small()
+                    .color(color)
+                    .label(tr("ade.iphone.fit"))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.pointer.reset_zoom();
+                        cx.notify();
+                    })),
                 )
-                .debug_selector(|| "iphone-reset-zoom".into())
-                .small()
-                .color(color)
-                .label(tr("ade.iphone.fit"))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.pointer.reset_zoom();
-                    cx.notify();
-                })),
-            )
-        })
-        .into_any_element()
+            })
+            .into_any_element()
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) -> Option<u64> {
@@ -437,77 +437,84 @@ impl Render for Preview {
             } else {
                 self.input_issue
             };
+            let preview = div()
+                .id("iphone-preview")
+                .debug_selector(|| "iphone-preview".into())
+                .flex_initial()
+                .min_w_0()
+                .h_full()
+                .aspect_ratio(iphone::aspect_ratio(frame))
+                .overflow_hidden()
+                .when(issue.is_none(), |d| d.cursor(theme::clickable_cursor()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                        if s.accepts_input() && s.pointer.down(e.position, e.click_count) {
+                            cx.stop_propagation();
+                        }
+                    }),
+                )
+                .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
+                    let cmd = if e.pressed_button == Some(MouseButton::Left) {
+                        s.pointer.motion(e.position)
+                    } else {
+                        s.pointer.up(None)
+                    };
+                    s.dispatch(cmd, cx);
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|s, e: &MouseUpEvent, _, cx| {
+                        let cmd = s.pointer.up(Some(e.position));
+                        s.dispatch(cmd, cx);
+                    }),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|s, _, _, cx| {
+                        let cmd = s.pointer.up(None);
+                        s.dispatch(cmd, cx);
+                    }),
+                )
+                .on_pinch(cx.listener(|s, e: &PinchEvent, _, cx| {
+                    if s.accepts_input() && s.pointer.pinch(e) {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
+                    if !s.accepts_input() {
+                        return;
+                    }
+                    let cmd = s.pointer.scroll(e);
+                    s.dispatch(cmd, cx);
+                }))
+                .child(iphone::surface(frame, &self.pointer, t.auxiliary()));
             return column
                 .px(px(spacing.normal))
                 .py(px(spacing.tight))
                 .gap(px(spacing.tight))
                 .child(
-                    div()
-                        .id("iphone-preview")
-                        .debug_selector(|| "iphone-preview".into())
+                    h_flex()
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .overflow_hidden()
-                        .when(issue.is_none(), |d| d.cursor(theme::clickable_cursor()))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                                if s.accepts_input() && s.pointer.down(e.position, e.click_count) {
-                                    cx.stop_propagation();
-                                }
-                            }),
-                        )
-                        .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, _, cx| {
-                            let cmd = if e.pressed_button == Some(MouseButton::Left) {
-                                s.pointer.motion(e.position)
-                            } else {
-                                s.pointer.up(None)
-                            };
-                            s.dispatch(cmd, cx);
-                        }))
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|s, e: &MouseUpEvent, _, cx| {
-                                let cmd = s.pointer.up(Some(e.position));
-                                s.dispatch(cmd, cx);
-                            }),
-                        )
-                        .on_mouse_up_out(
-                            MouseButton::Left,
-                            cx.listener(|s, _, _, cx| {
-                                let cmd = s.pointer.up(None);
-                                s.dispatch(cmd, cx);
-                            }),
-                        )
-                        .on_pinch(cx.listener(|s, e: &PinchEvent, _, cx| {
-                            if s.accepts_input() && s.pointer.pinch(e) {
-                                cx.stop_propagation();
-                                cx.notify();
-                            }
-                        }))
-                        .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
-                            if !s.accepts_input() {
-                                return;
-                            }
-                            let cmd = s.pointer.scroll(e);
-                            s.dispatch(cmd, cx);
-                        }))
-                        .child(iphone::surface(frame, &self.pointer, t.auxiliary())),
+                        .items_center()
+                        .justify_center()
+                        .gap(px(spacing.normal))
+                        .child(preview)
+                        .when(issue.is_none(), |d| d.child(self.navigation(cx))),
                 )
-                .when(issue.is_none(), |d| {
-                    d.child(self.navigation(cx))
-                        .when(self.navigation_unavailable, |d| {
-                            d.child(
-                                Button::new("iphone-navigation-fallback")
-                                    .label(tr("ade.iphone.showMirror"))
-                                    .on_click(cx.listener(|s, _, _, _| {
-                                        if let Some(cap) = &s.capture {
-                                            cap.show_mirror();
-                                        }
-                                    })),
-                            )
-                        })
+                .when(issue.is_none() && self.navigation_unavailable, |d| {
+                    d.child(
+                        Button::new("iphone-navigation-fallback")
+                            .label(tr("ade.iphone.showMirror"))
+                            .on_click(cx.listener(|s, _, _, _| {
+                                if let Some(cap) = &s.capture {
+                                    cap.show_mirror();
+                                }
+                            })),
+                    )
                 })
                 .when_some(issue, |d, issue| {
                     let permission = issue == iphone::Delivery::Permission;
