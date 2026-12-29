@@ -62,6 +62,9 @@ impl CloudGateway {
                 _ => return Err(UNAVAILABLE.into()),
             },
         };
+        if path.ends_with("/attachments") && method != Method::POST {
+            return Err(UNAVAILABLE.into());
+        }
         self.delegate(ApiRequest {
             idempotency_key: None,
             method,

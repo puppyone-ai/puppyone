@@ -5,6 +5,7 @@
 //! sharing after the App quits. The App lends it the signed-in person only
 //! for the Cloud calls that need one ([`Person`]); that credential never
 //! enters the Server.
+mod attached_devices;
 mod device_exec;
 mod folders;
 mod screen_access;
@@ -1350,6 +1351,7 @@ impl ServerService {
                     | "status"
                     | "ensurePresence"
                     | "reconnect"
+                    | "changeAttachment"
                     | "rotateDeviceKey"
                     | "identityExisting"
                     | "setDeviceExec"
@@ -1397,6 +1399,7 @@ impl ServerService {
             "reconnect" => self.reconnect(&text("accountId"), &text("generation"), &text("name")),
             "rotateDeviceKey" => self.rotate_device_key(&text("deviceId")),
             "identityExisting" => value(self.identity_existing(&text("accountId"))),
+            "changeAttachment" => self.change_attachment(params),
             "identityRegister" => value(self.identity_register(&text("name"), &text("platform"))),
             method if method.starts_with("registry") => {
                 self.modules.files.ok_or(SHARING_UNAVAILABLE)?;

@@ -264,7 +264,7 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices",
       "sources": [
-        "server/runtime/src/service.rs:59"
+        "server/runtime/src/service.rs:60"
       ]
     },
     {
@@ -275,17 +275,24 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/v1/hosts/devices/{param}/attachments",
+      "sources": [
+        "server/runtime/src/service/attached_devices.rs:43"
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:332"
+        "client/src/cloud_access/computers/mod.rs:351"
       ]
     },
     {
       "method": "GET",
       "path": "/api/v1/hosts/devices/{param}/chat-history/sessions/{param}/events",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:358"
+        "client/src/cloud_access/computers/mod.rs:377"
       ]
     },
     {
@@ -369,15 +376,15 @@
       "method": "POST",
       "path": "/api/v1/hosts/devices/{param}/folders",
       "sources": [
-        "server/runtime/src/service.rs:1032",
-        "server/runtime/src/service.rs:1141"
+        "server/runtime/src/service.rs:1033",
+        "server/runtime/src/service.rs:1142"
       ]
     },
     {
       "method": "DELETE",
       "path": "/api/v1/hosts/devices/{param}/folders/{param}",
       "sources": [
-        "server/runtime/src/service.rs:1223"
+        "server/runtime/src/service.rs:1224"
       ]
     },
     {
@@ -571,7 +578,7 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/agent-compute/catalog",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:285"
+        "client/src/cloud_access/computers/mod.rs:304"
       ]
     },
     {
@@ -664,7 +671,7 @@
       "sources": [
         "client/src/cloud_access/chat_apps.rs:443",
         "client/src/cloud_access/chat_apps.rs:447",
-        "client/src/cloud_access/computers/mod.rs:216"
+        "client/src/cloud_access/computers/mod.rs:222"
       ]
     },
     {
@@ -783,14 +790,14 @@
       "method": "GET",
       "path": "/api/v1/projects/{param}/workbench/personal-agent",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:247"
+        "client/src/cloud_access/computers/mod.rs:253"
       ]
     },
     {
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/personal-agent/open",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:264"
+        "client/src/cloud_access/computers/mod.rs:283"
       ]
     },
     {
@@ -805,7 +812,7 @@
       "method": "POST",
       "path": "/api/v1/projects/{param}/workbench/screen/session",
       "sources": [
-        "client/src/cloud_access/computers/sandbox.rs:432"
+        "client/src/cloud_access/computers/sandbox.rs:439"
       ]
     }
   ],
@@ -814,7 +821,7 @@
       "method": "PUT",
       "path": "/api/v1/hosts/mobile-push",
       "sources": [
-        "client/src/cloud_access/computers/mod.rs:203"
+        "client/src/cloud_access/computers/mod.rs:209"
       ]
     },
     {
