@@ -190,7 +190,7 @@ impl AgentSidebar {
                     // The same signal as the computer's dot in the sidebar.
                     waiting: waiting || m.summary.waiting > 0,
                     activities,
-                    last_active: model::format_compact_time(last_active),
+                    last_active,
                 }
             })
             .collect()

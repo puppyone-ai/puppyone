@@ -5,7 +5,7 @@
 //! One page keeps a large picture of one device above small ones of the others.
 //! Two levels start with all of them and go inside one.
 use super::device_wall::phone_picture;
-use super::grid::activate;
+use super::grid::{activate, under_way};
 use super::wall::WallGrid;
 use super::*;
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
         flags,
         settings::{ComputersPanel, Page},
     },
-    ui::components::{Button, ButtonVariant, MenuItem, MenuVariant, PopoverMenu},
+    ui::components::{Button, ButtonVariant, MenuItem, MenuVariant, PopoverMenu, Spinner},
 };
 use gpui_kit::component::Sizable as _;
 
@@ -334,15 +334,18 @@ impl Scene<'_> {
                             .on_click(activate(cx, |s, _, w, cx| s.widen_computer(true, w, cx)))
                     }),
             )
-            .child(self.status_line(m, cx))
+            .child(self.status_line(m, wide && self.monitor_ready(m, cx), cx))
             .into_any_element()
     }
 
     /// What happens on the computer in view, and the one thing to do about it.
-    fn status_line(&self, m: &Computer, cx: &Context<Shell>) -> AnyElement {
+    /// `monitor` stands above it and already says that it connects.
+    fn status_line(&self, m: &Computer, monitor: bool, cx: &Context<Shell>) -> AnyElement {
         let t = cx.palette();
         let space = visuals::spacing();
-        let state = self.device_state(m, cx);
+        let state = self
+            .device_state(m, cx)
+            .filter(|state| !(monitor && under_way(state)));
         let busy = m
             .activities
             .iter()
@@ -353,7 +356,12 @@ impl Scene<'_> {
         let text: SharedString = match (busy, state) {
             (Some(a), _) => a.title.clone(),
             (None, Some(state)) => tr(state).into(),
-            (None, None) => match &m.last_active {
+            // "Idle · Now" would say nothing under a live picture.
+            (None, None) => match self
+                .last_used(m, cx)
+                .filter(|at_ms| crate::clock::now_ms() - at_ms >= 60_000)
+                .and_then(AgentSidebar::compact_time)
+            {
                 Some(when) => format!("{} · {when}", tr("ade.computers.idle")).into(),
                 None => tr("ade.computers.idle").into(),
             },
@@ -401,7 +409,21 @@ impl Scene<'_> {
                 t.muted
             })
             .children(busy.map(|a| AgentSidebar::overview_glyph(a.icon.as_deref(), &t)))
-            .child(div().flex_1().min_w_0().truncate().child(text))
+            .when(busy.is_none() && state.is_some_and(under_way), |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "computers-panel-turning".into())
+                        .child(Spinner::new("computers-panel-turning", t.divider, t.muted)),
+                )
+            })
+            .child(
+                div()
+                    .debug_selector(|| format!("computers-panel-says-{text}"))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(text.clone()),
+            )
             .children(action)
             .into_any_element()
     }

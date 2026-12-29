@@ -1791,6 +1791,15 @@ impl MachineScreen {
         self.show(cx);
     }
 
+    /// The screen in view stays on its way.
+    #[cfg(feature = "dev-capture")]
+    pub fn connecting_for_lab(&mut self, cx: &mut Context<Self>) {
+        self.session_task = None;
+        self.failure = None;
+        self.phase = StreamPhase::Connecting;
+        cx.notify();
+    }
+
     /// A still picture stands in for the stream of `target`.
     #[cfg(feature = "dev-capture")]
     pub fn show_for_lab(

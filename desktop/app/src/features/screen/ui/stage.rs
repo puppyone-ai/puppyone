@@ -13,7 +13,7 @@ use crate::{
     },
     localization::{t as tr, tf},
     theme::{self, metric},
-    ui::components::Icon,
+    ui::components::{Icon, Spinner},
 };
 use gpui::{prelude::*, *};
 use gpui_kit::{base::h_flex, component::Sizable as _};
@@ -274,10 +274,9 @@ impl MachineScreen {
                 )),
             ));
         } else if local_starting {
-            live_viewport = live_viewport.child(monitor_notice(
+            live_viewport = live_viewport.child(monitor_busy(
                 "local-screen-starting-surface",
                 tr("onboarding.computerMode.screen.provisioningNote").into(),
-                None,
             ));
         } else if machine_asleep {
             let wake = entity.clone();
@@ -410,10 +409,9 @@ impl MachineScreen {
                     ),
             );
         } else {
-            live_viewport = live_viewport.child(monitor_notice(
+            live_viewport = live_viewport.child(monitor_busy(
                 "cloud-screen-connecting",
                 tr("puppytwo.inspector.connectingThisComputer").into(),
-                None,
             ));
         }
 
@@ -578,6 +576,8 @@ impl MachineScreen {
                             .h(px(30.))
                             .px(px(visuals::spacing().section))
                             .text_size(px(ty.meta))
+                            .gap(px(visuals::spacing().normal))
+                            .child(turning(theme::screen_overlay_ink()))
                             .child(tr("puppytwo.inspector.connectingThisComputer")),
                     )
                     .into_any_element(),
@@ -669,14 +669,43 @@ impl MachineScreen {
     }
 }
 
-/// Centered quiet status message (+ optional action button) rendered inside
-/// the dark monitor glass when the screen is off, asleep, connecting, or disconnected.
-fn monitor_notice(
-    id: &'static str,
-    message: SharedString,
-    action: Option<StageAction>,
-) -> AnyElement {
-    let mut inner = div()
+/// What the glass says while something is under way. The ring turns, so that
+/// waiting never looks like a computer that hangs.
+fn monitor_busy(id: &'static str, message: SharedString) -> AnyElement {
+    monitor_glass(id)
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(visuals::spacing().normal))
+                .child(turning(theme::screen_caption()))
+                .child(monitor_words(message)),
+        )
+        .into_any_element()
+}
+
+fn turning(ink: Rgba) -> Div {
+    div()
+        .flex_none()
+        .debug_selector(|| "cloud-screen-turning".into())
+        .child(Spinner::new(
+            "cloud-screen-turning",
+            theme::screen_overlay_border(),
+            ink,
+        ))
+}
+
+fn monitor_words(message: SharedString) -> Div {
+    div()
+        .max_w(px(300.))
+        .text_size(px(visuals::labels().tag))
+        .line_height(relative(1.45))
+        .text_color(theme::screen_caption())
+        .text_center()
+        .child(message)
+}
+
+fn monitor_glass(id: &'static str) -> Stateful<Div> {
+    div()
         .id(id)
         .debug_selector(move || id.to_string())
         .absolute()
@@ -687,15 +716,16 @@ fn monitor_notice(
         .gap(px(visuals::spacing().section))
         .items_center()
         .justify_center()
-        .child(
-            div()
-                .max_w(px(300.))
-                .text_size(px(visuals::labels().tag))
-                .line_height(relative(1.45))
-                .text_color(theme::screen_caption())
-                .text_center()
-                .child(message),
-        );
+}
+
+/// Centered quiet status message (+ optional action button) rendered inside
+/// the dark monitor glass when the screen is off, asleep, or disconnected.
+fn monitor_notice(
+    id: &'static str,
+    message: SharedString,
+    action: Option<StageAction>,
+) -> AnyElement {
+    let mut inner = monitor_glass(id).child(monitor_words(message));
     if let Some((btn_id, btn_label, disabled, on_click)) = action {
         inner = inner.child(
             div()

@@ -916,6 +916,52 @@ fn a_device_nobody_looked_at_shows_its_plate_until_its_own_picture(cx: &mut Test
     }
 }
 
+/// Its chats are from October; its screen was looked at three hours ago.
+#[gpui::test]
+fn looking_at_a_computer_counts_as_being_there(cx: &mut TestAppContext) {
+    let (view, cx) = computers(cx);
+    change(&view, cx, |p| {
+        p.experimental.computers_panel = ComputersPanel::TwoLevels
+    });
+    cx.simulate_resize(size(px(1440.), px(2000.)));
+    click(cx, "toggle-right-sidebar");
+    let recent = "computers-panel-tile-project-3-time-3h ago";
+    assert!(!has(cx, recent));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(32, 20)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let looked = |view: &Entity<Shell>, cx: &mut VisualTestContext| {
+        view.update(cx, |s, cx| {
+            let screen = s.cloud.read(cx).screen.clone();
+            screen.update(cx, |s, cx| s.lab_last(cloud(3), png.get_ref(), cx));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    looked(&view, cx);
+    for look_ in LOOKS {
+        change(&view, cx, move |p| p.experimental.device_wall = look_);
+        assert!(has(cx, recent), "{look_:?}");
+    }
+    // The line below its large picture: a ring while it connects, then the
+    // same time as on the tile.
+    click(cx, "computers-panel-tile-project-3");
+    let launcher = view.read_with(cx, |s, _| s.agent.launcher.clone());
+    launcher.update(cx, |l, cx| {
+        l.sync_cloud_attempts(&[("project-3".to_owned(), 1)], cx)
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(has(cx, "computers-panel-says-Connecting…"));
+    assert!(has(cx, "computers-panel-turning"));
+    launcher.update(cx, |l, cx| l.sync_cloud_attempts(&[], cx));
+    looked(&view, cx);
+    draw(cx);
+    assert!(has(cx, "computers-panel-says-Idle · 3h ago"));
+    assert!(!has(cx, "computers-panel-turning"));
+}
+
 #[gpui::test]
 fn alone_this_computer_shows_what_else_could_be_there(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);

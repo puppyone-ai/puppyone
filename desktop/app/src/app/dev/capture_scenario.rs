@@ -1544,6 +1544,10 @@ impl Shell {
                         .update(cx, |s, cx| s.look_at_files(machine.clone(), cx));
                 }
             }
+            "connecting" => {
+                let screen = self.cloud.read(cx).screen.clone();
+                screen.update(cx, |s, cx| s.connecting_for_lab(cx));
+            }
             "add" => self.add_device(window, cx),
             "phone-control" | "phone-screen" | "phone-restart" | "phone-lost" => {
                 use crate::platform::iphone::{Permissions, State, TestGrants, TestPhone};

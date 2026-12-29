@@ -158,6 +158,17 @@ impl Scene<'_> {
     /// The selected computer: with `live`, its monitor as soon as it is
     /// connected, otherwise a picture and what can be done about it. `plate`
     /// shows the computer's mark in place of a dark glass.
+    /// Whether the monitor itself can stand here. It says its own state.
+    pub(super) fn monitor_ready(&self, m: &Computer, cx: &App) -> bool {
+        let screen = self.cloud.read(cx).screen.read(cx);
+        screen.bound_machine().as_ref() == Some(&m.machine)
+            && screen.home_monitor_ready(cx)
+            && self.agent.overview.lookup_error.is_none()
+            && self.agent.overview.lookup.is_none()
+            && !m.offline
+            && !m.creating
+    }
+
     pub(super) fn monitor_stage(
         &self,
         m: &Computer,
@@ -170,12 +181,7 @@ impl Scene<'_> {
         let monitor = &self.cloud.read(cx).screen;
         let screen = monitor.read(cx);
         let bound = screen.bound_machine().as_ref() == Some(target);
-        let ready = bound
-            && screen.home_monitor_ready(cx)
-            && self.agent.overview.lookup_error.is_none()
-            && self.agent.overview.lookup.is_none()
-            && !m.offline
-            && !m.creating;
+        let ready = self.monitor_ready(m, cx);
         let mounted = live && ready;
         let picture = if mounted {
             monitor.clone().into_any_element()

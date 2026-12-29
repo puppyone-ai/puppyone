@@ -214,7 +214,6 @@ struct Caption {
 /// The computer's own screen, or the best there is instead.
 struct Picture {
     element: Div,
-    seen_at_ms: Option<i64>,
     /// Whatever a screen shows can be bright; our own plates never are.
     bright: bool,
 }
@@ -365,7 +364,7 @@ impl Scene<'_> {
         } else {
             Vec::new()
         };
-        let caption = self.computer_caption(m, state, picture.seen_at_ms, cx);
+        let caption = self.computer_caption(m, state, cx);
         let machine = m.machine.clone();
         self.cell(
             look,
@@ -398,7 +397,7 @@ impl Scene<'_> {
         let away = m.offline || state == Some(ASLEEP) || (state.is_some() && state == m.away);
         let screen = self.cloud.read(cx).screen.read(cx);
         if !m.creating
-            && let Some((screen, seen_at_ms)) = screen.last_picture(&m.machine, radius, away, cx)
+            && let Some((screen, _)) = screen.last_picture(&m.machine, radius, away, cx)
         {
             return Picture {
                 element: div()
@@ -412,7 +411,6 @@ impl Scene<'_> {
                             .when(away, |d| d.opacity(DIM))
                             .child(screen.size_full()),
                     ),
-                seen_at_ms,
                 bright: true,
             };
         }
@@ -429,7 +427,6 @@ impl Scene<'_> {
                 .child(
                     backdrop::computer(m, width, words, away).when(away, |d| d.opacity(DIM)),
                 ),
-            seen_at_ms: None,
             bright: false,
         }
     }
@@ -438,14 +435,12 @@ impl Scene<'_> {
         &self,
         m: &Computer,
         state: Option<&'static str>,
-        seen_at_ms: Option<i64>,
         cx: &Context<Shell>,
     ) -> Caption {
         use po_client::application::computers::cloud::Presence;
         let time = || {
-            m.last_active
-                .clone()
-                .or_else(|| seen_at_ms.and_then(AgentSidebar::compact_time))
+            self.last_used(m, cx)
+                .and_then(AgentSidebar::compact_time)
                 .map_or(End::Nothing, |time| End::Time(time.into()))
         };
         let marked = |mark| m.activities.iter().find(|a| a.mark == Some(mark));
@@ -667,6 +662,7 @@ impl Scene<'_> {
             End::Nothing => None,
             End::Time(time) => Some(
                 div()
+                    .debug_selector(|| format!("{id}-time-{time}"))
                     .flex_none()
                     .text_size(px(ty.meta))
                     .text_color(inks.note)

@@ -1,7 +1,7 @@
 //! The opt-in home is a destination, not a second workbench. Only the
 //! existing drawer can request a stream. Cards use its already available
 //! picture or a plate with the system's mark.
-use super::grid::{GlassView, activate, glass, stamp};
+use super::grid::{GlassView, activate, glass, stamp, under_way};
 use super::*;
 use crate::app::agent_sidebar::device_icon;
 use crate::features::{flags, settings::Page};
@@ -18,8 +18,9 @@ impl Scene<'_> {
             return glass(view);
         }
         let status = Self::state_words(m, &view).filter(|_| words);
-        backdrop::computer(m, width, 0., false)
-            .when_some(status, |d, label| d.child(stamp(tr(label).into())))
+        backdrop::computer(m, width, 0., false).when_some(status, |d, state| {
+            d.child(stamp(tr(state).into(), under_way(state)))
+        })
     }
 
     /// Why a computer has nothing to show, when that is worth a word.

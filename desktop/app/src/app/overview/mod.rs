@@ -79,7 +79,7 @@ pub(super) struct Computer {
     pub activities: Vec<Activity>,
     /// When it last worked, beside an idle computer's name. For one that is
     /// offline, when it was last online.
-    pub last_active: Option<String>,
+    pub last_active: Option<i64>,
 }
 
 /// Elements produced by Home (`Overview`) for the current ADE frame.

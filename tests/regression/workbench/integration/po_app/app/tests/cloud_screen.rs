@@ -627,6 +627,7 @@ fn live_rfb_stream_auto_reconnects_three_times_recovers_on_retry_and_closes_on_f
         &|s, cx| !paused.is_empty() && !s.cloud.read(cx).screen.read(cx).has_live_frame(),
     );
     assert!(cx.debug_bounds("cloud-screen-reconnecting").is_some());
+    assert!(cx.debug_bounds("cloud-screen-turning").is_some());
     assert!(cx.debug_bounds("cloud-screen-connecting").is_none());
     assert!(cx.debug_bounds("cloud-screen-take-control").is_none());
     view.read_with(cx, |s, cx| {
@@ -639,6 +640,7 @@ fn live_rfb_stream_auto_reconnects_three_times_recovers_on_retry_and_closes_on_f
     });
     assert_eq!(tickets_minted.load(Ordering::Acquire), 4);
     assert!(cx.debug_bounds("cloud-screen-reconnecting").is_none());
+    assert!(cx.debug_bounds("cloud-screen-turning").is_none());
     {
         let protos = seen_protocols.lock().unwrap();
         assert_eq!(protos.len(), 4);
@@ -2058,6 +2060,10 @@ fn ade_screen_tab_mounts_monitor_stage_immediately_while_cloud_connecting(cx: &m
     assert!(
         cx.debug_bounds("cloud-screen-connecting").is_some(),
         "screen glass must display Connecting to this computer"
+    );
+    assert!(
+        cx.debug_bounds("cloud-screen-turning").is_some(),
+        "a still sentence looks like a computer that hangs"
     );
     assert!(
         cx.debug_bounds("cloud-screen-toolbar").is_some(),

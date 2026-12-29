@@ -6,12 +6,15 @@ use crate::{
     theme,
     ui::{
         appearance::ActiveAppearance,
-        components::{Button, ButtonVariant, Icon},
+        components::{Button, ButtonVariant, Icon, Spinner},
     },
 };
 use po_client::cloud_access::computers::sandbox::SandboxError;
 use gpui::{prelude::*, *};
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::{
+    base::h_flex,
+    component::{Disableable as _, Sizable as _},
+};
 
 impl ContextDrawer {
     /// whose desktop screen has not been activated yet. Clicking "Activate Screen"
@@ -72,14 +75,20 @@ impl ContextDrawer {
                     .color(t.muted),
             )
             .into_any_element();
-        let heading = div()
+        let heading = h_flex()
+            .items_center()
+            .justify_center()
+            .gap(px(visuals::spacing().normal))
             .max_w(px(drawer_metrics.widths.message))
             .text_center()
             .text_size(px(ty.right.content))
             .line_height(px(ty.right.control_line_height))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(t.text)
-            .child(title)
+            .when(activating || !has_target, |d| {
+                d.child(Spinner::new("inspector-screen-turning", t.divider, t.muted))
+            })
+            .child(div().min_w_0().child(title))
             .into_any_element();
         let body = div()
             .max_w(px(drawer_metrics.widths.screen_detail))
