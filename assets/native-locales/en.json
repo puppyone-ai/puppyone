@@ -1342,6 +1342,7 @@
   "puppytwo.sidebar.expandChats": "Expand chats",
   "puppytwo.sidebar.foldChats": "Collapse chats",
   "ade.overview.title": "All computers",
+  "ade.overview.devices": "All devices",
   "ade.overview.current": "Current",
   "ade.overview.count": "Computers · {count}",
   "ade.overview.hint": "Hold {key} and press S to switch computers",

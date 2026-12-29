@@ -24,6 +24,17 @@ pub(in crate::app) struct PanelHeader {
     pub end: Vec<AnyElement>,
 }
 
+impl PanelHeader {
+    pub(in crate::app) fn overview_title(has_phone: bool) -> String {
+        crate::localization::t(if has_phone {
+            "ade.overview.devices"
+        } else {
+            "ade.overview.title"
+        })
+        .to_owned()
+    }
+}
+
 impl ContextDrawer {
     pub(in crate::app::right_sidebar) fn set_panel(
         &mut self,

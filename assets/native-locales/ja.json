@@ -1342,6 +1342,7 @@
   "puppytwo.sidebar.expandChats": "チャットを展開",
   "puppytwo.sidebar.foldChats": "チャットを折りたたむ",
   "ade.overview.title": "すべてのコンピュータ",
+  "ade.overview.devices": "すべてのデバイス",
   "ade.overview.current": "現在",
   "ade.overview.count": "コンピュータ {count} 台",
   "ade.overview.hint": "{key} を押しながら S でコンピュータを切り替え",

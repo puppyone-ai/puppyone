@@ -507,6 +507,54 @@ fn a_phone_is_one_of_the_devices_on_the_right_side(cx: &mut TestAppContext) {
     assert_local(&view, cx, false);
 }
 
+fn assert_phone_below_cloud_computers(cx: &mut VisualTestContext) {
+    let phone = cx.debug_bounds("computers-panel-phone").unwrap();
+    let others = [
+        "computers-panel-tile-project-1",
+        "computers-panel-tile-project-2",
+        "computers-panel-tile-project-3",
+        "computers-panel-tile-project-4",
+        "computers-panel-tile-project-5",
+        "computers-panel-tile-project-6",
+    ]
+    .map(|id| cx.debug_bounds(id).unwrap());
+    assert_eq!(
+        phone.left(),
+        others.iter().map(|tile| tile.left()).min().unwrap()
+    );
+    for tile in others {
+        assert_eq!(phone.size, tile.size);
+        assert!(phone.top() > tile.bottom());
+    }
+    assert!(cx.debug_bounds("computers-panel-add").unwrap().top() > phone.bottom());
+}
+
+#[gpui::test]
+fn one_page_keeps_the_phone_below_the_other_computers(cx: &mut TestAppContext) {
+    let (view, cx) = super::sidebar_computers::seven_computers(cx);
+    cx.update(|_, cx| cx.set_global(sample(State::Streaming)));
+    set_mirroring(&view, cx, true);
+    cx.simulate_resize(size(px(1440.), px(1500.)));
+    cx.run_until_parked();
+    command(&view, cx, Command::ToggleRightSidebar);
+    draw(cx);
+    let before = cx.debug_bounds("computers-panel-tile-project-1").unwrap();
+    click_drawer_control(cx, "computers-panel-add");
+    click_drawer_control(cx, "setup-iphone");
+    open_picture(cx);
+    assert!(cx.debug_bounds("computers-panel-phone").is_none());
+    click_drawer_control(cx, "computers-panel-tile-local");
+    assert_phone_below_cloud_computers(cx);
+    set_mirroring(&view, cx, false);
+    assert!(cx.debug_bounds("computers-panel-phone").is_none());
+    assert_eq!(
+        cx.debug_bounds("computers-panel-tile-project-1")
+            .unwrap()
+            .size,
+        before.size
+    );
+}
+
 #[gpui::test]
 fn control_is_visible_before_the_first_gesture_and_clears_on_grant(cx: &mut TestAppContext) {
     use crate::platform::iphone::{Permissions, TestGrants};
@@ -622,7 +670,7 @@ fn restart_restores_the_wizard_and_busy_windows_can_retry(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn phone_on_the_mac_opens_its_own_picture_in_two_levels(cx: &mut TestAppContext) {
+fn phone_has_its_own_row_and_returns_to_the_same_place_in_two_levels(cx: &mut TestAppContext) {
     use crate::features::settings::ComputersPanel;
     let (view, cx) = super::sidebar_computers::seven_computers(cx);
     cx.update(|_, cx| cx.set_global(sample(State::Streaming)));
@@ -637,10 +685,12 @@ fn phone_on_the_mac_opens_its_own_picture_in_two_levels(cx: &mut TestAppContext)
             )
         })
     });
-    cx.simulate_resize(size(px(1440.), px(1050.)));
+    cx.simulate_resize(size(px(1440.), px(1500.)));
     cx.run_until_parked();
     command(&view, cx, Command::ToggleRightSidebar);
     draw(cx);
+    let original = cx.debug_bounds("computers-panel-tile-local").unwrap();
+    assert!(cx.debug_bounds("computers-panel-phone").is_none());
     click_drawer_control(cx, "computers-panel-add");
     click_drawer_control(cx, "setup-iphone");
     open_picture(cx);
@@ -648,7 +698,31 @@ fn phone_on_the_mac_opens_its_own_picture_in_two_levels(cx: &mut TestAppContext)
     click_drawer_control(cx, "computers-panel-back");
     let mac = cx.debug_bounds("computers-panel-tile-local").unwrap();
     let phone = cx.debug_bounds("computers-panel-phone").unwrap();
-    assert!(mac.contains(&phone.center()));
+    assert_eq!(
+        mac, original,
+        "adding a phone must not resize or move computers"
+    );
+    assert_eq!(phone.left(), mac.left());
+    assert_eq!(phone.size, mac.size);
+    assert!(phone.top() > mac.bottom());
+    assert_phone_below_cloud_computers(cx);
+
+    // In a short window the phone may be below the fold. Back should not
+    // reset the wall to the first computer.
+    cx.simulate_resize(size(px(1180.), px(535.)));
+    cx.run_until_parked();
+    draw(cx);
+    let wall = cx.debug_bounds("computers-panel-wall").unwrap();
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: wall.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let scrolled = cx.debug_bounds("computers-panel-phone").unwrap();
+    assert!(wall.contains(&scrolled.center()));
+    assert!(cx.debug_bounds("computers-panel-add").unwrap().bottom() <= wall.bottom());
     click_drawer_control(cx, "computers-panel-phone");
     assert!(
         cx.debug_bounds("iphone-preview").is_some(),
@@ -657,6 +731,14 @@ fn phone_on_the_mac_opens_its_own_picture_in_two_levels(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("inspector-tab-files").is_none());
     assert_tap_reaches_preview(cx);
     click_drawer_control(cx, "computers-panel-back");
+    assert_eq!(cx.debug_bounds("computers-panel-phone"), Some(scrolled));
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: scrolled.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(2000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    draw(cx);
     click_drawer_control(cx, "computers-panel-tile-local");
     assert!(cx.debug_bounds("inspector-tab-files").is_some());
 }

@@ -1342,6 +1342,7 @@
   "puppytwo.sidebar.expandChats": "Expandir chats",
   "puppytwo.sidebar.foldChats": "Recolher chats",
   "ade.overview.title": "Todos os computadores",
+  "ade.overview.devices": "Todos os dispositivos",
   "ade.overview.current": "Atual",
   "ade.overview.count": "Computadores · {count}",
   "ade.overview.hint": "Segure {key} e pressione S para trocar de computador",

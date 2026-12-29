@@ -137,6 +137,8 @@ pub(super) struct Overview {
     lookup_failed: bool,
     pub cycling: bool,
     scroll: ScrollHandle,
+    // Keep the drawer's position when a device replaces the wall, independent of Home.
+    panel_scroll: ScrollHandle,
     reveal: bool,
     columns: usize,
     tiles: Rc<RefCell<HashMap<Machine, Rect>>>,

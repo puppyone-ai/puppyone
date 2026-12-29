@@ -649,7 +649,7 @@ impl ContextDrawer {
                     super::panel_button(
                         "computers-panel-back",
                         "chevron-left",
-                        tr("ade.overview.title").to_owned(),
+                        PanelHeader::overview_title(self.has_phone(cx)),
                         cx,
                     )
                     .on_click(

@@ -1342,6 +1342,7 @@
   "puppytwo.sidebar.expandChats": "Chats ausklappen",
   "puppytwo.sidebar.foldChats": "Chats einklappen",
   "ade.overview.title": "Alle Computer",
+  "ade.overview.devices": "Alle Geräte",
   "ade.overview.current": "Aktuell",
   "ade.overview.count": "Computer · {count}",
   "ade.overview.hint": "{key} halten und S drücken, um den Computer zu wechseln",

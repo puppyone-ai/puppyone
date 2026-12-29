@@ -18,24 +18,7 @@ impl Scene<'_> {
         }
         let status = Self::state_words(m, &view).filter(|_| words);
         let color = theme::computer_mark_body(m.identity.color, true);
-        let base = theme::screen_bezel_surface();
-        v_flex()
-            .size_full()
-            .relative()
-            .rounded(px(radius))
-            .bg(linear_gradient(
-                145.,
-                linear_color_stop(
-                    base.blend(theme::alpha(color, visuals::tints().mark_preview_surface)),
-                    0.,
-                ),
-                linear_color_stop(
-                    base.blend(theme::alpha(color, visuals::tints().mark_hover)),
-                    1.,
-                ),
-            ))
-            .items_center()
-            .justify_center()
+        device_plate(color)
             .child(
                 ComputerMark::from_identity(&m.identity)
                     .size(width * 0.26)
@@ -136,7 +119,6 @@ impl Scene<'_> {
                     .is_some()
             });
         let selected = self.agent.overview.selected.as_ref() == Some(&m.machine);
-        let phone = m.machine.is_local() && self.sidebar.read(cx).supports_local_phone(cx);
         let screen_id = format!("ade-overview-screen-{}", m.key);
         let machine = m.machine.clone();
         let thumb = div()
@@ -172,39 +154,7 @@ impl Scene<'_> {
             .w_full()
             .h(px(width / ASPECT))
             .flex_none()
-            .child(thumb)
-            .when(phone, |d| {
-                let added = self.sidebar.read(cx).has_local_phone(cx);
-                let label = if added {
-                    "iPhone"
-                } else {
-                    tr("ade.iphone.connect")
-                };
-                d.child(
-                    phone_body(width / ASPECT * 0.7, added, t.canvas, &t)
-                        .id("device-home-phone")
-                        // A tap on the overlapping phone must never also open its Mac.
-                        .block_mouse_except_scroll()
-                        .debug_selector(|| "device-home-phone".into())
-                        .absolute()
-                        .right(px(-space.normal))
-                        .bottom(px(-space.normal))
-                        .aria_label(label)
-                        .tooltip(tooltip(label))
-                        .cursor(theme::clickable_cursor())
-                        .hover(move |d| d.bg(t.hover))
-                        .on_click(activate(cx, |shell, _, w, cx| {
-                            shell.enter_computer(&Machine::Local, w, cx);
-                            if !shell.agent.overview.open() {
-                                if shell.sidebar.read(cx).has_local_phone(cx) {
-                                    shell.sidebar.update(cx, |drawer, cx| drawer.open_phone(cx));
-                                } else {
-                                    shell.add_iphone(w, cx);
-                                }
-                            }
-                        })),
-                )
-            });
+            .child(thumb);
         let machine = m.machine.clone();
         let name_id = format!("ade-overview-name-{}", m.key);
         let name = h_flex()
@@ -276,6 +226,47 @@ impl Scene<'_> {
                     .take(if compact { 2 } else { 3 })
                     .map(|chat| Self::device_chat(&m.machine, chat, cx)),
             )
+            .into_any_element()
+    }
+
+    fn home_phone(&self, width: f32, compact: bool, cx: &Context<Shell>) -> AnyElement {
+        let added = self.sidebar.read(cx).has_local_phone(cx);
+        let label = if added {
+            "iPhone"
+        } else {
+            tr("ade.iphone.connect")
+        };
+        let t = cx.palette();
+        let space = visuals::spacing();
+        v_flex()
+            .id("device-home-phone")
+            .debug_selector(|| "device-home-phone".into())
+            .w(px(width))
+            .flex_none()
+            .aria_label(label)
+            .cursor(theme::clickable_cursor())
+            .text_color(t.text)
+            .hover(move |d| d.text_color(t.accent))
+            .child(
+                phone_picture(width, added, cx)
+                    .h(px(width / ASPECT))
+                    .flex_none(),
+            )
+            .child(
+                h_flex()
+                    .mt(px(if compact { space.panel } else { space.outer }))
+                    .items_center()
+                    .h(px(theme::control()))
+                    .text_size(px(theme::ty().left.content))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(label),
+            )
+            .on_click(activate(cx, |shell, _, w, cx| {
+                if shell.agent.overview.open() && !shell.modal(cx) {
+                    shell.dismiss_overview(cx);
+                    shell.look_at_phone(w, cx);
+                }
+            }))
             .into_any_element()
     }
 
@@ -408,7 +399,9 @@ impl Scene<'_> {
             .overflow_y_scroll();
         // Auto margins share surplus height, then collapse to zero when
         // the wall needs scrolling. Keep each row a direct scroll target.
-        let rows = cards.len().div_ceil(cols);
+        let phone = self.sidebar.read(cx).supports_local_phone(cx);
+        let computer_rows = cards.len().div_ceil(cols);
+        let rows = computer_rows + usize::from(phone);
         let mut cards = cards.into_iter();
         for row in 0..rows {
             grid = grid.child(
@@ -419,7 +412,10 @@ impl Scene<'_> {
                     .items_start()
                     .gap(px(gap))
                     .w(px((width + gap) * cols as f32 - gap))
-                    .children(cards.by_ref().take(cols)),
+                    .children(cards.by_ref().take(cols))
+                    .when(row == computer_rows, |d| {
+                        d.child(self.home_phone(width, compact, cx))
+                    }),
             );
         }
         v_flex()
@@ -438,29 +434,32 @@ impl Scene<'_> {
     }
 }
 
-/// A phone the size its neighbour allows. Its name fits only a large one.
-pub(super) fn phone_body(height: f32, added: bool, edge: Rgba, t: &theme::Theme) -> Div {
-    let width = height * 0.49;
+/// A shared screen silhouette, regardless of the device behind it.
+fn device_plate(color: Rgba) -> Div {
+    let base = theme::screen_bezel_surface();
     v_flex()
-        .w(px(width))
-        .h(px(height))
-        .flex_none()
-        .rounded(px(visuals::corners().dialog.min(width * 0.24)))
-        .border_2()
-        .border_color(edge)
-        .bg(t.sidebar)
+        .size_full()
+        .relative()
+        .rounded(px(visuals::corners().dialog))
+        .bg(linear_gradient(
+            145.,
+            linear_color_stop(
+                base.blend(theme::alpha(color, visuals::tints().mark_preview_surface)),
+                0.,
+            ),
+            linear_color_stop(
+                base.blend(theme::alpha(color, visuals::tints().mark_hover)),
+                1.,
+            ),
+        ))
         .items_center()
         .justify_center()
-        .gap(px(visuals::spacing().compact))
-        .when(!added, |d| {
-            d.child(Icon::new("plus").small().color(t.muted))
-        })
-        .when(width >= 48., |d| {
-            d.child(
-                div()
-                    .text_size(px(visuals::labels().small))
-                    .text_color(t.muted)
-                    .child("iPhone"),
-            )
-        })
+}
+
+pub(super) fn phone_picture(width: f32, added: bool, cx: &App) -> Div {
+    device_plate(cx.palette().accent).child(crate::app::right_sidebar::phone_mark(
+        theme::screen_overlay_ink(),
+        width * 0.23,
+        !added,
+    ))
 }

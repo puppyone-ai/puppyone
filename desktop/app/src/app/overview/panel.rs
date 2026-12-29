@@ -4,7 +4,7 @@
 //!
 //! One page keeps a large picture of one device above small ones of the others.
 //! Two levels start with all of them and go inside one.
-use super::device_wall::phone_body;
+use super::device_wall::phone_picture;
 use super::grid::activate;
 use super::*;
 use crate::{
@@ -62,7 +62,7 @@ impl Tiles {
         }
     }
 
-    fn lay(self, tiles: Vec<AnyElement>) -> Vec<AnyElement> {
+    fn lay(self, tiles: Vec<AnyElement>, phone: Option<AnyElement>) -> Vec<AnyElement> {
         let mut tiles = tiles.into_iter().peekable();
         let mut rows = Vec::new();
         while tiles.peek().is_some() {
@@ -75,6 +75,8 @@ impl Tiles {
                     .into_any_element(),
             );
         }
+        // Phones start a new row even when the last row of computers has room.
+        rows.extend(phone);
         rows
     }
 }
@@ -211,16 +213,12 @@ impl Scene<'_> {
         let t = cx.palette();
         let mark = visuals::drawer().controls.mark;
         let mut header = PanelHeader::default();
+        let title = || PanelHeader::overview_title(self.sidebar.read(cx).has_local_phone(cx));
         if style == ComputersPanel::TwoLevels && *look != Look::Wall {
             header.back = Some(
-                panel_button(
-                    "computers-panel-back",
-                    "chevron-left",
-                    tr("ade.overview.title").to_owned(),
-                    cx,
-                )
-                .on_click(activate(cx, |s, _, w, cx| s.show_all_computers(w, cx)))
-                .into_any_element(),
+                panel_button("computers-panel-back", "chevron-left", title(), cx)
+                    .on_click(activate(cx, |s, _, w, cx| s.show_all_computers(w, cx)))
+                    .into_any_element(),
             );
         }
         match (look, current) {
@@ -308,7 +306,7 @@ impl Scene<'_> {
                 );
             }
             _ => {
-                header.title = tr("ade.overview.title").into();
+                header.title = title();
                 if !self.sidebar.read(cx).supports_local_phone(cx) {
                     header.end.extend(self.add_computer(cx));
                 }
@@ -425,21 +423,17 @@ impl Scene<'_> {
         let rest = computers
             .iter()
             .filter(|c| Some(&c.machine) != look.machine());
-        let count = rest.clone().count() + usize::from(phone && !on_phone);
+        let count = rest.clone().count();
         let setup = self.sidebar.read(cx).supports_local_phone(cx);
         let add = (!setup).then(|| self.add_computer(cx)).flatten();
-        if count == 0 && add.is_none() && !setup {
+        if count == 0 && !phone && add.is_none() && !setup {
             return None;
         }
         let tiles = Tiles::others(count, room, on_phone);
-        let mut cards: Vec<_> = rest
-            .map(|m| self.computer_tile(m, tiles.width, None, cx))
+        let cards = rest
+            .map(|m| self.computer_tile(m, tiles.width, cx))
             .collect();
-        if phone && !on_phone {
-            // Beside the computer it is connected to.
-            let at = usize::from(look.machine() != Some(&Machine::Local)).min(cards.len());
-            cards.insert(at, self.phone_tile(tiles.width, cx));
-        }
+        let phone = (phone && !on_phone).then(|| self.phone_tile(tiles.width, cx));
         Some(
             v_flex()
                 .id("computers-panel-others")
@@ -457,7 +451,7 @@ impl Scene<'_> {
                         .child(tr("ade.computers.others"))
                         .children(add),
                 )
-                .children(tiles.lay(cards))
+                .children(tiles.lay(cards, phone))
                 .when(setup, |d| d.child(self.add_devices(cx))),
         )
     }
@@ -473,30 +467,30 @@ impl Scene<'_> {
         let tiles = Tiles::wall(computers.len(), room);
         let cards = computers
             .iter()
-            .map(|m| {
-                let phone =
-                    (phone && m.machine.is_local()).then(|| self.wall_phone(tiles.width, cx));
-                self.computer_tile(m, tiles.width, phone, cx)
-            })
+            .map(|m| self.computer_tile(m, tiles.width, cx))
             .collect();
+        let phone = phone.then(|| self.phone_tile(tiles.width, cx));
         let width = (tiles.width + tiles.gap) * tiles.columns as f32 - tiles.gap;
         v_flex()
             .id("computers-panel-wall")
             .debug_selector(|| "computers-panel-wall".into())
             .flex_1()
             .min_h_0()
+            .track_scroll(&self.agent.overview.panel_scroll)
             .overflow_y_scroll()
             .items_center()
             .py(px(space.group))
             .child(
                 v_flex()
+                    .flex_none()
                     .w(px(width))
                     .gap(px(space.panel))
-                    .children(tiles.lay(cards)),
+                    .children(tiles.lay(cards, phone)),
             )
             .when(self.sidebar.read(cx).supports_local_phone(cx), |d| {
                 d.child(
                     div()
+                        .flex_none()
                         .w_full()
                         .px(px(space.group))
                         .pt(px(space.panel))
@@ -505,13 +499,7 @@ impl Scene<'_> {
             })
     }
 
-    fn computer_tile(
-        &self,
-        m: &Computer,
-        width: f32,
-        beside: Option<AnyElement>,
-        cx: &Context<Shell>,
-    ) -> AnyElement {
+    fn computer_tile(&self, m: &Computer, width: f32, cx: &Context<Shell>) -> AnyElement {
         let id = format!("computers-panel-tile-{}", m.key);
         let machine = m.machine.clone();
         let waiting = m.waiting && !m.offline;
@@ -522,8 +510,7 @@ impl Scene<'_> {
             .flex_none()
             .when(m.offline, |d| d.opacity(0.45))
             .child(self.device_picture(m, width, true, cx))
-            .child(self.agent.overview.measure_tile(&m.machine, None))
-            .children(beside);
+            .child(self.agent.overview.measure_tile(&m.machine, None));
         let mark = waiting.then(|| {
             AgentSidebar::status_mark(
                 Mark::Waiting,
@@ -539,17 +526,9 @@ impl Scene<'_> {
     }
 
     fn phone_tile(&self, width: f32, cx: &Context<Shell>) -> AnyElement {
-        let t = cx.palette();
-        let height = (width / ASPECT).round();
-        let picture = h_flex()
-            .w_full()
-            .h(px(height))
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(px(visuals::corners().dialog))
-            .bg(t.hover)
-            .child(phone_body(height * 0.78, true, t.sidebar_divider, &t));
+        let picture = phone_picture(width, true, cx)
+            .h(px((width / ASPECT).round()))
+            .flex_none();
         self.tile(
             "computers-panel-phone".into(),
             "iPhone".into(),
@@ -560,35 +539,6 @@ impl Scene<'_> {
         )
         .on_click(activate(cx, |s, _, w, cx| s.look_at_phone(w, cx)))
         .into_any_element()
-    }
-
-    /// On the wall the phone leans on the computer it is connected to.
-    fn wall_phone(&self, width: f32, cx: &Context<Shell>) -> AnyElement {
-        let t = cx.palette();
-        let label = "iPhone";
-        let out = visuals::spacing().inline;
-        // A ring in the side's own colour lifts it off the picture; its own
-        // edge keeps it a phone where that colour is all it stands on.
-        div()
-            .p(px(visuals::spacing().micro))
-            .rounded(px(visuals::corners().dialog))
-            .bg(t.auxiliary())
-            .child(
-                phone_body(width / ASPECT * 0.66, true, t.border_strong, &t)
-                    .hover(move |d| d.bg(t.hover)),
-            )
-            .id("computers-panel-phone")
-            // A tap on the overlapping phone must never also open its Mac.
-            .block_mouse_except_scroll()
-            .debug_selector(|| "computers-panel-phone".into())
-            .absolute()
-            .right(px(-out))
-            .bottom(px(-out))
-            .aria_label(label)
-            .tooltip(tooltip(label))
-            .cursor(theme::clickable_cursor())
-            .on_click(activate(cx, |s, _, w, cx| s.look_at_phone(w, cx)))
-            .into_any_element()
     }
 
     /// A picture with its name under it.
