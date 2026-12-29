@@ -19,7 +19,9 @@ use po_client::server_access::{
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
+mod attached_devices;
 pub struct LocalServerConnection {
+    attachment_sync: attached_devices::SyncState,
     /// Display metadata shared by the registration request and local settings.
     pub(crate) name: String,
     screen_request: u64,
@@ -62,6 +64,7 @@ pub fn global(cx: &mut App) -> Entity<LocalServerConnection> {
     }
     let link = cx.new(|_| LocalServerConnection {
         name: hostname(),
+        attachment_sync: Default::default(),
         screen_request: 0,
         peer: None,
         connecting: false,

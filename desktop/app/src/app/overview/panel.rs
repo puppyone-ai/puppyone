@@ -52,11 +52,10 @@ impl Tiles {
     fn lay(
         self,
         mut cards: Vec<AnyElement>,
-        phone: Option<AnyElement>,
+        attachments: Vec<AnyElement>,
         add: Option<AnyElement>,
     ) -> Vec<AnyElement> {
-        // The phone comes after the computers, then what can be added.
-        cards.extend(phone);
+        cards.extend(attachments);
         cards.extend(add);
         let mut rows = Vec::new();
         let mut cards = cards.into_iter().peekable();
@@ -101,8 +100,8 @@ impl Scene<'_> {
         if moving.is_none() {
             self.agent.overview.tiles.borrow_mut().clear();
         }
-        let phone = self.sidebar.read(cx).has_local_phone(cx);
-        let others = one_page.then(|| self.others(&computers, &look, phone, room, cx));
+        let attachments = self.sidebar.read(cx).attached_cards(cx);
+        let others = one_page.then(|| self.others(&computers, &look, &attachments, room, cx));
         let current = look
             .machine()
             .and_then(|m| computers.iter().find(|c| &c.machine == m));
@@ -125,7 +124,7 @@ impl Scene<'_> {
                         .border_color(cx.palette().sidebar_divider)
                 }))
         } else {
-            let header = self.panel_header(&look, current, style, cx);
+            let header = self.panel_header(&look, current, style, !attachments.is_empty(), cx);
             let page = match (&look, current) {
                 (Look::Phone, _) => v_flex()
                     .flex_1()
@@ -155,7 +154,7 @@ impl Scene<'_> {
                     .children(others.flatten().map(|others| others.flex_none()))
                     .into_any_element(),
                 _ => self
-                    .wall(&computers, phone, room, window, cx)
+                    .wall(&computers, &attachments, room, window, cx)
                     .into_any_element(),
             };
             v_flex()
@@ -206,12 +205,13 @@ impl Scene<'_> {
         look: &Look,
         current: Option<&Computer>,
         style: ComputersPanel,
+        has_attachments: bool,
         cx: &Context<Shell>,
     ) -> AnyElement {
         let t = cx.palette();
         let mark = visuals::drawer().controls.mark;
         let mut header = PanelHeader::default();
-        let title = || PanelHeader::overview_title(self.sidebar.read(cx).has_local_phone(cx));
+        let title = || PanelHeader::overview_title(has_attachments);
         if style == ComputersPanel::TwoLevels && *look != Look::Wall {
             header.back = Some(
                 panel_button("computers-panel-back", "chevron-left", title(), cx)
@@ -412,7 +412,7 @@ impl Scene<'_> {
         &self,
         computers: &[Computer],
         look: &Look,
-        phone: bool,
+        attachments: &[AttachedCard],
         room: f32,
         cx: &Context<Shell>,
     ) -> Option<Stateful<Div>> {
@@ -424,14 +424,18 @@ impl Scene<'_> {
         let count = rest.clone().count();
         let setup = self.sidebar.read(cx).supports_local_phone(cx);
         let menu = (!setup).then(|| self.add_computer(cx)).flatten();
-        if count == 0 && !phone && menu.is_none() && !setup {
+        if count == 0 && attachments.is_empty() && menu.is_none() && !setup {
             return None;
         }
         let tiles = Tiles::others(count, room, on_phone);
         let cards = rest
             .map(|m| self.computer_tile(m, tiles.width, cx))
             .collect();
-        let phone = (phone && !on_phone).then(|| self.phone_tile(tiles.width, cx));
+        let attached = attachments
+            .iter()
+            .filter(|card| !on_phone || card.local_preview.is_none())
+            .map(|card| self.attachment_tile(card, tiles.width, cx))
+            .collect();
         let add = setup.then(|| self.add_device_tile(tiles.width, cx));
         Some(
             v_flex()
@@ -450,7 +454,7 @@ impl Scene<'_> {
                         .child(tr("ade.computers.others"))
                         .children(menu),
                 )
-                .children(tiles.lay(cards, phone, add)),
+                .children(tiles.lay(cards, attached, add)),
         )
     }
 
@@ -480,19 +484,35 @@ impl Scene<'_> {
             .into_any_element()
     }
 
-    fn phone_tile(&self, width: f32, cx: &Context<Shell>) -> AnyElement {
-        let picture = phone_picture(width, true, self.sidebar.read(cx).phone_last(cx), cx)
+    fn attachment_tile(&self, card: &AttachedCard, width: f32, cx: &Context<Shell>) -> AnyElement {
+        let preview = card.local_preview;
+        let last = preview.and_then(|_| self.sidebar.read(cx).phone_last(cx));
+        let picture = phone_picture(width, true, last, cx)
             .h(px((width / ASPECT).round()))
             .flex_none();
+        let label = if preview.is_some() {
+            card.name.clone()
+        } else {
+            format!("{} · {}", card.name, card.note)
+        };
         self.tile(
-            "computers-panel-phone".into(),
-            "iPhone".into(),
+            format!("computers-panel-{}", card.key),
+            label.into(),
             width,
             picture,
             None,
             cx,
         )
-        .on_click(activate(cx, |s, _, w, cx| s.look_at_phone(w, cx)))
+        .when_some(preview, |button, id| {
+            button.on_click(activate(cx, move |s, _, w, cx| {
+                if s.sidebar.read(cx).preview_id(cx) == Some(id) {
+                    s.look_at_phone(w, cx);
+                }
+            }))
+        })
+        .when(preview.is_none(), |button| {
+            button.tooltip(tooltip(tr("ade.computers.attachmentUnavailable")))
+        })
         .into_any_element()
     }
 

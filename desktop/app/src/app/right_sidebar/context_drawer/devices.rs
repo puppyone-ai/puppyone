@@ -16,6 +16,8 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::h_flex;
 use po_ui_templates::surface::{Region, Slot};
 
+use po_client::application::computers::attached_devices::{AttachmentId, Kind, Source};
+
 mod iphone;
 pub(in crate::app) use iphone::Preview as PhonePreview;
 
@@ -41,12 +43,12 @@ impl Resources {
 /// The entry belongs to one local profile and account. The preview and
 /// last frame have the narrower lifetime of this window and login.
 #[derive(PartialEq, Eq)]
-enum PhoneOwner {
+enum AttachmentOwner {
     Local,
     Account(po_client::cloud_access::account::model::Binding),
 }
 
-impl PhoneOwner {
+impl AttachmentOwner {
     fn current(cx: &App) -> Option<Self> {
         use po_client::cloud_access::account::Status;
         if let Some((_, binding)) = account::broker_and_binding(cx) {
@@ -60,28 +62,30 @@ impl PhoneOwner {
     fn storage_key(&self) -> String {
         match self {
             Self::Local => "local".into(),
-            Self::Account(binding) => {
-                // Match the existing per-account cache scope across sign-ins.
-                // Neither the login epoch nor the user id goes on disk here.
-                use po_client::application::account::organizations_store::OrganizationStore;
-                let scope = OrganizationStore::scope(binding);
-                blake3::hash(scope.as_bytes()).to_hex().to_string()
-            }
+            Self::Account(binding) => po_client::application::computers::commands::account_key(
+                binding.environment.api(),
+                &binding.user,
+            ),
         }
     }
 
-    fn saved(preferences: &Entity<PreferencesStore>, cx: &App) -> Option<Self> {
-        let owners = &preferences.read(cx).state.local_iphone_owners;
-        if owners.is_empty() || !iphone_mirroring_enabled(preferences, cx) {
+    fn saved(preferences: &Entity<PreferencesStore>, cx: &App) -> Option<(Self, AttachmentId)> {
+        if !iphone_mirroring_enabled(preferences, cx) {
             return None;
         }
-        Self::current(cx).filter(|owner| owners.contains(&owner.storage_key()))
+        let owner = Self::current(cx)?;
+        let id = preferences
+            .read(cx)
+            .state
+            .attached_devices
+            .apple(&owner.storage_key())?;
+        Some((owner, id))
     }
 }
 
 #[derive(Default)]
 pub(super) struct Devices {
-    owner: Option<PhoneOwner>,
+    owner: Option<(AttachmentOwner, AttachmentId)>,
     #[cfg(any(test, feature = "dev-capture"))]
     fixture: bool,
     preview: Option<Entity<iphone::Preview>>,
@@ -96,7 +100,7 @@ impl Devices {
 
     pub(super) fn restore(preferences: &Entity<PreferencesStore>, cx: &App) -> Self {
         Self {
-            owner: PhoneOwner::saved(preferences, cx),
+            owner: AttachmentOwner::saved(preferences, cx),
             ..Self::default()
         }
     }
@@ -113,10 +117,27 @@ impl Devices {
 }
 
 impl ContextDrawer {
+    pub(in crate::app::right_sidebar) fn attachment_scope(&self, cx: &App) -> Option<String> {
+        AttachmentOwner::current(cx).map(|owner| owner.storage_key())
+    }
+
     pub(in crate::app::right_sidebar) fn has_phone(&self, cx: &App) -> bool {
-        self.devices.owner.is_some()
-            && iphone_mirroring_enabled(&self.preferences, cx)
-            && self.devices.owner == PhoneOwner::current(cx)
+        self.phone_id(cx).is_some()
+    }
+
+    pub(in crate::app::right_sidebar) fn phone_id(&self, cx: &App) -> Option<AttachmentId> {
+        let (owner, id) = self.devices.owner.as_ref()?;
+        if !iphone_mirroring_enabled(&self.preferences, cx)
+            || AttachmentOwner::current(cx).as_ref() != Some(owner)
+        {
+            return None;
+        }
+        #[cfg(any(test, feature = "dev-capture"))]
+        if self.devices.fixture {
+            return Some(*id);
+        }
+        let book = &self.preferences.read(cx).state.attached_devices;
+        (book.resolve(&owner.storage_key(), *id) == Some(Source::AppleMirroring)).then_some(*id)
     }
 
     /// A phone that was looked at before, with what it showed then.
@@ -126,7 +147,8 @@ impl ContextDrawer {
         picture: Option<&[u8]>,
         cx: &mut Context<Self>,
     ) {
-        self.devices.owner = PhoneOwner::current(cx);
+        self.devices.owner =
+            AttachmentOwner::current(cx).map(|o| (o, AttachmentId(uuid::Uuid::new_v4())));
         self.devices.fixture = true;
         let last = picture
             .and_then(ScreenSurface::from_png)
@@ -215,12 +237,12 @@ impl ContextDrawer {
     pub(in crate::app::right_sidebar) fn disconnect_phone(&mut self, cx: &mut Context<Self>) {
         if self.showing_phone()
             && self.has_phone(cx)
-            && let Some(owner) = &self.devices.owner
+            && let Some((owner, id)) = &self.devices.owner
         {
             self.preferences.update(cx, |store, cx| {
                 store.change(
                     |prefs| {
-                        prefs.local_iphone_owners.remove(&owner.storage_key());
+                        prefs.attached_devices.remove(&owner.storage_key(), *id);
                     },
                     cx,
                 )
@@ -235,7 +257,7 @@ impl ContextDrawer {
         #[cfg(not(any(test, feature = "dev-capture")))]
         let fixture = false;
         if !fixture {
-            let saved = PhoneOwner::saved(&self.preferences, cx);
+            let saved = AttachmentOwner::saved(&self.preferences, cx);
             if self.devices.owner != saved {
                 self.leave_phone(true, cx);
                 if saved.is_some() {
@@ -272,7 +294,8 @@ impl ContextDrawer {
         }
         if !self.has_phone(cx) {
             // Only the wizard can hand over a verified first picture.
-            let Some(owner) = PhoneOwner::current(cx).filter(|_| preview.read(cx).has_picture())
+            let Some(owner) =
+                AttachmentOwner::current(cx).filter(|_| preview.read(cx).has_picture())
             else {
                 preview.update(cx, |p, cx| p.stop(cx));
                 return;
@@ -280,12 +303,22 @@ impl ContextDrawer {
             self.preferences.update(cx, |store, cx| {
                 store.change(
                     |prefs| {
-                        prefs.local_iphone_owners.insert(owner.storage_key());
+                        prefs.attached_devices.add(
+                            &owner.storage_key(),
+                            "darwin",
+                            Source::AppleMirroring,
+                            Kind::Phone,
+                            "iPhone",
+                        );
                     },
                     cx,
                 )
             });
-            self.devices.owner = Some(owner);
+            self.devices.owner = AttachmentOwner::saved(&self.preferences, cx);
+            if self.devices.owner.is_none() {
+                preview.update(cx, |p, cx| p.stop(cx));
+                return;
+            }
         }
         self.devices.preview = Some(preview);
         self.actions_menu_open = false;

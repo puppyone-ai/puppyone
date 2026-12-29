@@ -235,26 +235,43 @@ impl Scene<'_> {
             .into_any_element()
     }
 
-    fn home_phone(&self, width: f32, compact: bool, cx: &Context<Shell>) -> AnyElement {
-        let added = self.sidebar.read(cx).has_local_phone(cx);
-        let label = if added {
-            "iPhone"
-        } else {
-            tr("ade.iphone.connect")
+    fn home_attachment(
+        &self,
+        card: Option<&AttachedCard>,
+        width: f32,
+        compact: bool,
+        cx: &Context<Shell>,
+    ) -> AnyElement {
+        let preview = card.and_then(|item| item.local_preview);
+        let available = card.is_none() || preview.is_some();
+        let key = format!(
+            "device-home-{}",
+            card.map_or("phone", |item| item.key.as_str())
+        );
+        let label: SharedString = match card {
+            Some(item) if preview.is_none() => format!("{} · {}", item.name, item.note).into(),
+            Some(item) => item.name.clone().into(),
+            None => tr("ade.iphone.connect").into(),
         };
+        let last = preview.and_then(|_| self.sidebar.read(cx).phone_last(cx));
         let t = cx.palette();
         let space = visuals::spacing();
         v_flex()
-            .id("device-home-phone")
-            .debug_selector(|| "device-home-phone".into())
+            .id(SharedString::from(key.clone()))
+            .debug_selector(move || key.clone())
             .w(px(width))
             .flex_none()
-            .aria_label(label)
-            .cursor(theme::clickable_cursor())
+            .aria_label(label.clone())
             .text_color(t.text)
-            .hover(move |d| d.text_color(t.accent))
+            .when(available, |d| {
+                d.cursor(theme::clickable_cursor())
+                    .hover(move |d| d.text_color(t.accent))
+            })
+            .when(!available, |d| {
+                d.tooltip(tooltip(tr("ade.computers.attachmentUnavailable")))
+            })
             .child(
-                phone_picture(width, added, self.sidebar.read(cx).phone_last(cx), cx)
+                phone_picture(width, card.is_some(), last, cx)
                     .h(px(width / ASPECT))
                     .flex_none(),
             )
@@ -267,12 +284,17 @@ impl Scene<'_> {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label),
             )
-            .on_click(activate(cx, |shell, _, w, cx| {
-                if shell.agent.overview.open() && !shell.modal(cx) {
-                    shell.dismiss_overview(cx);
-                    shell.look_at_phone(w, cx);
-                }
-            }))
+            .when(available, |d| {
+                d.on_click(activate(cx, move |shell, _, w, cx| {
+                    if shell.agent.overview.open()
+                        && !shell.modal(cx)
+                        && shell.sidebar.read(cx).preview_id(cx) == preview
+                    {
+                        shell.dismiss_overview(cx);
+                        shell.look_at_phone(w, cx);
+                    }
+                }))
+            })
             .into_any_element()
     }
 
@@ -286,10 +308,15 @@ impl Scene<'_> {
     ) -> AnyElement {
         let t = cx.palette();
         let space = visuals::spacing();
-        let fresh = computers.len() == 1 && computers[0].machine.is_local();
+        let attachments = self.sidebar.read(cx).attached_cards(cx);
+        let fresh =
+            attachments.is_empty() && computers.len() == 1 && computers[0].machine.is_local();
         let cloud = flags::cloud_setup_visible(cx);
         let other = flags::personal_computers_available(cx);
-        let count = computers.len() + usize::from(fresh && cloud) + usize::from(fresh && other);
+        let count = computers.len()
+            + attachments.len()
+            + usize::from(fresh && cloud)
+            + usize::from(fresh && other);
         let compact = count > 3;
         let gap = if compact { 28. } else { 40. };
         let available = (panel.w - 2. * space.outer).max(1.);
@@ -405,9 +432,17 @@ impl Scene<'_> {
             .overflow_y_scroll();
         // Auto margins share surplus height, then collapse to zero when
         // the wall needs scrolling. Keep each row a direct scroll target.
-        let phone = self.sidebar.read(cx).supports_local_phone(cx);
+        let side = self.sidebar.read(cx);
+        let mut attached = attachments
+            .iter()
+            .map(|card| self.home_attachment(Some(card), width, compact, cx))
+            .collect::<Vec<_>>();
+        if side.supports_local_phone(cx) && !side.has_local_phone(cx) {
+            attached.push(self.home_attachment(None, width, compact, cx));
+        }
         let computer_rows = cards.len().div_ceil(cols);
-        let rows = computer_rows + usize::from(phone);
+        let rows = computer_rows + attached.len().div_ceil(cols);
+        let mut attached = attached.into_iter();
         let mut cards = cards.into_iter();
         for row in 0..rows {
             grid = grid.child(
@@ -419,8 +454,8 @@ impl Scene<'_> {
                     .gap(px(gap))
                     .w(px((width + gap) * cols as f32 - gap))
                     .children(cards.by_ref().take(cols))
-                    .when(row == computer_rows, |d| {
-                        d.child(self.home_phone(width, compact, cx))
+                    .when(row >= computer_rows, |d| {
+                        d.children(attached.by_ref().take(cols))
                     }),
             );
         }

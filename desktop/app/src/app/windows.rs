@@ -139,6 +139,9 @@ pub(super) fn shared_preferences(fixture: bool, cx: &mut App) -> Entity<Preferen
     let store = cx.new(PreferencesStore::new);
     crate::features::ui_templates::restore_appearance(&store, cx);
     cx.set_global(SharedPreferences(store.clone()));
+    if crate::features::ui_templates::developer_style_id().is_none() {
+        crate::features::computers::LocalServerConnection::watch_attached_devices(&store, cx);
+    }
     store
 }
 pub(super) fn register(window: &Window, cx: &mut Context<Shell>) {

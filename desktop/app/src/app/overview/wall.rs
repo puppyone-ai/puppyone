@@ -130,7 +130,7 @@ impl WallGrid {
         look: DeviceWall,
         room: f32,
         computers: usize,
-        phone: bool,
+        attachments: usize,
         adds: usize,
         window: &Window,
         cx: &App,
@@ -141,7 +141,7 @@ impl WallGrid {
                 ..Self::default()
             };
         }
-        let devices = computers + usize::from(phone);
+        let devices = computers + attachments;
         let tracks = Tracks::of(look, room, devices, self.columns);
         let count = devices + adds;
         let now = cx.background_executor().now();
@@ -160,21 +160,19 @@ impl WallGrid {
             window.request_animation_frame();
         }
 
-        // Computers, then the phone, then what can be added. The phone's row
-        // makes room for its second line.
-        let noted = (look == DeviceWall::Pictures && phone).then_some(computers);
+        // Every row with attached devices reserves space for the host label.
+        let noted = |i| look == DeviceWall::Pictures && (computers..devices).contains(&i);
         self.displayed.clear();
         let mut top = 0.;
         for i in 0..count {
             let column = i % self.columns;
             if i > 0 && column == 0 {
-                let above = i - self.columns..i;
-                let taller = noted.is_some_and(|n| above.contains(&n));
+                let taller = (i - self.columns..i).any(noted);
                 top += tracks.height + tracks.row_gap + if taller { note_line() } else { 0. };
             }
             let height = if look == DeviceWall::Rows && i >= devices {
                 theme::control() + visuals::spacing().section
-            } else if noted == Some(i) {
+            } else if noted(i) {
                 tracks.height + note_line()
             } else {
                 tracks.height
@@ -222,6 +220,7 @@ struct Picture {
 }
 
 struct Cell {
+    available: bool,
     id: String,
     machine: Option<Machine>,
     picture: Div,
@@ -253,19 +252,19 @@ impl Scene<'_> {
     pub(super) fn wall(
         &mut self,
         computers: &[Computer],
-        phone: bool,
+        attachments: &[AttachedCard],
         room: f32,
         window: &Window,
         cx: &Context<Shell>,
     ) -> Stateful<Div> {
         let space = visuals::spacing();
         let look = self.agent.sidebar.read(cx).device_wall(cx);
-        let adds = self.wall_adds(look, computers.len(), phone, cx);
+        let adds = self.wall_adds(look, computers.len(), !attachments.is_empty(), cx);
         self.agent.overview.wall_grid.layout(
             look,
             room,
             computers.len(),
-            phone,
+            attachments.len(),
             adds.len(),
             window,
             cx,
@@ -275,9 +274,11 @@ impl Scene<'_> {
         let cards = cells.iter().enumerate().map(|(i, &rect)| {
             let card = match computers.get(i) {
                 Some(m) => self.computer_cell(look, m, rect, cx),
-                None if phone && i == computers.len() => self.phone_cell(look, rect, cx),
+                None if i < computers.len() + attachments.len() => {
+                    self.attachment_cell(look, rect, &attachments[i - computers.len()], cx)
+                }
                 None => {
-                    let add = adds[i - computers.len() - usize::from(phone)];
+                    let add = adds[i - computers.len() - attachments.len()];
                     Self::add_cell(look, add, rect, cx)
                 }
             };
@@ -370,6 +371,7 @@ impl Scene<'_> {
             look,
             rect,
             Cell {
+                available: true,
                 id: format!("computers-panel-tile-{}", m.key),
                 machine: Some(m.machine.clone()),
                 picture: picture.element,
@@ -486,9 +488,16 @@ impl Scene<'_> {
         }
     }
 
-    fn phone_cell(&self, look: DeviceWall, rect: Rect, cx: &Context<Shell>) -> AnyElement {
+    fn attachment_cell(
+        &self,
+        look: DeviceWall,
+        rect: Rect,
+        card: &AttachedCard,
+        cx: &Context<Shell>,
+    ) -> AnyElement {
         let (width, height) = picture_size(look, rect);
-        let last = self.sidebar.read(cx).phone_last(cx);
+        let preview = card.local_preview;
+        let last = preview.and_then(|_| self.sidebar.read(cx).phone_last(cx));
         let picture = backdrop::phone(width, height, last, cx);
         let end = last
             .and_then(|(_, at_ms)| AgentSidebar::compact_time(*at_ms))
@@ -497,21 +506,28 @@ impl Scene<'_> {
             look,
             rect,
             Cell {
-                id: "computers-panel-phone".into(),
+                available: preview.is_some(),
+                id: format!("computers-panel-{}", card.key),
                 machine: None,
                 picture,
                 photograph: true,
                 caption: Caption {
                     presence: None,
-                    name: "iPhone".into(),
-                    system: Some("os-apple"),
-                    note: Some(tr("ade.computers.phoneNote").into()),
+                    name: card.name.clone().into(),
+                    system: (card.adapter
+                        == po_contracts::attached_devices::Adapter::AppleMirroring)
+                        .then_some("os-apple"),
+                    note: Some(card.note.clone().into()),
                     end,
-                    spoken: format!("iPhone · {}", tr("ade.computers.phoneNote")),
+                    spoken: format!("{} · {}", card.name, card.note),
                 },
                 chats: Vec::new(),
             },
-            |s, w, cx| s.look_at_phone(w, cx),
+            move |s, w, cx| {
+                if preview.is_some() && s.sidebar.read(cx).preview_id(cx) == preview {
+                    s.look_at_phone(w, cx);
+                }
+            },
             cx,
         )
     }
@@ -535,8 +551,14 @@ impl Scene<'_> {
             .absolute()
             .inset_0()
             .accessibility_label(cell.caption.spoken.clone())
-            .cursor(theme::clickable_cursor())
-            .on_click(activate(cx, move |s, _, w, cx| open(s, w, cx)));
+            .when(cell.available, |button| {
+                button
+                    .cursor(theme::clickable_cursor())
+                    .on_click(activate(cx, move |s, _, w, cx| open(s, w, cx)))
+            })
+            .when(!cell.available, |button| {
+                button.tooltip(tooltip(tr("ade.computers.attachmentUnavailable")))
+            });
         let (width, height) = picture_size(look, rect);
         let radius = visuals::corners().dialog;
         let picture = div()

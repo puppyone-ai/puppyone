@@ -15,6 +15,8 @@
 //!
 //! While the left sidebar lists the computers, the column looks at any of them
 //! instead of following the chat ([`computers`]).
+mod attached_devices;
+pub(in crate::app) use attached_devices::AttachedCard;
 mod browser;
 mod computers;
 mod context_drawer;
