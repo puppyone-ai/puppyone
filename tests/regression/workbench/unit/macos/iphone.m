@@ -384,6 +384,8 @@ static void checkAutomaticConnection(void) {
 @property(nonatomic) CGEventType lastType;
 @property(nonatomic) CGPoint lastPoint;
 @property(nonatomic) int phase;
+@property(nonatomic) int hovers;
+@property(nonatomic) int contacts;
 @property(nonatomic) int dx;
 @property(nonatomic) int dy;
 @end
@@ -415,7 +417,7 @@ static void checkAutomaticConnection(void) {
     return button.type != self.failType;
 }
 - (void)sendEvent:(CGEventRef)event {
-    assert(CGEventGetType(event) == kCGEventScrollWheel);
+    assert(CGEventGetType(event) == kCGEventScrollWheel || CGEventGetType(event) == kCGEventMouseMoved);
     assert((CGWindowID)[NSEvent eventWithCGEvent:event].windowNumber == self.windowID);
     CGPoint (*read)(CGEventRef) = dlsym(RTLD_DEFAULT, "CGEventGetWindowLocation");
     assert(read);
@@ -424,6 +426,14 @@ static void checkAutomaticConnection(void) {
     assert(fabs(local.y - (screen.y - self.bounds.origin.y)) < .001);
     assert(CGEventGetIntegerValueField(event, kCGEventTargetUnixProcessID) == self.app.processIdentifier);
     assert(CGEventGetIntegerValueField(event, (CGEventField)52) == self.windowID);
+    if (CGEventGetType(event) == kCGEventMouseMoved) { self.hovers++; return; }
+    if (CGEventGetIntegerValueField(event, kCGScrollWheelEventScrollPhase) == kCGScrollPhaseMayBegin) {
+        assert(self.hovers == self.contacts+1);
+        assert(!CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1));
+        assert(!CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2));
+        self.contacts++;
+        return;
+    }
     self.lastType = CGEventGetType(event);
     self.lastPoint = screen;
     self.sent++;
@@ -475,6 +485,7 @@ static void checkInput(void) {
     assert(s.sent==2 && s.lastType==kCGEventLeftMouseUp && CGPointEqualToPoint(s.lastPoint, CGPointMake(-330,248)));
     assert(po_iphone_input(h,7,1,.5,.2,-.1,.05,0,1) == InputSent);
     assert(s.sent==3 && s.lastType==kCGEventScrollWheel && s.phase==1 && s.dx==-34 && s.dy==37);
+    assert(s.hovers==1 && s.contacts==1);
     assert(po_iphone_input(h,7,4,.5,.2,0,0,0,1)==InputSent && s.phase==4);
     assert(s.sent==4);
     // A moved window needs a fresh desktop location, never a second scale
@@ -593,6 +604,7 @@ static void checkNavigation(void) {
     while (s.pendingScrollEnd && until.timeIntervalSinceNow>0)
         [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
     assert(s.sent==3 && s.phase==4 && !s.dx && !s.dy && !s.pendingScrollEnd);
+    assert(s.hovers==1 && s.contacts==1);
     assert(po_iphone_input(h,7,-1,.5,.2,-.1,0,0,0)==InputSent && s.phase==1);
     s.generation++;
     [s endWheel];

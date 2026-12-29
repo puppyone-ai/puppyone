@@ -305,6 +305,19 @@ enum { InputSent, InputPermission, InputStale, InputPreview, NavigationUnavailab
         }
         phase = _pendingScrollEnd ? kCGScrollPhaseChanged : kCGScrollPhaseBegan;
     }
+    if (phase == kCGScrollPhaseBegan) {
+        // AppKit needs a pointer location before a new scroll sequence.
+        // Both preparatory events are local to the captured window.
+        CGEventRef hover = mirrorHover(_app.processIdentifier, _windowID, bounds, local);
+        CGEventRef contact = mirrorScroll(_app.processIdentifier, _windowID, bounds, local,
+                                          CGPointZero, kCGScrollPhaseMayBegin);
+        if (hover && contact) {
+            [self sendEvent:hover];
+            [self sendEvent:contact];
+        }
+        if (hover) CFRelease(hover);
+        if (contact) CFRelease(contact);
+    }
     if (phase == kCGScrollPhaseEnded || phase == kCGScrollPhaseCancelled) delta = CGPointZero;
     CGEventRef scroll = mirrorScroll(_app.processIdentifier, _windowID, bounds, local, delta, phase);
     if (!scroll) return InputPreview;

@@ -75,8 +75,29 @@ static BOOL postMirrorButton(pid_t pid, POMirrorButton button) {
            api->button(&process, &button) == 0;
 }
 
-// Scroll phases are Core Graphics events. Stamp both window fields in
-// addition to the pointer target; the global location alone is insufficient.
+// A targeted pointer move and the following scroll must address the same
+// view, even if the real pointer is on another display.
+static void stampMirrorPointer(CGEventRef event, pid_t pid, CGWindowID window, CGRect bounds,
+                               CGPoint point, const POMirrorAPI *api) {
+    CGEventSetLocation(event, CGPointMake(bounds.origin.x + point.x, bounds.origin.y + point.y));
+    CGEventSetFlags(event, 0);
+    CGEventSetIntegerValueField(event, kCGEventTargetUnixProcessID, pid);
+    CGEventSetIntegerValueField(event, (CGEventField)51, window);
+    CGEventSetIntegerValueField(event, (CGEventField)52, window);
+    CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointer, window);
+    CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, window);
+    api->position(event, point);
+}
+
+static CGEventRef mirrorHover(pid_t pid, CGWindowID window, CGRect bounds,
+                              CGPoint point) CF_RETURNS_RETAINED {
+    const POMirrorAPI *api = mirrorAPI();
+    if (!api) return NULL;
+    CGEventRef hover = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, CGPointZero, kCGMouseButtonLeft);
+    if (hover) stampMirrorPointer(hover, pid, window, bounds, point, api);
+    return hover;
+}
+
 static CGEventRef mirrorScroll(pid_t pid, CGWindowID window, CGRect bounds,
                                 CGPoint point, CGPoint delta, int phase) CF_RETURNS_RETAINED {
     const POMirrorAPI *api = mirrorAPI();
@@ -86,15 +107,10 @@ static CGEventRef mirrorScroll(pid_t pid, CGWindowID window, CGRect bounds,
     int32_t dy = (int32_t)round(fmax(-h, fmin(h, h * delta.y)));
     CGEventRef event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, dy, dx);
     if (!event) return NULL;
-    CGEventSetLocation(event, CGPointMake(bounds.origin.x + point.x, bounds.origin.y + point.y));
-    CGEventSetFlags(event, 0);
-    CGEventSetIntegerValueField(event, kCGEventTargetUnixProcessID, pid);
-    CGEventSetIntegerValueField(event, (CGEventField)51, window);
-    CGEventSetIntegerValueField(event, (CGEventField)52, window);
-    CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointer, window);
-    CGEventSetIntegerValueField(event, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, window);
+    stampMirrorPointer(event, pid, window, bounds, point, api);
     CGEventSetIntegerValueField(event, kCGScrollWheelEventIsContinuous, 1);
     CGEventSetIntegerValueField(event, kCGScrollWheelEventScrollPhase, MAX(0, phase));
-    api->position(event, point);
+    CGEventSetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1, dy);
+    CGEventSetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2, dx);
     return event;
 }
