@@ -384,8 +384,8 @@ impl Scene<'_> {
         )
     }
 
-    /// The last picture of its screen, or a drawn one when nobody has looked
-    /// at it yet. Nothing else is written on a screen.
+    /// The last picture of its screen, or a plate with its mark when nobody
+    /// has looked at it yet. Nothing else is written on a screen.
     fn last_seen(
         &self,
         look: DeviceWall,
@@ -430,7 +430,7 @@ impl Scene<'_> {
                     backdrop::computer(m, width, words, away).when(away, |d| d.opacity(DIM)),
                 ),
             seen_at_ms: None,
-            bright: m.backdrop.is_some(),
+            bright: false,
         }
     }
 
@@ -498,7 +498,7 @@ impl Scene<'_> {
         let (width, height) = picture_size(look, rect);
         let preview = card.local_preview;
         let last = preview.and_then(|_| self.sidebar.read(cx).phone_last(cx));
-        let picture = backdrop::phone(width, height, last, cx);
+        let picture = backdrop::phone(width, height, card.system(), last, cx);
         let end = last
             .and_then(|(_, at_ms)| AgentSidebar::compact_time(*at_ms))
             .map_or(End::Nothing, |time| End::Time(time.into()));
@@ -510,13 +510,11 @@ impl Scene<'_> {
                 id: format!("computers-panel-{}", card.key),
                 machine: None,
                 picture,
-                bright: true,
+                bright: last.is_some(),
                 caption: Caption {
                     presence: None,
                     name: card.name.clone().into(),
-                    system: (card.adapter
-                        == po_contracts::attached_devices::Adapter::AppleMirroring)
-                        .then_some("os-apple"),
+                    system: card.system(),
                     note: Some(card.note.clone().into()),
                     end,
                     spoken: format!("{} · {}", card.name, card.note),

@@ -17,6 +17,11 @@ pub(in crate::app) struct AttachedCard {
 }
 
 impl AttachedCard {
+    /// The mark of the system it runs, when that is known.
+    pub(in crate::app) fn system(&self) -> Option<&'static str> {
+        (self.adapter == Adapter::AppleMirroring).then_some("os-apple")
+    }
+
     fn saved(host: &str, label: &str, item: &Attachment) -> Self {
         Self {
             key: format!("attached-{host}-{}", item.id.0),

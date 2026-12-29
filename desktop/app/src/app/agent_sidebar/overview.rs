@@ -1,7 +1,7 @@
 //! Project the same authorized set, ordering, names and conversation marks as
 //! the computer rail. No probes, activation, or history reads on navigation.
 use super::*;
-use crate::app::overview::{Activity, Computer, backdrop};
+use crate::app::overview::{Activity, Computer};
 
 impl AgentSidebar {
     pub(in crate::app) fn set_overview(
@@ -99,7 +99,7 @@ impl AgentSidebar {
         let s = self.sessions.read(cx);
         let machines = self.overview_scope(s, &self.visible_cloud_entries(s, cx), cx);
         let devices = self.sidebar_computers(cx);
-        let mut computers: Vec<_> = machines
+        machines
             .into_iter()
             .map(|m| {
                 let mut activities = Vec::<Activity>::new();
@@ -183,7 +183,6 @@ impl AgentSidebar {
                     title: m.display_name,
                     identity: m.identity,
                     system,
-                    backdrop: None,
                     offline: m.remote_online == Some(false),
                     away,
                     creating: m.creating,
@@ -194,17 +193,7 @@ impl AgentSidebar {
                     last_active: model::format_compact_time(last_active),
                 }
             })
-            .collect();
-        let given = backdrop::assign(
-            &computers
-                .iter()
-                .map(|c: &Computer| (c.system.as_deref(), c.key.as_str()))
-                .collect::<Vec<_>>(),
-        );
-        for (computer, given) in computers.iter_mut().zip(given) {
-            computer.backdrop = given;
-        }
-        computers
+            .collect()
     }
 
     /// "2h ago" for a Unix-millisecond time, as the sidebar writes it.

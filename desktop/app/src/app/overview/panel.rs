@@ -487,7 +487,7 @@ impl Scene<'_> {
     fn attachment_tile(&self, card: &AttachedCard, width: f32, cx: &Context<Shell>) -> AnyElement {
         let preview = card.local_preview;
         let last = preview.and_then(|_| self.sidebar.read(cx).phone_last(cx));
-        let picture = phone_picture(width, true, last, cx)
+        let picture = phone_picture(width, Some(card), last, cx)
             .h(px((width / ASPECT).round()))
             .flex_none();
         let label = if preview.is_some() {

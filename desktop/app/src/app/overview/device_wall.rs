@@ -1,6 +1,6 @@
 //! The opt-in home is a destination, not a second workbench. Only the
 //! existing drawer can request a stream. Cards use its already available
-//! picture or a drawn one that stands for it.
+//! picture or a plate with the system's mark.
 use super::grid::{GlassView, activate, glass, stamp};
 use super::*;
 use crate::app::agent_sidebar::device_icon;
@@ -271,7 +271,7 @@ impl Scene<'_> {
                 d.tooltip(tooltip(tr("ade.computers.attachmentUnavailable")))
             })
             .child(
-                phone_picture(width, card.is_some(), last, cx)
+                phone_picture(width, card, last, cx)
                     .h(px(width / ASPECT))
                     .flex_none(),
             )
@@ -477,22 +477,12 @@ impl Scene<'_> {
 
 /// A shared screen silhouette, regardless of the device behind it.
 pub(super) fn device_plate(color: Rgba) -> Div {
-    let base = theme::screen_bezel_surface();
     v_flex()
         .size_full()
         .relative()
         .rounded(px(visuals::corners().dialog))
-        .bg(linear_gradient(
-            145.,
-            linear_color_stop(
-                base.blend(theme::alpha(color, visuals::tints().mark_preview_surface)),
-                0.,
-            ),
-            linear_color_stop(
-                base.blend(theme::alpha(color, visuals::tints().mark_hover)),
-                1.,
-            ),
-        ))
+        .bg(theme::screen_bezel_surface()
+            .blend(theme::alpha(color, visuals::tints().mark_preview_surface)))
         .items_center()
         .justify_center()
 }
@@ -500,12 +490,12 @@ pub(super) fn device_plate(color: Rgba) -> Div {
 /// The phone as it was last seen, or the mark of one that can be added.
 pub(super) fn phone_picture(
     width: f32,
-    added: bool,
+    added: Option<&AttachedCard>,
     last: Option<&(ScreenSurface, i64)>,
     cx: &App,
 ) -> Div {
-    if added {
-        return backdrop::phone(width, width / ASPECT, last, cx);
+    if let Some(card) = added {
+        return backdrop::phone(width, width / ASPECT, card.system(), last, cx);
     }
     device_plate(cx.palette().accent).child(crate::app::right_sidebar::phone_mark(
         theme::screen_overlay_ink(),

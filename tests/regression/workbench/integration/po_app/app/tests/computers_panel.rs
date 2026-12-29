@@ -871,7 +871,7 @@ fn a_sleeping_computer_keeps_its_picture_and_can_be_woken(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn a_device_nobody_looked_at_shows_a_drawing_until_its_own_picture(cx: &mut TestAppContext) {
+fn a_device_nobody_looked_at_shows_its_plate_until_its_own_picture(cx: &mut TestAppContext) {
     let (view, cx) = computers(cx);
     phones_supported(cx);
     change(&view, cx, |p| {

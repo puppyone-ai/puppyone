@@ -70,8 +70,6 @@ pub(super) struct Computer {
     pub title: SharedString,
     /// `darwin`, `win32` or `linux`, as the computer reported it.
     pub system: Option<String>,
-    /// What its screen shows until somebody has opened it.
-    pub backdrop: Option<&'static str>,
     pub offline: bool,
     /// Asleep or out of reach, by the same signal as its dot in the sidebar.
     pub away: Option<&'static str>,
