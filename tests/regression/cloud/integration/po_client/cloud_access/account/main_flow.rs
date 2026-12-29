@@ -110,8 +110,10 @@ fn mock_cloud_broker(state: Arc<Mutex<MockCloudState>>) -> (Arc<Broker>, Binding
             if *method == reqwest::Method::DELETE && tail.is_empty() {
                 st.projects.remove(&project_id);
                 st.files.remove(&project_id);
-                st.deleted.push(project_id);
-                return Ok(json!({ "code": 0, "data": {} }));
+                st.deleted.push(project_id.clone());
+                return Ok(json!({ "code": 0, "data": {
+                    "project_id": project_id, "status": "completed"
+                }}));
             }
 
             if tail == "repository-context" && *method == reqwest::Method::POST {
