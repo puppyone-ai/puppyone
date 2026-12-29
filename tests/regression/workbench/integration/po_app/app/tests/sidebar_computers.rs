@@ -1,0 +1,899 @@
+//! Exercise the independent Appearance switches for sidebar layout and session icons.
+use super::*;
+use crate::features::settings::{LeftSidebarLayout, Page, Preferences};
+
+fn click(cx: &mut VisualTestContext, selector: &str) {
+    let b = cx
+        .debug_bounds(Box::leak(selector.to_owned().into_boxed_str()))
+        .unwrap_or_else(|| panic!("missing {selector}"));
+    cx.simulate_click(b.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+}
+
+fn setup_default(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+    // The shared integration harness explicitly pins Tree for legacy tests.
+    let (view, cx) = setup_agent_view(cx);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = LeftSidebarLayout::default(),
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+    (view, cx)
+}
+
+fn enable(view: &Entity<Shell>, cx: &mut VisualTestContext, enabled: bool) {
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.ade_onboarding_completed = true;
+                    p.experimental.sidebar_computers = enabled;
+                },
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+}
+
+fn toggle_experiment(view: &Entity<Shell>, cx: &mut VisualTestContext, selector: &'static str) {
+    view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    if cx.debug_bounds(selector).is_none() {
+        super::super::appearance_settings::click_appearance(cx, "advanced-style-tools");
+    }
+    let switch = sidebar_setting(cx, selector);
+    cx.simulate_click(switch.center(), Modifiers::none());
+    cx.run_until_parked();
+    command(view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+}
+
+fn hide_icons(view: &Entity<Shell>, cx: &mut VisualTestContext, hidden: bool) {
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.hide_sidebar_session_icons = hidden, cx)
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+}
+
+#[gpui::test]
+fn appearance_switch_round_trips_without_overwriting_the_current_layout(cx: &mut TestAppContext) {
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1440.), px(960.)));
+    let selector = "experimental-switch-sidebarComputers";
+    let initial = view.read_with(cx, |s, cx| {
+        let prefs = &s.prefs.store.read(cx).state;
+        assert!(!prefs.experimental.sidebar_computers);
+        let mut legacy = serde_json::to_value(prefs).unwrap();
+        legacy["experimental"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sidebar_computers");
+        let legacy: Preferences = serde_json::from_value(legacy).unwrap();
+        assert!(!legacy.experimental.sidebar_computers);
+        s.agent.sessions.read(cx).shown_for_test()
+    });
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_some());
+    for enabled in [true, false] {
+        toggle_experiment(&view, cx, selector);
+        view.read_with(cx, |s, cx| {
+            let prefs = &s.prefs.store.read(cx).state;
+            assert_eq!(prefs.experimental.sidebar_computers, enabled);
+            assert!(!prefs.experimental.hide_sidebar_session_icons);
+            assert_eq!(
+                prefs.experimental.left_sidebar_layout,
+                LeftSidebarLayout::ComputerGrid
+            );
+            let stored: Preferences =
+                serde_json::from_value(serde_json::to_value(prefs).unwrap()).unwrap();
+            assert_eq!(stored.experimental.sidebar_computers, enabled);
+            assert_eq!(s.agent.sessions.read(cx).shown_for_test(), initial);
+        });
+        assert_eq!(
+            cx.debug_bounds("agent-sidebar-device-local").is_some(),
+            enabled
+        );
+        assert_eq!(cx.debug_bounds("agent-sidebar-overview").is_some(), enabled);
+        assert_eq!(
+            cx.debug_bounds("agent-sidebar-computer-grid").is_some(),
+            !enabled
+        );
+        assert_eq!(
+            cx.debug_bounds("agent-sidebar-grid-machine-local")
+                .is_some(),
+            !enabled
+        );
+        assert!(cx.debug_bounds("device-home").is_none());
+    }
+}
+
+#[gpui::test]
+fn sidebar_icon_switch_is_independent_of_the_computer_sidebar(cx: &mut TestAppContext) {
+    let selector = "experimental-switch-hideSidebarSessionIcons";
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let card = view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            let id = sessions.add_saved_session_for_test("Review", None);
+            cx.notify();
+            id
+        })
+    });
+    let mark: &str = Box::leak(format!("agent-sidebar-card-mark-{card}").into_boxed_str());
+    let title: &str = Box::leak(format!("agent-sidebar-card-title-{card}").into_boxed_str());
+    cx.simulate_resize(size(px(1440.), px(960.)));
+    cx.run_until_parked();
+    draw(cx);
+    let grid_left = cx.debug_bounds(title).unwrap().left();
+    assert!(cx.debug_bounds(mark).is_some());
+    toggle_experiment(&view, cx, selector);
+    assert!(cx.debug_bounds(mark).is_none());
+    assert_eq!(cx.debug_bounds(title).unwrap().left(), grid_left);
+    for enabled in [true, false] {
+        enable(&view, cx, enabled);
+        let label = cx.debug_bounds(title).expect("chat remains visible");
+        assert!(cx.debug_bounds(mark).is_none());
+        if enabled {
+            let name = cx.debug_bounds("agent-sidebar-device-title-local").unwrap();
+            assert!((name.left() - label.left()).abs() <= px(1.));
+        } else {
+            assert_eq!(label.left(), grid_left);
+        }
+        cx.simulate_mouse_move(label.center(), None, Modifiers::none());
+        draw(cx);
+        assert!(cx.debug_bounds(mark).is_none());
+        assert_eq!(cx.debug_bounds(title).unwrap().left(), label.left());
+
+        command(&view, cx, Command::SearchSessions);
+        draw(cx);
+        cx.simulate_input("Review");
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("agent-sidebar-search").is_some());
+        assert_eq!(cx.debug_bounds(title).unwrap().left(), label.left());
+        assert!(cx.debug_bounds(mark).is_none());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        draw(cx);
+    }
+    enable(&view, cx, true);
+    toggle_experiment(&view, cx, selector);
+    assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
+    assert!(cx.debug_bounds(mark).is_some());
+    enable(&view, cx, false);
+    assert!(cx.debug_bounds(mark).is_some());
+}
+
+#[gpui::test]
+fn sidebar_icon_visibility_follows_the_choice_across_all_default_layouts(cx: &mut TestAppContext) {
+    use LeftSidebarLayout::*;
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let card = view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            let id = sessions.add_saved_session_for_test("Review", None);
+            cx.notify();
+            id
+        })
+    });
+    let selector = |part: &str| -> &'static str {
+        Box::leak(format!("agent-sidebar-{part}-{card}").into_boxed_str())
+    };
+    let mark = selector("card-mark");
+    let title = selector("card-title");
+    let meta = selector("two-line-provider-logo");
+    let row = selector("two-line-row");
+    for (layout, two_line) in [
+        (ComputerGrid, false),
+        (Arc, false),
+        (ComputerRail, false),
+        (MachineSections, false),
+        (Tree, false),
+        (TwoLine, true),
+        (ComputerGrid, true),
+        (Arc, true),
+        (ComputerRail, true),
+    ] {
+        view.update(cx, |s, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(
+                    |p| {
+                        p.experimental.left_sidebar_layout = layout;
+                        p.experimental.left_sidebar_grid_two_line = two_line;
+                        p.experimental.left_sidebar_rail_two_line = two_line;
+                    },
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        draw(cx);
+        let bounds = if two_line { row } else { title };
+        let left = cx.debug_bounds(bounds).expect("visible session").left();
+        let icon = if two_line { meta } else { mark };
+        assert!(cx.debug_bounds(icon).is_some(), "{layout:?}");
+        hide_icons(&view, cx, true);
+        assert!(cx.debug_bounds(mark).is_none(), "{layout:?}");
+        assert!(cx.debug_bounds(meta).is_none(), "{layout:?}");
+        assert_eq!(cx.debug_bounds(bounds).unwrap().left(), left, "{layout:?}");
+        hide_icons(&view, cx, false);
+        assert!(cx.debug_bounds(icon).is_some(), "{layout:?}");
+    }
+}
+
+#[gpui::test]
+fn computer_sidebar_aligns_terminal_and_chat_titles_without_icons(cx: &mut TestAppContext) {
+    use crate::features::terminal::{TerminalItem, TerminalView};
+    use crate::platform::terminal::Terminal;
+
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (sessions, bench) =
+        view.read_with(cx, |s, _| (s.agent.sessions.clone(), s.agent.bench.clone()));
+    let tab = bench.read_with(cx, |b, cx| b.global_tabs(cx)[0].clone());
+    view.update_in(cx, |_, w, cx| {
+        let terminal =
+            cx.new(|cx| TerminalView::start(|wake| Terminal::bridged(wake).0, false, w, cx));
+        let item = TerminalItem::of(terminal, "repo".into(), None);
+        bench.update(cx, |b, cx| {
+            b.place(
+                tab.group.unwrap(),
+                Some(tab.tab),
+                std::rc::Rc::new(item),
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    let terminal = sessions.read_with(cx, |s, _| s.shown_for_test().unwrap());
+    let chat = sessions.update(cx, |s, cx| {
+        let id = s.add_saved_session_for_test("Review", None);
+        cx.notify();
+        id
+    });
+    let icon: &str = Box::leak(format!("agent-sidebar-card-mark-{terminal}").into_boxed_str());
+    let title: &str = Box::leak(format!("agent-sidebar-card-title-{terminal}").into_boxed_str());
+    let other: &str = Box::leak(format!("agent-sidebar-card-title-{chat}").into_boxed_str());
+    for (together, hidden) in [(false, false), (false, true), (true, true), (true, false)] {
+        enable(&view, cx, together);
+        hide_icons(&view, cx, hidden);
+        let label = cx.debug_bounds(title).expect("terminal remains listed");
+        assert_eq!(cx.debug_bounds(icon).is_none(), hidden);
+        assert_eq!(label.left(), cx.debug_bounds(other).unwrap().left());
+        assert_eq!(
+            sessions.read_with(cx, |s, _| s.shown_for_test()).as_deref(),
+            Some(terminal.as_str())
+        );
+    }
+}
+
+#[gpui::test]
+fn computer_sidebar_keeps_splits_without_overwriting_the_provider_badge_style(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::agent_bench::{AgentBenchEvent, Edge};
+    use crate::features::settings::LeftSidebarCardMark;
+
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (sessions, bench) = view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_card_mark = LeftSidebarCardMark::Badge,
+                cx,
+            )
+        });
+        (s.agent.sessions.clone(), s.agent.bench.clone())
+    });
+    let (first, second) = sessions.update_in(cx, |s, w, cx| {
+        let first = s.add_saved_session_for_test("First", None);
+        let second = s.add_saved_session_for_test("Second", None);
+        s.show_for_test(&first, w, cx);
+        (first, second)
+    });
+    cx.run_until_parked();
+    let tab = sessions.read_with(cx, |s, _| s.tabs_for_test(&first))[0];
+    bench.update(cx, |_, cx| {
+        cx.emit(AgentBenchEvent::CardDropped {
+            card: second,
+            target: tab,
+            edge: Edge::Right,
+        });
+    });
+    let map: &str = Box::leak(format!("agent-sidebar-card-mark-minimap-{first}").into_boxed_str());
+    let badge: &str = Box::leak(format!("agent-sidebar-card-mark-badge-{first}").into_boxed_str());
+    for (together, hidden) in [(false, true), (true, true), (true, false), (false, false)] {
+        enable(&view, cx, together);
+        hide_icons(&view, cx, hidden);
+        assert_eq!(cx.debug_bounds(map).is_some(), hidden);
+        assert_eq!(cx.debug_bounds(badge).is_some(), !hidden);
+    }
+}
+
+#[gpui::test]
+fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAppContext) {
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_resize(size(px(1180.), px(760.)));
+    let (first, second) = view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            let first = sessions.add_saved_session_for_test("Review", None);
+            let second = sessions.add_saved_session_for_test("Draft", None);
+            cx.notify();
+            (first, second)
+        })
+    });
+    enable(&view, cx, true);
+    let heading = cx.debug_bounds("agent-sidebar-device-local").unwrap();
+    let row = cx.debug_bounds("agent-sidebar-row-0").unwrap();
+    assert!(heading.bottom() <= row.top());
+    assert!(cx.debug_bounds("agent-sidebar-rail-header-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-account-footer").is_some());
+    enter_ade_startup(&view, cx);
+    let wall = cx
+        .debug_bounds("device-home")
+        .expect("device home at launch");
+    assert_eq!(wall.left(), px(0.));
+    assert_eq!(wall.size.width, px(1180.));
+    assert!(cx.debug_bounds("agent-sidebar-device-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-account-footer").is_some());
+    assert!(cx.debug_bounds("launcher-composer-input").is_none());
+    let preview = cx.debug_bounds("ade-overview-screen-local").unwrap();
+    assert!(cx.debug_bounds("device-home-new-local").is_none());
+    for id in [&first, &second] {
+        let selector = Box::leak(format!("device-chat-{id}").into_boxed_str());
+        assert!(cx.debug_bounds(selector).unwrap().top() > preview.bottom());
+    }
+    click(cx, &format!("device-chat-{first}"));
+    view.read_with(cx, |s, cx| {
+        assert!(!s.agent.overview.open());
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(first.as_str()));
+    });
+    assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
+    assert!(cx.debug_bounds("ade-overview-sash").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-device-new-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-device-add").is_none());
+    click(cx, "agent-sidebar-device-new-chat");
+    assert!(cx.debug_bounds("agent-sidebar-device-draft").is_some());
+    let draft = view.read_with(cx, |s, cx| s.agent.sessions.read(cx).shown_for_test());
+    click(cx, "agent-sidebar-overview");
+    assert!(cx.debug_bounds("device-home").is_some());
+    click(cx, "ade-overview-name-local");
+    assert_eq!(
+        view.read_with(cx, |s, cx| s.agent.sessions.read(cx).shown_for_test()),
+        draft
+    );
+    click(cx, "agent-sidebar-overview");
+    enable(&view, cx, false);
+    assert!(cx.debug_bounds("device-home").is_none());
+    assert!(
+        cx.debug_bounds("agent-sidebar-grid-machine-local")
+            .is_some()
+    );
+    assert_eq!(
+        view.read_with(cx, |s, cx| s.agent.sessions.read(cx).shown_for_test()),
+        draft
+    );
+}
+
+#[gpui::test]
+fn device_home_respects_onboarding_and_handles_an_empty_machine(cx: &mut TestAppContext) {
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.sidebar_computers = true;
+                    p.ade_onboarding_completed = false;
+                },
+                cx,
+            )
+        });
+    });
+    enter_ade_startup(&view, cx);
+    assert!(cx.debug_bounds("ade-onboarding-board").is_some());
+    assert!(cx.debug_bounds("device-home").is_none());
+    view.update_in(cx, |s, w, cx| {
+        let ade_intro::Intro::Playing { board, .. } = &s.intro else {
+            panic!("missing intro")
+        };
+        s.intro_message(board.entity_id(), r#"{"action":"finish"}"#, w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("device-home").is_some());
+    click(cx, "device-home-new-local");
+    assert!(cx.debug_bounds("device-home").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-device-draft").is_some());
+    click(cx, "agent-sidebar-overview");
+    click(cx, "ade-overview-screen-local");
+    assert!(cx.debug_bounds("device-home").is_none());
+    assert!(view.read_with(cx, |s, cx| s.right_shows(Surface::Files, cx)));
+}
+
+#[gpui::test]
+fn device_sidebar_temporarily_replaces_the_dock(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| p.experimental.left_sidebar_layout = LeftSidebarLayout::Arc,
+                cx,
+            )
+        });
+    });
+    enable(&view, cx, true);
+    assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
+    assert!(
+        cx.debug_bounds("agent-sidebar-grid-machine-local")
+            .is_none()
+    );
+    enable(&view, cx, false);
+    assert!(
+        cx.debug_bounds("agent-sidebar-grid-machine-local")
+            .is_some()
+    );
+    assert_eq!(
+        view.read_with(cx, |s, cx| s
+            .prefs
+            .store
+            .read(cx)
+            .state
+            .experimental
+            .left_sidebar_layout),
+        LeftSidebarLayout::Arc
+    );
+}
+
+fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+    use crate::features::cloud::{CatalogState, account};
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    enable(&view, cx, true);
+    let base = cloud_project_responder();
+    let responder: po_client::cloud_access::account::Responder =
+        std::sync::Arc::new(move |request| {
+            if request.path.contains("/projects/") && !request.path.contains("/projects/project-") {
+                let projects = (1..=6)
+                    .map(|i| {
+                        serde_json::json!({
+                            "id":format!("project-{i}"), "name":format!("Design Studio {i}"),
+                            "org_id":"org-personal", "updated_at":format!("2026-10-0{i}T00:00:00Z")
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                return Ok(serde_json::json!({"code":0, "data":projects}));
+            }
+            base(request)
+        });
+    let (broker, browser, _live) =
+        po_client::cloud_access::account::responding_live_account_fixture(responder);
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "six hosted computers", &|s, cx| {
+        matches!(s.cloud.read(cx).catalog.read(cx).state,
+            CatalogState::Ready(ref entries) if entries.len() == 6)
+    });
+    (view, cx)
+}
+
+#[gpui::test]
+fn connecting_computer_uses_the_more_button_position_without_moving_the_title(
+    cx: &mut TestAppContext,
+) {
+    use crate::app::panes::Side;
+    use crate::theme::metric;
+
+    let (view, cx) = seven_computers(cx);
+    let (launcher, panes) = view.read_with(cx, |s, _| (s.agent.launcher.clone(), s.panes.clone()));
+    let row = "agent-sidebar-device-project-3";
+    let title = "agent-sidebar-device-title-project-3";
+    let status = "agent-sidebar-device-status-project-3";
+    let more = "agent-sidebar-device-more-project-3";
+    let connecting = |cx: &mut VisualTestContext, busy: bool| {
+        launcher.update(cx, |l, cx| {
+            if busy {
+                l.begin_cloud_compute_wake("project-3", cx);
+            } else {
+                l.clear_pending_cloud(cx);
+            }
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    for width in [220., 283., 380.] {
+        panes.update(cx, |p, cx| {
+            p.begin_drag(Side::Start, point(px(p.explorer().width), px(100.)), cx);
+            p.move_drag(point(px(width), px(100.)), cx);
+            p.end_drag(true, cx);
+        });
+        draw(cx);
+        let heading = cx.debug_bounds(row).unwrap();
+        let name = cx.debug_bounds(title).unwrap();
+        connecting(cx, true);
+        let ring = cx.debug_bounds(status).expect("connecting indicator");
+        assert_eq!(cx.debug_bounds(title), Some(name));
+        let inset = metric::TREE_ROW_ACTION_INSET + metric::TREE_ROW_ACTION_SIZE / 2.;
+        assert!((heading.right() - ring.center().x - px(inset)).abs() <= px(1.));
+        assert!((heading.center().y - ring.center().y).abs() <= px(1.));
+
+        cx.simulate_mouse_move(name.center(), None, Modifiers::none());
+        draw(cx);
+        assert!(cx.debug_bounds(status).is_none(), "menu replaces the ring");
+        let button = cx.debug_bounds(more).unwrap();
+        assert!((ring.center().x - button.center().x).abs() <= px(1.));
+        assert!((ring.center().y - button.center().y).abs() <= px(1.));
+        assert!(name.right() <= button.left());
+        assert_eq!(cx.debug_bounds(title), Some(name));
+        cx.simulate_mouse_move(point(px(600.), px(100.)), None, Modifiers::none());
+        draw(cx);
+        assert_eq!(cx.debug_bounds(status), Some(ring));
+        connecting(cx, false);
+        assert!(cx.debug_bounds(status).is_none());
+        assert_eq!(cx.debug_bounds(title), Some(name));
+    }
+
+    let before = view.read_with(cx, |s, cx| s.active_context(cx).clone());
+    connecting(cx, true);
+    let ring = cx.debug_bounds(status).unwrap();
+    cx.simulate_mouse_move(ring.center(), None, Modifiers::none());
+    draw(cx);
+    cx.simulate_click(ring.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-customize-computer")
+            .is_some()
+    );
+    assert_eq!(
+        view.read_with(cx, |s, cx| s.active_context(cx).clone()),
+        before
+    );
+}
+
+#[gpui::test]
+fn seven_computers_reflow_and_search_returns_to_the_sidebar(cx: &mut TestAppContext) {
+    let (view, cx) = seven_computers(cx);
+    cx.simulate_resize(size(px(1180.), px(760.)));
+    draw(cx);
+    let mut devices = vec!["local".to_owned()];
+    devices.extend((1..=6).map(|i| format!("project-{i}")));
+    let bounds = |cx: &mut VisualTestContext, prefix: &str, device: &str| {
+        let key = format!("{prefix}-{device}");
+        cx.debug_bounds(Box::leak(key.clone().into_boxed_str()))
+            .unwrap_or_else(|| panic!("missing {key}"))
+    };
+    let mut rows = devices
+        .iter()
+        .map(|d| bounds(cx, "agent-sidebar-device", d))
+        .collect::<Vec<_>>();
+    rows.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+    for pair in rows.windows(2) {
+        assert!(pair[0].bottom() <= pair[1].top());
+    }
+    click(cx, "agent-sidebar-overview");
+    for (w, h, cols) in [(1180., 760., 4), (890., 660., 3), (700., 530., 2)] {
+        cx.simulate_resize(size(px(w), px(h)));
+        cx.run_until_parked();
+        draw(cx);
+        let cards = devices
+            .iter()
+            .map(|d| bounds(cx, "ade-overview-screen", d))
+            .collect::<Vec<_>>();
+        let first = cards[0];
+        assert_eq!(
+            cards.iter().filter(|b| b.top() == first.top()).count(),
+            cols
+        );
+        for (i, card) in cards.iter().enumerate() {
+            assert!(card.left() >= px(0.) && card.right() <= px(w));
+            assert!((card.size.width - first.size.width).abs() <= px(1.));
+            assert!(cards[..i].iter().all(|b| !card.intersects(b)));
+        }
+    }
+    command(&view, cx, Command::SearchSessions);
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("device-home").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-search").is_some());
+}
+
+#[gpui::test]
+fn long_histories_scroll_between_all_seven_fixed_computer_rows(cx: &mut TestAppContext) {
+    let (view, cx) = seven_computers(cx);
+    cx.simulate_resize(size(px(900.), px(530.)));
+    let newest = view.update(cx, |shell, cx| {
+        shell.agent.sessions.update(cx, |s, cx| {
+            for i in 0..119 {
+                s.add_saved_session_for_test(&format!("Local {i}"), None);
+            }
+            let first = s.add_saved_session_for_test("Local newest", None);
+            for i in 0..120 {
+                s.insert_saved_cloud_for_test(
+                    "project-3",
+                    &format!("cloud-{i}"),
+                    &format!("Remote {i}"),
+                );
+            }
+            cx.notify();
+            first
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let headings = |cx: &mut VisualTestContext| {
+        let mut rows = vec![cx.debug_bounds("agent-sidebar-device-local").unwrap()];
+        for i in 1..=6 {
+            let id = Box::leak(format!("agent-sidebar-device-project-{i}").into_boxed_str());
+            rows.push(cx.debug_bounds(id).unwrap());
+        }
+        let top = cx
+            .debug_bounds("agent-sidebar-device-new-chat")
+            .unwrap()
+            .bottom();
+        let bottom = cx
+            .debug_bounds("agent-sidebar-account-footer")
+            .unwrap()
+            .top();
+        for row in &rows {
+            assert!(
+                row.top() >= top && row.bottom() <= bottom,
+                "heading {row:?} outside {top:?}..{bottom:?}"
+            );
+        }
+        rows
+    };
+    let name = cx.debug_bounds("agent-sidebar-device-title-local").unwrap();
+    let chat = cx
+        .debug_bounds(Box::leak(
+            format!("agent-sidebar-card-title-{newest}").into_boxed_str(),
+        ))
+        .unwrap();
+    assert!(
+        (name.left() - chat.left()).abs() <= px(1.),
+        "machine {name:?}, chat {chat:?}"
+    );
+    assert!(cx.debug_bounds("agent-sidebar-device-new-local").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-device-add").is_none());
+    for current in [0, 3] {
+        let rows = headings(cx);
+        assert!(rows.iter().enumerate().all(|(i, a)| {
+            rows[..i]
+                .iter()
+                .all(|b| a.top() >= b.bottom() || a.bottom() <= b.top())
+        }));
+        let frame = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
+        assert!(frame.size.height >= px(60.));
+        assert!(rows[current].bottom() <= frame.top());
+        assert!(
+            rows.iter()
+                .all(|r| r.bottom() <= frame.top() || r.top() >= frame.bottom())
+        );
+        for dy in [-450., -10000., 10000.] {
+            cx.simulate_event(ScrollWheelEvent {
+                position: frame.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            draw(cx);
+            assert_eq!(rows, headings(cx));
+            assert_eq!(cx.debug_bounds("agent-sidebar-scroll-frame"), Some(frame));
+            assert_eq!(cx.debug_bounds("agent-sidebar-row-0").is_some(), dy > 0.);
+            if dy == -10000. {
+                assert!(
+                    cx.debug_bounds("agent-sidebar-row-119").is_some(),
+                    "cannot reach end on {current}"
+                );
+            }
+        }
+        if current == 0 {
+            click(cx, "agent-sidebar-device-project-3");
+            assert_eq!(
+                view.read_with(cx, |s, cx| s
+                    .active_context(cx)
+                    .hosted_project()
+                    .map(str::to_owned)),
+                Some("project-3".to_string())
+            );
+        }
+    }
+    let frame = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
+    cx.simulate_event(ScrollWheelEvent {
+        position: frame.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-10000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let last = cx
+        .debug_bounds("agent-sidebar-row-119")
+        .expect("cloud list reaches its end");
+    click(cx, "agent-sidebar-device-local");
+    assert!(cx.debug_bounds("agent-sidebar-row-0").is_some());
+    click(cx, "agent-sidebar-device-project-3");
+    assert_eq!(cx.debug_bounds("agent-sidebar-row-119"), Some(last));
+    click(cx, "agent-sidebar-device-new-chat");
+    let draft = cx.debug_bounds("agent-sidebar-device-draft").unwrap();
+    assert!(draft.top() >= frame.top() && draft.bottom() <= frame.bottom());
+    assert_eq!(
+        view.read_with(cx, |s, cx| s
+            .active_context(cx)
+            .hosted_project()
+            .map(str::to_owned)),
+        Some("project-3".to_string())
+    );
+    cx.simulate_resize(size(px(700.), px(320.)));
+    draw(cx);
+    let rows = headings(cx);
+    assert!(
+        cx.debug_bounds("agent-sidebar-device-title-project-3")
+            .is_some()
+    );
+    assert!(
+        rows.iter()
+            .enumerate()
+            .all(|(i, a)| { rows[..i].iter().all(|b| !a.intersects(b)) })
+    );
+    assert!(
+        cx.debug_bounds("agent-sidebar-scroll-frame")
+            .unwrap()
+            .size
+            .height
+            >= px(24.)
+    );
+}
+
+#[gpui::test]
+fn folding_an_empty_computer_keeps_the_chat_and_reopens_for_new_chat(cx: &mut TestAppContext) {
+    let (view, cx) = seven_computers(cx);
+    cx.simulate_resize(size(px(900.), px(530.)));
+    draw(cx);
+    click(cx, "agent-sidebar-device-project-3");
+    assert_eq!(
+        view.read_with(cx, |s, cx| s
+            .active_context(cx)
+            .hosted_project()
+            .map(str::to_owned)),
+        Some("project-3".to_owned())
+    );
+    let heading = cx.debug_bounds("agent-sidebar-device-project-3").unwrap();
+    let empty = cx
+        .debug_bounds("agent-sidebar-device-empty")
+        .expect("expanded but no saved chats");
+    assert!(empty.top() >= heading.bottom());
+    assert!(cx.debug_bounds("agent-sidebar-device-draft").is_none());
+    let before = view.read_with(cx, |s, cx| {
+        assert!(
+            !s.modal(cx),
+            "browsing an empty computer should not start a cloud workspace"
+        );
+        assert!(s.files(cx).cloud_opening().is_none());
+        s.active_context(cx).clone()
+    });
+    click(cx, "agent-sidebar-device-project-3");
+    assert!(cx.debug_bounds("agent-sidebar-device-empty").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-scroll-frame").is_none());
+    assert_eq!(
+        view.read_with(cx, |s, cx| s.active_context(cx).clone()),
+        before
+    );
+    click(cx, "agent-sidebar-device-project-3");
+    assert_eq!(cx.debug_bounds("agent-sidebar-device-empty"), Some(empty));
+    click(cx, "agent-sidebar-device-project-3");
+    click(cx, "agent-sidebar-device-new-chat");
+    assert!(cx.debug_bounds("agent-sidebar-device-draft").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-device-empty").is_none());
+}
+
+#[gpui::test]
+fn selecting_the_same_chat_preserves_navigation_and_measured_rows(cx: &mut TestAppContext) {
+    let (view, cx) = seven_computers(cx);
+    view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            sessions.add_saved_session_for_test("First", None);
+            sessions.add_saved_session_for_test("Second", None);
+            cx.notify();
+        })
+    });
+    draw(cx);
+    click(cx, "agent-sidebar-row-0");
+    let before = view.read_with(cx, |s, cx| s.active_context(cx).clone());
+    assert!(before.card().is_some());
+    let other = cx.debug_bounds("agent-sidebar-row-1").unwrap();
+    click(cx, "agent-sidebar-row-0");
+    assert_eq!(
+        view.read_with(cx, |s, cx| s.active_context(cx).clone()),
+        before
+    );
+    assert_eq!(cx.debug_bounds("agent-sidebar-row-1"), Some(other));
+    click(cx, "agent-sidebar-row-1");
+    assert_ne!(
+        view.read_with(cx, |s, cx| s.active_context(cx).clone())
+            .card(),
+        before.card()
+    );
+    assert_eq!(cx.debug_bounds("agent-sidebar-row-1"), Some(other));
+}
+
+#[gpui::test]
+fn computer_disclosure_shares_space_and_reverses_in_place(cx: &mut TestAppContext) {
+    let (view, cx) = seven_computers(cx);
+    cx.simulate_resize(size(px(900.), px(530.)));
+    let sidebar = view.read_with(cx, |s, _| s.agent.sidebar.clone());
+    view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            for i in 0..60 {
+                sessions.add_saved_session_for_test(&format!("Local {i}"), None);
+                sessions.insert_saved_cloud_for_test(
+                    "project-3",
+                    &format!("cloud-{i}"),
+                    &format!("Cloud {i}"),
+                );
+            }
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    let initial = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
+    let end = cx.debug_bounds("agent-sidebar-device-project-1").unwrap();
+    let advance = |cx: &mut VisualTestContext, ms| {
+        sidebar.update(cx, |s, cx| {
+            s.advance_device_disclosure(std::time::Duration::from_millis(ms), cx)
+        });
+        draw(cx);
+    };
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let third = cx.debug_bounds("agent-sidebar-device-project-3").unwrap();
+    cx.simulate_click(third.center(), Modifiers::none());
+    draw(cx);
+    advance(cx, 80);
+    let outgoing = cx
+        .debug_bounds("agent-sidebar-closing-local")
+        .expect("old rows retract");
+    let opening = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
+    assert!(outgoing.size.height > px(0.) && opening.size.height > px(0.));
+    assert!((outgoing.size.height + opening.size.height - initial.size.height).abs() <= px(2.));
+    assert_eq!(cx.debug_bounds("agent-sidebar-device-project-1"), Some(end));
+    let local = cx.debug_bounds("agent-sidebar-device-local").unwrap();
+    cx.simulate_click(local.center(), Modifiers::none());
+    draw(cx);
+    let reopened = cx.debug_bounds("agent-sidebar-scroll-frame").unwrap();
+    assert!((reopened.size.height - outgoing.size.height).abs() <= px(1.));
+    advance(cx, 300);
+    assert_eq!(cx.debug_bounds("agent-sidebar-scroll-frame"), Some(initial));
+    assert!(cx.debug_bounds("agent-sidebar-closing-project-3").is_none());
+}
+
+#[gpui::test]
+fn local_empty_state_folds_without_navigating(cx: &mut TestAppContext) {
+    let (view, cx) = setup_default(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    enable(&view, cx, true);
+    let before = view.read_with(cx, |s, cx| s.active_context(cx).clone());
+    let empty = cx.debug_bounds("agent-sidebar-device-empty").unwrap();
+    click(cx, "agent-sidebar-device-local");
+    assert!(cx.debug_bounds("agent-sidebar-device-empty").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-scroll-frame").is_none());
+    click(cx, "agent-sidebar-device-local");
+    assert_eq!(cx.debug_bounds("agent-sidebar-device-empty"), Some(empty));
+    assert_eq!(
+        view.read_with(cx, |s, cx| s.active_context(cx).clone()),
+        before
+    );
+}

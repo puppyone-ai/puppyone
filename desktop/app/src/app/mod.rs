@@ -240,6 +240,9 @@ impl Shell {
                 cx,
             )
         });
+        agent
+            .sidebar
+            .update(cx, |left, cx| left.observe_devices(&sidebar, cx));
         let sidebar_catalog = cloud.read(cx).catalog.clone();
         agent
             .sessions
@@ -399,7 +402,7 @@ impl Shell {
                 .project
                 .update(cx, |p, _| p.record.restore_last = true);
         }
-        windows::register(window.window_handle(), cx.weak_entity(), cx);
+        windows::register(window, cx);
         cx.on_focus_lost(window, |s, window, cx| {
             if !s.dialogs.read(cx).is_empty()
                 && let Some(target) = window.focus_lost_restore_target(cx)
@@ -639,7 +642,9 @@ impl Render for Shell {
             .read(cx)
             .frames_with_header(w, h, rail, header_h, settle);
         if is_agent && !file {
-            self.agent.overview.arrange(&mut panes, w);
+            self.agent
+                .overview
+                .arrange(&mut panes, w, self.sidebar_computers(cx));
         }
         let html_chat_shown = file
             && self.file.as_ref().is_some_and(|f| f.read(cx).is_html())

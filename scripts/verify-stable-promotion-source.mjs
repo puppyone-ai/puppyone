@@ -31,6 +31,10 @@ try {
     sourceTag: required(args, "source-tag"),
   });
   assertStablePromotionCoordinates({ source, catalogUrl });
+  const target = option(args, "target");
+  if (target && (source.target?.id ?? "macos-arm64") !== target) {
+    throw new Error(`Internal promotion source must target ${target}.`);
+  }
 
   const immutableManifest = assertDesktopReleaseManifest(
     await readRemoteJson(source.r2.manifestUrl, requestHeaders),

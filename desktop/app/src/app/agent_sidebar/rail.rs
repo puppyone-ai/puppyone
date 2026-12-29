@@ -9,7 +9,7 @@ use crate::theme::visuals;
 use crate::ui::motion::{Loop, LoopExt};
 use po_ui_templates::sidebar::{Button as HeaderButton, Header};
 
-fn system_icon(platform: Option<&str>) -> &'static str {
+pub(super) fn system_icon(platform: Option<&str>) -> &'static str {
     match platform {
         Some("darwin" | "macos") => "os-apple",
         Some("win32" | "windows") => "os-win",
@@ -71,11 +71,11 @@ pub(super) struct PickerSlots {
 impl PickerSlots {
     const GAP: f32 = 4.;
 
-    fn leading() -> f32 {
+    pub(super) fn leading() -> f32 {
         title_bar::leading_inset(0.) + metric::TITLEBAR_CONTENT_START
     }
 
-    fn edge() -> f32 {
+    pub(super) fn edge() -> f32 {
         theme::control_compact().min(28.)
     }
 
@@ -195,6 +195,7 @@ impl AgentSidebar {
             let led = Self::tile_led(m);
             let tip = m.display_name.to_string();
             let mark = ComputerMark::from_identity(&m.identity)
+                .attached_phone(self.local_phone && m.is_local())
                 .size(tile.mark)
                 .busy(m.working(), format!("computer-busy-rail-{}", m.key))
                 .into_any_element();
@@ -284,7 +285,7 @@ impl AgentSidebar {
 
     /// Keep the entry point visible even before setup. The shell routes the
     /// click to sign-in, preferences or the creation dialog using live state.
-    fn add_computer_tile(
+    pub(super) fn add_computer_tile(
         &self,
         id: &'static str,
         size: f32,
@@ -312,7 +313,7 @@ impl AgentSidebar {
             )
     }
 
-    fn catalog_retry_tile(
+    pub(super) fn catalog_retry_tile(
         &self,
         edge: f32,
         t: &Theme,
@@ -345,8 +346,13 @@ impl AgentSidebar {
         )
     }
 
-    fn overview_tile(&self, edge: f32, t: &Theme, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        if !crate::features::flags::ade_overview_enabled(cx) {
+    pub(super) fn overview_tile(
+        &self,
+        edge: f32,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if !crate::features::flags::ade_overview_enabled(&self.preferences, cx) {
             return None;
         }
         let tile = self.tile_frame(
@@ -725,7 +731,8 @@ impl AgentSidebar {
             };
             let tip = m.display_name.to_string();
             let quiet = !selected && m.remote_online != Some(false);
-            let mark = ComputerMark::from_identity(&m.identity);
+            let mark = ComputerMark::from_identity(&m.identity)
+                .attached_phone(self.local_phone && m.is_local());
             let mark = match (self.dock.is_some(), selected) {
                 (true, true) => mark.size(tile.mark + 2.),
                 (true, false) => mark.size(tile.mark).ink(t.ink_tertiary(), t.dark),
@@ -974,6 +981,56 @@ impl AgentSidebar {
         self.machine_mark_left() + ROW_MARK + self.identity_gap()
     }
 
+    pub(super) fn machine_title_size(title_size_half_px: Option<u8>) -> f32 {
+        // Author at Medium; follow each ADE type role's own scale steps.
+        let left = &theme::ty().left;
+        let medium = &crate::typography::Scale::Medium.agent_metrics().left;
+        left.content + title_size_half_px.map_or(-0.5, |v| f32::from(v) / 2. - medium.content)
+    }
+
+    pub(super) fn machine_new_chat_button(
+        &self,
+        new_machine: Machine,
+        key: &str,
+        t: &Theme,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let new_shortcut =
+            crate::platform::conventions::Conventions::current().format_primary_shortcut("T");
+        let new_btn_group: SharedString = format!("agent-sidebar-rail-new-btn-{}", key).into();
+        let new_hover_bg = t.hover;
+        let new_sel = format!("agent-sidebar-rail-new-wrap-{}", key);
+        div()
+            .id(SharedString::from(format!(
+                "agent-sidebar-rail-new-{}",
+                key
+            )))
+            .debug_selector(move || new_sel.clone())
+            .group(new_btn_group.clone())
+            .aria_label(tr("puppytwo.sidebar.newChat"))
+            .flex_shrink_0()
+            .size(px(metric::TREE_ROW_ACTION_SIZE))
+            .rounded(px(metric::CONTROL_RADIUS))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(theme::clickable_cursor())
+            .hover(move |s| s.bg(new_hover_bg))
+            .tooltip(crate::ui::components::tooltip_with_shortcut(
+                tr("puppytwo.sidebar.newChat"),
+                new_shortcut,
+            ))
+            .on_click(cx.listener(move |s, _, window, cx| {
+                s.new_chat_on_machine(new_machine.clone(), window, cx);
+            }))
+            .child(
+                Icon::new("square-pen")
+                    .with_size(px(visuals::sidebar().rail_icon))
+                    .color(t.sidebar_text)
+                    .group_hover_color(new_btn_group, t.text),
+            )
+    }
+
     /// The system mark and name share one inspection target. Header actions
     /// remain separate so a truncated name cannot displace New chat.
     pub(super) fn render_rail_list_header(
@@ -1064,48 +1121,8 @@ impl AgentSidebar {
         } else {
             t.ink_secondary()
         };
-        // Author at Medium; follow each ADE type role's own scale steps.
-        let left = &theme::ty().left;
-        let medium = &crate::typography::Scale::Medium.agent_metrics().left;
-        let size = |half_px: Option<u8>, role: f32, reference: f32| {
-            role + half_px.map_or(-0.5, |v| f32::from(v) / 2. - reference)
-        };
-        let title_size = size(header.title_size_half_px, left.content, medium.content);
-        let new_shortcut =
-            crate::platform::conventions::Conventions::current().format_primary_shortcut("T");
-        let new_btn_group: SharedString = format!("agent-sidebar-rail-new-btn-{}", m.key).into();
-        let new_hover_bg = t.hover;
-        let new_sel = format!("agent-sidebar-rail-new-wrap-{}", m.key);
-        let new_btn = div()
-            .id(SharedString::from(format!(
-                "agent-sidebar-rail-new-{}",
-                m.key
-            )))
-            .debug_selector(move || new_sel.clone())
-            .group(new_btn_group.clone())
-            .flex_shrink_0()
-            .size(px(metric::TREE_ROW_ACTION_SIZE))
-            .rounded(px(metric::CONTROL_RADIUS))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor(theme::clickable_cursor())
-            .hover(move |s| s.bg(new_hover_bg))
-            .tooltip(crate::ui::components::tooltip_with_shortcut(
-                tr("puppytwo.sidebar.newChat"),
-                new_shortcut,
-            ))
-            .on_click(cx.listener(move |s, _, window, cx| match &new_machine {
-                Machine::Cloud(pid) => s.new_cloud_chat(pid.clone(), window, cx),
-                Machine::Remote(did) => s.new_remote_chat(did.clone(), window, cx),
-                Machine::Local => s.new_local_chat(window, cx),
-            }))
-            .child(
-                Icon::new("square-pen")
-                    .with_size(px(visuals::sidebar().rail_icon))
-                    .color(t.sidebar_text)
-                    .group_hover_color(new_btn_group, t.text),
-            );
+        let title_size = Self::machine_title_size(header.title_size_half_px);
+        let new_btn = self.machine_new_chat_button(new_machine, &m.key, t, cx);
 
         let more_sel = format!("agent-sidebar-rail-more-wrap-{}", m.key);
         let more_btn = div()

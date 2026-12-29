@@ -146,6 +146,7 @@ embedded! {
     "icons" / "loader-circle.svg",
     "icons" / "lock-keyhole.svg",
     "icons" / "log-in.svg",
+    "icons" / "log-out.svg",
     "icons" / "mail.svg",
     "icons" / "maximize-2.svg",
     "icons" / "mcp-logo.svg",

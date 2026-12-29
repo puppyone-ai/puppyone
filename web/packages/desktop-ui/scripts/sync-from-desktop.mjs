@@ -102,7 +102,8 @@ function localeFiles(repo, ref) {
 
 /** Files on disk for one declared path, relative to its destination root. */
 function managedFiles(destRoot, declared) {
-  return declared.flatMap(entry => walk(path.join(destRoot, entry)).map(f => path.relative(destRoot, f)));
+  return declared.flatMap(entry => walk(path.join(destRoot, entry))
+    .map(f => path.relative(destRoot, f).split(path.sep).join('/')));
 }
 
 function patchNames() {

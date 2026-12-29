@@ -1,0 +1,130 @@
+name: Linux x64 desktop installers
+on:
+  workflow_call:
+    inputs:
+      channel:
+        required: true
+        type: string
+      built_at:
+        required: true
+        type: string
+      personal_computers:
+        required: true
+        type: boolean
+      promotion_source_tag:
+        type: string
+        default: ''
+    outputs:
+      artifact_id:
+        value: ${{ jobs.package.outputs.artifact_id }}
+      artifact_name:
+        value: ${{ jobs.package.outputs.artifact_name }}
+      release_tag:
+        value: ${{ jobs.package.outputs.release_tag }}
+      release_name:
+        value: ${{ jobs.package.outputs.release_name }}
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      ((inputs.channel == 'internal' && (github.ref == 'refs/heads/qubits' || github.ref == 'refs/heads/main')) ||
+       (inputs.channel == 'stable' && startsWith(github.ref, 'refs/tags/v')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_name: ${{ steps.release.outputs.artifact_name }}-linux-x64
+      release_tag: ${{ steps.release.outputs.tag }}
+      release_name: ${{ steps.release.outputs.release_name }}
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      BUILT_AT: ${{ inputs.built_at }}
+      INTERNAL_TAG: ${{ inputs.promotion_source_tag }}
+      PUPPYONE_HOST_DEVICES_ENABLED: ${{ inputs.personal_computers && '1' || '0' }}
+      VITE_DESKTOP_CLOUD_API_URL: ${{ inputs.channel == 'stable' && 'https://api.puppyone.ai/api/v1' || 'https://qubits-api.puppyone.ai/api/v1' }}
+      VITE_DESKTOP_CLOUD_WEB_URL: ${{ inputs.channel == 'stable' && 'https://try.puppyone.ai' || 'https://qubits-try.puppyone.ai' }}
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.22.3
+      - name: Resolve Linux release identity
+        id: release
+        run: |
+          set -euo pipefail
+          npm ci
+          args=(--github-output "$GITHUB_OUTPUT")
+          if [[ "$CHANNEL" == stable ]]; then
+            : "${INTERNAL_TAG:?Missing Internal promotion source}"
+            args+=(--expected-tag "$GITHUB_REF_NAME")
+          fi
+          node scripts/prepare-desktop-build.mjs --channel "$CHANNEL" --target linux-x64 \
+            --build-number "$GITHUB_RUN_NUMBER" --built-at "$BUILT_AT" --commit "$GITHUB_SHA" \
+            "${args[@]}"
+      - uses: ./.github/actions/linux-packaging
+      - name: Package Linux GPUI desktop, CLI and Creative SDK
+        run: |
+          set -euo pipefail
+          python3 -B tools/release/package.py --target linux --channel "$CHANNEL" \
+            --build-number "$GITHUB_RUN_NUMBER" --built-at "$BUILT_AT" \
+            --out release --flat-out --build-info-out generated/desktop-build-info.json
+      - name: Test both packaged Linux desktops without rebuilding
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          python3 -B tests/smoke/installation/linux/smoke_linux_packages.py \
+            --release-dir release --channel "$CHANNEL" --version "$VERSION"
+      - name: Assemble and verify the tested release bundle
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+          PREFIX: ${{ steps.release.outputs.r2_prefix }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          echo "PuppyOne $VERSION for Linux x64. Install the .deb or mark the AppImage executable and run it." > artifacts/release-notes.md
+          args=(--prerelease true)
+          if [[ "$CHANNEL" == stable ]]; then
+            args=(--prerelease false --promotion-source-tag "$INTERNAL_TAG")
+          fi
+          node scripts/create-desktop-release-bundle.mjs create \
+            --bundle artifacts/desktop-release-bundle --build-info generated/desktop-build-info.json \
+            --channel "$CHANNEL" --tag "$TAG" --version "$VERSION" --commit "$GITHUB_SHA" \
+            --repository "$GITHUB_REPOSITORY" --r2-prefix "$PREFIX" \
+            --public-origin https://downloads.puppyone.ai --published-at "$BUILT_AT" \
+            --workflow-run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --target linux-x64 --arch x64 --provenance pipeline \
+            --notes-file artifacts/release-notes.md "${args[@]}" \
+            --asset "release/puppyone-$VERSION-linux-x64.AppImage" \
+            --asset "release/puppyone-$VERSION-linux-x64.deb" --asset "release/$CHANNEL-linux.yml"
+          node scripts/create-desktop-release-bundle.mjs verify \
+            --bundle artifacts/desktop-release-bundle --channel "$CHANNEL" \
+            --tag "$TAG" --commit "$GITHUB_SHA" --target linux-x64
+      - name: Verify detached Creative SDK
+        run: python3 -B tools/release/creative_sdk.py verify release/creative-sdk
+
+      - name: Upload matching Creative SDK parts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.release.outputs.artifact_name }}-linux-x64-creative-sdk
+          path: release/creative-sdk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build-once Linux release bundle
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.release.outputs.artifact_name }}-linux-x64
+          path: artifacts/desktop-release-bundle
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: ${{ inputs.channel == 'stable' && 90 || 30 }}

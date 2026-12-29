@@ -25,11 +25,11 @@ const TARGETS = deepFreeze([
   {
     ...createDesktopTarget({ platform: "linux", arch: "x64" }),
     runner: "ubuntu-24.04",
-    packageTargets: ["AppImage"],
+    packageTargets: ["AppImage", "deb"],
     updateTrack: "appimage",
     upstreamRuntimeKey: "linux-x64",
     verifier: "linux",
-    participation: { internal: "optional", stable: "disabled" },
+    participation: { internal: "required", stable: "required" },
   },
 ]);
 
@@ -90,6 +90,10 @@ export function assertDesktopTargetManifest() {
   }
   if (!TARGETS.some((target) => target.platform === "windows" && target.participation.stable === "required")) {
     errors.push("the shipped Windows Stable target must remain required");
+  }
+  const linux = TARGETS_BY_ID.get("linux-x64");
+  if (linux?.participation.internal !== "required" || linux?.participation.stable !== "required") {
+    errors.push("Linux x64 must participate in both release channels");
   }
   if (errors.length > 0) {
     throw new Error(`Invalid Desktop target manifest:\n${errors.map((error) => `- ${error}`).join("\n")}`);

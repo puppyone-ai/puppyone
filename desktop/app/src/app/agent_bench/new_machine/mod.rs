@@ -687,6 +687,46 @@ impl NewCloudMachine {
         cloud::account::has_account(cx) && crate::features::flags::personal_computers_available(cx)
     }
 
+    /// Submit a solo computer only in the workspace identified on the form.
+    /// Sharing still goes through the native access review.
+    pub(in crate::app) fn prefill_intro(
+        &mut self,
+        draft: &crate::app::ade_intro::Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = self.sheet.as_mut() else {
+            return;
+        };
+        if !matches!(sheet.phase, Phase::Pick) {
+            return;
+        }
+        if let Some(shape) = ComputerShape::parse_id(&draft.shape)
+            && ComputerShape::CLOUD_PICKER_ORDER.contains(&shape)
+        {
+            sheet.shape = shape;
+        }
+        if let Ok(color) = u32::from_str_radix(&draft.color, 16)
+            && po_client::application::computers::identity::COMPUTER_COLORS.contains(&color)
+        {
+            sheet.color = color;
+        }
+        let name = draft.name.trim();
+        if !name.is_empty() && name.chars().count() <= 24 {
+            sheet.name_input.update(cx, |i, cx| i.set_text(name, cx));
+            sheet.named = true;
+        }
+        if !draft.emails.is_empty() && draft.emails.len() <= 3 {
+            sheet
+                .invite_input
+                .update(cx, |i, cx| i.set_text(draft.emails.join(", "), cx));
+            self.open_access(window, cx);
+        } else if draft.workspace.is_some() && sheet.organization_id == draft.workspace {
+            self.submit(window, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn open_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let teams = self.destinations(cx);
         let Some(sheet) = self.sheet.as_mut() else {

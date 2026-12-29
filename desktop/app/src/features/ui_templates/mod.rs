@@ -328,6 +328,20 @@ impl TemplateStore {
         }
         self.catalog.packages.get(id)
     }
+    /// Match the style picker, including sidebar-only packages and the
+    /// built-in fallback for a style that is no longer installed.
+    pub(crate) fn uses_default_style(&self, prefs: &Preferences) -> bool {
+        let exp = &prefs.experimental;
+        let selected = exp.workbench_template.as_deref().or_else(|| {
+            exp.left_sidebar_template
+                .as_ref()
+                .map(|(id, _)| id.as_str())
+        });
+        self.workbench_choice(selected).is_none_or(|id| {
+            id == "default" || (!self.catalog.bundles.contains_key(id) && self.views(id).is_none())
+        })
+    }
+
     /// A missing style inherits the built-in grid, including its window chrome.
     /// Custom sidebar templates keep their own picker placement.
     pub(crate) fn uses_default_grid(&self, prefs: &Preferences) -> bool {

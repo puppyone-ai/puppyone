@@ -1,0 +1,345 @@
+//! Desktop presentation adapter. Test windows use the explicit sample source
+//! instead of launching applications or reading WindowServer content.
+use crate::platform::iphone_mirroring as native;
+pub(crate) use native::{
+    Capture, Delivery, Frame, Gesture, Permissions, State, permissions, resume_after_restart,
+};
+
+pub(crate) fn available() -> bool {
+    !cfg!(test) && native::available()
+}
+
+#[cfg(test)]
+pub(crate) struct TestPhone(pub State, pub Option<Frame>);
+#[cfg(test)]
+impl gpui::Global for TestPhone {}
+
+// Startup only observes. Entering the phone always checks the live process
+// again, even when the previous snapshot reported both grants.
+#[cfg(test)]
+pub(crate) struct TestGrants(pub Permissions, pub bool);
+#[cfg(test)]
+impl gpui::Global for TestGrants {}
+
+struct Preflight {
+    initial: Permissions,
+    resume: u64,
+}
+impl gpui::Global for Preflight {}
+
+pub(crate) fn preflight(cx: &mut gpui::App) {
+    if available() {
+        cx.set_global(Preflight {
+            initial: permissions(),
+            resume: native::take_resume(),
+        });
+    }
+}
+
+pub(crate) fn take_resume(scope: impl FnOnce(&gpui::App) -> u64, cx: &mut gpui::App) -> bool {
+    if !cx.has_global::<Preflight>() {
+        return false;
+    }
+    let state = cx.global_mut::<Preflight>();
+    let intent = std::mem::take(&mut state.resume);
+    intent != 0 && state.initial.ready() && intent == scope(cx) && permissions().ready()
+}
+
+// Called on a worker only after returning from Settings. A cached denial in
+// the GUI process must not trap the user in a loop of opening Settings.
+// The helper is this bundle's executable and exits before single-instance
+// forwarding, AppKit initialization, or any permission request.
+pub(crate) fn ready_after_restart() -> bool {
+    if !cfg!(target_os = "macos") || cfg!(test) {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    crate::platform::process::command(exe)
+        .arg(native::PERMISSION_PROBE)
+        .output()
+        .is_ok_and(|result| {
+            result.status.success() && result.stdout == b"screen=true control=true\n"
+        })
+}
+
+use gpui::{Bounds, Pixels, Point, ScrollWheelEvent, TouchPhase, px};
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone, Copy, PartialEq)]
+struct Target {
+    screen: Bounds<Pixels>,
+    source: Bounds<Pixels>,
+    generation: u64,
+    phone: bool,
+}
+
+impl Target {
+    fn hit(self, p: Point<Pixels>) -> bool {
+        let b = self.screen;
+        if !b.contains(&p) {
+            return false;
+        }
+        // Reject the drawer fill painted over the four cutouts, including
+        // the curved portion of the continuous corner.
+        let r = f32::from(b.size.width.min(b.size.height)) * if self.phone { 0.19 } else { 0.04 };
+        let x = f32::from((p.x - b.left()).min(b.right() - p.x));
+        let y = f32::from((p.y - b.top()).min(b.bottom() - p.y));
+        if x >= r || y >= r {
+            return true;
+        }
+        let curve = |t: f32| t * t * (0.81 + 0.19 * t);
+        let (mut lo, mut hi) = (0., 1.);
+        for _ in 0..12 {
+            let mid = (lo + hi) * 0.5;
+            if r * curve(mid) < x {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        y >= r * curve(1. - lo)
+    }
+
+    fn normalize(self, delta: Point<Pixels>) -> (f64, f64) {
+        (
+            (delta.x / self.source.size.width) as f64,
+            (delta.y / self.source.size.height) as f64,
+        )
+    }
+
+    fn command(self, gesture: Gesture, p: Point<Pixels>, delta: Point<Pixels>) -> Command {
+        Command {
+            gesture,
+            generation: self.generation,
+            at: self.normalize(p - self.source.origin),
+            delta: self.normalize(delta),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Command {
+    gesture: Gesture,
+    generation: u64,
+    at: (f64, f64),
+    delta: (f64, f64),
+}
+impl Command {
+    pub fn send(self, capture: &Capture) -> Delivery {
+        capture.send(self.generation, self.gesture, self.at, self.delta)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Press {
+    target: Target,
+    start: Point<Pixels>,
+    last: Point<Pixels>,
+    dragging: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Pointer {
+    painted: Rc<Cell<Option<Target>>>,
+    press: Option<Press>,
+    scrolling: Option<Target>,
+}
+
+impl Pointer {
+    pub fn down(&mut self, p: Point<Pixels>) -> bool {
+        self.press = self.painted.get().filter(|t| t.hit(p)).map(|target| Press {
+            target,
+            start: p,
+            last: p,
+            dragging: false,
+        });
+        self.press.is_some()
+    }
+
+    pub fn motion(&mut self, p: Point<Pixels>) -> Option<Command> {
+        let press = self.press.as_mut()?;
+        if self.painted.get() != Some(press.target) {
+            self.press = None;
+            return None;
+        }
+        if !press.target.hit(p) {
+            return self.up(None);
+        }
+        let delta = p - press.last;
+        let gesture = if press.dragging {
+            Gesture::Change
+        } else {
+            if f32::from(delta.x).hypot(f32::from(delta.y)) < 4. {
+                return None;
+            }
+            press.dragging = true;
+            Gesture::Begin
+        };
+        press.last = p;
+        Some(press.target.command(gesture, press.start, delta))
+    }
+
+    pub fn up(&mut self, p: Option<Point<Pixels>>) -> Option<Command> {
+        let press = self.press.take()?;
+        if self.painted.get() != Some(press.target) {
+            return None;
+        }
+        let inside = p.filter(|p| press.target.hit(*p));
+        let gesture = if press.dragging {
+            if inside.is_some() {
+                Gesture::End
+            } else {
+                Gesture::Cancel
+            }
+        } else {
+            let delta = inside? - press.start;
+            if f32::from(delta.x).hypot(f32::from(delta.y)) >= 4. {
+                return None;
+            }
+            Gesture::Tap
+        };
+        Some(press.target.command(gesture, press.start, Point::default()))
+    }
+
+    pub fn scroll(&mut self, e: &ScrollWheelEvent) -> Option<Command> {
+        let target = self.painted.get().filter(|t| t.hit(e.position))?;
+        // A gesture started over the prior frame cannot scroll a replacement.
+        if e.touch_phase != TouchPhase::Started
+            && self.scrolling.is_some_and(|start| start != target)
+        {
+            if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                self.scrolling = None;
+            }
+            return None;
+        }
+        let gesture = match e.touch_phase {
+            TouchPhase::Started => {
+                self.scrolling = Some(target);
+                Gesture::Begin
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.scrolling = None;
+                if e.touch_phase == TouchPhase::Ended {
+                    Gesture::End
+                } else {
+                    Gesture::Cancel
+                }
+            }
+            TouchPhase::Moved if self.scrolling.is_some() => Gesture::Change,
+            TouchPhase::Moved => Gesture::Wheel,
+        };
+        Some(target.command(gesture, e.position, e.delta.pixel_delta(px(32.))))
+    }
+}
+
+#[cfg(target_os = "macos")]
+use gpui::{ContentMask, PathBuilder, Window, canvas, point, prelude::*, size};
+
+#[cfg(target_os = "macos")]
+struct Fit {
+    screen: Bounds<Pixels>,
+    source: Bounds<Pixels>,
+}
+
+#[cfg(target_os = "macos")]
+fn fit(bounds: Bounds<Pixels>, area: native::Aperture, density: f32) -> Option<Fit> {
+    let (w, h) = (area.width as f32, area.height as f32);
+    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let scale = (bw / w).min(bh / h);
+    // Avoid a second resampling pass when the source already fits at
+    // almost exactly one physical pixel per captured pixel.
+    let scale = if (1.0..=1.04).contains(&(scale * density)) {
+        1. / density
+    } else {
+        scale
+    };
+    if w == 0. || h == 0. || !scale.is_finite() || scale <= 0. || density <= 0. {
+        return None;
+    }
+    // Snap the mask to physical pixels. GPUI rounds surface bounds but expands
+    // fractional clip edges, which can otherwise reveal a hairline of chrome.
+    let snap = |v: f32| px((v * density).round() / density);
+    let x = f32::from(bounds.left()) + (bw - w * scale) / 2.;
+    let y = f32::from(bounds.top()) + (bh - h * scale) / 2.;
+    let screen = Bounds::from_corners(
+        point(snap(x), snap(y)),
+        point(snap(x + w * scale), snap(y + h * scale)),
+    );
+    let source = Bounds {
+        origin: point(
+            screen.left() - px(area.left as f32 * scale),
+            screen.top() - px(area.top as f32 * scale),
+        ),
+        size: size(
+            px(area.source.0 as f32 * scale),
+            px(area.source.1 as f32 * scale),
+        ),
+    };
+    Some(Fit { screen, source })
+}
+
+#[cfg(target_os = "macos")]
+fn blend_corners(window: &mut Window, screen: Bounds<Pixels>, phone: bool, background: gpui::Rgba) {
+    // The NV12 surface has no alpha channel. Only cover the four cutouts
+    // with the enclosing drawer's current fill, including on theme changes.
+    // Match the continuous corners of the phone instead of a circular arc.
+    let short = f32::from(screen.size.width.min(screen.size.height));
+    let r = short * if phone { 0.19 } else { 0.04 };
+    let c = r * 0.27;
+    for (x, dx) in [(screen.left(), 1.), (screen.right(), -1.)] {
+        for (y, dy) in [(screen.top(), 1.), (screen.bottom(), -1.)] {
+            let at = |u: f32, v: f32| point(x + px(dx * u), y + px(dy * v));
+            let mut corner = PathBuilder::fill();
+            corner.move_to(at(-1., -1.));
+            corner.line_to(at(r, -1.));
+            corner.line_to(at(r, 0.));
+            corner.cubic_bezier_to(at(0., r), at(c, 0.), at(0., c));
+            corner.line_to(at(-1., r));
+            corner.close();
+            if let Ok(path) = corner.build() {
+                window.paint_path(path, background);
+            }
+        }
+    }
+}
+
+pub(crate) fn surface(
+    frame: &Frame,
+    _input: &Pointer,
+    _background: gpui::Rgba,
+) -> gpui::AnyElement {
+    #[cfg(target_os = "macos")]
+    {
+        let frame = frame.clone();
+        let painted = _input.painted.clone();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let Some(fit) = fit(bounds, frame.aperture, window.scale_factor()) else {
+                    painted.set(None);
+                    return;
+                };
+                painted.set(Some(Target {
+                    screen: fit.screen,
+                    source: fit.source,
+                    generation: frame.generation,
+                    phone: frame.aperture.phone_shape,
+                }));
+                window.with_content_mask(Some(ContentMask { bounds: fit.screen }), |window| {
+                    window.paint_surface(fit.source, frame.pixels.clone());
+                });
+                blend_corners(window, fit.screen, frame.aperture.phone_shape, _background);
+            },
+        )
+        .size_full()
+        .into_any_element()
+    }
+    #[cfg(not(target_os = "macos"))]
+    match *frame {}
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "../../../../../tests/regression/screen/unit/po_app/platform/views/iphone.rs"]
+mod unit_tests;

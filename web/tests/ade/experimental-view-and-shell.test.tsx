@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { AdeAppearanceSettings } from '@/components/settings/AdeAppearanceSettings';
 import { ExperimentalViewSettings } from '@/components/settings/ExperimentalViewSettings';
 import {
@@ -61,6 +61,32 @@ describe('Experimental View Settings & Dual-Core Shell Coordinator', () => {
     fireEvent.click(screen.getByTestId('workspace-view-ide'));
     expect(guard).toHaveBeenCalledOnce();
     expect(getWorkspacePreferences().workspaceView).toBe('ade');
+  });
+
+  it('opens legacy defaults on the grid and preserves an explicit Tree selection after reload', () => {
+    const key = 'puppyone_workspace_preferences_v1';
+    localStorage.setItem(key, JSON.stringify({ leftSidebarLayout: 'default', adeLanguage: 'en', leftSidebarGridTwoLine: true }));
+    const { unmount } = render(<ExperimentalViewSettings />);
+    const group = within(screen.getByRole('group', { name: 'Left sidebar layout' }));
+    const grid = group.getByRole('button', { name: 'Computer grid' });
+    expect(group.getAllByRole('button')[0]).toBe(grid);
+    expect(grid.getAttribute('aria-pressed')).toBe('true');
+    expect(getWorkspacePreferences().leftSidebarGridTwoLine).toBe(true);
+
+    fireEvent.click(group.getByRole('button', { name: 'Tree' }));
+    const saved = localStorage.getItem(key)!;
+    expect(JSON.parse(saved)).toMatchObject({ leftSidebarLayout: 'tree', leftSidebarGridTwoLine: true });
+    unmount();
+    resetWorkspacePreferencesForTests();
+    localStorage.setItem(key, saved);
+    render(<ExperimentalViewSettings />);
+    expect(screen.getByRole('button', { name: 'Tree' }).getAttribute('aria-pressed')).toBe('true');
+
+    // Another tab still running the older client can send a legacy value.
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: JSON.stringify({ leftSidebarLayout: 'default' }) }));
+    });
+    expect(screen.getByRole('button', { name: 'Computer grid' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('defaults workspaceView to ADE View like the desktop and toggles cleanly between ADE and IDE', () => {

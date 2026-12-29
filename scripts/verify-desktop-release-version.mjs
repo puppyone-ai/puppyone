@@ -3,6 +3,7 @@
 import { assertReleaseCredentialScope, createAuthorizationHeaders } from "./release-support/desktop-release-auth.mjs";
 import { pathToFileURL } from "node:url";
 import {
+  assertCanonicalChannelVersion,
   assertDesktopLatestVersionIsHistoryHead,
   assertDesktopReleaseVersionAdvances,
   inspectDesktopReleaseHistory,
@@ -29,6 +30,10 @@ export function parseDesktopReleaseVersionArguments(argv) {
   };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
+    if (argument === "--linux-candidate") {
+      options.linuxCandidate = true;
+      continue;
+    }
     if (argument === "--require-latest-history-head") {
       options.requireLatestHistoryHead = true;
       continue;
@@ -48,6 +53,15 @@ export function parseDesktopReleaseVersionArguments(argv) {
   if (!options.candidateVersion && !options.requireLatestHistoryHead) {
     throw new Error("Specify --candidate-version and/or --require-latest-history-head.");
   }
+  if (options.linuxCandidate) {
+    if (!options.candidateVersion || options.requireLatestHistoryHead || options.catalogUrl || options.latestPointerUrl) {
+      throw new Error("--linux-candidate requires a candidate version and the canonical Linux feed.");
+    }
+    assertCanonicalChannelVersion(options.candidateVersion, options.channel, "Linux candidate");
+    const prefix = `https://downloads.puppyone.ai/desktop/${options.channel}/linux/x64/appimage`;
+    options.catalogUrl = prefix + "/releases.json";
+    options.latestPointerUrl = prefix + "/latest/latest.json";
+  }
   const defaults = DEFAULT_COORDINATES[options.channel];
   return Object.freeze({
     ...options,
@@ -66,9 +80,16 @@ export async function runDesktopReleaseVersionVerifier(
   const options = parseDesktopReleaseVersionArguments(argv);
   const headers = createRequestHeaders(environment, options.channel);
   const [catalog, latestPointer] = await Promise.all([
-    fetchJson(options.catalogUrl, fetchImpl, headers),
-    fetchJson(options.latestPointerUrl, fetchImpl, headers),
+    fetchJson(options.catalogUrl, fetchImpl, headers, options.linuxCandidate),
+    fetchJson(options.latestPointerUrl, fetchImpl, headers, options.linuxCandidate),
   ]);
+  if (catalog === missing && latestPointer === missing) {
+    console.log("First Linux release, no existing catalog or latest pointer.");
+    return null;
+  }
+  if (catalog === missing || latestPointer === missing) {
+    throw new Error("Incomplete Linux release history. Check the catalog and latest pointer.");
+  }
   let result = inspectDesktopReleaseHistory({
     channel: options.channel,
     latestPointer,
@@ -99,7 +120,9 @@ export async function runDesktopReleaseVersionVerifier(
   return result;
 }
 
-async function fetchJson(url, fetchImpl, headers) {
+const missing = Symbol("HTTP 404");
+
+async function fetchJson(url, fetchImpl, headers, allowMissing) {
   assertReleaseCredentialScope(url, headers);
   if (typeof fetchImpl !== "function") throw new Error("Release version verification requires fetch.");
   let lastError;
@@ -110,6 +133,7 @@ async function fetchJson(url, fetchImpl, headers) {
         redirect: "error",
         signal: AbortSignal.timeout(20_000),
       });
+      if (allowMissing && response.status === 404) return missing;
       if (!response.ok) throw new Error(`${url} returned HTTP ${response.status}.`);
       return await response.json();
     } catch (error) {

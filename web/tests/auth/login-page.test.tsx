@@ -224,6 +224,19 @@ it('first screen offers Sign up without asking the server about the email', asyn
   expect(fetcher.mock.calls.some(([url]) => String(url).includes('check-email'))).toBe(false);
 });
 
+it('Desktop registration from the shared login page returns to the original desktop callback', async () => {
+  mount(true);
+  const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(() => {});
+  fireEvent.change(await openSignUp(), { target: { value: 'password123' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  fireEvent.change(await screen.findByPlaceholderText('123456'), { target: { value: '123456' } });
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  const form = submit.mock.instances[0] as HTMLFormElement;
+  expect(form.action).toBe('http://127.0.0.1:43123/auth/session');
+  expect(new FormData(form).get('state')).toBe(state);
+  expect(mocks.web).not.toHaveBeenCalled();
+});
+
 it('email signup and OTP converge on the same Web completion', async () => {
   mount(false);
   fireEvent.change(await openSignUp(), { target: { value: 'password123' } });

@@ -115,11 +115,12 @@ desktop-tray = [
     "objc2-app-kit/NSMenu", "objc2-app-kit/NSMenuItem", "objc2-app-kit/NSStatusBar",
     "objc2-app-kit/NSStatusBarButton", "objc2-app-kit/NSStatusItem",
 ]
-desktop-video = ["dep:objc2-core-foundation", "dep:objc2-core-video"]
+desktop-video = ["dep:cc", "dep:objc2-core-foundation", "dep:objc2-core-video"]
 test-support = ["po-contracts/test-support"]
 dev-capture = ["objc2-app-kit/NSRunningApplication"]
 native-probes = ["dev-capture"]
 live-tests = ["test-support"]
 
 [build-dependencies]
+cc = { version = "1", optional = true }
 serde_json = { version = "1", features = ["preserve_order"] }

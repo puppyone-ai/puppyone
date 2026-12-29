@@ -3,6 +3,7 @@ use wasm_bindgen::prelude::*;
 
 use po_client::application::chat::replay;
 
+mod billing;
 mod computers;
 mod deployment;
 mod screen;

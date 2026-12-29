@@ -4,9 +4,9 @@
  *
  * See ``docs/proposals/PUP-3-folder-upload-policy.md`` for the product
  * contract this implements. The backend lives at
- * ``backend/src/platform/upload/policy.py``. A third mirror lives
- * in the separate ``puppyone-ai/puppyone-cli`` repository at
- * ``src/commands/fs/lib/upload-policy.js``; any constant change here
+ * ``backend/src/file_operations/upload_policy.py``. A third mirror lives
+ * in this repository at
+ * ``cli/src/commands/fs/lib/upload-policy.js``; any constant change here
  * MUST be applied to both, and
  * ``backend/tests/ingest/test_upload_policy.py`` enforces the parity.
  *

@@ -94,6 +94,30 @@ describe("Desktop release version verifier CLI", () => {
     );
   });
 
+  for (const channel of ["stable", "internal"]) {
+    it(`bootstraps ${channel} Linux only when both endpoints return 404`, async () => {
+      const fixture = channel === "stable" ? stableFixture() : internalFixture();
+      const args = ["--channel", channel, "--linux-candidate", "--candidate-version", fixture.latestPointer.version];
+      const missing = () => new Response(null, { status: 404 });
+      const present = (url) => Response.json(url.endsWith("releases.json") ? fixture.catalog : fixture.latestPointer);
+      const first = await runDesktopReleaseVersionVerifier(args, {
+        fetchImpl: (url) => {
+          assert.ok(url.startsWith(`https://downloads.puppyone.ai/desktop/${channel}/linux/x64/appimage/`));
+          return missing();
+        },
+      });
+      assert.equal(first, null);
+      for (const suffix of ["latest.json", "releases.json"]) {
+        await assert.rejects(runDesktopReleaseVersionVerifier(args, {
+          fetchImpl: (url) => url.endsWith(suffix) ? missing() : present(url),
+        }), /Incomplete Linux/);
+      }
+      await assert.rejects(runDesktopReleaseVersionVerifier(args, { fetchImpl: present }), /must be newer/);
+      assert.throws(() => parseDesktopReleaseVersionArguments([...args, "--require-latest-history-head"]));
+      assert.throws(() => parseDesktopReleaseVersionArguments([...args.slice(0, -1), "broken"]));
+    });
+  }
+
   it("fetches both live contracts and rejects a rollback", async () => {
     const fixture = stableFixture({ latestVersion: "0.3.11" });
     const fetchImpl = createSpy(async (url) => ({

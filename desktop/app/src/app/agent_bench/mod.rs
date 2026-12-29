@@ -1868,6 +1868,18 @@ impl AgentBenchLauncher {
             .update(cx, |book, cx| book.check(runtime_id, call, startup, cx));
     }
 
+    /// Recheck only the local CLI chosen in onboarding, even before a project opens.
+    pub(in crate::app) fn check_intro_runtime(&mut self, runtime: String, cx: &mut Context<Self>) {
+        if self.book.read(cx).is_checking(&runtime) {
+            return;
+        }
+        let root = crate::platform::paths::home_dir();
+        match self.chats.inspect_runtime(&root, &runtime, true, cx) {
+            Ok(call) => self.book.update(cx, |book, cx| book.check(runtime, call, false, cx)),
+            Err(err) => self.book.update(cx, |book, cx| book.record(&runtime, Err(err), cx)),
+        }
+    }
+
     /// Whether the active Agent's own sign-in already opened in a terminal tab.
     pub(super) fn sign_in_opened(&self) -> bool {
         self.active_runtime_id()

@@ -46,11 +46,18 @@ export type ProjectInfo = {
   appearance?: ProjectAppearance | null;
 };
 
+/** Empty is a denial. A partial or omitted list can be read again but grants nothing. */
+export function hasProjectCapabilities(
+  project: ProjectInfo | null | undefined,
+): project is ProjectInfo & { capabilities: string[] } {
+  return Array.isArray(project?.capabilities) && project.capabilities.every(c => typeof c === 'string');
+}
+
 export function projectAllows(
   project: ProjectInfo | null | undefined,
   capability: string,
 ): boolean {
-  return project?.capabilities?.includes(capability) === true;
+  return hasProjectCapabilities(project) && project.capabilities.includes(capability);
 }
 
 export interface UpdateProjectPayload {

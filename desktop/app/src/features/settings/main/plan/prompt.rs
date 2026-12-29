@@ -116,7 +116,9 @@ impl Receipt {
 }
 
 pub(crate) struct OrganizationPlan {
-    pub detail: String,
+    pub name: String,
+    pub payment_failed: bool,
+    pub pro_offer: Option<(String, String)>,
     pub hours: Option<super::hours::HoursLeft>,
 }
 
@@ -132,38 +134,34 @@ pub(crate) fn usage_summary(snapshot: &PlanSnapshot, org: &str) -> Option<Organi
         return None;
     }
     let holding = pricing::resolve_holding(snapshot.summary.as_ref(), snapshot.catalog.as_ref());
-    let mut facts = vec![tr(&format!("native.plan.name.{}", holding.plan()?.key())).to_owned()];
-    if holding.subscribed {
-        if let Some(cents) = holding.monthly_cents {
-            facts.push(tf(
-                "native.organization.monthlyPrice",
-                &[(
-                    "amount",
-                    f::currency_amount(cents, &holding.currency).into(),
-                )],
-            ));
-        }
-        let status = f::status(&holding);
-        if matches!(status, f::Status::Attention | f::Status::Updating) {
-            facts.push(tr(&format!("settings.plan.status.{}", status.key())).to_owned());
-        } else if let Some(date) = holding
-            .renews_at
-            .as_deref()
-            .map(f::short_date)
-            .filter(|date| !date.is_empty())
-        {
-            facts.push(tf(
-                if status == f::Status::Ending {
-                    "settings.plan.endsOn"
-                } else {
-                    "settings.plan.renewsOn"
-                },
-                &[("date", date.into())],
-            ));
-        }
-    }
+    let plan = holding.plan()?;
+    let pro_offer = if plan == PlanId::Free && !snapshot.catalog_unavailable {
+        let catalog = pricing::resolve_catalog(snapshot.catalog.as_ref());
+        catalog
+            .plan(PlanId::Pro)
+            .filter(|p| catalog.authoritative && p.purchasable && !p.per_person)
+            .map(|p| {
+                (
+                    tf(
+                        "settings.menu.price",
+                        &[(
+                            "amount",
+                            f::currency_amount(p.price_cents, &p.currency).into(),
+                        )],
+                    ),
+                    tf(
+                        "settings.menu.offer",
+                        &[("hours", f::hours(p.agent_hours).into())],
+                    ),
+                )
+            })
+    } else {
+        None
+    };
     Some(OrganizationPlan {
-        detail: facts.join(" · "),
+        name: tr(&format!("native.plan.name.{}", plan.key())).to_owned(),
+        payment_failed: holding.status.as_deref() == Some("past_due"),
+        pro_offer,
         hours: snapshot
             .usage
             .as_ref()

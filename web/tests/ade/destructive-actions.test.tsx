@@ -40,10 +40,11 @@ afterEach(() => pool.dispose());
 
 function menu(target: ContextMenuState) {
   ports.runtime.libraryState = library.getSnapshot();
-  const onRequestDeleteMachine = vi.fn();
-  render(<SidebarContextMenu menu={target} onRequestDeleteMachine={onRequestDeleteMachine}
+  const request = vi.fn();
+  ports.runtime.requestComputerDeletion = request;
+  render(<SidebarContextMenu menu={target}
     onRequestShare={vi.fn()} onClose={vi.fn()} onOpenCustomize={vi.fn()} onStartRename={vi.fn()} onAddToChat={vi.fn()} />);
-  return onRequestDeleteMachine;
+  return request;
 }
 
 it.each(['running', 'waiting'])('blocks deleting a chat with a %s sibling pane', status => {
@@ -97,11 +98,26 @@ it('keeps a disabled screen unavailable from the computer menu', () => {
   expect(screen.getByRole('menuitem', { name: 'Open files' }).hasAttribute('disabled')).toBe(false);
 });
 
-it('does not expose machine deletion without permission', () => {
-  ports.runtime.machines = [{ ...alpha, canDelete: false }];
-  menu({ kind: 'machine', projectId: 'alpha', x: 0, y: 0 });
-  expect(screen.getByRole('menu')).toBeTruthy();
-  expect(screen.queryByRole('menuitem', { name: /Delete computer/ })).toBeNull();
+it.each([
+  ['denied', { canDelete: false }, {}, 'Admin access required'],
+  ['loading', {}, { machinesLoading: true }, 'Checking access…'],
+  ['stale', {}, { machinesError: 'offline' }, 'Couldn’t verify access'],
+] as const)('explains a %s delete action and never trusts stale rights', (state, grants, status, hint) => {
+  const refreshCloudPermissions = vi.fn().mockResolvedValue(undefined);
+  Object.assign(ports.runtime, status, { machines: [{ ...alpha, ...grants }], refreshCloudPermissions });
+  const request = menu({ kind: 'machine', projectId: 'alpha', x: 0, y: 0 });
+  const button = screen.getByRole('menuitem', { name: 'Delete computer…', description: hint });
+  expect(button.hasAttribute('disabled')).toBe(true);
+  fireEvent.click(button);
+  expect(request).not.toHaveBeenCalled();
+  const retry = screen.queryByRole('menuitem', { name: 'Check access again' });
+  if (state === 'stale') {
+    fireEvent.click(retry!);
+    expect(refreshCloudPermissions).toHaveBeenCalledTimes(1);
+    expect(request).not.toHaveBeenCalled();
+  } else {
+    expect(retry).toBeNull();
+  }
 });
 
 async function fileMenu() {

@@ -1,5 +1,7 @@
 'use client';
 
+import { useSidebarComputers } from '../store/sidebarComputers';
+
 import { DeploymentFeature } from '@/contexts/Deployment';
 import { overviewEnabled } from '../store/overview';
 import { HomeNavTile } from './HomeNavTile';
@@ -314,7 +316,8 @@ export function PersonalSection({ computer, options, twoLine, compact }: {
 }
 
 export function SidebarSectionsLayout(props: SidebarSessionProps & { twoLine: boolean }) {
-  const { machineRows, library, libraryState, homeState } = useAdeRuntime();
+  const machineRows = useSidebarComputers();
+  const { library, libraryState, homeState } = useAdeRuntime();
   const { leftSidebarHideComputerLogo: hideLogo, leftSidebarSectionPreviewCap: cap } =
     useWorkspacePreferences();
   const [expandedSections, toggleSection] = useSectionToggles();
@@ -474,7 +477,8 @@ export function ComputerTiles({ kind, onOpenMenu }: {
   kind: 'grid' | 'rail';
   onOpenMenu?: (menu: ContextMenuState) => void;
 }) {
-  const { machineRows, homeState, enterComputer } = useAdeRuntime();
+  const machineRows = useSidebarComputers();
+  const { homeState, enterComputer } = useAdeRuntime();
   const target = useComputerTarget();
   const devicesFirst = machineRows.some(row => row.kind === 'personal');
   const inHome = !target && overviewEnabled && homeState.view === 'home';

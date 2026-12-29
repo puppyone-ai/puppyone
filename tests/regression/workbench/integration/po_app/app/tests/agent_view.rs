@@ -4,8 +4,13 @@
 use super::*;
 use core::prelude::v1::test;
 
+#[cfg(target_os = "macos")]
+#[path = "iphone_drawer.rs"]
+mod iphone_drawer;
 #[path = "recent_groups.rs"]
 mod recent_groups;
+#[path = "sidebar_computers.rs"]
+mod sidebar_computers;
 #[path = "window_panels.rs"]
 mod window_panels;
 
@@ -1142,7 +1147,17 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         .expect("trailing computer toggle");
     let files_bounds = cx.debug_bounds("inspector-tab-files").expect("Files tab");
     assert!(cx.debug_bounds("inspector-tab-screen").is_none());
-    assert!(drawer_tab_fill(cx, files_bounds).is_some());
+    let device = cx.debug_bounds("inspector-device-computer").unwrap();
+    let resources = cx.debug_bounds("inspector-resource-row").unwrap();
+    assert!(drawer_tab_fill(cx, device).is_some());
+    assert!(
+        files_bounds.contains(
+            &cx.debug_bounds("inspector-selected-resource")
+                .unwrap()
+                .center()
+        )
+    );
+    assert!(drawer_tab_fill(cx, files_bounds).is_none());
     let more_bounds = cx
         .debug_bounds("inspector-computer-more")
         .expect("Computer actions overflow button");
@@ -1150,15 +1165,25 @@ fn inspector_drawer_toggles_files_preview_changes_and_auto_opens_on_file_open(
         .debug_bounds("ade-files-search-toggle")
         .expect("Files search");
     assert!(
-        files_bounds.left() - header_bounds.left() <= px(12.)
-            && files_bounds.right() < search.left()
-            && search.right() <= more_bounds.left()
+        header_bounds.contains(&device.center())
+            && device.right() < more_bounds.left()
             && more_bounds.right() <= computer_bounds.left()
             && header_bounds.right() - computer_bounds.right() <= px(12.),
-        "Files leads, followed by search, overflow and the computer toggle"
+        "row 1 keeps the device, overflow and collapse button together"
     );
     assert_eq!(computer_bounds.size.width, computer_bounds.size.height);
-    assert_eq!(search.center().y, header_bounds.center().y);
+    let back = cx.debug_bounds("ade-files-nav-back").unwrap();
+    let forward = cx.debug_bounds("ade-files-nav-forward").unwrap();
+    assert!(resources.top() >= header_bounds.bottom());
+    assert!(files_bounds.left() - resources.left() <= px(12.));
+    assert!(
+        files_bounds.right() < back.left()
+            && back.right() <= forward.left()
+            && forward.right() <= search.left()
+    );
+    for item in [files_bounds, back, forward, search] {
+        assert!((item.center().y - resources.center().y).abs() <= px(0.5));
+    }
     assert!(
         cx.debug_bounds("inspector-tab-changes").is_none()
             && cx.debug_bounds("inspector-tab-settings").is_none()
@@ -1541,11 +1566,14 @@ fn enter_ade_startup(view: &Entity<Shell>, cx: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-fn ade_intro_owns_the_window_until_get_started(cx: &mut TestAppContext) {
+fn ade_intro_owns_the_window_until_the_final_camera_move(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(false));
     enter_ade_startup(&view, cx);
-    assert!(cx.debug_bounds("ade-get-started").is_none());
+    let first = view.read_with(cx, |s, _| {
+        let ade_intro::Intro::Playing { board, .. } = &s.intro else { panic!("first scene") };
+        board.entity_id()
+    });
     cx.simulate_keystrokes("enter escape");
     draw(cx);
     assert!(cx.debug_bounds("ade-intro").is_some());
@@ -1555,17 +1583,16 @@ fn ade_intro_owns_the_window_until_get_started(cx: &mut TestAppContext) {
         let board = cx.debug_bounds("ade-onboarding-board").expect("first scene");
         assert_eq!(board.size, size(px(w), px(h)));
         for hidden in ["launcher-page", "launcher-stage", "launcher-composer-input",
-                       "agent-sidebar-grid-machine-local", "ade-get-started"] {
+                       "agent-sidebar-grid-machine-local"] {
             assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
         }
     }
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    view.update(cx, |_, cx| cx.notify());
-    draw(cx);
-    let button = cx.debug_bounds("ade-get-started").expect("accessible resting frame");
-    assert!((button.center().x - px(640.)).abs() < px(1.));
-    assert!(button.top() > px(660.) && button.bottom() < px(800.));
-    cx.simulate_click(button.center(), Modifiers::none());
+    // Headless GPUI does not execute WebKit. Exercise the same completion
+    // message the scene sends when its camera reaches the workspace.
+    view.update_in(cx, |s, w, cx| {
+        s.intro_message(first, r#"{"action":"status"}"#, w, cx);
+        s.intro_message(first, r#"{"action":"finish"}"#, w, cx);
+    });
     cx.run_until_parked();
     draw(cx);
     assert!(cx.debug_bounds("ade-intro").is_none());
@@ -1579,6 +1606,10 @@ fn ade_intro_owns_the_window_until_get_started(cx: &mut TestAppContext) {
     draw(cx);
     assert!(cx.debug_bounds("ade-onboarding-board").is_some());
     assert!(cx.debug_bounds("launcher-page").is_none());
+    view.update_in(cx, |s, w, cx| {
+        s.intro_message(first, r#"{"action":"finish"}"#, w, cx);
+        assert!(s.intro.previewing(), "stale completion must not close a replay");
+    });
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(cx.debug_bounds("ade-onboarding-board").is_none());
@@ -1586,22 +1617,164 @@ fn ade_intro_owns_the_window_until_get_started(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn ade_intro_login_failure_retry_and_replay_share_the_account_broker(cx: &mut TestAppContext) {
+    use crate::features::cloud::account;
+    use po_client::cloud_access::account::{Status, sign_in_fixture};
+    let (view, cx) = setup_agent_view(cx);
+    let (broker, browser, control) = sign_in_fixture();
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "signed out", &|_, cx| {
+        account::status(cx) == Some(Status::SignedOut)
+    });
+    enter_ade_startup(&view, cx);
+    let send = |body: &str, cx: &mut VisualTestContext| {
+        view.update_in(cx, |s, w, cx| {
+            let ade_intro::Intro::Playing { board, .. } = &s.intro else {
+                panic!("intro must remain open")
+            };
+            s.intro_message(board.entity_id(), body, w, cx);
+        });
+    };
+    send(r#"{"action":"signIn"}"#, cx);
+    settle_cloud(&view, cx, "sign in", &|_, cx| {
+        account::signing_in(cx) && control.starts() == 1
+    });
+    send(r#"{"action":"signIn"}"#, cx);
+    assert_eq!(control.starts(), 1);
+    control.fail(po_client::cloud_access::account::Error::Unavailable);
+    settle_cloud(&view, cx, "login failed", &|_, cx| {
+        account::snapshot(cx).is_some_and(|s| s.status == Status::SignedOut && s.error.is_some())
+    });
+    send(r#"{"action":"status"}"#, cx);
+    // A replay is interactive too. It only suppresses writing the first-run preference.
+    view.update_in(cx, |s, w, cx| s.intro.play(true, w, cx));
+    draw(cx);
+    control.hold();
+    send(r#"{"action":"signIn"}"#, cx);
+    settle_cloud(&view, cx, "retry via shared login", &|_, cx| {
+        account::signing_in(cx) && control.starts() == 2
+    });
+    control.complete("alice");
+    settle_cloud(&view, cx, "account accepted", &|_, cx| {
+        account::has_account(cx)
+    });
+    send(r#"{"action":"status"}"#, cx);
+    send(r#"{"action":"finish"}"#, cx);
+    assert!(!view.read_with(cx, |s, cx| {
+        s.prefs.store.read(cx).state.ade_onboarding_completed
+    }));
+}
+
+#[gpui::test]
+fn ade_intro_opens_shared_browser_auth_without_forcing_a_mode(cx: &mut TestAppContext) {
+    use crate::features::cloud::account;
+    use po_client::cloud_access::account::{Status, account_fixture};
+    let (view, cx) = setup_agent_view(cx);
+    let (broker, browser) = account_fixture();
+    cx.update(|_, cx| account::install_fixture(broker.clone(), browser, cx));
+    cx.update(|_, cx| account::sign_out(cx));
+    enter_ade_startup(&view, cx);
+    settle_cloud(&view, cx, "signed out", &|_, cx| {
+        account::status(cx) == Some(Status::SignedOut)
+    });
+    view.update_in(cx, |s, w, cx| {
+        let ade_intro::Intro::Playing { board, .. } = &s.intro else {
+            panic!("missing intro")
+        };
+        s.intro_message(board.entity_id(), r#"{"action":"signIn"}"#, w, cx);
+    });
+    settle_cloud(&view, cx, "browser handoff", &|_, cx| {
+        account::snapshot(cx).is_some_and(|s| s.can_reopen)
+    });
+    cx.run_until_parked();
+    let url = url::Url::parse(&cx.opened_url().expect("desktop launched browser")).unwrap();
+    assert_eq!(url.path(), "/login");
+    assert!(!url.query_pairs().any(|(key, _)| key == "mode"));
+    assert!(
+        url.query_pairs()
+            .any(|(k, v)| k == "desktop_callback" && v.starts_with("http://127.0.0.1:"))
+    );
+    broker.cancel();
+}
+
+#[gpui::test]
+fn ade_intro_create_checks_workspace_and_submits_only_once(cx: &mut TestAppContext) {
+    use crate::features::cloud::{account, creation_organization};
+    use po_client::cloud_access::account::{Error, responding_account_fixture};
+    use std::sync::{Arc, Mutex};
+
+    let posts = Arc::new(Mutex::new(Vec::new()));
+    let requests = posts.clone();
+    let (broker, browser) = responding_account_fixture(Arc::new(move |req| {
+        let path = req.path.trim_end_matches('/');
+        if path.ends_with("/organizations") {
+            return Ok(serde_json::json!({"code":0, "data":[{
+                "id":"org-intro", "name":"Team", "can_create_projects":true,
+                "can_manage_space":true, "is_default":true
+            }]}));
+        }
+        if req.method == "POST" && path.ends_with("/projects") {
+            requests
+                .lock()
+                .unwrap()
+                .push(req.body.clone().unwrap_or_default());
+            return Err(Error::Response(403, None, Default::default()));
+        }
+        Ok(serde_json::json!({"code":0,"data":[]}))
+    }));
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    enter_ade_startup(&view, cx);
+    let id = view.update_in(cx, |s, w, cx| {
+        let ade_intro::Intro::Playing { board, .. } = &s.intro else {
+            panic!("missing intro")
+        };
+        let id = board.entity_id();
+        s.intro_message(id, r#"{"action":"prepareCloud"}"#, w, cx);
+        id
+    });
+    settle_cloud(&view, cx, "creation workspace", &|_, cx| {
+        creation_organization(cx).is_some_and(|org| org.id == "org-intro")
+    });
+    let send = |workspace: &str, cx: &mut VisualTestContext| {
+        let body = serde_json::json!({"action":"create", "draft":{
+            "workspace":workspace,"name":"From intro","color":"5c8a8a",
+            "shape":"imacg3","emails":[]
+        }})
+        .to_string();
+        view.update_in(cx, |s, w, cx| s.intro_message(id, &body, w, cx));
+    };
+    send("stale-org", cx);
+    assert!(view.read_with(cx, |s, _| s.intro.active()));
+    send("org-intro", cx);
+    send("org-intro", cx);
+    settle_cloud(&view, cx, "native create request", &|_, _| {
+        !posts.lock().unwrap().is_empty()
+    });
+    view.read_with(cx, |s, cx| {
+        assert!(!s.intro.active());
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("NewCloudMachine"));
+    });
+    let posts = posts.lock().unwrap();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0]["name"], "From intro");
+    assert_eq!(posts[0]["org_id"], "org-intro");
+}
+
+#[gpui::test]
 fn ade_intro_skips_secondary_windows_and_ide(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);
     assert!(!ade_intro::Intro::for_launch(false).active());
     command(&view, cx, Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Files));
-    view.update(cx, |s, cx| {
-        s.prefs.store.update(cx, |p, cx| {
-            p.change(|p| p.experimental.always_onboarding = true, cx);
-        });
-    });
     enter_ade_startup(&view, cx);
     assert!(cx.debug_bounds("ade-intro").is_none());
 }
 
 #[gpui::test]
-fn always_onboarding_is_a_hidden_ade_preference_independent_of_history(cx: &mut TestAppContext) {
+fn ade_intro_replays_immediately_from_appearance_without_changing_startup(cx: &mut TestAppContext) {
+    use super::appearance_settings::click_appearance;
     use crate::features::settings::{Page, Preferences};
+
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1440.), px(960.)));
@@ -1614,59 +1787,69 @@ fn always_onboarding_is_a_hidden_ade_preference_independent_of_history(cx: &mut 
     });
     cx.run_until_parked();
     draw(cx);
-    view.update(cx, |s, cx| {
-        s.prefs.store.update(cx, |p, cx| {
-            p.change(|p| p.ade_onboarding_completed = true, cx);
-        });
+    let mut legacy = view.read_with(cx, |s, cx| {
+        serde_json::to_value(&s.prefs.store.read(cx).state).unwrap()
     });
-    let selector = "experimental-switch-alwaysOnboarding";
+    legacy["experimental"]["always_onboarding"] = true.into();
+    legacy["ade_onboarding_completed"] = true.into();
+    let restored = Preferences::from_stored(legacy).unwrap();
+    assert!(
+        serde_json::to_value(&restored).unwrap()["experimental"]
+            .get("always_onboarding")
+            .is_none()
+    );
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| p.change(|p| *p = restored, cx));
+    });
+    enter_ade_startup(&view, cx);
     assert!(cx.debug_bounds("ade-onboarding-board").is_none());
-    for enabled in [true, false] {
-        view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
-        cx.run_until_parked();
-        draw(cx);
-        if enabled {
-            assert!(cx.debug_bounds(selector).is_none());
-        }
-        if cx.debug_bounds(selector).is_none() {
-            let more = cx.update(|w, _| {
-                gpui_kit::base::test_support::snapshots(w)
-                    .into_iter()
-                    .find(|s| s.path().contains(&ElementId::from("advanced-style-tools")))
-                    .expect("Creative Mode disclosure")
-                    .bounds()
+
+    for completed in [true, false] {
+        view.update_in(cx, |s, w, cx| {
+            s.prefs.store.update(cx, |p, cx| {
+                p.change(|p| p.ade_onboarding_completed = completed, cx);
             });
-            cx.simulate_click(more.center(), Modifiers::none());
-            cx.run_until_parked();
-            draw(cx);
-        }
-        let toggle = sidebar_setting(cx, selector);
-        cx.simulate_click(toggle.center(), Modifiers::none());
-        cx.run_until_parked();
-        command(&view, cx, Command::Escape);
+            s.open_settings(Page::Appearance, w, cx);
+        });
         cx.run_until_parked();
         draw(cx);
+        let visible = cx.update(|w, _| {
+            gpui_kit::base::test_support::snapshots(w)
+                .into_iter()
+                .any(|s| s.path().contains(&ElementId::from("replay-onboarding")))
+        });
+        if completed {
+            assert!(!visible);
+        }
+        if !visible {
+            click_appearance(cx, "advanced-style-tools");
+        }
+        click_appearance(cx, "replay-onboarding");
+        assert!(cx.debug_bounds("ade-onboarding-board").is_some());
+        view.read_with(cx, |s, cx| {
+            assert!(!s.modal(cx));
+            assert!(s.intro.previewing());
+        });
+        if completed {
+            cx.simulate_keystrokes("escape");
+        } else {
+            view.update_in(cx, |s, w, cx| {
+                let ade_intro::Intro::Playing { board, .. } = &s.intro else {
+                    panic!("missing preview")
+                };
+                s.intro_message(board.entity_id(), r#"{"action":"finish"}"#, w, cx);
+            });
+        }
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("launcher-composer-input").is_some());
         view.read_with(cx, |s, cx| {
             let prefs = &s.prefs.store.read(cx).state;
-            assert_eq!(prefs.experimental.always_onboarding, enabled);
+            assert_eq!(prefs.ade_onboarding_completed, completed);
             assert!(!prefs.experimental.always_show_onboarding_coachmarks);
-            let saved = serde_json::to_value(prefs).unwrap();
-            let restored: Preferences = serde_json::from_value(saved).unwrap();
-            assert_eq!(restored.experimental.always_onboarding, enabled);
         });
-        // Changing the setting should not hijack the current workspace.
-        assert!(cx.debug_bounds("ade-onboarding-board").is_none());
-        for _ in 0..2 {
-            enter_ade_startup(&view, cx);
-            assert_eq!(cx.debug_bounds("ade-onboarding-board").is_some(), enabled);
-            if enabled {
-                let button = cx.debug_bounds("ade-get-started").unwrap();
-                cx.simulate_click(button.center(), Modifiers::none());
-                cx.run_until_parked();
-                draw(cx);
-            }
-            assert!(cx.debug_bounds("launcher-composer-input").is_some());
-        }
+        enter_ade_startup(&view, cx);
+        assert_eq!(cx.debug_bounds("ade-onboarding-board").is_some(), !completed);
     }
 }
 
@@ -1805,10 +1988,7 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     assert!(right_open(cx), "clicking toggle-right-sidebar expands right sidebar");
     assert!(cx.debug_bounds("inspector-drawer-header").is_some());
 
-    // Open in headerless mode: no collapse button sits outside the right drawer;
-    // instead, the trailing computer button inside the drawer shows the
-    // computer logo at rest, morphs its logo into the collapse button on hover,
-    // and collapses the drawer on click.
+    // Row 1 always keeps a separate device switch and collapse button.
     let open_header = cx
         .debug_bounds("inspector-drawer-header")
         .expect("open right sidebar renders inspector header");
@@ -1841,11 +2021,14 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     assert_eq!(open_header.top(), drawer_top);
     cx.simulate_mouse_move(point(px(640.), px(200.)), None, Modifiers::none());
     draw(cx);
+    let computer_mark = cx.debug_bounds("inspector-device-computer-mark").unwrap();
+    let device = cx.debug_bounds("inspector-device-computer").unwrap();
+    assert!(device.contains(&computer_mark.center()));
     assert!(
-        cx.debug_bounds("inspector-computer-mark").is_some()
-            && cx.debug_bounds("inspector-computer-collapse-icon").is_none(),
-        "resting computer chip displays the computer logo before hover"
+        cx.debug_bounds("inspector-computer-collapse-icon")
+            .is_some()
     );
+    let resources = cx.debug_bounds("inspector-resource-row").unwrap();
     let files_tab_bounds = cx
         .debug_bounds("inspector-tab-files")
         .expect("Files tab renders inside open inspector header");
@@ -1878,27 +2061,25 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
     for control in [closed_toggle, add] {
         assert!((local.center().y - control.center().y).abs() <= px(0.5));
     }
-    for control in [computer_chip, files_tab_bounds] {
+    for control in [device, computer_chip, more_btn_bounds] {
         assert!((local.center().y + drawer_top - control.center().y).abs() <= px(0.5));
     }
+    assert!(open_header.bottom() <= resources.top());
+    assert!(resources.contains(&files_tab_bounds.center()));
 
-    // Hovering over the computer button morphs its logo into the collapse button.
-    cx.simulate_mouse_move(computer_chip.center(), None, Modifiers::none());
-    draw(cx);
-    assert!(
-        cx.debug_bounds("inspector-computer-collapse-icon").is_some()
-            && cx.debug_bounds("inspector-computer-mark").is_none(),
-        "hovering the computer chip morphs its logo into the collapse button"
-    );
-
-    // Moving away restores the computer logo.
-    cx.simulate_mouse_move(files_tab_bounds.center(), None, Modifiers::none());
-    draw(cx);
-    assert!(
-        cx.debug_bounds("inspector-computer-mark").is_some()
-            && cx.debug_bounds("inspector-computer-collapse-icon").is_none(),
-        "unhovering the computer chip restores the computer logo"
-    );
+    // The device identity stays visible while hovering the collapse button.
+    for control in [computer_chip, files_tab_bounds] {
+        cx.simulate_mouse_move(control.center(), None, Modifiers::none());
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("inspector-device-computer-mark"),
+            Some(computer_mark)
+        );
+        assert!(
+            cx.debug_bounds("inspector-computer-collapse-icon")
+                .is_some()
+        );
+    }
 
     // Hovering and clicking the computer chip collapses the right sidebar and
     // restores the collapsed computer-logo trigger.
@@ -1965,9 +2146,11 @@ fn right_sidebar_toggle_button_expands_and_collapses_from_same_top_right_spot(
         "Header hides the external toggle while the right drawer is open"
     );
     assert!(
-        cx.debug_bounds("inspector-computer-mark").is_some()
-            && cx.debug_bounds("inspector-computer-collapse-icon").is_none(),
-        "reopening clears any prior hover state on the computer chip"
+        cx.debug_bounds("inspector-device-computer-mark").is_some()
+            && cx
+                .debug_bounds("inspector-computer-collapse-icon")
+                .is_some(),
+        "the device and the collapse button both return on reopening"
     );
 
     let header_mode_chip = cx
@@ -3509,7 +3692,7 @@ fn agent_sidebar_settings_reaches_appearance_without_an_account(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn organization_footer_shows_owner_balance_and_opens_billing(cx: &mut TestAppContext) {
+fn organization_footer_shows_owner_hours_and_opens_billing(cx: &mut TestAppContext) {
     use crate::features::cloud;
     use serde_json::json;
 
@@ -3562,23 +3745,29 @@ fn organization_footer_shows_owner_balance_and_opens_billing(cx: &mut TestAppCon
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     draw(cx);
-    let settings = cx.debug_bounds("ade-organization-settings").unwrap();
-    let plan = cx.debug_bounds("ade-account-plan").unwrap();
+    let header = cx.debug_bounds("ade-workspace-switcher").unwrap();
     let meter = cx.debug_bounds("ade-hours-meter").unwrap();
     let remaining = cx.debug_bounds("ade-hours-meter-left").unwrap();
-    let account = cx.debug_bounds("ade-personal-account").unwrap();
-    assert!(account.size.width <= px(300.) && meter.size.width <= px(274.));
-    assert!(remaining.size.width > px(0.) && remaining.bottom() <= meter.top());
-    assert!((remaining.right() - meter.right()).abs() <= px(1.));
-    assert!(meter.bottom() <= settings.top());
-    assert!(settings.bottom() <= plan.top());
-    assert_eq!(settings.left(), account.left());
-    assert_eq!(settings.right(), plan.right());
+    let plan = cx.debug_bounds("ade-account-plan").unwrap();
+    let members = cx.debug_bounds("ade-account-members").unwrap();
+    let account = cx.debug_bounds("ade-account-sign-out").unwrap();
+    assert!(account.size.width <= px(300.) && meter.size.width <= px(276.));
+    assert!(header.bottom() <= remaining.top() && remaining.bottom() <= meter.top());
+    assert!((remaining.left() - meter.left()).abs() <= px(1.));
+    assert_eq!(meter.size.height, px(6.));
+    assert!(meter.bottom() <= plan.top() && plan.bottom() <= members.top());
+    assert!(members.bottom() <= account.top());
+    assert_eq!(header.left(), account.left());
+    assert_eq!(header.right(), plan.right());
     assert_eq!(plan.size.width, account.size.width);
     assert!(cx.debug_bounds("ade-hours-meter-remaining-7").is_some());
     assert!(cx.debug_bounds("ade-hours-meter-remaining-8").is_none());
-    assert!(cx.debug_bounds("account-organization-org-personal").is_none());
-    assert!(cx.debug_bounds("account-organization-org-team").is_some());
+    assert!(
+        cx.debug_bounds("account-organization-org-personal")
+            .is_none()
+    );
+    assert!(cx.debug_bounds("account-organization-org-team").is_none());
+    assert!(cx.debug_bounds("ade-account-upgrade").is_none());
     assert!(cx.debug_bounds("ade-account-topup").is_none());
     cx.simulate_click(plan.center(), Modifiers::none());
     cx.run_until_parked();
@@ -3679,55 +3868,13 @@ fn agent_view_shared_user_account_footer_signs_in_and_opens_account_menu(
         .and_then(|s| s.account)
         .map(|a| a.email)
         .expect("signed-in account email");
-    let details = cx
-        .debug_bounds("ade-personal-account")
-        .expect("same menu opens personal credit and account");
+    assert!(!email.is_empty());
     assert!(cx.debug_bounds("ade-account-topup").is_none());
-    cx.simulate_click(details.center(), Modifiers::none());
-    draw(cx);
-    draw(cx);
-    let back = cx
-        .debug_bounds("ade-account-back")
-        .expect("back to organization");
-    cx.simulate_click(back.center(), Modifiers::none());
-    draw(cx);
-    draw(cx);
-    let details = cx
-        .debug_bounds("ade-personal-account")
-        .expect("organization menu restored");
-    cx.simulate_click(details.center(), Modifiers::none());
-    draw(cx);
-    draw(cx);
-    let email_row: &'static str = Box::leak(format!("menu-item:{email}").into_boxed_str());
-    let account_item: &'static str = Box::leak(
-        format!(
-            "menu-item:{}",
-            crate::localization::t("settings.sidebar.account")
-        )
-        .into_boxed_str(),
-    );
-    let settings_item: &'static str = Box::leak(
-        format!(
-            "menu-item:{}",
-            crate::localization::t("shell.navigation.settings")
-        )
-        .into_boxed_str(),
-    );
-    let sign_out_item: &'static str = Box::leak(
-        format!(
-            "menu-item:{}",
-            crate::localization::t("settings.account.signOut")
-        )
-        .into_boxed_str(),
-    );
-    assert!(cx.debug_bounds(email_row).is_some());
-    assert!(cx.debug_bounds(account_item).is_some());
-    assert!(cx.debug_bounds(settings_item).is_some());
-    let creative_item = format!("menu-item:{}", crate::localization::t("creative.title"));
-    assert!(cx.debug_bounds(Box::leak(creative_item.into_boxed_str())).is_none());
     let sign_out_bounds = cx
-        .debug_bounds(sign_out_item)
-        .expect("shared Account menu offers Sign out");
+        .debug_bounds("ade-account-sign-out")
+        .expect("the email and Sign out stay in the first menu");
+    assert!(cx.debug_bounds("ade-account-plan").is_none());
+    assert!(cx.debug_bounds("ade-hours-meter").is_none());
     cx.simulate_click(sign_out_bounds.center(), Modifiers::none());
     settle_cloud(&view, cx, "signed out via ADE sidebar menu", &|_, cx| {
         account::status(cx) == Some(Status::SignedOut) && !account::has_account(cx)
@@ -5256,7 +5403,17 @@ fn switch_organization_from_footer(cx: &mut VisualTestContext, row: &'static str
     cx.run_until_parked();
     draw(cx);
     draw(cx);
-    let choice = cx.debug_bounds(row).expect("organization in account menu");
+    let switch = cx
+        .debug_bounds("ade-workspace-switcher")
+        .expect("current workspace");
+    cx.simulate_click(switch.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    draw(cx);
+    let choice = cx
+        .debug_bounds(row)
+        .expect("organization in workspace flyout");
+    assert!(cx.debug_bounds("account-new-organization").is_some());
     cx.simulate_click(choice.center(), Modifiers::none());
     cx.run_until_parked();
     draw(cx);
@@ -6253,10 +6410,130 @@ fn computer_menu_scopes_access_to_the_target_and_confirms_member_changes(cx: &mu
 }
 
 #[gpui::test]
-fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut TestAppContext) {
-    use po_client::cloud_access::account::model::ApiRequest;
+fn ade_delete_cloud_computer_requires_fresh_access_and_keeps_inactive_target_inactive(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::cloud::account;
+    use po_client::cloud_access::account::{Error, model::ApiRequest};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    let offline = Arc::new(AtomicBool::new(false));
+    let deletes = Arc::new(AtomicUsize::new(0));
+    let down = offline.clone();
+    let requests = deletes.clone();
+    let base = cloud_project_responder();
+    let responder = Arc::new(move |request: &ApiRequest| {
+        match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/projects/") if down.load(Ordering::SeqCst) => Err(Error::Unavailable),
+            ("GET", "/projects/") => {
+                let rows = if requests.load(Ordering::SeqCst) == 0 {
+                    serde_json::json!([{
+                        "id": "project-a", "org_id": "org-personal", "name": "Bondi",
+                        "capabilities": ["project.delete"]
+                    }])
+                } else {
+                    serde_json::json!([])
+                };
+                Ok(serde_json::json!({"code": 0, "data": rows}))
+            }
+            ("DELETE", path) => {
+                assert_eq!(path, "/projects/project-a");
+                requests.fetch_add(1, Ordering::SeqCst);
+                Ok(serde_json::json!({"code": 0, "data": {
+                    "project_id": "project-a", "deletion_job_id": "job", "status": "pending"
+                }}))
+            }
+            _ => base(request),
+        }
+    });
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let (broker, browser) = po_client::cloud_access::account::responding_account_fixture(responder);
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.cloud_workspace = true;
+                    p.experimental.left_sidebar_layout = Default::default();
+                },
+                cx,
+            );
+        });
+    });
+    cx.update(|_, cx| account::install_fixture(broker, browser, cx));
+    let ready = |s: &Shell, cx: &App| {
+        s.cloud
+            .read(cx)
+            .catalog
+            .read(cx)
+            .delete_permission("project-a", cx)
+            .is_ok()
+    };
+    settle_cloud(&view, cx, "verified delete grant", &ready);
+    let menu = |cx: &mut VisualTestContext, selector: &'static str| {
+        draw(cx);
+        let pt = cx.debug_bounds(selector).expect("computer tile").center();
+        cx.simulate_mouse_down(pt, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(pt, MouseButton::Right, Modifiers::none());
+        draw(cx);
+    };
+    menu(cx, "agent-sidebar-grid-machine-local");
+    assert!(cx.debug_bounds("agent-sidebar-inspect-settings").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-delete-computer").is_none());
+    cx.simulate_keystrokes("escape");
+    menu(cx, "agent-sidebar-grid-machine-project-a");
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
+    view.update(cx, |s, cx| {
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("ConfirmProject"));
+        offline.store(true, Ordering::SeqCst);
+        s.refresh_cloud_catalog(true, cx);
+    });
+    settle_cloud(
+        &view,
+        cx,
+        "failed refresh revokes pending confirmation",
+        &|s, cx| s.cloud.read(cx).catalog.read(cx).refresh_failed && s.top_dialog(cx).is_none(),
+    );
+    menu(cx, "agent-sidebar-grid-machine-project-a");
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
+    view.read_with(cx, |s, cx| assert!(s.top_dialog(cx).is_none()));
+    offline.store(false, Ordering::SeqCst);
+    click_drawer_control(cx, "agent-sidebar-retry-permissions");
+    settle_cloud(&view, cx, "retry restores access", &ready);
+    assert_eq!(deletes.load(Ordering::SeqCst), 0);
+    menu(cx, "agent-sidebar-grid-machine-project-a");
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
+    view.update_in(cx, |s, window, cx| {
+        let actions = s.chrome.read(cx).project_actions.clone();
+        actions.update(cx, |a, cx| {
+            a.confirm_project_change(window, cx);
+            a.confirm_project_change(window, cx);
+        });
+    });
+    settle_cloud(&view, cx, "inactive computer deleted", &|s, cx| {
+        deletes.load(Ordering::SeqCst) > 0
+            && s.cloud
+                .read(cx)
+                .catalog
+                .read(cx)
+                .visible_projects(cx)
+                .is_empty()
+            && s.top_dialog(cx).is_none()
+    });
+    assert_eq!(deletes.load(Ordering::SeqCst), 1);
+    view.read_with(cx, |s, cx| {
+        assert!(s.active_context(cx).machine().is_local())
+    });
+}
+
+#[gpui::test]
+fn ade_delete_cloud_computer_menu_and_settings_share_confirmation(cx: &mut TestAppContext) {
     use crate::features::cloud::{CatalogState, account};
     use crate::ui::components::{ComputerIdentity, ComputerShape};
+    use po_client::cloud_access::account::model::ApiRequest;
     use std::sync::{Arc, Mutex};
 
     let deleted_ids: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -6333,7 +6610,7 @@ fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut 
     });
     draw(cx);
 
-    // 1. Right-clicking read-only `project-b` (can_delete=false) must NOT offer Delete.
+    // A read-only row explains the unavailable action without opening a dialog.
     let readonly_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-b")
         .expect("project-b heading");
@@ -6341,13 +6618,36 @@ fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut 
     cx.simulate_mouse_down(ro_pt, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(ro_pt, MouseButton::Right, Modifiers::none());
     draw(cx);
-    assert!(
-        cx.debug_bounds("agent-sidebar-delete-computer").is_none(),
-        "computers without project.delete capability must not offer Delete"
-    );
     assert!(cx.debug_bounds("agent-sidebar-manage-access").is_none());
+    assert!(cx.debug_bounds("agent-sidebar-retry-permissions").is_none());
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
+    view.read_with(cx, |s, cx| assert!(s.top_dialog(cx).is_none()));
+    assert!(deleted_ids.lock().unwrap().is_empty());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
 
-    // 2. Click `project-a` to activate it and open its Computer Settings in the right drawer.
+    // The menu targets the clicked computer, even while This Mac is active.
+    let cloud_row = cx
+        .debug_bounds("agent-sidebar-cloud-project-project-a")
+        .expect("project-a heading");
+    let pt = point(cloud_row.origin.x + px(42.), cloud_row.center().y);
+    cx.simulate_mouse_down(pt, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(pt, MouseButton::Right, Modifiers::none());
+    draw(cx);
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
+    view.update_in(cx, |s, window, cx| {
+        assert!(s.active_context(cx).machine().is_local());
+        assert_eq!(s.top_dialog(cx).as_deref(), Some("ConfirmProject"));
+        let actions = s.chrome.read(cx).project_actions.clone();
+        let confirm = actions.read(cx).confirm.as_ref().unwrap();
+        assert!(confirm.computer_copy);
+        assert_eq!(confirm.target.name(), "My Bondi");
+        actions.update(cx, |a, cx| a.close_project_dialog(window, cx));
+    });
+    draw(cx);
+    assert!(deleted_ids.lock().unwrap().is_empty());
+
+    // The settings entry point remains available for the active computer.
     let cloud_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-a")
         .expect("project-a heading");
@@ -6391,7 +6691,7 @@ fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut 
     draw(cx);
     assert!(deleted_ids.lock().unwrap().is_empty());
 
-    // Even for an owner, deletion is available only inside Settings.
+    // Confirming from the menu removes exactly the intended computer.
     let cloud_row = cx
         .debug_bounds("agent-sidebar-cloud-project-project-a")
         .expect("project-a heading");
@@ -6399,9 +6699,7 @@ fn ade_delete_cloud_computer_only_from_settings_falls_back_to_this_mac(cx: &mut 
     cx.simulate_mouse_down(click_pt, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(click_pt, MouseButton::Right, Modifiers::none());
     draw(cx);
-    assert!(cx.debug_bounds("agent-sidebar-delete-computer").is_none());
-    click_drawer_control(cx, "agent-sidebar-inspect-settings");
-    click_drawer_control(cx, "inspector-settings-delete-computer");
+    click_drawer_control(cx, "agent-sidebar-delete-computer");
     view.update_in(cx, |s, window, cx| {
         assert_eq!(s.top_dialog(cx).as_deref(), Some("ConfirmProject"));
         let actions = s.chrome.read(cx).project_actions.clone();
@@ -7259,6 +7557,8 @@ fn a_grouped_grid_can_restyle_the_launcher_and_machine_type_without_losing_navig
     });
     let path_key: &'static str =
         Box::leak(format!("agent-sidebar-path-local-{card}").into_boxed_str());
+    let mark_key: &'static str =
+        Box::leak(format!("agent-sidebar-card-mark-{card}").into_boxed_str());
     let measure = |cx: &mut VisualTestContext, custom: bool| {
         view.update(cx, |s, cx| {
             s.prefs.store.update(cx, |p, cx| {
@@ -7266,6 +7566,7 @@ fn a_grouped_grid_can_restyle_the_launcher_and_machine_type_without_losing_navig
                     |p| {
                         let exp = &mut p.experimental;
                         exp.left_sidebar_layout = LeftSidebarLayout::ComputerGrid;
+                        exp.hide_sidebar_session_icons = true;
                         exp.workbench_template = custom.then(|| "contrast".into());
                         exp.left_sidebar_template =
                             custom.then(|| ("contrast".into(), "computer_grid".into()));
@@ -7277,6 +7578,7 @@ fn a_grouped_grid_can_restyle_the_launcher_and_machine_type_without_losing_navig
         cx.run_until_parked();
         draw(cx);
         assert!(cx.debug_bounds(path_key).is_some());
+        assert_eq!(cx.debug_bounds(mark_key).is_some(), custom);
         let trigger = cx.debug_bounds("launcher-folder").unwrap();
         assert_eq!(trigger.size.height, px(if custom { 34. } else { 28. }));
         let painted = cx.update(|window, _| {

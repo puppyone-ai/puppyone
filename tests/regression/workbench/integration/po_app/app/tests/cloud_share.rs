@@ -770,12 +770,11 @@ fn new_account_can_see_team_as_an_offer_without_holding_it(cx: &mut TestAppConte
         crate::features::cloud::global_machines_read(cx)
             .is_some_and(|s| s.organizations().len() == 1)
     });
-    // With a space selected, Plan is in its menu, not the main directory.
+    // Plan is a direct workspace row, independent of the account.
     cx.simulate_keystrokes("secondary-,");
     cx.run_until_parked();
     draw(cx);
-    click(cx, "settings-scope");
-    click(cx, "settings-scope-page-Plan");
+    click(cx, "settings-nav-Plan");
     wait_for_plan(&settings, cx, |p| !p.loading && p.summary.is_some());
     settings.read_with(cx, |s, _| {
         assert!(s.page_shown(Page::Plan));
@@ -1112,10 +1111,9 @@ fn visiting_account_keeps_the_selected_organization(cx: &mut TestAppContext) {
 }
 
 /// The space sits at the foot of Settings' directory, as the account sits
-/// at the foot of the ADE sidebar, in either view; its menu opens on the
-/// space's own pages.
+/// below the main directory, with the account pinned to the bottom.
 #[gpui::test]
-fn the_space_at_the_foot_of_settings_opens_its_own_pages(cx: &mut TestAppContext) {
+fn workspace_pages_are_directly_reachable_above_the_account(cx: &mut TestAppContext) {
     use crate::features::settings::Page;
     let (view, cx, settings) = plan_window(cx, two_spaces_responder(Default::default()));
     view.update_in(cx, |s, w, cx| s.open_settings(Page::General, w, cx));
@@ -1124,14 +1122,128 @@ fn the_space_at_the_foot_of_settings_opens_its_own_pages(cx: &mut TestAppContext
     let general = cx
         .debug_bounds("settings-nav-General")
         .expect("General in the directory");
-    assert!(foot.top() > general.bottom(), "the space sits under the directory");
-    click(cx, "settings-scope");
+    assert!(
+        foot.top() > general.bottom(),
+        "the space sits under the directory"
+    );
     let account = cx
-        .debug_bounds("settings-scope-page-Account")
-        .expect("Account in the space's menu");
-    assert!(account.bottom() <= foot.top(), "the menu opens upward");
-    click(cx, "settings-scope-page-Plan");
+        .debug_bounds("settings-nav-Account")
+        .expect("pinned account");
+    let plan = cx.debug_bounds("settings-nav-Plan").unwrap();
+    let members = cx.debug_bounds("settings-nav-Space").unwrap();
+    assert!(foot.bottom() <= plan.top() && plan.bottom() <= members.top());
+    assert!(members.bottom() < account.top());
+    assert!(cx.debug_bounds("settings-nav-divider").is_some());
+    click(cx, "settings-nav-Plan");
     settings.read_with(cx, |s, _| assert!(s.page_shown(Page::Plan)));
+}
+
+#[gpui::test]
+fn computers_shelf_edits_only_the_selected_project_and_retires_actions_on_switch(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::{cloud, settings::Page};
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+    let other = two_spaces_responder(Default::default());
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let requests = writes.clone();
+    let current_name = Mutex::new(String::from("Alpha"));
+    let (view, cx, settings) = plan_window(
+        cx,
+        Arc::new(move |request| {
+            let path = request.path.as_str();
+            if path.starts_with("/projects/") && request.method != http::Method::GET {
+                let body = request.body.clone().unwrap_or_default();
+                requests
+                    .lock()
+                    .unwrap()
+                    .push((path.to_owned(), body.clone()));
+                return Ok(match path {
+                    "/projects/alpha" => {
+                        *current_name.lock().unwrap() = body["name"].as_str().unwrap().to_owned();
+                        json!({"data":{"id":"alpha","org_id":"org-1","name":body["name"]}})
+                    }
+                    "/projects/alpha/workbench/sandbox" => json!({"data":{"settings":body}}),
+                    _ => json!({}),
+                });
+            }
+            Ok(match path {
+                "/projects/" => json!({"data":[
+                    {"id":"alpha","org_id":"org-1","name":current_name.lock().unwrap().clone(),"capabilities":["project.delete","project.settings.manage"]},
+                    {"id":"beta","org_id":"org-2","name":"Beta","capabilities":[]}
+                ]}),
+                "/projects/alpha/workbench" | "/projects/beta/workbench" => json!({
+                    "data":{"sandbox":{"settings":{"desktop":true,"screen_stream":true},"desktop_entitled":true}}
+                }),
+                _ => return other(request),
+            })
+        }),
+    );
+    view.update_in(cx, |s, w, cx| {
+        s.prefs
+            .store
+            .update(cx, |p, _| p.state.experimental.cloud_computer_screen = true);
+        s.open_settings(Page::OtherComputers, w, cx);
+    });
+    let wait = |cx: &mut VisualTestContext, id: &'static str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            cx.run_until_parked();
+            draw(cx);
+            if cx.debug_bounds(id).is_some() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "missing {id}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    wait(cx, "computer-cloud-alpha");
+    assert!(cx.debug_bounds("computer-cloud-beta").is_none());
+    click(cx, "computer-cloud-alpha");
+    wait(cx, "computers-screen-alpha");
+    assert!(cx.debug_bounds("computers-delete").is_some());
+    assert!(cx.debug_bounds("computers-shape-imacg3").is_some());
+    assert!(
+        writes.lock().unwrap().is_empty(),
+        "selecting a computer is passive"
+    );
+    click(cx, "computers-screen-alpha");
+    wait(cx, "computers-cloud-screen-false");
+    click(cx, "computers-cloud-screen-false");
+    wait(cx, "computers-screen-alpha");
+    assert_eq!(
+        *writes.lock().unwrap(),
+        [(
+            "/projects/alpha/workbench/sandbox".to_owned(),
+            json!({"screen_stream":false})
+        )]
+    );
+    click(cx, "computers-name");
+    cx.simulate_input("Renamed");
+    wait(cx, "computers-save-name");
+    click(cx, "computers-save-name");
+    settle_cloud(&view, cx, "selected computer rename", &|s, cx| {
+        s.cloud
+            .read(cx)
+            .catalog
+            .read(cx)
+            .visible_projects(cx)
+            .iter()
+            .any(|p| p.id == "alpha" && p.name.contains("Renamed"))
+    });
+    assert_eq!(writes.lock().unwrap().last().unwrap().0, "/projects/alpha");
+    settings.update(cx, |s, cx| s.switch_scope_for_test("org-2", cx));
+    wait(cx, "computer-cloud-beta");
+    assert!(cx.debug_bounds("computer-cloud-alpha").is_none());
+    click(cx, "computer-cloud-beta");
+    draw(cx);
+    assert!(cx.debug_bounds("computers-name").is_none());
+    assert!(cx.debug_bounds("computers-delete").is_none());
+    assert!(cx.debug_bounds("computers-screen-alpha").is_none());
+    assert!(cx.debug_bounds("computers-screen-beta").is_none());
+    assert_eq!(writes.lock().unwrap().len(), 2);
+    cx.update(|_, cx| assert_eq!(cloud::active_organization(cx).unwrap().id, "org-2"));
 }
 
 /// The switcher's Create space closes Settings for the window's dialog.

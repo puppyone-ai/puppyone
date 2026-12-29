@@ -16,10 +16,10 @@ impl AgentSidebar {
                 } else {
                     prefs.left_sidebar_grid_two_line
                 });
-        if self.overview {
+        if self.overview || prefs.sidebar_computers {
             return layout::ListMode {
                 source: Source::MachineSections,
-                rail,
+                rail: rail && !prefs.sidebar_computers,
                 two_line: false,
                 under_controls: false,
                 group_heading: None,

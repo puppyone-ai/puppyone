@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       personal_computers:
-        description: Include personal computer discovery on macOS and Windows. Local sharing still requires consent.
+        description: Include personal computer discovery in desktop builds. Local sharing still requires consent.
         type: boolean
         default: true
       promotion_source_tag:
@@ -122,6 +122,15 @@ jobs:
       component: sdk
       built_at: ${{ needs.resolve.outputs.built_at }}
 
+  build-linux:
+    needs: resolve
+    uses: ./.github/workflows/desktop-linux-build.yml
+    with:
+      channel: stable
+      personal_computers: ${{ inputs.personal_computers }}
+      built_at: ${{ needs.resolve.outputs.built_at }}
+      promotion_source_tag: ${{ inputs.promotion_source_tag }}
+
   build-macos:
     name: Build signed and notarized macOS release once
     needs: [resolve, mac-app, mac-sdk]
@@ -210,6 +219,20 @@ jobs:
             --commit "${{ needs.resolve.outputs.promotion_commit }}" \
             --source-tag "$INTERNAL_TAG" \
             --github-output "${GITHUB_OUTPUT}"
+
+      - name: Verify exact Linux Internal promotion source
+        id: linux-promotion
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          PUPPYONE_INTERNAL_RELEASE_TOKEN: ${{ secrets.PUPPYONE_INTERNAL_RELEASE_TOKEN }}
+        run: |
+          node scripts/verify-stable-promotion-source.mjs \
+            --catalog-url "https://downloads.puppyone.ai/desktop/internal/linux/x64/appimage/releases.json" \
+            --base-version "${{ steps.release.outputs.base_version }}" \
+            --commit "${{ needs.resolve.outputs.promotion_commit }}" \
+            --source-tag "$INTERNAL_TAG" \
+            --target linux-x64
 
       - name: Prepare release application without deployment secrets
         env:
@@ -874,9 +897,36 @@ jobs:
           PUPPYONE_CI_UPDATE_PROBE: '1'
         run: python -B tests/smoke/installation/windows/product_upgrade.py signed-update "$env:RUNNER_TEMP/candidate"
 
+  attest-linux:
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+    steps:
+      - name: Require immutable Linux artifact ID
+        env:
+          ARTIFACT_ID: ${{ needs.build-linux.outputs.artifact_id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.build-linux.outputs.artifact_id }}
+          merge-multiple: true
+          path: artifacts/linux-bundle
+      - name: Attest published Linux Stable binaries and checksums
+        uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4
+        with:
+          subject-path: |
+            artifacts/linux-bundle/assets/*
+            artifacts/linux-bundle/release.json
+            artifacts/linux-bundle/build-info.json
+            artifacts/linux-bundle/SHA256SUMS
+
   publish:
-    name: Publish complete macOS and Windows release set
-    needs: [build-macos, build-windows, upgrade-windows]
+    name: Publish complete macOS, Windows and Linux release set
+    needs: [build-macos, build-windows, upgrade-windows, build-linux, attest-linux]
     permissions:
       contents: write
     uses: ./.github/workflows/desktop-stable-release-publish.yml
@@ -890,5 +940,6 @@ jobs:
     with:
       macos_artifact_name: ${{ needs.build-macos.outputs.artifact_name }}
       windows_artifact_name: ${{ needs.build-windows.outputs.artifact_name }}
+      linux_artifact_name: ${{ needs.build-linux.outputs.artifact_name }}
       release_name: ${{ needs.build-macos.outputs.release_name }}
       release_tag: ${{ needs.build-macos.outputs.release_tag }}

@@ -1,6 +1,6 @@
 //! Non-authorizing directory rows for language bindings. A display label,
 //! a last-seen time or a cached icon is never a connection capability.
-use super::{PeerPresence, PeerView, directory::ComputerDirectory};
+use super::{Availability, Operation, PeerPresence, PeerView, directory::ComputerDirectory};
 use serde::Serialize;
 
 #[derive(Serialize, Debug)]
@@ -17,6 +17,10 @@ pub struct ComputerSummary<'a> {
     pub screen_disabled: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub screen_control_disabled: bool,
+    /// This flag describes the computer-wide grant, never a folder shell.
+    /// Omit it when the device is offline or its catalogue cannot be trusted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands_enabled: Option<bool>,
     pub folders: Vec<FolderSummary<'a>>,
 }
 
@@ -50,6 +54,11 @@ impl<'a> From<PeerView<'a>> for ComputerSummary<'a> {
                 .map(|time| time.timestamp_millis()),
             screen_disabled: disabled("screen"),
             screen_control_disabled: disabled("screen.control"),
+            commands_enabled: match device.availability(Operation::ExecuteOnComputer) {
+                Availability::Ready => Some(true),
+                Availability::NotGranted | Availability::Disabled => Some(false),
+                _ => None,
+            },
             folders: peer
                 .paths
                 .into_iter()

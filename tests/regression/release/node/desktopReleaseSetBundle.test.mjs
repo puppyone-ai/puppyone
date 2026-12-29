@@ -22,26 +22,30 @@ afterEach(async () => {
 });
 
 describe("Desktop Stable Release Set bundle aggregation", () => {
-  it("accepts only the matching macOS and Windows bundles as one required-target set", async () => {
+  it("accepts only the matching macOS, Windows and Linux bundles as one required-target set", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "puppyone-release-set-"));
     temporaryDirectories.push(directory);
-    const buildInfo = resolveDesktopBuildIdentity({
+    const buildInfo = { ...resolveDesktopBuildIdentity({
       baseVersion: "1.2.3",
       buildNumber: 42,
       builtAt: "2026-09-17T00:00:00.000Z",
       channel: "stable",
       commitSha: "a".repeat(40),
-    });
+    }), runtime: "gpui" };
     const macosBundle = path.join(directory, "macos-arm64");
     const windowsBundle = path.join(directory, "windows-x64");
+    const linuxBundle = path.join(directory, "linux-x64");
     const output = path.join(directory, "release-set.json");
     await writeBundle({ bundleDirectory: macosBundle, buildInfo, target: "macos-arm64" });
     await writeBundle({ bundleDirectory: windowsBundle, buildInfo, target: "windows-x64" });
 
+    await writeBundle({ bundleDirectory: linuxBundle, buildInfo, target: "linux-x64" });
     execFileSync(process.execPath, [
       "scripts/create-desktop-release-set.mjs",
       "--macos-bundle", macosBundle,
       "--windows-bundle", windowsBundle,
+      "--linux-bundle", linuxBundle,
+      "--linux-artifact", "puppyone-desktop-v1.2.3-linux-x64",
       "--macos-artifact", "puppyone-desktop-v1.2.3",
       "--windows-artifact", "puppyone-desktop-v1.2.3-windows-x64",
       "--tag", "v1.2.3",
@@ -50,16 +54,25 @@ describe("Desktop Stable Release Set bundle aggregation", () => {
     ], { cwd: repositoryRoot });
 
     const releaseSet = JSON.parse(await fs.readFile(output, "utf8"));
+    const pointer = path.join(directory, "latest.json");
+    execFileSync(process.execPath, [
+      "scripts/desktop-stable-pointer.mjs", output,
+      ...[macosBundle, windowsBundle, linuxBundle].map((dir) => path.join(dir, "release.json")), pointer,
+    ], { cwd: repositoryRoot });
+    const { installers } = JSON.parse(await fs.readFile(pointer, "utf8"));
+    expect(installers["linux-x64"].name).toBe("puppyone-1.2.3-linux-x64.AppImage");
+    expect(installers["linux-x64-deb"].name).toBe("puppyone-1.2.3-linux-x64.deb");
     expect(releaseSet).toMatchObject({
       release: {
         version: "1.2.3",
         commitSha: "a".repeat(40),
       },
       targetPolicy: {
-        required: ["macos-arm64", "windows-x64"],
+        required: ["macos-arm64", "windows-x64", "linux-x64"],
         optional: [],
       },
       targets: [
+        { targetId: "linux-x64", artifactName: "puppyone-desktop-v1.2.3-linux-x64", security: { kind: "linux" } },
         { targetId: "macos-arm64", artifactName: "puppyone-desktop-v1.2.3" },
         { targetId: "windows-x64", artifactName: "puppyone-desktop-v1.2.3-windows-x64" },
       ],
@@ -73,7 +86,9 @@ async function writeBundle({ bundleDirectory, buildInfo, target }) {
   const isMacos = target === "macos-arm64";
   const assetNames = isMacos
     ? ["puppyone-1.2.3-arm64.dmg", "puppyone-1.2.3-arm64.zip", "stable-mac.yml"]
-    : ["puppyone-1.2.3-x64-setup.exe", "puppyone-1.2.3-x64-setup.exe.blockmap", "stable.yml"];
+    : target === "linux-x64"
+    ? ["puppyone-1.2.3-linux-x64.AppImage", "puppyone-1.2.3-linux-x64.deb", "stable-linux.yml"]
+    : ["puppyone-1.2.3-x64-setup.exe", "puppyone-1.2.3-win-x64.zip", "stable.yml"];
   const assetPaths = [];
   for (const assetName of assetNames) {
     const assetPath = path.join(assetsDirectory, assetName);
@@ -99,7 +114,7 @@ async function writeBundle({ bundleDirectory, buildInfo, target }) {
     repository: "puppyone-ai/puppyone",
     r2Prefix: isMacos
       ? "desktop/stable/mac/v1.2.3"
-      : "desktop/stable/windows/v1.2.3/x64",
+      : `desktop/stable/${target.split("-")[0]}/v1.2.3/x64`,
     tag: "v1.2.3",
     target,
     version: "1.2.3",

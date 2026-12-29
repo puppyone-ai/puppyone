@@ -171,6 +171,37 @@ describe("desktop release metadata", () => {
     assert.ok(errors.includes("unsigned stable Windows releases cannot claim publisher names"));
   });
 
+  for (const channel of ["internal", "stable"]) {
+    it(`requires both Linux GPUI installers and the matching ${channel} feed`, async () => {
+      const directory = await fs.mkdtemp(path.join(os.tmpdir(), "puppyone-linux-metadata-"));
+      temporaryDirectories.push(directory);
+      const internal = channel === "internal";
+      const buildInfo = { ...releaseBuildInfo(channel, internal ? 5 : 6), runtime: "gpui", personalComputersEnabled: true };
+      const { version } = buildInfo;
+      const stem = `puppyone-${version}-linux-x64`;
+      const assetPaths = [stem + ".AppImage", stem + ".deb", channel + "-linux.yml"].map((name) => path.join(directory, name));
+      await Promise.all(assetPaths.map((file) => fs.writeFile(file, "fixture")));
+      const manifest = await createDesktopReleaseManifest({
+        ...baseMetadata(), target: "linux-x64", arch: "x64", version, tag: "v" + version,
+        assetPaths, buildInfo, channel, prerelease: internal, provenance: "pipeline",
+        r2Prefix: `desktop/${channel}/linux/v${version}/x64`,
+        promotionSourceTag: internal ? null : "v0.1.2-internal.5",
+      });
+      assert.equal(manifest.r2.catalogKey, `desktop/${channel}/linux/x64/appimage/releases.json`);
+      assert.equal(manifest.security.kind, "linux");
+      assert.equal(manifest.build.personalComputersEnabled, true);
+      assert.equal(createLatestPointer(manifest).assets.length, 3);
+      for (const kind of ["appimage", "deb", "updater-metadata"]) {
+        const assets = manifest.assets.filter((asset) => asset.kind !== kind);
+        assert.ok(inspectDesktopReleaseManifest({ ...manifest, assets }).some((message) => message.includes(kind)));
+      }
+      const wrong = structuredClone(manifest);
+      wrong.assets[0].name = "puppyone-9.9.9-linux-x64.AppImage";
+      assert.ok(inspectDesktopReleaseManifest(wrong).some((message) => message.includes("Unexpected Linux")));
+      assert.ok(inspectDesktopReleaseManifest({ ...manifest, security: { kind: "apple" } }).length);
+    });
+  }
+
   it("accepts unsigned Windows GPUI Internal and Stable releases with NSIS and portable ZIP (no blockmap)", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "puppyone-windows-gpui-metadata-"));
     temporaryDirectories.push(directory);

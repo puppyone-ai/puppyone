@@ -45,7 +45,7 @@ impl AgentSidebar {
     }
 
     /// Escape in the search: clear, hide the field, and restore the full list.
-    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |input, cx| input.clear(cx));
         self.search_open = false;
         window.blur(cx);
@@ -53,7 +53,7 @@ impl AgentSidebar {
     }
 
     /// The words searched for, lower-cased; `None` while the field is closed or empty.
-    fn query(&self, cx: &App) -> Option<String> {
+    pub(super) fn query(&self, cx: &App) -> Option<String> {
         if !self.search_open {
             return None;
         }
@@ -103,7 +103,7 @@ impl AgentSidebar {
             cx.listener(|_, _, _, cx| cx.emit(AgentSidebarEvent::NewThread)),
             t,
         );
-        let overview = (crate::features::flags::ade_overview_enabled(cx)
+        let overview = (crate::features::flags::ade_overview_enabled(&self.preferences, cx)
             && !self.layout.mode.rail
             && !self.view.layout.contains(Kind::ComputerGrid))
         .then(|| {
@@ -1974,6 +1974,28 @@ impl AgentSidebar {
         let query = query_owned.as_deref();
         let searching = query.is_some();
         let animate = !cx.reduce_motion() && self.layout.mode == mode;
+        if self.sidebar_computers(cx) {
+            let s = self.sessions.read(cx);
+            let entries = self.visible_cloud_entries(s, cx);
+            let machines = self.resolve_machines(s, &entries, cx);
+            let owner = (!searching).then(|| s.active_machine());
+            let builder = LayoutBuilder::new(mode, row_stride, heading_height);
+            let Some(mut next) = self.device_chats(builder, s, &machines, query, row_stride, cx) else {
+                self.layout.rail_machines = machines;
+                return;
+            };
+            next.rail_machines = machines;
+            self.devices.reconcile(
+                &mut self.list_state,
+                &mut self.layout,
+                &next,
+                owner,
+                animate && !self.search_open,
+            );
+            self.layout = next;
+            return;
+        }
+        self.devices = Default::default();
 
         let (cloud_entries, active_hosted, motion_groups) = {
             let s = self.sessions.read(cx);
@@ -2375,7 +2397,7 @@ impl AgentSidebar {
             .into_any_element()
     }
 
-    fn render_row_kind(
+    pub(super) fn render_row_kind(
         &self,
         s: &Sessions,
         row: &SidebarRow,
@@ -2559,6 +2581,30 @@ impl AgentSidebar {
                     ))
                     .into_any_element()
             }
+            SidebarRowKind::DeviceDraft => self.device_draft_row(row.height, row.closing, t, cx),
+            SidebarRowKind::DeviceEmpty { connecting } => h_flex()
+                .when(!row.closing, |d| d.debug_selector(|| "agent-sidebar-device-empty".into()))
+                .h(px(row.height))
+                .pl(px(self.machine_name_left()))
+                .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
+                .items_center()
+                .text_size(px(theme::ty().left.meta))
+                .text_color(t.ink_tertiary())
+                .child(div().min_w_0().truncate().child(tr(if *connecting {
+                    "ade.newMachine.step.connecting"
+                } else {
+                    "puppytwo.sidebar.noChatsYet"
+                })))
+                .into_any_element(),
+            SidebarRowKind::DeviceSearchGroup(name) => h_flex()
+                .pl(px(self.machine_mark_left()))
+                .pr(px(metric::SIDEBAR_ROW_RIGHT_GAP))
+                .h(px(row.height))
+                .items_center()
+                .text_size(px(theme::ty().left.meta))
+                .text_color(t.ink_tertiary())
+                .child(div().min_w_0().truncate().child(name.clone()))
+                .into_any_element(),
             SidebarRowKind::DirectoryIssue(message) => div()
                 .debug_selector(|| "agent-sidebar-directory-issue".into())
                 .w_full()
@@ -2816,6 +2862,7 @@ impl AgentSidebar {
             name: name.into(),
             org: None,
             updated: None,
+            capabilities_known: false,
             can_rename: false,
             can_delete: false,
             can_manage_members: false,
@@ -2839,6 +2886,7 @@ impl AgentSidebar {
             name: "京都五日游".into(),
             org: None,
             updated: None,
+            capabilities_known: false,
             can_rename: false,
             can_delete: false,
             can_manage_members: false,

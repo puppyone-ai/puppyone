@@ -53,7 +53,7 @@ def check_style_ownership():
     for path, start, end in [
         (chat / "transcript/user_message.rs", "let bubble = v_flex()", ".bg(if is_teammate"),
         (chat / "pickers/session_menu.rs", "pub fn composer_prompt(", "pub fn composer_action_well("),
-        (app / "app/right_sidebar/context_drawer/header.rs", 'id("inspector-drawer-header")', ".child(computer_chip)"),
+        (app / "app/right_sidebar/context_drawer/header.rs", 'id("inspector-drawer-header")', "let mut header = Some(header);"),
         (app / "app/right_sidebar/files_browser/views.rs", 'id("ade-files-toolbar")', ".items_center()"),
     ]:
         text = path.read_text(encoding="utf-8")

@@ -59,6 +59,39 @@ impl AgentCore {
         });
         let sessions = cx.new(|cx| Sessions::new(bench.clone(), launcher.clone(), window, cx));
         launcher.update(cx, |l, cx| l.set_sessions(sessions.clone(), cx));
+        // Settings follows the same names, marks and passive connection state
+        // as the sidebar, without opening a computer when a tile is clicked.
+        dialogs
+            .read(cx)
+            .settings
+            .clone()
+            .update(cx, |settings, cx| {
+                let weak_launcher = launcher.downgrade();
+                let weak_sessions = sessions.downgrade();
+                settings.bind_computer_shelf(
+                    &launcher,
+                    &sessions,
+                    move |ids, cx| {
+                        weak_sessions
+                            .upgrade()
+                            .map(|s| s.read(cx).library().resolve_computer_identities(ids))
+                    },
+                    move |id, cx| {
+                        use super::CloudConnectionState;
+                        match weak_launcher.upgrade().map(|l| l.read(cx).cloud_state(id)) {
+                            Some(CloudConnectionState::Live) => ("hosts.catalog.online", true),
+                            Some(CloudConnectionState::Connecting { .. }) => {
+                                ("hosts.sharing.connecting", false)
+                            }
+                            Some(CloudConnectionState::Failed(_)) => {
+                                ("hosts.catalog.offline", false)
+                            }
+                            _ => ("ade.overview.glass.asleep", false),
+                        }
+                    },
+                    cx,
+                );
+            });
         let sidebar = cx.new(|cx| {
             AgentSidebar::new(
                 sessions.clone(),

@@ -61,6 +61,8 @@ pub(super) struct CardPresentation {
     pub shown: bool,
     pub mark: Option<Mark>,
     pub unread: bool,
+    /// A hidden session icon differs from an unknown remote identity.
+    pub show_session_icon: bool,
     pub agent_icon_key: Option<String>,
     /// Distinct provider/agent icon keys for this card (focused session first)
     /// so two-line rows render icon-only provider marks at the far right of line 2.
@@ -282,6 +284,12 @@ impl AgentSidebar {
         out
     }
 
+    pub(super) fn show_session_icons(&self, cx: &App) -> bool {
+        let prefs = &self.preferences.read(cx).state;
+        !(prefs.experimental.hide_sidebar_session_icons
+            && self.templates.read(cx).uses_default_style(prefs))
+    }
+
     /// Projects one [`Card`] into its display-ready [`CardPresentation`].
     pub(super) fn card_presentation(
         &self,
@@ -315,13 +323,18 @@ impl AgentSidebar {
         let mark = s.card_mark(card);
         let unread = !draft && mark == Some(Mark::Unread);
         let front = s.focused(card).or(card.sessions.first());
-        let agent_icon_key = front.and_then(|c| s.icon_key(c, cx));
-        let mut agent_icon_keys = Vec::with_capacity(card.sessions.len().max(1));
-        agent_icon_keys.push(agent_icon_key.clone());
-        for session in &card.sessions {
-            let key = s.icon_key(session, cx);
-            if !agent_icon_keys.contains(&key) {
-                agent_icon_keys.push(key);
+        let show_session_icon = self.show_session_icons(cx);
+        let mut agent_icon_key = None;
+        let mut agent_icon_keys = Vec::new();
+        if show_session_icon {
+            agent_icon_key = front.and_then(|c| s.icon_key(c, cx));
+            agent_icon_keys.reserve(card.sessions.len().max(1));
+            agent_icon_keys.push(agent_icon_key.clone());
+            for session in &card.sessions {
+                let key = s.icon_key(session, cx);
+                if !agent_icon_keys.contains(&key) {
+                    agent_icon_keys.push(key);
+                }
             }
         }
 
@@ -397,6 +410,7 @@ impl AgentSidebar {
             shown,
             mark,
             unread,
+            show_session_icon,
             agent_icon_key,
             agent_icon_keys,
             is_teammate,

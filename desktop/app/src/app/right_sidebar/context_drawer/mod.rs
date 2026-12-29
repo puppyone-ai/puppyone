@@ -3,6 +3,7 @@
 //! `appearance`, `screen_activate`).
 mod appearance;
 mod computer_settings;
+mod devices;
 mod header;
 mod preview_bar;
 mod screen_activate;
@@ -30,13 +31,14 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::v_flex;
 use std::path::PathBuf;
 
-/// One height for painting, pane allocation, monitor motion and hit testing.
+/// The top row follows the window controls even with the resource row below.
 pub(in crate::app) fn inspector_header_height() -> f32 {
     visuals::drawer().controls.header
 }
 
 /// User actions emitted by the ADE View Context Drawer.
 pub(super) enum ContextDrawerEvent {
+    DevicesChanged,
     OpenFiles,
     OpenFile(PathBuf),
     ChooseRemoteFolder { device: String, at: Point<Pixels> },
@@ -65,7 +67,6 @@ struct ResolvedComputer {
     busy: bool,
     running: bool,
     hosted: bool,
-    can_delete: bool,
     workspace_label: String,
 }
 
@@ -77,6 +78,7 @@ pub(in crate::app) struct ActiveComputerBadge {
     pub location: (String, String),
     pub busy: bool,
     pub hosted: bool,
+    pub has_phone: bool,
 }
 
 /// Dedicated outer right-drawer view for `WorkspaceView::Agent` (ADE View).
@@ -85,6 +87,9 @@ pub(super) struct ContextDrawer {
     templates: Entity<crate::features::ui_templates::TemplateStore>,
     skin_retry: bool,
     agent_shell: bool,
+    devices: devices::Devices,
+    history_buttons: (bool, bool),
+    allow_phone: bool,
     files_browser: Entity<FilesBrowser>,
     browser: Entity<BrowserPane>,
     preferences: Entity<PreferencesStore>,
@@ -120,6 +125,14 @@ impl ContextDrawer {
         let fb_panes = panes.clone();
         let fb_host = host.clone();
         let files_browser = cx.new(|cx| FilesBrowser::new(explorer, prefs, fb_panes, fb_host, cx));
+        cx.observe(&files_browser, |drawer, browser, cx| {
+            let history = browser.read(cx).history_buttons(cx);
+            if drawer.history_buttons != history {
+                drawer.history_buttons = history;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe(&files_browser, |_, _, event: &FilesBrowserEvent, cx| {
             let FilesBrowserEvent::OpenFile(path) = event;
             cx.emit(ContextDrawerEvent::OpenFile(path.clone()));
@@ -132,6 +145,7 @@ impl ContextDrawer {
         })
         .detach();
         cx.observe(&host, |s, _, cx| {
+            s.reconcile_phone(cx);
             s.preview_crumbs_menu_open = false;
             cx.notify();
         })
@@ -148,6 +162,7 @@ impl ContextDrawer {
         cx.observe(&context.computer_tools, |_, _, cx| cx.notify())
             .detach();
         cx.observe(&preferences, |s, _, cx| {
+            s.reconcile_phone(cx);
             s.sync_skin(cx);
             cx.notify();
         })
@@ -158,6 +173,9 @@ impl ContextDrawer {
             context,
             skin_retry: false,
             agent_shell: false,
+            devices: Default::default(),
+            history_buttons: (false, false),
+            allow_phone: false,
             templates,
             files_browser,
             browser,
@@ -209,6 +227,7 @@ impl ContextDrawer {
         self.files_browser.update(cx, |s, cx| {
             s.apply_skin(skin.clone(), cx);
         });
+        self.reconcile_phone(cx);
         self.browser.update(cx, |b, cx| {
             b.skin = skin;
             cx.notify();
@@ -295,13 +314,17 @@ impl ContextDrawer {
         &mut self,
         surface: Surface,
         agent_shell: bool,
+        allow_phone: bool,
         navigation: Option<(SettingsPage, Option<Surface>)>,
         cx: &mut Context<Self>,
     ) {
         if self.surface != surface
             || self.agent_shell != agent_shell
+            || self.allow_phone != allow_phone
             || self.settings_navigation != navigation
         {
+            self.leave_phone(false, cx);
+            self.allow_phone = allow_phone;
             self.agent_shell = agent_shell;
             self.surface = surface;
             self.settings_navigation = navigation;
@@ -331,7 +354,11 @@ impl ContextDrawer {
         cloud_catalog: Entity<CloudCatalog>,
         cx: &mut Context<Self>,
     ) {
-        cx.observe(&sessions, |_, _, cx| cx.notify()).detach();
+        cx.observe(&sessions, |s, _, cx| {
+            s.reconcile_phone(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe(&cloud_catalog, |_, _, cx| cx.notify()).detach();
         self.sessions = Some(sessions.downgrade());
         self.cloud_catalog = Some(cloud_catalog.clone());
@@ -385,6 +412,7 @@ impl ContextDrawer {
         );
         ActiveComputerBadge {
             location: self.computer_location(&resolved, cx),
+            has_phone: !resolved.hosted && resolved.key == "local" && self.has_phone(cx),
             key: resolved.key,
             identity: resolved.identity,
             busy: resolved.busy,
@@ -452,18 +480,12 @@ impl ContextDrawer {
         hosted_fallback: bool,
         cx: &App,
     ) -> ResolvedComputer {
-        let cloud_entries: Vec<(String, String, bool)> = self
+        let cloud_entries: Vec<_> = self
             .cloud_catalog
             .as_ref()
-            .map(|catalog| {
-                let catalog = catalog.read(cx);
-                let list = catalog.visible_projects(cx);
-                list.into_iter()
-                    .map(|e| (e.id, e.name, e.can_delete))
-                    .collect()
-            })
+            .map(|catalog| catalog.read(cx).visible_projects(cx))
             .unwrap_or_default();
-        let cloud_ids: Vec<&str> = cloud_entries.iter().map(|(id, _, _)| id.as_str()).collect();
+        let cloud_ids: Vec<&str> = cloud_entries.iter().map(|e| e.id.as_str()).collect();
         let sessions_entity = self.sessions.as_ref().and_then(WeakEntity::upgrade);
         let identities = if let Some(sessions) = &sessions_entity {
             sessions
@@ -510,7 +532,6 @@ impl ContextDrawer {
                 running: sessions.read(cx).remote_access(cx)
                     == Some(crate::app::sessions::RemoteAccess::Ready),
                 hosted: false,
-                can_delete: false,
                 workspace_label: remote
                     .and_then(|(_, host)| {
                         let (_, folder) =
@@ -527,11 +548,11 @@ impl ContextDrawer {
                 .get(project_id)
                 .cloned()
                 .unwrap_or_else(ComputerIdentity::local_default);
-            let (default_name, can_delete) = cloud_entries
+            let default_name = cloud_entries
                 .iter()
-                .find(|(id, _, _)| id == project_id)
-                .map(|(_, name, can_delete)| (name.clone(), *can_delete))
-                .unwrap_or_else(|| (tr("cloud.home.location.cloud").to_owned(), false));
+                .find(|e| e.id == project_id)
+                .map(|e| e.name.clone())
+                .unwrap_or_else(|| tr("cloud.home.location.cloud").to_owned());
             let label = identity
                 .name
                 .clone()
@@ -558,7 +579,6 @@ impl ContextDrawer {
                 busy,
                 running: is_live || screen_working,
                 hosted: true,
-                can_delete,
                 workspace_label,
             };
         }
@@ -571,7 +591,6 @@ impl ContextDrawer {
                 busy: false,
                 running: screen_working,
                 hosted: true,
-                can_delete: false,
                 workspace_label,
             };
         }
@@ -603,7 +622,6 @@ impl ContextDrawer {
             busy,
             running: screen_working,
             hosted: false,
-            can_delete: false,
             workspace_label,
         }
     }
@@ -665,49 +683,58 @@ impl Render for ContextDrawer {
         use po_ui_templates::surface::{Region, Slot};
         let skin = self.files_browser.read(cx).skin.clone();
         let root = skin.root(Region::Drawer);
-        let showing_files = (self.surface == Surface::Files && empty_remote.is_none())
-            || (self.surface == Surface::Screen && !self.screen_tab_available(cx));
-        let body = match self.surface {
-            Surface::ComputerSettings => self.render_computer_settings(cx),
-            _ if self.surface != Surface::Screen && empty_remote.is_some() => {
-                empty_remote.expect("checked empty machine")
-            }
-            Surface::Files => self.files_browser.clone().cached(fill()).into_any_element(),
-            Surface::Preview => match self.preview_path(cx) {
-                Some(relative) => self.render_preview(relative, cx),
-                None => self.render_empty_preview(cx),
-            },
-            Surface::Browser => self.browser.clone().into_any_element(),
-            Surface::Screen => {
-                if self.screen_live_available(cx)
-                    || (self.screen_tab_available(cx)
-                        && !self.context.machine_screen.read(cx).has_target())
-                {
-                    self.context.machine_screen.clone().into_any_element()
-                } else if self.screen_tab_available(cx) {
-                    self.render_screen_activation(cx)
-                } else {
-                    self.files_browser.clone().cached(fill()).into_any_element()
+        let showing_files = self.resources(cx).files
+            && ((self.surface == Surface::Files && empty_remote.is_none())
+                || (self.surface == Surface::Screen && !self.screen_tab_available(cx)));
+        let body = if let Some(phone) = self
+            .devices
+            .body()
+            .filter(|_| self.phone_offered(cx) && self.panes.read(cx).right().open)
+        {
+            phone
+        } else {
+            match self.surface {
+                Surface::ComputerSettings => self.render_computer_settings(cx),
+                _ if self.surface != Surface::Screen && empty_remote.is_some() => {
+                    empty_remote.expect("checked empty machine")
                 }
+                Surface::Files => self.files_browser.clone().cached(fill()).into_any_element(),
+                Surface::Preview => match self.preview_path(cx) {
+                    Some(relative) => self.render_preview(relative, cx),
+                    None => self.render_empty_preview(cx),
+                },
+                Surface::Browser => self.browser.clone().into_any_element(),
+                Surface::Screen => {
+                    if self.screen_live_available(cx)
+                        || (self.screen_tab_available(cx)
+                            && !self.context.machine_screen.read(cx).has_target())
+                    {
+                        self.context.machine_screen.clone().into_any_element()
+                    } else if self.screen_tab_available(cx) {
+                        self.render_screen_activation(cx)
+                    } else {
+                        self.files_browser.clone().cached(fill()).into_any_element()
+                    }
+                }
+                Surface::Git => self
+                    .context
+                    .source_control
+                    .clone()
+                    .cached(fill())
+                    .into_any_element(),
+                Surface::CloudHistory => self
+                    .context
+                    .cloud_history
+                    .clone()
+                    .cached(fill())
+                    .into_any_element(),
+                Surface::Agent | Surface::ComputerTools => self
+                    .context
+                    .explorer
+                    .clone()
+                    .cached(fill())
+                    .into_any_element(),
             }
-            Surface::Git => self
-                .context
-                .source_control
-                .clone()
-                .cached(fill())
-                .into_any_element(),
-            Surface::CloudHistory => self
-                .context
-                .cloud_history
-                .clone()
-                .cached(fill())
-                .into_any_element(),
-            Surface::Agent | Surface::ComputerTools => self
-                .context
-                .explorer
-                .clone()
-                .cached(fill())
-                .into_any_element(),
         };
         let frame = v_flex()
             .id("inspector-drawer")

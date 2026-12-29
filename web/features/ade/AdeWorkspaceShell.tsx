@@ -5,11 +5,12 @@ import type { WorkspaceLocation } from '@/contexts/workspace/navigation/routes';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import UserMenuPanel from '@/components/UserMenuPanel';
+import { WorkspaceSettings } from './settings/WorkspaceSettings';
 import { SlackIntegration } from './chatApps/SlackIntegration';
 import { ActivityStack } from '@/components/ActivityStack';
 import { useHasTaskProvider } from '@/contexts/TaskProvider';
 import { useWorkspacePreferences } from '@/lib/workspacePreferences';
+import { DeleteComputerDialog } from './computer/CloudComputerDeletion';
 import { AdeRuntimeProvider, useAdeRuntime } from './store/adeRuntime';
 import type { AdeWorkspaceView } from './store/homeStore';
 import { resolveVisibleReadingCardId } from './store/useAdeNavigation';
@@ -31,6 +32,7 @@ import { HOME_BASE_MIN_CHAT_WIDTH, resolveHomeResponsiveLayout } from './home/ho
 import { useAdeGlobalShortcuts } from './useAdeGlobalShortcuts';
 import type { AdeNotice } from './types';
 import './ade.css';
+import './settings/settings.css';
 import { PersonalDrawer } from './personal/PersonalDrawer';
 import { PersonalPane, PersonalRouter } from './personal/PersonalWorkspace';
 import { useAdeI18n } from './i18n';
@@ -313,16 +315,13 @@ function AdeShellInner() {
       {mainWorkspace}
 
       <NewCloudMachineModal />
+      <DeleteComputerDialog />
       <HomeNewChatPickerDialog />
       <AdeNoticeStack notices={notices} onDismiss={dismissNotice} />
       {hasTaskProvider && <ActivityStack projectId={activeMachine?.id} />}
 
-      <UserMenuPanel
-        isOpen={settingsTab !== null}
-        onClose={closeSettings}
-        initialTab={settingsTab ?? 'account'}
-        chatIntegration={<SlackIntegration machines={machines} current={activeMachine?.id} />}
-      />
+      {settingsTab && <WorkspaceSettings tab={settingsTab} close={closeSettings}
+        chatIntegration={<SlackIntegration machines={machines} current={activeMachine?.id} />} />}
     </div>
   );
 }

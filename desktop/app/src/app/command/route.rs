@@ -3,6 +3,42 @@
 use super::super::*;
 
 impl Shell {
+    pub(in crate::app) fn sidebar_computers(&self, cx: &App) -> bool {
+        self.prefs
+            .store
+            .read(cx)
+            .state
+            .experimental
+            .sidebar_computers
+    }
+
+    pub(in crate::app) fn preview_onboarding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.intro.play(true, window, cx);
+        self.frame.focus.focus(window, cx);
+    }
+
+    pub(in crate::app) fn intro_message(
+        &mut self,
+        id: EntityId,
+        body: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        ade_intro::handle_message(self, id, body, w, cx);
+    }
+
+    pub(in crate::app) fn close_intro_login(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let ade_intro::Intro::Playing { login, .. } = &mut self.intro
+            && let Some((runtime, _)) = login.take()
+        {
+            self.frame.focus.focus(w, cx);
+            self.agent
+                .launcher
+                .update(cx, |l, cx| l.check_intro_runtime(runtime, cx));
+            cx.notify();
+        }
+    }
+
     pub(in crate::app) fn finish_intro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ade_intro::Intro::Playing { preview, .. } = self.intro else {
             return;
@@ -14,9 +50,11 @@ impl Shell {
             });
         }
         cx.notify();
-        cx.defer_in(window, |s, w, cx| {
+        cx.defer_in(window, move |s, w, cx| {
             if s.modal(cx) {
                 s.focus_dialogs(w, cx);
+            } else if !preview && s.sidebar_computers(cx) && !s.intro.active() {
+                s.show_overview(w, cx);
             } else if s.is_agent_view(cx) && !s.intro.active() {
                 s.agent
                     .bench
@@ -37,8 +75,8 @@ impl Shell {
         } else if key.modifiers == Modifiers::none() {
             match key.key.as_str() {
                 "escape" if self.intro.previewing() => self.finish_intro(window, cx),
-                "enter" | "space" if self.intro.ready(cx) => {
-                    self.finish_intro(window, cx);
+                "enter" | "space" | "right" | "left" => {
+                    self.intro.navigate(key.key == "left", cx);
                 }
                 _ => return,
             }
@@ -92,6 +130,11 @@ impl Shell {
     }
 
     pub(in crate::app) fn open_overview_chat(&mut self, cx: &mut Context<Self>) {
+        // Session restoration may finish behind the device home. Only an
+        // explicit navigation should take the user into a conversation.
+        if self.sidebar_computers(cx) {
+            return;
+        }
         let sessions = self.agent.sessions.read(cx);
         let Some(id) = sessions.shown() else { return };
         self.agent
@@ -115,8 +158,40 @@ impl Shell {
         cx.notify();
     }
 
-    /// Opens a chat card inside Home's left/center Chat pane without leaving
-    /// Home or disturbing the right computers panel.
+    pub(in crate::app) fn new_device_chat(
+        &mut self,
+        machine: &sessions::Machine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::sessions::Machine;
+        if !self.agent.overview.open()
+            || self.modal(cx)
+            || !self.agent.sidebar.read(cx).overview_available(machine, cx)
+        {
+            return;
+        }
+        // A remote chat requires a shared Agent folder. Let the regular
+        // project chooser resolve ambiguous or read-only shares.
+        if let Machine::Remote(id) = machine
+            && self
+                .agent
+                .sessions
+                .read(cx)
+                .remote_chat_folder(id, cx)
+                .is_none()
+        {
+            self.enter_computer(machine, window, cx);
+            return;
+        }
+        self.dismiss_overview(cx);
+        self.agent.sidebar.update(cx, |side, cx| {
+            side.new_chat_on_machine(machine.clone(), window, cx)
+        });
+    }
+
+    /// Device home opens a workspace. The split overview fixture keeps the
+    /// selected chat next to the computer grid.
     pub(in crate::app) fn open_overview_card(
         &mut self,
         machine: &sessions::Machine,
@@ -137,6 +212,12 @@ impl Shell {
         {
             return;
         }
+        if self.sidebar_computers(cx) {
+            if !self.agent.sidebar.read(cx).overview_available(machine, cx) {
+                return;
+            }
+            self.dismiss_overview(cx);
+        }
         self.agent
             .sidebar
             .update(cx, |side, cx| side.show_card(card, None, window, cx));
@@ -153,6 +234,16 @@ impl Shell {
     ) {
         use agent_sidebar::AgentSidebarEvent;
         if !self.agent.overview.open() || self.modal(cx) {
+            return;
+        }
+        if self.sidebar_computers(cx) {
+            self.enter_computer(machine, window, cx);
+            if !self.agent.overview.open()
+                && self.agent.sessions.read(cx).active_machine() == *machine
+            {
+                self.sidebar
+                    .update(cx, |drawer, cx| drawer.reveal_screen(cx));
+            }
             return;
         }
         let Some(m) = self
@@ -285,7 +376,7 @@ impl Shell {
             editor_body,
             self.frame.layout.auxiliary,
             headerless,
-            right_sidebar::inspector_header_height(),
+            self.sidebar.read(cx).header_height(cx),
             window,
             cx,
         )
@@ -305,11 +396,16 @@ impl Shell {
             self.clear_overview_focus(window, cx);
         } else if self.agent.overview.showing_chat() {
             self.close_overview_chat(window, cx);
+        } else if self.sidebar_computers(cx) {
+            self.dismiss_overview(cx);
+            self.agent
+                .bench
+                .update(cx, |b, cx| b.focus_active(window, cx));
         }
     }
 
     pub(in crate::app) fn show_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::features::flags::ade_overview_enabled(cx)
+        if !crate::features::flags::ade_overview_enabled(&self.prefs.store, cx)
             || !self.is_agent_view(cx)
             || self.file_mode()
             || self.modal(cx)
@@ -325,7 +421,8 @@ impl Shell {
             .overview
             .sync_authority(cloud_authority::account_key(cx));
         self.set_popover(None, cx);
-        let returning = (!cx.reduce_motion() && self.right_shows(Surface::Screen, cx))
+        let returning = (!self.sidebar_computers(cx)
+            && !cx.reduce_motion() && self.right_shows(Surface::Screen, cx))
             .then(|| {
                 self.agent
                     .sidebar
@@ -336,7 +433,9 @@ impl Shell {
             })
             .flatten();
         self.agent.overview.show(current, returning);
-        self.agent.restore_home_selection(window, cx);
+        if !self.sidebar_computers(cx) {
+            self.agent.restore_home_selection(window, cx);
+        }
         self.sync_home_visibility(cx);
         if self.agent.overview.focused_machine().is_some() {
             self.bind_home_monitor(cx);
@@ -430,8 +529,7 @@ impl Shell {
             && !self.agent.bench.read(cx).dialog_open()
             && !self.cloud.read(cx).screen_interactive(cx)
         {
-            self.intro.play(true, window, cx);
-            self.frame.focus.focus(window, cx);
+            self.preview_onboarding(window, cx);
             cx.stop_propagation();
             return;
         }
@@ -449,7 +547,7 @@ impl Shell {
             return;
         }
         if cycle {
-            if crate::features::flags::ade_overview_enabled(cx) {
+            if crate::features::flags::ade_overview_enabled(&self.prefs.store, cx) {
                 if !self.agent.overview.open() {
                     self.show_overview(window, cx);
                 }
@@ -561,6 +659,11 @@ impl Shell {
                 }
                 Command::Minimize => window.minimize_window(),
                 Command::Zoom => window.zoom_window(),
+                Command::Escape
+                    if matches!(self.intro, ade_intro::Intro::Playing { login: Some(_), .. }) =>
+                {
+                    self.close_intro_login(window, cx)
+                }
                 Command::Escape if self.intro.previewing() => self.finish_intro(window, cx),
                 _ => {}
             }
@@ -843,6 +946,9 @@ impl Shell {
                 }
             }
             Command::NewThread => {
+                if self.sidebar_computers(cx) {
+                    self.dismiss_overview(cx);
+                }
                 // Capture the visible file tree before switching views. A
                 // previously shown local chat must not take this request.
                 let from_folder = (!self.is_agent_view(cx) && !self.home_visible(cx))
@@ -885,6 +991,9 @@ impl Shell {
             }
             Command::SearchSessions => {
                 if self.is_agent_view(cx) {
+                    if self.sidebar_computers(cx) {
+                        self.dismiss_overview(cx);
+                    }
                     if !self.panes.read(cx).explorer().open {
                         self.panes.update(cx, |p, cx| p.toggle_explorer(cx));
                     }

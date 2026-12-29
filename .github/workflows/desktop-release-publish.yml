@@ -90,7 +90,10 @@ jobs:
             node scripts/verify-desktop-release-version.mjs \
               --channel "${RELEASE_CHANNEL}" \
               --candidate-version "${CANDIDATE_VERSION}"
-          else
+          elif [ "${TARGET_ID}" = "linux-x64" ]; then
+            node scripts/verify-desktop-release-version.mjs \
+              --channel "${RELEASE_CHANNEL}" --candidate-version "${CANDIDATE_VERSION}" --linux-candidate
+          elif [ "${TARGET_ID}" = "windows-x64" ]; then
             CATALOG_URL="https://downloads.puppyone.ai/desktop/${RELEASE_CHANNEL}/windows/x64/nsis/releases.json"
             LATEST_URL="https://downloads.puppyone.ai/desktop/${RELEASE_CHANNEL}/windows/x64/nsis/latest/latest.json"
             STATUS="$(curl -H "Authorization: Bearer ${PUPPYONE_INTERNAL_RELEASE_TOKEN}" --silent --output /dev/null --write-out '%{http_code}' --max-redirs 0 "${LATEST_URL}")"
@@ -106,6 +109,9 @@ jobs:
               echo "Windows latest pointer returned HTTP ${STATUS}." >&2
               exit 1
             fi
+          else
+            echo "Unsupported Internal target $TARGET_ID" >&2
+            exit 1
           fi
 
   publish:
@@ -161,10 +167,13 @@ jobs:
           VERSION="$(node -e 'const p=require("node:path"); const m=require(p.resolve(process.argv[1])); process.stdout.write(m.version)' "${MANIFEST}")"
           LATEST_PREFIX="$(node -e 'const p=require("node:path"); const m=require(p.resolve(process.argv[1])); process.stdout.write(m.r2.latestPrefix || `${m.r2.prefix.slice(0, -m.tag.length)}latest`)' "${MANIFEST}")"
           [[ "$R2_PREFIX" == desktop/internal/* && "$LATEST_PREFIX" == desktop/internal/* ]] || exit 1
-          if [ "${EXPECTED_TARGET}" = "windows-x64" ]; then
+          if [ "${EXPECTED_TARGET}" != "macos-arm64" ]; then
             CATALOG_KEY="$(node -e 'const p=require("node:path"); const m=require(p.resolve(process.argv[1])); process.stdout.write(m.r2.catalogKey)' "${MANIFEST}")"
             CATALOG_CHANNELS="${EXPECTED_CHANNEL}"
             UPDATE_METADATA_NAME="${EXPECTED_CHANNEL}.yml"
+            if [ "${EXPECTED_TARGET}" = "linux-x64" ]; then
+              UPDATE_METADATA_NAME="${EXPECTED_CHANNEL}-linux.yml"
+            fi
           else
             CATALOG_KEY="desktop/internal/catalog/releases.json"
             CATALOG_CHANNELS="internal"
@@ -327,7 +336,7 @@ jobs:
             --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | .id")"
           if [ -z "${RELEASE_IDS}" ]; then
             if [ "${APPEND_GITHUB_ASSETS}" = "true" ]; then
-              echo "Windows target publication requires the existing macOS GitHub Release ${RELEASE_TAG}." >&2
+              echo "Companion target publication requires the existing macOS GitHub Release ${RELEASE_TAG}." >&2
               exit 1
             fi
             echo "exists=false" >> "${GITHUB_OUTPUT}"
@@ -603,10 +612,13 @@ jobs:
           if aws s3api head-object \
             --bucket "${R2_BUCKET}" \
             --key "${CATALOG_KEY}" \
-            --endpoint-url "${ENDPOINT}" >/dev/null 2>&1; then
+            --endpoint-url "${ENDPOINT}" >/dev/null 2>"${RUNNER_TEMP}/catalog-error"; then
             aws s3 cp "s3://${R2_BUCKET}/${CATALOG_KEY}" "${RUNNER_TEMP}/releases-current.json" \
               --endpoint-url "${ENDPOINT}" \
               --only-show-errors
+          elif ! grep -q '(404)' "${RUNNER_TEMP}/catalog-error"; then
+            cat "${RUNNER_TEMP}/catalog-error" >&2
+            exit 1
           fi
 
       - name: Merge immutable release into catalog
@@ -671,21 +683,15 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           PUPPYONE_INTERNAL_RELEASE_TOKEN: ${{ secrets.PUPPYONE_INTERNAL_RELEASE_TOKEN }}
-          TARGET_ID: ${{ steps.release.outputs.target_id }}
+          CATALOG_KEY: ${{ steps.release.outputs.catalog_key }}
+          LATEST_PREFIX: ${{ steps.release.outputs.latest_prefix }}
         shell: bash
         run: |
           set -euo pipefail
-          args=(
-            --channel "internal"
-            --require-latest-history-head
-          )
-          if [ "${TARGET_ID}" = "windows-x64" ]; then
-            args+=(
-              --catalog-url "${PUBLIC_DOWNLOAD_ORIGIN}/desktop/internal/windows/x64/nsis/releases.json"
-              --latest-pointer-url "${PUBLIC_DOWNLOAD_ORIGIN}/desktop/internal/windows/x64/nsis/latest/latest.json"
-            )
-          fi
-          node scripts/verify-desktop-release-version.mjs "${args[@]}"
+          node scripts/verify-desktop-release-version.mjs \
+            --channel internal --require-latest-history-head \
+            --catalog-url "${PUBLIC_DOWNLOAD_ORIGIN}/${CATALOG_KEY}" \
+            --latest-pointer-url "${PUBLIC_DOWNLOAD_ORIGIN}/${LATEST_PREFIX}/latest.json"
 
       - name: Clean stale mutable release files
         env:

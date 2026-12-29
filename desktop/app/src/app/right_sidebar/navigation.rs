@@ -14,6 +14,15 @@ pub(super) struct DrawerNavigation {
 }
 
 impl RightSidebar {
+    pub(in crate::app) fn same_destination(&self, host: Option<&str>, cx: &App) -> bool {
+        self.is_agent_shell()
+            && self.home_pane.is_none()
+            && self.hosted_project(cx) == host
+            && self.navigation.current.is_some()
+            && self.navigation.current == self.context_drawer.read(cx).destination(cx)
+            && self.navigation.authority == cloud_authority::account_key(cx)
+    }
+
     pub(in crate::app) fn will_show_screen(&self, machine: &Machine, cx: &App) -> bool {
         self.panes.read(cx).right().open
             && self.navigation.authority == cloud_authority::account_key(cx)
@@ -85,6 +94,11 @@ impl RightSidebar {
             return;
         }
         nav.current = Some(next);
+        if changed {
+            // Also applies to switching between two local workspaces while a
+            // preview or system picker is open. Keep only the Mac shortcut.
+            self.leave_phone(cx);
+        }
         let surface = if screen {
             Surface::Screen
         } else if preview_ready {

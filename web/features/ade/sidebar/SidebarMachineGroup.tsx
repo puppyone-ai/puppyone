@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { ChevronRight, MoreHorizontal, Plus } from 'lucide-react';
-import type { AdeSidebarCardMark, AdeSidebarLayoutMode } from '@/lib/workspacePreferences';
+import type { AdeSidebarCardMark } from '@/lib/workspacePreferences';
 import { isCardListed } from '../store/libraryStore';
 import type { ComputerTarget } from '../computer/useComputerTarget';
 import { useAdeRuntime, useMachineChats } from '../store/adeRuntime';
@@ -460,7 +460,6 @@ export interface SidebarSessionProps {
 interface SidebarMachineGroupProps extends SidebarSessionProps {
   machine: CloudMachineCatalogItem;
   isFirst: boolean;
-  layoutMode?: AdeSidebarLayoutMode;
 }
 
 export function SidebarMachineGroup({
@@ -469,7 +468,6 @@ export function SidebarMachineGroup({
   isFirst,
   normalizedQuery,
   cardMarkStyle,
-  layoutMode = 'default',
   openMenu,
   renamingId,
   renameDraft,
@@ -572,7 +570,7 @@ export function SidebarMachineGroup({
     <div
       className="ade-machine-block"
       data-ade-machine-block={machine.id}
-      data-layout-mode={layoutMode}
+      data-layout-mode="tree"
       style={{ marginTop: isFirst ? 0 : 14 }}
     >
       <SidebarMachineHeading

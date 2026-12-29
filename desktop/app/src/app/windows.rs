@@ -27,6 +27,7 @@ struct Registry {
     /// Quit is closing every window: individual closes do not end the app
     /// early or change what the next launch restores.
     quitting: bool,
+    phone_restart: Option<u64>,
 }
 impl Global for Registry {}
 
@@ -140,7 +141,9 @@ pub(super) fn shared_preferences(fixture: bool, cx: &mut App) -> Entity<Preferen
     cx.set_global(SharedPreferences(store.clone()));
     store
 }
-pub(super) fn register(handle: AnyWindowHandle, shell: WeakEntity<Shell>, cx: &mut App) {
+pub(super) fn register(window: &Window, cx: &mut Context<Shell>) {
+    let handle = window.window_handle();
+    let shell = cx.weak_entity();
     if !cx.has_global::<Registry>() {
         cx.set_global(Registry::default());
         super::dialogs::question::install();
@@ -150,6 +153,17 @@ pub(super) fn register(handle: AnyWindowHandle, shell: WeakEntity<Shell>, cx: &m
         .windows
         .retain(|(h, s)| *h != handle && s.upgrade().is_some());
     registry.windows.push((handle, shell));
+    if crate::platform::iphone::take_resume(phone_scope, cx) {
+        cx.defer_in(window, |s, window, cx| {
+            if !s.is_agent_view(cx) || s.modal(cx) || !s.sidebar.read(cx).supports_local_phone(cx) {
+                return;
+            }
+            s.enter_computer(&super::sessions::Machine::Local, window, cx);
+            if !s.agent.overview.open() && !s.modal(cx) {
+                s.sidebar.update(cx, |drawer, cx| drawer.open_phone(cx));
+            }
+        });
+    }
 }
 pub(super) fn unregister(handle: AnyWindowHandle, cx: &mut App) {
     if cx.has_global::<Registry>() {
@@ -275,12 +289,46 @@ pub fn quit_all(cx: &mut App) {
 pub fn cancel_quit(cx: &mut App) {
     super::background::cancel_quit(cx);
     if cx.has_global::<Registry>() {
-        cx.global_mut::<Registry>().quitting = false;
+        let registry = cx.global_mut::<Registry>();
+        registry.quitting = false;
+        registry.phone_restart = None;
     }
     // `handleQuitCancelled`: a restart to update did not happen.
     if let Some(updates) = crate::features::updates::global(cx) {
         updates.update(cx, |u, cx| u.quit_cancelled(cx));
     }
+}
+
+// Keep the regular unsaved-document and running-task close barriers.
+pub(crate) fn phone_enabled(cx: &App) -> bool {
+    preferences(cx).is_some_and(|p| crate::features::flags::iphone_mirroring_enabled(&p, cx))
+}
+
+fn phone_scope(cx: &App) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    super::cloud_authority::account_key(cx).hash(&mut hasher);
+    hasher.finish()
+}
+
+pub(super) fn restart_for_phone(cx: &mut App) {
+    if !quitting(cx) && cx.has_global::<Registry>() {
+        let scope = phone_scope(cx);
+        cx.global_mut::<Registry>().phone_restart = Some(scope);
+        quit_all(cx);
+    }
+}
+
+pub fn finish_phone_restart(cx: &mut App) -> bool {
+    if quitting(cx)
+        && let Some(scope) = cx.global_mut::<Registry>().phone_restart.take()
+        && phone_enabled(cx)
+    {
+        crate::platform::iphone::resume_after_restart(scope);
+        cx.restart();
+        return true;
+    }
+    false
 }
 
 /// The running channel's application name (`application-identity.mjs`),

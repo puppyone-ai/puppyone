@@ -976,3 +976,87 @@ fn stale_ide_home_request_cannot_cover_ade_or_wake_a_saved_cloud_chat(cx: &mut T
         assert!(!s.agent.launcher.read(cx).is_cloud_live("project-a"));
     });
 }
+
+#[gpui::test]
+fn sidebar_computers_switches_one_expanded_group_and_opens_the_selected_cloud_chat(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx, _dir, root, _live) =
+        setup_ade_with_local_and_cloud(cx, cloud_project_responder());
+    let (local, cloud) = view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.sidebar_computers = true;
+                    p.experimental.hide_sidebar_session_icons = true;
+                },
+                cx,
+            )
+        });
+        s.agent.sessions.update(cx, |sessions, cx| {
+            let local = sessions.add_saved_session_for_test("Local", Some(root.clone()));
+            let cloud = sessions.insert_saved_cloud_for_test("project-a", "cloud-wall", "Cloud");
+            cx.notify();
+            (local, cloud)
+        })
+    });
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(b.center(), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx);
+    };
+    cx.run_until_parked();
+    draw(cx);
+    let local_title = &*Box::leak(format!("agent-sidebar-card-title-{local}").into_boxed_str());
+    let cloud_title = &*Box::leak(format!("agent-sidebar-card-title-{cloud}").into_boxed_str());
+    let cloud_mark = &*Box::leak(format!("agent-sidebar-card-mark-{cloud}").into_boxed_str());
+    let local_header = cx.debug_bounds("agent-sidebar-device-local").unwrap();
+    let cloud_header = cx.debug_bounds("agent-sidebar-device-project-a").unwrap();
+    let local_row = cx.debug_bounds(local_title).unwrap();
+    assert!(local_header.bottom() <= local_row.top() && local_row.bottom() <= cloud_header.top());
+    assert!(cx.debug_bounds(cloud_title).is_none());
+    click(cx, "agent-sidebar-device-project-a");
+    assert_eq!(
+        view.read_with(cx, |s, cx| s
+            .active_context(cx)
+            .hosted_project()
+            .map(str::to_owned)),
+        Some("project-a".to_string())
+    );
+    assert!(cx.debug_bounds(local_title).is_none());
+    let title = cx.debug_bounds(cloud_title).unwrap();
+    let name = cx
+        .debug_bounds("agent-sidebar-device-title-project-a")
+        .unwrap();
+    assert!((title.left() - name.left()).abs() <= px(1.));
+    assert!(cx.debug_bounds(cloud_mark).is_none());
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(|p| p.experimental.hide_sidebar_session_icons = false, cx)
+        })
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds(cloud_mark).is_some());
+    assert_eq!(cx.debug_bounds(cloud_title).unwrap().left(), title.left());
+    click(cx, "agent-sidebar-device-local");
+    assert!(cx.debug_bounds(local_title).is_some());
+    assert!(cx.debug_bounds(cloud_title).is_none());
+    click(cx, "agent-sidebar-overview");
+    let a = cx.debug_bounds("ade-overview-screen-local").unwrap();
+    let b = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
+    assert_eq!(a.size, b.size);
+    assert!(a.right() < b.left());
+    click(
+        cx,
+        Box::leak(format!("device-chat-{cloud}").into_boxed_str()),
+    );
+    view.read_with(cx, |s, cx| {
+        assert!(!s.agent.overview.open());
+        assert_eq!(s.active_context(cx).hosted_project(), Some("project-a"));
+        assert_eq!(s.agent.sessions.read(cx).shown(), Some(cloud.as_str()));
+    });
+}

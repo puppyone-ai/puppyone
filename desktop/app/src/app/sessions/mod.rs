@@ -1648,6 +1648,33 @@ impl Sessions {
 
     // ------------------------------------------------------------ commands
 
+    /// A blank launcher opened by switching computers is not a chat yet.
+    pub(in crate::app) fn has_composer_content(&self, cx: &App) -> bool {
+        self.shown()
+            .and_then(|id| self.library.card(id))
+            .is_some_and(|card| card.sessions.iter().any(|session| {
+                let Some(live) = self.live.get(&session.id) else { return false };
+                let Some(group) = live.seen.as_ref().filter(|t| t.launcher).and_then(|t| t.group)
+                    else { return false };
+                !self.launcher.read(cx).is_untouched_blank_launcher(group, live.tab, cx)
+            }))
+    }
+
+    /// Clicking a visible, live card only returns keyboard focus. In particular
+    /// do not publish a fresh navigation or retry a partially restored pane.
+    pub(in crate::app) fn refocus_shown(&self, id: &str, window: &mut Window, cx: &mut App) -> bool {
+        if self.chat_hidden || self.has_pending_card() || self.shown() != Some(id)
+            || self.context().card() != Some(id)
+            || !self.library.card(id).is_some_and(|card| {
+                self.listed(card) && card.sessions.iter().all(|s| self.live.contains_key(&s.id))
+            })
+        {
+            return false;
+        }
+        self.workbench.update(cx, |bench, cx| bench.focus_active(window, cx));
+        true
+    }
+
     /// Shows card `id` on the right, its sleeping sessions reopened (a
     /// terminal as a new shell in its folder), `focus` (else the session
     /// focused there last) active. The card left behind loses the new conversations

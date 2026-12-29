@@ -25,7 +25,7 @@ use crate::theme::visuals;
 use crate::{
     features::{
         agent_bench::{CardDrag, Id, PaneDrag},
-        cloud::{CatalogState, CloudCatalog},
+        cloud::{CatalogState, CloudCatalog, DeleteUnavailable},
         settings::{Page, PreferencesStore},
         ui_templates::{self, TemplateStore},
     },
@@ -58,6 +58,9 @@ mod card_mark;
 mod card_row;
 mod computer_access;
 mod customize;
+mod device_stack;
+mod devices;
+pub(super) use devices::device_icon;
 mod drag;
 mod edges;
 mod group_history;
@@ -111,6 +114,11 @@ pub(in crate::app) enum AgentSidebarEvent {
         machine: Machine,
         surface: InspectComputerSurface,
     },
+    /// Request confirmation for the clicked computer without entering it.
+    DeleteCloudComputer {
+        management: crate::features::cloud::Management,
+        name: String,
+    },
     /// Opens a hosted Cloud Project from the sidebar (optionally starting a
     /// fresh hosted task once inside).
     #[allow(dead_code)]
@@ -128,7 +136,10 @@ pub(in crate::app) enum AgentSidebarEvent {
     RefreshCloudCatalog,
     /// Opens the shared Sign-In dialog from the sidebar's account footer.
     SignIn,
-    TopUp,
+    Members {
+        organization: String,
+        invite: bool,
+    },
     ManagePlan(String),
     /// Opens Settings from the sidebar footer or its account menu.
     OpenSettings(Page),
@@ -210,6 +221,7 @@ pub(super) struct AgentSidebar {
     picker_slots: std::cell::Cell<Option<rail::PickerSlots>>,
     overview: bool,
     overview_chat_open: bool,
+    local_phone: bool,
     sessions: Entity<Sessions>,
     catalog: Entity<CloudCatalog>,
     preferences: Entity<PreferencesStore>,
@@ -233,7 +245,6 @@ pub(super) struct AgentSidebar {
     section_expanded: HashSet<String>,
     /// Whether the shared bottom Account popover menu is open.
     account_menu_open: bool,
-    account_details: bool,
     account_billing: Option<account_billing::Readings>,
     menu: Option<SidebarMenu>,
     customizing: Option<customize::ComputerCustomize>,
@@ -242,6 +253,7 @@ pub(super) struct AgentSidebar {
     /// Virtualized list scroll state (renders only visible rows; clamps scroll
     /// offsets immediately in its wheel handler so top sticky headers never flicker).
     list_state: ListState,
+    devices: device_stack::DeviceStack,
     /// Cached flat row layout rebuilt only when sidebar data, folds, search,
     /// density, or disclosure motion changes — never while scrolling.
     layout: layout::SidebarLayout,
@@ -268,6 +280,21 @@ pub(super) struct AgentSidebar {
 }
 
 impl AgentSidebar {
+    pub(super) fn observe_devices(
+        &mut self,
+        sidebar: &Entity<super::right_sidebar::RightSidebar>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.observe(sidebar, |s, sb, cx| {
+            let attached = sb.read(cx).has_local_phone(cx);
+            if s.local_phone != attached {
+                s.local_phone = attached;
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+
     pub fn new(
         sessions: Entity<Sessions>,
         catalog: Entity<CloudCatalog>,
@@ -342,6 +369,7 @@ impl AgentSidebar {
             picker_slots: Default::default(),
             overview: false,
             overview_chat_open: false,
+            local_phone: false,
             sessions,
             catalog,
             preferences,
@@ -355,13 +383,13 @@ impl AgentSidebar {
             local_folded: false,
             section_expanded: HashSet::new(),
             account_menu_open: false,
-            account_details: false,
             account_billing: None,
             menu: None,
             customizing: None,
             access: None,
             renaming: None,
             list_state: ListState::new(0, ListAlignment::Top, px(200.)),
+            devices: Default::default(),
             layout: layout::SidebarLayout::default(),
             layout_dirty: true,
             folded_groups: HashSet::new(),
@@ -460,6 +488,16 @@ impl AgentSidebar {
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
+        if self.sidebar_computers(cx) && !self.overview {
+            if self.search_open {
+                self.clear_search(window, cx);
+            }
+            if focus.is_none()
+                && self.sessions.update(cx, |s, cx| s.refocus_shown(id, window, cx))
+            {
+                return;
+            }
+        }
         self.sessions
             .update(cx, |s, cx| s.show_card(id, focus, window, cx));
     }
@@ -835,7 +873,7 @@ impl AgentSidebar {
 
     // ------------------------------------------------------------ drawing
 
-    pub(super) fn status_mark(mark: Mark, id: &str, size: f32) -> AnyElement {
+    pub(in crate::app) fn status_mark(mark: Mark, id: &str, size: f32) -> AnyElement {
         Self::styled_status_mark(mark, id, size, None)
     }
 
@@ -872,7 +910,24 @@ impl AgentSidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let machine = self.sessions.read(cx).active_machine();
+        self.new_chat_on_machine(self.sessions.read(cx).active_machine(), window, cx);
+    }
+
+    pub(in crate::app) fn new_chat_on_machine(
+        &mut self,
+        machine: Machine,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sidebar_computers(cx) {
+            if self.search_open {
+                self.clear_search(window, cx);
+            }
+            self.devices.folded = false;
+            self.devices.composing = Some(machine.clone());
+            self.devices.reveal_draft = true;
+            self.mark_dirty(cx);
+        }
         match machine {
             Machine::Cloud(project_id) => self.new_cloud_chat(project_id, window, cx),
             Machine::Remote(device_id) => self.new_remote_chat(device_id, window, cx),
@@ -1168,7 +1223,7 @@ impl AgentSidebar {
                 let open = open || crate::lab::billing_frame("account");
                 let mut popover = PopoverMenu::new("agent-sidebar-account-menu")
                     .anchor(Anchor::BottomLeft)
-                    .offset(px(4.))
+                    .offset(px(visuals::spacing().inline))
                     .open(open)
                     .on_open_change({
                         let host = host.clone();
@@ -1212,6 +1267,58 @@ impl AgentSidebar {
                     cx.notify();
                 });
             })
+    }
+
+    fn with_delete_computer(
+        &self,
+        menu: Menu,
+        project: &str,
+        name: String,
+        cx: &Context<Self>,
+    ) -> Menu {
+        let catalog = self.catalog.read(cx);
+        if catalog.is_creating(project) {
+            return menu;
+        }
+        let menu = menu.separator();
+        let item = MenuItem::new(tr("puppytwo.computer.delete"))
+            .selector("agent-sidebar-delete-computer")
+            .icon("trash-2");
+        let sidebar = cx.weak_entity();
+        match catalog.delete_permission(project, cx) {
+            Ok(management) => menu.item(item.danger().on_click(move |_, cx| {
+                let _ = sidebar.update(cx, |s, cx| {
+                    s.menu = None;
+                    cx.emit(AgentSidebarEvent::DeleteCloudComputer {
+                        management: management.clone(),
+                        name: name.clone(),
+                    });
+                    cx.notify();
+                });
+            })),
+            Err(reason) => {
+                let menu = menu.item(
+                    item.fact(true)
+                        .color(cx.palette().subtle)
+                        .detail_below(tr(reason.reason_key())),
+                );
+                if reason != DeleteUnavailable::Unavailable {
+                    return menu;
+                }
+                menu.item(
+                    MenuItem::new(tr("puppytwo.computer.retryPermissions"))
+                        .selector("agent-sidebar-retry-permissions")
+                        .icon("refresh-cw")
+                        .on_click(move |_, cx| {
+                            let _ = sidebar.update(cx, |s, cx| {
+                                s.menu = None;
+                                cx.emit(AgentSidebarEvent::RefreshCloudCatalog);
+                                cx.notify();
+                            });
+                        }),
+                )
+            }
+        }
     }
 
     fn render_menu(&self, s: &Sessions, cx: &Context<Self>) -> Option<AnyElement> {
@@ -1405,6 +1512,11 @@ impl AgentSidebar {
                     .resolve_computer_identities(&ids)
                     .remove(&key)
                     .unwrap_or_else(ComputerIdentity::local_default);
+                let delete_name = identity
+                    .name
+                    .clone()
+                    .filter(|alias| !alias.trim().is_empty())
+                    .unwrap_or_else(|| name.clone());
                 let at = open.at;
                 let customize = this.clone();
                 menu = menu.item(
@@ -1446,6 +1558,9 @@ impl AgentSidebar {
                         .separator();
                 }
                 menu = menu.item(self.computer_settings_item(machine, cx));
+                if let Some(entry) = entry {
+                    menu = self.with_delete_computer(menu, &entry.id, delete_name, cx);
+                }
             }
             MenuTarget::RemoteProjects(device) => {
                 menu = self.project_menu(menu, device, s, cx)?;
@@ -1545,6 +1660,13 @@ impl AgentSidebar {
 
 impl Render for AgentSidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.overview && self.sidebar_computers(cx) {
+            // On the device home only the account control occupies this slot.
+            return v_flex()
+                .id("device-home-account")
+                .w_full()
+                .child(self.render_account_footer(&cx.palette(), cx));
+        }
         if self.drag.active.is_some() && !cx.has_active_drag() {
             self.drag.active = None;
             self.drag.target = None;
@@ -1571,7 +1693,7 @@ impl Render for AgentSidebar {
                     != skin.layout(po_ui_templates::surface::Region::ChatCard);
                 self.card_skin = skin;
             }
-            if next.arc_dock(&self.preferences.read(cx).state) {
+            if !self.sidebar_computers(cx) && next.arc_dock(&self.preferences.read(cx).state) {
                 self.dock.get_or_insert_with(Default::default);
             } else {
                 self.dock = None;
@@ -1590,6 +1712,7 @@ impl Render for AgentSidebar {
             }
         }
         self.ensure_layout(window, cx);
+        self.devices.tick(window, cx);
         let slide_targets = self.drag.compute_row_targets(&self.layout);
         if self.drag.slides.sync(&slide_targets, !cx.reduce_motion()) {
             window.request_animation_frame();
@@ -1654,7 +1777,11 @@ impl Render for AgentSidebar {
         } else {
             scroll_frame.into_any_element()
         });
-        let body = if let Some(render) = self.card_skin.regions.sidebar {
+        // The experiment replaces the picker and list together. Retain the
+        // stored layout and skin so switching back is lossless.
+        let body = if self.sidebar_computers(cx) {
+            Some(self.device_sidebar(list_slot.take(), &t, window, cx))
+        } else if let Some(render) = self.card_skin.regions.sidebar {
             use po_ui_templates::sidebar::Kind;
             let rail = self.layout.mode.rail;
             let computers = if rail {
@@ -1747,9 +1874,14 @@ impl RenderOnce for AgentSidebarColumn {
         let sidebar = self.sidebar.read(cx);
         let prefs = &sidebar.preferences.read(cx).state;
         let templates = sidebar.templates.read(cx);
-        let slots = if self.header.is_some() && templates.uses_default_grid(prefs) {
+        let slots = if self.header.is_some()
+            && (prefs.experimental.sidebar_computers || templates.uses_default_grid(prefs))
+        {
             Some(rail::PickerSlots::titlebar(self.visible_width))
-        } else if self.visible_width > 0. && templates.resolve(prefs).arc_dock(prefs) {
+        } else if !prefs.experimental.sidebar_computers
+            && self.visible_width > 0.
+            && templates.resolve(prefs).arc_dock(prefs)
+        {
             let tile = templates
                 .skin(prefs.experimental.workbench_template.as_deref())
                 .resolve_computer_tile();
