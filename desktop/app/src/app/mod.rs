@@ -150,18 +150,7 @@ impl Shell {
                 .unwrap_or(true)
         });
         crate::features::cloud::account::observe(window, cx, Self::account_changed).detach();
-        let directory = crate::features::computers::global(cx);
-        cx.observe_in(&directory, window, |s, _, window, cx| {
-            s.guard_device_binding(window, cx);
-            s.restore_device(window, cx);
-            s.sync_computer_tools(cx);
-        })
-        .detach();
-        let feed = crate::features::computers::server_status_feed(cx);
-        cx.observe_in(&feed, window, |s, _, window, cx| {
-            s.guard_device_binding(window, cx);
-        })
-        .detach();
+        windows::observe_computers(window, cx);
         let explorer_session = cx.new(|cx| ExplorerSession::new(fixture, preferences.clone(), cx));
         let key = crate::features::agent_presence::owner(window);
         let docs = cx.new(|cx| session::DocumentSession::new(fixture, key.clone(), cx));

@@ -144,6 +144,24 @@ pub(super) fn shared_preferences(fixture: bool, cx: &mut App) -> Entity<Preferen
     }
     store
 }
+
+/// Each window follows the computer directory and guards its own selection.
+/// Publishing attached devices belongs to the shared store above.
+pub(super) fn observe_computers(window: &mut Window, cx: &mut Context<Shell>) {
+    let directory = crate::features::computers::global(cx);
+    cx.observe_in(&directory, window, |s, _, window, cx| {
+        s.guard_device_binding(window, cx);
+        s.restore_device(window, cx);
+        s.sync_computer_tools(cx);
+    })
+    .detach();
+    let feed = crate::features::computers::server_status_feed(cx);
+    cx.observe_in(&feed, window, |s, _, window, cx| {
+        s.guard_device_binding(window, cx);
+    })
+    .detach();
+}
+
 pub(super) fn register(window: &Window, cx: &mut Context<Shell>) {
     let handle = window.window_handle();
     let shell = cx.weak_entity();
