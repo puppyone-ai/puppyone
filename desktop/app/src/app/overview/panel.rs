@@ -62,22 +62,35 @@ impl Tiles {
         }
     }
 
-    fn lay(self, tiles: Vec<AnyElement>, phone: Option<AnyElement>) -> Vec<AnyElement> {
-        let mut tiles = tiles.into_iter().peekable();
+    fn lay(
+        self,
+        mut cards: Vec<AnyElement>,
+        phone: Option<AnyElement>,
+        add: Option<AnyElement>,
+    ) -> Vec<AnyElement> {
         let mut rows = Vec::new();
-        while tiles.peek().is_some() {
+        // A phone starts a new row. Add device always takes the next free cell.
+        if let Some(phone) = phone {
+            self.append_rows(&mut rows, cards);
+            cards = vec![phone];
+        }
+        cards.extend(add);
+        self.append_rows(&mut rows, cards);
+        rows
+    }
+
+    fn append_rows(self, rows: &mut Vec<AnyElement>, cards: Vec<AnyElement>) {
+        let mut cards = cards.into_iter().peekable();
+        while cards.peek().is_some() {
             rows.push(
                 h_flex()
                     .flex_none()
                     .items_start()
                     .gap(px(self.gap))
-                    .children(tiles.by_ref().take(self.columns))
+                    .children(cards.by_ref().take(self.columns))
                     .into_any_element(),
             );
         }
-        // Phones start a new row even when the last row of computers has room.
-        rows.extend(phone);
-        rows
     }
 }
 
@@ -425,8 +438,8 @@ impl Scene<'_> {
             .filter(|c| Some(&c.machine) != look.machine());
         let count = rest.clone().count();
         let setup = self.sidebar.read(cx).supports_local_phone(cx);
-        let add = (!setup).then(|| self.add_computer(cx)).flatten();
-        if count == 0 && !phone && add.is_none() && !setup {
+        let menu = (!setup).then(|| self.add_computer(cx)).flatten();
+        if count == 0 && !phone && menu.is_none() && !setup {
             return None;
         }
         let tiles = Tiles::others(count, room, on_phone);
@@ -434,6 +447,7 @@ impl Scene<'_> {
             .map(|m| self.computer_tile(m, tiles.width, cx))
             .collect();
         let phone = (phone && !on_phone).then(|| self.phone_tile(tiles.width, cx));
+        let add = setup.then(|| self.add_device_tile(tiles.width, cx));
         Some(
             v_flex()
                 .id("computers-panel-others")
@@ -449,10 +463,9 @@ impl Scene<'_> {
                         .text_size(px(theme::ty().left.meta))
                         .text_color(cx.palette().muted)
                         .child(tr("ade.computers.others"))
-                        .children(add),
+                        .children(menu),
                 )
-                .children(tiles.lay(cards, phone))
-                .when(setup, |d| d.child(self.add_devices(cx))),
+                .children(tiles.lay(cards, phone, add)),
         )
     }
 
@@ -470,6 +483,11 @@ impl Scene<'_> {
             .map(|m| self.computer_tile(m, tiles.width, cx))
             .collect();
         let phone = phone.then(|| self.phone_tile(tiles.width, cx));
+        let add = self
+            .sidebar
+            .read(cx)
+            .supports_local_phone(cx)
+            .then(|| self.add_device_tile(tiles.width, cx));
         let width = (tiles.width + tiles.gap) * tiles.columns as f32 - tiles.gap;
         v_flex()
             .id("computers-panel-wall")
@@ -485,18 +503,8 @@ impl Scene<'_> {
                     .flex_none()
                     .w(px(width))
                     .gap(px(space.panel))
-                    .children(tiles.lay(cards, phone)),
+                    .children(tiles.lay(cards, phone, add)),
             )
-            .when(self.sidebar.read(cx).supports_local_phone(cx), |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .px(px(space.group))
-                        .pt(px(space.panel))
-                        .child(self.add_devices(cx)),
-                )
-            })
     }
 
     fn computer_tile(&self, m: &Computer, width: f32, cx: &Context<Shell>) -> AnyElement {
@@ -550,22 +558,24 @@ impl Scene<'_> {
         picture: Div,
         mark: Option<AnyElement>,
         cx: &Context<Shell>,
-    ) -> Stateful<Div> {
+    ) -> gpui_kit::base::Button {
         let t = cx.palette();
         let space = visuals::spacing();
         let selector = id.clone();
-        v_flex()
-            .id(SharedString::from(id))
+        gpui_kit::base::Button::new(SharedString::from(id))
+            .flex_col()
+            .items_start()
             .debug_selector(move || selector.clone())
             .w(px(width))
             .flex_none()
             .gap(px(space.tight))
-            .aria_label(name.clone())
+            .accessibility_label(name.clone())
             .cursor(theme::clickable_cursor())
             .text_color(t.text)
             .child(picture)
             .child(
                 h_flex()
+                    .w_full()
                     .h(px(visuals::lines().heading))
                     .flex_none()
                     .items_center()
@@ -583,27 +593,32 @@ impl Scene<'_> {
             )
     }
 
-    fn add_devices(&self, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    fn add_device_tile(&self, width: f32, cx: &Context<Shell>) -> AnyElement {
         let t = cx.palette();
-        let space = visuals::spacing();
-        gpui_kit::base::Button::new("computers-panel-add")
-            .debug_selector(|| "computers-panel-add".into())
-            .accessibility_label(tr("ade.setup.add"))
+        let id = "computers-panel-add";
+        let picture = h_flex()
             .w_full()
+            .h(px((width / ASPECT).round()))
             .flex_none()
-            .h(px(theme::control() + space.group))
-            .justify_center()
             .items_center()
-            .gap(px(space.normal))
-            .bg(t.hover)
+            .justify_center()
             .rounded(px(visuals::corners().dialog))
-            .text_size(px(theme::ty().left.content))
-            .text_color(t.muted)
-            .hover(move |d| d.bg(t.selected).text_color(t.text))
-            .cursor(theme::clickable_cursor())
-            .child(Icon::new("plus"))
-            .child(tr("ade.setup.add"))
-            .on_click(activate(cx, |s, _, w, cx| s.add_device(w, cx)))
+            .bg(t.hover)
+            .group_hover(id, move |d| d.bg(t.selected))
+            .child(Icon::new("plus").with_size(px((width * 0.2).clamp(18., 32.))));
+        self.tile(
+            id.into(),
+            tr("ade.setup.add").into(),
+            width,
+            picture,
+            None,
+            cx,
+        )
+        .group(id)
+        .text_color(t.muted)
+        .hover(move |d| d.text_color(t.text))
+        .on_click(activate(cx, |s, _, w, cx| s.add_device(w, cx)))
+        .into_any_element()
     }
 
     /// Preserve the computer-only menu when mirroring is off.

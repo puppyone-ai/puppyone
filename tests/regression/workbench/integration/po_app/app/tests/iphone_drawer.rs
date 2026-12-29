@@ -502,6 +502,10 @@ fn a_phone_is_one_of_the_devices_on_the_right_side(cx: &mut TestAppContext) {
     let phone = cx.debug_bounds("iphone-preview").unwrap();
     let mac = cx.debug_bounds("computers-panel-tile-local").unwrap();
     assert!(mac.top() >= phone.bottom(), "the Mac waits below its phone");
+    let add = cx.debug_bounds("computers-panel-add").unwrap();
+    assert_eq!(add.size, mac.size);
+    assert_eq!(add.top(), mac.top());
+    assert!(add.left() > mac.right());
     assert_local(&view, cx, true);
 
     click_drawer_control(cx, "computers-panel-tile-local");
@@ -537,7 +541,10 @@ fn assert_phone_below_cloud_computers(cx: &mut VisualTestContext) {
         assert_eq!(phone.size, tile.size);
         assert!(phone.top() > tile.bottom());
     }
-    assert!(cx.debug_bounds("computers-panel-add").unwrap().top() > phone.bottom());
+    let add = cx.debug_bounds("computers-panel-add").unwrap();
+    assert_eq!(add.size, phone.size);
+    assert_eq!(add.top(), phone.top());
+    assert!(add.left() > phone.right());
 }
 
 #[gpui::test]
@@ -701,6 +708,12 @@ fn phone_has_its_own_row_and_returns_to_the_same_place_in_two_levels(cx: &mut Te
     command(&view, cx, Command::ToggleRightSidebar);
     draw(cx);
     let original = cx.debug_bounds("computers-panel-tile-local").unwrap();
+    let add = cx.debug_bounds("computers-panel-add").unwrap();
+    assert_eq!(add.size, original.size);
+    assert!(
+        add.left() > original.right(),
+        "use the next cell after seven computers"
+    );
     assert!(cx.debug_bounds("computers-panel-phone").is_none());
     click_drawer_control(cx, "computers-panel-add");
     click_drawer_control(cx, "setup-iphone");
