@@ -55,18 +55,10 @@ impl Tiles {
         phone: Option<AnyElement>,
         add: Option<AnyElement>,
     ) -> Vec<AnyElement> {
-        let mut rows = Vec::new();
-        // A phone starts a new row. Add device always takes the next free cell.
-        if let Some(phone) = phone {
-            self.append_rows(&mut rows, cards);
-            cards = vec![phone];
-        }
+        // The phone comes after the computers, then what can be added.
+        cards.extend(phone);
         cards.extend(add);
-        self.append_rows(&mut rows, cards);
-        rows
-    }
-
-    fn append_rows(self, rows: &mut Vec<AnyElement>, cards: Vec<AnyElement>) {
+        let mut rows = Vec::new();
         let mut cards = cards.into_iter().peekable();
         while cards.peek().is_some() {
             rows.push(
@@ -78,6 +70,7 @@ impl Tiles {
                     .into_any_element(),
             );
         }
+        rows
     }
 }
 

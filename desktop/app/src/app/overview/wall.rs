@@ -18,8 +18,6 @@ use gpui_kit::component::Sizable as _;
 use std::time::Instant;
 
 const ASLEEP: &str = "ade.overview.glass.asleep";
-/// Below this the system is told by its mark alone.
-const NARROW: f32 = 136.;
 /// Pictures that cannot be brought up to date step back.
 const DIM: f32 = 0.5;
 /// The colours of a phone's screen around it.
@@ -39,9 +37,9 @@ fn note_line() -> f32 {
     theme::ty().right.meta_line_height
 }
 
-/// The name, and the line below it.
-fn caption_height() -> f32 {
-    name_line() + note_line()
+/// The name. Only a phone has a line below it, for the Mac it comes through.
+fn caption_height(note: bool) -> f32 {
+    name_line() + if note { note_line() } else { 0. }
 }
 
 /// One chat beside a picture, in rows.
@@ -82,8 +80,9 @@ impl Tracks {
                 } else {
                     (200., space.panel)
                 };
-                let height =
-                    |w: f32| (w / ASPECT).round() + visuals::spacing().normal + caption_height();
+                let height = |w: f32| {
+                    (w / ASPECT).round() + visuals::spacing().normal + caption_height(false)
+                };
                 cells(least, gap, height, space.nested)
             }
             DeviceWall::Overlay => {
@@ -165,27 +164,27 @@ impl WallGrid {
             window.request_animation_frame();
         }
 
-        // The phone begins a fresh row. Adding takes the next free cells.
-        let extra = if phone {
-            computers.next_multiple_of(self.columns)
-        } else {
-            computers
-        };
+        // Computers, then the phone, then what can be added. The phone's row
+        // makes room for its second line.
+        let noted = (look == DeviceWall::Pictures && phone).then_some(computers);
         self.displayed.clear();
+        let mut top = 0.;
         for i in 0..count {
-            let slot = if i < computers {
-                i
-            } else {
-                extra + i - computers
-            };
+            let column = i % self.columns;
+            if i > 0 && column == 0 {
+                let above = i - self.columns..i;
+                let taller = noted.is_some_and(|n| above.contains(&n));
+                top += tracks.height + tracks.row_gap + if taller { note_line() } else { 0. };
+            }
             let height = if look == DeviceWall::Rows && i >= devices {
                 theme::control() + visuals::spacing().section
+            } else if noted == Some(i) {
+                tracks.height + note_line()
             } else {
                 tracks.height
             };
-            let x = (slot % self.columns) as f32 * (tracks.width + tracks.gap);
-            let y = (slot / self.columns) as f32 * (tracks.height + tracks.row_gap);
-            let target = Rect::new(x, y, tracks.width, height);
+            let x = column as f32 * (tracks.width + tracks.gap);
+            let target = Rect::new(x, top, tracks.width, height);
             let rect = match &self.transition {
                 Some((_, from)) => motion::interpolate(from[i], target, progress),
                 None => target,
@@ -209,18 +208,19 @@ enum End {
 struct Caption {
     presence: Option<DevicePresence>,
     name: SharedString,
-    system: (&'static str, &'static str),
-    words: SharedString,
-    waiting: bool,
+    /// The mark of its system, before the name.
+    system: Option<&'static str>,
+    note: Option<SharedString>,
     end: End,
+    /// Its system and state in words, for a screen reader. On the page the
+    /// mark, the picture and the end of the line say it.
+    spoken: String,
 }
 
 /// The computer's own screen, or the best there is instead.
 struct Picture {
     element: Div,
     seen_at_ms: Option<i64>,
-    /// Its last chats are written there, so the words need not repeat them.
-    chats: bool,
     /// Whatever a screen shows can be bright; our own plates never are.
     screen: bool,
 }
@@ -242,7 +242,6 @@ struct Add {
     id: &'static str,
     art: Option<(&'static str, f32)>,
     name: &'static str,
-    note: Option<&'static str>,
     act: Act,
 }
 
@@ -251,7 +250,6 @@ struct Add {
 struct Inks {
     name: Rgba,
     note: Rgba,
-    waiting: Rgba,
     on_picture: bool,
 }
 
@@ -322,7 +320,6 @@ impl Scene<'_> {
             id: "computers-panel-add",
             art: None,
             name: "ade.setup.add",
-            note: None,
             act: Shell::add_device,
         };
         // Alone, this computer leaves room to show what else could be here.
@@ -333,21 +330,18 @@ impl Scene<'_> {
             id: "computers-panel-add-own",
             art: Some(("home/add-own.svg", 0.44)),
             name: "ade.computers.addOther",
-            note: Some("ade.setup.systems"),
             act: |s, w, cx| s.open_settings(Page::OtherComputers, w, cx),
         });
         let cloud = flags::cloud_setup_visible(cx).then_some(Add {
             id: "computers-panel-add-cloud",
             art: Some(("home/add-cloud.svg", 0.54)),
             name: "ade.computers.addCloud",
-            note: Some("ade.setup.always"),
             act: Shell::open_new_cloud_machine,
         });
         let iphone = Add {
             id: "computers-panel-add-iphone",
             art: Some(("home/add-iphone.svg", 0.42)),
             name: "ade.setup.iphone",
-            note: Some("ade.setup.viaMac"),
             act: Shell::add_iphone,
         };
         if own.is_none() && cloud.is_none() {
@@ -374,8 +368,7 @@ impl Scene<'_> {
         } else {
             Vec::new()
         };
-        let listed = picture.chats || !chats.is_empty();
-        let caption = self.computer_caption(m, state, listed, picture.seen_at_ms, cx);
+        let caption = self.computer_caption(m, state, picture.seen_at_ms, cx);
         let machine = m.machine.clone();
         self.cell(
             look,
@@ -393,8 +386,8 @@ impl Scene<'_> {
         )
     }
 
-    /// The last picture of its screen. A computer nobody has looked at yet
-    /// shows its last chats, and one without any its mark.
+    /// The last picture of its screen, or its mark when nobody has looked at
+    /// it yet. Nothing else is written on a screen.
     fn last_seen(
         &self,
         look: DeviceWall,
@@ -422,23 +415,14 @@ impl Scene<'_> {
                             .child(screen.size_full()),
                     ),
                 seen_at_ms,
-                chats: false,
                 screen: true,
             };
         }
         let color = theme::computer_mark_body(m.identity.color, true);
         let plate = device_plate(color);
-        if look != DeviceWall::Rows && !m.offline && !m.creating && !m.activities.is_empty() {
-            return Picture {
-                element: Self::chats_plate(plate, look, m, rect, cx),
-                seen_at_ms: None,
-                chats: true,
-                screen: false,
-            };
-        }
         let (width, words) = match look {
             DeviceWall::Pictures => (rect.w, 0.),
-            DeviceWall::Overlay => (rect.w, caption_height()),
+            DeviceWall::Overlay => (rect.w, caption_height(false)),
             DeviceWall::Rows => (row_picture(rect.w), 0.),
         };
         Picture {
@@ -455,50 +439,18 @@ impl Scene<'_> {
                     ),
                 ),
             seen_at_ms: None,
-            chats: false,
             screen: false,
         }
-    }
-
-    /// Its last chats, newest first, on the computer's own colour.
-    fn chats_plate(plate: Div, look: DeviceWall, m: &Computer, rect: Rect, cx: &App) -> Div {
-        let space = visuals::spacing();
-        let ty = theme::ty().right;
-        let small = rect.w < 190.;
-        let shown = if look == DeviceWall::Overlay { 2 } else { 3 };
-        let ink = theme::screen_overlay_ink();
-        // The plate is dark in both colour schemes.
-        let on_dark = theme::on_picture(cx.palette());
-        plate
-            .items_start()
-            .gap(px(if small { space.compact } else { space.normal }))
-            .px(px(if small { space.content } else { space.panel }))
-            .when(look == DeviceWall::Overlay, |d| d.pb(px(caption_height())))
-            .children(m.activities.iter().take(shown).enumerate().map(|(i, a)| {
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap(px(space.normal))
-                    .text_size(px(if small { ty.caption } else { ty.meta }))
-                    .line_height(px(ty.caption_line_height))
-                    .text_color(if i == 0 {
-                        ink
-                    } else {
-                        theme::screen_overlay_muted()
-                    })
-                    .child(AgentSidebar::overview_glyph(a.icon.as_deref(), &on_dark))
-                    .child(div().flex_1().min_w_0().truncate().child(a.title.clone()))
-            }))
     }
 
     fn computer_caption(
         &self,
         m: &Computer,
         state: Option<&'static str>,
-        listed: bool,
         seen_at_ms: Option<i64>,
         cx: &Context<Shell>,
     ) -> Caption {
+        use po_client::application::computers::cloud::Presence;
         let time = || {
             m.last_active
                 .clone()
@@ -506,7 +458,6 @@ impl Scene<'_> {
                 .map_or(End::Nothing, |time| End::Time(time.into()))
         };
         let marked = |mark| m.activities.iter().find(|a| a.mark == Some(mark));
-        let mut waiting = false;
         // Someone who waits can be answered even if the computer went away.
         let state = state.filter(|s| m.away != Some(*s) || marked(Mark::Waiting).is_none());
         let (words, end) = if let Some(state) = state {
@@ -515,54 +466,34 @@ impl Scene<'_> {
                 _ if m.offline || state == ASLEEP || m.away == Some(state) => time(),
                 _ => End::Busy,
             };
-            (tr(state).into(), end)
+            (state, end)
         } else if let Some(chat) = marked(Mark::Waiting) {
-            waiting = true;
             let shown = self.agent.sessions.read(cx).shown() == Some(chat.card.as_str());
-            let words = if listed {
-                tr("ade.computers.waiting").into()
-            } else {
-                chat.title.clone()
-            };
             let end = if shown {
                 End::Nothing
             } else {
                 End::View(chat.card.clone())
             };
-            (words, end)
-        } else if let Some(chat) = marked(Mark::Running) {
-            let words = if listed {
-                tr("cloud.presence.working").into()
-            } else {
-                chat.title.clone()
-            };
-            (words, End::Busy)
-        } else if matches!(
-            m.presence.0,
-            po_client::application::computers::cloud::Presence::Running
-                | po_client::application::computers::cloud::Presence::Partial
-        ) {
-            (m.presence.label().into(), time())
+            ("ade.computers.waiting", end)
+        } else if marked(Mark::Running).is_some() {
+            ("cloud.presence.working", End::Busy)
+        } else if matches!(m.presence.0, Presence::Running | Presence::Partial) {
+            (m.presence.key(), time())
         } else if m.machine.is_local() {
-            (tr("ade.overview.glass.here").into(), End::Nothing)
+            ("ade.overview.glass.here", End::Nothing)
         } else {
-            let words = match m.activities.first().filter(|_| !listed) {
-                Some(chat) => chat.title.clone(),
-                None => tr("ade.computers.idle").into(),
-            };
-            (words, time())
+            ("ade.computers.idle", time())
         };
         let system = m.system.as_deref();
+        let system_name = crate::features::computers::system_name(system.unwrap_or_default());
         Caption {
             presence: matches!(m.machine, Machine::Cloud(_)).then_some(m.presence),
             name: m.title.clone(),
-            system: (
-                crate::app::agent_sidebar::system_icon(system),
-                crate::features::computers::system_name(system.unwrap_or_default()),
-            ),
-            words,
-            waiting,
+            system: (!system_name.is_empty())
+                .then(|| crate::app::agent_sidebar::system_icon(system)),
+            note: None,
             end,
+            spoken: format!("{} · {system_name} · {}", m.title, tr(words)),
         }
     }
 
@@ -601,8 +532,9 @@ impl Scene<'_> {
                             ),
                     )
             }
-            None => phone_picture(width, true, cx)
-                .when(look == DeviceWall::Overlay, |d| d.pb(px(caption_height()))),
+            None => phone_picture(width, true, cx).when(look == DeviceWall::Overlay, |d| {
+                d.pb(px(caption_height(true)))
+            }),
         };
         let end = last
             .and_then(|(_, at_ms)| AgentSidebar::compact_time(*at_ms))
@@ -618,10 +550,10 @@ impl Scene<'_> {
                 caption: Caption {
                     presence: None,
                     name: "iPhone".into(),
-                    system: ("os-apple", "iOS"),
-                    words: tr("ade.computers.phoneNote").into(),
-                    waiting: false,
+                    system: Some("os-apple"),
+                    note: Some(tr("ade.computers.phoneNote").into()),
                     end,
+                    spoken: format!("iPhone · {}", tr("ade.computers.phoneNote")),
                 },
                 chats: Vec::new(),
             },
@@ -648,7 +580,7 @@ impl Scene<'_> {
             .debug_selector(move || selector.clone())
             .absolute()
             .inset_0()
-            .accessibility_label(cell.caption.name.clone())
+            .accessibility_label(cell.caption.spoken.clone())
             .cursor(theme::clickable_cursor())
             .on_click(activate(cx, move |s, _, w, cx| open(s, w, cx)));
         let (width, height) = picture_size(look, rect);
@@ -677,31 +609,20 @@ impl Scene<'_> {
             Inks {
                 name: theme::screen_overlay_ink(),
                 note: theme::screen_toolbar_text(),
-                waiting: theme::sidebar_status_waiting(true),
                 on_picture: true,
             }
         } else {
             Inks {
                 name: t.text,
                 note: t.muted,
-                waiting: theme::sidebar_status_waiting(t.dark),
                 on_picture: false,
             }
         };
-        let words = |width| {
-            Self::caption(
-                &cell.id,
-                &cell.caption,
-                cell.machine.as_ref(),
-                inks,
-                width,
-                cx,
-            )
-        };
+        let words = || Self::caption(&cell.id, &cell.caption, cell.machine.as_ref(), inks, cx);
         let root = div().relative().size_full().group(group).child(button);
         let (over, under) = if cell.screen { SHADE } else { PLATE_SHADE };
         match look {
-            DeviceWall::Pictures => root.child(picture).child(words(width).mt(px(space.normal))),
+            DeviceWall::Pictures => root.child(picture).child(words().mt(px(space.normal))),
             DeviceWall::Overlay => root.child(picture).child(
                 v_flex()
                     .absolute()
@@ -710,13 +631,18 @@ impl Scene<'_> {
                     .bottom_0()
                     .child(shade(space.outer * 2., 0., over, None))
                     .child(
-                        shade(caption_height() + space.content, over, under, Some(radius))
-                            .px(px(space.section))
-                            .child(words(width)),
+                        shade(
+                            caption_height(cell.caption.note.is_some()) + space.content,
+                            over,
+                            under,
+                            Some(radius),
+                        )
+                        .px(px(space.section))
+                        .child(words()),
                     ),
             ),
             DeviceWall::Rows => {
-                let left = height - space.mark - caption_height() - space.compact;
+                let left = height - space.mark - caption_height(false) - space.compact;
                 let shown = (left / chat_line()).floor().clamp(0., 2.) as usize;
                 let ty = theme::ty().right;
                 root.child(
@@ -730,7 +656,7 @@ impl Scene<'_> {
                                 .flex_1()
                                 .min_w_0()
                                 .pt(px(space.mark))
-                                .child(words(rect.w - width).mb(px(space.compact)))
+                                .child(words().mb(px(space.compact)))
                                 .children(cell.chats.iter().take(shown).map(|(icon, title)| {
                                     h_flex()
                                         .h(px(chat_line()))
@@ -759,7 +685,6 @@ impl Scene<'_> {
         caption: &Caption,
         machine: Option<&Machine>,
         inks: Inks,
-        width: f32,
         cx: &Context<Shell>,
     ) -> Div {
         let ty = theme::ty().right;
@@ -802,19 +727,6 @@ impl Scene<'_> {
             }
         };
         let acts = matches!(caption.end, End::View(_) | End::Wake(_));
-        let (icon, system) = caption.system;
-        let words = match system {
-            "" => caption.words.clone(),
-            _ if width < NARROW => caption.words.clone(),
-            // Someone waits: that is worth more than the system's name.
-            _ if caption.waiting && width < 170. => caption.words.clone(),
-            system => format!("{system} · {}", caption.words).into(),
-        };
-        let note = if caption.waiting {
-            inks.waiting
-        } else {
-            inks.note
-        };
         v_flex()
             .min_w_0()
             .child(
@@ -822,6 +734,11 @@ impl Scene<'_> {
                     .h(px(name_line()))
                     .items_center()
                     .gap(px(space.normal))
+                    .children(caption.system.map(|mark| {
+                        Icon::new(mark)
+                            .with_size(px(visuals::sidebar().rail_icon))
+                            .color(inks.name)
+                    }))
                     .child(
                         div()
                             .flex_1()
@@ -840,20 +757,19 @@ impl Scene<'_> {
                         end.map(|end| div().flex_none().when(acts, |d| d.occlude()).child(end)),
                     ),
             )
-            .child(
-                h_flex()
+            // The note lines up with the name, not with the mark before it.
+            .children(caption.note.clone().map(|note| {
+                div()
+                    .when(caption.system.is_some(), |d| {
+                        d.pl(px(visuals::sidebar().rail_icon + space.normal))
+                    })
                     .h(px(note_line()))
-                    .items_center()
-                    .gap(px(space.inline))
+                    .line_height(px(note_line()))
+                    .truncate()
                     .text_size(px(ty.meta))
-                    .text_color(note)
-                    .child(
-                        Icon::new(icon)
-                            .with_size(px(visuals::labels().meta))
-                            .color(note),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().child(words)),
-            )
+                    .text_color(inks.note)
+                    .child(note)
+            }))
     }
 
     fn action(id: &str, kind: &str, label: &str, solid: bool) -> Button {
@@ -923,16 +839,6 @@ impl Scene<'_> {
                             .truncate()
                             .child(name),
                     )
-                    .children(add.note.map(|note| {
-                        div()
-                            .h(px(note_line()))
-                            .line_height(px(note_line()))
-                            .max_w_full()
-                            .truncate()
-                            .text_size(px(ty.meta))
-                            .text_color(t.muted)
-                            .child(tr(note))
-                    }))
             }
         }
         .into_any_element()

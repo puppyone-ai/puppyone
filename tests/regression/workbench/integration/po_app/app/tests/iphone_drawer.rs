@@ -522,9 +522,10 @@ fn a_phone_is_one_of_the_devices_on_the_right_side(cx: &mut TestAppContext) {
     assert_local(&view, cx, false);
 }
 
-fn assert_phone_below_cloud_computers(cx: &mut VisualTestContext) {
-    let phone = cx.debug_bounds("computers-panel-phone").unwrap();
-    let others = [
+/// Computers, the phone, then Add device take the cells one after another.
+fn assert_phone_follows_the_computers(cx: &mut VisualTestContext) {
+    let mut tiles: Vec<_> = [
+        "computers-panel-tile-local",
         "computers-panel-tile-project-1",
         "computers-panel-tile-project-2",
         "computers-panel-tile-project-3",
@@ -532,23 +533,33 @@ fn assert_phone_below_cloud_computers(cx: &mut VisualTestContext) {
         "computers-panel-tile-project-5",
         "computers-panel-tile-project-6",
     ]
-    .map(|id| cx.debug_bounds(id).unwrap());
-    assert_eq!(
-        phone.left(),
-        others.iter().map(|tile| tile.left()).min().unwrap()
+    .into_iter()
+    .filter_map(|id| cx.debug_bounds(id))
+    .collect();
+    assert!(tiles.len() >= 6);
+    let place = |b: &Bounds<Pixels>| (f32::from(b.top()).round() as i32, f32::from(b.left()) as i32);
+    tiles.sort_by_key(place);
+    let (left, right) = (
+        tiles.iter().map(|b| b.left()).min().unwrap(),
+        tiles.iter().map(|b| b.right()).max().unwrap(),
     );
-    for tile in others {
-        assert_eq!(phone.size, tile.size);
-        assert!(phone.top() > tile.bottom());
+    let mut previous = *tiles.last().unwrap();
+    for id in ["computers-panel-phone", "computers-panel-add"] {
+        let next = cx.debug_bounds(id).unwrap();
+        assert!((next.size.width - tiles[0].size.width).abs() < px(0.5));
+        if right - previous.right() > px(1.) {
+            assert_eq!(next.top(), previous.top(), "{id} takes the free cell");
+            assert!(next.left() > previous.right());
+        } else {
+            assert!(next.top() >= previous.bottom(), "{id} starts the next row");
+            assert!((next.left() - left).abs() < px(0.5));
+        }
+        previous = next;
     }
-    let add = cx.debug_bounds("computers-panel-add").unwrap();
-    assert_eq!(add.size, phone.size);
-    assert_eq!(add.top(), phone.top());
-    assert!(add.left() > phone.right());
 }
 
 #[gpui::test]
-fn one_page_keeps_the_phone_below_the_other_computers(cx: &mut TestAppContext) {
+fn one_page_puts_the_phone_after_the_other_computers(cx: &mut TestAppContext) {
     let (view, cx) = super::sidebar_computers::seven_computers(cx);
     cx.update(|_, cx| cx.set_global(sample(State::Streaming)));
     set_mirroring(&view, cx, true);
@@ -562,7 +573,7 @@ fn one_page_keeps_the_phone_below_the_other_computers(cx: &mut TestAppContext) {
     open_picture(cx);
     assert!(cx.debug_bounds("computers-panel-phone").is_none());
     click_drawer_control(cx, "computers-panel-tile-local");
-    assert_phone_below_cloud_computers(cx);
+    assert_phone_follows_the_computers(cx);
     set_mirroring(&view, cx, false);
     assert!(cx.debug_bounds("computers-panel-phone").is_none());
     assert_eq!(
@@ -688,7 +699,7 @@ fn restart_restores_the_wizard_and_busy_windows_can_retry(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn phone_has_its_own_row_and_returns_to_the_same_place_in_two_levels(cx: &mut TestAppContext) {
+fn phone_takes_the_next_cell_and_returns_to_the_same_place_in_two_levels(cx: &mut TestAppContext) {
     use crate::features::settings::ComputersPanel;
     let (view, cx) = super::sidebar_computers::seven_computers(cx);
     cx.update(|_, cx| cx.set_global(sample(State::Streaming)));
@@ -727,13 +738,12 @@ fn phone_has_its_own_row_and_returns_to_the_same_place_in_two_levels(cx: &mut Te
         mac, original,
         "adding a phone must not resize or move computers"
     );
-    assert_eq!(phone.left(), mac.left());
-    assert_eq!(phone.size, mac.size);
-    assert!(phone.top() > mac.bottom());
-    assert_phone_below_cloud_computers(cx);
+    assert_eq!(phone.top(), add.top(), "it takes the cell Add device had");
+    assert_eq!(phone.left(), add.left());
+    assert_phone_follows_the_computers(cx);
     for width in [320., 535., 640.] {
         super::computers_panel::resize_wall(&view, cx, width);
-        assert_phone_below_cloud_computers(cx);
+        assert_phone_follows_the_computers(cx);
     }
 
     // In a short window the phone may be below the fold. Back should not
