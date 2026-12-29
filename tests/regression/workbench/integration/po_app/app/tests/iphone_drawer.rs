@@ -876,3 +876,148 @@ fn navigation_uses_the_open_phone_only_and_keeps_the_computer_selected(cx: &mut 
         assert!(cx.debug_bounds(id).is_none());
     }
 }
+
+/// Read a new preference store off disk on each launch. No test phone, open
+/// drawer or in-memory session is needed to restore the device entry.
+#[gpui::test]
+fn a_confirmed_phone_survives_relaunch_without_a_preview_until_disconnected(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::settings::{Preferences, PreferencesStore};
+    let dir = tempfile::tempdir().unwrap();
+    let mut saved = Preferences::default();
+    saved.experimental.iphone_mirroring = true;
+    saved.workspace_view = WorkspaceView::Agent;
+    saved.locale = "en".into();
+    std::fs::write(
+        dir.path().join("preferences.json"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        bind_keys(cx);
+        crate::ui::input::bind_keys(cx);
+        cx.set_reduce_motion(true);
+        cx.set_global(sample(State::Streaming));
+    });
+    for launch in 0..3 {
+        if launch == 1 {
+            // The system mirror is down. Remembering the card must not depend on a live frame.
+            cx.update(|cx| cx.set_global(sample(State::Interrupted)));
+        }
+        let mut content = None;
+        let (_, vcx) = cx.add_window_view(|w, cx| {
+            let store = cx.new(|cx| PreferencesStore::isolated(dir.path().to_path_buf(), cx));
+            assert!(store.read(cx).loaded);
+            let plan = windows::take_launch(cx).plan(true);
+            let view = cx.new(|cx| Shell::build(true, store, plan, w, cx));
+            content = Some(view.clone());
+            gpui_kit::base::Root::new(view, w, cx)
+        });
+        let view = content.unwrap();
+        vcx.run_until_parked();
+        draw(vcx);
+        view.read_with(vcx, |s, cx| {
+            let sidebar = s.sidebar.read(cx);
+            assert_eq!(sidebar.has_local_phone(cx), launch == 1, "launch {launch}");
+            assert!(sidebar.phone_view(cx).is_none());
+            assert!(sidebar.phone_last(cx).is_none());
+        });
+        if launch == 2 {
+            break;
+        }
+        if vcx.debug_bounds("inspector-drawer-header").is_none() {
+            command(&view, vcx, Command::ToggleFiles);
+        }
+        if launch == 0 {
+            click_drawer_control(vcx, "inspector-device-connect");
+            open_picture(vcx);
+            assert_local(&view, vcx, true);
+            click_drawer_control(vcx, "inspector-device-computer");
+        } else {
+            assert!(vcx.debug_bounds("iphone-preview").is_none());
+            click_drawer_control(vcx, "inspector-device-iphone");
+            assert!(vcx.debug_bounds("add-device").is_none());
+            assert!(vcx.debug_bounds("iphone-reconnect").is_some());
+            click_drawer_control(vcx, "inspector-computer-more");
+            click_drawer_control(vcx, "inspector-menu-disconnect-phone");
+            assert_local(&view, vcx, false);
+        }
+        settle_cloud(&view, vcx, "save the device choice", &|s, cx| {
+            s.prefs.store.read(cx).drained()
+        });
+    }
+}
+
+#[gpui::test]
+fn iphone_card_follows_the_same_account_but_its_live_session_does_not(cx: &mut TestAppContext) {
+    use crate::features::cloud::account;
+    use po_client::cloud_access::account::{account_fixture, sign_in_again};
+    let (broker, browser) = account_fixture();
+    cx.update(|cx| {
+        account::install_fixture(broker.clone(), browser, cx);
+    });
+    let (view, cx) = setup_phone(cx, State::Streaming);
+    assert_local(&view, cx, true);
+    for (user, remembered) in [("bob", false), ("alice", true)] {
+        sign_in_again(&broker, user);
+        settle_cloud(&view, cx, "phone owner", &|_, cx| {
+            account::broker_and_binding(cx).is_some_and(|(_, b)| b.user == user)
+        });
+        view.update_in(cx, |s, w, cx| s.account_changed(w, cx));
+        cx.run_until_parked();
+        draw(cx);
+        assert_local(&view, cx, remembered);
+        assert!(cx.debug_bounds("iphone-preview").is_none());
+        assert!(view.read_with(cx, |s, cx| s.sidebar.read(cx).phone_last(cx).is_none()));
+    }
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |store, cx| {
+            store.change(|p| p.experimental.sidebar_computers = true, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+    if cx.debug_bounds("computers-panel-phone").is_none() {
+        command(&view, cx, Command::ToggleRightSidebar);
+    }
+    assert!(cx.debug_bounds("computers-panel-phone").is_some());
+    assert!(cx.debug_bounds("iphone-preview").is_none());
+}
+
+#[gpui::test]
+fn windows_share_the_phone_entry_but_only_the_open_drawer_captures(cx: &mut TestAppContext) {
+    let (first, first_cx) = setup_phone(cx, State::Streaming);
+    let prefs = first.read_with(first_cx, |s, _| s.prefs.store.clone());
+    let mut content = None;
+    let (_, vcx) = cx.add_window_view(|w, cx| {
+        let plan = windows::take_launch(cx).plan(true);
+        let view = cx.new(|cx| Shell::build(true, prefs, plan, w, cx));
+        content = Some(view.clone());
+        gpui_kit::base::Root::new(view, w, cx)
+    });
+    let second = content.unwrap();
+    vcx.run_until_parked();
+    draw(vcx);
+    if vcx.debug_bounds("inspector-drawer-header").is_none() {
+        command(&second, vcx, Command::ToggleFiles);
+    }
+    assert!(vcx.debug_bounds("inspector-device-iphone").is_some());
+    assert!(vcx.debug_bounds("iphone-preview").is_none());
+    first.read_with(vcx, |s, cx| {
+        assert!(s.sidebar.read(cx).phone_view(cx).is_some());
+    });
+    click_drawer_control(vcx, "inspector-device-iphone");
+    click_drawer_control(vcx, "inspector-computer-more");
+    click_drawer_control(vcx, "inspector-menu-disconnect-phone");
+    vcx.run_until_parked();
+    for view in [first, second] {
+        view.read_with(vcx, |s, cx| {
+            let sidebar = s.sidebar.read(cx);
+            assert!(!sidebar.has_local_phone(cx));
+            assert!(sidebar.phone_view(cx).is_none());
+            assert!(sidebar.phone_last(cx).is_none());
+        });
+    }
+}
