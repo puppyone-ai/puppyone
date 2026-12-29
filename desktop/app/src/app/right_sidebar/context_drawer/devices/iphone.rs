@@ -1,6 +1,7 @@
-//! Selecting the phone starts exactly one automatic local connection. Apple
-//! owns pairing and receives only direct gestures within the picture. A video frame only means the mirror window is ready.
+//! Initial setup waits for both grants before starting a local capture.
+//! Apple owns pairing. Only the open drawer can deliver gestures.
 use crate::{
+    app::dialogs::phone_setup::Stage,
     localization::t as tr,
     platform::iphone::{self, Capture, Frame, Permissions, State},
     theme,
@@ -13,11 +14,9 @@ use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
 use std::time::{Duration, Instant};
 
-pub(super) struct FirstFrame;
-impl EventEmitter<FirstFrame> for Preview {}
-
 #[derive(Default)]
-pub(super) struct Preview {
+pub(in crate::app) struct Preview {
+    guided: bool,
     state: State,
     frame: Option<Frame>,
     capture: Option<Capture>,
@@ -32,13 +31,76 @@ pub(super) struct Preview {
 }
 
 impl Preview {
+    pub(in crate::app) fn guided(cx: &mut Context<Self>) -> Self {
+        let mut preview = Self {
+            guided: true,
+            ..Self::default()
+        };
+        preview.start(cx);
+        preview
+    }
+
+    pub(in crate::app) fn setup_state(&self) -> Stage {
+        match self.state {
+            State::Busy => Stage::Busy,
+            State::Interrupted => Stage::Interrupted,
+            State::Unavailable => Stage::Lost,
+            _ if self.restart => Stage::Restart,
+            _ if !self.grants.control => Stage::Control,
+            _ if !self.grants.screen || self.state == State::Permission => Stage::Screen,
+            State::Waiting => Stage::Waiting,
+            State::Ambiguous => Stage::Ambiguous,
+            State::Streaming if self.has_picture() => {
+                // A system setup window may also produce frames. Never infer
+                // that pairing succeeded from a rectangular dialog.
+                if !self.frame.as_ref().is_some_and(iphone::phone_shaped) {
+                    return Stage::Verify;
+                }
+                Stage::Ready
+            }
+            _ => Stage::Finding,
+        }
+    }
+
+    pub(in crate::app) fn finish_setup(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.guided || !self.has_picture() || !self.grants.ready() {
+            return false;
+        }
+        self.guided = false;
+        self.pointer = iphone::Pointer::default();
+        cx.notify();
+        true
+    }
+
+    pub(in crate::app) fn setup_action(&mut self, step: Stage, cx: &mut Context<Self>) {
+        if !self.guided || step != self.setup_state() {
+            return;
+        }
+        match step {
+            Stage::Lost | Stage::Busy | Stage::Interrupted | Stage::Waiting => self.start(cx),
+            Stage::Restart | Stage::Control | Stage::Screen if iphone::available() => {
+                self.refresh(cx);
+                if step != self.setup_state() {
+                    return;
+                }
+                if self.restart {
+                    crate::app::windows::restart_for_phone(cx);
+                } else {
+                    iphone::request_grant(step == Stage::Control);
+                    self.checked = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         let mut preview = Self::default();
         preview.start(cx);
         preview
     }
 
-    pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn stop(&mut self, cx: &mut Context<Self>) {
         self.pump = None;
         self.probe = None;
         self.checked = None;
@@ -60,7 +122,9 @@ impl Preview {
         self.stop(cx);
         if iphone::available() {
             self.grants = iphone::permissions();
-            self.capture = Some(Capture::start());
+            if !self.guided || self.grants.ready() {
+                self.capture = Some(Capture::start());
+            }
             self.check_fresh(cx);
         }
         self.pump = Some(cx.spawn(async move |this, cx| {
@@ -86,7 +150,7 @@ impl Preview {
     }
 
     fn check_fresh(&mut self, cx: &mut Context<Self>) {
-        if self.capture.is_none() || self.grants.ready() || self.probe.is_some() {
+        if !iphone::available() || self.grants.ready() || self.probe.is_some() {
             return;
         }
         self.probe = Some(cx.spawn(async move |this, cx| {
@@ -149,6 +213,16 @@ impl Preview {
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) -> Option<u64> {
+        // Setup observes grants without launching the Apple app or asking
+        // for a second permission. A tap on the current step owns its prompt.
+        if self.guided && iphone::available() && self.capture.is_none() {
+            self.refresh(cx);
+            if !self.grants.ready() {
+                self.state = State::Permission;
+                return Some(450);
+            }
+            self.capture = Some(Capture::start());
+        }
         let sample = || {
             self.capture
                 .as_ref()
@@ -162,12 +236,11 @@ impl Preview {
         };
         #[cfg(not(any(test, feature = "dev-capture")))]
         let (state, frame) = sample();
-        let first = state == State::Streaming && frame.is_some() && !self.has_picture();
         if state != State::Streaming && self.state == State::Streaming {
             self.pointer = iphone::Pointer::default();
             self.input_issue = None;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "dev-capture"))]
         if cx.has_global::<iphone::TestPhone>() {
             self.grants = cx
                 .try_global::<iphone::TestGrants>()
@@ -186,6 +259,13 @@ impl Preview {
                 .is_none_or(|t| t.elapsed() >= Duration::from_millis(800))
         {
             self.refresh(cx);
+            if self.guided && !self.grants.ready() {
+                self.capture = None;
+                self.frame = None;
+                self.state = State::Permission;
+                cx.notify();
+                return Some(450);
+            }
         }
         if self.state != state || frame.is_some() {
             self.frame = if state == State::Streaming {
@@ -194,9 +274,6 @@ impl Preview {
                 None
             };
             self.state = state;
-            if first {
-                cx.emit(FirstFrame);
-            }
             cx.notify();
         }
         // Permission and window discovery continue in the same session.
@@ -214,13 +291,25 @@ impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.activation.is_none() {
             self.activation = Some(cx.observe_window_activation(window, |s, window, cx| {
-                if s.capture.is_some() && window.is_window_active() {
+                if (s.capture.is_some() || s.guided)
+                    && iphone::available()
+                    && window.is_window_active()
+                {
                     s.refresh(cx);
                     s.check_fresh(cx);
                 }
             }));
         }
         let t = cx.palette();
+        if self.guided {
+            // Just the thumbnail repaints at the frame rate. It accepts no input.
+            return div()
+                .size_full()
+                .when_some(self.frame.as_ref(), |d, frame| {
+                    d.child(iphone::surface(frame, &self.pointer, t.auxiliary()))
+                })
+                .into_any_element();
+        }
         let ty = theme::ty().right;
         let spacing = theme::visuals::spacing();
         let column = v_flex()

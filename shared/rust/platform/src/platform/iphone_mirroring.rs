@@ -72,6 +72,7 @@ mod mac {
         fn po_iphone_poll(handle: *mut c_void, state: *mut i32) -> *mut CVPixelBuffer;
         fn po_iphone_stop(handle: *mut c_void);
         fn po_iphone_open_settings();
+        fn po_iphone_request_grant(control: bool);
         fn po_iphone_generation(handle: *mut c_void) -> u64;
         fn po_iphone_input(
             handle: *mut c_void,
@@ -92,6 +93,11 @@ mod mac {
     pub fn has_screen_access() -> bool {
         // SAFETY: the Core Graphics preflight takes no pointers or callbacks.
         unsafe { po_iphone_has_access() }
+    }
+
+    pub fn request_grant(control: bool) {
+        // SAFETY: explicit wizard action, synchronous on the main queue.
+        unsafe { po_iphone_request_grant(control) }
     }
 
     pub fn permissions() -> Permissions {
@@ -313,6 +319,7 @@ pub use mac::*;
 mod unsupported {
     use super::State;
 
+    pub fn request_grant(_: bool) {}
     pub fn permissions() -> super::Permissions {
         super::Permissions::default()
     }

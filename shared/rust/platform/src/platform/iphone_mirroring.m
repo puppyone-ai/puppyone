@@ -616,6 +616,25 @@ void po_iphone_control_settings(void) {
     }
 }
 
+// The wizard may request just the step the user chose. Do not create a
+// capture or prompt for the next grant while the current step is visible.
+void po_iphone_request_grant(bool control) {
+    if (!po_iphone_available()) return;
+    if (control ? po_iphone_can_send() : po_iphone_has_access()) return;
+    NSString *key = control ? controlPrompt : screenPrompt;
+    BOOL *asked = control ? &promptedForControl : &promptedForScreenAccess;
+    if (!*asked && ![NSUserDefaults.standardUserDefaults boolForKey:key]) {
+        *asked = YES;
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:key];
+        if (control) CGRequestPostEventAccess();
+        else CGRequestScreenCaptureAccess();
+    } else if (control) {
+        po_iphone_control_settings();
+    } else {
+        po_iphone_open_settings();
+    }
+}
+
 // A short-lived, single-use intent for an explicit "Restart and connect".
 // No permission state is persisted. Consume even if the next launch can't resume.
 static NSString *const resumeKey = @"PuppyOneMirrorResume";

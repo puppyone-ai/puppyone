@@ -373,6 +373,25 @@ impl RightSidebar {
         self.settle_phone(cx);
     }
 
+    /// Move the wizard's existing stream into the drawer. Starting a second
+    /// capture here would compete for the single Apple window.
+    pub(in crate::app) fn show_paired_phone(
+        &mut self,
+        preview: gpui::Entity<super::PhonePreview>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(c) = &mut self.computers {
+            c.at = Some(At::Phone);
+            c.wide = false;
+            self.show_look(cx);
+        } else {
+            self.set_open(true, cx);
+        }
+        self.context_drawer
+            .update(cx, |d, cx| d.attach_phone(preview, cx));
+        self.settle_phone(cx);
+    }
+
     /// The phone went away (disconnected, or mirroring turned off): the
     /// computer it is connected to takes its place.
     pub(super) fn settle_phone(&mut self, cx: &mut Context<Self>) {

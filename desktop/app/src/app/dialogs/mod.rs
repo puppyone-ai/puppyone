@@ -16,6 +16,7 @@
 //! ([`DialogLayer::set_status`]) and the layer shows it above every dialog
 //! for as long as it is set.
 mod builtin;
+pub(in crate::app) mod phone_setup;
 #[cfg(test)]
 #[path = "../../../../../tests/regression/workbench/component/po_app/app/dialogs/tests.rs"]
 mod component_tests;
@@ -77,6 +78,7 @@ pub(super) enum DialogKey {
     CreateSpace,
     /// ADE View's "New cloud machine" sheet (`ade-new-machine/v1.html`).
     NewCloudMachine,
+    AddDevice,
     Billing,
     AppearancePicker,
     AccessDialog,

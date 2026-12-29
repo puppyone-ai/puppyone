@@ -2,11 +2,21 @@
 //! instead of launching applications or reading WindowServer content.
 use crate::platform::iphone_mirroring as native;
 pub(crate) use native::{
-    Capture, Delivery, Frame, Gesture, Permissions, State, permissions, resume_after_restart,
+    Capture, Delivery, Frame, Gesture, Permissions, State, permissions, request_grant,
+    resume_after_restart,
 };
 
 pub(crate) fn available() -> bool {
     !cfg!(test) && native::available()
+}
+
+pub(crate) fn phone_shaped(frame: &Frame) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        frame.aperture.phone_shape
+    }
+    #[cfg(not(target_os = "macos"))]
+    match *frame {}
 }
 
 /// A sample phone for tests and captures, which never open the real one.
@@ -17,9 +27,9 @@ impl gpui::Global for TestPhone {}
 
 // Startup only observes. Entering the phone always checks the live process
 // again, even when the previous snapshot reported both grants.
-#[cfg(test)]
+#[cfg(any(test, feature = "dev-capture"))]
 pub(crate) struct TestGrants(pub Permissions, pub bool);
-#[cfg(test)]
+#[cfg(any(test, feature = "dev-capture"))]
 impl gpui::Global for TestGrants {}
 
 struct Preflight {

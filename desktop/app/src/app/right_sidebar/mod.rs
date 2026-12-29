@@ -25,7 +25,7 @@ mod navigation;
 pub(in crate::app) use computers::{Look, Place};
 pub(in crate::app) use context_drawer::{
     ActiveComputerBadge, PanelHeader, collapse_button, inspector_header_height, panel_button,
-    panel_tab, phone_mark,
+    panel_tab, phone_mark, PhonePreview,
 };
 pub(in crate::app) use files_browser::{FilesBrowser, file_control, grid_row};
 
@@ -99,6 +99,7 @@ impl Surface {
 
 /// What a right-column surface asks of the window.
 pub(super) enum SidebarEvent {
+    AddPhone,
     /// Changes "Open file" (`onOpenFile`), a path in the project.
     OpenFile(PathBuf),
     ChooseRemoteFolder {
@@ -269,6 +270,7 @@ impl RightSidebar {
             )
         });
         cx.subscribe(&context_drawer, |s, _, event, cx| match event {
+            ContextDrawerEvent::AddPhone => cx.emit(SidebarEvent::AddPhone),
             ContextDrawerEvent::DevicesChanged => {
                 s.settle_phone(cx);
                 s.notify_if_badge_changed(cx);

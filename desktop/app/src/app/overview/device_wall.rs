@@ -194,7 +194,11 @@ impl Scene<'_> {
                         .on_click(activate(cx, |shell, _, w, cx| {
                             shell.enter_computer(&Machine::Local, w, cx);
                             if !shell.agent.overview.open() {
-                                shell.sidebar.update(cx, |drawer, cx| drawer.open_phone(cx));
+                                if shell.sidebar.read(cx).has_local_phone(cx) {
+                                    shell.sidebar.update(cx, |drawer, cx| drawer.open_phone(cx));
+                                } else {
+                                    shell.add_iphone(w, cx);
+                                }
                             }
                         })),
                 )

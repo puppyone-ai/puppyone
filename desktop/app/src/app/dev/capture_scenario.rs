@@ -215,7 +215,7 @@ enum Step {
     SidebarComputers,
     /// `locale:<code>`: the interface language.
     Locale(String),
-    /// `computers-panel:<open|two-levels|all|wide|files|phone|index>`: the
+    /// `computers-panel:<open|two-levels|all|wide|files|add|phone[-control|-screen|-restart|-lost]|index>`: the
     /// right side beside those rows, on a fixture account.
     ComputersPanel(String),
     /// `computer-screen:<index>=<png>`: what that computer's screen shows.
@@ -412,6 +412,7 @@ impl CaptureScenario {
                     s,
                     Step::PresetFixture
                         | Step::SidebarComputers
+                        | Step::Locale(_)
                         | Step::ComputersPanel(_)
                         | Step::ComputerScreen(_)
                         | Step::OverviewFixture
@@ -1459,6 +1460,14 @@ impl Shell {
                     self.sidebar
                         .update(cx, |s, cx| s.look_at_files(machine.clone(), cx));
                 }
+            }
+            "add" => self.add_device(window, cx),
+            "phone-control" | "phone-screen" | "phone-restart" | "phone-lost" => {
+                use crate::platform::iphone::{Permissions, State, TestGrants, TestPhone};
+                let lost = arg == "phone-lost";
+                cx.set_global(TestPhone(if lost { State::Waiting } else { State::Permission }, None));
+                cx.set_global(TestGrants(Permissions { control: arg != "phone-control", screen: lost }, arg == "phone-restart"));
+                self.add_iphone(window, cx);
             }
             "phone" => self.look_at_phone(window, cx),
             index => {

@@ -16,6 +16,7 @@ use gpui_kit::base::h_flex;
 use po_ui_templates::surface::{Region, Slot};
 
 mod iphone;
+pub(in crate::app) use iphone::Preview as PhonePreview;
 
 /// Resource availability belongs to the device, independently of the
 /// computer's remembered Surface. A mirror can never dispatch OpenScreen.
@@ -145,22 +146,25 @@ impl ContextDrawer {
         if self.showing_phone() || !self.panes.read(cx).right().open || !self.phone_offered(cx) {
             return;
         }
+        if !self.has_phone(cx) {
+            cx.emit(ContextDrawerEvent::AddPhone);
+            return;
+        }
         let preview = cx.new(iphone::Preview::new);
-        cx.subscribe(&preview, |drawer, source, _: &iphone::FirstFrame, cx| {
-            if drawer.devices.preview.as_ref() != Some(&source)
-                || !drawer.phone_offered(cx)
-                || !drawer.panes.read(cx).right().open
-                || drawer.devices.authority != cloud_authority::account_key(cx)
-                || drawer.devices.added
-                || !source.read(cx).has_picture()
-            {
-                return;
-            }
-            drawer.devices.added = true;
-            cx.emit(ContextDrawerEvent::DevicesChanged);
-            cx.notify();
-        })
-        .detach();
+        self.attach_phone(preview, cx);
+    }
+
+    pub(in crate::app::right_sidebar) fn attach_phone(
+        &mut self,
+        preview: Entity<PhonePreview>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.showing_phone() || !self.panes.read(cx).right().open || !self.phone_offered(cx) {
+            return;
+        }
+        if preview.read(cx).has_picture() {
+            self.devices.added = true;
+        }
         self.devices.authority = cloud_authority::account_key(cx);
         self.devices.preview = Some(preview);
         self.actions_menu_open = false;

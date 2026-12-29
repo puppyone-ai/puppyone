@@ -10,7 +10,7 @@ mod preview_bar;
 mod screen_activate;
 mod settings_navigation;
 
-pub(in crate::app) use devices::phone_mark;
+pub(in crate::app) use devices::{phone_mark, PhonePreview};
 pub(in crate::app) use panel::{PanelHeader, collapse_button, panel_button, panel_tab};
 
 use super::{
@@ -46,6 +46,7 @@ pub(in crate::app) fn inspector_header_height() -> f32 {
 
 /// User actions emitted by the ADE View Context Drawer.
 pub(super) enum ContextDrawerEvent {
+    AddPhone,
     DevicesChanged,
     OpenFiles,
     /// From one computer back to all of them.

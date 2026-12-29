@@ -103,7 +103,7 @@ impl Scene<'_> {
         if moving.is_none() {
             self.agent.overview.tiles.borrow_mut().clear();
         }
-        let phone = self.sidebar.read(cx).supports_local_phone(cx);
+        let phone = self.sidebar.read(cx).has_local_phone(cx);
         let others = one_page.then(|| self.others(&computers, &look, phone, room, cx));
         let current = look
             .machine()
@@ -227,24 +227,35 @@ impl Scene<'_> {
             (Look::Phone, _) => {
                 header.mark = Some(crate::app::right_sidebar::phone_mark(t.muted, mark, false));
                 header.title = "iPhone".into();
-                let added = self.sidebar.read(cx).has_local_phone(cx);
-                header.note = added.then(|| tr("ade.computers.phoneNote").to_owned());
+                header.note = Some(tr("ade.computers.phoneNote").to_owned());
+                let shell = cx.weak_entity();
                 header.end.push(
-                    panel_button(
-                        "computers-panel-disconnect",
-                        "x",
-                        tr(if added {
-                            "ade.iphone.disconnect"
-                        } else {
-                            "ade.iphone.cancel"
+                    PopoverMenu::new("computers-panel-phone-menu")
+                        .anchor(Anchor::TopRight)
+                        .offset(px(visuals::spacing().tight))
+                        .trigger(panel_button(
+                            "computers-panel-phone-more",
+                            "ellipsis",
+                            tr("puppytwo.sidebar.more").into(),
+                            cx,
+                        ))
+                        .menu(move |menu, _, _| {
+                            menu.variant(MenuVariant::SidebarAction)
+                                .keyboard_navigation()
+                                .item(
+                                    MenuItem::new(tr("ade.iphone.disconnect"))
+                                        .selector("computers-panel-disconnect")
+                                        .icon("x")
+                                        .on_click(move |_, cx| {
+                                            let _ = shell.update(cx, |s, cx| {
+                                                s.sidebar.update(cx, |side, cx| {
+                                                    side.disconnect_phone(cx)
+                                                });
+                                            });
+                                        }),
+                                )
                         })
-                        .to_owned(),
-                        cx,
-                    )
-                    .on_click(activate(cx, |s, _, _, cx| {
-                        s.sidebar.update(cx, |side, cx| side.disconnect_phone(cx));
-                    }))
-                    .into_any_element(),
+                        .into_any_element(),
                 );
             }
             (Look::Screen(machine), Some(m)) => {
@@ -298,7 +309,9 @@ impl Scene<'_> {
             }
             _ => {
                 header.title = tr("ade.overview.title").into();
-                header.end.extend(self.add_computer(cx));
+                if !self.sidebar.read(cx).supports_local_phone(cx) {
+                    header.end.extend(self.add_computer(cx));
+                }
             }
         }
         header.end.push(
@@ -413,8 +426,9 @@ impl Scene<'_> {
             .iter()
             .filter(|c| Some(&c.machine) != look.machine());
         let count = rest.clone().count() + usize::from(phone && !on_phone);
-        let add = self.add_computer(cx);
-        if count == 0 && add.is_none() {
+        let setup = self.sidebar.read(cx).supports_local_phone(cx);
+        let add = (!setup).then(|| self.add_computer(cx)).flatten();
+        if count == 0 && add.is_none() && !setup {
             return None;
         }
         let tiles = Tiles::others(count, room, on_phone);
@@ -443,7 +457,8 @@ impl Scene<'_> {
                         .child(tr("ade.computers.others"))
                         .children(add),
                 )
-                .children(tiles.lay(cards)),
+                .children(tiles.lay(cards))
+                .when(setup, |d| d.child(self.add_devices(cx))),
         )
     }
 
@@ -479,6 +494,15 @@ impl Scene<'_> {
                     .gap(px(space.panel))
                     .children(tiles.lay(cards)),
             )
+            .when(self.sidebar.read(cx).supports_local_phone(cx), |d| {
+                d.child(
+                    div()
+                        .w_full()
+                        .px(px(space.group))
+                        .pt(px(space.panel))
+                        .child(self.add_devices(cx)),
+                )
+            })
     }
 
     fn computer_tile(
@@ -516,7 +540,6 @@ impl Scene<'_> {
 
     fn phone_tile(&self, width: f32, cx: &Context<Shell>) -> AnyElement {
         let t = cx.palette();
-        let added = self.sidebar.read(cx).has_local_phone(cx);
         let height = (width / ASPECT).round();
         let picture = h_flex()
             .w_full()
@@ -526,15 +549,10 @@ impl Scene<'_> {
             .justify_center()
             .rounded(px(visuals::corners().dialog))
             .bg(t.hover)
-            .child(phone_body(height * 0.78, added, t.sidebar_divider, &t));
-        let name: SharedString = if added {
-            "iPhone".into()
-        } else {
-            tr("ade.iphone.connect").into()
-        };
+            .child(phone_body(height * 0.78, true, t.sidebar_divider, &t));
         self.tile(
             "computers-panel-phone".into(),
-            name,
+            "iPhone".into(),
             width,
             picture,
             None,
@@ -547,12 +565,7 @@ impl Scene<'_> {
     /// On the wall the phone leans on the computer it is connected to.
     fn wall_phone(&self, width: f32, cx: &Context<Shell>) -> AnyElement {
         let t = cx.palette();
-        let added = self.sidebar.read(cx).has_local_phone(cx);
-        let label = if added {
-            "iPhone"
-        } else {
-            tr("ade.iphone.connect")
-        };
+        let label = "iPhone";
         let out = visuals::spacing().inline;
         // A ring in the side's own colour lifts it off the picture; its own
         // edge keeps it a phone where that colour is all it stands on.
@@ -561,7 +574,7 @@ impl Scene<'_> {
             .rounded(px(visuals::corners().dialog))
             .bg(t.auxiliary())
             .child(
-                phone_body(width / ASPECT * 0.66, added, t.border_strong, &t)
+                phone_body(width / ASPECT * 0.66, true, t.border_strong, &t)
                     .hover(move |d| d.bg(t.hover)),
             )
             .id("computers-panel-phone")
@@ -618,7 +631,30 @@ impl Scene<'_> {
             )
     }
 
-    /// Adding is an action, not a device: it stays beside the title.
+    fn add_devices(&self, cx: &Context<Shell>) -> impl IntoElement + use<> {
+        let t = cx.palette();
+        let space = visuals::spacing();
+        gpui_kit::base::Button::new("computers-panel-add")
+            .debug_selector(|| "computers-panel-add".into())
+            .accessibility_label(tr("ade.setup.add"))
+            .w_full()
+            .flex_none()
+            .h(px(theme::control() + space.group))
+            .justify_center()
+            .items_center()
+            .gap(px(space.normal))
+            .bg(t.hover)
+            .rounded(px(visuals::corners().dialog))
+            .text_size(px(theme::ty().left.content))
+            .text_color(t.muted)
+            .hover(move |d| d.bg(t.selected).text_color(t.text))
+            .cursor(theme::clickable_cursor())
+            .child(Icon::new("plus"))
+            .child(tr("ade.setup.add"))
+            .on_click(activate(cx, |s, _, w, cx| s.add_device(w, cx)))
+    }
+
+    /// Preserve the computer-only menu when mirroring is off.
     fn add_computer(&self, cx: &Context<Shell>) -> Option<AnyElement> {
         type Add = fn(&mut Shell, &mut Window, &mut Context<Shell>);
         let ways: Vec<(&'static str, &'static str, Add)> = [

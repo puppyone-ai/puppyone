@@ -160,7 +160,7 @@ pub(super) fn register(window: &Window, cx: &mut Context<Shell>) {
             }
             s.enter_computer(&super::sessions::Machine::Local, window, cx);
             if !s.agent.overview.open() && !s.modal(cx) {
-                s.sidebar.update(cx, |drawer, cx| drawer.open_phone(cx));
+                s.resume_iphone_setup(window, cx);
             }
         });
     }

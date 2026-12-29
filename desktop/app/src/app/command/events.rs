@@ -2822,6 +2822,7 @@ impl Shell {
     ) {
         use right_sidebar::SidebarEvent;
         match event {
+            SidebarEvent::AddPhone => self.add_iphone(window, cx),
             SidebarEvent::OpenFile(path) => {
                 let path = path.clone();
                 self.cloud.update(cx, |c, cx| c.close_screen(cx));

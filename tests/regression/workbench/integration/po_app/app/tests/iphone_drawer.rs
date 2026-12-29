@@ -5,7 +5,14 @@ use crate::platform::iphone::TestPhone;
 use crate::platform::iphone_mirroring::{State, fixture_frame};
 
 fn sample(state: State) -> TestPhone {
-    TestPhone(state, (state == State::Streaming).then(fixture_frame))
+    TestPhone(
+        state,
+        (state == State::Streaming).then(|| {
+            let mut frame = fixture_frame();
+            frame.aperture.phone_shape = true;
+            frame
+        }),
+    )
 }
 
 fn set_mirroring(view: &Entity<Shell>, cx: &mut VisualTestContext, enabled: bool) {
@@ -33,9 +40,21 @@ fn setup_phone(cx: &mut TestAppContext, state: State) -> (Entity<Shell>, &mut Vi
     assert!(computer.right() <= connect.left() && device.contains(&connect.center()));
     assert!(connect.right() <= cx.debug_bounds("inspector-computer-more").unwrap().left());
     click_drawer_control(cx, "inspector-device-connect");
+    assert!(cx.debug_bounds("add-device").is_some());
+    assert!(cx.debug_bounds("iphone-panel").is_none());
+    if state == State::Streaming {
+        open_picture(cx);
+    }
+    (view, cx)
+}
+
+fn open_picture(cx: &mut VisualTestContext) {
+    assert!(cx.debug_bounds("setup-step-4-done").is_some());
+    assert!(cx.debug_bounds("iphone-preview").is_none());
+    click_drawer_control(cx, "setup-open");
+    assert!(cx.debug_bounds("add-device").is_none());
     assert!(cx.debug_bounds("iphone-panel").is_some());
     assert_no_manual_flow(cx);
-    (view, cx)
 }
 
 fn assert_no_manual_flow(cx: &mut VisualTestContext) {
@@ -117,6 +136,7 @@ fn appearance_opt_in_controls_the_drawer_and_forgets_live_phones(cx: &mut TestAp
         assert_local(&view, cx, false);
         if enabled {
             click_drawer_control(cx, "inspector-device-connect");
+            open_picture(cx);
             assert_local(&view, cx, true);
         }
     }
@@ -127,7 +147,7 @@ fn appearance_opt_in_controls_the_drawer_and_forgets_live_phones(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn one_click_projects_the_first_frame_without_changing_the_workspace(cx: &mut TestAppContext) {
+fn opening_the_ready_mirror_preserves_the_workspace(cx: &mut TestAppContext) {
     let (view, cx) = setup_phone(cx, State::Streaming);
     let context = view.read_with(cx, |s, cx| s.agent.sessions.read(cx).context().clone());
     assert!(cx.debug_bounds("iphone-preview").is_some());
@@ -188,13 +208,38 @@ fn one_click_projects_the_first_frame_without_changing_the_workspace(cx: &mut Te
 }
 
 #[gpui::test]
-fn permission_launch_and_window_discovery_resume_without_more_clicks(cx: &mut TestAppContext) {
+fn permission_launch_and_window_discovery_progress_in_the_dialog(cx: &mut TestAppContext) {
+    use crate::platform::iphone::{Permissions, TestGrants};
     let (view, cx) = setup_phone(cx, State::Permission);
-    assert!(cx.debug_bounds("iphone-settings").is_some());
-    assert!(cx.debug_bounds("iphone-view-grant").is_some());
-    assert!(cx.debug_bounds("iphone-control-grant").is_some());
-    assert!(cx.debug_bounds("iphone-reconnect").is_none());
+    assert!(cx.debug_bounds("setup-settings").is_some());
+    assert!(cx.debug_bounds("setup-step-2-now").is_some());
+    assert!(cx.debug_bounds("setup-step-3-later").is_some());
     assert_local(&view, cx, false);
+    for restart in [false, true] {
+        cx.update(|_, cx| {
+            cx.set_global(TestGrants(
+                Permissions {
+                    control: true,
+                    screen: false,
+                },
+                restart,
+            ))
+        });
+        system_change(cx, State::Permission);
+        assert!(cx.debug_bounds("setup-step-2-done").is_some());
+        assert!(cx.debug_bounds("setup-step-3-now").is_some());
+        assert_eq!(cx.debug_bounds("setup-restart").is_some(), restart);
+        assert_eq!(cx.debug_bounds("setup-settings").is_some(), !restart);
+    }
+    cx.update(|_, cx| {
+        cx.set_global(TestGrants(
+            Permissions {
+                control: true,
+                screen: true,
+            },
+            false,
+        ))
+    });
     for state in [
         State::Opening,
         State::Finding,
@@ -202,29 +247,57 @@ fn permission_launch_and_window_discovery_resume_without_more_clicks(cx: &mut Te
         State::Ambiguous,
     ] {
         system_change(cx, state);
-        assert_no_manual_flow(cx);
-        assert!(cx.debug_bounds("iphone-connecting").is_some());
+        assert!(cx.debug_bounds("setup-step-4-now").is_some());
+        assert_eq!(
+            cx.debug_bounds("setup-retry").is_some(),
+            state == State::Waiting
+        );
         for id in [
-            "iphone-settings",
-            "iphone-reconnect",
+            "setup-settings",
+            "setup-open",
             "iphone-preview",
-            "inspector-tab-screen",
-            "inspector-resource-row",
+            "inspector-device-iphone",
         ] {
             assert!(cx.debug_bounds(id).is_none(), "premature control: {id}");
         }
         assert_local(&view, cx, false);
     }
     system_change(cx, State::Streaming);
-    assert_no_manual_flow(cx);
-    for id in [
-        "iphone-preview",
-        "inspector-device-iphone",
-        "inspector-tab-screen",
-    ] {
-        assert!(cx.debug_bounds(id).is_some(), "missing {id} on first frame");
-    }
+    assert_local(&view, cx, false);
+    open_picture(cx);
     assert_local(&view, cx, true);
+}
+
+#[gpui::test]
+fn escape_or_back_releases_the_wizard_without_adding_a_shortcut(cx: &mut TestAppContext) {
+    let (view, cx) = setup_phone(cx, State::Finding);
+    click_drawer_control(cx, "setup-back");
+    system_change(cx, State::Streaming);
+    assert!(cx.debug_bounds("setup-iphone").is_some());
+    assert!(cx.debug_bounds("setup-open").is_none());
+    assert_local(&view, cx, false);
+    click_drawer_control(cx, "setup-iphone");
+    assert!(cx.debug_bounds("setup-open").is_some());
+    command(&view, cx, Command::Escape);
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("add-device").is_none());
+    assert_local(&view, cx, false);
+}
+
+#[gpui::test]
+fn rectangular_apple_setup_window_is_not_reported_as_ready(cx: &mut TestAppContext) {
+    let (view, cx) = setup_phone(cx, State::Finding);
+    cx.update(|_, cx| cx.set_global(TestPhone(State::Streaming, Some(fixture_frame()))));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(900));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("setup-step-4-now").is_some());
+    assert!(cx.debug_bounds("setup-step-4-done").is_none());
+    assert_local(&view, cx, false);
+    system_change(cx, State::Streaming);
+    open_picture(cx);
 }
 
 #[gpui::test]
@@ -243,6 +316,7 @@ fn an_empty_or_unverified_sample_cannot_announce_a_phone(cx: &mut TestAppContext
         assert_local(&view, cx, false);
     }
     system_change(cx, State::Streaming);
+    open_picture(cx);
     assert!(cx.debug_bounds("iphone-preview").is_some());
     assert_local(&view, cx, true);
 }
@@ -250,8 +324,7 @@ fn an_empty_or_unverified_sample_cannot_announce_a_phone(cx: &mut TestAppContext
 #[gpui::test]
 fn cancel_during_discovery_rejects_late_first_frame(cx: &mut TestAppContext) {
     let (view, cx) = setup_phone(cx, State::Opening);
-    click_drawer_control(cx, "inspector-computer-more");
-    click_drawer_control(cx, "inspector-menu-disconnect-phone");
+    click_drawer_control(cx, "setup-close");
     system_change(cx, State::Streaming);
     assert!(cx.debug_bounds("iphone-panel").is_none());
     assert!(cx.debug_bounds("inspector-tab-files").is_some());
@@ -261,12 +334,12 @@ fn cancel_during_discovery_rejects_late_first_frame(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_terminal_error_has_one_reconnect_action(cx: &mut TestAppContext) {
     let (view, cx) = setup_phone(cx, State::Unavailable);
-    assert!(cx.debug_bounds("iphone-reconnect").is_some());
+    assert!(cx.debug_bounds("setup-retry").is_some());
     assert!(cx.debug_bounds("iphone-settings").is_none());
     assert_local(&view, cx, false);
     cx.update(|_, cx| cx.set_global(sample(State::Streaming)));
-    click_drawer_control(cx, "iphone-reconnect");
-    assert_no_manual_flow(cx);
+    click_drawer_control(cx, "setup-retry");
+    open_picture(cx);
     assert!(cx.debug_bounds("iphone-preview").is_some());
     assert_local(&view, cx, true);
 }
@@ -321,6 +394,7 @@ fn narrow_drawer_keeps_device_actions_and_separates_phone_from_file_controls(
     };
     check(cx, "inspector-device-connect");
     system_change(cx, State::Streaming);
+    open_picture(cx);
     check(cx, "inspector-device-iphone");
     click_drawer_control(cx, "inspector-device-computer");
     check(cx, "inspector-device-iphone");
@@ -399,7 +473,17 @@ fn a_phone_is_one_of_the_devices_on_the_right_side(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("computers-panel-phone").is_none());
     set_mirroring(&view, cx, true);
     assert!(cx.debug_bounds("inspector-device-connect").is_none());
-    click_drawer_control(cx, "computers-panel-phone");
+    assert!(cx.debug_bounds("computers-panel-phone").is_none());
+    click_drawer_control(cx, "computers-panel-add");
+    let bounds = cx.debug_bounds("add-device").unwrap();
+    assert_eq!(bounds.size, size(px(624.), px(440.)));
+    for id in ["setup-own", "setup-cloud", "setup-iphone", "setup-android"] {
+        assert!(bounds.contains(&cx.debug_bounds(id).unwrap().center()));
+    }
+    click_drawer_control(cx, "setup-android");
+    assert!(cx.debug_bounds("setup-iphone").is_some());
+    click_drawer_control(cx, "setup-iphone");
+    open_picture(cx);
     assert!(cx.debug_bounds("iphone-preview").is_some());
     assert!(cx.debug_bounds("computers-panel-phone").is_none());
     let phone = cx.debug_bounds("iphone-preview").unwrap();
@@ -413,6 +497,8 @@ fn a_phone_is_one_of_the_devices_on_the_right_side(cx: &mut TestAppContext) {
     click_drawer_control(cx, "computers-panel-phone");
     assert!(cx.debug_bounds("iphone-preview").is_some());
 
+    assert!(cx.debug_bounds("computers-panel-disconnect").is_none());
+    click_drawer_control(cx, "computers-panel-phone-more");
     click_drawer_control(cx, "computers-panel-disconnect");
     assert!(cx.debug_bounds("iphone-preview").is_none());
     assert!(cx.debug_bounds("inspector-tab-files").is_some());
@@ -422,13 +508,113 @@ fn a_phone_is_one_of_the_devices_on_the_right_side(cx: &mut TestAppContext) {
 #[gpui::test]
 fn control_is_visible_before_the_first_gesture_and_clears_on_grant(cx: &mut TestAppContext) {
     use crate::platform::iphone::{Permissions, TestGrants};
-    let (view, cx) = setup_phone(cx, State::Permission);
+    let (view, cx) = setup_phone(cx, State::Streaming);
     for control in [false, true, false] {
-        cx.update(|_, cx| cx.set_global(TestGrants(Permissions { screen: true, control }, false)));
+        cx.update(|_, cx| {
+            cx.set_global(TestGrants(
+                Permissions {
+                    screen: true,
+                    control,
+                },
+                false,
+            ))
+        });
         system_change(cx, State::Streaming);
         assert!(cx.debug_bounds("iphone-preview").is_some());
-        assert_eq!(cx.debug_bounds("iphone-control-settings").is_some(), !control);
+        assert_eq!(
+            cx.debug_bounds("iphone-control-settings").is_some(),
+            !control
+        );
         assert!(cx.debug_bounds("iphone-settings").is_none());
         assert_local(&view, cx, true);
     }
+}
+
+#[gpui::test]
+fn two_levels_choose_a_mac_without_launching_another_computers_mirror(cx: &mut TestAppContext) {
+    use crate::features::settings::ComputersPanel;
+    let (view, cx) = super::sidebar_computers::seven_computers(cx);
+    let local = "aaaa0000-0000-4111-8111-000000000001";
+    let catalog = serde_json::json!({"devices": [
+        {"id": local, "name":"Local","platform":"darwin","state":"active","online":true},
+        {"id":"aaaa0000-0000-4111-8111-000000000002","name":"Office Mac","platform":"darwin","state":"active","online":true},
+        {"id":"aaaa0000-0000-4111-8111-000000000003","name":"Win","platform":"windows","state":"active","online":true}
+    ]});
+    cx.update(|_, cx| {
+        cx.set_global(sample(State::Permission));
+        crate::features::computers::global(cx).update(cx, |d, cx| {
+            d.install_fixture(&catalog, local, cx);
+            cx.notify();
+        });
+    });
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.computers_panel = ComputersPanel::TwoLevels;
+                    p.experimental.iphone_mirroring = true;
+                },
+                cx,
+            )
+        })
+    });
+    cx.simulate_resize(size(px(1440.), px(1100.)));
+    cx.run_until_parked();
+    command(&view, cx, Command::ToggleRightSidebar);
+    draw(cx);
+    // The wall itself uses the Screen surface. A cancelled setup must
+    // leave the same target in view without opening a phone shortcut.
+    let prior = view.read_with(cx, |s, cx| s.sidebar.read(cx).look(cx));
+    let add = cx.debug_bounds("computers-panel-add").unwrap();
+    assert!(
+        add.top()
+            >= cx
+                .debug_bounds("computers-panel-tile-local")
+                .unwrap()
+                .bottom()
+    );
+    click_drawer_control(cx, "computers-panel-add");
+    click_drawer_control(cx, "setup-iphone");
+    assert!(cx.debug_bounds("setup-step-1-now").is_some());
+    assert!(cx.debug_bounds("setup-mac-2").is_none());
+    click_drawer_control(cx, "setup-mac-1");
+    assert!(cx.debug_bounds("setup-settings").is_none());
+    click_drawer_control(cx, "setup-mac-0");
+    assert!(cx.debug_bounds("setup-settings").is_some());
+    click_drawer_control(cx, "setup-change");
+    assert!(cx.debug_bounds("setup-step-1-now").is_some());
+    click_drawer_control(cx, "setup-close");
+    assert!(cx.debug_bounds("computers-panel-wall").is_some());
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.sidebar.read(cx).look(cx), prior);
+        assert!(!s.sidebar.read(cx).has_local_phone(cx));
+    });
+}
+
+#[gpui::test]
+fn disabling_mirroring_during_setup_drops_the_pending_session(cx: &mut TestAppContext) {
+    let (view, cx) = setup_phone(cx, State::Finding);
+    set_mirroring(&view, cx, false);
+    system_change(cx, State::Streaming);
+    assert!(cx.debug_bounds("add-device").is_none());
+    assert!(cx.debug_bounds("iphone-preview").is_none());
+    assert_local(&view, cx, false);
+}
+
+#[gpui::test]
+fn restart_restores_the_wizard_and_busy_windows_can_retry(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    cx.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        cx.set_global(sample(State::Busy));
+    });
+    set_mirroring(&view, cx, true);
+    view.update_in(cx, |s, w, cx| s.resume_iphone_setup(w, cx));
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("setup-step-4-now").is_some());
+    cx.update(|_, cx| cx.set_global(sample(State::Streaming)));
+    click_drawer_control(cx, "setup-retry");
+    open_picture(cx);
+    assert_local(&view, cx, true);
 }

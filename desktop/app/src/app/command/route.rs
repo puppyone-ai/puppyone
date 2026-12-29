@@ -1456,7 +1456,24 @@ impl Shell {
         }
     }
 
+    pub(in crate::app) fn add_device(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        dialogs::phone_setup::present(self, dialogs::phone_setup::Stage::Kinds, w, cx);
+    }
+
+    pub(in crate::app) fn add_iphone(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        dialogs::phone_setup::present(self, dialogs::phone_setup::Stage::Mac, w, cx);
+    }
+
+    pub(in crate::app) fn resume_iphone_setup(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // The restart intent was scoped to this account on this Mac.
+        dialogs::phone_setup::present(self, dialogs::phone_setup::Stage::Finding, w, cx);
+    }
+
     pub(in crate::app) fn look_at_phone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.sidebar.read(cx).has_local_phone(cx) {
+            self.add_iphone(window, cx);
+            return;
+        }
         self.sidebar.update(cx, |s, cx| s.look_at_phone(cx));
         self.frame.focus.focus(window, cx);
         cx.notify();
