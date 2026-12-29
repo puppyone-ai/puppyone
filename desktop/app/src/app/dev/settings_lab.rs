@@ -103,7 +103,7 @@ impl Shell {
             "plan" => Page::Plan,
             "space" => Page::SpaceSettings,
             "general" => Page::General,
-            "appearance" => Page::Appearance,
+            "appearance" | "appearance-advanced" => Page::Appearance,
             "typography" => Page::Typography,
             "create-new" => Page::CreateNew,
             "privacy" => Page::Privacy,
@@ -162,6 +162,9 @@ impl Shell {
                 s.lab_follow_account(cx);
                 s.set_space_context(None, Some(space), None, cx);
                 s.select_page(page, cx);
+                if computer == "appearance-advanced" {
+                    s.lab_advanced(cx);
+                }
             });
             if page == Page::OtherComputers {
                 for _ in 0..100 {

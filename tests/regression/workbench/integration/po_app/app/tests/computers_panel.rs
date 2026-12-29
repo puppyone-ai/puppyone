@@ -3,7 +3,7 @@
 use super::sidebar_computers::{click, enable, seven_computers};
 use super::*;
 use crate::app::{active_context::WorkspaceTarget, right_sidebar::Look, sessions::Machine};
-use crate::features::settings::{ComputersPanel, Page};
+use crate::features::settings::{ComputersPanel, DeviceWall, Page};
 
 fn computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     let (view, cx) = seven_computers(cx);
@@ -66,6 +66,12 @@ fn folder(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
         std::fs::write(root.join(name), text).unwrap();
     }
     (temp, root)
+}
+
+/// This Mac can show an iPhone, which is also what lets devices be added.
+fn phones_supported(cx: &mut VisualTestContext) {
+    use crate::platform::iphone::{State, TestPhone};
+    cx.update(|_, cx| cx.set_global(TestPhone(State::Permission, None)));
 }
 
 fn cloud(i: usize) -> Machine {
@@ -652,12 +658,12 @@ fn device_wall_fits_tracks_and_does_not_flicker_at_the_boundary(cx: &mut TestApp
         (320., 2),
         (395., 2),
         (450., 2),
-        (462., 2),
-        (480., 3),
-        (462., 3),
-        (450., 2),
+        (510., 2),
         (535., 3),
-        (640., 4),
+        (510., 3),
+        (480., 2),
+        (535., 3),
+        (640., 3),
     ] {
         resize_wall(&view, cx, width);
         let panel = cx.debug_bounds("computers-panel-wall").unwrap();
@@ -691,21 +697,21 @@ fn device_wall_resizes_live_and_reverses_from_the_visible_frame(cx: &mut TestApp
         p.experimental.computers_panel = ComputersPanel::TwoLevels
     });
     click(cx, "toggle-right-sidebar");
-    resize_wall(&view, cx, 420.);
+    resize_wall(&view, cx, 450.);
     cx.update(|_, cx| cx.set_reduce_motion(false));
     let width = |cx: &mut VisualTestContext| tile(cx, "local").unwrap().size.width;
     let narrow = width(cx);
-    resize_wall(&view, cx, 450.);
+    resize_wall(&view, cx, 500.);
     let before = width(cx);
     assert!(before > narrow);
-    resize_wall(&view, cx, 480.);
+    resize_wall(&view, cx, 535.);
     assert_eq!(width(cx), before);
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(40));
     draw(cx);
     let midway = width(cx);
-    assert!(midway < before && midway > px(140.));
-    resize_wall(&view, cx, 450.);
+    assert!(midway < before && midway > px(161.));
+    resize_wall(&view, cx, 500.);
     assert_eq!(width(cx), midway);
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(240));
@@ -713,6 +719,185 @@ fn device_wall_resizes_live_and_reverses_from_the_visible_frame(cx: &mut TestApp
     assert_eq!(width(cx), before);
     click(cx, "computers-panel-tile-project-2");
     assert_eq!(look(&view, cx), Some(Look::Screen(cloud(2))));
+}
+
+const LOOKS: [DeviceWall; 3] = [DeviceWall::Pictures, DeviceWall::Rows, DeviceWall::Overlay];
+
+#[gpui::test]
+fn every_look_keeps_each_device_whole_and_opens_it(cx: &mut TestAppContext) {
+    let (view, cx) = computers(cx);
+    phones_supported(cx);
+    change(&view, cx, |p| {
+        p.experimental.computers_panel = ComputersPanel::TwoLevels;
+        p.experimental.iphone_mirroring = true;
+    });
+    // Tall enough for every look: a cell below the fold has no hit area.
+    cx.simulate_resize(size(px(1440.), px(2000.)));
+    click(cx, "toggle-right-sidebar");
+    view.update(cx, |s, cx| {
+        s.sidebar.update(cx, |side, cx| side.lab_phone(None, cx))
+    });
+    for look_ in LOOKS {
+        change(&view, cx, move |p| p.experimental.device_wall = look_);
+        for width in [320., 535., 640.] {
+            resize_wall(&view, cx, width);
+            let panel = cx.debug_bounds("computers-panel-wall").unwrap();
+            let mut cells: Vec<_> = ["local".to_owned()]
+                .into_iter()
+                .chain((1..=6).map(|i| format!("project-{i}")))
+                .map(|key| tile(cx, &key).unwrap())
+                .collect();
+            for id in ["computers-panel-phone", "computers-panel-add"] {
+                cells.push(cx.debug_bounds(id).unwrap());
+            }
+            for (i, cell) in cells.iter().enumerate() {
+                let at = format!("{look_:?} at {width}, cell {i}");
+                assert!(cell.left() >= panel.left() && cell.right() <= panel.right(), "{at}");
+                assert!(cells[..i].iter().all(|c| !c.intersects(cell)), "{at}");
+            }
+            if look_ == DeviceWall::Rows {
+                cells.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+                assert!(cells.windows(2).all(|c| c[0].bottom() < c[1].top()));
+            }
+            // What can be added comes last.
+            let add = cells.last().unwrap();
+            assert!(cells.iter().all(|c| c.top() <= add.top() + px(0.5)));
+            click(cx, "computers-panel-tile-project-2");
+            assert_eq!(look(&view, cx), Some(Look::Screen(cloud(2))));
+            click(cx, "computers-panel-back");
+        }
+    }
+}
+
+#[gpui::test]
+fn an_agent_that_waits_can_be_answered_from_the_page(cx: &mut TestAppContext) {
+    let (view, cx) = computers(cx);
+    change(&view, cx, |p| {
+        p.experimental.computers_panel = ComputersPanel::TwoLevels
+    });
+    let card = view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            let card = sessions.insert_saved_cloud_for_test("project-2", "run-1", "Send mail");
+            sessions.mark_for_test(&card, crate::app::sessions::Mark::Waiting);
+            cx.notify();
+            card
+        })
+    });
+    cx.simulate_resize(size(px(1440.), px(1600.)));
+    click(cx, "toggle-right-sidebar");
+    for look_ in LOOKS {
+        change(&view, cx, move |p| p.experimental.device_wall = look_);
+        let shown = |view: &Entity<Shell>, cx: &VisualTestContext| {
+            view.read_with(cx, |s, cx| {
+                s.agent.sessions.read(cx).shown().map(str::to_owned)
+            })
+        };
+        let before = shown(&view, cx);
+        assert_ne!(before.as_deref(), Some(card.as_str()), "{look_:?}");
+        let cell = tile(cx, "project-2").unwrap();
+        let button = cx
+            .debug_bounds("computers-panel-tile-project-2-view")
+            .unwrap();
+        assert!(button.top() >= cell.top() && button.bottom() <= cell.bottom());
+        assert!(button.right() <= cell.right() + px(0.5));
+        // Only one device asks for something.
+        assert!(!has(cx, "computers-panel-tile-project-1-view"));
+        click(cx, "computers-panel-tile-project-2-view");
+        assert_eq!(shown(&view, cx).as_deref(), Some(card.as_str()), "{look_:?}");
+        assert_eq!(look(&view, cx), Some(Look::Wall), "the page itself stays");
+        draw(cx);
+        assert!(!has(cx, "computers-panel-tile-project-2-view"), "it is open");
+        let local = before.unwrap();
+        view.update_in(cx, |s, w, cx| {
+            s.agent
+                .sidebar
+                .update(cx, |side, cx| side.show_card(&local, None, w, cx));
+        });
+        cx.run_until_parked();
+        draw(cx);
+    }
+}
+
+#[gpui::test]
+fn a_sleeping_computer_keeps_its_picture_and_can_be_woken(cx: &mut TestAppContext) {
+    use po_client::application::computers::cloud::ComputerState;
+    let (view, cx) = computers(cx);
+    change(&view, cx, |p| {
+        p.experimental.computers_panel = ComputersPanel::TwoLevels
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(16, 10, image::Rgba([200, 60, 60, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let computer = |view: &Entity<Shell>, cx: &VisualTestContext| {
+        view.read_with(cx, |s, cx| {
+            let all = s.agent.sidebar.read(cx).computers(cx);
+            all.into_iter().find(|c| c.key == "project-2").unwrap()
+        })
+    };
+    view.update(cx, |s, cx| {
+        let screen = s.cloud.read(cx).screen.clone();
+        screen.update(cx, |s, cx| s.lab_last(cloud(2), png.get_ref(), cx));
+    });
+    cx.update(|_, cx| {
+        crate::features::cloud::global_computer_agents(cx).update(cx, |s, cx| {
+            s.lab_set_state("project-2", ComputerState::Asleep);
+            cx.notify();
+        })
+    });
+    assert_eq!(computer(&view, cx).away, Some("ade.overview.glass.asleep"));
+    view.read_with(cx, |s, cx| {
+        let screen = s.cloud.read(cx).screen.read(cx);
+        assert!(screen.last_picture(&cloud(2), 0., true, cx).is_some());
+    });
+    cx.simulate_resize(size(px(1440.), px(1600.)));
+    click(cx, "toggle-right-sidebar");
+    for look_ in LOOKS {
+        change(&view, cx, move |p| p.experimental.device_wall = look_);
+        let cell = tile(cx, "project-2").unwrap();
+        let wake = cx
+            .debug_bounds("computers-panel-tile-project-2-wake")
+            .unwrap();
+        assert!(wake.top() >= cell.top() && wake.bottom() <= cell.bottom(), "{look_:?}");
+        assert!(!has(cx, "computers-panel-tile-local-wake"));
+    }
+}
+
+#[gpui::test]
+fn alone_this_computer_shows_what_else_could_be_there(cx: &mut TestAppContext) {
+    let (view, cx) = setup_agent_view(cx);
+    phones_supported(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    enable(&view, cx, true);
+    change(&view, cx, |p| {
+        p.experimental.computers_panel = ComputersPanel::TwoLevels;
+        p.experimental.iphone_mirroring = true;
+    });
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    if look(&view, cx).is_none() {
+        command(&view, cx, Command::ToggleRightSidebar);
+    }
+    draw(cx);
+    let alone = view.read_with(cx, |s, cx| s.agent.sidebar.read(cx).computers(cx).len());
+    assert_eq!(alone, 1);
+    let (cloud_offered, own_offered) = cx.update(|_, cx| {
+        use crate::features::flags;
+        (
+            flags::cloud_setup_visible(cx),
+            flags::personal_computers_available(cx),
+        )
+    });
+    assert_eq!(has(cx, "computers-panel-add-cloud"), cloud_offered);
+    assert_eq!(has(cx, "computers-panel-add-own"), own_offered);
+    let kinds = cloud_offered || own_offered;
+    assert_eq!(has(cx, "computers-panel-add-iphone"), kinds);
+    assert_eq!(has(cx, "computers-panel-add"), !kinds, "one way or the other");
+    // The other two looks always have the one button.
+    for look_ in [DeviceWall::Rows, DeviceWall::Overlay] {
+        change(&view, cx, move |p| p.experimental.device_wall = look_);
+        assert!(has(cx, "computers-panel-add"), "{look_:?}");
+        assert!(!has(cx, "computers-panel-add-iphone"), "{look_:?}");
+    }
 }
 
 #[gpui::test]
@@ -777,8 +962,13 @@ fn the_choice_lives_under_the_sidebar_switch_and_changes_nothing_without_it(
         }
     };
     settings(&view, cx);
+    assert!(!has(cx, "device-wall-rows"), "one page has no such page");
     let choice = sidebar_setting(cx, "computers-panel-twoLevels");
     cx.simulate_click(choice.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    let rows = sidebar_setting(cx, "device-wall-rows");
+    cx.simulate_click(rows.center(), Modifiers::none());
     cx.run_until_parked();
     command(&view, cx, Command::Escape);
     cx.run_until_parked();
@@ -789,6 +979,7 @@ fn the_choice_lives_under_the_sidebar_switch_and_changes_nothing_without_it(
             prefs.experimental.computers_panel,
             ComputersPanel::TwoLevels
         );
+        assert_eq!(prefs.experimental.device_wall, DeviceWall::Rows);
         assert_eq!(
             s.sidebar.read(cx).computers_panel(),
             Some(ComputersPanel::TwoLevels)

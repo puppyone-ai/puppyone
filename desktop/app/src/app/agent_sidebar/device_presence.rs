@@ -85,8 +85,17 @@ impl DevicePresence {
         }
     }
 
+    /// Why the computer cannot be looked at now, though it is still there.
+    pub(super) fn away(self) -> Option<&'static str> {
+        matches!(self, Self::Asleep | Self::Paused | Self::Failed).then(|| self.key())
+    }
+
     pub(super) fn label(self) -> &'static str {
-        tr(match self {
+        tr(self.key())
+    }
+
+    fn key(self) -> &'static str {
+        match self {
             Self::Online => "hosts.catalog.online",
             Self::Offline => "hosts.catalog.offline",
             Self::Asleep => "ade.overview.glass.asleep",
@@ -96,7 +105,7 @@ impl DevicePresence {
             Self::Creating => "ade.newMachine.creatingBadge",
             Self::Connecting => "hosts.sharing.connecting",
             Self::Failed => "cloud.placeMenu.link.unreachable",
-        })
+        }
     }
 
     pub(super) fn light(self, key: &str, t: &Theme) -> Div {

@@ -155,13 +155,34 @@ impl AgentSidebar {
                     activities.sort_by_key(|a| std::cmp::Reverse(a.mark));
                 }
                 activities.truncate(3);
-                let last_active = latest.or_else(|| m.entry.as_ref().and_then(|e| e.updated));
+                let device = m.machine.remote_id().and_then(|id| {
+                    crate::features::computers::current(cx)?.other_device(id)
+                });
+                let system = match &m.machine {
+                    Machine::Local => Some(po_client::server_access::local::platform().to_owned()),
+                    // Every Cloud Computer runs the same image.
+                    Machine::Cloud(_) => Some("linux".to_owned()),
+                    Machine::Remote(_) => device
+                        .map(|d| d.platform.clone())
+                        .filter(|platform| !platform.is_empty()),
+                };
+                let last_active = latest
+                    .or_else(|| m.entry.as_ref().and_then(|e| e.updated))
+                    .or_else(|| {
+                        let seen = device.filter(|_| m.remote_online == Some(false))?;
+                        let seen = seen.last_seen_at.as_deref()?;
+                        let at = chrono::DateTime::parse_from_rfc3339(seen).ok()?;
+                        Some(at.timestamp_millis())
+                    });
+                let away = m.presence(s, cx).away();
                 Computer {
                     machine: m.machine,
                     key: m.key,
                     title: m.display_name,
                     identity: m.identity,
+                    system,
                     offline: m.remote_online == Some(false),
+                    away,
                     creating: m.creating,
                     connecting: m.connecting,
                     // The same signal as the computer's dot in the sidebar.

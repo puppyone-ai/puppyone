@@ -7,6 +7,7 @@ mod focus;
 mod grid;
 mod motion;
 mod panel;
+mod wall;
 
 use super::{
     Shell,
@@ -53,12 +54,17 @@ pub(super) struct Computer {
     pub key: String,
     pub identity: ComputerIdentity,
     pub title: SharedString,
+    /// `darwin`, `win32` or `linux`, as the computer reported it.
+    pub system: Option<String>,
     pub offline: bool,
+    /// Asleep or out of reach, by the same signal as its dot in the sidebar.
+    pub away: Option<&'static str>,
     pub creating: bool,
     pub connecting: bool,
     pub waiting: bool,
     pub activities: Vec<Activity>,
-    /// When it last worked, beside an idle computer's name.
+    /// When it last worked, beside an idle computer's name. For one that is
+    /// offline, when it was last online.
     pub last_active: Option<String>,
 }
 
@@ -139,7 +145,7 @@ pub(super) struct Overview {
     scroll: ScrollHandle,
     // Keep the drawer's position when a device replaces the wall, independent of Home.
     panel_scroll: ScrollHandle,
-    wall_grid: panel::WallGrid,
+    wall_grid: wall::WallGrid,
     reveal: bool,
     columns: usize,
     tiles: Rc<RefCell<HashMap<Machine, Rect>>>,

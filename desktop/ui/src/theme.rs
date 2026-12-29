@@ -449,6 +449,19 @@ pub fn computer_shadow() -> Rgba {
 }
 /// `.pill` (`workbench-redesign-v4.html`): dark translucent glass controls
 /// over the live desktop picture regardless of shell theme.
+/// The palette of controls that stand on a picture: dark whatever the
+/// appearance, since what lies behind them is dark.
+pub fn on_picture(mut t: Theme) -> Theme {
+    t.dark = true;
+    t.text = screen_overlay_ink();
+    t.text_inverse = screen_bezel_surface();
+    t.panel = screen_bezel_surface();
+    t.muted = screen_toolbar_text();
+    t.ink_tertiary = screen_overlay_muted();
+    t.divider = screen_action_border();
+    t.hover = screen_toolbar_hover();
+    t
+}
 pub fn screen_overlay_surface() -> Rgba {
     rgba(visuals::screen().overlay)
 }

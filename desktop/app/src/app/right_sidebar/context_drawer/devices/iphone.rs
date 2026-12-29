@@ -117,6 +117,11 @@ impl Preview {
         cx.notify();
     }
 
+    /// What it shows now, small, to remember it by.
+    pub(super) fn still(&self) -> Option<crate::platform::views::screen::ScreenSurface> {
+        self.frame.as_ref().and_then(iphone::still)
+    }
+
     pub(super) fn has_picture(&self) -> bool {
         self.state == State::Streaming && self.frame.is_some()
     }

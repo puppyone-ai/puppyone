@@ -19,7 +19,7 @@ pub use agent_routing_preferences::{
 pub(crate) use main::plan::lab_catalog;
 pub(crate) use main::plan::prompt::{BillingIntent, usage_summary};
 pub use preference_types::{
-    AdeFilesView, ComputersPanel, ExplorerPins, FilesVisibility, GitSidebarLayout,
+    AdeFilesView, ComputersPanel, DeviceWall, ExplorerPins, FilesVisibility, GitSidebarLayout,
     HeaderCoachmarks, HomeSpaceLayout, HomepageLayout, HomepageSort, LeftSidebarCardMark,
     LeftSidebarLayout, PinnedFile, Preferences, RecentProject, RightSidebarSurface,
     SetupSuggestions, SubThemeIds, ThemeMode, WorkspaceView, supported_project_name,

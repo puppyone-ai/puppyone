@@ -1,0 +1,268 @@
+//! The last picture of each computer, kept between launches. Without it the
+//! page with every device is empty until each screen has been opened again.
+//!
+//! One small private file per computer, in a folder of the account that saw
+//! it. It goes when the screen is switched off, access is lost, the computer
+//! leaves or the account signs out. Another account never reads it.
+use super::{MachineScreen, ScreenSurface, Seen};
+use crate::features::cloud::account;
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use gpui::{App, AppContext as _, Context, Task};
+use po_client::application::computers::ConnectionTarget;
+use po_client::cloud_access::account::{Status, model::Binding};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+/// A picture this old says nothing about the computer any more.
+const KEEP_MS: i64 = 60 * 24 * 60 * 60 * 1_000;
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    kind: String,
+    id: String,
+    at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display: Option<String>,
+    png: String,
+}
+
+/// Files change in the order of the calls, off the main thread.
+enum Change {
+    Save {
+        path: PathBuf,
+        surface: ScreenSurface,
+        saved: Saved,
+    },
+    Remove(PathBuf),
+    Clear(PathBuf),
+}
+
+impl Change {
+    fn apply(self) {
+        match self {
+            Self::Save {
+                path,
+                surface,
+                mut saved,
+            } => {
+                let Some(png) = surface.encode_png() else {
+                    return;
+                };
+                saved.png = BASE64.encode(png);
+                if let Err(error) = write(&path, &saved) {
+                    crate::platform::diagnostics::info(
+                        "screen.still.write",
+                        serde_json::json!({ "error": error.kind().to_string() }),
+                    );
+                }
+            }
+            Self::Remove(path) => {
+                let _ = std::fs::remove_file(path);
+            }
+            Self::Clear(root) => {
+                let _ = std::fs::remove_dir_all(root);
+            }
+        }
+    }
+}
+
+fn write(path: &Path, saved: &Saved) -> std::io::Result<()> {
+    let folder = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
+    std::fs::create_dir_all(folder)?;
+    let mut file = tempfile::Builder::new()
+        .prefix(".still-")
+        .tempfile_in(folder)?;
+    serde_json::to_writer(&mut file, saved)?;
+    // `tempfile` creates it for this user only, and a rename keeps that.
+    file.persist(path).map(|_| ()).map_err(|e| e.error)
+}
+
+fn short(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .take(16)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn parts(key: &ConnectionTarget) -> Option<(&'static str, &str)> {
+    match key {
+        ConnectionTarget::Local => None,
+        ConnectionTarget::Cloud(id) => Some(("cloud", id)),
+        ConnectionTarget::Remote(id) => Some(("remote", id)),
+    }
+}
+
+pub(super) struct Stills {
+    root: Option<PathBuf>,
+    /// This account's folder, once the account is known.
+    folder: Option<PathBuf>,
+    changes: async_channel::Sender<Change>,
+    pending: async_channel::Receiver<Change>,
+    load: Option<Task<()>>,
+}
+
+impl Stills {
+    pub(super) fn new(cx: &App) -> Self {
+        let (changes, pending) = async_channel::unbounded::<Change>();
+        let work = pending.clone();
+        cx.background_executor()
+            .spawn(async move {
+                while let Ok(change) = work.recv().await {
+                    change.apply();
+                }
+            })
+            .detach();
+        Self {
+            // Tests choose their own folder.
+            root: (!cfg!(test)).then(|| crate::platform::data_dir().join("screen-stills")),
+            folder: None,
+            changes,
+            pending,
+            load: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn keep_in(&mut self, root: PathBuf) {
+        self.root = Some(root);
+    }
+
+    fn path(&self, key: &ConnectionTarget) -> Option<PathBuf> {
+        let (kind, id) = parts(key)?;
+        let name = short(&format!("{kind}\n{id}"));
+        Some(self.folder.as_ref()?.join(format!("{name}.json")))
+    }
+
+    pub(super) fn save(
+        &self,
+        key: &ConnectionTarget,
+        surface: &ScreenSurface,
+        at_ms: i64,
+        display: Option<String>,
+    ) {
+        let (Some(path), Some((kind, id))) = (self.path(key), parts(key)) else {
+            return;
+        };
+        let _ = self.changes.try_send(Change::Save {
+            path,
+            surface: surface.clone(),
+            saved: Saved {
+                kind: kind.into(),
+                id: id.into(),
+                at_ms,
+                display,
+                png: String::new(),
+            },
+        });
+    }
+
+    pub(super) fn remove(&self, key: &ConnectionTarget) {
+        if let Some(path) = self.path(key) {
+            let _ = self.changes.try_send(Change::Remove(path));
+        }
+    }
+
+    /// The app is quitting: nothing else will run these.
+    pub(super) fn finish(&self) {
+        while let Ok(change) = self.pending.try_recv() {
+            change.apply();
+        }
+    }
+
+    fn sign_out(&mut self) {
+        self.load = None;
+        self.folder = None;
+        while self.pending.try_recv().is_ok() {}
+        if let Some(root) = &self.root {
+            let _ = std::fs::remove_dir_all(root);
+            // Once more after a picture that is being written right now.
+            let _ = self.changes.try_send(Change::Clear(root.clone()));
+        }
+    }
+}
+
+/// What an account kept, newest first. Files of other accounts and pictures
+/// that are too old are removed on the way.
+fn read(root: &Path, folder: &Path, now: i64) -> Vec<(ConnectionTarget, ScreenSurface, Saved)> {
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        if entry.path() != folder {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    let mut kept = Vec::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let picture = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
+            .filter(|saved| now - saved.at_ms < KEEP_MS)
+            .and_then(|mut saved| {
+                let key = match saved.kind.as_str() {
+                    "cloud" => ConnectionTarget::Cloud(saved.id.clone()),
+                    "remote" => ConnectionTarget::Remote(saved.id.clone()),
+                    _ => return None,
+                };
+                let png = BASE64.decode(std::mem::take(&mut saved.png)).ok()?;
+                Some((key, ScreenSurface::from_png(&png)?, saved))
+            });
+        match picture {
+            Some(picture) => kept.push(picture),
+            None => {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    kept.sort_by_key(|(.., saved)| std::cmp::Reverse(saved.at_ms));
+    kept
+}
+
+impl MachineScreen {
+    /// Bring back what this account last saw. Nothing connects.
+    pub(super) fn restore_stills(&mut self, cx: &mut Context<Self>) {
+        let Some((_, binding)) = account::broker_and_binding(cx) else {
+            if matches!(
+                account::status(cx),
+                Some(Status::SignedOut | Status::SigningOut)
+            ) {
+                self.stills.sign_out();
+            }
+            return;
+        };
+        self.restore_stills_of(binding, cx);
+    }
+
+    pub(super) fn restore_stills_of(&mut self, binding: Binding, cx: &mut Context<Self>) {
+        let Some(root) = self.stills.root.clone() else {
+            return;
+        };
+        let folder = root.join(short(&format!(
+            "{}\n{}",
+            binding.user,
+            binding.environment.api()
+        )));
+        self.stills.folder = Some(folder.clone());
+        let now = crate::clock::now_ms();
+        let work = cx.background_spawn(async move { read(&root, &folder, now) });
+        self.stills.load = Some(cx.spawn(async move |this, cx| {
+            let kept = work.await;
+            let _ = this.update(cx, |s, cx| {
+                for (key, surface, saved) in kept {
+                    // What this window has seen since then is newer.
+                    s.seen.entry(key).or_insert(Seen::Frame {
+                        surface,
+                        at_ms: saved.at_ms,
+                        binding: binding.clone(),
+                        display_id: saved.display,
+                    });
+                }
+                cx.notify();
+            });
+        }));
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/regression/screen/integration/po_app/screen/stills.rs"]
+mod integration_tests;

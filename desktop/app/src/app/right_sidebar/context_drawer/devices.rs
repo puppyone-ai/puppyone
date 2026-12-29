@@ -5,6 +5,7 @@ use crate::{
     app::{cloud_authority, sessions::Machine},
     features::flags::iphone_mirroring_enabled,
     localization::t as tr,
+    platform::views::screen::ScreenSurface,
     theme::{self, visuals},
     ui::{
         appearance::ActiveAppearance,
@@ -44,6 +45,8 @@ pub(super) struct Devices {
     added: bool,
     authority: Option<String>,
     preview: Option<Entity<iphone::Preview>>,
+    /// What the phone last showed, and when. Memory only, like the shortcut.
+    last: Option<(ScreenSurface, i64)>,
 }
 
 impl Devices {
@@ -55,6 +58,12 @@ impl Devices {
         self.added && self.authority == cloud_authority::account_key(cx)
     }
 
+    fn remember(&mut self, last: Option<(ScreenSurface, i64)>, cx: &mut App) {
+        if let Some((old, _)) = std::mem::replace(&mut self.last, last) {
+            old.drop_gpu_resources(cx);
+        }
+    }
+
     pub(super) fn body(&self) -> Option<AnyElement> {
         self.preview.clone().map(IntoElement::into_any_element)
     }
@@ -63,6 +72,27 @@ impl Devices {
 impl ContextDrawer {
     pub(in crate::app::right_sidebar) fn has_phone(&self, cx: &App) -> bool {
         iphone_mirroring_enabled(&self.preferences, cx) && self.devices.added(cx)
+    }
+
+    /// A phone that was looked at before, with what it showed then.
+    #[cfg(any(test, feature = "dev-capture"))]
+    pub(in crate::app::right_sidebar) fn lab_phone(
+        &mut self,
+        picture: Option<&[u8]>,
+        cx: &mut Context<Self>,
+    ) {
+        self.devices.added = true;
+        self.devices.authority = cloud_authority::account_key(cx);
+        let last = picture
+            .and_then(ScreenSurface::from_png)
+            .map(|still| (still, crate::clock::now_ms() - 3 * 60 * 60 * 1_000));
+        self.devices.remember(last, cx);
+        cx.emit(ContextDrawerEvent::DevicesChanged);
+        cx.notify();
+    }
+
+    pub(in crate::app::right_sidebar) fn phone_last(&self) -> Option<&(ScreenSurface, i64)> {
+        self.devices.last.as_ref()
     }
 
     pub(in crate::app::right_sidebar) fn showing_phone(&self) -> bool {
@@ -120,9 +150,14 @@ impl ContextDrawer {
             return;
         }
         if let Some(preview) = self.devices.preview.take() {
+            if !forget && let Some(still) = preview.read(cx).still() {
+                self.devices
+                    .remember(Some((still, crate::clock::now_ms())), cx);
+            }
             preview.update(cx, |p, cx| p.stop(cx));
         }
         if forget {
+            self.devices.remember(None, cx);
             self.devices = Devices::default();
         }
         self.actions_menu_open = false;
