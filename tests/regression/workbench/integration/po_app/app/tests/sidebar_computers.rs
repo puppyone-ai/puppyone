@@ -867,6 +867,48 @@ fn long_histories_scroll_between_all_seven_fixed_computer_rows(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn browsing_an_empty_cloud_computer_never_fakes_a_connection(cx: &mut TestAppContext) {
+    use crate::app::agent_bench::CloudConnectionState;
+    use po_client::application::computers::cloud::ComputerState;
+    let (view, cx) = seven_computers(cx);
+    let store = cx.update(|_, cx| crate::features::cloud::global_computer_agents(cx));
+    let asleep = |cx: &mut VisualTestContext| {
+        store.update(cx, |s, cx| {
+            s.lab_set_state("project-3", ComputerState::Asleep);
+            cx.notify();
+        });
+        draw(cx);
+    };
+    asleep(cx);
+    click(cx, "agent-sidebar-device-project-3");
+    assert!(cx.debug_bounds("agent-sidebar-device-empty").is_some());
+    // A fresh probe should still reach both views after the draft is mounted.
+    asleep(cx);
+    view.read_with(cx, |s, cx| {
+        assert!(s.files(cx).cloud_opening().is_none());
+        let card = s
+            .agent
+            .sidebar
+            .read(cx)
+            .computers(cx)
+            .into_iter()
+            .find(|m| m.key == "project-3")
+            .unwrap();
+        assert_eq!(
+            (
+                s.agent.launcher.read(cx).cloud_state("project-3"),
+                card.connecting
+            ),
+            (CloudConnectionState::Cold, false),
+        );
+    });
+    assert!(
+        cx.debug_bounds("agent-sidebar-presence-asleep-project-3")
+            .is_some()
+    );
+}
+
+#[gpui::test]
 fn folding_an_empty_computer_keeps_the_chat_and_reopens_for_new_chat(cx: &mut TestAppContext) {
     let (view, cx) = seven_computers(cx);
     cx.simulate_resize(size(px(900.), px(530.)));
