@@ -40,7 +40,8 @@ data class Agent(val key: String, val models: List<String>) {
 
 enum class Status(val label: String) {
     UNKNOWN("Status unavailable"), RUNNING("Running"), ONLINE("Online"), ASLEEP("Asleep"), OFFLINE("Offline"),
-    WAKING("Waking…"), RESTARTING("Restarting…"), CREATING("Setting up…");
+    WAKING("Waking…"), RESTARTING("Restarting…"), CREATING("Setting up…"),
+    NOT_CREATED("Not created yet"), PAUSING("Pausing…"), RETAINED("Recovery required");
 
     val isUp get() = this == RUNNING || this == ONLINE
     companion object { fun of(s: String) = valueOf(s.uppercase()) }
@@ -60,13 +61,19 @@ data class Computer(
     val registration: String? = null,
     val entryFolder: String? = null,
     val organizationId: String? = null,
+    val computeIssue: String? = null,
 ) {
     companion object
     val personal get() = id.startsWith("device:")
     fun defaultFolder() = if (personal) folders.singleOrNull() else folders.firstOrNull()
     fun canSend(folder: String?) = !personal || (!paused && status.isUp && folder != null && folder in folders)
     val isCloud get() = kind == "cloud"
-    val statusText get() = if (paused) "Access paused" else if (status == Status.OFFLINE) "Offline · last seen ${seen ?: "a while ago"}" else status.label
+    val statusText get() = when {
+        paused -> "Access paused"
+        computeIssue != null -> "${status.label} · $computeIssue"
+        status == Status.OFFLINE -> "Offline · last seen ${seen ?: "a while ago"}"
+        else -> status.label
+    }
 }
 
 data class FileNode(val n: String, val d: String, val sz: String?, val kids: List<FileNode>?) {

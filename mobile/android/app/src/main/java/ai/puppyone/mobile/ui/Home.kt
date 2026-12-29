@@ -214,8 +214,10 @@ private fun ComputerSub(store: Store, c: Computer) {
     }
 }
 
-fun sideNote(c: Computer): String? = when (c.status) {
-    Status.ASLEEP -> "Asleep"; Status.OFFLINE -> "Offline"; Status.WAKING, Status.RESTARTING, Status.CREATING -> c.status.label; else -> null
+fun sideNote(c: Computer): String? = c.computeIssue ?: when (c.status) {
+    Status.ASLEEP, Status.OFFLINE, Status.WAKING, Status.RESTARTING, Status.CREATING,
+    Status.NOT_CREATED, Status.PAUSING, Status.RETAINED -> c.status.label
+    else -> null
 }
 
 @OptIn(ExperimentalFoundationApi::class)

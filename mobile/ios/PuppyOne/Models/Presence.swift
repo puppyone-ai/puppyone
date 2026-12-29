@@ -78,6 +78,12 @@ extension ChatDirectory {
                 workingStep: step
             )
         }
+        if let issue = c.computeIssue {
+            return Presence(tone: .off, text: c.statusText, short: issue)
+        }
+        if c.isCloud && [.unknown, .notCreated, .pausing, .retained].contains(c.status) {
+            return Presence(tone: .off, text: c.statusText, short: c.status.label)
+        }
         if c.status == .asleep {
             return Presence(tone: .asleep, text: String(localized: "Asleep · wakes when you send"), short: String(localized: "Asleep"))
         }

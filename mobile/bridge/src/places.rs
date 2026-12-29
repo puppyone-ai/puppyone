@@ -302,20 +302,28 @@ impl State {
 }
 
 fn build_computers(rows: Vec<Row>) -> Vec<ComputerInfo> {
-    rows.into_iter().map(|Row { identity, organization, entry }| ComputerInfo {
-        shape: identity.shape.id().to_owned(),
-        color: projects::format_hex_color(identity.color),
-        space_id: entry.org,
-        space_name: organization,
-        updated_ms: entry.updated,
-        compute: ComputeStatus::Unknown,
-        compute_issue: None,
-        can_rename: entry.can_rename,
-        can_delete: entry.can_delete,
-        kind: ComputerKind::Cloud,
-        id: entry.id,
-        name: entry.name,
-    }).collect()
+    rows.into_iter()
+        .map(
+            |Row {
+                 identity,
+                 organization,
+                 entry,
+             }| ComputerInfo {
+                shape: identity.shape.id().to_owned(),
+                color: projects::format_hex_color(identity.color),
+                space_id: entry.org,
+                space_name: organization,
+                updated_ms: entry.updated,
+                compute: ComputeStatus::Unknown,
+                compute_issue: None,
+                can_rename: entry.can_rename,
+                can_delete: entry.can_delete,
+                kind: ComputerKind::Cloud,
+                id: entry.id,
+                name: entry.name,
+            },
+        )
+        .collect()
 }
 
 /// Create one cloud computer in the selected organization. Legacy callers

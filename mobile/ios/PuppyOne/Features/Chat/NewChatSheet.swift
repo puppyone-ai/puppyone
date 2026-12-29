@@ -93,7 +93,7 @@ struct NewChatSheet: View {
         return switch c.status {
         case .asleep: "Asleep · wakes when you send"
         case .offline: "Offline · runs when it’s back"
-        case .waking, .restarting: c.status.label
+        case .waking, .restarting, .pausing, .retained, .notCreated: c.status.label
         default: nil
         }
     }

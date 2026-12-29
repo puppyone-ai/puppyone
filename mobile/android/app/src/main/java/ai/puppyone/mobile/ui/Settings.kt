@@ -228,7 +228,7 @@ fun ComputersScreen(store: Store) {
                     leadingContent = { ComputerMark(c, 32.dp, store.isBusy(c.id), store.shapes) },
                     headlineContent = { Text(c.name) },
                     supportingContent = { Text(if (c.isCloud) "Cloud · ${c.region ?: ""}" else c.hw ?: "Your computer") },
-                    trailingContent = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { StatusDot(c.status); Text(c.status.label) } },
+                    trailingContent = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { StatusDot(c.status); Text(c.statusText) } },
                     modifier = Modifier.clickable { store.push(Route.ComputerR(c.id)) },
                 )
             }
