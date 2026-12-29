@@ -448,7 +448,12 @@ fn screen_notices_drive_stream_toggle_and_asleep_wake(cx: &mut TestAppContext) {
         }
         if path.ends_with("/workbench/screen/session") {
             if asleep_api.load(Ordering::Acquire) {
-                return Err(AuthError::Http(409));
+                // A generic 409 can mean a conflict. Only the typed response
+                // for a stopped workspace should offer to wake this computer.
+                return Err(AuthError::Service(
+                    409,
+                    po_client::cloud_access::account::ServiceCode::NotRunning,
+                ));
             }
             return Ok(json!({
                 "ticket": "tok-1",
