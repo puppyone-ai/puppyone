@@ -2,6 +2,7 @@
 // xcrun clang -fobjc-arc -fblocks -mmacosx-version-min=15.0 -framework AppKit -framework CoreGraphics -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo tests/regression/workbench/unit/macos/iphone.m -o target/iphone-test && target/iphone-test
 #import "../../../../../shared/rust/platform/src/platform/iphone_mirroring.m"
 #include <assert.h>
+#include <dlfcn.h>
 
 @interface TestStream : NSObject
 @property(nonatomic) NSUInteger stops;
@@ -387,12 +388,25 @@ static void checkAutomaticConnection(void) {
 - (CGRect)currentBounds { return self.bounds; }
 - (void)sendEvent:(CGEventRef)event {
     assert((CGWindowID)[NSEvent eventWithCGEvent:event].windowNumber == self.windowID);
+    // A valid AppKit location can mask a missing Quartz window location.
+    // Check the data the mirror sees on every event, including mouse-up.
+    CGPoint (*getWindowLocation)(CGEventRef) = dlsym(RTLD_DEFAULT, "CGEventGetWindowLocation");
+    assert(getWindowLocation);
+    CGPoint local = getWindowLocation(event);
+    CGPoint screen = CGEventGetLocation(event);
+    assert(fabs(local.x - (screen.x - self.bounds.origin.x)) < .001);
+    assert(fabs(local.y - (screen.y - self.bounds.origin.y)) < .001);
+    assert(CGEventGetIntegerValueField(event, kCGEventTargetUnixProcessID) == self.app.processIdentifier);
     if (CGEventGetType(event) != kCGEventScrollWheel) {
         assert(CGEventGetIntegerValueField(event, kCGMouseEventWindowUnderMousePointer) == self.windowID);
         assert(CGEventGetIntegerValueField(event, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent) == self.windowID);
     }
     self.lastType = CGEventGetType(event);
-    if (self.sent == 0) assert(self.lastType == kCGEventLeftMouseDown);
+    if (self.lastType != kCGEventScrollWheel) {
+        CGEventType expected[] = {kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp};
+        assert(self.sent < 3 && self.lastType == expected[self.sent]);
+        assert(CGEventGetIntegerValueField(event, kCGMouseEventClickState) == (self.sent ? 1 : 0));
+    }
     self.lastPoint = CGEventGetLocation(event);
     self.sent++;
     if (self.lastType == kCGEventScrollWheel) {
@@ -426,10 +440,17 @@ static void checkInput(void) {
     assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputPermission && !s.controlRequests);
     s.allowed = YES;
     assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputSent);
-    assert(s.sent==2 && s.lastType==kCGEventLeftMouseUp && CGPointEqualToPoint(s.lastPoint, CGPointMake(-330,248)));
+    assert(s.sent==3 && s.lastType==kCGEventLeftMouseUp && CGPointEqualToPoint(s.lastPoint, CGPointMake(-330,248)));
     assert(po_iphone_input(h,7,1,.5,.2,-.1,.05) == InputSent);
-    assert(s.sent==3 && s.lastType==kCGEventScrollWheel && s.phase==1 && s.dx==-34 && s.dy==37);
+    assert(s.sent==4 && s.lastType==kCGEventScrollWheel && s.phase==1 && s.dx==-34 && s.dy==37);
     assert(po_iphone_input(h,7,4,.5,.2,0,0)==InputSent && s.phase==4);
+    assert(s.sent==5);
+    // A moved window needs a fresh desktop location, never a second scale
+    // or a bottom-left flip of the point within the captured picture.
+    s.bounds=CGRectMake(1670, -810, 340, 740);
+    s.sent=0;
+    assert(po_iphone_input(h,7,0,.25,.75,0,0) == InputSent);
+    assert(s.sent==3 && CGPointEqualToPoint(s.lastPoint, CGPointMake(1755,-255)));
     assert(po_iphone_input(h,6,0,.5,.2,0,0) == InputStale);
     assert(po_iphone_input(h,7,0,NAN,.2,0,0) == InputStale);
     assert(po_iphone_input(h,7,0,1,.2,0,0) == InputStale);
@@ -443,7 +464,7 @@ static void checkInput(void) {
     assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputStale);
     app.bundleIdentifier=appID;
     [s stop:Interrupted];
-    assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputStale && s.sent==4 && !s.launches);
+    assert(po_iphone_input(h,7,0,.5,.2,0,0) == InputStale && s.sent==3 && !s.launches);
     puts("PASS: window-scoped click, scroll, coordinates, permissions, replacement, rotation, invalid targets and stop");
 }
 

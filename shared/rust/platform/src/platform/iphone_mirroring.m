@@ -4,6 +4,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <math.h>
+#import <dlfcn.h>
 
 static NSString *const appPath = @"/System/Applications/iPhone Mirroring.app";
 static NSString *const appID = @"com.apple.ScreenContinuity";
@@ -141,6 +142,21 @@ static NSString *const screenPrompt = @"PuppyOneMirrorScreenPromptSeen";
 static NSString *const controlPrompt = @"PuppyOneMirrorControlPromptSeen";
 enum { InputSent, InputPermission, InputStale };
 
+// Core Graphics carries the screen point and the window point separately.
+// AppKit can derive locationInWindow from a screen point, but the mirror
+// reads the top-left window point, which otherwise stays at (-1, -1).
+// This setter is not part of the public SDK. Resolve it only for input and
+// decline delivery if unavailable, without falling back to a global click.
+typedef void (*WindowLocationSetter)(CGEventRef, CGPoint);
+static WindowLocationSetter windowLocationSetter(void) {
+    static WindowLocationSetter setLocation;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        setLocation = (WindowLocationSetter)dlsym(RTLD_DEFAULT, "CGEventSetWindowLocation");
+    });
+    return setLocation;
+}
+
 @implementation POPhoneWindow
 // Input is addressed to the very same Apple window as the last delivered
 // frame. Never activate an app, move the system cursor or post to a global tap.
@@ -187,18 +203,21 @@ enum { InputSent, InputPermission, InputStale };
     if (CGRectIsEmpty(bounds) || !isfinite(w) || !isfinite(h) ||
         !isfinite(bounds.origin.x) || !isfinite(bounds.origin.y) ||
         fabs(_windowSize.width - w) > 1 || fabs(_windowSize.height - h) > 1) return InputStale;
-    CGPoint global = CGPointMake(bounds.origin.x + w * point.x, bounds.origin.y + h * point.y);
-    NSPoint local = NSMakePoint(w * point.x, h * (1 - point.y));
-    // AppKit stamps the target window number even for an occluded window.
-    // A bare CGEvent at the global point has no recipient window.
-    NSTimeInterval time = NSProcessInfo.processInfo.systemUptime;
-    CGEventRef events[2] = {NULL, NULL};
-    int count = phase == 0 ? 2 : 1;
+    WindowLocationSetter setWindowLocation = windowLocationSetter();
+    if (!setWindowLocation) return InputStale;
+    CGPoint windowPoint = CGPointMake(w * point.x, h * point.y);
+    CGPoint global = CGPointMake(bounds.origin.x + windowPoint.x, bounds.origin.y + windowPoint.y);
+    CGEventRef events[3] = {NULL};
+    int count = phase == 0 ? 3 : 1;
     if (phase == 0) {
+        // Put the pointer over the target before the press, in this process
+        // only. The NSEvent constructor expects an AppKit (bottom-left) point.
+        NSPoint local = NSMakePoint(windowPoint.x, h - windowPoint.y);
+        NSEventType types[] = {NSEventTypeMouseMoved, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp};
         for (int i = 0; i < count; i++) {
-            NSEvent *mouse = [NSEvent mouseEventWithType:i ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown
-                location:local modifierFlags:0 timestamp:time windowNumber:_windowID context:nil
-                eventNumber:_eventNumber clickCount:1 pressure:i ? 0 : 1];
+            NSEvent *mouse = [NSEvent mouseEventWithType:types[i] location:local modifierFlags:0
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:_windowID context:nil
+                eventNumber:_eventNumber clickCount:i == 0 ? 0 : 1 pressure:i == 1 ? 1 : 0];
             if (mouse.CGEvent) events[i] = CGEventCreateCopy(mouse.CGEvent);
         }
         _eventNumber = _eventNumber == SHRT_MAX ? 1 : _eventNumber + 1;
@@ -217,15 +236,22 @@ enum { InputSent, InputPermission, InputStale };
             CGEventSetIntegerValueField(events[0], kCGScrollWheelEventScrollPhase, MAX(0, phase));
         }
     }
-    BOOL ready = events[0] && events[count - 1];
+    // A partial tap could leave the receiving view in a pressed state.
+    BOOL ready = YES;
+    for (int i = 0; i < count; i++) {
+        if (!events[i]) ready = NO;
+    }
     for (int i = 0; i < count; i++) {
         if (!events[i]) continue;
         CGEventSetLocation(events[i], global);
         CGEventSetFlags(events[i], 0);
+        CGEventSetIntegerValueField(events[i], kCGEventTargetUnixProcessID, _app.processIdentifier);
         if (phase == 0) {
             CGEventSetIntegerValueField(events[i], kCGMouseEventWindowUnderMousePointer, _windowID);
             CGEventSetIntegerValueField(events[i], kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, _windowID);
         }
+        // Stamp last: CGEventSetLocation alone does not populate this field.
+        setWindowLocation(events[i], windowPoint);
         if (ready) [self sendEvent:events[i]];
         CFRelease(events[i]);
     }
