@@ -258,12 +258,18 @@ describe('task refresh behavior', () => {
       callbacks.onUploadStart?.([{ fileIndex: 0, filename: 'report.pdf', size: 1 }]);
       return response.promise;
     });
-    const mounted = render(<><Upload /><TaskStatusWidget /><Files /></>, { wrapper: wrapper() });
+    // Keep the observers mounted. Remounting Files would schedule unrelated
+    // SWR revalidations for both organizations on the next animation frame.
+    function Scenario({ uploading }: { uploading: boolean }) {
+      return <>{uploading && <Upload />}<TaskStatusWidget /><Files /></>;
+    }
+    const mounted = render(<Scenario uploading />, { wrapper: wrapper() });
     await waitFor(() => expect(screen.getByTestId('root').textContent).toBe('before.md'));
     let upload!: Promise<void>;
     act(() => { upload = importer.handleFileImportConfirm([new File(['x'], 'report.pdf')], 'raw'); });
     expect(await screen.findByText('report.pdf')).toBeTruthy();
-    mounted.rerender(<><TaskStatusWidget /><Files /></>);
+    mounted.rerender(<Scenario uploading={false} />);
+    vi.mocked(getProjects).mockClear();
     await act(async () => callbacks.onTaskCreated?.({ fileIndex: 0, taskId: 'inline-1', filename: 'report.pdf', size: 1 }));
     await act(async () => callbacks.onProgress?.('inline-1', 1, 1, 100));
     expect(screen.getByText('Uploading 100%')).toBeTruthy();
@@ -278,7 +284,8 @@ describe('task refresh behavior', () => {
     expect(screen.getByTestId('root').textContent).toBe('report.pdf');
     // Known upload targets keep unrelated expanded directories cached.
     expect(screen.getByTestId('expanded').textContent).toBe('before.md');
-    expect(getProjects).toHaveBeenLastCalledWith('org-a');
+    expect(getProjects).toHaveBeenCalledWith('org-a');
+    expect(getProjects).not.toHaveBeenCalledWith('org-b');
   });
 
   it('refreshes an unmounted file query when it is reopened after completion', async () => {
