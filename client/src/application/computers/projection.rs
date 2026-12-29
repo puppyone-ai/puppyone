@@ -21,6 +21,8 @@ pub struct ComputerSummary<'a> {
     /// Omit it when the device is offline or its catalogue cannot be trusted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commands_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<&'a [super::attached_devices::Attachment]>,
     pub folders: Vec<FolderSummary<'a>>,
 }
 
@@ -59,6 +61,7 @@ impl<'a> From<PeerView<'a>> for ComputerSummary<'a> {
                 Availability::NotGranted | Availability::Disabled => Some(false),
                 _ => None,
             },
+            attachments: device.attachments.as_deref(),
             folders: peer
                 .paths
                 .into_iter()

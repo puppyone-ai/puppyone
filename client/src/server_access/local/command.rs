@@ -36,6 +36,10 @@ pub enum LocalCommand {
     EnsurePresence(Registration),
     Reconnect(Registration),
     RegisterIdentity(String),
+    ChangeAttachment {
+        session: Registration,
+        change: po_contracts::attached_devices::AttachmentChange,
+    },
     RegisterFolder {
         device_id: String,
         root: PathBuf,
@@ -76,6 +80,10 @@ impl LocalCommand {
             Self::RegisterIdentity(name) => (
                 "identityRegister",
                 json!({"name":name,"platform":control::platform()}),
+            ),
+            Self::ChangeAttachment { session, change } => (
+                "changeAttachment",
+                json!({"accountId":session.account_id, "generation":session.generation, "change":change}),
             ),
             Self::RegisterFolder {
                 device_id,

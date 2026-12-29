@@ -84,3 +84,28 @@ fn a_malformed_preferences_file_loads_the_defaults_and_reports_it(cx: &mut TestA
             .unwrap();
     assert_eq!(written["locale"], "ja");
 }
+
+#[gpui::test]
+fn legacy_attached_devices_are_upgraded_once_even_without_settings_edits(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.json");
+    std::fs::write(&path, r#"{"local_iphone_owners":["local","account"]}"#).unwrap();
+    let store = cx.new(|cx| PreferencesStore::isolated(dir.path().to_owned(), cx));
+    let (local, account) = store.read_with(cx, |store, _| {
+        let book = &store.state.attached_devices;
+        (book.apple("local").unwrap(), book.apple("account").unwrap())
+    });
+    assert_ne!(local, account);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !store.read_with(cx, |s, _| s.drained()) {
+        assert!(std::time::Instant::now() < deadline);
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(!text.contains("local_iphone_owners"));
+    let restored = Preferences::from_stored(serde_json::from_str(&text).unwrap()).unwrap();
+    assert_eq!(restored.attached_devices.apple("local"), Some(local));
+    assert_eq!(restored.attached_devices.apple("account"), Some(account));
+}

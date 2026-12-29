@@ -3,6 +3,7 @@
 //! UI asset catalog, the Workspace provider contract and the Agent contract.
 pub mod acp_agents;
 pub mod asset_catalog;
+pub mod attached_devices;
 pub mod clock;
 pub mod cloud;
 pub mod computer;

@@ -15,7 +15,7 @@ use super::{
     agent_bench::AgentCore,
     agent_sidebar::{AgentSidebar, device_presence::DevicePresence},
     at, chrome, panes,
-    right_sidebar::RightSidebar,
+    right_sidebar::{AttachedCard, RightSidebar},
     sessions::{Machine, Mark},
     views,
     window_cloud::WindowCloud,

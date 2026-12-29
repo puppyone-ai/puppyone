@@ -100,7 +100,7 @@ fn assert_local(view: &Entity<Shell>, cx: &mut VisualTestContext, remembered: bo
 }
 
 #[gpui::test]
-fn appearance_opt_in_controls_the_drawer_and_forgets_live_phones(cx: &mut TestAppContext) {
+fn appearance_opt_in_hides_the_entry_and_releases_only_the_session(cx: &mut TestAppContext) {
     use crate::features::settings::Page;
     let (view, cx) = setup_agent_view(cx);
     cx.update(|_, cx| {
@@ -141,8 +141,8 @@ fn appearance_opt_in_controls_the_drawer_and_forgets_live_phones(cx: &mut TestAp
         }
     }
     set_mirroring(&view, cx, true);
-    assert!(cx.debug_bounds("inspector-device-connect").is_some());
-    assert!(cx.debug_bounds("inspector-device-iphone").is_none());
+    assert!(cx.debug_bounds("inspector-device-connect").is_none());
+    assert!(cx.debug_bounds("inspector-device-iphone").is_some());
     assert!(cx.debug_bounds("iphone-preview").is_none());
 }
 
@@ -1020,4 +1020,58 @@ fn windows_share_the_phone_entry_but_only_the_open_drawer_captures(cx: &mut Test
             assert!(sidebar.phone_last(cx).is_none());
         });
     }
+}
+
+#[gpui::test]
+fn attached_devices_use_individual_cards_and_never_open_another_hosts_mirror(
+    cx: &mut TestAppContext,
+) {
+    use crate::features::settings::ComputersPanel;
+    let (view, cx) = super::sidebar_computers::seven_computers(cx);
+    let local = "aaaa0000-0000-4111-8111-000000000001";
+    let remote = "aaaa0000-0000-4111-8111-000000000002";
+    let apple = "bbbb0000-0000-4111-8111-000000000001";
+    let a = "bbbb0000-0000-4111-8111-000000000002";
+    let b = "bbbb0000-0000-4111-8111-000000000003";
+    let catalog = serde_json::json!({"devices": [
+        {"id":local, "name":"Local","platform":"darwin","state":"active","online":true},
+        {"id":remote, "name":"Office","platform":"darwin","state":"active","online":false,
+         "attachments":[
+            {"id":apple,"adapter":"apple_mirroring","kind":"phone","name":"iPhone"},
+            {"id":a,"adapter":"adb","kind":"phone","name":"Pixel"},
+            {"id":b,"adapter":"adb","kind":"phone","name":"Pixel"}]}
+    ]});
+    cx.update(|_, cx| {
+        cx.set_global(sample(State::Streaming));
+        crate::features::computers::global(cx).update(cx, |d, cx| {
+            d.install_fixture(&catalog, local, cx);
+            cx.notify();
+        });
+    });
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.computers_panel = ComputersPanel::TwoLevels;
+                    p.experimental.iphone_mirroring = true;
+                },
+                cx,
+            )
+        })
+    });
+    cx.simulate_resize(size(px(1440.), px(1400.)));
+    cx.run_until_parked();
+    command(&view, cx, Command::ToggleRightSidebar);
+    draw(cx);
+    let ids = [apple, a, b]
+        .map(|id| &*Box::leak(format!("computers-panel-attached-{remote}-{id}").into_boxed_str()));
+    let cards = ids.map(|id| cx.debug_bounds(id).unwrap());
+    assert_ne!(cards[1], cards[2]);
+    assert!(cx.debug_bounds("computers-panel-phone").is_none());
+    cx.simulate_click(cards[0].center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("iphone-preview").is_none());
+    assert!(cx.debug_bounds("add-device").is_none());
+    assert!(cx.debug_bounds("computers-panel-wall").is_some());
 }
