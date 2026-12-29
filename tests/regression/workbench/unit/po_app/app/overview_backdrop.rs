@@ -1,7 +1,9 @@
-use super::{ASPECT, LINUX, MAC, MAX_BYTES, MAX_PX, PHONE, PHONE_SCREEN, WINDOWS, assign};
+use super::{ASPECT, LINUX, MAC, NATURAL_PX, PHONE, ROOM, WINDOWS, assign, raster_px};
+use gpui::SvgRenderer;
+use std::sync::Arc;
 
 #[test]
-fn a_computer_gets_a_photograph_of_its_system_and_keeps_it() {
+fn a_computer_gets_a_drawing_of_its_system_and_keeps_it() {
     let list = [
         (Some("darwin"), "local"),
         (Some("linux"), "project-1"),
@@ -30,17 +32,33 @@ fn a_computer_gets_a_photograph_of_its_system_and_keeps_it() {
 }
 
 #[test]
-fn every_photograph_is_shipped_and_has_the_size_it_is_drawn_at() {
+fn every_drawing_is_shipped_and_drawn_edge_to_edge() {
+    let svg = SvgRenderer::new(Arc::new(()));
     for path in MAC.iter().chain(WINDOWS).chain(LINUX).chain([&PHONE]) {
         let bytes = crate::assets::embedded(path).unwrap_or_else(|| panic!("{path}"));
-        assert!(bytes.len() as u64 <= MAX_BYTES, "{path}");
-        let picture = image::load_from_memory(bytes).unwrap();
-        let (w, h) = (picture.width(), picture.height());
-        assert!(w.max(h) <= MAX_PX, "{path}");
-        if *path == PHONE {
-            assert_eq!((w, h), PHONE_SCREEN);
-        } else {
-            assert!((w as f32 / h as f32 - ASPECT).abs() < 0.01, "{path}");
+        // It is one flat drawing: nothing it would have to fetch, no words.
+        let source = std::str::from_utf8(bytes).unwrap();
+        assert!(!source.contains("<image") && !source.contains("<text"), "{path}");
+        let picture = svg.render_single_frame(bytes, 1.).unwrap();
+        let size = picture.size(0);
+        let (w, h) = (size.width.0 as f32, size.height.0 as f32);
+        assert_eq!(w, NATURAL_PX, "{path}");
+        assert!((w / h - ASPECT).abs() < 0.01, "{path}");
+        let pixels = picture.as_bytes(0).unwrap();
+        assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] == 255), "{path}");
+    }
+}
+
+#[test]
+fn a_drawing_is_rasterised_near_the_size_it_is_shown_at() {
+    for width in 130..900 {
+        for scale in [1., 1.5, 2.] {
+            let (shown, px) = (width as f32 * scale, raster_px(width as f32, scale) as f32);
+            assert!(px >= shown * ROOM, "{width} at {scale}");
+            // Below half its size its edges would be jagged.
+            assert!(shown < 240. || px <= shown * 2., "{width} at {scale}");
         }
     }
+    // A resize within a step draws nothing again.
+    assert_eq!(raster_px(210., 2.), raster_px(260., 2.));
 }

@@ -218,14 +218,14 @@ struct Picture {
     element: Div,
     seen_at_ms: Option<i64>,
     /// Whatever a screen shows can be bright; our own plates never are.
-    photograph: bool,
+    bright: bool,
 }
 
 struct Cell {
     id: String,
     machine: Option<Machine>,
     picture: Div,
-    photograph: bool,
+    bright: bool,
     caption: Caption,
     chats: Vec<(Option<String>, SharedString)>,
 }
@@ -373,7 +373,7 @@ impl Scene<'_> {
                 id: format!("computers-panel-tile-{}", m.key),
                 machine: Some(m.machine.clone()),
                 picture: picture.element,
-                photograph: picture.photograph,
+                bright: picture.bright,
                 caption,
                 chats,
             },
@@ -382,7 +382,7 @@ impl Scene<'_> {
         )
     }
 
-    /// The last picture of its screen, or a photograph when nobody has looked
+    /// The last picture of its screen, or a drawn one when nobody has looked
     /// at it yet. Nothing else is written on a screen.
     fn last_seen(
         &self,
@@ -411,7 +411,7 @@ impl Scene<'_> {
                             .child(screen.size_full()),
                     ),
                 seen_at_ms,
-                photograph: true,
+                bright: true,
             };
         }
         let (width, words) = match look {
@@ -428,7 +428,7 @@ impl Scene<'_> {
                     backdrop::computer(m, width, words, away).when(away, |d| d.opacity(DIM)),
                 ),
             seen_at_ms: None,
-            photograph: m.backdrop.is_some(),
+            bright: m.backdrop.is_some(),
         }
     }
 
@@ -500,7 +500,7 @@ impl Scene<'_> {
                 id: "computers-panel-phone".into(),
                 machine: None,
                 picture,
-                photograph: true,
+                bright: true,
                 caption: Caption {
                     presence: None,
                     name: "iPhone".into(),
@@ -574,7 +574,7 @@ impl Scene<'_> {
         };
         let words = || Self::caption(&cell.id, &cell.caption, cell.machine.as_ref(), inks, cx);
         let root = div().relative().size_full().group(group).child(button);
-        let (over, under) = if cell.photograph { SHADE } else { PLATE_SHADE };
+        let (over, under) = if cell.bright { SHADE } else { PLATE_SHADE };
         match look {
             DeviceWall::Pictures => root.child(picture).child(words().mt(px(space.normal))),
             DeviceWall::Overlay => root.child(picture).child(

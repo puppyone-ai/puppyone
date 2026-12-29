@@ -1,32 +1,33 @@
-//! What a device shows before anyone has opened its screen: a photograph in
-//! the manner of the wallpapers its system is known for. It says which kind
-//! of device this is, never what is on it. The photographs are free to use
-//! and listed in `assets/README.md`; no system's own wallpaper is shipped.
+//! What a device shows before anyone has opened its screen: a drawing with
+//! its system's mark large in the middle, in the manner of the wallpaper that
+//! system is known for. It says which kind of device this is, never what is
+//! on it. The drawings are our own (`assets/README.md`).
 use super::{device_wall::device_plate, *};
 use crate::{
     platform::views::screen::ScreenSurface,
-    ui::media::{
-        pictures::{self, PictureKey},
-        render_image_from_bgra,
-    },
+    ui::media::pictures::{self, PictureKey},
 };
-use std::sync::Arc;
 
-const MAC: &[&str] = &["devices/mac-1.jpg", "devices/mac-2.jpg"];
-const WINDOWS: &[&str] = &["devices/windows.jpg"];
+const MAC: &[&str] = &["devices/mac-1.svg", "devices/mac-2.svg"];
+const WINDOWS: &[&str] = &["devices/windows.svg"];
 const LINUX: &[&str] = &[
-    "devices/linux-1.jpg",
-    "devices/linux-2.jpg",
-    "devices/linux-3.jpg",
-    "devices/linux-4.jpg",
-    "devices/linux-5.jpg",
+    "devices/linux-1.svg",
+    "devices/linux-2.svg",
+    "devices/linux-3.svg",
+    "devices/linux-4.svg",
+    "devices/linux-5.svg",
 ];
-const PHONE: &str = "devices/iphone.jpg";
-/// The size of the phone's photograph, which is a whole screen.
-const PHONE_SCREEN: (u32, u32) = (600, 1300);
-/// Larger than any photograph; they are cut to size before they are shipped.
-const MAX_PX: u32 = 1300;
-const MAX_BYTES: u64 = 1024 * 1024;
+/// A phone standing where [`phone`] puts one with a picture of its own.
+const PHONE: &str = "devices/iphone.svg";
+/// What a drawing measures when it is rasterised at a scale of one.
+const NATURAL_PX: f32 = 1280.;
+/// Drawings are rasterised in steps of this many device pixels, so that a
+/// resize does not draw them again at every width. Shrinking one to less than
+/// half would make its edges jagged.
+const STEP_PX: f32 = 160.;
+/// Words on a picture make it taller than the drawing, which then has to be
+/// larger to cover it.
+const ROOM: f32 = 1.2;
 /// The colours of a phone's screen around it.
 const GLOW: f32 = 0.6;
 
@@ -39,9 +40,9 @@ fn choices(system: &str) -> &'static [&'static str] {
     }
 }
 
-/// A photograph for each computer, given its system and its key; none when
-/// the system is not known. Its key picks the photograph, so a computer keeps
-/// it wherever it stands in the list. Two of one system get the same one only
+/// A drawing for each computer, given its system and its key; none when the
+/// system is not known. Its key picks the drawing, so a computer keeps it
+/// wherever it stands in the list. Two of one system get the same one only
 /// after every other has been used.
 pub(in crate::app) fn assign(computers: &[(Option<&str>, &str)]) -> Vec<Option<&'static str>> {
     let mut given = vec![None; computers.len()];
@@ -71,7 +72,7 @@ pub(super) fn computer(m: &Computer, width: f32, below: f32, faded: bool) -> Div
             let selector = format!("device-backdrop-{}", m.key);
             plate
                 .debug_selector(move || selector)
-                .child(photograph(path, visuals::corners().dialog, faded))
+                .child(drawing(path, width, visuals::corners().dialog, faded))
         }
         None => plate.pb(px(below)).child(
             ComputerMark::from_identity(&m.identity)
@@ -82,23 +83,23 @@ pub(super) fn computer(m: &Computer, width: f32, below: f32, faded: bool) -> Div
     }
 }
 
-/// Fills its element. Until it is decoded, what lies under it is seen.
-pub(super) fn photograph(path: &'static str, radius: f32, faded: bool) -> Img {
+/// The step that covers an element `width` wide, in device pixels.
+fn raster_px(width: f32, scale: f32) -> u32 {
+    ((width * scale * ROOM / STEP_PX).ceil().max(1.) * STEP_PX) as u32
+}
+
+/// Fills its element, which is `width` wide. Until it is rasterised, what
+/// lies under it is seen; at a new size the one before stays meanwhile.
+fn drawing(path: &'static str, width: f32, radius: f32, faded: bool) -> Img {
     img(move |window: &mut Window, cx: &mut App| {
-        let key = PictureKey::new("device-backdrop", path);
-        let picture = pictures::picture(key, window, cx, || {
+        let px = raster_px(width, window.scale_factor());
+        let place = PictureKey::new("device-backdrop", path);
+        let key = PictureKey::new("device-backdrop", (path, px));
+        let svg = cx.svg_renderer();
+        let picture = pictures::picture_at(place, key, window, cx, || {
             move || {
-                let decoded = crate::platform::media::decode_for_preview(
-                    Arc::from(crate::assets::embedded(path)?),
-                    Some(path),
-                    MAX_BYTES,
-                    MAX_PX,
-                    1,
-                    (MAX_PX * MAX_PX * 4) as usize,
-                )
-                .ok()?;
-                let frame = decoded.frames.into_iter().next()?;
-                render_image_from_bgra(frame.width, frame.height, frame.bgra, 0)
+                svg.render_single_frame(crate::assets::embedded(path)?, px as f32 / NATURAL_PX)
+                    .ok()
             }
         });
         picture.ready().cloned().map(Ok)
@@ -118,20 +119,18 @@ pub(super) fn phone(
     cx: &App,
 ) -> Div {
     let radius = visuals::corners().dialog;
-    let (w, h) = last.map_or(PHONE_SCREEN, |(still, _)| still.dims());
+    let plate = device_plate(cx.palette().accent).overflow_hidden();
+    let Some((still, _)) = last else {
+        return plate
+            .debug_selector(|| "device-backdrop-phone".into())
+            .child(drawing(PHONE, width, radius, false));
+    };
+    let (w, h) = still.dims();
     let phone = (width * 0.5).min(height * 0.92);
     let tall = phone * h as f32 / w.max(1) as f32;
     let corner = phone * 0.17;
-    let screen = match last {
-        Some((still, _)) => still.paint_filling(corner, false).size_full().into_any_element(),
-        None => photograph(PHONE, corner, false).into_any_element(),
-    };
-    device_plate(cx.palette().accent)
-        .overflow_hidden()
-        .when(last.is_none(), |d| {
-            d.debug_selector(|| "device-backdrop-phone".into())
-        })
-        .children(last.and_then(|(still, _)| still.paint_colours(radius)).map(|colours| {
+    plate
+        .children(still.paint_colours(radius).map(|colours| {
             div()
                 .absolute()
                 .inset_0()
@@ -142,7 +141,7 @@ pub(super) fn phone(
             at(Rect::new((width - phone) / 2., height * 0.1, phone, tall))
                 .rounded(px(corner))
                 .bg(theme::screen_surface())
-                .child(screen)
+                .child(still.paint_filling(corner, false).size_full())
                 .child(
                     div()
                         .absolute()
