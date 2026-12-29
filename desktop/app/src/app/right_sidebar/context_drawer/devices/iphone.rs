@@ -194,6 +194,15 @@ impl Preview {
     }
 
     fn dispatch(&mut self, command: Option<iphone::Command>, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if let Some(command) = command
+            && cx.has_global::<iphone::TestPhone>()
+            && self.has_picture()
+        {
+            command.record(cx);
+            cx.stop_propagation();
+            return;
+        }
         let (Some(command), Some(capture)) = (command, &self.capture) else {
             return;
         };

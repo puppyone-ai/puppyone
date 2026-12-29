@@ -578,6 +578,8 @@ impl Scene<'_> {
                     .hover(move |d| d.bg(t.hover)),
             )
             .id("computers-panel-phone")
+            // A tap on the overlapping phone must never also open its Mac.
+            .block_mouse_except_scroll()
             .debug_selector(|| "computers-panel-phone".into())
             .absolute()
             .right(px(-out))

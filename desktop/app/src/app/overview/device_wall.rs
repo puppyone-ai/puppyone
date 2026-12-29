@@ -183,6 +183,8 @@ impl Scene<'_> {
                 d.child(
                     phone_body(width / ASPECT * 0.7, added, t.canvas, &t)
                         .id("device-home-phone")
+                        // A tap on the overlapping phone must never also open its Mac.
+                        .block_mouse_except_scroll()
                         .debug_selector(|| "device-home-phone".into())
                         .absolute()
                         .right(px(-space.normal))

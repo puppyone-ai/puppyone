@@ -618,3 +618,60 @@ fn restart_restores_the_wizard_and_busy_windows_can_retry(cx: &mut TestAppContex
     open_picture(cx);
     assert_local(&view, cx, true);
 }
+
+#[gpui::test]
+fn phone_on_the_mac_opens_its_own_picture_in_two_levels(cx: &mut TestAppContext) {
+    use crate::features::settings::ComputersPanel;
+    let (view, cx) = super::sidebar_computers::seven_computers(cx);
+    cx.update(|_, cx| cx.set_global(sample(State::Streaming)));
+    view.update(cx, |s, cx| {
+        s.prefs.store.update(cx, |p, cx| {
+            p.change(
+                |p| {
+                    p.experimental.computers_panel = ComputersPanel::TwoLevels;
+                    p.experimental.iphone_mirroring = true;
+                },
+                cx,
+            )
+        })
+    });
+    cx.simulate_resize(size(px(1440.), px(1050.)));
+    cx.run_until_parked();
+    command(&view, cx, Command::ToggleRightSidebar);
+    draw(cx);
+    click_drawer_control(cx, "computers-panel-add");
+    click_drawer_control(cx, "setup-iphone");
+    open_picture(cx);
+    assert_tap_reaches_preview(cx);
+    click_drawer_control(cx, "computers-panel-back");
+    let mac = cx.debug_bounds("computers-panel-tile-local").unwrap();
+    let phone = cx.debug_bounds("computers-panel-phone").unwrap();
+    assert!(mac.contains(&phone.center()));
+    click_drawer_control(cx, "computers-panel-phone");
+    assert!(
+        cx.debug_bounds("iphone-preview").is_some(),
+        "phone tap should not also open its Mac"
+    );
+    assert!(cx.debug_bounds("inspector-tab-files").is_none());
+    assert_tap_reaches_preview(cx);
+    click_drawer_control(cx, "computers-panel-back");
+    click_drawer_control(cx, "computers-panel-tile-local");
+    assert!(cx.debug_bounds("inspector-tab-files").is_some());
+}
+
+fn assert_tap_reaches_preview(cx: &mut VisualTestContext) {
+    use crate::platform::iphone::{Gesture, TestGestures};
+    let center = cx.debug_bounds("iphone-preview").unwrap().center();
+    cx.simulate_mouse_down(center, gpui::MouseButton::Left, Modifiers::none());
+    // A video refresh between down and up must not invalidate the press.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(32));
+    cx.run_until_parked();
+    draw(cx);
+    cx.simulate_mouse_up(center, gpui::MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let taps = std::mem::take(&mut cx.default_global::<TestGestures>().0);
+        assert_eq!(taps, vec![Gesture::Tap]);
+    });
+}

@@ -25,6 +25,12 @@ pub(crate) struct TestPhone(pub State, pub Option<Frame>);
 #[cfg(any(test, feature = "dev-capture"))]
 impl gpui::Global for TestPhone {}
 
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TestGestures(pub Vec<Gesture>);
+#[cfg(test)]
+impl gpui::Global for TestGestures {}
+
 // Startup only observes. Entering the phone always checks the live process
 // again, even when the previous snapshot reported both grants.
 #[cfg(any(test, feature = "dev-capture"))]
@@ -138,6 +144,11 @@ pub(crate) struct Command {
     delta: (f64, f64),
 }
 impl Command {
+    #[cfg(test)]
+    pub fn record(self, cx: &mut gpui::App) {
+        cx.default_global::<TestGestures>().0.push(self.gesture);
+    }
+
     pub fn send(self, capture: &Capture) -> Delivery {
         capture.send(self.generation, self.gesture, self.at, self.delta)
     }
