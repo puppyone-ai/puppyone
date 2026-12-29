@@ -22,6 +22,7 @@ pub enum State {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gesture {
+    Navigate(Navigation),
     Tap { hold_ms: u32, count: u8 },
     Wheel,
     Begin,
@@ -31,12 +32,21 @@ pub enum Gesture {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum Navigation {
+    Home = 1,
+    Switcher = 2,
+    Search = 3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
     /// Submitted to the Mac window. There is no iOS acknowledgement.
     Sent,
     Permission,
     Stale,
     PreviewOnly,
+    NavigationUnavailable,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,7 +65,7 @@ pub const PERMISSION_PROBE: &str = "--puppyone-mirror-permissions";
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{Aperture, Delivery, Gesture, Permissions, State, aperture};
+    use super::{Aperture, Delivery, Gesture, Navigation, Permissions, State, aperture};
     use objc2_core_foundation::CFRetained;
     use objc2_core_video::{
         CVPixelBuffer, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
@@ -75,6 +85,14 @@ mod mac {
         fn po_iphone_open_settings();
         fn po_iphone_request_grant(control: bool);
         fn po_iphone_generation(handle: *mut c_void) -> u64;
+        fn po_iphone_navigate(handle: *mut c_void, generation: u64, action: i32) -> i32;
+        fn po_iphone_watch_swipes(handle: *mut c_void, generation: u64, window: u32);
+        fn po_iphone_take_swipe(
+            handle: *mut c_void,
+            generation: u64,
+            x: *mut f64,
+            y: *mut f64,
+        ) -> i32;
         fn po_iphone_input(
             handle: *mut c_void,
             generation: u64,
@@ -241,6 +259,32 @@ mod mac {
             (state, frame)
         }
 
+        pub fn watch_swipes(&self, window: &impl raw_window_handle::HasWindowHandle, active: bool) {
+            if let Some(handle) = self.handle {
+                let id = active
+                    .then(|| crate::platform::window_capture::window_id(window))
+                    .flatten();
+                // SAFETY: the session owns its monitor, which holds only a weak view reference.
+                unsafe {
+                    po_iphone_watch_swipes(handle.as_ptr(), self.generation.get(), id.unwrap_or(0))
+                }
+            }
+        }
+
+        pub fn take_swipe(&self) -> Option<(Navigation, u64, f64, f64)> {
+            let generation = self.generation.get();
+            let (mut x, mut y) = (0., 0.);
+            // SAFETY: native code writes only these two stack slots during this call.
+            let action =
+                unsafe { po_iphone_take_swipe(self.handle?.as_ptr(), generation, &mut x, &mut y) };
+            let action = match action {
+                1 => Navigation::Home,
+                2 => Navigation::Switcher,
+                _ => return None,
+            };
+            Some((action, generation, x, y))
+        }
+
         pub fn open_settings(&self) {
             if self.handle.is_some() {
                 unsafe { po_iphone_open_settings() }
@@ -272,6 +316,18 @@ mod mac {
             };
             // macOS scroll phases and the separate, timed button path.
             let (phase, hold, count) = match gesture {
+                Gesture::Navigate(action) => {
+                    // SAFETY: the retained session is alive and only a fixed menu action crosses the boundary.
+                    return match unsafe {
+                        po_iphone_navigate(handle.as_ptr(), generation, action as i32)
+                    } {
+                        0 => Delivery::Sent,
+                        1 => Delivery::Permission,
+                        3 => Delivery::PreviewOnly,
+                        4 => Delivery::NavigationUnavailable,
+                        _ => Delivery::Stale,
+                    };
+                }
                 Gesture::Tap { hold_ms, count } => (0, hold_ms, i32::from(count)),
                 Gesture::Wheel => (-1, 0, 0),
                 Gesture::Begin => (1, 0, 0),
@@ -374,6 +430,10 @@ mod unsupported {
             (State::Unavailable, None)
         }
         pub fn open_settings(&self) {}
+        pub fn watch_swipes(&self, _: &impl raw_window_handle::HasWindowHandle, _: bool) {}
+        pub fn take_swipe(&self) -> Option<(super::Navigation, u64, f64, f64)> {
+            None
+        }
         pub fn input_available(&self) -> bool {
             false
         }

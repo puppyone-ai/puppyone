@@ -7,11 +7,12 @@ use crate::{
     theme,
     ui::{
         appearance::ActiveAppearance,
-        components::{Button, ButtonVariant, Spinner},
+        components::{Button, ButtonVariant, Icon, IconButton, Spinner},
     },
 };
 use gpui::{prelude::*, *};
 use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::component::Sizable as _;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -23,6 +24,7 @@ pub(in crate::app) struct Preview {
     pump: Option<Task<()>>,
     pointer: iphone::Pointer,
     input_issue: Option<iphone::Delivery>,
+    navigation_unavailable: bool,
     grants: Permissions,
     checked: Option<Instant>,
     activation: Option<Subscription>,
@@ -108,6 +110,7 @@ impl Preview {
         self.grants = Permissions::default();
         self.pointer = iphone::Pointer::default();
         self.input_issue = None;
+        self.navigation_unavailable = false;
         self.capture = None;
         self.frame = None;
         self.state = State::Finding;
@@ -219,7 +222,14 @@ impl Preview {
             return;
         };
         if self.has_picture() {
-            let issue = match command.send(capture) {
+            let result = command.send(capture);
+            let unavailable = result == iphone::Delivery::NavigationUnavailable;
+            if unavailable != self.navigation_unavailable {
+                self.navigation_unavailable = unavailable;
+                cx.notify();
+            }
+            let issue = match result {
+                iphone::Delivery::NavigationUnavailable => None,
                 iphone::Delivery::Sent => None,
                 problem => Some(problem),
             };
@@ -231,6 +241,58 @@ impl Preview {
             }
             cx.stop_propagation();
         }
+    }
+
+    fn navigation(&self, cx: &mut Context<Self>) -> AnyElement {
+        use iphone::Navigation::{Home, Search, Switcher};
+        let dims = theme::visuals::drawer();
+        let color = cx.palette().muted;
+        let mut row = h_flex()
+            .w_full()
+            .flex_none()
+            .justify_center()
+            .gap(px(theme::visuals::spacing().normal));
+        for (id, icon, label, action) in [
+            ("iphone-home", "house", "ade.iphone.home", Home),
+            ("iphone-switcher", "layers", "ade.iphone.switcher", Switcher),
+            ("iphone-search", "search", "ade.iphone.search", Search),
+        ] {
+            row = row.child(
+                IconButton::new(
+                    id,
+                    Icon::new(icon)
+                        .with_size(px(dims.controls.icon))
+                        .stroke(dims.lines.icon),
+                )
+                .debug_selector(move || id.into())
+                .small()
+                .color(color)
+                .label(tr(label))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if s.accepts_input() {
+                        let cmd = s.pointer.navigate(action);
+                        s.dispatch(cmd, cx);
+                    }
+                })),
+            );
+        }
+        row.when(self.pointer.zoomed(), |row| {
+            row.child(
+                IconButton::new(
+                    "iphone-reset-zoom",
+                    Icon::new("minimize-2").with_size(px(dims.controls.icon)),
+                )
+                .debug_selector(|| "iphone-reset-zoom".into())
+                .small()
+                .color(color)
+                .label(tr("ade.iphone.fit"))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.pointer.reset_zoom();
+                    cx.notify();
+                })),
+            )
+        })
+        .into_any_element()
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) -> Option<u64> {
@@ -260,6 +322,7 @@ impl Preview {
         if state != State::Streaming && self.state == State::Streaming {
             self.pointer = iphone::Pointer::default();
             self.input_issue = None;
+            self.navigation_unavailable = false;
         }
         #[cfg(any(test, feature = "dev-capture"))]
         if cx.has_global::<iphone::TestPhone>() {
@@ -312,6 +375,12 @@ impl Preview {
             cx.notify();
         }
         // Permission and window discovery continue in the same session.
+        if let Some(swipe) = self.capture.as_ref().and_then(Capture::take_swipe)
+            && self.accepts_input()
+        {
+            let command = self.pointer.swipe(swipe);
+            self.dispatch(command, cx);
+        }
         // No polling after an explicit stop, denial of the stream, or exit.
         match state {
             State::Streaming => Some(16),
@@ -336,6 +405,9 @@ impl Render for Preview {
             }));
         }
         let t = cx.palette();
+        if let Some(capture) = &self.capture {
+            capture.watch_swipes(window, self.accepts_input());
+        }
         if self.guided {
             // Just the thumbnail repaints at the frame rate. It accepts no input.
             return div()
@@ -408,6 +480,12 @@ impl Render for Preview {
                                 s.dispatch(cmd, cx);
                             }),
                         )
+                        .on_pinch(cx.listener(|s, e: &PinchEvent, _, cx| {
+                            if s.accepts_input() && s.pointer.pinch(e) {
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }))
                         .on_scroll_wheel(cx.listener(|s, e: &ScrollWheelEvent, _, cx| {
                             if !s.accepts_input() {
                                 return;
@@ -417,6 +495,20 @@ impl Render for Preview {
                         }))
                         .child(iphone::surface(frame, &self.pointer, t.auxiliary())),
                 )
+                .when(issue.is_none(), |d| {
+                    d.child(self.navigation(cx))
+                        .when(self.navigation_unavailable, |d| {
+                            d.child(
+                                Button::new("iphone-navigation-fallback")
+                                    .label(tr("ade.iphone.showMirror"))
+                                    .on_click(cx.listener(|s, _, _, _| {
+                                        if let Some(cap) = &s.capture {
+                                            cap.show_mirror();
+                                        }
+                                    })),
+                            )
+                        })
+                })
                 .when_some(issue, |d, issue| {
                     let permission = issue == iphone::Delivery::Permission;
                     let preview = issue == iphone::Delivery::PreviewOnly;

@@ -1,5 +1,5 @@
 // macOS 15+ offline delegate test, no screen recording permission or device needed.
-// xcrun clang -fobjc-arc -fblocks -mmacosx-version-min=15.0 -framework AppKit -framework CoreGraphics -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo tests/regression/workbench/unit/macos/iphone.m -o target/iphone-test && target/iphone-test
+// xcrun clang -fobjc-arc -fblocks -mmacosx-version-min=15.0 -framework AppKit -framework ApplicationServices -framework CoreGraphics -framework ScreenCaptureKit -framework CoreMedia -framework CoreVideo tests/regression/workbench/unit/macos/iphone.m -o target/iphone-test && target/iphone-test
 #import "../../../../../shared/rust/platform/src/platform/iphone_mirroring.m"
 #include <assert.h>
 #include <dlfcn.h>
@@ -553,6 +553,55 @@ static void checkTimedDelivery(void) {
     puts("PASS: timed pairs, double clicks, unsupported API, failed posts and 11 stale release cases");
 }
 
+static void checkNavigation(void) {
+    InputConnection *s = fixtureInput();
+    void *h = (__bridge void *)s;
+    assert(po_iphone_navigate(h,7,MirrorHome)==InputPermission && !s.controlRequests);
+    s.allowed = YES;
+    assert(po_iphone_navigate(h,6,MirrorSwitcher)==InputStale);
+    assert(po_iphone_navigate(h,7,4)==InputStale);
+    assert(po_iphone_navigate(h,7,0)==InputStale);
+    s.unsupported = YES;
+    assert(po_iphone_navigate(h,7,MirrorSearch)==InputPreview);
+    assert(mirrorSwipeDirection(CGPointMake(.01,.25))==MirrorSwitcher);
+    assert(mirrorSwipeDirection(CGPointMake(.01,-.25))==MirrorHome);
+    assert(!mirrorSwipeDirection(CGPointMake(.02,.08)));
+    assert(!mirrorSwipeDirection(CGPointMake(.24,.21)));
+    POMirrorSwipes *tracker = [POMirrorSwipes new];
+    CGPoint start = CGPointMake(.5,.3), end = CGPointMake(.5,.6), p = CGPointMake(120,290);
+    for (int fingers = 2; fingers <= 4; fingers += 2) {
+        [tracker track:fingers center:start cursor:p];
+        [tracker track:fingers center:end cursor:p];
+        assert(!tracker.pending);
+    }
+    [tracker track:3 center:start cursor:p];
+    [tracker track:3 center:end cursor:CGPointZero];
+    assert(tracker.pending == MirrorSwitcher && CGPointEqualToPoint(tracker.cursor,p));
+    tracker.pending = 0;
+    [tracker track:3 center:end cursor:p];
+    [tracker track:0 center:CGPointZero cursor:p];
+    [tracker record:MirrorSwitcher];
+    assert(!tracker.pending);
+    tracker.time -= 1.;
+    [tracker track:3 center:end cursor:p];
+    [tracker track:3 center:start cursor:p];
+    assert(tracker.pending == MirrorHome);
+    s.unsupported = NO;
+    assert(po_iphone_input(h,7,-1,.5,.2,0,-.05,0,0)==InputSent && s.phase==1 && s.dy==-37);
+    assert(po_iphone_input(h,7,-1,.5,.2,0,.05,0,0)==InputSent && s.phase==2 && s.dy==37);
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:1.];
+    while (s.pendingScrollEnd && until.timeIntervalSinceNow>0)
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+    assert(s.sent==3 && s.phase==4 && !s.dx && !s.dy && !s.pendingScrollEnd);
+    assert(po_iphone_input(h,7,-1,.5,.2,-.1,0,0,0)==InputSent && s.phase==1);
+    s.generation++;
+    [s endWheel];
+    assert(s.sent==4);
+    [s stop:Interrupted];
+    assert(po_iphone_navigate(h,8,MirrorHome)==InputStale);
+    puts("PASS: scoped navigation, swipe thresholds, wheel direction, timed lift and stale lift");
+}
+
 int main(void) {
     @autoreleasepool {
 
@@ -561,6 +610,7 @@ int main(void) {
         checkOutput();
         checkInput();
         checkTimedDelivery();
+        checkNavigation();
         checkResizeAndInactivity();
         for (NSNumber *cause in @[@(SCFrameStatusBlank), @(SCFrameStatusSuspended), @(SCFrameStatusStopped)]) {
             POPhoneWindow *s = [POPhoneWindow new];

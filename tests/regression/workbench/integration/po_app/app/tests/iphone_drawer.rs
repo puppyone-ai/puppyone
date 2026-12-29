@@ -162,7 +162,9 @@ fn opening_the_ready_mirror_preserves_the_workspace(cx: &mut TestAppContext) {
     let panel = cx.debug_bounds("iphone-panel").unwrap();
     assert!(screen.bottom() <= preview.top());
     assert_eq!(preview.top() - panel.top(), px(4.));
-    assert_eq!(panel.bottom() - preview.bottom(), px(4.));
+    let controls = cx.debug_bounds("iphone-home").unwrap();
+    assert_eq!(controls.top() - preview.bottom(), px(4.));
+    assert_eq!(panel.bottom() - controls.bottom(), px(4.));
     assert_eq!(preview.left() - panel.left(), px(8.));
     assert_eq!(panel.right() - preview.right(), px(8.));
     for id in [
@@ -694,4 +696,58 @@ fn a_system_dialog_replacing_the_phone_disables_gestures(cx: &mut TestAppContext
     system_change(cx, State::Streaming);
     assert!(cx.debug_bounds("iphone-control-settings").is_none());
     assert_tap_reaches_preview(cx);
+}
+
+#[gpui::test]
+fn navigation_uses_the_open_phone_only_and_keeps_the_computer_selected(cx: &mut TestAppContext) {
+    use crate::platform::iphone::{Gesture, Navigation, TestGestures};
+    let (view, cx) = setup_phone(cx, State::Streaming);
+    let screen = cx.debug_bounds("iphone-preview").unwrap();
+    cx.simulate_event(gpui::PinchEvent {
+        position: screen.center(),
+        delta: 0.7,
+        phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw(cx);
+    click_drawer_control(cx, "iphone-reset-zoom");
+    assert!(cx.debug_bounds("iphone-reset-zoom").is_none());
+    for phase in [
+        gpui::TouchPhase::Started,
+        gpui::TouchPhase::Moved,
+        gpui::TouchPhase::Ended,
+    ] {
+        cx.simulate_event(ScrollWheelEvent {
+            position: screen.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(20.))),
+            touch_phase: phase,
+            modifiers: Modifiers::none(),
+        });
+    }
+    cx.update(|_, cx| {
+        assert_eq!(
+            std::mem::take(&mut cx.default_global::<TestGestures>().0),
+            vec![Gesture::Begin, Gesture::Change, Gesture::End]
+        );
+    });
+    for (id, action) in [
+        ("iphone-home", Navigation::Home),
+        ("iphone-switcher", Navigation::Switcher),
+        ("iphone-search", Navigation::Search),
+    ] {
+        let button = cx.debug_bounds(id).unwrap();
+        assert!(button.top() >= screen.bottom());
+        click_drawer_control(cx, id);
+        cx.update(|_, cx| {
+            assert_eq!(
+                std::mem::take(&mut cx.default_global::<TestGestures>().0),
+                vec![Gesture::Navigate(action)]
+            );
+        });
+        assert_local(&view, cx, true);
+    }
+    system_change(cx, State::Interrupted);
+    for id in ["iphone-home", "iphone-switcher", "iphone-search"] {
+        assert!(cx.debug_bounds(id).is_none());
+    }
 }

@@ -2,7 +2,7 @@
 //! instead of launching applications or reading WindowServer content.
 use crate::platform::iphone_mirroring as native;
 pub(crate) use native::{
-    Capture, Delivery, Frame, Gesture, Permissions, State, permissions, request_grant,
+    Capture, Delivery, Frame, Gesture, Navigation, Permissions, State, permissions, request_grant,
     resume_after_restart,
 };
 
@@ -93,6 +93,13 @@ struct Target {
 }
 
 impl Target {
+    fn home_edge(self, p: Point<Pixels>) -> bool {
+        let b = self.screen;
+        self.phone
+            && b.bottom() - p.y <= (b.size.height * 0.04).min(px(22.))
+            && (p.x - b.center().x).abs() < b.size.width * 0.28
+    }
+
     fn hit(self, p: Point<Pixels>) -> bool {
         let b = self.screen;
         if !b.contains(&p) {
@@ -162,6 +169,28 @@ struct Press {
     dragging: bool,
     started: std::time::Instant,
     clicks: u8,
+    edge: bool,
+    last_motion: std::time::Instant,
+}
+
+#[derive(Clone, Copy)]
+struct Zoom {
+    scale: f32,
+    offset: Point<f32>,
+    generation: u64,
+}
+
+impl Zoom {
+    fn apply(self, screen: Bounds<Pixels>, source: Bounds<Pixels>) -> Bounds<Pixels> {
+        let offset = gpui::point(
+            screen.size.width * self.offset.x,
+            screen.size.height * self.offset.y,
+        );
+        Bounds::new(
+            screen.origin + (source.origin - screen.origin) * self.scale - offset,
+            source.size.map(|dimension| dimension * self.scale),
+        )
+    }
 }
 
 #[derive(Default)]
@@ -169,9 +198,86 @@ pub(crate) struct Pointer {
     painted: Rc<Cell<Option<Target>>>,
     press: Option<Press>,
     scrolling: Option<Target>,
+    hovered: Rc<Cell<bool>>,
+    zoom: Option<Zoom>,
 }
 
 impl Pointer {
+    pub fn navigate(&mut self, action: Navigation) -> Option<Command> {
+        let target = self.painted.get().filter(|t| t.phone)?;
+        self.press = None;
+        self.scrolling = None;
+        Some(target.command(
+            Gesture::Navigate(action),
+            target.screen.center(),
+            Point::default(),
+        ))
+    }
+
+    pub fn swipe(
+        &mut self,
+        (action, generation, x, y): (Navigation, u64, f64, f64),
+    ) -> Option<Command> {
+        let t = self.painted.get()?;
+        if !self.hovered.get()
+            || t.generation != generation
+            || !t.hit(gpui::point(px(x as f32), px(y as f32)))
+        {
+            return None;
+        }
+        self.navigate(action)
+    }
+
+    pub fn zoomed(&self) -> bool {
+        self.zoom.is_some_and(|z| {
+            self.painted
+                .get()
+                .is_some_and(|t| t.generation == z.generation)
+        })
+    }
+
+    pub fn reset_zoom(&mut self) {
+        self.zoom = None;
+        self.press = None;
+        self.scrolling = None;
+    }
+
+    // Pinching magnifies the preview around the cursor. The exact transform
+    // used for painting is also used to map every subsequent click.
+    pub fn pinch(&mut self, e: &gpui::PinchEvent) -> bool {
+        let Some(t) = self.painted.get().filter(|t| t.phone && t.hit(e.position)) else {
+            return false;
+        };
+        if !e.delta.is_finite() || e.delta == 0. {
+            return false;
+        }
+        let old = self
+            .zoom
+            .filter(|z| z.generation == t.generation)
+            .unwrap_or(Zoom {
+                scale: 1.,
+                offset: Point::default(),
+                generation: t.generation,
+            });
+        let scale = (old.scale * (1. + e.delta)).clamp(1., 4.);
+        let ratio = scale / old.scale;
+        let anchor = e.position - t.screen.origin;
+        let axis =
+            |offset: f32, pos: f32| (offset * ratio + pos * (ratio - 1.)).clamp(0., scale - 1.);
+        self.reset_zoom();
+        if scale > 1.001 {
+            self.zoom = Some(Zoom {
+                generation: t.generation,
+                scale,
+                offset: gpui::point(
+                    axis(old.offset.x, anchor.x / t.screen.size.width),
+                    axis(old.offset.y, anchor.y / t.screen.size.height),
+                ),
+            });
+        }
+        true
+    }
+
     pub fn down(&mut self, p: Point<Pixels>, clicks: usize) -> bool {
         self.press = self.painted.get().filter(|t| t.hit(p)).map(|target| Press {
             target,
@@ -180,6 +286,8 @@ impl Pointer {
             dragging: false,
             started: std::time::Instant::now(),
             clicks: if clicks == 2 { 2 } else { 1 },
+            edge: false,
+            last_motion: std::time::Instant::now(),
         });
         self.press.is_some()
     }
@@ -194,6 +302,22 @@ impl Pointer {
             return self.up(None);
         }
         let delta = p - press.last;
+        if !press.dragging
+            && !press.edge
+            && self.zoom.is_none()
+            && press.target.home_edge(press.start)
+            && -delta.y >= px(4.)
+            && -delta.y > delta.x.abs()
+        {
+            press.edge = true;
+        }
+        if press.edge {
+            if delta.x.abs().max(delta.y.abs()) >= px(2.) {
+                press.last = p;
+                press.last_motion = std::time::Instant::now();
+            }
+            return None;
+        }
         let gesture = if press.dragging {
             Gesture::Change
         } else {
@@ -213,6 +337,17 @@ impl Pointer {
             return None;
         }
         let inside = p.filter(|p| press.target.hit(*p));
+        if press.edge {
+            let delta = inside? - press.start;
+            if -delta.y < px(32.) || -delta.y < delta.x.abs() {
+                return None;
+            }
+            return self.navigate(if press.last_motion.elapsed().as_millis() >= 300 {
+                Navigation::Switcher
+            } else {
+                Navigation::Home
+            });
+        }
         let gesture = if press.dragging {
             if inside.is_some() {
                 Gesture::End
@@ -259,7 +394,14 @@ impl Pointer {
             TouchPhase::Moved if self.scrolling.is_some() => Gesture::Change,
             TouchPhase::Moved => Gesture::Wheel,
         };
-        Some(target.command(gesture, e.position, e.delta.pixel_delta(px(32.))))
+        let mut delta = e.delta.pixel_delta(px(32.));
+        if e.modifiers.shift && delta.x == px(0.) {
+            std::mem::swap(&mut delta.x, &mut delta.y);
+        }
+        if matches!(gesture, Gesture::End | Gesture::Cancel) {
+            delta = Point::default();
+        }
+        Some(target.command(gesture, e.position, delta))
     }
 }
 
@@ -343,13 +485,19 @@ pub(crate) fn surface(
     {
         let frame = frame.clone();
         let painted = _input.painted.clone();
+        let hovered = _input.hovered.clone();
+        let zoom = _input.zoom.filter(|z| z.generation == frame.generation);
         canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let Some(fit) = fit(bounds, frame.aperture, window.scale_factor()) else {
+            |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+            move |bounds, hitbox, window, _| {
+                hovered.set(hitbox.is_hovered(window));
+                let Some(mut fit) = fit(bounds, frame.aperture, window.scale_factor()) else {
                     painted.set(None);
                     return;
                 };
+                if let Some(zoom) = zoom {
+                    fit.source = zoom.apply(fit.screen, fit.source);
+                }
                 painted.set(Some(Target {
                     screen: fit.screen,
                     source: fit.source,

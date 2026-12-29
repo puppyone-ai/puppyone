@@ -5,6 +5,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <math.h>
 #import "iphone_mirroring/input.h"
+#import "iphone_mirroring/navigation.h"
 
 static NSString *const appPath = @"/System/Applications/iPhone Mirroring.app";
 static NSString *const appID = @"com.apple.ScreenContinuity";
@@ -116,7 +117,10 @@ API_AVAILABLE(macos(15.0))
 @property(nonatomic) uint64_t generation;
 @property(nonatomic) short eventNumber;
 @property(nonatomic, copy) void (^pendingRelease)(void);
+@property(nonatomic, copy) void (^pendingScrollEnd)(void);
+@property(nonatomic) uint64_t scrollNumber;
 @property(nonatomic) BOOL inputFailed;
+@property(nonatomic, strong) POMirrorSwipes *swipes;
 @property(nonatomic) CGSize outputSize;
 @property(nonatomic) CGSize requestedSize;
 @property(nonatomic) BOOL resizeScheduled;
@@ -142,7 +146,7 @@ static BOOL promptedForScreenAccess;
 static BOOL promptedForControl;
 static NSString *const screenPrompt = @"PuppyOneMirrorScreenPromptSeen";
 static NSString *const controlPrompt = @"PuppyOneMirrorControlPromptSeen";
-enum { InputSent, InputPermission, InputStale, InputPreview };
+enum { InputSent, InputPermission, InputStale, InputPreview, NavigationUnavailable };
 
 @implementation POPhoneWindow
 // Input is addressed to the very same Apple window as the last delivered
@@ -239,6 +243,39 @@ enum { InputSent, InputPermission, InputStale, InputPreview };
     return InputSent;
 }
 
+- (void)endWheel {
+    void (^end)(void) = _pendingScrollEnd;
+    _pendingScrollEnd = nil;
+    if (end) end();
+}
+
+// A wheel has no finger-lift event. Group its ticks, then explicitly lift
+// on the same window. Native trackpad phases and drags pass through intact.
+- (void)armWheelEnd:(CGPoint)local bounds:(CGRect)bounds {
+    uint64_t number = ++_scrollNumber;
+    uint64_t generation = _generation;
+    CGWindowID window = _windowID;
+    pid_t pid = _app.processIdentifier;
+    __weak SCStream *source = _stream;
+    __weak POPhoneWindow *weakSelf = self;
+    self.pendingScrollEnd = ^{
+        POPhoneWindow *s = weakSelf;
+        CGRect live;
+        if (!s || s.scrollNumber != number || s.windowID != window || s.stream != source ||
+            s.app.processIdentifier != pid || [s checkTarget:generation bounds:&live] != InputSent ||
+            !CGRectEqualToRect(live, bounds)) return;
+        CGEventRef end = mirrorScroll(pid, window, live, local, CGPointZero, kCGScrollPhaseEnded);
+        if (end) {
+            [s sendEvent:end];
+            CFRelease(end);
+        }
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        POPhoneWindow *s = weakSelf;
+        if (s && s.scrollNumber == number) [s endWheel];
+    });
+}
+
 - (int)input:(int)phase point:(CGPoint)point delta:(CGPoint)delta generation:(uint64_t)generation
     duration:(uint32_t)milliseconds count:(int)count {
     if (!(point.x >= 0 && point.x < 1 && point.y >= 0 && point.y < 1) ||
@@ -258,12 +295,49 @@ enum { InputSent, InputPermission, InputStale, InputPreview };
         if (status != InputSent) return status;
     }
     CGPoint local = CGPointMake(bounds.size.width * point.x, bounds.size.height * point.y);
+    BOOL wheel = phase == -1;
+    if (!wheel) [self endWheel];
     if (!phase) return [self tap:local bounds:bounds count:count duration:milliseconds];
+    if (wheel) {
+        if (CGPointEqualToPoint(delta, CGPointZero)) {
+            [self endWheel];
+            return InputSent;
+        }
+        phase = _pendingScrollEnd ? kCGScrollPhaseChanged : kCGScrollPhaseBegan;
+    }
+    if (phase == kCGScrollPhaseEnded || phase == kCGScrollPhaseCancelled) delta = CGPointZero;
     CGEventRef scroll = mirrorScroll(_app.processIdentifier, _windowID, bounds, local, delta, phase);
     if (!scroll) return InputPreview;
     [self sendEvent:scroll];
     CFRelease(scroll);
+    if (wheel) [self armWheelEnd:local bounds:bounds];
     return InputSent;
+}
+
+- (int)navigate:(int)action generation:(uint64_t)generation {
+    if (action < MirrorHome || action > MirrorSearch) return InputStale;
+    CGRect bounds;
+    int status = [self checkTarget:generation bounds:&bounds];
+    if (status != InputSent) return status;
+    [self releasePress];
+    [self endWheel];
+    if (!AXIsProcessTrusted()) return NavigationUnavailable;
+    pid_t pid = _app.processIdentifier;
+    AXUIElementRef app = AXUIElementCreateApplication(pid);
+    if (!app) return NavigationUnavailable;
+    AXUIElementSetMessagingTimeout(app, .15f);
+    id item = mirrorNavigationItem(app, action);
+    BOOL matches = item && mirrorFocusedAt(app, bounds);
+    CFRelease(app);
+    if (!matches) return NavigationUnavailable;
+    CGRect live;
+    status = [self checkTarget:generation bounds:&live];
+    if (status != InputSent) return status;
+    if (pid != _app.processIdentifier || !CGRectEqualToRect(bounds, live)) return InputStale;
+    AXUIElementRef entry = (__bridge AXUIElementRef)item;
+    AXUIElementSetMessagingTimeout(entry, .25f);
+    return AXUIElementPerformAction(entry, kAXPressAction) == kAXErrorSuccess
+        ? InputSent : NavigationUnavailable;
 }
 
 - (void)clear {
@@ -272,6 +346,8 @@ enum { InputSent, InputPermission, InputStale, InputPreview };
 }
 
 - (void)stop:(NSInteger)state {
+    _swipes = nil;
+    _pendingScrollEnd = nil;
     _pendingRelease = nil;
     _closed = YES;
     SCStream *old = _stream;
@@ -314,6 +390,8 @@ enum { InputSent, InputPermission, InputStale, InputPreview };
     }
     _stream = nil;
     _pendingRelease = nil;
+    _swipes = nil;
+    _pendingScrollEnd = nil;
     [self clear];
     _resizeScheduled = NO;
     _state = Finding;
@@ -383,6 +461,7 @@ enum { InputSent, InputPermission, InputStale, InputPreview };
         if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[SCStreamFrameInfoScreenRect], &screen)
             && !CGSizeEqualToSize(_windowSize, screen.size)) {
             _pendingRelease = nil;
+            _pendingScrollEnd = nil;
             _windowSize = screen.size;
             _generation++;
         }
@@ -630,6 +709,47 @@ void po_iphone_stop(void *session) {
 
 uint64_t po_iphone_generation(void *session) {
     if (@available(macOS 15.0, *)) return [(__bridge POPhoneWindow *)session generation];
+    return 0;
+}
+
+int po_iphone_navigate(void *session, uint64_t generation, int action) {
+    if (@available(macOS 15.0, *)) {
+        POPhoneWindow *s = (__bridge POPhoneWindow *)session;
+        if (s && NSThread.isMainThread && s == owner)
+            return [s navigate:action generation:generation];
+    }
+    return InputStale;
+}
+
+void po_iphone_watch_swipes(void *session, uint64_t generation, uint32_t number) {
+    if (@available(macOS 15.0, *)) {
+        POPhoneWindow *s = (__bridge POPhoneWindow *)session;
+        if (!s || !NSThread.isMainThread || s != owner) return;
+        NSView *view = number ? [NSApp windowWithWindowNumber:number].contentView : nil;
+        if (!view || s.generation != generation || s.state != Capturing) {
+            s.swipes = nil;
+        } else if (s.swipes.view != view || s.swipes.generation != generation) {
+            s.swipes = nil;
+            s.swipes = [[POMirrorSwipes alloc] initWithView:view generation:generation];
+        }
+    }
+}
+
+int po_iphone_take_swipe(void *session, uint64_t generation, double *x, double *y) {
+    if (@available(macOS 15.0, *)) {
+        POPhoneWindow *s = (__bridge POPhoneWindow *)session;
+        if (!s || !NSThread.isMainThread || s != owner) return 0;
+        POMirrorSwipes *swipes = s.swipes;
+        int action = swipes.pending;
+        swipes.pending = 0;
+        if (action && generation == s.generation && generation == swipes.generation &&
+            NSApp.active && swipes.view.window.keyWindow &&
+            NSProcessInfo.processInfo.systemUptime - swipes.time < .25) {
+            *x = swipes.cursor.x;
+            *y = swipes.cursor.y;
+            return action;
+        }
+    }
     return 0;
 }
 

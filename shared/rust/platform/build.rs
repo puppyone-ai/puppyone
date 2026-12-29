@@ -30,12 +30,14 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/platform/iphone_mirroring.m");
         println!("cargo:rerun-if-changed=src/platform/iphone_mirroring/input.h");
+        println!("cargo:rerun-if-changed=src/platform/iphone_mirroring/navigation.h");
         cc::Build::new()
             .file("src/platform/iphone_mirroring.m")
             .flags(["-fobjc-arc", "-fblocks"])
             .compile("po_iphone_mirror");
         for framework in [
             "ScreenCaptureKit",
+            "ApplicationServices",
             "AppKit",
             "CoreMedia",
             "CoreVideo",
