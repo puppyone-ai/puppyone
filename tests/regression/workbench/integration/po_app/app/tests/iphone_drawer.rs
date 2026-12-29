@@ -731,6 +731,10 @@ fn phone_has_its_own_row_and_returns_to_the_same_place_in_two_levels(cx: &mut Te
     assert_eq!(phone.size, mac.size);
     assert!(phone.top() > mac.bottom());
     assert_phone_below_cloud_computers(cx);
+    for width in [320., 535., 640.] {
+        super::computers_panel::resize_wall(&view, cx, width);
+        assert_phone_below_cloud_computers(cx);
+    }
 
     // In a short window the phone may be below the fold. Back should not
     // reset the wall to the first computer.

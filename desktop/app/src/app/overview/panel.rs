@@ -16,6 +16,7 @@ use crate::{
     ui::components::{Button, ButtonVariant, MenuItem, MenuVariant, PopoverMenu},
 };
 use gpui_kit::component::Sizable as _;
+use std::time::Instant;
 
 /// A row or a wall of small devices.
 #[derive(Clone, Copy)]
@@ -40,24 +41,21 @@ impl Tiles {
         Self::fit(columns, room, gap)
     }
 
-    /// All of them: large while there are few.
-    fn wall(count: usize, room: f32) -> Self {
-        let columns = match (room > 400., count) {
-            (true, 3..) => 3,
-            (false, ..=3) => 1,
-            _ => 2,
-        };
-        let mut tiles = Self::fit(columns, room, 16.);
-        tiles.width = tiles.width.min(286.);
-        tiles
+    /// Reserve the same tracks while computers are still being discovered.
+    /// A new column needs a little spare room. Keep it until it no longer fits.
+    fn wall(room: f32, previous: usize) -> Self {
+        const MIN_CARD: f32 = 132.;
+        const BUFFER: f32 = 10.;
+        let gap = visuals::spacing().panel;
+        let fit = |space: f32| ((space + gap) / (MIN_CARD + gap)).floor() as usize;
+        let columns = fit(room - BUFFER).max(previous.min(fit(room))).max(1);
+        Self::fit(columns, room, gap)
     }
 
     fn fit(columns: usize, room: f32, gap: f32) -> Self {
         Self {
             columns,
-            width: ((room - gap * (columns - 1) as f32) / columns as f32)
-                .floor()
-                .max(1.),
+            width: ((room + gap) / columns as f32 - gap).max(1.),
             gap,
         }
     }
@@ -94,6 +92,71 @@ impl Tiles {
     }
 }
 
+/// Interpolate the actual buttons, so their hit areas and measured pictures
+/// stay together. Only a change of tracks starts a transition, never each
+/// pixel of a drag. Reversing starts at the last frame on screen.
+#[derive(Default)]
+pub(super) struct WallGrid {
+    columns: usize,
+    displayed: Vec<Rect>,
+    transition: Option<(Instant, Vec<Rect>)>,
+}
+
+impl WallGrid {
+    fn layout(
+        &mut self,
+        room: f32,
+        computers: usize,
+        phone: bool,
+        add: bool,
+        window: &Window,
+        cx: &App,
+    ) {
+        let tiles = Tiles::wall(room, self.columns);
+        let count = computers + usize::from(phone) + usize::from(add);
+        let now = cx.background_executor().now();
+        if cx.reduce_motion() || self.displayed.len() != count {
+            self.transition = None;
+        } else if self.columns != tiles.columns {
+            self.transition = Some((now, std::mem::take(&mut self.displayed)));
+        }
+        self.columns = tiles.columns;
+        let progress = self.transition.as_ref().map_or(1., |(start, _)| {
+            now.saturating_duration_since(*start).as_secs_f32() / 0.18
+        });
+        if progress >= 1. {
+            self.transition = None;
+        } else {
+            window.request_animation_frame();
+        }
+
+        let space = visuals::spacing();
+        let height = (tiles.width / ASPECT).round() + space.tight + visuals::lines().heading;
+        // The phone begins a fresh row. Add device takes the next free cell.
+        let extra = if phone {
+            computers.next_multiple_of(self.columns)
+        } else {
+            computers
+        };
+        self.displayed.clear();
+        for i in 0..count {
+            let slot = if i < computers {
+                i
+            } else {
+                extra + i - computers
+            };
+            let x = (slot % self.columns) as f32 * (tiles.width + tiles.gap);
+            let y = (slot / self.columns) as f32 * (height + space.panel);
+            let target = Rect::new(x, y, tiles.width, height);
+            let rect = match &self.transition {
+                Some((_, from)) => motion::interpolate(from[i], target, progress),
+                None => target,
+            };
+            self.displayed.push(rect);
+        }
+    }
+}
+
 impl Scene<'_> {
     /// The right side, while it looks at the computers instead of following
     /// the chat. `None` leaves the ordinary drawer in place.
@@ -103,10 +166,13 @@ impl Scene<'_> {
         window: &Window,
         cx: &Context<Shell>,
     ) -> Option<EndSurface> {
-        frame.panes.end?;
         let side = self.sidebar.read(cx);
+        let look = frame.panes.end.as_ref().and_then(|_| side.look(cx));
+        if frame.opening || look != Some(Look::Wall) {
+            self.agent.overview.wall_grid = WallGrid::default();
+        }
+        let look = look?;
         let style = side.computers_panel()?;
-        let look = side.look(cx)?;
         let one_page = style == ComputersPanel::OnePage;
         let space = visuals::spacing();
         let pad = space.group;
@@ -171,7 +237,9 @@ impl Scene<'_> {
                     .child(self.large_screen(m, room, cx))
                     .children(others.flatten().map(|others| others.flex_none()))
                     .into_any_element(),
-                _ => self.wall(&computers, phone, room, cx).into_any_element(),
+                _ => self
+                    .wall(&computers, phone, room, window, cx)
+                    .into_any_element(),
             };
             v_flex()
                 .pl(px(theme::metric::DRAWER_CONTENT_INSET))
@@ -470,25 +538,27 @@ impl Scene<'_> {
     }
 
     fn wall(
-        &self,
+        &mut self,
         computers: &[Computer],
         phone: bool,
         room: f32,
+        window: &Window,
         cx: &Context<Shell>,
     ) -> Stateful<Div> {
         let space = visuals::spacing();
-        let tiles = Tiles::wall(computers.len(), room);
-        let cards = computers
-            .iter()
-            .map(|m| self.computer_tile(m, tiles.width, cx))
-            .collect();
-        let phone = phone.then(|| self.phone_tile(tiles.width, cx));
-        let add = self
-            .sidebar
-            .read(cx)
-            .supports_local_phone(cx)
-            .then(|| self.add_device_tile(tiles.width, cx));
-        let width = (tiles.width + tiles.gap) * tiles.columns as f32 - tiles.gap;
+        let add = self.sidebar.read(cx).supports_local_phone(cx);
+        let grid = &mut self.agent.overview.wall_grid;
+        grid.layout(room, computers.len(), phone, add, window, cx);
+        let cells = &self.agent.overview.wall_grid.displayed;
+        let height = cells.iter().map(|r| r.bottom()).fold(0., f32::max);
+        let cards = cells.iter().enumerate().map(|(i, &rect)| {
+            let card = match computers.get(i) {
+                Some(m) => self.computer_tile(m, rect.w, cx),
+                None if phone && i == computers.len() => self.phone_tile(rect.w, cx),
+                None => self.add_device_tile(rect.w, cx),
+            };
+            at(rect).child(card)
+        });
         v_flex()
             .id("computers-panel-wall")
             .debug_selector(|| "computers-panel-wall".into())
@@ -499,11 +569,12 @@ impl Scene<'_> {
             .items_center()
             .py(px(space.group))
             .child(
-                v_flex()
+                div()
+                    .relative()
                     .flex_none()
-                    .w(px(width))
-                    .gap(px(space.panel))
-                    .children(tiles.lay(cards, phone, add)),
+                    .w(px(room))
+                    .h(px(height))
+                    .children(cards),
             )
     }
 

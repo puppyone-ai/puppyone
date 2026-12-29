@@ -629,6 +629,92 @@ fn nothing_ever_covers_the_window_with_the_computers(cx: &mut TestAppContext) {
     }
 }
 
+pub(super) fn resize_wall(view: &Entity<Shell>, cx: &mut VisualTestContext, width: f32) {
+    view.update(cx, |s, cx| {
+        s.panes.update(cx, |p, cx| {
+            let mut stored = p.stored();
+            stored.right_width = width;
+            p.restore(stored, cx);
+        });
+    });
+    cx.run_until_parked();
+    draw(cx);
+}
+
+#[gpui::test]
+fn device_wall_fits_tracks_and_does_not_flicker_at_the_boundary(cx: &mut TestAppContext) {
+    let (view, cx) = computers(cx);
+    change(&view, cx, |p| {
+        p.experimental.computers_panel = ComputersPanel::TwoLevels
+    });
+    click(cx, "toggle-right-sidebar");
+    for (width, columns) in [
+        (320., 2),
+        (395., 2),
+        (450., 2),
+        (462., 2),
+        (480., 3),
+        (462., 3),
+        (450., 2),
+        (535., 3),
+        (640., 4),
+    ] {
+        resize_wall(&view, cx, width);
+        let panel = cx.debug_bounds("computers-panel-wall").unwrap();
+        let first = tile(cx, "local").unwrap();
+        let mut tiles = vec![first];
+        for i in 1..=6 {
+            let next = tile(cx, &format!("project-{i}")).unwrap();
+            assert!(next.left() >= panel.left() && next.right() <= panel.right());
+            assert!(next.size.width >= px(132.));
+            assert!((next.size.width - first.size.width).abs() <= px(1.));
+            assert!(
+                tiles.iter().all(|t| !t.intersects(&next)),
+                "overlap at {width} with {next:?} among {tiles:?}"
+            );
+            tiles.push(next);
+        }
+        let row: Vec<_> = tiles.iter().filter(|t| t.top() == first.top()).collect();
+        assert_eq!(row.len(), columns, "sidebar width {width}");
+        let margins = (
+            first.left() - panel.left(),
+            panel.right() - row.iter().map(|t| t.right()).max().unwrap(),
+        );
+        assert!((margins.0 - margins.1).abs() <= px(1.));
+    }
+}
+
+#[gpui::test]
+fn device_wall_resizes_live_and_reverses_from_the_visible_frame(cx: &mut TestAppContext) {
+    let (view, cx) = computers(cx);
+    change(&view, cx, |p| {
+        p.experimental.computers_panel = ComputersPanel::TwoLevels
+    });
+    click(cx, "toggle-right-sidebar");
+    resize_wall(&view, cx, 420.);
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let width = |cx: &mut VisualTestContext| tile(cx, "local").unwrap().size.width;
+    let narrow = width(cx);
+    resize_wall(&view, cx, 450.);
+    let before = width(cx);
+    assert!(before > narrow);
+    resize_wall(&view, cx, 480.);
+    assert_eq!(width(cx), before);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(40));
+    draw(cx);
+    let midway = width(cx);
+    assert!(midway < before && midway > px(140.));
+    resize_wall(&view, cx, 450.);
+    assert_eq!(width(cx), midway);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(240));
+    draw(cx);
+    assert_eq!(width(cx), before);
+    click(cx, "computers-panel-tile-project-2");
+    assert_eq!(look(&view, cx), Some(Look::Screen(cloud(2))));
+}
+
 #[gpui::test]
 fn two_levels_go_into_a_computer_and_back(cx: &mut TestAppContext) {
     let (view, cx) = computers(cx);

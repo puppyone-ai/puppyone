@@ -144,7 +144,7 @@ impl Flight {
     }
 }
 
-fn interpolate(from: Rect, to: Rect, progress: f32) -> Rect {
+pub(super) fn interpolate(from: Rect, to: Rect, progress: f32) -> Rect {
     let eased = 1. - (1. - progress).powi(4);
     let mix = |a: f32, b: f32| a + (b - a) * eased;
     Rect::new(

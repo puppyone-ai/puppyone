@@ -139,6 +139,7 @@ pub(super) struct Overview {
     scroll: ScrollHandle,
     // Keep the drawer's position when a device replaces the wall, independent of Home.
     panel_scroll: ScrollHandle,
+    wall_grid: panel::WallGrid,
     reveal: bool,
     columns: usize,
     tiles: Rc<RefCell<HashMap<Machine, Rect>>>,

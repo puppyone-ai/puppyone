@@ -23,9 +23,26 @@ fn others_stay_readable_at_every_count() {
 }
 
 #[test]
-fn a_few_computers_are_large_on_the_wall() {
-    assert_eq!(Tiles::wall(3, 351.).columns, 1);
-    assert_eq!(Tiles::wall(3, 351.).width, 286.);
-    assert_eq!(Tiles::wall(4, 351.).columns, 2);
-    assert_eq!(Tiles::wall(7, 541.).columns, 3);
+fn device_wall_fills_the_available_width_one_column_at_a_time() {
+    for (room, columns) in [
+        (220., 1),
+        (291., 2),
+        (351., 2),
+        (424., 2),
+        (506., 3),
+        (610., 4),
+    ] {
+        let tiles = Tiles::wall(room, 0);
+        assert_eq!(tiles.columns, columns);
+        assert!(tiles.width >= 132.);
+        let occupied = (tiles.width + tiles.gap) * columns as f32 - tiles.gap;
+        assert!((occupied - room).abs() < 0.01);
+    }
+    let mut previous = 1;
+    for room in 220..=1200 {
+        let tiles = Tiles::wall(room as f32, previous);
+        assert!((previous..=previous + 1).contains(&tiles.columns));
+        assert!(tiles.width >= 132.);
+        previous = tiles.columns;
+    }
 }
