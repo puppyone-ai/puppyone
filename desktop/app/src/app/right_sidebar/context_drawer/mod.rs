@@ -182,6 +182,13 @@ impl ContextDrawer {
         .detach();
         let machines = crate::features::cloud::global_machines(cx);
         cx.observe(&machines, |_, _, cx| cx.notify()).detach();
+        cx.on_release(|s, cx| s.keep_phone_still(cx)).detach();
+        cx.on_app_quit(|s, cx| {
+            s.keep_phone_still(cx);
+            s.finish_phone_stills();
+            async {}
+        })
+        .detach();
         let mut drawer = Self {
             context,
             skin_retry: false,
@@ -205,6 +212,7 @@ impl ContextDrawer {
             settings_navigation: None,
         };
         drawer.sync_skin(cx);
+        drawer.restore_phone_still(cx);
         drawer
     }
 

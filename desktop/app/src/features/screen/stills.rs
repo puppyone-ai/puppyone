@@ -1,9 +1,10 @@
-//! The last picture of each computer, kept between launches. Without it the
-//! page with every device is empty until each screen has been opened again.
+//! The last picture of each computer and phone, kept between launches. Without
+//! it the page with every device is empty until each screen has been opened
+//! again.
 //!
-//! One small private file per computer, in a folder of the account that saw
-//! it. It goes when the screen is switched off, access is lost, the computer
-//! leaves or the account signs out. Another account never reads it.
+//! One small private file per device, in a folder of the account that saw it.
+//! It goes when the screen is switched off, access is lost, the device leaves
+//! or the account signs out. Another account never reads it.
 use super::{MachineScreen, ScreenSurface, Seen};
 use crate::features::cloud::account;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -18,10 +19,10 @@ use std::path::{Path, PathBuf};
 const KEEP_MS: i64 = 60 * 24 * 60 * 60 * 1_000;
 
 #[derive(Serialize, Deserialize)]
-struct Saved {
-    kind: String,
-    id: String,
-    at_ms: i64,
+pub(crate) struct Saved {
+    pub(crate) kind: String,
+    pub(crate) id: String,
+    pub(crate) at_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     display: Option<String>,
     png: String,
@@ -86,7 +87,7 @@ fn short(text: &str) -> String {
         .collect()
 }
 
-fn parts(key: &ConnectionTarget) -> Option<(&'static str, &str)> {
+pub(super) fn parts(key: &ConnectionTarget) -> Option<(&'static str, &str)> {
     match key {
         ConnectionTarget::Local => None,
         ConnectionTarget::Cloud(id) => Some(("cloud", id)),
@@ -94,7 +95,13 @@ fn parts(key: &ConnectionTarget) -> Option<(&'static str, &str)> {
     }
 }
 
-pub(super) struct Stills {
+/// Tests choose their own folder for what a window keeps.
+#[cfg(test)]
+pub(crate) struct KeepIn(pub(crate) PathBuf);
+#[cfg(test)]
+impl gpui::Global for KeepIn {}
+
+pub(crate) struct Stills {
     root: Option<PathBuf>,
     /// This account's folder, once the account is known.
     folder: Option<PathBuf>,
@@ -104,7 +111,12 @@ pub(super) struct Stills {
 }
 
 impl Stills {
-    pub(super) fn new(cx: &App) -> Self {
+    /// `name` is the folder below the app's own data.
+    pub(crate) fn new(name: &str, cx: &App) -> Self {
+        #[cfg(not(test))]
+        let root = Some(crate::platform::data_dir().join(name));
+        #[cfg(test)]
+        let root = cx.try_global::<KeepIn>().map(|at| at.0.join(name));
         let (changes, pending) = async_channel::unbounded::<Change>();
         let work = pending.clone();
         cx.background_executor()
@@ -115,8 +127,7 @@ impl Stills {
             })
             .detach();
         Self {
-            // Tests choose their own folder.
-            root: (!cfg!(test)).then(|| crate::platform::data_dir().join("screen-stills")),
+            root,
             folder: None,
             changes,
             pending,
@@ -129,20 +140,33 @@ impl Stills {
         self.root = Some(root);
     }
 
-    fn path(&self, key: &ConnectionTarget) -> Option<PathBuf> {
-        let (kind, id) = parts(key)?;
+    /// The folder of `owner` from now on, and what it holds, newest first.
+    /// The pictures of anybody else go.
+    pub(crate) fn open(
+        &mut self,
+        owner: &str,
+        cx: &App,
+    ) -> Option<Task<Vec<(ScreenSurface, Saved)>>> {
+        let root = self.root.clone()?;
+        let folder = root.join(short(owner));
+        self.folder = Some(folder.clone());
+        let now = crate::clock::now_ms();
+        Some(cx.background_spawn(async move { read(&root, &folder, now) }))
+    }
+
+    fn path(&self, kind: &str, id: &str) -> Option<PathBuf> {
         let name = short(&format!("{kind}\n{id}"));
         Some(self.folder.as_ref()?.join(format!("{name}.json")))
     }
 
-    pub(super) fn save(
+    pub(crate) fn save(
         &self,
-        key: &ConnectionTarget,
+        (kind, id): (&str, &str),
         surface: &ScreenSurface,
         at_ms: i64,
         display: Option<String>,
     ) {
-        let (Some(path), Some((kind, id))) = (self.path(key), parts(key)) else {
+        let Some(path) = self.path(kind, id) else {
             return;
         };
         let _ = self.changes.try_send(Change::Save {
@@ -158,14 +182,14 @@ impl Stills {
         });
     }
 
-    pub(super) fn remove(&self, key: &ConnectionTarget) {
-        if let Some(path) = self.path(key) {
+    pub(crate) fn remove(&self, (kind, id): (&str, &str)) {
+        if let Some(path) = self.path(kind, id) {
             let _ = self.changes.try_send(Change::Remove(path));
         }
     }
 
     /// The app is quitting: nothing else will run these.
-    pub(super) fn finish(&self) {
+    pub(crate) fn finish(&self) {
         while let Ok(change) = self.pending.try_recv() {
             change.apply();
         }
@@ -185,7 +209,7 @@ impl Stills {
 
 /// What an account kept, newest first. Files of other accounts and pictures
 /// that are too old are removed on the way.
-fn read(root: &Path, folder: &Path, now: i64) -> Vec<(ConnectionTarget, ScreenSurface, Saved)> {
+fn read(root: &Path, folder: &Path, now: i64) -> Vec<(ScreenSurface, Saved)> {
     for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
         if entry.path() != folder {
             let _ = std::fs::remove_dir_all(entry.path());
@@ -199,13 +223,8 @@ fn read(root: &Path, folder: &Path, now: i64) -> Vec<(ConnectionTarget, ScreenSu
             .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
             .filter(|saved| now - saved.at_ms < KEEP_MS)
             .and_then(|mut saved| {
-                let key = match saved.kind.as_str() {
-                    "cloud" => ConnectionTarget::Cloud(saved.id.clone()),
-                    "remote" => ConnectionTarget::Remote(saved.id.clone()),
-                    _ => return None,
-                };
                 let png = BASE64.decode(std::mem::take(&mut saved.png)).ok()?;
-                Some((key, ScreenSurface::from_png(&png)?, saved))
+                Some((ScreenSurface::from_png(&png)?, saved))
             });
         match picture {
             Some(picture) => kept.push(picture),
@@ -214,7 +233,7 @@ fn read(root: &Path, folder: &Path, now: i64) -> Vec<(ConnectionTarget, ScreenSu
             }
         }
     }
-    kept.sort_by_key(|(.., saved)| std::cmp::Reverse(saved.at_ms));
+    kept.sort_by_key(|(_, saved)| std::cmp::Reverse(saved.at_ms));
     kept
 }
 
@@ -234,21 +253,19 @@ impl MachineScreen {
     }
 
     pub(super) fn restore_stills_of(&mut self, binding: Binding, cx: &mut Context<Self>) {
-        let Some(root) = self.stills.root.clone() else {
+        let owner = format!("{}\n{}", binding.user, binding.environment.api());
+        let Some(work) = self.stills.open(&owner, cx) else {
             return;
         };
-        let folder = root.join(short(&format!(
-            "{}\n{}",
-            binding.user,
-            binding.environment.api()
-        )));
-        self.stills.folder = Some(folder.clone());
-        let now = crate::clock::now_ms();
-        let work = cx.background_spawn(async move { read(&root, &folder, now) });
         self.stills.load = Some(cx.spawn(async move |this, cx| {
             let kept = work.await;
             let _ = this.update(cx, |s, cx| {
-                for (key, surface, saved) in kept {
+                for (surface, saved) in kept {
+                    let key = match saved.kind.as_str() {
+                        "cloud" => ConnectionTarget::Cloud(saved.id),
+                        "remote" => ConnectionTarget::Remote(saved.id),
+                        _ => continue,
+                    };
                     // What this window has seen since then is newer.
                     s.seen.entry(key).or_insert(Seen::Frame {
                         surface,

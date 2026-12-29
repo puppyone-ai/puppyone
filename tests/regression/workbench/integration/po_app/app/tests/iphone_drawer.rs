@@ -1,6 +1,7 @@
 //! Exercise the actual GPUI controls without opening an app, pairing or asking
 //! for screen recording permission. No real desktop or phone frames are read.
 use super::*;
+use crate::features::screen::KeepIn;
 use crate::platform::iphone::TestPhone;
 use crate::platform::iphone_mirroring::{State, fixture_frame};
 
@@ -877,6 +878,16 @@ fn navigation_uses_the_open_phone_only_and_keeps_the_computer_selected(cx: &mut 
     }
 }
 
+/// How many pictures of phones are on disk.
+fn kept(home: &std::path::Path) -> usize {
+    std::fs::read_dir(home.join("phone-stills"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|owner| std::fs::read_dir(owner.path()).into_iter().flatten())
+        .count()
+}
+
 /// Read a new preference store off disk on each launch. No test phone, open
 /// drawer or in-memory session is needed to restore the device entry.
 #[gpui::test]
@@ -900,6 +911,7 @@ fn a_confirmed_phone_survives_relaunch_without_a_preview_until_disconnected(
         crate::ui::input::bind_keys(cx);
         cx.set_reduce_motion(true);
         cx.set_global(sample(State::Streaming));
+        cx.set_global(KeepIn(dir.path().to_path_buf()));
     });
     for launch in 0..3 {
         if launch == 1 {
@@ -922,8 +934,10 @@ fn a_confirmed_phone_survives_relaunch_without_a_preview_until_disconnected(
             let sidebar = s.sidebar.read(cx);
             assert_eq!(sidebar.has_local_phone(cx), launch == 1, "launch {launch}");
             assert!(sidebar.phone_view(cx).is_none());
-            assert!(sidebar.phone_last(cx).is_none());
+            // What it last showed comes back, and goes with the entry.
+            assert_eq!(sidebar.phone_last(cx).is_some(), launch == 1);
         });
+        assert_eq!(kept(dir.path()), usize::from(launch == 1));
         if launch == 2 {
             break;
         }
@@ -958,8 +972,15 @@ fn iphone_card_follows_the_same_account_but_its_live_session_does_not(cx: &mut T
     cx.update(|cx| {
         account::install_fixture(broker.clone(), browser, cx);
     });
+    let home = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_global(KeepIn(home.path().to_path_buf())));
     let (view, cx) = setup_phone(cx, State::Streaming);
     assert_local(&view, cx, true);
+    click_drawer_control(cx, "inspector-device-computer");
+    cx.run_until_parked();
+    assert_eq!(kept(home.path()), 1);
+    assert!(view.read_with(cx, |s, cx| s.sidebar.read(cx).phone_last(cx).is_some()));
+    click_drawer_control(cx, "inspector-device-iphone");
     for (user, remembered) in [("bob", false), ("alice", true)] {
         sign_in_again(&broker, user);
         settle_cloud(&view, cx, "phone owner", &|_, cx| {
@@ -971,6 +992,7 @@ fn iphone_card_follows_the_same_account_but_its_live_session_does_not(cx: &mut T
         assert_local(&view, cx, remembered);
         assert!(cx.debug_bounds("iphone-preview").is_none());
         assert!(view.read_with(cx, |s, cx| s.sidebar.read(cx).phone_last(cx).is_none()));
+        assert_eq!(kept(home.path()), 0, "{user} finds no picture");
     }
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |store, cx| {
@@ -984,6 +1006,29 @@ fn iphone_card_follows_the_same_account_but_its_live_session_does_not(cx: &mut T
     }
     assert!(cx.debug_bounds("computers-panel-phone").is_some());
     assert!(cx.debug_bounds("iphone-preview").is_none());
+}
+
+#[gpui::test]
+fn closing_the_window_keeps_what_the_phone_shows(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_global(KeepIn(home.path().to_path_buf())));
+    let (view, cx) = setup_phone(cx, State::Streaming);
+    cx.run_until_parked();
+    assert_eq!(kept(home.path()), 0, "nothing is written while it is live");
+    drop(view);
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!(kept(home.path()), 1);
+}
+
+#[gpui::test]
+fn quitting_keeps_what_the_phone_shows(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    cx.update(|cx| cx.set_global(KeepIn(home.path().to_path_buf())));
+    let (_view, cx) = setup_phone(cx, State::Streaming);
+    cx.cx.update(|cx| cx.shutdown());
+    // Written before the app is gone, not by a task that would never run.
+    assert_eq!(kept(home.path()), 1);
 }
 
 #[gpui::test]

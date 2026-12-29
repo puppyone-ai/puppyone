@@ -42,6 +42,9 @@ use std::{
     cell::{Cell, RefCell},
     time::{Duration, Instant},
 };
+#[cfg(test)]
+pub(crate) use stills::KeepIn;
+pub(crate) use stills::Stills;
 pub use ui::ScreenState;
 use ui::{
     glyph,
@@ -254,7 +257,7 @@ impl MachineScreen {
         let computers = computer_mode::global(&preferences, cx);
         cx.observe(&computers, |s, _, cx| s.refresh_local(cx))
             .detach();
-        let stills = stills::Stills::new(cx);
+        let stills = stills::Stills::new("screen-stills", cx);
 
         let mut screen = Self {
             presentation: Presentation::Workspace,
@@ -1263,8 +1266,10 @@ impl MachineScreen {
         // Twice the widest place it is shown in, on a dense display.
         if let Some(still) = surface.still(640) {
             let at_ms = crate::clock::now_ms();
-            self.stills
-                .save(&key, &still, at_ms, self.display_id.clone());
+            if let Some(device) = stills::parts(&key) {
+                self.stills
+                    .save(device, &still, at_ms, self.display_id.clone());
+            }
             if let Some(Seen::Frame { surface, .. }) = self.seen.insert(
                 key,
                 Seen::Frame {
@@ -1280,7 +1285,9 @@ impl MachineScreen {
     }
 
     fn forget(&mut self, key: &po_client::application::computers::ConnectionTarget, cx: &mut App) {
-        self.stills.remove(key);
+        if let Some(device) = stills::parts(key) {
+            self.stills.remove(device);
+        }
         self.drop_still(key, cx);
     }
 
