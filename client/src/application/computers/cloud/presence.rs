@@ -1,6 +1,6 @@
 //! Derive a compact device summary. Never treat a screenshot, a draft,
 //! a remembered connection or an unfinished chat as proof of reachability.
-use super::{Computer, ComputerState, ComputeStatus};
+use super::{ComputeStatus, Computer, ComputerState};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceState {
@@ -62,18 +62,23 @@ impl Presence {
         }
     }
 
-
     /// Do not expose billing details from a different space or stale login.
     pub fn refusal(code: &str, billing: bool) -> Self {
         match code {
             "workspace-hours-exhausted" if billing => Self::Hours,
             "workspace-plan-required" if billing => Self::Plan,
             "workspace-billing-pending" if billing => Self::BillingCheck,
-            "workspace-billing-conflict" | "workspace-billing-unavailable" if billing => Self::BillingProblem,
-            "workspace-hours-exhausted" | "workspace-plan-required" |
-            "workspace-billing-pending" | "workspace-billing-conflict" |
-            "workspace-billing-unavailable" => Self::Restricted,
-            "workspace-access-denied" | "project-access-denied" | "project-sign-in-required" => Self::Denied,
+            "workspace-billing-conflict" | "workspace-billing-unavailable" if billing => {
+                Self::BillingProblem
+            }
+            "workspace-hours-exhausted"
+            | "workspace-plan-required"
+            | "workspace-billing-pending"
+            | "workspace-billing-conflict"
+            | "workspace-billing-unavailable" => Self::Restricted,
+            "workspace-access-denied" | "project-access-denied" | "project-sign-in-required" => {
+                Self::Denied
+            }
             "workspace-recovery-required" => Self::Recovery,
             _ => Self::Failed,
         }
@@ -97,15 +102,27 @@ pub fn resolve_presence(
     let state = agent.map(|a| &a.state);
     let reached = matches!(state, Some(ComputerState::Reached(_)));
     let observed = match state {
-        Some(ComputerState::Observed(row)) if !agent.is_some_and(Computer::observation_stale) => Some(row),
+        Some(ComputerState::Observed(row)) if !agent.is_some_and(Computer::observation_stale) => {
+            Some(row)
+        }
         _ => None,
     };
     match workspace {
         WorkspaceState::Live => {
-            return if observed.is_some_and(|r| matches!(r.power, ComputeStatus::Asleep | ComputeStatus::Retained | ComputeStatus::NotCreated)
-                && r.host_instance.as_ref().is_some_and(|host| Some(host) != r.instance.as_ref()))
-                || matches!(state, Some(ComputerState::Failed(_)))
-            { Partial } else { Online };
+            return if observed.is_some_and(|r| {
+                matches!(
+                    r.power,
+                    ComputeStatus::Asleep | ComputeStatus::Retained | ComputeStatus::NotCreated
+                ) && r
+                    .host_instance
+                    .as_ref()
+                    .is_some_and(|host| Some(host) != r.instance.as_ref())
+            }) || matches!(state, Some(ComputerState::Failed(_)))
+            {
+                Partial
+            } else {
+                Online
+            };
         }
         WorkspaceState::Failed(_) if reached => return Partial,
         WorkspaceState::Failed(code) => return Presence::refusal(code, billing),
@@ -115,9 +132,15 @@ pub fn resolve_presence(
     match state {
         Some(ComputerState::Reached(_)) => Online,
         Some(ComputerState::Observed(_)) => {
-            let Some(row) = observed else { return registered };
+            let Some(row) = observed else {
+                return registered;
+            };
             if row.power == ComputeStatus::Running {
-                return if registered == Online { Online } else { Running };
+                return if registered == Online {
+                    Online
+                } else {
+                    Running
+                };
             }
             if let Some(reason) = row.failure {
                 if reason.code == "workspace-open-failed" && reason.reason.is_none() {
@@ -135,7 +158,8 @@ pub fn resolve_presence(
                 ComputeStatus::Unknown => Unknown,
             }
         }
-        Some(ComputerState::Failed(_)) => agent.and_then(|a| a.refusal)
+        Some(ComputerState::Failed(_)) => agent
+            .and_then(|a| a.refusal)
             .map_or(Failed, |f| Presence::refusal(f.code, billing)),
         // A shared Agent job is not another window's file connection.
         Some(ComputerState::Checking) if registered == Unknown => Checking,

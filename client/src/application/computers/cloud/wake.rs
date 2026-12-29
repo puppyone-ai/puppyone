@@ -66,11 +66,14 @@ impl WakeError {
 
 fn refusal_message(code: &str) -> Option<String> {
     match code {
-        "workspace-hours-exhausted" | "workspace-plan-required" |
-        "workspace-billing-pending" | "workspace-billing-conflict" |
-        "workspace-billing-unavailable" | "workspace-access-denied" |
-        "workspace-start-timeout" | "workspace-recovery-required" =>
-            Some(t(&format!("cloud.message.{code}")).to_owned()),
+        "workspace-hours-exhausted"
+        | "workspace-plan-required"
+        | "workspace-billing-pending"
+        | "workspace-billing-conflict"
+        | "workspace-billing-unavailable"
+        | "workspace-access-denied"
+        | "workspace-start-timeout"
+        | "workspace-recovery-required" => Some(t(&format!("cloud.message.{code}")).to_owned()),
         _ => None,
     }
 }

@@ -37,7 +37,7 @@ mod status;
 mod wake;
 
 pub use agents::{
-    Access, Computer, ComputerAgents, ComputerState, Done, Job, Readiness, SignIn, Step,
+    Access, Computer, ComputerAgents, ComputerState, Done, Job, Observe, Readiness, SignIn, Step,
 };
 pub use catalog::{
     account_name, agent_icon_key, agent_label, built_in_agent, cloud_agent, cloud_agents,

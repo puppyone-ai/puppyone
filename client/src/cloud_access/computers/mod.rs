@@ -257,8 +257,18 @@ impl Client {
             body: None,
             idempotency_key: None,
         })?;
-        let env: PersonalAgentEnvelope = services::decode(value, "personal agent status")?;
-        if env.personal_agent.as_ref().and_then(|w| w.project_id.as_deref()).is_some_and(|id| id != project_id) {
+        let value = services::unwrap(value);
+        if value.get("personal_agent").is_none() {
+            return Err(Error::Invalid("personal agent status"));
+        }
+        let env: PersonalAgentEnvelope =
+            serde_json::from_value(value).map_err(|_| Error::Invalid("personal agent status"))?;
+        if env
+            .personal_agent
+            .as_ref()
+            .and_then(|w| w.project_id.as_deref())
+            .is_some_and(|id| id != project_id)
+        {
             return Err(Error::Invalid("personal agent project"));
         }
         Ok(env.personal_agent)

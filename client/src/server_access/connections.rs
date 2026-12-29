@@ -501,7 +501,7 @@ impl ServerConnections {
                     && entry.scope.access.allows(Capability::Agent)
                     && !entry.access.is_closed()
                     && slot.latest.lock().unwrap().as_ref() == Some(&entry.scope))
-                    .then(|| (slot.clone(), entry.scope.clone(), entry.access.clone()))
+                .then(|| (slot.clone(), entry.scope.clone(), entry.access.clone()))
             });
             let found = matching.next()?;
             if matching.next().is_some() {
@@ -510,7 +510,12 @@ impl ServerConnections {
             found
         };
         let session = self.while_active(access.agent_session()).await.ok()?;
-        let active = self.slots.lock().unwrap().values().any(|s| Arc::ptr_eq(s, &slot));
+        let active = self
+            .slots
+            .lock()
+            .unwrap()
+            .values()
+            .any(|s| Arc::ptr_eq(s, &slot));
         (active && slot.latest.lock().unwrap().as_ref() == Some(&scope)).then_some(session)
     }
 

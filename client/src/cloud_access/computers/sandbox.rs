@@ -340,10 +340,17 @@ pub(crate) fn update_project_sandbox(
 }
 
 fn map_connect_error(error: auth::Error) -> ScreenConnectError {
+    if matches!(
+        error,
+        auth::Error::Service(409, auth::ServiceCode::NotRunning)
+            | auth::Error::Response(409, Some("workbench_not_running"), _)
+    ) {
+        return ScreenConnectError::Asleep;
+    }
     match map_sandbox_error(error) {
         SandboxError::HoursExhausted => ScreenConnectError::HoursExhausted,
         SandboxError::PlanRequired => ScreenConnectError::PlanRequired,
-        SandboxError::Busy => ScreenConnectError::Asleep,
+        SandboxError::Busy => ScreenConnectError::Failed,
         SandboxError::Failed => ScreenConnectError::Failed,
     }
 }
