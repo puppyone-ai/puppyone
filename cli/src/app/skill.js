@@ -45,6 +45,11 @@ export async function renderGuide(versionNumber = cliVersion, native = readNativ
   return [
     `[puppyone:skill] ${SKILL_NAME} usage guide v${versionNumber}`,
     remote,
+    ...(!native?.body ? [
+      "Phones are host resources. This CLI has no verified phone directory. " +
+      "Phone actions require Computer Use on the owning host, through iPhone Mirroring " +
+      "on its Mac or the mirrored Android screen. Stop here. Never use shell input.",
+    ] : []),
     `# npm CLI v${versionNumber} · File preview`,
     preview,
     `[puppyone:skill] end of guide v${versionNumber}`,

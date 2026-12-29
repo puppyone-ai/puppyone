@@ -9,6 +9,15 @@ fn guide_is_complete_and_examples_use_the_native_parser() {
     assert!(body.starts_with("[puppyone:skill] usage guide vtest.3\n"));
     assert!(body.ends_with("[puppyone:skill] end of guide vtest.3\n"));
     assert_eq!(body.matches("[puppyone:skill]").count(), 2);
+    let expected = if po_client::server_access::AVAILABLE {
+        GUIDE
+    } else {
+        CHAT_ONLY
+    };
+    assert!(body.contains(expected));
+    for route in ["Computer Use", "iPhone Mirroring", "Android"] {
+        assert!(ENTRY.contains(route) && body.contains(route));
+    }
     for args in [
         vec!["version", "--json"],
         vec!["account", "login"],
@@ -79,4 +88,18 @@ fn automatic_install_does_not_follow_a_linked_skill_root() {
             .starts_with("skipped")
     );
     assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
+}
+
+#[test]
+fn matching_receipt_alone_cannot_claim_a_custom_phone_skill() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().join(".agents");
+    let dir = base.join("skills/puppyone");
+    register(&base, Mode::Install).unwrap();
+    let mut custom = ENTRY.as_bytes().to_vec();
+    custom[0] = b'#';
+    fs::write(dir.join("SKILL.md"), &custom).unwrap();
+    fs::write(dir.join(OWNER), digest(&custom)).unwrap();
+    register(&base, Mode::Uninstall).unwrap();
+    assert_eq!(fs::read(dir.join("SKILL.md")).unwrap(), custom);
 }

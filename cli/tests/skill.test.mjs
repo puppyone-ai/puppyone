@@ -37,9 +37,14 @@ async function skill(argv, options = {}) {
   assert.match(description, /another computer or device/);
   assert.match(description, /my Mac at home/);
   assert.match(description, /authorization requirements/);
-  assert.match(frontmatter, /^  version: "1.0.0"$/m, "entry and CLI have independent lifecycles");
+  assert.match(frontmatter, /^  version: "1.1.0"$/m, "entry and CLI have independent lifecycles");
   assert.match(frontmatter, /^  bootstrap: true$/m);
-  // The entry Skill only sends the Agent to the guide that matches the installed CLI.
+  // Agent discovery and the live CLI guide must agree on the phone route.
+  for (const text of [entry, read("native/guide.md")]) {
+    for (const term of ["puppyone ls --json", "Computer Use", "iPhone Mirroring", "Android"]) {
+      assert.ok(text.includes(term), "missing phone routing information: " + term);
+    }
+  }
   assert.match(entry, /```bash\npuppyone skill\n```/);
   assert.match(entry, /\[puppyone:skill\] end of guide/);
 
@@ -85,6 +90,15 @@ async function skill(argv, options = {}) {
   for (const exitCode of ["0", "1", "2", "3", "4"]) {
     assert.match(guide, new RegExp(`^\\| \`${exitCode}\` \\|`, "m"), `the guide explains exit code ${exitCode}`);
   }
+
+  for (const missing of [null, { legacy: true }]) {
+    const fallback = await renderGuide(version, missing);
+    assert.match(fallback, /no verified phone directory/);
+    assert.match(fallback, /Computer Use.*iPhone Mirroring.*Android/);
+  }
+  const combined = await renderGuide(version, { version, body: read("native/guide.md") });
+  assert.ok(combined.includes(read("native/guide.md")));
+  assert.ok(!combined.includes("no verified phone directory"));
 
   const printed = await skill([], { nativeGuide: () => null });
   assert.equal(printed.code, 0);

@@ -12,6 +12,10 @@ Only an active Chat selection can grant access. In that session, run
 `puppyone ls --json` and use the exact selected alias. If unavailable, stop.
 Example for a confirmed selection with an assigned project:
 `puppyone '@Studio' execute 'git status --short'`.
+Phones are host resources. This Chat selection supplies no phone directory
+or control grant. Phone actions require Computer Use on the owning host,
+with iPhone Mirroring on the host Mac or the mirrored Android screen.
+Stop if unavailable. Never control a phone through the shell.
 Never sign in, change scope, substitute a machine, or retry an unknown outcome.
 ";
 const ENTRY: &str = include_str!("../skills/puppyone/SKILL.md");
@@ -97,11 +101,11 @@ fn metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
     }
 }
 
-fn digest() -> String {
+fn digest(entry: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!(
         "puppyone-native-v1\n{:x}\n",
-        Sha256::digest([ENTRY, SETUP].join("\0"))
+        Sha256::digest([entry, b"\0", SETUP.as_bytes()].concat())
     )
 }
 
@@ -113,11 +117,23 @@ fn unchanged(target: &Path) -> io::Result<bool> {
     {
         return Ok(false);
     }
-    for (name, body) in [
-        (OWNER, digest().as_str()),
-        ("SKILL.md", ENTRY),
-        ("references/setup.md", SETUP),
-    ] {
+    // The 1.0.0 bootstrap also loads the current guide. Keep it in place
+    // and permit uninstall only for the exact original files and receipt.
+    const V1_ENTRY_BYTES: u64 = 1798;
+    const V1_RECEIPT: &str =
+        "puppyone-native-v1\n141e37aed3c31343cd83dbeb34eeba5a01fe5ee8d252eec1c547a76d60e71177\n";
+    let entry = target.join("SKILL.md");
+    if !metadata(&entry)?.is_some_and(|m| {
+        ordinary(&m) && m.is_file() && (m.len() == ENTRY.len() as u64 || m.len() == V1_ENTRY_BYTES)
+    }) {
+        return Ok(false);
+    }
+    let body = fs::read(entry)?;
+    let receipt = digest(&body);
+    if body != ENTRY.as_bytes() && receipt != V1_RECEIPT {
+        return Ok(false);
+    }
+    for (name, body) in [(OWNER, receipt.as_str()), ("references/setup.md", SETUP)] {
         let path = target.join(name);
         if !metadata(&path)?
             .is_some_and(|m| ordinary(&m) && m.is_file() && m.len() == body.len() as u64)
@@ -173,7 +189,7 @@ fn register(base: &Path, mode: Mode) -> io::Result<&'static str> {
         fs::create_dir(&target)?;
         fs::create_dir(target.join("references"))?;
         fs::File::create_new(target.join("references/setup.md"))?.write_all(SETUP.as_bytes())?;
-        fs::File::create_new(target.join(OWNER))?.write_all(digest().as_bytes())?;
+        fs::File::create_new(target.join(OWNER))?.write_all(digest(ENTRY.as_bytes()).as_bytes())?;
         let mut entry = tempfile::NamedTempFile::new_in(&target)?;
         entry.write_all(ENTRY.as_bytes())?;
         entry
