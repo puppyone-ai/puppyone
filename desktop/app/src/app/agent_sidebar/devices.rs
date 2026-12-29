@@ -26,6 +26,11 @@ impl AgentSidebar {
             .sidebar_computers
     }
 
+    /// How the page with every device looks on the right side.
+    pub(in crate::app) fn device_wall(&self, cx: &App) -> crate::features::settings::DeviceWall {
+        self.preferences.read(cx).state.experimental.device_wall
+    }
+
     pub(in crate::app) fn browsing_device(&self, generation: u64) -> bool {
         self.devices.browsing_generation == Some(generation)
     }

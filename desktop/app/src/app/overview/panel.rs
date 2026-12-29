@@ -6,6 +6,7 @@
 //! Two levels start with all of them and go inside one.
 use super::device_wall::phone_picture;
 use super::grid::activate;
+use super::wall::WallGrid;
 use super::*;
 use crate::{
     app::right_sidebar::{Look, PanelHeader, collapse_button, panel_button, panel_tab},
@@ -16,9 +17,8 @@ use crate::{
     ui::components::{Button, ButtonVariant, MenuItem, MenuVariant, PopoverMenu},
 };
 use gpui_kit::component::Sizable as _;
-use std::time::Instant;
 
-/// A row or a wall of small devices.
+/// Rows of small devices.
 #[derive(Clone, Copy)]
 struct Tiles {
     columns: usize,
@@ -38,17 +38,6 @@ impl Tiles {
             _ => 2,
         };
         let gap = if columns > 2 && !wide { 10. } else { 16. };
-        Self::fit(columns, room, gap)
-    }
-
-    /// Reserve the same tracks while computers are still being discovered.
-    /// A new column needs a little spare room. Keep it until it no longer fits.
-    fn wall(room: f32, previous: usize) -> Self {
-        const MIN_CARD: f32 = 132.;
-        const BUFFER: f32 = 10.;
-        let gap = visuals::spacing().panel;
-        let fit = |space: f32| ((space + gap) / (MIN_CARD + gap)).floor() as usize;
-        let columns = fit(room - BUFFER).max(previous.min(fit(room))).max(1);
         Self::fit(columns, room, gap)
     }
 
@@ -88,71 +77,6 @@ impl Tiles {
                     .children(cards.by_ref().take(self.columns))
                     .into_any_element(),
             );
-        }
-    }
-}
-
-/// Interpolate the actual buttons, so their hit areas and measured pictures
-/// stay together. Only a change of tracks starts a transition, never each
-/// pixel of a drag. Reversing starts at the last frame on screen.
-#[derive(Default)]
-pub(super) struct WallGrid {
-    columns: usize,
-    displayed: Vec<Rect>,
-    transition: Option<(Instant, Vec<Rect>)>,
-}
-
-impl WallGrid {
-    fn layout(
-        &mut self,
-        room: f32,
-        computers: usize,
-        phone: bool,
-        add: bool,
-        window: &Window,
-        cx: &App,
-    ) {
-        let tiles = Tiles::wall(room, self.columns);
-        let count = computers + usize::from(phone) + usize::from(add);
-        let now = cx.background_executor().now();
-        if cx.reduce_motion() || self.displayed.len() != count {
-            self.transition = None;
-        } else if self.columns != tiles.columns {
-            self.transition = Some((now, std::mem::take(&mut self.displayed)));
-        }
-        self.columns = tiles.columns;
-        let progress = self.transition.as_ref().map_or(1., |(start, _)| {
-            now.saturating_duration_since(*start).as_secs_f32() / 0.18
-        });
-        if progress >= 1. {
-            self.transition = None;
-        } else {
-            window.request_animation_frame();
-        }
-
-        let space = visuals::spacing();
-        let height = (tiles.width / ASPECT).round() + space.tight + visuals::lines().heading;
-        // The phone begins a fresh row. Add device takes the next free cell.
-        let extra = if phone {
-            computers.next_multiple_of(self.columns)
-        } else {
-            computers
-        };
-        self.displayed.clear();
-        for i in 0..count {
-            let slot = if i < computers {
-                i
-            } else {
-                extra + i - computers
-            };
-            let x = (slot % self.columns) as f32 * (tiles.width + tiles.gap);
-            let y = (slot / self.columns) as f32 * (height + space.panel);
-            let target = Rect::new(x, y, tiles.width, height);
-            let rect = match &self.transition {
-                Some((_, from)) => motion::interpolate(from[i], target, progress),
-                None => target,
-            };
-            self.displayed.push(rect);
         }
     }
 }
@@ -535,47 +459,6 @@ impl Scene<'_> {
                 )
                 .children(tiles.lay(cards, phone, add)),
         )
-    }
-
-    fn wall(
-        &mut self,
-        computers: &[Computer],
-        phone: bool,
-        room: f32,
-        window: &Window,
-        cx: &Context<Shell>,
-    ) -> Stateful<Div> {
-        let space = visuals::spacing();
-        let add = self.sidebar.read(cx).supports_local_phone(cx);
-        let grid = &mut self.agent.overview.wall_grid;
-        grid.layout(room, computers.len(), phone, add, window, cx);
-        let cells = &self.agent.overview.wall_grid.displayed;
-        let height = cells.iter().map(|r| r.bottom()).fold(0., f32::max);
-        let cards = cells.iter().enumerate().map(|(i, &rect)| {
-            let card = match computers.get(i) {
-                Some(m) => self.computer_tile(m, rect.w, cx),
-                None if phone && i == computers.len() => self.phone_tile(rect.w, cx),
-                None => self.add_device_tile(rect.w, cx),
-            };
-            at(rect).child(card)
-        });
-        v_flex()
-            .id("computers-panel-wall")
-            .debug_selector(|| "computers-panel-wall".into())
-            .flex_1()
-            .min_h_0()
-            .track_scroll(&self.agent.overview.panel_scroll)
-            .overflow_y_scroll()
-            .items_center()
-            .py(px(space.group))
-            .child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .w(px(room))
-                    .h(px(height))
-                    .children(cards),
-            )
     }
 
     fn computer_tile(&self, m: &Computer, width: f32, cx: &Context<Shell>) -> AnyElement {

@@ -13,6 +13,7 @@ mod component_tests;
 mod input;
 mod previews;
 mod session;
+mod stills;
 mod ui;
 
 use crate::platform::{screen::WEBRTC_LABEL, views::screen::ScreenSurface};
@@ -113,8 +114,10 @@ pub struct MachineScreen {
     personal: Option<(String, Binding)>,
     /// What this window last saw of other machines: a small still (never This
     /// Mac's, never after the person switched it off) or that it has no screen.
-    /// Memory only; the overview never connects to refresh it.
+    /// The overview never connects to refresh it.
     seen: std::collections::HashMap<po_client::application::computers::ConnectionTarget, Seen>,
+    /// The same stills on disk, for the next launch.
+    stills: stills::Stills,
     display_id: Option<String>,
     previews: previews::Previews,
     capabilities: Option<po_client::application::screen::ScreenCapabilities>,
@@ -230,6 +233,7 @@ impl MachineScreen {
                 stop.cancel();
             }
             if let Some(old) = s.surface.take() {
+                s.remember_frame(&old, cx);
                 old.drop_gpu_resources(cx);
             }
             for (_, seen) in s.seen.drain() {
@@ -239,11 +243,20 @@ impl MachineScreen {
             }
         })
         .detach();
+        cx.on_app_quit(|s, cx| {
+            if let Some(live) = s.surface.clone() {
+                s.remember_frame(&live, cx);
+            }
+            s.stills.finish();
+            async {}
+        })
+        .detach();
         let computers = computer_mode::global(&preferences, cx);
         cx.observe(&computers, |s, _, cx| s.refresh_local(cx))
             .detach();
+        let stills = stills::Stills::new(cx);
 
-        Self {
+        let mut screen = Self {
             presentation: Presentation::Workspace,
             drawer_skin: None,
             preferences,
@@ -252,6 +265,7 @@ impl MachineScreen {
             lab_screens: Default::default(),
             personal: None,
             seen: Default::default(),
+            stills,
             display_id: None,
             previews: Default::default(),
             capabilities: None,
@@ -297,7 +311,9 @@ impl MachineScreen {
             led_epoch: Instant::now(),
             viewport_bounds: None,
             input: InputState::default(),
-        }
+        };
+        screen.restore_stills(cx);
+        screen
     }
 
     pub fn is_shown(&self, cx: &App) -> bool {
@@ -1052,6 +1068,7 @@ impl MachineScreen {
                 surface.drop_gpu_resources(cx);
             }
         }
+        self.restore_stills(cx);
         cx.notify();
     }
 
@@ -1243,8 +1260,11 @@ impl MachineScreen {
         {
             return;
         }
-        if let Some(still) = surface.still(480) {
+        // Twice the widest place it is shown in, on a dense display.
+        if let Some(still) = surface.still(640) {
             let at_ms = crate::clock::now_ms();
+            self.stills
+                .save(&key, &still, at_ms, self.display_id.clone());
             if let Some(Seen::Frame { surface, .. }) = self.seen.insert(
                 key,
                 Seen::Frame {
@@ -1260,6 +1280,15 @@ impl MachineScreen {
     }
 
     fn forget(&mut self, key: &po_client::application::computers::ConnectionTarget, cx: &mut App) {
+        self.stills.remove(key);
+        self.drop_still(key, cx);
+    }
+
+    fn drop_still(
+        &mut self,
+        key: &po_client::application::computers::ConnectionTarget,
+        cx: &mut App,
+    ) {
         if let Some(Seen::Frame { surface, .. }) = self.seen.remove(key) {
             surface.drop_gpu_resources(cx);
         }
@@ -1352,6 +1381,43 @@ impl MachineScreen {
             ),
             Some(Seen::NoScreen) => Glance::NoScreen,
             _ => Glance::Off,
+        }
+    }
+
+    /// The newest picture this window has of `target`, and when it was seen
+    /// (`None` while it is live). It fills its place and is cut, not framed.
+    /// `faded` leaves out the colour, for a computer that cannot be reached.
+    pub(crate) fn last_picture(
+        &self,
+        target: &po_client::application::computers::ConnectionTarget,
+        radius: f32,
+        faded: bool,
+        cx: &App,
+    ) -> Option<(Canvas<()>, Option<i64>)> {
+        #[cfg(feature = "dev-capture")]
+        if let Some(surface) = self.lab_screens.get(target) {
+            return Some((surface.paint_filling(radius, faded), None));
+        }
+        if self.bound_machine().as_ref() == Some(target) {
+            if self.display_sleeping {
+                return None;
+            }
+            if self.live(cx)
+                && let Some(surface) = &self.surface
+            {
+                return Some((surface.paint_filling(radius, faded), None));
+            }
+        }
+        match self.seen.get(target)? {
+            Seen::Frame {
+                surface,
+                at_ms,
+                binding,
+                ..
+            } if crate::features::cloud::account::binding_is_current(cx, binding) => {
+                Some((surface.paint_filling(radius, faded), Some(*at_ms)))
+            }
+            _ => None,
         }
     }
 
@@ -1751,6 +1817,30 @@ impl MachineScreen {
             self.lab_screens.insert(target, surface);
         }
         cx.notify();
+    }
+
+    /// The picture kept of `target` from three hours ago.
+    #[cfg(any(test, feature = "dev-capture"))]
+    pub fn lab_last(
+        &mut self,
+        target: po_client::application::computers::ConnectionTarget,
+        png: &[u8],
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((_, binding)) = crate::features::cloud::account::broker_and_binding(cx)
+            && let Some(surface) = ScreenSurface::from_png(png)
+        {
+            self.seen.insert(
+                target,
+                Seen::Frame {
+                    surface,
+                    at_ms: crate::clock::now_ms() - 3 * 60 * 60 * 1_000,
+                    binding,
+                    display_id: None,
+                },
+            );
+            cx.notify();
+        }
     }
 
     #[cfg(feature = "dev-capture")]

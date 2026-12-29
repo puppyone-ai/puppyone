@@ -19,6 +19,39 @@ pub(crate) fn phone_shaped(frame: &Frame) -> bool {
     match *frame {}
 }
 
+/// A small copy of a frame, cut to the phone's own screen, for the page with
+/// every device while nothing is mirrored. A setup window has none.
+pub(crate) fn still(frame: &Frame) -> Option<super::screen::ScreenSurface> {
+    #[cfg(target_os = "macos")]
+    {
+        const WIDTH: u32 = 360;
+        let area = frame.aperture;
+        if !area.phone_shape {
+            return None;
+        }
+        let (w, h, bgra) =
+            crate::platform::videotoolbox::pixel_buffer_to_pixels(&frame.pixels, true)?;
+        let whole = image::RgbaImage::from_raw(w, h, bgra)?;
+        let phone = image::imageops::crop_imm(
+            &whole,
+            area.left as u32,
+            area.top as u32,
+            area.width as u32,
+            area.height as u32,
+        )
+        .to_image();
+        let height = (WIDTH as u64 * phone.height() as u64 / phone.width().max(1) as u64) as u32;
+        let small = image::imageops::thumbnail(&phone, WIDTH, height.max(1));
+        super::screen::ScreenSurface::from_bgra_frame(crate::platform::screen::ScreenFrame {
+            width: small.width(),
+            height: small.height(),
+            bgra: small.into_raw(),
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    match *frame {}
+}
+
 /// Use the visible screen proportions so the controls stay beside the image
 /// even when the drawer is much wider than the phone.
 pub(crate) fn aspect_ratio(frame: &Frame) -> f32 {

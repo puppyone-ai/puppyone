@@ -39,7 +39,14 @@ impl Scene<'_> {
     }
 
     /// Why a computer has nothing to show, when that is worth a word.
-    fn state_words(m: &Computer, view: &GlassView) -> Option<&'static str> {
+    pub(super) fn state_words(m: &Computer, view: &GlassView) -> Option<&'static str> {
+        // A picture kept from before does not wake it.
+        if let Some(away) = m.away
+            && !(m.offline || m.creating || m.connecting)
+            && !matches!(view, GlassView::Picture(_))
+        {
+            return Some(away);
+        }
         match view {
             GlassView::Says { text, .. }
                 if m.offline
@@ -440,7 +447,7 @@ impl Scene<'_> {
 }
 
 /// A shared screen silhouette, regardless of the device behind it.
-fn device_plate(color: Rgba) -> Div {
+pub(super) fn device_plate(color: Rgba) -> Div {
     let base = theme::screen_bezel_surface();
     v_flex()
         .size_full()

@@ -561,6 +561,12 @@ impl SettingsWorkspaceSurface {
         }
         self.follow_space(cx);
     }
+    /// Appearance with its last part, Advanced, unfolded.
+    #[cfg(feature = "dev-capture")]
+    pub fn lab_advanced(&mut self, cx: &mut Context<Self>) {
+        self.style_tools_expanded = true;
+        cx.notify();
+    }
     #[cfg(feature = "dev-capture")]
     pub fn lab_computers(&mut self, case: &str, peer: &str, cx: &mut Context<Self>) {
         use super::main::AccessPage;

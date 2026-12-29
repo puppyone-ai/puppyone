@@ -476,6 +476,7 @@ fn experimental_settings(v: &Value) -> (Experimental, bool) {
     let experimental = Experimental {
         sidebar_computers: false,
         computers_panel: Default::default(),
+        device_wall: Default::default(),
         hide_sidebar_session_icons: false,
         iphone_mirroring: false,
         always_show_onboarding_coachmarks: on("enableAlwaysShowOnboardingCoachmarks"),

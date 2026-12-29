@@ -412,6 +412,21 @@ impl RightSidebar {
         self.context_drawer.read(cx).phone_view()
     }
 
+    /// What the phone last showed here, and when.
+    pub(in crate::app) fn phone_last<'a>(
+        &self,
+        cx: &'a App,
+    ) -> Option<&'a (crate::platform::views::screen::ScreenSurface, i64)> {
+        self.context_drawer.read(cx).phone_last()
+    }
+
+    #[cfg(any(test, feature = "dev-capture"))]
+    pub(in crate::app) fn lab_phone(&mut self, picture: Option<&[u8]>, cx: &mut Context<Self>) {
+        self.context_drawer
+            .update(cx, |d, cx| d.lab_phone(picture, cx));
+        cx.notify();
+    }
+
     pub(in crate::app) fn disconnect_phone(&mut self, cx: &mut Context<Self>) {
         self.context_drawer.update(cx, |d, cx| {
             let added = d.has_phone(cx);

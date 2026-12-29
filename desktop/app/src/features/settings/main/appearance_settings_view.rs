@@ -1,7 +1,7 @@
 //! Appearance follows the other settings lists. Each chooser uses the existing
 //! dialog stack, while Creative Mode opens the standalone editor.
 use super::super::{
-    preference_types::{ComputersPanel, ThemeMode, WorkspaceView},
+    preference_types::{ComputersPanel, DeviceWall, ThemeMode, WorkspaceView},
     settings_workspace_surface::{SettingsEvent, SettingsWorkspaceSurface},
 };
 use super::Page;
@@ -187,6 +187,11 @@ impl SettingsWorkspaceSurface {
                                 self.computers_panel_row(state.experimental.computers_panel)
                             }),
                         )
+                        .children(
+                            (state.experimental.sidebar_computers
+                                && state.experimental.computers_panel == ComputersPanel::TwoLevels)
+                                .then(|| self.device_wall_row(state.experimental.device_wall)),
+                        )
                         .children(default_style.then(|| {
                             self.appearance_switch(
                                 "hideSidebarSessionIcons",
@@ -240,6 +245,28 @@ impl SettingsWorkspaceSurface {
         });
         SettingRow::new(tr("settings.experimental.computersPanel.title"))
             .control(SegmentedControl::new("computers-panel").segments(segments))
+    }
+
+    /// Only two levels have a page with every device.
+    fn device_wall_row(&self, current: DeviceWall) -> SettingRow {
+        let segments = [
+            (DeviceWall::Pictures, "pictures"),
+            (DeviceWall::Rows, "rows"),
+            (DeviceWall::Overlay, "overlay"),
+        ]
+        .map(|(choice, key)| {
+            let prefs = self.preferences.clone();
+            Segment::new(tr(&format!("settings.experimental.deviceWall.{key}")))
+                .selector(format!("device-wall-{key}"))
+                .selected(current == choice)
+                .on_select(move |_, cx| {
+                    prefs.update(cx, |p, cx| {
+                        p.change(|p| p.experimental.device_wall = choice, cx)
+                    })
+                })
+        });
+        SettingRow::new(tr("settings.experimental.deviceWall.title"))
+            .control(SegmentedControl::new("device-wall").segments(segments))
     }
 
     /// One button, including the illustration and trailing action. The existing

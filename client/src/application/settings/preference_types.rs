@@ -242,6 +242,19 @@ pub enum ComputersPanel {
     TwoLevels,
 }
 
+/// How the page with every device looks on the right side (`ComputersPanel::TwoLevels`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceWall {
+    /// Columns of large pictures with the words below them.
+    #[default]
+    Pictures,
+    /// One device per row, its last chats beside the picture.
+    Rows,
+    /// The words are on the picture.
+    Overlay,
+}
+
 /// `ExperimentalSettings` backed by native consumers (`project_switcher_rail`
 /// keeps its earlier top-level field for stored-preference compatibility).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -251,6 +264,8 @@ pub struct Experimental {
     pub sidebar_computers: bool,
     /// Only used together with `sidebar_computers`.
     pub computers_panel: ComputersPanel,
+    /// Only used together with `ComputersPanel::TwoLevels`.
+    pub device_wall: DeviceWall,
     /// Hide chat and terminal icons across the Default style's sidebar layouts.
     pub hide_sidebar_session_icons: bool,
     /// Opt in to local iPhone Mirroring and its startup permission check.
@@ -310,6 +325,7 @@ impl Default for Experimental {
         Self {
             sidebar_computers: false,
             computers_panel: ComputersPanel::OnePage,
+            device_wall: DeviceWall::Pictures,
             hide_sidebar_session_icons: false,
             iphone_mirroring: false,
             always_show_onboarding_coachmarks: false,

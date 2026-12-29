@@ -53,6 +53,14 @@ impl DevicePresence {
         Some(directory.reachable(device, cx))
     }
 
+    /// A previous still is never evidence of current availability.
+    pub(super) fn away(self) -> Option<&'static str> {
+        use Presence::*;
+        matches!(self.0, Asleep | Paused | Failed | NotCreated | Recovery | Restricted
+            | Hours | Plan | BillingCheck | BillingProblem | Denied | Pausing)
+            .then(|| self.key())
+    }
+
     pub(in crate::app) fn key(self) -> &'static str {
         self.0.label_key()
     }

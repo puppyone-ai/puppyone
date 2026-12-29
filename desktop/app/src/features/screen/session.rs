@@ -20,6 +20,14 @@ use po_client::{
 };
 use std::time::{Duration, Instant};
 
+/// Asleep, switched off or in use: nothing was refused.
+fn out_of_reach(failure: ScreenConnectError) -> bool {
+    matches!(
+        failure,
+        ScreenConnectError::Offline | ScreenConnectError::Asleep | ScreenConnectError::Busy
+    )
+}
+
 impl MachineScreen {
     pub(super) fn apply_setting(&mut self, patch: SandboxSettings, cx: &mut Context<Self>) {
         let Some(target) = self.target.clone() else {
@@ -100,7 +108,9 @@ impl MachineScreen {
                         _ => ScreenConnectError::Disabled,
                     };
                 self.teardown_session(cx);
-                self.forget_bound_frame(cx);
+                if !out_of_reach(failure) {
+                    self.forget_bound_frame(cx);
+                }
                 self.capabilities = None;
                 self.failure = Some(failure);
                 self.phase = StreamPhase::Failed;
@@ -179,7 +189,7 @@ impl MachineScreen {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
                                 let was_shown = s.is_shown(cx);
-                                s.teardown_active_handles(cx);
+                                s.teardown_active_handles(false, cx);
                                 s.sandbox.desktop_entitled = Some(false);
                                 s.last_error = Some(
                                     po_client::cloud_access::computers::sandbox::SandboxError::PlanRequired,
@@ -195,7 +205,7 @@ impl MachineScreen {
                     Err(ScreenRejection { reason: ScreenConnectError::Asleep, .. }) => {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
-                                s.teardown_active_handles(cx);
+                                s.teardown_active_handles(true, cx);
                                 s.phase = StreamPhase::Asleep;
                                 s.billing_requested = false;
                                 cx.notify();
@@ -206,7 +216,7 @@ impl MachineScreen {
                     Err(ScreenRejection { reason: error, alternatives }) => {
                         let _ = this.update(cx, |s, cx| {
                             if s.generation == generation {
-                                s.teardown_active_handles(cx);
+                                s.teardown_active_handles(out_of_reach(error), cx);
                                 if !alternatives.is_empty() && s.authorized(cx) {
                                     s.capabilities = Some(po_client::application::screen::ScreenCapabilities {
                                         displays: alternatives,
@@ -369,7 +379,7 @@ impl MachineScreen {
                         return None;
                     }
                     if outcome == Err(TransportError::Auth) || !s.authorized(cx) {
-                        s.teardown_active_handles(cx);
+                        s.teardown_active_handles(false, cx);
                         s.phase = StreamPhase::Failed;
                         cx.notify();
                         return None;
@@ -417,7 +427,7 @@ impl MachineScreen {
 
                 let _ = this.update(cx, |s, cx| {
                     if s.generation == generation {
-                        s.teardown_active_handles(cx);
+                        s.teardown_active_handles(true, cx);
                         s.phase = StreamPhase::Failed;
                         cx.notify();
                     }
@@ -447,8 +457,9 @@ impl MachineScreen {
         let first_frame = self.phase == StreamPhase::Connecting;
         if first_frame {
             self.phase = StreamPhase::Connected;
+            // The file stays until this session leaves a newer picture.
             if let Some(key) = self.bound_machine() {
-                self.forget(&key, cx);
+                self.drop_still(&key, cx);
             }
             crate::platform::diagnostics::note("[cloud-screen] first frame presented", &[]);
         }
@@ -524,15 +535,22 @@ impl MachineScreen {
         cx.notify();
     }
 
-    /// Terminal failures (including permission denial) must not leave even
-    /// the wall thumbnail behind.
-    fn teardown_active_handles(&mut self, cx: &mut Context<Self>) {
+    /// Losing access must not leave even the wall thumbnail behind. With
+    /// `keep`, the computer is only out of reach: what it last showed stays.
+    fn teardown_active_handles(&mut self, keep: bool, cx: &mut Context<Self>) {
         self.previews.enabled = false;
         self.detach_transport(cx);
         if let Some(old) = self.surface.take() {
+            if keep {
+                self.remember_frame(&old, cx);
+            }
             old.drop_gpu_resources(cx);
         }
-        self.forget_bound_frame(cx);
+        if keep {
+            self.last_frame_dims = None;
+        } else {
+            self.forget_bound_frame(cx);
+        }
     }
 
     pub(super) fn teardown_session(&mut self, cx: &mut Context<Self>) {

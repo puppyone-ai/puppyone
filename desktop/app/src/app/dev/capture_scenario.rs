@@ -47,7 +47,8 @@
 //! becomes a recorded conversation), `sidebar-fixture` (the ADE sidebar's
 //! Spaces and cards), `sidebar-computers` (fixed computer rows above
 //! and below a local history), `computers-panel:<step>` (the right side beside
-//! them), `computer-screen:<index>=<png>` (a picture for one of their
+//! them; `pictures`, `rows` and `overlay` are the looks of its page with every
+//! device), `computer-screen:<index>=<png>` (a picture for one of their
 //! screens), `locale:<code>` (the interface language),
 //! `cloud-fixture` (its Cloud Machines),
 //! `cloud-computer:<menu|ready|needs|signing|preparing|nohost|failed>` (a
@@ -1432,6 +1433,7 @@ impl Shell {
                 self.prefs.store.update(cx, |p, cx| {
                     p.change(
                         |p| {
+                            p.experimental.sidebar_computers = true;
                             p.experimental.cloud_workspace = true;
                             p.experimental.cloud_computer_screen = true;
                             p.experimental.iphone_mirroring = true;
@@ -1451,6 +1453,81 @@ impl Shell {
                     cx,
                 )
             }),
+            // How that page looks, and what is on it: a phone, a computer
+            // of another system, or a chat on one of the cloud computers.
+            "pictures" | "rows" | "overlay" => {
+                use crate::features::settings::DeviceWall;
+                let wall = match arg {
+                    "rows" => DeviceWall::Rows,
+                    "overlay" => DeviceWall::Overlay,
+                    _ => DeviceWall::Pictures,
+                };
+                self.prefs.store.update(cx, |p, cx| {
+                    p.change(|p| p.experimental.device_wall = wall, cx)
+                });
+            }
+            "others" => {
+                let device = |n: u8, name: &str, platform: &str, online: bool| {
+                    serde_json::json!({
+                        "id": format!("aaaa0000-0000-4111-8111-00000000000{n}"),
+                        "name": name, "platform": platform, "state": "active",
+                        "online": online, "last_seen_at": "2026-12-26T09:00:00Z"
+                    })
+                };
+                let devices = serde_json::json!({"devices": [
+                    device(1, "This one", "darwin", true),
+                    device(2, "ThinkPad", "windows", true),
+                    device(3, "Studio Mac", "darwin", false)
+                ]});
+                crate::features::computers::global(cx).update(cx, |c, cx| {
+                    c.install_fixture(&devices, "aaaa0000-0000-4111-8111-000000000001", cx);
+                    cx.notify();
+                });
+            }
+            step if step.starts_with("width=") => {
+                let width = step["width=".len()..].parse().ok();
+                self.prefs
+                    .store
+                    .update(cx, |p, cx| p.change(|p| p.ade_drawer_width = width, cx));
+            }
+            step if step.starts_with("phone=") => {
+                let picture = std::fs::read(&step["phone=".len()..]).ok();
+                self.sidebar
+                    .update(cx, |s, cx| s.lab_phone(picture.as_deref(), cx));
+            }
+            step if step.starts_with("last=") => {
+                // <index>|<png>: the picture kept of a computer from before.
+                let Some((index, path)) = step["last=".len()..].split_once('|') else {
+                    return;
+                };
+                let machine = index
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| self.agent.sidebar.read(cx).computers(cx).into_iter().nth(i))
+                    .map(|c| c.machine);
+                if let (Some(machine), Ok(png)) = (machine, std::fs::read(path)) {
+                    let screen = self.cloud.read(cx).screen.clone();
+                    screen.update(cx, |s, cx| s.lab_last(machine, &png, cx));
+                }
+            }
+            step if step.starts_with("chat=") => {
+                // <index>|<agent>|<waiting, running or nothing>|<minutes ago>|<title>
+                let parts: Vec<_> = step["chat=".len()..].splitn(5, '|').collect();
+                let &[index, agent, mark, minutes, title] = parts.as_slice() else {
+                    return;
+                };
+                let machine = index
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| self.agent.sidebar.read(cx).computers(cx).into_iter().nth(i))
+                    .map(|c| c.machine);
+                if let Some(machine) = machine {
+                    let minutes = minutes.parse().unwrap_or_default();
+                    self.agent.sessions.update(cx, |s, cx| {
+                        s.lab_computer_chat(machine, agent, mark, minutes, title, cx)
+                    });
+                }
+            }
             "all" => self.show_all_computers(window, cx),
             "wide" => self.widen_computer(true, window, cx),
             "files" => {

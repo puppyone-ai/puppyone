@@ -62,6 +62,7 @@ pub(in crate::app) mod device_presence;
 mod device_stack;
 mod devices;
 pub(super) use devices::device_icon;
+pub(super) use rail::system_icon;
 mod drag;
 mod edges;
 mod group_history;
@@ -888,7 +889,7 @@ impl AgentSidebar {
         Self::styled_status_mark(mark, id, size, None)
     }
 
-    fn styled_status_mark(mark: Mark, id: &str, size: f32, ink: Option<Rgba>) -> AnyElement {
+    pub(in crate::app) fn styled_status_mark(mark: Mark, id: &str, size: f32, ink: Option<Rgba>) -> AnyElement {
         let kind = match mark {
             Mark::Running => SidebarStatusKind::Running,
             Mark::Waiting => SidebarStatusKind::Waiting,
