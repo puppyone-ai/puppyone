@@ -2,7 +2,7 @@
 //! chooses the chat, the right side the computer, and neither moves the other.
 use super::sidebar_computers::{click, enable, seven_computers};
 use super::*;
-use crate::app::{right_sidebar::Look, sessions::Machine};
+use crate::app::{active_context::WorkspaceTarget, right_sidebar::Look, sessions::Machine};
 use crate::features::settings::{ComputersPanel, Page};
 
 fn computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
@@ -36,6 +36,11 @@ fn look(view: &Entity<Shell>, cx: &VisualTestContext) -> Option<Look> {
     })
 }
 
+/// The folder the right side is on.
+fn opened(view: &Entity<Shell>, cx: &VisualTestContext) -> Option<WorkspaceTarget> {
+    view.read_with(cx, |s, cx| s.sidebar.read(cx).place(cx)?.1)
+}
+
 fn chat_machine(view: &Entity<Shell>, cx: &VisualTestContext) -> Machine {
     view.read_with(cx, |s, cx| s.agent.sessions.read(cx).active_machine())
 }
@@ -52,6 +57,15 @@ fn tile(cx: &mut VisualTestContext, key: &str) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(Box::leak(
         format!("computers-panel-tile-{key}").into_boxed_str(),
     ))
+}
+
+fn folder(files: &[(&str, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical_user_path(temp.path()).unwrap();
+    for (name, text) in files {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    (temp, root)
 }
 
 fn cloud(i: usize) -> Machine {
@@ -168,20 +182,25 @@ fn choosing_a_chat_leaves_the_computer_on_the_right(cx: &mut TestAppContext) {
     assert_eq!(look(&view, cx), Some(Look::Screen(cloud(1))));
     assert_eq!(chat_machine(&view, cx), cloud(1));
 
-    // Files close with their folder; their computer stays, with its screen.
+    // Files stay just as well as a screen does.
     click(cx, "inspector-tab-files");
     assert_eq!(look(&view, cx), Some(Look::Drawer(cloud(1))));
     open(&view, cx, &local);
     assert_eq!(chat_machine(&view, cx), Machine::Local);
-    assert_eq!(look(&view, cx), Some(Look::Screen(cloud(1))));
+    assert_eq!(look(&view, cx), Some(Look::Drawer(cloud(1))));
+    assert_eq!(
+        opened(&view, cx),
+        Some(WorkspaceTarget::Cloud("project-1".into()))
+    );
 
-    // Closed, it starts at the computer of the chat that is open by then.
+    // Closed and opened again, it shows what it showed.
     command(&view, cx, Command::ToggleRightSidebar);
     draw(cx);
     open(&view, cx, &cloud_card);
+    click(cx, "agent-sidebar-device-local");
     command(&view, cx, Command::ToggleRightSidebar);
     draw(cx);
-    assert_eq!(look(&view, cx), Some(Look::Screen(cloud(1))));
+    assert_eq!(look(&view, cx), Some(Look::Drawer(cloud(1))));
 }
 
 #[gpui::test]
@@ -222,22 +241,392 @@ fn the_large_screen_widens_for_use_and_escape_gives_the_width_back(cx: &mut Test
 }
 
 #[gpui::test]
-fn files_of_another_computer_ask_before_moving_the_chat(cx: &mut TestAppContext) {
+fn files_of_any_computer_open_beside_the_same_chat(cx: &mut TestAppContext) {
+    let (view, cx) = computers(cx);
+    let chat = |view: &Entity<Shell>, cx: &VisualTestContext| {
+        view.read_with(cx, |s, cx| {
+            let sessions = s.agent.sessions.read(cx);
+            (
+                sessions.context().clone(),
+                sessions.shown_for_test(),
+                s.agent.launcher.read(cx).is_cloud_target(),
+            )
+        })
+    };
+    for style in [ComputersPanel::OnePage, ComputersPanel::TwoLevels] {
+        change(&view, cx, move |p| p.experimental.computers_panel = style);
+        click(cx, "toggle-right-sidebar");
+        if style == ComputersPanel::TwoLevels {
+            click(cx, "computers-panel-back");
+        }
+        let before = chat(&view, cx);
+        click(cx, "computers-panel-tile-project-2");
+        click(cx, "inspector-tab-files");
+        assert_eq!(look(&view, cx), Some(Look::Drawer(cloud(2))), "{style:?}");
+        assert_eq!(
+            opened(&view, cx),
+            Some(WorkspaceTarget::Cloud("project-2".into()))
+        );
+        assert_eq!(streamed(&view, cx), None);
+        settle_cloud(&view, cx, "the other computer's files", &|s, cx| {
+            s.hosted_project(cx).as_deref() == Some("project-2")
+                && s.explorer
+                    .session
+                    .read(cx)
+                    .workspace()
+                    .is_some_and(|ws| ws.agent_target().is_some_and(|t| t.project == "project-2"))
+        });
+        assert!(
+            view.read_with(cx, |s, cx| s.dialog_names(cx).is_empty()),
+            "nothing asks"
+        );
+        assert_eq!(chat(&view, cx), before, "the chat never notices");
+        click(cx, "inspector-tab-screen");
+        assert_eq!(look(&view, cx), Some(Look::Screen(cloud(2))));
+        click(cx, "inspector-tab-files");
+        assert_eq!(look(&view, cx), Some(Look::Drawer(cloud(2))));
+        if style == ComputersPanel::TwoLevels {
+            click(cx, "computers-panel-back");
+        }
+        click(cx, "computers-panel-tile-local");
+        assert_eq!(look(&view, cx), Some(Look::Drawer(Machine::Local)));
+        assert!(matches!(opened(&view, cx), Some(WorkspaceTarget::Local(_))));
+        assert_eq!(chat(&view, cx), before);
+        click(cx, "inspector-computer-identity");
+    }
+}
+
+#[gpui::test]
+fn a_folder_opened_here_never_moves_the_chat_and_the_other_way_round(cx: &mut TestAppContext) {
+    use crate::app::agent_bench::LauncherEvent;
+    use po_client::application::account::wake_policy::WakeReason;
+    let (view, cx) = computers(cx);
+    let (_dir, chat_root) = folder(&[("a.md", "a")]);
+    let (_other, other_root) = folder(&[("c.md", "c")]);
+    let choose = |view: &Entity<Shell>, cx: &mut VisualTestContext, root: &std::path::Path| {
+        let root = root.to_owned();
+        view.update_in(cx, |s, w, cx| {
+            s.agent_launcher_event(&LauncherEvent::SelectLocalFolder { root }, w, cx)
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let window_root = |view: &Entity<Shell>, cx: &mut VisualTestContext, root: &std::path::Path| {
+        let root = root.to_owned();
+        settle_cloud(view, cx, "the folder on the right", &|s, cx| {
+            s.workspace_root(cx).as_deref() == Some(root.as_path())
+        });
+    };
+    // Until it is opened for the first time, the right side starts at the chat.
+    choose(&view, cx, &chat_root);
+    window_root(&view, cx, &chat_root);
+    click(cx, "toggle-right-sidebar");
+    assert_eq!(
+        opened(&view, cx),
+        Some(WorkspaceTarget::Local(chat_root.clone()))
+    );
+    // The chat goes to another folder, then to a Cloud computer. It is ready to
+    // work there, and the files in view are the same.
+    choose(&view, cx, &other_root);
+    view.read_with(cx, |s, cx| {
+        assert!(s.active_context(cx).matches_local(&other_root));
+        assert_eq!(s.agent.bench.read(cx).root(), Some(&other_root));
+        assert_eq!(s.workspace_root(cx).as_ref(), Some(&chat_root));
+    });
+    let card = view.update(cx, |s, cx| {
+        s.agent.sessions.update(cx, |sessions, cx| {
+            let card = sessions.insert_saved_cloud_for_test("project-1", "run-1", "Report");
+            cx.notify();
+            card
+        })
+    });
+    view.update_in(cx, |s, w, cx| {
+        s.agent
+            .sidebar
+            .update(cx, |side, cx| side.show_card(&card, None, w, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(chat_machine(&view, cx), cloud(1));
+    view.update_in(cx, |s, w, cx| {
+        s.wake_cloud_compute("project-1".into(), WakeReason::Submit, w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(look(&view, cx), Some(Look::Drawer(Machine::Local)));
+    assert_eq!(
+        opened(&view, cx),
+        Some(WorkspaceTarget::Local(chat_root.clone()))
+    );
+    view.read_with(cx, |s, cx| {
+        assert_eq!(s.workspace_root(cx).as_ref(), Some(&chat_root));
+        assert_eq!(s.explorer.session.read(cx).switching_target(), None);
+        assert!(s.hosted_project(cx).is_none(), "woken, not opened here");
+    });
+
+    // The name beside the title brings the chat's computer here, with its folder.
+    choose(&view, cx, &other_root);
+    view.update_in(cx, |s, w, cx| s.look_at_chat_computer(w, cx));
+    cx.run_until_parked();
+    window_root(&view, cx, &other_root);
+    assert_eq!(
+        opened(&view, cx),
+        Some(WorkspaceTarget::Local(other_root.clone()))
+    );
+    // Each computer keeps the folder it had here.
+    choose(&view, cx, &chat_root);
+    click(cx, "computers-panel-tile-project-2");
+    click(cx, "inspector-tab-files");
+    click(cx, "computers-panel-tile-local");
+    window_root(&view, cx, &other_root);
+    assert_eq!(chat_machine(&view, cx), Machine::Local);
+    view.read_with(cx, |s, cx| {
+        assert!(s.active_context(cx).matches_local(&chat_root));
+    });
+}
+
+#[gpui::test]
+fn a_file_the_chat_names_opens_from_the_chats_own_folder(cx: &mut TestAppContext) {
+    use crate::app::agent_bench::LauncherEvent;
+    use crate::features::agent_bench::AgentBenchEvent;
+    let (view, cx) = computers(cx);
+    let (_dir, root) = folder(&[("a.md", "alpha")]);
+    let chat = root.clone();
+    view.update_in(cx, |s, w, cx| {
+        s.agent_launcher_event(&LauncherEvent::SelectLocalFolder { root: chat }, w, cx)
+    });
+    click(cx, "toggle-right-sidebar");
+    click(cx, "computers-panel-tile-project-2");
+    click(cx, "inspector-tab-files");
+    let event = AgentBenchEvent::OpenAgentFile {
+        root: root.clone(),
+        path: "a.md".into(),
+    };
+    view.update_in(cx, |s, w, cx| s.agent_bench_event(&event, w, cx));
+    settle_cloud(&view, cx, "the named file", &|s, cx| {
+        s.files(cx)
+            .opened()
+            .is_some_and(|(_, path)| path == std::path::Path::new("a.md"))
+    });
+    draw(cx);
+    assert_eq!(look(&view, cx), Some(Look::Drawer(Machine::Local)));
+    assert_eq!(opened(&view, cx), Some(WorkspaceTarget::Local(root)));
+    assert!(view.read_with(cx, |s, cx| s.sidebar.read(cx).is(Surface::Preview)));
+}
+
+#[gpui::test]
+fn a_computer_that_leaves_takes_only_its_own_side(cx: &mut TestAppContext) {
+    use crate::app::project_actions::ActionsEvent;
     let (view, cx) = computers(cx);
     click(cx, "toggle-right-sidebar");
     click(cx, "computers-panel-tile-project-2");
     click(cx, "inspector-tab-files");
-    assert_eq!(look(&view, cx), Some(Look::Files(cloud(2))));
-    assert!(has(cx, "computers-panel-files-elsewhere"));
-    assert_eq!(chat_machine(&view, cx), Machine::Local);
-    assert_eq!(streamed(&view, cx), None);
-    click(cx, "inspector-tab-screen");
-    assert_eq!(look(&view, cx), Some(Look::Screen(cloud(2))));
+    let context = |view: &Entity<Shell>, cx: &VisualTestContext| {
+        view.read_with(cx, |s, cx| s.active_context(cx).clone())
+    };
+    let before = context(&view, cx);
+    view.update_in(cx, |s, w, cx| {
+        let event = ActionsEvent::CloudDeleted {
+            project: "project-2".into(),
+        };
+        s.project_actions_event(&event, w, cx);
+    });
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(look(&view, cx), Some(Look::Drawer(Machine::Local)));
+    assert!(matches!(opened(&view, cx), Some(WorkspaceTarget::Local(_))));
+    assert_eq!(context(&view, cx), before);
+}
+
+/// A list that is being read again, or could not be read, names nobody: that is
+/// not a computer leaving.
+#[gpui::test]
+fn a_list_being_read_again_leaves_the_right_side_alone(cx: &mut TestAppContext) {
+    use crate::features::cloud::CatalogState;
+    let (view, cx) = computers(cx);
+    click(cx, "toggle-right-sidebar");
+    click(cx, "computers-panel-tile-project-2");
     click(cx, "inspector-tab-files");
-    click(cx, "computers-panel-switch");
-    assert_eq!(chat_machine(&view, cx), cloud(2));
+    let list = |view: &Entity<Shell>, state: CatalogState, cx: &mut VisualTestContext| {
+        view.update(cx, |s, cx| {
+            let catalog = s.cloud.read(cx).catalog.clone();
+            catalog.update(cx, |c, cx| {
+                c.state = state;
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let CatalogState::Ready(all) =
+        view.read_with(cx, |s, cx| s.cloud.read(cx).catalog.read(cx).state.clone())
+    else {
+        panic!("the six computers are listed")
+    };
+    for state in [CatalogState::Loading, CatalogState::Failed] {
+        list(&view, state, cx);
+        assert_eq!(look(&view, cx), Some(Look::Drawer(cloud(2))));
+    }
+    list(&view, CatalogState::Ready(all.clone()), cx);
     assert_eq!(look(&view, cx), Some(Look::Drawer(cloud(2))));
-    assert!(!has(cx, "computers-panel-files-elsewhere"));
+    let without = all.into_iter().filter(|c| c.id != "project-2").collect();
+    list(&view, CatalogState::Ready(without), cx);
+    assert_eq!(look(&view, cx), Some(Look::Drawer(Machine::Local)));
+}
+
+/// The person's other computer, not one of ours: the same promise.
+#[gpui::test]
+fn files_of_my_other_computer_open_beside_the_same_chat(cx: &mut TestAppContext) {
+    use po_client::server_access::connections::ServerConnections;
+    use po_server_runtime::testing::{ACCOUNT, DEVICE, FOLDER, fake};
+    let (view, cx) = setup(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.update(|_, cx| crate::features::flags::open_personal_computers_rollout(cx));
+    let (broker, browser) =
+        po_client::cloud_access::account::responding_account_fixture(cloud_project_responder());
+    po_client::cloud_access::account::relogin(&broker, ACCOUNT);
+    view.update(cx, |s, cx| {
+        s.session
+            .project
+            .update(cx, |p, _| p.record.fixture = false)
+    });
+    command(
+        &view,
+        cx,
+        Command::SetWorkspaceView(crate::features::settings::WorkspaceView::Agent),
+    );
+    enable(&view, cx, true);
+    cx.update(|_, cx| crate::features::cloud::account::install_fixture(broker, browser, cx));
+    settle_cloud(&view, cx, "sign-in", &|_, cx| {
+        crate::features::cloud::account::has_account(cx)
+    });
+    let (_temp, root) = folder(&[("from-windows.txt", "example")]);
+    let servers = ServerConnections::new(fake(root));
+    let devices = |online: bool| {
+        po_client::application::computers::parse_catalog(&serde_json::json!({"devices": [{
+            "id": DEVICE, "name": "Office PC", "platform": "windows", "online": online,
+            "state": "active", "folders": [{
+                "id": FOLDER, "name": "notes", "state": "active", "capabilities": ["folder.read"]
+            }]
+        }]}))
+        .unwrap()
+    };
+    let install = |devices, cx: &mut VisualTestContext| {
+        let servers = servers.clone();
+        cx.update(|_, cx| {
+            crate::features::computers::global(cx)
+                .update(cx, |c, cx| c.install(servers, devices, cx))
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    install(devices(true), cx);
+    let machine = Machine::remote(DEVICE);
+    let chat = view.read_with(cx, |s, cx| {
+        (
+            s.agent.sessions.read(cx).shown().map(str::to_owned),
+            s.active_context(cx).clone(),
+        )
+    });
+    if look(&view, cx).is_none() {
+        command(&view, cx, Command::ToggleRightSidebar);
+    }
+    view.update(cx, |s, cx| {
+        s.sidebar
+            .update(cx, |side, cx| side.look_at_files(machine.clone(), cx))
+    });
+    settle_cloud(&view, cx, "the other computer's files", &|s, cx| {
+        s.explorer
+            .session
+            .read(cx)
+            .workspace()
+            .is_some_and(|w| w.matches_remote(DEVICE, FOLDER))
+    });
+    let settled = |view: &Entity<Shell>, cx: &mut VisualTestContext, at: &str| {
+        cx.run_until_parked();
+        draw(cx);
+        assert_eq!(
+            look(view, cx),
+            Some(Look::Drawer(Machine::remote(DEVICE))),
+            "{at}"
+        );
+        view.read_with(cx, |s, cx| {
+            let sessions = s.agent.sessions.read(cx);
+            assert_eq!(sessions.active_machine(), Machine::Local, "{at}");
+            assert_eq!(sessions.shown(), chat.0.as_deref(), "{at}");
+            assert_eq!(s.active_context(cx), &chat.1, "{at}");
+        });
+    };
+    settled(&view, cx, "opened");
+    // Offline is not gone. Taken off the account is.
+    install(devices(false), cx);
+    settled(&view, cx, "offline");
+    install(devices(true), cx);
+    settled(&view, cx, "back online");
+    install(Vec::new(), cx);
+    assert_eq!(look(&view, cx), Some(Look::Drawer(Machine::Local)));
+    assert_eq!(chat_machine(&view, cx), Machine::Local);
+}
+
+#[gpui::test]
+fn turning_the_mode_off_gives_the_right_side_back_to_the_chat(cx: &mut TestAppContext) {
+    use crate::features::settings::WorkspaceView;
+    let (view, cx) = computers(cx);
+    click(cx, "toggle-right-sidebar");
+    click(cx, "computers-panel-tile-project-2");
+    click(cx, "inspector-tab-files");
+    // The IDE view and back: the same files, beside the same chat.
+    let context = |view: &Entity<Shell>, cx: &VisualTestContext| {
+        view.read_with(cx, |s, cx| s.active_context(cx).clone())
+    };
+    let before = context(&view, cx);
+    for next in [WorkspaceView::Files, WorkspaceView::Agent] {
+        command(&view, cx, Command::SetWorkspaceView(next));
+        cx.run_until_parked();
+        draw(cx);
+    }
+    assert_eq!(look(&view, cx), Some(Look::Drawer(cloud(2))));
+    assert_eq!(context(&view, cx), before);
+
+    enable(&view, cx, false);
+    view.read_with(cx, |s, cx| {
+        let side = s.sidebar.read(cx);
+        assert_eq!(side.own_place(cx), None);
+        assert_eq!(side.place(cx).unwrap().0, Machine::Local);
+        assert_eq!(side.hosted_project(cx), None);
+        assert_eq!(s.explorer.session.read(cx).switching_target(), None);
+    });
+    assert_eq!(context(&view, cx), before);
+}
+
+/// The page that covered the window is gone from this mode: at the start, after
+/// the introduction, from the shortcut and from every command.
+#[gpui::test]
+fn nothing_ever_covers_the_window_with_the_computers(cx: &mut TestAppContext) {
+    let (view, cx) = computers(cx);
+    for style in [ComputersPanel::OnePage, ComputersPanel::TwoLevels] {
+        change(&view, cx, move |p| p.experimental.computers_panel = style);
+        let covered = |cx: &mut VisualTestContext, at: &str| {
+            cx.run_until_parked();
+            draw(cx);
+            assert!(!has(cx, "device-home"), "{style:?} {at}");
+            assert!(has(cx, "agent-sidebar-device-local"), "{style:?} {at}");
+            assert!(has(cx, "launcher-composer-input"), "{style:?} {at}");
+        };
+        enter_ade_startup(&view, cx);
+        covered(cx, "start");
+        for shortcut in ["alt-s", "alt-s"] {
+            cx.simulate_keystrokes(shortcut);
+            covered(cx, shortcut);
+        }
+        command(&view, cx, Command::ToggleOverview);
+        covered(cx, "command");
+        view.update_in(cx, |s, w, cx| s.show_overview(w, cx));
+        covered(cx, "direct");
+        assert!(!view.read_with(cx, |s, _| s.agent.overview.open()));
+        if view.read_with(cx, |s, cx| s.sidebar.read(cx).open(cx)) {
+            command(&view, cx, Command::ToggleRightSidebar);
+        }
+    }
 }
 
 #[gpui::test]

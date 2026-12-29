@@ -110,6 +110,12 @@ pub(in crate::app) enum AgentSidebarEvent {
         authority: String,
         generation: u64,
     },
+    /// Another folder for the files on the right.
+    OpenSharedFolder {
+        device: String,
+        folder: String,
+        authority: String,
+    },
     /// Select a computer, optionally visiting its settings.
     InspectComputer {
         machine: Machine,
@@ -203,6 +209,10 @@ enum MenuTarget {
     CloudMachine(String),
     RemoteMachine(String),
     RemoteProjects(String),
+    SharedFolders {
+        device: String,
+        open: Option<String>,
+    },
 }
 struct SidebarMenu {
     target: MenuTarget,
@@ -1564,7 +1574,11 @@ impl AgentSidebar {
                 }
             }
             MenuTarget::RemoteProjects(device) => {
-                menu = self.project_menu(menu, device, s, cx)?;
+                let selected = s.selected_remote_folder(device);
+                menu = self.project_menu(menu, device, selected, false, cx)?;
+            }
+            MenuTarget::SharedFolders { device, open } => {
+                menu = self.project_menu(menu, device, open.clone(), true, cx)?;
             }
             MenuTarget::RemoteMachine(device_id) => {
                 let muted = crate::features::computers::read_status_feed(cx)

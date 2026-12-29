@@ -1328,8 +1328,6 @@
   "ade.computers.wake": "起動する",
   "ade.computers.widen": "広げる",
   "ade.computers.narrow": "狭くする",
-  "ade.computers.filesElsewhere": "ファイルは開いているチャットに合わせて表示されます。",
-  "ade.computers.switch": "{name} に切り替える",
   "ade.computers.phoneNote": "この Mac に接続中",
   "ade.computers.show": "{name} を右側に表示",
   "ade.overview.focusHint": "Esc ですべてのコンピュータ · ← → で切り替え",

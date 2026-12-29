@@ -71,6 +71,30 @@ impl AgentSidebar {
             .any(|m| &m.machine == machine && !m.creating && m.remote_online != Some(false))
     }
 
+    /// Whether `machine` left for good. While its list is being read again, a
+    /// computer the list does not name yet is not gone.
+    pub(in crate::app) fn computer_gone(&self, machine: &Machine, cx: &App) -> bool {
+        use crate::features::flags;
+        let complete = match machine {
+            Machine::Local => return false,
+            _ if crate::app::cloud_authority::account_key(cx).is_none() => true,
+            Machine::Cloud(_) => {
+                !flags::cloud_enabled(&self.preferences, cx)
+                    || self.catalog.read(cx).listing_is_complete(cx)
+            }
+            Machine::Remote(_) => {
+                !flags::personal_computers_available(cx)
+                    || crate::features::computers::current(cx).is_some()
+            }
+        };
+        let s = self.sessions.read(cx);
+        complete
+            && !self
+                .overview_scope(s, &self.visible_cloud_entries(s, cx), cx)
+                .iter()
+                .any(|m| m.machine == *machine)
+    }
+
     pub(in crate::app) fn computers(&self, cx: &App) -> Vec<Computer> {
         let s = self.sessions.read(cx);
         let machines = self.overview_scope(s, &self.visible_cloud_entries(s, cx), cx);

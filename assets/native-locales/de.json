@@ -1328,8 +1328,6 @@
   "ade.computers.wake": "Aufwecken",
   "ade.computers.widen": "Breiter",
   "ade.computers.narrow": "Schmaler",
-  "ade.computers.filesElsewhere": "Dateien folgen dem offenen Chat.",
-  "ade.computers.switch": "Zu {name} wechseln",
   "ade.computers.phoneNote": "Mit diesem Mac verbunden",
   "ade.computers.show": "{name} rechts anzeigen",
   "ade.overview.focusHint": "Esc für alle Computer · ← → zum Wechseln",

@@ -1328,8 +1328,6 @@
   "ade.computers.wake": "唤醒",
   "ade.computers.widen": "变宽",
   "ade.computers.narrow": "变窄",
-  "ade.computers.filesElsewhere": "文件跟着当前对话走。",
-  "ade.computers.switch": "切到 {name}",
   "ade.computers.phoneNote": "接在这台 Mac 上",
   "ade.computers.show": "在右边看 {name}",
   "ade.overview.focusHint": "Esc 返回全部电脑 · ← → 切换",

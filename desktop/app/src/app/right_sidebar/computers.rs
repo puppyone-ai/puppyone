@@ -1,12 +1,40 @@
 //! The right side as a look at the computers (`sidebar_computers`). The left
 //! sidebar chooses the chat, this side chooses the computer, and neither moves
-//! the other. Files, previews and Settings stay the ordinary drawer: they
-//! belong to the folder the window has open, so only the chat's own computer
-//! offers them.
+//! the other. Files, previews and Settings stay the ordinary drawer, opened on
+//! a computer and folder this side keeps for itself.
 use super::{RightSidebar, SidebarEvent, Surface};
-use crate::app::sessions::Machine;
+use crate::app::{active_context::WorkspaceTarget, sessions::Machine};
 use crate::features::{flags, settings::ComputersPanel};
 use gpui::{AnyElement, App, Context};
+use std::collections::HashMap;
+
+/// A computer, and the folder open on it. A computer can share none.
+pub(in crate::app) type Place = (Machine, Option<WorkspaceTarget>);
+
+/// What outlives a look: the folder last open here on each computer, and this
+/// side's own place while the IDE view shows the same folder its own way.
+#[derive(Default)]
+pub(super) struct Kept {
+    folders: HashMap<Machine, WorkspaceTarget>,
+    parked: Option<Place>,
+}
+
+impl Kept {
+    /// Another account's computers are not this one's.
+    pub(super) fn forget_account(&mut self) {
+        self.folders.retain(|machine, _| machine.is_local());
+        self.parked.take_if(|(machine, _)| !machine.is_local());
+    }
+}
+
+/// Folders can be written two ways: through a link, or as what it points to.
+fn same_folder(a: &WorkspaceTarget, b: &WorkspaceTarget) -> bool {
+    use crate::platform::paths::canonical_user_path_or_self as real;
+    a == b
+        || a.local_root()
+            .zip(b.local_root())
+            .is_some_and(|(a, b)| real(a) == real(b))
+}
 
 /// What this side was pointed at.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,10 +47,9 @@ enum At {
 /// forget it.
 pub(super) struct Computers {
     style: ComputersPanel,
-    /// None: every computer (two levels), or the chat's own (one page).
+    /// None: every computer (two levels), or the one with its folder open here
+    /// (one page).
     at: Option<At>,
-    /// The Files tab of a computer that is not the chat's.
-    files: bool,
     wide: bool,
 }
 
@@ -31,9 +58,7 @@ pub(super) struct Computers {
 pub(in crate::app) enum Look {
     Wall,
     Screen(Machine),
-    /// A computer whose files this window does not have open.
-    Files(Machine),
-    /// The ordinary drawer of the chat's own computer.
+    /// The ordinary drawer: files, a preview or Settings of one computer.
     Drawer(Machine),
     Phone,
 }
@@ -41,7 +66,7 @@ pub(in crate::app) enum Look {
 impl Look {
     pub(in crate::app) fn machine(&self) -> Option<&Machine> {
         match self {
-            Self::Screen(m) | Self::Files(m) | Self::Drawer(m) => Some(m),
+            Self::Screen(m) | Self::Drawer(m) => Some(m),
             Self::Wall | Self::Phone => None,
         }
     }
@@ -74,16 +99,11 @@ impl RightSidebar {
         if self.surface != Surface::Screen {
             return Some(Look::Drawer(self.own_machine(cx)));
         }
-        let machine = match &c.at {
-            Some(At::Phone) => return Some(Look::Phone),
-            Some(At::Computer(machine)) => machine.clone(),
-            None if c.style == ComputersPanel::TwoLevels => return Some(Look::Wall),
-            None => self.own_machine(cx),
-        };
-        Some(if c.files || !self.has_screen_tab(&machine, cx) {
-            Look::Files(machine)
-        } else {
-            Look::Screen(machine)
+        Some(match &c.at {
+            Some(At::Phone) => Look::Phone,
+            Some(At::Computer(machine)) => Look::Screen(machine.clone()),
+            None if c.style == ComputersPanel::TwoLevels => Look::Wall,
+            None => Look::Screen(self.own_machine(cx)),
         })
     }
 
@@ -109,6 +129,15 @@ impl RightSidebar {
         style: Option<ComputersPanel>,
         cx: &mut Context<Self>,
     ) {
+        let on = self
+            .preferences
+            .read(cx)
+            .state
+            .experimental
+            .sidebar_computers;
+        if !on {
+            self.follow_chat(cx);
+        }
         if self.computers_panel() == style {
             return;
         }
@@ -118,18 +147,21 @@ impl RightSidebar {
                 c.wide = false;
             }
             (Some(style), None) => {
+                if let Some(place) = self.kept.parked.take() {
+                    self.set_place(Some(place), cx);
+                }
                 self.computers = Some(Computers {
                     style,
                     // An open drawer keeps showing its computer.
                     at: (self.surface == Surface::Screen)
                         .then(|| At::Computer(self.own_machine(cx))),
-                    files: false,
                     wide: false,
                 });
                 self.navigation.forget_screens();
             }
             (None, _) => {
                 self.computers = None;
+                self.kept.parked = self.host.update(cx, |host, _| host.own.take());
                 if self.surface == Surface::Screen && !self.screen_tab_available(cx) {
                     self.surface = if self.is_agent_shell() {
                         Surface::Files
@@ -144,9 +176,130 @@ impl RightSidebar {
         }
         self.leave_phone(cx);
         self.present_monitor(cx);
+        self.sync_destination(cx);
         self.sync_shells(cx);
         self.sync_screen_visibility(cx);
         cx.notify();
+    }
+
+    // ------------------------------------------------- a folder of its own
+
+    fn set_place(&mut self, place: Option<Place>, cx: &mut Context<Self>) {
+        let project = place
+            .as_ref()
+            .and_then(|(_, folder)| folder.as_ref()?.cloud_project().map(str::to_owned));
+        self.host.update(cx, |host, cx| {
+            if host.own != place {
+                host.own = place;
+                host.project = project;
+                cx.notify();
+            }
+        });
+    }
+
+    /// The computer and folder this side has open for itself, whether it shows
+    /// them now or the IDE view does.
+    pub(in crate::app) fn own_place<'a>(&'a self, cx: &'a App) -> Option<&'a Place> {
+        self.host
+            .read(cx)
+            .own
+            .as_ref()
+            .or(self.kept.parked.as_ref())
+    }
+
+    /// What is open here: its own place, the chat's until it has one.
+    pub(in crate::app) fn place(&self, cx: &App) -> Option<Place> {
+        self.context_drawer.read(cx).destination(cx)
+    }
+
+    /// Whether this side stays on another folder than `target`.
+    pub(in crate::app) fn keeps_another(&self, target: &WorkspaceTarget, cx: &App) -> bool {
+        self.host
+            .read(cx)
+            .own
+            .as_ref()
+            .is_some_and(|(_, folder)| !folder.as_ref().is_some_and(|f| same_folder(f, target)))
+    }
+
+    /// The folder last open here on `machine`.
+    pub(in crate::app) fn kept_folder(&self, machine: &Machine) -> Option<&WorkspaceTarget> {
+        self.kept.folders.get(machine)
+    }
+
+    /// Next time `machine` opens here, it opens `folder`.
+    pub(in crate::app) fn remember_folder(&mut self, folder: WorkspaceTarget) {
+        self.kept.folders.insert(folder.machine(), folder);
+    }
+
+    /// This side is on `machine` now. The chat is not asked.
+    pub(in crate::app) fn keep_place(&mut self, place: Place, cx: &mut Context<Self>) {
+        if self.computers.is_none() {
+            return;
+        }
+        if let Some(folder) = &place.1 {
+            self.remember_folder(folder.clone());
+        }
+        self.set_place(Some(place), cx);
+        self.sync_destination(cx);
+        cx.notify();
+    }
+
+    /// Once open, this side stays on what it shows. Until then the window
+    /// opens the chat's folder, so the first look starts there.
+    pub(super) fn settle_place(&mut self, cx: &mut Context<Self>) {
+        if self.computers.is_none()
+            || self.home_pane.is_some()
+            || self.host.read(cx).own.is_some()
+            || !self.panes.read(cx).right().open
+        {
+            return;
+        }
+        if let Some(place) = self
+            .place(cx)
+            .filter(|(machine, folder)| folder.is_some() || machine.is_remote())
+        {
+            if let Some(folder) = &place.1 {
+                self.remember_folder(folder.clone());
+            }
+            self.set_place(Some(place), cx);
+        }
+    }
+
+    /// The window has `target` open. Whether the chat goes there too: not when
+    /// this side opened it for itself.
+    pub(in crate::app) fn folder_entered(
+        &mut self,
+        target: &WorkspaceTarget,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.computers.is_none() {
+            self.kept.parked = None;
+            return true;
+        }
+        if self.host.read(cx).own.is_none() {
+            return true;
+        }
+        let elsewhere = self.keeps_another(target, cx);
+        self.keep_place((target.machine(), Some(target.clone())), cx);
+        elsewhere
+    }
+
+    fn follow_chat(&mut self, cx: &mut Context<Self>) {
+        let own = self.host.update(cx, |host, _| host.own.take());
+        let kept = std::mem::take(&mut self.kept);
+        if own.is_some() || kept.parked.is_some() {
+            cx.emit(SidebarEvent::FollowChat);
+        }
+    }
+
+    /// The account changed: its computers leave this side.
+    pub(super) fn leave_account(&mut self, cx: &mut Context<Self>) {
+        self.kept.forget_account();
+        if let Some((machine, _)) = self.host.read(cx).own.clone()
+            && !machine.is_local()
+        {
+            self.forget_computer(&machine, cx);
+        }
     }
 
     /// Home and this side both place the monitor inline and choose its target;
@@ -163,19 +316,16 @@ impl RightSidebar {
     /// Look at `machine`. This Mac shows its files, every other computer its
     /// screen; the chat stays where it is.
     pub(in crate::app) fn look_at(&mut self, machine: Machine, cx: &mut Context<Self>) {
-        let own = self.own_machine(cx) == machine;
-        let screen = self.has_screen_tab(&machine, cx);
+        if !self.has_screen_tab(&machine, cx) {
+            return self.look_at_files(machine, cx);
+        }
         let Some(c) = &mut self.computers else {
             return;
         };
         c.at = Some(At::Computer(machine));
-        c.files = false;
         // Going inside a computer is for using it.
         if c.style == ComputersPanel::TwoLevels {
             c.wide = true;
-        }
-        if own && !screen {
-            return self.open_files(cx);
         }
         self.show_look(cx);
     }
@@ -187,18 +337,27 @@ impl RightSidebar {
         cx.notify();
     }
 
-    /// The Files tab. Only the chat's computer has its folder open here.
-    pub(in crate::app) fn look_at_files(&mut self, cx: &mut Context<Self>) {
-        let Some(machine) = self.look(cx).and_then(|l| l.machine().cloned()) else {
+    /// The files of any computer. The window opens them, for this side only.
+    pub(in crate::app) fn look_at_files(&mut self, machine: Machine, cx: &mut Context<Self>) {
+        let Some(c) = &mut self.computers else {
             return;
         };
-        if machine == self.own_machine(cx) {
-            return self.open_files(cx);
+        c.at = Some(At::Computer(machine.clone()));
+        cx.emit(SidebarEvent::OpenComputerFiles {
+            machine,
+            show: true,
+        });
+    }
+
+    /// Its screen can be turned off in Settings while it is in view.
+    pub(super) fn guard_look(&mut self, cx: &mut Context<Self>) {
+        if self.home_pane.is_none()
+            && self.panes.read(cx).right().open
+            && let Some(Look::Screen(machine)) = self.look(cx)
+            && !self.has_screen_tab(&machine, cx)
+        {
+            self.look_at_files(machine, cx);
         }
-        if let Some(c) = &mut self.computers {
-            c.files = true;
-        }
-        cx.notify();
     }
 
     pub(in crate::app) fn look_at_phone(&mut self, cx: &mut Context<Self>) {
@@ -209,7 +368,6 @@ impl RightSidebar {
             return;
         };
         c.at = Some(At::Phone);
-        c.files = false;
         self.show_look(cx);
         self.context_drawer.update(cx, |d, cx| d.select_phone(cx));
         self.settle_phone(cx);
@@ -227,13 +385,7 @@ impl RightSidebar {
         if !gone {
             return;
         }
-        let own = self.own_machine(cx).is_local();
-        if let Some(c) = &mut self.computers {
-            c.at = Some(At::Computer(Machine::Local));
-        }
-        if own && self.surface == Surface::Screen {
-            self.set_surface(Surface::Files, cx);
-        }
+        self.look_at_files(Machine::Local, cx);
         cx.notify();
     }
 
@@ -254,7 +406,6 @@ impl RightSidebar {
             return;
         };
         c.at = None;
-        c.files = false;
         c.wide = false;
         self.show_look(cx);
     }
@@ -291,56 +442,55 @@ impl RightSidebar {
             }
     }
 
-    /// The computer this side was pointed at, when it can go away.
-    pub(in crate::app) fn chosen_computer(&self) -> Option<&Machine> {
-        match &self.computers.as_ref()?.at {
-            Some(At::Computer(machine)) if !machine.is_local() => Some(machine),
+    /// The computers this side points at that can go away.
+    pub(in crate::app) fn chosen_computers(&self, cx: &App) -> Vec<Machine> {
+        let at = self.computers.as_ref().and_then(|c| match &c.at {
+            Some(At::Computer(machine)) => Some(machine.clone()),
             _ => None,
-        }
+        });
+        let own = self.host.read(cx).own.as_ref().map(|(m, _)| m.clone());
+        at.into_iter()
+            .chain(own)
+            .filter(|machine| !machine.is_local())
+            .collect()
     }
 
     /// It left the catalog: it cannot stay on this side.
-    pub(in crate::app) fn forget_computer(&mut self, cx: &mut Context<Self>) {
-        if let Some(c) = &mut self.computers {
-            c.at = None;
-            c.files = false;
-            c.wide = false;
-            cx.notify();
-        }
-    }
-
-    /// The chat is on another computer (`from` the one it left) or in another
-    /// folder. This side stays where it is; only files close with their folder.
-    pub(super) fn chat_moved(&mut self, from: Option<Machine>, cx: &mut Context<Self>) {
+    pub(in crate::app) fn forget_computer(&mut self, machine: &Machine, cx: &mut Context<Self>) {
+        self.kept.folders.remove(machine);
         let open = self.panes.read(cx).right().open;
-        let own = self.own_machine(cx);
-        let screen = from.as_ref().is_some_and(|m| self.has_screen_tab(m, cx));
-        let drawer = self.surface != Surface::Screen;
+        let files = self.surface != Surface::Screen;
+        let own = self
+            .host
+            .read(cx)
+            .own
+            .as_ref()
+            .is_some_and(|(m, _)| m == machine);
         let Some(c) = &mut self.computers else {
             return;
         };
-        if let Some(from) = from
-            && (!open || drawer)
-        {
-            // The computer whose files were open shows its screen instead. With
-            // no screen, or nobody looking, start at the chat's computer.
-            c.at = (open && screen).then_some(At::Computer(from));
-            c.files = false;
-            if c.at.is_none() && c.style == ComputersPanel::TwoLevels && open {
-                c.at = Some(At::Computer(own.clone()));
-            }
-            self.settings = None;
-            self.surface = Surface::Screen;
+        let at = c.at == Some(At::Computer(machine.clone()));
+        let page = c.style == ComputersPanel::OnePage;
+        if at {
+            c.at = None;
+            c.wide = false;
         }
-        // The computer in view now has its folder open in this window.
-        if self.look(cx) == Some(Look::Files(own)) {
-            self.surface = Surface::Files;
-            if open && self.context_drawer.read(cx).remote_device(cx).is_none() {
-                cx.emit(SidebarEvent::ComputeSurfaceOpened);
+        if own {
+            self.set_place(None, cx);
+            // This Mac is always there. The window lets go of the other folder.
+            cx.emit(SidebarEvent::OpenComputerFiles {
+                machine: Machine::Local,
+                show: open && (files || (at && page)),
+            });
+            if files {
+                self.settings = None;
+                self.surface = Surface::Files;
+                self.agent_surface = Surface::Files;
+                self.sync_shells(cx);
             }
+        } else if at && open && !files {
+            self.open_computers(cx);
         }
-        self.agent_surface = self.surface;
-        self.sync_shells(cx);
         cx.notify();
     }
 

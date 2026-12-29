@@ -146,23 +146,16 @@ impl Scene<'_> {
                             .px(px(pad))
                     }))
                     .into_any_element(),
-                (Look::Screen(_) | Look::Files(_), Some(m)) => {
-                    let main = if matches!(look, Look::Files(_)) {
-                        self.files_elsewhere(m, cx)
-                    } else {
-                        self.large_screen(m, room, cx)
-                    };
-                    v_flex()
-                        .id("computers-panel-page")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px(px(pad))
-                        .pt(px(pad))
-                        .child(main)
-                        .children(others.flatten().map(|others| others.flex_none()))
-                        .into_any_element()
-                }
+                (Look::Screen(_), Some(m)) => v_flex()
+                    .id("computers-panel-page")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(pad))
+                    .pt(px(pad))
+                    .child(self.large_screen(m, room, cx))
+                    .children(others.flatten().map(|others| others.flex_none()))
+                    .into_any_element(),
                 _ => self.wall(&computers, phone, room, cx).into_any_element(),
             };
             v_flex()
@@ -254,7 +247,7 @@ impl Scene<'_> {
                     .into_any_element(),
                 );
             }
-            (Look::Screen(machine) | Look::Files(machine), Some(m)) => {
+            (Look::Screen(machine), Some(m)) => {
                 header.mark = Some(
                     ComputerMark::from_identity(&m.identity)
                         .size(mark)
@@ -262,49 +255,46 @@ impl Scene<'_> {
                         .into_any_element(),
                 );
                 header.title = m.title.to_string();
-                let files = matches!(look, Look::Files(_));
-                if self.sidebar.read(cx).has_screen_tab(machine, cx) {
-                    let target = machine.clone();
-                    header.tabs.push(
-                        panel_tab(
-                            "inspector-tab-screen",
-                            !files,
-                            tr("puppytwo.inspector.screen").to_owned(),
-                            cx,
-                        )
-                        .on_click(activate(cx, move |s, _, w, cx| {
-                            s.look_at_computer(&target, w, cx)
-                        }))
-                        .into_any_element(),
-                    );
-                }
+                let target = machine.clone();
                 header.tabs.push(
                     panel_tab(
-                        "inspector-tab-files",
-                        files,
-                        tr("puppytwo.inspector.files").to_owned(),
+                        "inspector-tab-screen",
+                        true,
+                        tr("puppytwo.inspector.screen").to_owned(),
                         cx,
                     )
-                    .on_click(activate(cx, |s, _, _, cx| {
-                        s.sidebar.update(cx, |side, cx| side.look_at_files(cx));
+                    .on_click(activate(cx, move |s, _, w, cx| {
+                        s.look_at_computer(&target, w, cx)
                     }))
                     .into_any_element(),
                 );
-                if !files {
-                    let wide = self.sidebar.read(cx).wide();
-                    let (icon, label) = if wide {
-                        ("minimize-2", "ade.computers.narrow")
-                    } else {
-                        ("maximize-2", "ade.computers.widen")
-                    };
-                    header.end.push(
-                        panel_button("computers-panel-widen", icon, tr(label).to_owned(), cx)
-                            .on_click(activate(cx, move |s, _, w, cx| {
-                                s.widen_computer(!wide, w, cx)
-                            }))
-                            .into_any_element(),
-                    );
-                }
+                let target = machine.clone();
+                header.tabs.push(
+                    panel_tab(
+                        "inspector-tab-files",
+                        false,
+                        tr("puppytwo.inspector.files").to_owned(),
+                        cx,
+                    )
+                    .on_click(activate(cx, move |s, _, _, cx| {
+                        s.sidebar
+                            .update(cx, |side, cx| side.look_at_files(target.clone(), cx));
+                    }))
+                    .into_any_element(),
+                );
+                let wide = self.sidebar.read(cx).wide();
+                let (icon, label) = if wide {
+                    ("minimize-2", "ade.computers.narrow")
+                } else {
+                    ("maximize-2", "ade.computers.widen")
+                };
+                header.end.push(
+                    panel_button("computers-panel-widen", icon, tr(label).to_owned(), cx)
+                        .on_click(activate(cx, move |s, _, w, cx| {
+                            s.widen_computer(!wide, w, cx)
+                        }))
+                        .into_any_element(),
+                );
             }
             _ => {
                 header.title = tr("ade.overview.title").into();
@@ -404,39 +394,6 @@ impl Scene<'_> {
             .children(busy.map(|a| AgentSidebar::overview_glyph(a.icon.as_deref(), &t)))
             .child(div().flex_1().min_w_0().truncate().child(text))
             .children(action)
-            .into_any_element()
-    }
-
-    /// The window has one folder open. Another computer's files come with it.
-    fn files_elsewhere(&self, m: &Computer, cx: &Context<Shell>) -> AnyElement {
-        let t = cx.palette();
-        let name = [("name", m.title.to_string().into())];
-        let machine = m.machine.clone();
-        v_flex()
-            .debug_selector(|| "computers-panel-files-elsewhere".into())
-            .flex_none()
-            .py(px(visuals::spacing().section * 3.))
-            .items_center()
-            .justify_center()
-            .gap(px(visuals::spacing().section))
-            .text_size(px(theme::ty().left.content))
-            .text_color(t.muted)
-            .child(
-                div()
-                    .text_center()
-                    .child(tr("ade.computers.filesElsewhere")),
-            )
-            .when(!m.offline && !m.creating, |d| {
-                d.child(
-                    Button::new("computers-panel-switch")
-                        .debug_selector(|| "computers-panel-switch".into())
-                        .line_height(relative(1.4))
-                        .label(tf("ade.computers.switch", &name))
-                        .on_click(activate(cx, move |s, _, w, cx| {
-                            s.switch_to_files(&machine, w, cx)
-                        })),
-                )
-            })
             .into_any_element()
     }
 

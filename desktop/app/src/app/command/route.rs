@@ -2,7 +2,7 @@
 //! the owners it routes to.
 use super::super::*;
 use crate::features::settings::ComputersPanel;
-use agent_sidebar::{AgentSidebarEvent, InspectComputerSurface};
+use agent_sidebar::AgentSidebarEvent;
 use right_sidebar::Look;
 use sessions::Machine;
 
@@ -57,8 +57,6 @@ impl Shell {
         cx.defer_in(window, move |s, w, cx| {
             if s.modal(cx) {
                 s.focus_dialogs(w, cx);
-            } else if !preview && s.sidebar_computers(cx) && !s.intro.active() {
-                s.show_overview(w, cx);
             } else if s.is_agent_view(cx) && !s.intro.active() {
                 s.agent
                     .bench
@@ -414,7 +412,10 @@ impl Shell {
     }
 
     pub(in crate::app) fn show_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::features::flags::ade_overview_enabled(&self.prefs.store, cx)
+        // With the computers in the left sidebar they are looked at on the
+        // right. Nothing covers the window.
+        if self.sidebar_computers(cx)
+            || !crate::features::flags::ade_overview_enabled(&self.prefs.store, cx)
             || !self.is_agent_view(cx)
             || self.file_mode()
             || self.modal(cx)
@@ -1340,9 +1341,7 @@ impl Shell {
     pub(in crate::app) fn sync_computers(&mut self, cx: &mut Context<Self>) {
         let style = self.computers_style(cx);
         let before = self.sidebar.read(cx).computers_panel();
-        if before != style {
-            self.sidebar.update(cx, |s, cx| s.set_computers(style, cx));
-        }
+        self.sidebar.update(cx, |s, cx| s.set_computers(style, cx));
         if style.is_none() {
             if before.is_some() {
                 self.agent.overview.set_beside(None);
@@ -1351,21 +1350,16 @@ impl Shell {
             }
             return;
         }
-        let known = |machine: &Machine| {
-            self.agent
-                .sidebar
-                .read(cx)
-                .computers(cx)
-                .iter()
-                .any(|c| c.machine == *machine)
-        };
-        if self
+        let gone: Vec<_> = self
             .sidebar
             .read(cx)
-            .chosen_computer()
-            .is_some_and(|machine| !known(machine))
-        {
-            self.sidebar.update(cx, |s, cx| s.forget_computer(cx));
+            .chosen_computers(cx)
+            .into_iter()
+            .filter(|machine| self.agent.sidebar.read(cx).computer_gone(machine, cx))
+            .collect();
+        for machine in gone {
+            self.sidebar
+                .update(cx, |s, cx| s.forget_computer(&machine, cx));
         }
         if self.agent.overview.open() {
             // Home chooses its own screen until it closes.
@@ -1453,7 +1447,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if self.computers_shown(cx) && !self.modal(cx) {
-            let machine = self.agent.sessions.read(cx).active_machine();
+            let context = self.agent.sessions.read(cx).context();
+            let (machine, folder) = (context.machine().clone(), context.workspace().cloned());
+            if let Some(folder) = folder {
+                self.sidebar.update(cx, |s, _| s.remember_folder(folder));
+            }
             self.look_at_computer(&machine, window, cx);
         }
     }
@@ -1567,22 +1565,5 @@ impl Shell {
                 .sidebar
                 .update(cx, |side, cx| side.show_card(card, None, window, cx));
         }
-    }
-
-    /// Files belong to the folder the window has open, so they come with it.
-    pub(in crate::app) fn switch_to_files(
-        &mut self,
-        machine: &Machine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.agent_sidebar_event(
-            &AgentSidebarEvent::InspectComputer {
-                machine: machine.clone(),
-                surface: InspectComputerSurface::Switch,
-            },
-            window,
-            cx,
-        );
     }
 }

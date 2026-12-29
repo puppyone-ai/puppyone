@@ -1328,8 +1328,6 @@
   "ade.computers.wake": "Reativar",
   "ade.computers.widen": "Alargar",
   "ade.computers.narrow": "Estreitar",
-  "ade.computers.filesElsewhere": "Os arquivos seguem o chat aberto.",
-  "ade.computers.switch": "Mudar para {name}",
   "ade.computers.phoneNote": "Conectado a este Mac",
   "ade.computers.show": "Mostrar {name} à direita",
   "ade.overview.focusHint": "Esc para todos os computadores · ← → para alternar",

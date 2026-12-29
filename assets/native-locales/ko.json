@@ -1328,8 +1328,6 @@
   "ade.computers.wake": "깨우기",
   "ade.computers.widen": "넓히기",
   "ade.computers.narrow": "좁히기",
-  "ade.computers.filesElsewhere": "파일은 열려 있는 채팅을 따라갑니다.",
-  "ade.computers.switch": "{name}(으)로 전환",
   "ade.computers.phoneNote": "이 Mac에 연결됨",
   "ade.computers.show": "오른쪽에 {name} 표시",
   "ade.overview.focusHint": "Esc로 모든 컴퓨터 · ← →로 전환",

@@ -14,7 +14,7 @@ pub(in crate::app) use devices::phone_mark;
 pub(in crate::app) use panel::{PanelHeader, collapse_button, panel_button, panel_tab};
 
 use super::{
-    ActiveDrawerHost, SettingsPage, Surface,
+    ActiveDrawerHost, Place, SettingsPage, Surface,
     browser::{BrowserPane, BrowserPaneEvent},
     files_browser::{FilesBrowser, FilesBrowserEvent},
 };
@@ -351,14 +351,17 @@ impl ContextDrawer {
     pub(super) fn destination(
         &self,
         cx: &App,
-    ) -> Option<(Machine, Option<crate::app::active_context::WorkspaceTarget>)> {
+    ) -> Option<Place> {
+        if let Some(own) = &self.host.read(cx).own {
+            return Some(own.clone());
+        }
         let sessions = self.sessions.as_ref()?.upgrade()?;
         let active = sessions.read(cx).context();
         Some((active.machine().clone(), active.workspace().cloned()))
     }
 
     pub(super) fn active_machine(&self, cx: &App) -> Option<Machine> {
-        Some(self.sessions.as_ref()?.upgrade()?.read(cx).active_machine())
+        Some(self.destination(cx)?.0)
     }
 
     pub fn set_sessions(
@@ -390,11 +393,10 @@ impl ContextDrawer {
     }
 
     pub(super) fn remote_device(&self, cx: &App) -> Option<String> {
-        let sessions = self.sessions.as_ref()?.upgrade()?;
-        let Machine::Remote(id) = sessions.read(cx).active_machine() else {
-            return None;
-        };
-        Some(id)
+        match self.active_machine(cx)? {
+            Machine::Remote(id) => Some(id),
+            _ => None,
+        }
     }
 
     /// The display in front of the user is not a remote resource. This gate
@@ -437,13 +439,10 @@ impl ContextDrawer {
     /// explorer is loading or still holding a preview of the previous target.
     fn computer_location(&self, computer: &ResolvedComputer, cx: &App) -> (String, String) {
         use crate::app::active_context::WorkspaceTarget;
-        let sessions = self.sessions.as_ref().and_then(WeakEntity::upgrade);
-        let workspace = sessions
-            .as_ref()
-            .and_then(|s| s.read(cx).context().workspace());
+        let workspace = self.destination(cx).and_then(|(_, folder)| folder);
         let machine = &computer.label;
         let sep = "›";
-        match workspace {
+        match &workspace {
             Some(WorkspaceTarget::Remote {
                 device_id,
                 folder_id,
@@ -526,7 +525,7 @@ impl ContextDrawer {
             .unwrap_or_else(|| tr("puppytwo.inspector.files").to_owned());
 
         if let Some(sessions) = &sessions_entity
-            && let Machine::Remote(device) = sessions.read(cx).active_machine()
+            && let Some((Machine::Remote(device), folder)) = self.destination(cx)
         {
             let remote = crate::features::computers::current(cx)
                 .and_then(|catalog| catalog.other_device(&device).map(|d| (catalog, d)));
@@ -542,13 +541,16 @@ impl ContextDrawer {
                 label,
                 identity,
                 busy: false,
-                running: sessions.read(cx).remote_access(cx)
-                    == Some(crate::app::sessions::RemoteAccess::Ready),
+                running: if self.host.read(cx).own.is_some() {
+                    remote.is_some_and(|(catalog, device)| catalog.reachable(device, cx))
+                } else {
+                    sessions.read(cx).remote_access(cx)
+                        == Some(crate::app::sessions::RemoteAccess::Ready)
+                },
                 hosted: false,
                 workspace_label: remote
                     .and_then(|(_, host)| {
-                        let (_, folder) =
-                            sessions.read(cx).context().workspace()?.remote_target()?;
+                        let (_, folder) = folder.as_ref()?.remote_target()?;
                         host.shared_paths()
                             .find(|p| p.id == folder)
                             .map(|p| host.path_label(p))
@@ -660,12 +662,14 @@ impl Render for ContextDrawer {
         // Native child views must stay clear of the divider even when
         // its painted width is less than a whole logical pixel.
         let seam_inset = px(metric::DRAWER_CONTENT_INSET);
-        let empty_remote = if let Some(sessions) =
-            self.sessions.as_ref().and_then(WeakEntity::upgrade)
-            && let Machine::Remote(_) = sessions.read(cx).active_machine()
-            && sessions.read(cx).context().workspace().is_none()
-        {
+        let empty_remote = if let Some((Machine::Remote(device), None)) = self.destination(cx) {
             let computer = self.resolve_computer(cx);
+            // Beside its own chat, the chat says what is wrong.
+            let words = if self.host.read(cx).own.is_some() {
+                crate::features::computers::machine_notice(&device, cx)
+            } else {
+                "puppytwo.inspector.files"
+            };
             Some(
                 v_flex()
                     .size_full()
@@ -678,7 +682,7 @@ impl Render for ContextDrawer {
                         div()
                             .text_size(px(theme::ty().left.content))
                             .text_color(cx.palette().muted)
-                            .child(tr("puppytwo.inspector.files").to_owned()),
+                            .child(tr(words).to_owned()),
                     )
                     .into_any_element(),
             )

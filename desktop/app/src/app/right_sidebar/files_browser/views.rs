@@ -239,10 +239,15 @@ impl FilesBrowser {
     }
 
     pub(super) fn resolve_machine_label(&self, cx: &App) -> String {
-        if let Some(sessions) = self.sessions.as_ref().and_then(WeakEntity::upgrade)
-            && let crate::app::sessions::Machine::Remote(device) =
-                sessions.read(cx).active_machine()
-        {
+        let machine = match &self.host.read(cx).own {
+            Some((machine, _)) => Some(machine.clone()),
+            None => self
+                .sessions
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .map(|s| s.read(cx).active_machine()),
+        };
+        if let Some(crate::app::sessions::Machine::Remote(device)) = machine {
             return crate::features::computers::current(cx)
                 .and_then(|catalog| {
                     catalog

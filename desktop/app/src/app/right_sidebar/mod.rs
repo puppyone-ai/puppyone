@@ -22,7 +22,7 @@ mod files_browser;
 mod files_shell;
 mod navigation;
 
-pub(in crate::app) use computers::Look;
+pub(in crate::app) use computers::{Look, Place};
 pub(in crate::app) use context_drawer::{
     ActiveComputerBadge, PanelHeader, collapse_button, inspector_header_height, panel_button,
     panel_tab, phone_mark,
@@ -125,6 +125,14 @@ pub(super) enum SidebarEvent {
     /// (`Files`, `Preview`, `Screen`, or `CloudHistory`) so the shell's
     /// `IntentWakeRouter` can wake a sleeping Cloud Machine on demand.
     ComputeSurfaceOpened,
+    /// This side goes to a computer's folder, and shows it. The chat stays
+    /// where it is.
+    OpenComputerFiles {
+        machine: super::sessions::Machine,
+        show: bool,
+    },
+    /// This side has no folder of its own any more: back to the chat's.
+    FollowChat,
 }
 
 /// Single authoritative hosted-project state shared across `RightSidebar`,
@@ -133,6 +141,9 @@ pub(super) enum SidebarEvent {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ActiveDrawerHost {
     pub project: Option<String>,
+    /// The computer and folder this side opened for itself. Without one it
+    /// shows the chat's.
+    pub own: Option<Place>,
 }
 
 /// A chat can briefly borrow its workspace's preview without opening the
@@ -198,6 +209,7 @@ pub(super) struct RightSidebar {
     home_pane: Option<HomePane>,
     /// The column looks at a computer of its own (`sidebar_computers`).
     computers: Option<computers::Computers>,
+    kept: computers::Kept,
     /// Last computer badge projected for the collapsed top-right trigger so
     /// `sessions`/`cloud_catalog` observers only notify when the badge changes.
     last_badge: Option<ActiveComputerBadge>,
@@ -377,6 +389,7 @@ impl RightSidebar {
                 s.sync_screen_visibility(cx);
                 cx.notify();
             }
+            s.guard_look(cx);
         })
         .detach();
         let initial_open = panes.read(cx).right().open;
@@ -405,6 +418,7 @@ impl RightSidebar {
             home_visible: false,
             home_pane: None,
             computers: None,
+            kept: Default::default(),
             last_badge: None,
             restored: false,
             file_mode: false,
@@ -839,6 +853,7 @@ impl RightSidebar {
             return;
         }
         self.panes.update(cx, |p, cx| p.set_right_open(open, cx));
+        self.settle_place(cx);
     }
 
     /// The sidebar, open or not, shows `surface`.
@@ -1252,7 +1267,11 @@ impl RightSidebar {
 
     /// The keyboard, computer button and edge gesture reopen the same resource.
     fn reopen_drawer(&mut self, cx: &mut Context<Self>) {
-        if self.computers.is_some() {
+        // The first time it opens at the chat's computer. After that it opens
+        // on what it showed last.
+        if self.computers.is_some()
+            && (self.surface == Surface::Screen || self.host.read(cx).own.is_none())
+        {
             return self.open_computers(cx);
         }
         match self.surface {

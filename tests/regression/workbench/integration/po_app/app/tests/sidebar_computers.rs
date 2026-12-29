@@ -43,12 +43,6 @@ pub(super) fn enable(view: &Entity<Shell>, cx: &mut VisualTestContext, enabled: 
     draw(cx);
 }
 
-fn show_home(view: &Entity<Shell>, cx: &mut VisualTestContext) {
-    view.update_in(cx, |s, w, cx| s.show_overview(w, cx));
-    cx.run_until_parked();
-    draw(cx);
-}
-
 fn toggle_experiment(view: &Entity<Shell>, cx: &mut VisualTestContext, selector: &'static str) {
     view.update_in(cx, |s, w, cx| s.open_settings(Page::Appearance, w, cx));
     cx.run_until_parked();
@@ -335,16 +329,16 @@ fn computer_sidebar_keeps_splits_without_overwriting_the_provider_badge_style(
 }
 
 #[gpui::test]
-fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAppContext) {
+fn a_launch_goes_straight_to_the_chat_beside_the_computers(cx: &mut TestAppContext) {
     let (view, cx) = setup_default(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1180.), px(760.)));
-    let (first, second) = view.update(cx, |s, cx| {
+    let first = view.update(cx, |s, cx| {
         s.agent.sessions.update(cx, |sessions, cx| {
             let first = sessions.add_saved_session_for_test("Review", None);
-            let second = sessions.add_saved_session_for_test("Draft", None);
+            sessions.add_saved_session_for_test("Draft", None);
             cx.notify();
-            (first, second)
+            first
         })
     });
     enable(&view, cx, true);
@@ -354,23 +348,16 @@ fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAp
     assert!(cx.debug_bounds("agent-sidebar-rail-header-local").is_none());
     assert!(cx.debug_bounds("agent-sidebar-account-footer").is_some());
     enter_ade_startup(&view, cx);
-    let wall = cx
-        .debug_bounds("device-home")
-        .expect("device home at launch");
-    assert_eq!(wall.left(), px(0.));
-    assert_eq!(wall.size.width, px(1180.));
-    assert!(cx.debug_bounds("agent-sidebar-device-local").is_none());
-    assert!(cx.debug_bounds("agent-sidebar-account-footer").is_some());
-    assert!(cx.debug_bounds("launcher-composer-input").is_none());
-    let preview = cx.debug_bounds("ade-overview-screen-local").unwrap();
-    assert!(cx.debug_bounds("device-home-new-local").is_none());
-    for id in [&first, &second] {
-        let selector = Box::leak(format!("device-chat-{id}").into_boxed_str());
-        assert!(cx.debug_bounds(selector).unwrap().top() > preview.bottom());
-    }
-    click(cx, &format!("device-chat-{first}"));
+    assert!(cx.debug_bounds("device-home").is_none());
+    assert!(cx.debug_bounds("launcher-composer-input").is_some());
+    view.update_in(cx, |s, w, cx| {
+        s.agent
+            .sidebar
+            .update(cx, |side, cx| side.show_card(&first, None, w, cx));
+    });
+    cx.run_until_parked();
+    draw(cx);
     view.read_with(cx, |s, cx| {
-        assert!(!s.agent.overview.open());
         assert_eq!(s.agent.sessions.read(cx).shown(), Some(first.as_str()));
     });
     assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
@@ -380,16 +367,7 @@ fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAp
     click(cx, "agent-sidebar-device-new-chat");
     assert!(cx.debug_bounds("agent-sidebar-device-draft").is_some());
     let draft = view.read_with(cx, |s, cx| s.agent.sessions.read(cx).shown_for_test());
-    show_home(&view, cx);
-    assert!(cx.debug_bounds("device-home").is_some());
-    click(cx, "ade-overview-name-local");
-    assert_eq!(
-        view.read_with(cx, |s, cx| s.agent.sessions.read(cx).shown_for_test()),
-        draft
-    );
-    show_home(&view, cx);
     enable(&view, cx, false);
-    assert!(cx.debug_bounds("device-home").is_none());
     assert!(
         cx.debug_bounds("agent-sidebar-grid-machine-local")
             .is_some()
@@ -401,7 +379,7 @@ fn device_home_opens_each_chat_and_returns_to_the_same_workspace(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn device_home_respects_onboarding_and_handles_an_empty_machine(cx: &mut TestAppContext) {
+fn the_introduction_ends_in_the_chat(cx: &mut TestAppContext) {
     let (view, cx) = setup_default(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     view.update(cx, |s, cx| {
@@ -426,14 +404,10 @@ fn device_home_respects_onboarding_and_handles_an_empty_machine(cx: &mut TestApp
     });
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("device-home").is_some());
-    click(cx, "device-home-new-local");
+    assert!(cx.debug_bounds("ade-onboarding-board").is_none());
     assert!(cx.debug_bounds("device-home").is_none());
-    assert!(cx.debug_bounds("agent-sidebar-device-draft").is_some());
-    show_home(&view, cx);
-    click(cx, "ade-overview-screen-local");
-    assert!(cx.debug_bounds("device-home").is_none());
-    assert!(view.read_with(cx, |s, cx| s.right_shows(Surface::Files, cx)));
+    assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
+    assert!(cx.debug_bounds("launcher-composer-input").is_some());
 }
 
 #[gpui::test]
@@ -490,7 +464,15 @@ pub(super) fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut V
                     .collect::<Vec<_>>();
                 return Ok(serde_json::json!({"code":0, "data":projects}));
             }
-            base(request)
+            // Each of the six answers for itself.
+            let project = request
+                .path
+                .split(['/', '?'])
+                .find(|part| part.starts_with("project-"))
+                .unwrap_or("project-a")
+                .to_owned();
+            let answer = base(request)?.to_string().replace("project-a", &project);
+            Ok(serde_json::from_str(&answer).unwrap())
         });
     let (broker, browser, _live) =
         po_client::cloud_access::account::responding_live_account_fixture(responder);
@@ -695,7 +677,7 @@ fn computer_presence_tracks_remote_and_unopened_cloud_registrations(cx: &mut Tes
 }
 
 #[gpui::test]
-fn seven_computers_reflow_and_search_returns_to_the_sidebar(cx: &mut TestAppContext) {
+fn seven_computers_stack_in_the_sidebar_and_search_opens_there(cx: &mut TestAppContext) {
     let (view, cx) = seven_computers(cx);
     cx.simulate_resize(size(px(1180.), px(760.)));
     draw(cx);
@@ -714,30 +696,9 @@ fn seven_computers_reflow_and_search_returns_to_the_sidebar(cx: &mut TestAppCont
     for pair in rows.windows(2) {
         assert!(pair[0].bottom() <= pair[1].top());
     }
-    show_home(&view, cx);
-    for (w, h, cols) in [(1180., 760., 4), (890., 660., 3), (700., 530., 2)] {
-        cx.simulate_resize(size(px(w), px(h)));
-        cx.run_until_parked();
-        draw(cx);
-        let cards = devices
-            .iter()
-            .map(|d| bounds(cx, "ade-overview-screen", d))
-            .collect::<Vec<_>>();
-        let first = cards[0];
-        assert_eq!(
-            cards.iter().filter(|b| b.top() == first.top()).count(),
-            cols
-        );
-        for (i, card) in cards.iter().enumerate() {
-            assert!(card.left() >= px(0.) && card.right() <= px(w));
-            assert!((card.size.width - first.size.width).abs() <= px(1.));
-            assert!(cards[..i].iter().all(|b| !card.intersects(b)));
-        }
-    }
     command(&view, cx, Command::SearchSessions);
     cx.run_until_parked();
     draw(cx);
-    assert!(cx.debug_bounds("device-home").is_none());
     assert!(cx.debug_bounds("agent-sidebar-search").is_some());
 }
 

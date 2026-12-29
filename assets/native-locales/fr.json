@@ -1328,8 +1328,6 @@
   "ade.computers.wake": "Réveiller",
   "ade.computers.widen": "Élargir",
   "ade.computers.narrow": "Réduire",
-  "ade.computers.filesElsewhere": "Les fichiers suivent la discussion ouverte.",
-  "ade.computers.switch": "Passer à {name}",
   "ade.computers.phoneNote": "Connecté à ce Mac",
   "ade.computers.show": "Afficher {name} à droite",
   "ade.overview.focusHint": "Échap pour tous les ordinateurs · ← → pour changer",

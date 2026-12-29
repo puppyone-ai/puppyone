@@ -1045,17 +1045,13 @@ fn sidebar_computers_switches_one_expanded_group_and_opens_the_selected_cloud_ch
     click(cx, "agent-sidebar-device-local");
     assert!(cx.debug_bounds(local_title).is_some());
     assert!(cx.debug_bounds(cloud_title).is_none());
-    view.update_in(cx, |s, w, cx| s.show_overview(w, cx));
+    view.update_in(cx, |s, w, cx| {
+        s.agent
+            .sidebar
+            .update(cx, |side, cx| side.show_card(&cloud, None, w, cx));
+    });
     cx.run_until_parked();
     draw(cx);
-    let a = cx.debug_bounds("ade-overview-screen-local").unwrap();
-    let b = cx.debug_bounds("ade-overview-screen-project-a").unwrap();
-    assert_eq!(a.size, b.size);
-    assert!(a.right() < b.left());
-    click(
-        cx,
-        Box::leak(format!("device-chat-{cloud}").into_boxed_str()),
-    );
     view.read_with(cx, |s, cx| {
         assert!(!s.agent.overview.open());
         assert_eq!(s.active_context(cx).hosted_project(), Some("project-a"));

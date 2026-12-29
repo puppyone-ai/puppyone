@@ -1452,7 +1452,14 @@ impl Shell {
             }),
             "all" => self.show_all_computers(window, cx),
             "wide" => self.widen_computer(true, window, cx),
-            "files" => self.sidebar.update(cx, |s, cx| s.look_at_files(cx)),
+            "files" => {
+                // The files of the computer whose screen is open.
+                let machine = self.sidebar.read(cx).look(cx);
+                if let Some(machine) = machine.as_ref().and_then(|look| look.machine()) {
+                    self.sidebar
+                        .update(cx, |s, cx| s.look_at_files(machine.clone(), cx));
+                }
+            }
             "phone" => self.look_at_phone(window, cx),
             index => {
                 let machine: Option<Machine> = index

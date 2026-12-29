@@ -71,10 +71,14 @@ impl RightSidebar {
         if !self.is_agent_shell() || self.home_pane.is_some() {
             return;
         }
+        let authority = cloud_authority::account_key(cx);
+        if self.navigation.authority != authority && self.navigation.authority.is_some() {
+            self.leave_account(cx);
+        }
+        self.settle_place(cx);
         let Some(next) = self.context_drawer.read(cx).destination(cx) else {
             return;
         };
-        let authority = cloud_authority::account_key(cx);
         let nav = &mut self.navigation;
         if nav.authority != authority {
             nav.authority = authority;
@@ -86,18 +90,11 @@ impl RightSidebar {
             }
         }
         let changed = nav.current.as_ref() != Some(&next);
-        if self.computers.is_some() {
-            let from = nav.current.as_ref().map(|(machine, _)| machine.clone());
-            let moved = from.filter(|machine| *machine != next.0);
-            if moved.is_some() || self.surface == Surface::Screen {
-                nav.current = Some(next);
-                if changed {
-                    self.chat_moved(moved, cx);
-                }
-                return;
-            }
+        // The computer in view does not depend on the folder that is open.
+        if self.computers.is_some() && self.surface == Surface::Screen {
+            nav.current = Some(next);
+            return;
         }
-        let nav = &mut self.navigation;
         let preview_ready = next.1.as_ref().is_some_and(|target| {
             nav.previews.contains(target)
                 && self

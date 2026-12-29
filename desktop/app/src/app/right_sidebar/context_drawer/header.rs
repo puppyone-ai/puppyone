@@ -623,7 +623,10 @@ impl ContextDrawer {
             });
 
         if let Some(panel) = self.panel {
-            let end = file_actions
+            // Beside the computer's name there is no room for arrows that lead
+            // nowhere.
+            let (back, forward) = self.files_browser.read(cx).history_buttons(cx);
+            let end = (file_actions && (back || forward))
                 .then(|| {
                     super::FilesBrowser::navigation_buttons(self.files_browser.clone(), cx)
                         .into_iter()
