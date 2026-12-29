@@ -47,8 +47,9 @@ export async function renderGuide(versionNumber = cliVersion, native = readNativ
     remote,
     ...(!native?.body ? [
       "Phones are host resources. This CLI has no verified phone directory. " +
-      "Phone actions require Computer Use on the owning host, through iPhone Mirroring " +
-      "on its Mac or the mirrored Android screen. Stop here. Never use shell input.",
+      "Stop here for phone requests. Computer Use requires the Cua Driver CLI (`cua-driver`) " +
+      "on the owning computer, never MCP. iPhone Mirroring requires that Mac. " +
+      "Android requires verified ADB access or an authorized mirror. Never substitute the current desktop.",
     ] : []),
     `# npm CLI v${versionNumber} · File preview`,
     preview,

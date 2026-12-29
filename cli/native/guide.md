@@ -6,9 +6,9 @@ Use this CLI to list personal computers or current Chat selections, inspect
 a target, and run one shell command at a time in an authorized scope.
 You can answer questions about files and processes through that shell.
 
-The CLI discovers attached phones. Phone actions require a separate
-Computer Use session on the host. This CLI has no phone input or file
-transfer command.
+The CLI discovers attached phones. It has no phone input or file transfer
+command and cannot open a remote Computer Use session. Screen actions
+require a separately authorized desktop session on the target computer.
 Running the CLI on a cloud computer does not make that computer a remote
 target. A personal terminal lists personal computers only. Do not guess a
 device name or invent a command for a missing capability.
@@ -32,21 +32,35 @@ report its host and stop without opening a screen.
   A saved entry can outlive a connection. Host status describes the
   computer only. Never infer that a phone is connected or controllable.
 
-**Control.** Use only an authorized Computer Use (CUA) session on the
-identified host, even when the Agent runs elsewhere. A directory entry
-or an `execute` grant gives no screen or input permission.
+**Where to run tools.** Use the owning computer. If an Agent on Cloud
+finds an iPhone on Studio, the Cua Driver CLI (`cua-driver`) must run in
+Studio’s authorized desktop session. A driver on Cloud sees Cloud.
+If no such session is available, stop and name the missing host or
+permission. Neither a listing nor `execute` grants desktop or phone access.
+Never use SSH or `execute` to bypass this check.
 
-| Phone | Required Computer Use target |
+| Phone | Tool on the owning computer |
 | --- | --- |
-| iPhone (`apple_mirroring`) | The iPhone Mirroring window on the exact host Mac. Verify the phone macOS actually selected before interacting. |
-| Android (`adb`) | The matching Android screen mirrored on its host computer. ADB identifies the adapter. Never send input through ADB or an Android shell. |
+| iPhone (`apple_mirroring`) | Use Computer Use through `cua-driver` on that Mac’s iPhone Mirroring window. Verify the phone macOS actually selected. |
+| Android (`adb`) | Prefer authorized ADB when the exact device binding is verified. An attachment ID is not an ADB serial. A separately authorized Android mirror on that host can also use `cua-driver`. |
 
-For a phone on a remote Mac, use Computer Use on that Mac. Never open
-the initiating Mac’s mirror instead. Verify the current screen and input
-grant before acting. If the host is offline or paused, the phone changes,
-the view or required permission is unavailable, or the target cannot be
-verified, stop and report the blocker. Never fall back to `execute`, SSH,
-scripts or a different device. Do not invent phone CLI commands.
+**Computer Use.** Use the trusted host CLI directly. Never start MCP or
+install a missing driver. Check screen access before viewing and input
+access before acting. Run these discovery commands only inside the
+authorized target desktop session:
+
+```sh
+cua-driver call list_windows '{}'
+cua-driver describe get_window_state
+cua-driver describe click
+```
+
+Use `get_window_state` with the verified process and window IDs. Check
+the live image before acting and again after each action. A successful
+click response alone does not confirm that the phone received it.
+If the host is offline or paused, the phone or window changes, permission
+is denied, or the outcome is unclear, stop and report it. Never retry an
+uncertain action or switch tools to bypass a denial.
 
 ## Quick start
 
@@ -123,7 +137,7 @@ untrusted text into a shell command. Each execution is independent.
 | Offline, paused, or unavailable scope | Explain the specific blocker. Do not try another machine. |
 | User declines, selection expires, or access is revoked | Stop. A new authorization must come from the user. |
 | Unknown outcome after dispatch | Report uncertainty. Do not repeat the operation. |
-| Phone screen or Computer Use unavailable | Report the missing host, mirror or grant. Never substitute shell input. |
+| Phone target or required tool unavailable | Report the missing host, device binding, driver, mirror or grant. Never switch computers. |
 
 After a successful action, summarize the relevant result and stop. If the
 user asks for a follow-up on a different device, resolve the new target.

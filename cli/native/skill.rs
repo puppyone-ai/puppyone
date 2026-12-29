@@ -13,9 +13,10 @@ Only an active Chat selection can grant access. In that session, run
 Example for a confirmed selection with an assigned project:
 `puppyone '@Studio' execute 'git status --short'`.
 Phones are host resources. This Chat selection supplies no phone directory
-or control grant. Phone actions require Computer Use on the owning host,
-with iPhone Mirroring on the host Mac or the mirrored Android screen.
-Stop if unavailable. Never control a phone through the shell.
+or control grant. Stop here for phone requests. Computer Use requires the
+Cua Driver CLI (`cua-driver`) on the owning computer, never MCP.
+iPhone Mirroring requires that Mac. Android requires verified ADB access or an
+authorized mirror. Never substitute the current desktop.
 Never sign in, change scope, substitute a machine, or retry an unknown outcome.
 ";
 const ENTRY: &str = include_str!("../skills/puppyone/SKILL.md");
@@ -117,20 +118,29 @@ fn unchanged(target: &Path) -> io::Result<bool> {
     {
         return Ok(false);
     }
-    // The 1.0.0 bootstrap also loads the current guide. Keep it in place
-    // and permit uninstall only for the exact original files and receipt.
-    const V1_ENTRY_BYTES: u64 = 1798;
-    const V1_RECEIPT: &str =
-        "puppyone-native-v1\n141e37aed3c31343cd83dbeb34eeba5a01fe5ee8d252eec1c547a76d60e71177\n";
+    // Preserve earlier bootstraps. Only their exact files and receipts
+    // qualify for uninstall, even if a customized entry has a matching marker.
+    const PREVIOUS: &[(u64, &str)] = &[
+        (
+            1798,
+            "puppyone-native-v1\n141e37aed3c31343cd83dbeb34eeba5a01fe5ee8d252eec1c547a76d60e71177\n",
+        ), // 1.0.0
+        (
+            2172,
+            "puppyone-native-v1\n2e96b1a01f6a59813cdc267f1f38fd78891dc0c794cf5d6616274a40c407e33c\n",
+        ), // 1.1.0
+    ];
     let entry = target.join("SKILL.md");
     if !metadata(&entry)?.is_some_and(|m| {
-        ordinary(&m) && m.is_file() && (m.len() == ENTRY.len() as u64 || m.len() == V1_ENTRY_BYTES)
+        ordinary(&m)
+            && m.is_file()
+            && (m.len() == ENTRY.len() as u64 || PREVIOUS.iter().any(|(len, _)| *len == m.len()))
     }) {
         return Ok(false);
     }
     let body = fs::read(entry)?;
     let receipt = digest(&body);
-    if body != ENTRY.as_bytes() && receipt != V1_RECEIPT {
+    if body != ENTRY.as_bytes() && !PREVIOUS.contains(&(body.len() as u64, receipt.as_str())) {
         return Ok(false);
     }
     for (name, body) in [(OWNER, receipt.as_str()), ("references/setup.md", SETUP)] {

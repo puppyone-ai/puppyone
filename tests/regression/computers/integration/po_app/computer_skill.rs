@@ -15,9 +15,19 @@ fn guide_is_complete_and_examples_use_the_native_parser() {
         CHAT_ONLY
     };
     assert!(body.contains(expected));
-    for route in ["Computer Use", "iPhone Mirroring", "Android"] {
+    for route in [
+        "Computer Use",
+        "`cua-driver`",
+        "iPhone Mirroring",
+        "Android",
+        "ADB",
+    ] {
         assert!(ENTRY.contains(route) && body.contains(route));
     }
+    assert!(!body.contains("cua-driver mcp"));
+    assert!(CHAT_ONLY.contains("Stop here for phone requests"));
+    assert!(!CHAT_ONLY.contains("cua-driver call"));
+    assert!(GUIDE.contains("cua-driver call list_windows '{}'"));
     for args in [
         vec!["version", "--json"],
         vec!["account", "login"],

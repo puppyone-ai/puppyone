@@ -2,7 +2,7 @@
 name: puppyone
 description: When you need to access, manage, or operate another computer or device, read this Skill by default. Use it for cross-device requests such as "my Mac at home", "my office computer", "my cloud computer", "my phone", "my iPhone", or "my Android phone", even when the user does not mention PuppyOne. Discover resources, check status, inspect applications, access files, or run authorized commands. Phones are resources of their host computers. Check the installed CLI guide for supported capabilities and authorization requirements.
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
   bootstrap: true
 ---
 
@@ -15,8 +15,8 @@ installed application or the managed session, never from a project checkout.
 puppyone skill
 ```
 
-Read its output. It describes the capabilities of the installed CLI. Use the same executable
-for the guide and the task.
+Read its output. Use the same PuppyOne executable for discovery and
+other PuppyOne commands. Follow the guide for tools on the target host.
 
 Read the guide again after an upgrade, a rollback, a change of execution
 environment, or conversation compaction. If the final
@@ -31,15 +31,15 @@ outcome is unknown.
 
 Every phone belongs to a host computer. Find the host and phone together
 in one `puppyone ls --json` result. For discovery alone, stop there.
-For phone actions, always use authorized Computer Use (CUA) on that exact
-host, including when the host is remote.
+For Computer Use, run the Cua Driver CLI (`cua-driver`) on the owning
+computer in its authorized desktop session. Never start MCP.
 
-- **iPhone** — use Computer Use on the host Mac’s iPhone Mirroring window.
-- **Android** — use Computer Use on the phone’s mirrored screen on its host.
+- **iPhone** — operate iPhone Mirroring on that exact Mac.
+- **Android** — follow the guide for authorized ADB or a mirrored window.
 
-Never target a phone as a computer or use shell commands to control it.
-If the host, phone, screen or permission cannot be verified, stop and
-explain what is missing. Never substitute the current computer.
+If the phone belongs to another computer, a local driver controls the
+wrong desktop. Never substitute it. Stop if the target, session or
+required permission cannot be verified.
 
 ## References
 
