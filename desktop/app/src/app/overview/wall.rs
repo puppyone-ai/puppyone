@@ -3,9 +3,7 @@
 //! (`DeviceWall`). They share the picture and the words, and differ only in
 //! where these go.
 use super::{
-    device_wall::{device_plate, phone_picture},
-    grid::activate,
-    *,
+    grid::activate, *,
 };
 use crate::{
     features::{
@@ -20,8 +18,6 @@ use std::time::Instant;
 const ASLEEP: &str = "ade.overview.glass.asleep";
 /// Pictures that cannot be brought up to date step back.
 const DIM: f32 = 0.5;
-/// The colours of a phone's screen around it.
-const GLOW: f32 = 0.6;
 /// How dark it is behind the first and under the last line of words on a
 /// picture. White words have to stay readable on a white window; our own
 /// plates are dark already.
@@ -222,14 +218,14 @@ struct Picture {
     element: Div,
     seen_at_ms: Option<i64>,
     /// Whatever a screen shows can be bright; our own plates never are.
-    screen: bool,
+    photograph: bool,
 }
 
 struct Cell {
     id: String,
     machine: Option<Machine>,
     picture: Div,
-    screen: bool,
+    photograph: bool,
     caption: Caption,
     chats: Vec<(Option<String>, SharedString)>,
 }
@@ -377,7 +373,7 @@ impl Scene<'_> {
                 id: format!("computers-panel-tile-{}", m.key),
                 machine: Some(m.machine.clone()),
                 picture: picture.element,
-                screen: picture.screen,
+                photograph: picture.photograph,
                 caption,
                 chats,
             },
@@ -386,8 +382,8 @@ impl Scene<'_> {
         )
     }
 
-    /// The last picture of its screen, or its mark when nobody has looked at
-    /// it yet. Nothing else is written on a screen.
+    /// The last picture of its screen, or a photograph when nobody has looked
+    /// at it yet. Nothing else is written on a screen.
     fn last_seen(
         &self,
         look: DeviceWall,
@@ -415,11 +411,9 @@ impl Scene<'_> {
                             .child(screen.size_full()),
                     ),
                 seen_at_ms,
-                screen: true,
+                photograph: true,
             };
         }
-        let color = theme::computer_mark_body(m.identity.color, true);
-        let plate = device_plate(color);
         let (width, words) = match look {
             DeviceWall::Pictures => (rect.w, 0.),
             DeviceWall::Overlay => (rect.w, caption_height(false)),
@@ -431,15 +425,10 @@ impl Scene<'_> {
                 .rounded(px(radius))
                 .bg(theme::screen_surface())
                 .child(
-                    plate.pb(px(words)).when(away, |d| d.opacity(DIM)).child(
-                        ComputerMark::from_identity(&m.identity)
-                            .size(width * 0.24)
-                            .ink(theme::screen_overlay_ink(), true)
-                            .still(true),
-                    ),
+                    backdrop::computer(m, width, words, away).when(away, |d| d.opacity(DIM)),
                 ),
             seen_at_ms: None,
-            screen: false,
+            photograph: m.backdrop.is_some(),
         }
     }
 
@@ -500,42 +489,7 @@ impl Scene<'_> {
     fn phone_cell(&self, look: DeviceWall, rect: Rect, cx: &Context<Shell>) -> AnyElement {
         let (width, height) = picture_size(look, rect);
         let last = self.sidebar.read(cx).phone_last(cx);
-        let radius = visuals::corners().dialog;
-        let picture = match last {
-            // It stands in the picture and is cut below, so that what it
-            // shows can be read.
-            Some((still, _)) => {
-                let (w, h) = still.dims();
-                let phone = (width * 0.5).min(height * 0.92);
-                let tall = phone * h as f32 / w.max(1) as f32;
-                let corner = phone * 0.17;
-                let frame = Rect::new((width - phone) / 2., height * 0.1, phone, tall);
-                device_plate(cx.palette().accent)
-                    .overflow_hidden()
-                    .children(still.paint_colours(radius).map(|colours| {
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .opacity(GLOW)
-                            .child(colours.size_full())
-                    }))
-                    .child(
-                        at(frame)
-                            .child(still.paint_filling(corner, false).size_full())
-                            .child(
-                                div()
-                                    .absolute()
-                                    .inset(px(-1.))
-                                    .rounded(px(corner + 1.))
-                                    .border_1()
-                                    .border_color(theme::screen_overlay_border()),
-                            ),
-                    )
-            }
-            None => phone_picture(width, true, cx).when(look == DeviceWall::Overlay, |d| {
-                d.pb(px(caption_height(true)))
-            }),
-        };
+        let picture = backdrop::phone(width, height, last, cx);
         let end = last
             .and_then(|(_, at_ms)| AgentSidebar::compact_time(*at_ms))
             .map_or(End::Nothing, |time| End::Time(time.into()));
@@ -546,7 +500,7 @@ impl Scene<'_> {
                 id: "computers-panel-phone".into(),
                 machine: None,
                 picture,
-                screen: last.is_some(),
+                photograph: true,
                 caption: Caption {
                     presence: None,
                     name: "iPhone".into(),
@@ -620,7 +574,7 @@ impl Scene<'_> {
         };
         let words = || Self::caption(&cell.id, &cell.caption, cell.machine.as_ref(), inks, cx);
         let root = div().relative().size_full().group(group).child(button);
-        let (over, under) = if cell.screen { SHADE } else { PLATE_SHADE };
+        let (over, under) = if cell.photograph { SHADE } else { PLATE_SHADE };
         match look {
             DeviceWall::Pictures => root.child(picture).child(words().mt(px(space.normal))),
             DeviceWall::Overlay => root.child(picture).child(

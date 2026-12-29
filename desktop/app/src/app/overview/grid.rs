@@ -44,6 +44,27 @@ pub(super) fn glass(view: GlassView) -> Div {
     glass_styled(view, false)
 }
 
+/// A few words on a picture, on a dark label that keeps them readable.
+pub(super) fn stamp(words: SharedString) -> Div {
+    let spacing = visuals::spacing();
+    div()
+        .absolute()
+        .left(px(spacing.compact))
+        .bottom(px(spacing.compact))
+        .max_w(relative(0.9))
+        .truncate()
+        .px(px(spacing.compact))
+        .py(px(spacing.stroke))
+        .rounded(px(visuals::corners().chip))
+        .bg(theme::alpha(
+            theme::screen_bezel_surface(),
+            visuals::tints().overview_stamp,
+        ))
+        .text_size(px(visuals::labels().small))
+        .text_color(theme::screen_overlay_ink())
+        .child(words)
+}
+
 fn glass_styled(view: GlassView, mini: bool) -> Div {
     let spacing = visuals::spacing();
     let radius = if mini {
@@ -86,7 +107,7 @@ fn glass_styled(view: GlassView, mini: bool) -> Div {
                 )
             }),
         GlassView::Picture(picture) => frame.bg(theme::screen_surface()).child(picture),
-        GlassView::Last(picture, stamp) => frame
+        GlassView::Last(picture, label) => frame
             .bg(theme::screen_surface())
             .child(picture)
             // A local timestamp or clock marks a still without tinting its pixels
@@ -108,22 +129,7 @@ fn glass_styled(view: GlassView, mini: bool) -> Div {
                 )
             })
             .when(!mini, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left(px(spacing.compact))
-                        .bottom(px(spacing.compact))
-                        .px(px(spacing.compact))
-                        .py(px(spacing.stroke))
-                        .rounded(px(visuals::corners().chip))
-                        .bg(theme::alpha(
-                            theme::screen_bezel_surface(),
-                            visuals::tints().overview_stamp,
-                        ))
-                        .text_size(px(visuals::labels().small))
-                        .text_color(theme::screen_overlay_ink())
-                        .child(stamp),
-                )
+                d.child(stamp(label.into()))
             }),
         GlassView::Says { text, hint, lit } => frame
             .flex()

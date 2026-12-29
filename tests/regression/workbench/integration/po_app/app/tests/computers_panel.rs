@@ -871,6 +871,52 @@ fn a_sleeping_computer_keeps_its_picture_and_can_be_woken(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_device_nobody_looked_at_shows_a_photograph_until_its_own_picture(cx: &mut TestAppContext) {
+    let (view, cx) = computers(cx);
+    phones_supported(cx);
+    change(&view, cx, |p| {
+        p.experimental.computers_panel = ComputersPanel::TwoLevels;
+        p.experimental.iphone_mirroring = true;
+    });
+    cx.simulate_resize(size(px(1440.), px(2000.)));
+    click(cx, "toggle-right-sidebar");
+    view.update(cx, |s, cx| {
+        s.sidebar.update(cx, |side, cx| side.lab_phone(None, cx))
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(32, 20)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    for look_ in LOOKS {
+        change(&view, cx, move |p| p.experimental.device_wall = look_);
+        for (cell, picture) in [
+            ("computers-panel-tile-local", "device-backdrop-local"),
+            ("computers-panel-tile-project-2", "device-backdrop-project-2"),
+            ("computers-panel-phone", "device-backdrop-phone"),
+        ] {
+            let cell = cx.debug_bounds(cell).unwrap();
+            let picture = cx.debug_bounds(picture).unwrap_or_else(|| panic!("{picture}"));
+            assert!(picture.left() >= cell.left() && picture.right() <= cell.right());
+            assert!(picture.top() >= cell.top() && picture.bottom() <= cell.bottom());
+        }
+    }
+    view.update(cx, |s, cx| {
+        let screen = s.cloud.read(cx).screen.clone();
+        screen.update(cx, |s, cx| s.lab_last(cloud(2), png.get_ref(), cx));
+        s.sidebar
+            .update(cx, |side, cx| side.lab_phone(Some(png.get_ref()), cx));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    for look_ in LOOKS {
+        change(&view, cx, move |p| p.experimental.device_wall = look_);
+        assert!(!has(cx, "device-backdrop-project-2"), "{look_:?}");
+        assert!(!has(cx, "device-backdrop-phone"), "{look_:?}");
+        assert!(has(cx, "device-backdrop-local"), "{look_:?}");
+    }
+}
+
+#[gpui::test]
 fn alone_this_computer_shows_what_else_could_be_there(cx: &mut TestAppContext) {
     let (view, cx) = setup_agent_view(cx);
     phones_supported(cx);

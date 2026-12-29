@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate desktop/ui/src/assets.rs from assets/icons, agents, brand, home, integrations
+"""Regenerate desktop/ui/src/assets.rs from assets/icons, agents, brand, devices, home, integrations
 and the font files assets/typography/fonts.json bundles (assets/fonts).
 Run after tools/import-icons.mjs; --check fails when the table is stale."""
 import pathlib, sys
@@ -7,6 +7,7 @@ root = pathlib.Path(__file__).resolve().parents[1]
 icons = sorted(p.stem for p in (root / 'assets/icons').glob('*.svg'))
 agents = sorted(p.name for p in (root / 'assets/agents').iterdir() if p.suffix in ('.svg', '.png', '.webp', '.txt'))
 brand = sorted(p.name for p in (root / 'assets/brand').glob('*.svg'))
+devices = sorted(p.name for p in (root / 'assets/devices').glob('*.jpg'))
 home = sorted(p.name for p in (root / 'assets/home').glob('*.svg'))
 integrations = sorted(p.name for p in (root / 'assets/integrations').iterdir() if p.suffix in ('.svg', '.png', '.webp'))
 fonts_dir = root / 'assets/fonts'
@@ -14,6 +15,7 @@ fonts = sorted(p.name for p in fonts_dir.iterdir() if p.suffix in ('.ttf', '.otf
 library = sorted(p.relative_to(root / 'assets') for p in (root / 'assets/library').rglob('*') if p.is_file())
 entries = '\n'.join([f'    "icons" / "{i}.svg",' for i in icons] + [f'    "agents" / "{a}",' for a in agents]
                     + [f'    "brand" / "{b}",' for b in brand]
+                    + [f'    "devices" / "{d}",' for d in devices]
                     + [f'    "home" / "{h}",' for h in home]
                     + [f'    "integrations" / "{i}",' for i in integrations]
                     + [f'    "fonts" / "{f}",' for f in fonts]

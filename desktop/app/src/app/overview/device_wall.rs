@@ -1,14 +1,15 @@
 //! The opt-in home is a destination, not a second workbench. Only the
 //! existing drawer can request a stream. Cards use its already available
-//! picture or a tinted computer mark.
-use super::grid::{GlassView, activate, glass};
+//! picture or a photograph that stands for it.
+use super::grid::{GlassView, activate, glass, stamp};
 use super::*;
 use crate::app::agent_sidebar::device_icon;
 use crate::features::{flags, settings::Page};
+use crate::platform::views::screen::ScreenSurface;
 use gpui_kit::component::Sizable as _;
 
 impl Scene<'_> {
-    /// The screen it already has, or a tinted plate with its mark. `words`
+    /// The screen it already has, or what stands for it until then. `words`
     /// says on the plate why there is no picture.
     pub(super) fn device_picture(&self, m: &Computer, width: f32, words: bool, cx: &App) -> Div {
         let radius = visuals::corners().dialog;
@@ -17,25 +18,8 @@ impl Scene<'_> {
             return glass(view);
         }
         let status = Self::state_words(m, &view).filter(|_| words);
-        let color = theme::computer_mark_body(m.identity.color, true);
-        device_plate(color)
-            .child(
-                ComputerMark::from_identity(&m.identity)
-                    .size(width * 0.26)
-                    .ink(theme::screen_overlay_ink(), true)
-                    .still(true),
-            )
-            .when_some(status, |d, label| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left(px(visuals::spacing().content))
-                        .bottom(px(visuals::spacing().normal))
-                        .text_color(theme::screen_overlay_ink())
-                        .text_size(px(visuals::labels().small))
-                        .child(tr(label)),
-                )
-            })
+        backdrop::computer(m, width, 0., false)
+            .when_some(status, |d, label| d.child(stamp(tr(label).into())))
     }
 
     /// Why a computer has nothing to show, when that is worth a word.
@@ -270,7 +254,7 @@ impl Scene<'_> {
             .text_color(t.text)
             .hover(move |d| d.text_color(t.accent))
             .child(
-                phone_picture(width, added, cx)
+                phone_picture(width, added, self.sidebar.read(cx).phone_last(cx), cx)
                     .h(px(width / ASPECT))
                     .flex_none(),
             )
@@ -478,10 +462,19 @@ pub(super) fn device_plate(color: Rgba) -> Div {
         .justify_center()
 }
 
-pub(super) fn phone_picture(width: f32, added: bool, cx: &App) -> Div {
+/// The phone as it was last seen, or the mark of one that can be added.
+pub(super) fn phone_picture(
+    width: f32,
+    added: bool,
+    last: Option<&(ScreenSurface, i64)>,
+    cx: &App,
+) -> Div {
+    if added {
+        return backdrop::phone(width, width / ASPECT, last, cx);
+    }
     device_plate(cx.palette().accent).child(crate::app::right_sidebar::phone_mark(
         theme::screen_overlay_ink(),
         width * 0.23,
-        !added,
+        true,
     ))
 }

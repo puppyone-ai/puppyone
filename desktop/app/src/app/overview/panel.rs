@@ -481,7 +481,7 @@ impl Scene<'_> {
     }
 
     fn phone_tile(&self, width: f32, cx: &Context<Shell>) -> AnyElement {
-        let picture = phone_picture(width, true, cx)
+        let picture = phone_picture(width, true, self.sidebar.read(cx).phone_last(cx), cx)
             .h(px((width / ASPECT).round()))
             .flex_none();
         self.tile(

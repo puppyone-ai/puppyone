@@ -1,6 +1,7 @@
 //! ADE Home. The sidebar experiment uses a full-window device wall and
 //! opens a computer workspace on selection. The split overview fixture
 //! keeps chat and screen focus inside Home.
+pub(super) mod backdrop;
 mod connection;
 mod device_wall;
 mod focus;
@@ -69,6 +70,8 @@ pub(super) struct Computer {
     pub title: SharedString,
     /// `darwin`, `win32` or `linux`, as the computer reported it.
     pub system: Option<String>,
+    /// What its screen shows until somebody has opened it.
+    pub backdrop: Option<&'static str>,
     pub offline: bool,
     /// Asleep or out of reach, by the same signal as its dot in the sidebar.
     pub away: Option<&'static str>,
