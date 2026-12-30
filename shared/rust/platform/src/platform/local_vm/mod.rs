@@ -495,3 +495,7 @@ pub fn failure_detail(error: &str) -> String {
 #[cfg(test)]
 #[path = "../../../../../../tests/regression/platform/integration/po_platform/local_vm/mod.rs"]
 mod integration_tests;
+
+#[cfg(all(test, target_os = "macos", feature = "live-tests"))]
+#[path = "../../../../../../tests/regression/platform/live/po_platform/local_vm.rs"]
+mod e2e_live_tests;
