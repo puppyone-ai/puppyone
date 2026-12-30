@@ -77,7 +77,7 @@ private fun DeviceCodeCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Spinner(14.dp)
                 Text(status.text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                TextButton({ store.cancelCliSignIn(computerId) }) { Text("Cancel") }
+                TextButton({ store.cloudAgents.cancelSignIn(computerId) }) { Text("Cancel") }
             }
             Text(
                 code,
@@ -104,7 +104,7 @@ private fun DeviceCodeCard(
                 }
                 if (status.authUrl != null || status.actions.any { it is AgentStatusAction.Reopen }) {
                     Button(
-                        onClick = { store.reopenCliSignIn(computerId) },
+                        onClick = { store.cloudAgents.reopenSignIn(computerId) },
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("Open page")
@@ -156,7 +156,7 @@ private fun StatusRowCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     status.actions.forEach { action ->
                         when (action) {
-                            is AgentStatusAction.SignIn -> Button({ store.requestCliSignIn(computerId, status.cliId) }) {
+                            is AgentStatusAction.SignIn -> Button({ store.cloudAgents.requestSignIn(computerId, status.cliId) }) {
                                 Text(action.label)
                             }
                             is AgentStatusAction.Copy -> OutlinedButton({
@@ -165,16 +165,16 @@ private fun StatusRowCard(
                                         ?.setPrimaryClip(ClipData.newPlainText("PuppyOne sign-in code", code))
                                 }
                             }) { Text("Copy") }
-                            is AgentStatusAction.Reopen -> OutlinedButton({ store.reopenCliSignIn(computerId) }) {
+                            is AgentStatusAction.Reopen -> OutlinedButton({ store.cloudAgents.reopenSignIn(computerId) }) {
                                 Text("Open page")
                             }
-                            is AgentStatusAction.Retry -> OutlinedButton({ store.retryCli(computerId, status.cliId) }) {
+                            is AgentStatusAction.Retry -> OutlinedButton({ store.cloudAgents.retry(computerId, status.cliId) }) {
                                 Text("Retry")
                             }
                         }
                     }
                     if (status.tone == AgentStatusTone.BUSY && status.actions.any { it is AgentStatusAction.Reopen }) {
-                        TextButton({ store.cancelCliSignIn(computerId) }) { Text("Cancel") }
+                        TextButton({ store.cloudAgents.cancelSignIn(computerId) }) { Text("Cancel") }
                     }
                 }
             }

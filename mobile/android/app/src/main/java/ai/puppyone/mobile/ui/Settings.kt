@@ -130,7 +130,7 @@ fun SettingsScreen(store: Store) {
             Group {
                 Toggle("An Agent finishes", store.notifyFinish) { store.notifyFinish = it; store.syncPush() }
                 Toggle("An Agent needs me", store.notifyNeedsMe) { store.notifyNeedsMe = it; store.syncPush() }
-                if (store.isSample) Toggle("A computer sleeps or wakes", store.notifySleepWake) { store.notifySleepWake = it }
+                if (store.capabilities.computerAdmin) Toggle("A computer sleeps or wakes", store.notifySleepWake) { store.notifySleepWake = it }
             }
             Spacer(Modifier.height(16.dp))
             Group {
@@ -213,7 +213,7 @@ fun ComputersScreen(store: Store) {
             item {
                 if (store.capabilities.provisioning) ListItem(leadingContent = { Sym(R.drawable.ms_cloud) }, headlineContent = { Text("New cloud computer") },
                     supportingContent = { Text("Keeps working when your phone is locked") }, modifier = Modifier.clickable { store.push(Route.NewComputer()) })
-                if (store.isSample) ListItem(leadingContent = { Sym(R.drawable.ms_laptop_mac) }, headlineContent = { Text("Your own computer") },
+                if (store.capabilities.ownComputerSetup) ListItem(leadingContent = { Sym(R.drawable.ms_laptop_mac) }, headlineContent = { Text("Your own computer") },
                     supportingContent = { Text("Open PuppyOne on your Mac or PC") }, modifier = Modifier.clickable { store.push(Route.UseOwnComputer) })
             }
         }

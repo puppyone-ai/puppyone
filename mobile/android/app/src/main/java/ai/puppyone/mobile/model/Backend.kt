@@ -12,19 +12,23 @@ import uniffi.po_mobile.CreationIntent
 import uniffi.po_mobile.prepareCloudCreation
 
 /** Availability is a service contract, not the presence of sample data in assets. */
-sealed interface Backend {
+internal sealed interface Backend {
     val capabilities: Capabilities
     fun prepareCreation(previous: CreationIntent?, organizationId: String?, name: String, shape: String, color: String): CreationIntent
     data object Sample : Backend {
-        override val capabilities = Capabilities(computerAdmin = true, terminal = true, chatEditing = true,
-            attachments = true, provisioning = true, sizeAndRegion = true, previewScreen = true)
+        override val capabilities = Capabilities(
+            computerAdmin = true, terminal = true, chatEditing = true,
+            attachments = true, provisioning = true, sizeAndRegion = true,
+            previewScreen = true, localContent = true, ownComputerSetup = true,
+            localAgents = Agent.entries, defaultAgent = Agent.CODEX,
+        )
         override fun prepareCreation(previous: CreationIntent?, organizationId: String?, name: String, shape: String, color: String) =
             CreationIntent(null, name, shape, color, "sample")
     }
     class CoreBackend(val client: Mobile?) : Backend {
         override val capabilities = Capabilities(
             provisioning = client != null, requiresOrganization = true, deviceAccess = client != null,
-            liveScreen = client != null,
+            liveScreen = client != null, remoteContent = client != null, push = client != null,
         )
 
         override fun prepareCreation(previous: CreationIntent?, organizationId: String?, name: String, shape: String, color: String) =
@@ -39,6 +43,12 @@ sealed interface Backend {
 }
 
 data class Capabilities(
+    val localContent: Boolean = false,
+    val remoteContent: Boolean = false,
+    val ownComputerSetup: Boolean = false,
+    val localAgents: List<Agent> = emptyList(),
+    val defaultAgent: Agent = Agent.PUPPY,
+    val push: Boolean = false,
     val deviceAccess: Boolean = false,
     val previewScreen: Boolean = false,
     val liveScreen: Boolean = false,

@@ -108,6 +108,7 @@ fun ComputerScreen(store: Store, cid: String) {
     var restart by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     val tabs = ComputerTab.entries.filter { (it != ComputerTab.SETTINGS || store.capabilities.computerAdmin) &&
+        (it != ComputerTab.FILES && it != ComputerTab.HISTORY || store.capabilities.remoteContent || store.capabilities.localContent) &&
         (it != ComputerTab.SCREEN || store.capabilities.liveScreen || store.capabilities.previewScreen) &&
         (it != ComputerTab.HISTORY || !c.personal) && (it != ComputerTab.CHATS || (c.personal && c.folders.isNotEmpty())) }
     val tab = store.computerTab[cid]?.takeIf { it in tabs } ?: tabs.first()
@@ -156,10 +157,10 @@ fun ComputerScreen(store: Store, cid: String) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
                 when (tab) {
                     ComputerTab.CHATS -> Unit
-                    ComputerTab.FILES -> if (store.isSample) filesTab(store, c) else item { CoreFilesTab(store, c) }
+                    ComputerTab.FILES -> if (store.capabilities.localContent) filesTab(store, c) else item { CoreFilesTab(store, c) }
                     ComputerTab.SCREEN -> item { ScreenTab(store, c) }
                     ComputerTab.HISTORY -> when {
-                        !store.isSample -> item { CoreHistoryTab(store, c) }
+                        store.capabilities.remoteContent -> item { CoreHistoryTab(store, c) }
                         c.isCloud -> historyTab(store, c)
                         else -> changesTab(store, c)
                     }

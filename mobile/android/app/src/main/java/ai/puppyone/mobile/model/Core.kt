@@ -68,22 +68,24 @@ class ChatListener(private val chatId: String, private val refresh: (String) -> 
 /** Receives Personal BYO CLI state changes, device codes, and browser sign-in URLs from core. */
 class AgentsListener(
     private val ctx: Context,
+    private val active: (String?) -> Boolean,
     private val refresh: (String) -> Unit,
     private val openUrls: Boolean = true,
-    private val onCode: (String, String) -> Unit,
 ) : AgentsEvents {
     private val main = Handler(Looper.getMainLooper())
     override fun changed(computerId: String) { main.post { refresh(computerId) } }
     override fun copyCode(computerId: String, code: String) {
         main.post {
+            if (!active(computerId)) return@post
             val cb = ctx.getSystemService(ClipboardManager::class.java)
             cb?.setPrimaryClip(ClipData.newPlainText("PuppyOne sign-in code", code))
-            onCode(computerId, code)
+            refresh(computerId)
         }
     }
     override fun openUrl(url: String) {
         if (!openUrls) return
         main.post {
+            if (!active(null)) return@post
             runCatching {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ctx.startActivity(intent)

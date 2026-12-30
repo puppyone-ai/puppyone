@@ -6,11 +6,9 @@ import uniffi.po_mobile.AccountInfo
 import uniffi.po_mobile.AccountState
 import uniffi.po_mobile.ApprovalDecision
 import uniffi.po_mobile.Change
-import uniffi.po_mobile.ComputerAgentsInfo
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.po_mobile.LoadState
 import uniffi.po_mobile.Mobile
-import uniffi.po_mobile.MobileAgents
 import uniffi.po_mobile.PersonalIssue
 import uniffi.po_mobile.SpaceInfo
 import uniffi.po_mobile.debugDemoAgents
@@ -54,7 +52,7 @@ enum class Appearance(val label: String) { SYSTEM("System"), LIGHT("Light"), DAR
  * as desktop); previews and tests run on the sample data, worked by a small simulation.
  */
 @SuppressLint("StaticFieldLeak")
-class Store private constructor(private val ctx: Context, val isSample: Boolean) {
+class Store private constructor(private val ctx: Context, private val isSample: Boolean) {
     companion object {
         @Volatile private var instance: Store? = null
         fun get(ctx: Context): Store = instance ?: synchronized(this) { instance ?: Store(ctx.applicationContext, false).also { instance = it; it.start() } }
@@ -74,7 +72,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
 
     /** The core; `null` when this store runs on the sample data (or the build has no account service). */
     private var backend: Backend = if (isSample) Backend.Sample else Backend.CoreBackend(null)
-    val core: Mobile? get() = (backend as? Backend.CoreBackend)?.client
+    private val core: Mobile? get() = (backend as? Backend.CoreBackend)?.client
     val capabilities get() = backend.capabilities
     private val prefs = if (isSample) null else ctx.getSharedPreferences("mobile-preferences", Context.MODE_PRIVATE)
     private var pushToken: String? = null
@@ -103,11 +101,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     }
     internal val files = WorkspaceFiles({ core?.takeIf { signedIn && !signingOut } }, personal, ::computer)
     internal val screens = WorkspaceScreens(::computer, { core?.takeIf { signedIn && !signingOut } }, capabilities.previewScreen)
-    /** Personal BYO CLI controller (Claude Code, Codex, Copilot, …) backed by core. */
-    var personalAgents: MobileAgents? = null
-        private set
-    val computerAgents = mutableStateMapOf<String, ComputerAgentsInfo>()
-    var copiedDeviceCode by mutableStateOf<String?>(null)
+    internal val cloudAgents = CloudAgents { id -> computer(id)?.takeIf { signedIn && !signingOut } }
 
     var signedIn by mutableStateOf(isSample)
     var userName by mutableStateOf(data?.userName.orEmpty())
@@ -136,10 +130,6 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         // The broker may have finished restoring before CoreEvents was attached.
         apply(Change.Account)
         apply(Change.Computers)
-        personalAgents = core?.agents(AgentsListener(ctx, ::refreshAgents) { cid, code ->
-            copiedDeviceCode = code
-            refreshAgents(cid)
-        })
     }
 
     private fun startByoDemo(mode: String) {
@@ -162,15 +152,10 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
                 folders = listOf("puppyone", "docs"),
             ),
         )
-        personalAgents = debugDemoAgents(
-            mode,
-            cid,
-            AgentsListener(ctx, ::refreshAgents, openUrls = false) { id, code ->
-                copiedDeviceCode = code
-                refreshAgents(id)
-            },
-        )
-        refreshAgents(cid)
+        cloudAgents.connect { active, refresh ->
+            debugDemoAgents(mode, cid, AgentsListener(ctx, active, refresh, openUrls = false))
+        }
+        cloudAgents.refresh(cid)
     }
 
     // MARK: the core's changes
@@ -188,7 +173,10 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
                 val wasIn = signedIn
                 signedIn = a.state == AccountState.SIGNED_IN || a.state == AccountState.OFFLINE
                 a.email?.let { email -> userEmail = email; userName = email.substringBefore('@').replaceFirstChar { it.uppercase() } }
-                if (signedIn && !wasIn) syncPush()
+                if (signedIn && !wasIn) {
+                    cloudAgents.connect { active, refresh -> core.agents(AgentsListener(ctx, active, refresh)) }
+                    syncPush()
+                }
                 if (!signedIn && wasIn && a.state != AccountState.RESTORING) {
                     clearAccount()
                 }
@@ -226,7 +214,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
             screens.revoke(cid)
         }
         if (current == null) {
-            computerAgents.remove(cid)
+            cloudAgents.remove(cid)
             computerTab.remove(cid)
             loadingSessions.remove(cid)
             terminal.remove(cid)
@@ -279,7 +267,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         loadingSessions.clear()
         stack.clear(); computers.clear(); chats.clear(); spaces.clear(); files.clear()
         screens.clear()
-        computerAgents.clear(); copiedDeviceCode = null
+        cloudAgents.clear()
         loadState = LoadState.Idle
         Notifications.clear(ctx)
     }
@@ -343,60 +331,6 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
             }
         }
         computers.filter { it.isCloud }.mapNotNull { it.target }.forEach { core.loadSessions(it) }
-    }
-
-    // MARK: personal BYO agents
-
-    fun agentsInfo(cid: String): ComputerAgentsInfo? {
-        if (computer(cid)?.personal == true) return null
-        computerAgents[cid]?.let { return it }
-        val pa = personalAgents ?: return null
-        val name = computer(cid)?.name ?: "Cloud Computer"
-        return pa.computerInfo(cid, name)
-    }
-
-    fun refreshAgents(cid: String) {
-        val pa = personalAgents ?: return
-        val name = computer(cid)?.name ?: "Cloud Computer"
-        computerAgents[cid] = pa.computerInfo(cid, name)
-    }
-
-    fun probeAgents(cid: String) {
-        if (computer(cid)?.personal == true) return
-        val pa = personalAgents ?: return
-        pa.probeStatus(cid)
-        refreshAgents(cid)
-    }
-
-    fun selectPersonalAgent(cid: String, cliId: String?, model: String? = null, effort: String? = null) {
-        if (computer(cid)?.personal == true) return
-        val pa = personalAgents ?: return
-        pa.selectAgent(cid, cliId, model, effort)
-        refreshAgents(cid)
-    }
-
-    fun requestCliSignIn(cid: String, cliId: String) {
-        val pa = personalAgents ?: return
-        pa.requestSignIn(cid, cliId)
-        refreshAgents(cid)
-    }
-
-    fun reopenCliSignIn(cid: String) {
-        val pa = personalAgents ?: return
-        pa.reopenSignIn(cid)
-        refreshAgents(cid)
-    }
-
-    fun retryCli(cid: String, cliId: String) {
-        val pa = personalAgents ?: return
-        pa.retry(cid, cliId)
-        refreshAgents(cid)
-    }
-
-    fun cancelCliSignIn(cid: String) {
-        val pa = personalAgents ?: return
-        pa.cancelSignIn(cid)
-        refreshAgents(cid)
     }
 
     // MARK: open chats
@@ -505,6 +439,10 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     fun push(r: Route) {
         if (r is Route.TerminalR && !capabilities.terminal) return
         if (r is Route.NewComputer && !capabilities.provisioning) return
+        if (r is Route.UseOwnComputer && !capabilities.ownComputerSetup) return
+        if (r is Route.DiffR && !capabilities.localContent) return
+        if ((r is Route.FileR || r is Route.FolderR || r is Route.CommitR) &&
+            !capabilities.localContent && !capabilities.remoteContent) return
         stack.add(r)
     }
     fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
@@ -521,20 +459,6 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     private fun editComputer(id: String, f: (Computer) -> Computer) { if (capabilities.computerAdmin) cidx(id)?.let { computers[it] = f(computers[it]) } }
 
     // MARK: chats
-
-    /** The Agents a chat on this computer can run: Hosted Puppyone Agent plus Personal BYO CLIs from core. */
-    fun agents(cid: String?): List<Agent> {
-        if (isSample) return Agent.entries
-        val list = mutableListOf(Agent.PUPPY)
-        val info = cid?.let(::agentsInfo)
-        if (info != null && !info.unsupported) {
-            info.clis.forEach { cli ->
-                val a = Agent.of(agentKey(cli.id))
-                if (a !in list) list += a
-            }
-        }
-        return list
-    }
 
     fun newChat(source: Computer, folder: String?, agent: Agent, model: String?, text: String, effort: String? = null, mode: String? = null): String? {
         if (!signedIn || signingOut) return null
@@ -657,7 +581,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         editChat(id) { it.copy(a = agent.key, model = model, effort = effort) }
         val cid = chat(id)?.c ?: return
         if (!isSample) {
-            selectPersonalAgent(cid, agent.key.takeIf { it != Agent.PUPPY.key }, model, effort)
+            cloudAgents.select(cid, cliId, model, effort)
         }
     }
 
@@ -890,6 +814,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
 
     fun signOut() {
         val service = core
+        cloudAgents.clear()
         if (service == null) { screens.clear(); signedIn = false; stack.clear(); return }
         if (signingOut) return
         signingOut = true

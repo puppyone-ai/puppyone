@@ -104,6 +104,7 @@ fun ChatScreen(store: Store, id: String) {
     }
     val ch = store.chat(id) ?: return
     val c = store.computer(ch.c) ?: return
+    LaunchedEffect(c.id, c.target, store.cloudAgents.connected) { store.cloudAgents.refresh(c.id) }
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -157,7 +158,7 @@ fun ChatScreen(store: Store, id: String) {
         )
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)) {
-                if (ch.turns.isEmpty() && !store.isSample && ch.sessionId != null) item {
+                if (ch.turns.isEmpty() && store.capabilities.remoteContent && ch.sessionId != null) item {
                     Box(Modifier.fillMaxWidth().padding(top = 160.dp), contentAlignment = Alignment.Center) { Spinner(28.dp) }
                 } else if (ch.turns.isEmpty()) item { EmptyChat(ch, c) }
                 items(ch.turns, key = { it.id }) { t ->
@@ -168,8 +169,8 @@ fun ChatScreen(store: Store, id: String) {
         }
         Column(Modifier.navigationBarsPadding().imePadding()) {
             StatusBanner(store, ch, c)
-            if (!store.isSample && ch.agent != Agent.PUPPY) {
-                store.agentsInfo(c.id)?.status?.let { status ->
+            if (store.cloudAgents.connected && ch.agent != Agent.PUPPY) {
+                store.cloudAgents.info(c.id)?.status?.let { status ->
                     AgentSetupCard(store, c.id, status, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                 }
             }
@@ -395,13 +396,13 @@ private fun StatusBanner(store: Store, ch: Chat, c: Computer) {
 @Composable
 private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
     LaunchedEffect(ch.c) {
-        if (!store.isSample) store.probeAgents(ch.c)
+        store.cloudAgents.probe(ch.c)
     }
-    val info = if (!store.isSample) store.agentsInfo(ch.c) else null
+    val info = store.cloudAgents.info(ch.c)
     val selectedCli = if (ch.agent != Agent.PUPPY) info?.clis?.firstOrNull { it.id == ch.a } else null
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(bottom = 24.dp)) {
-            if (!store.isSample && ch.agent != Agent.PUPPY) {
+            if (store.cloudAgents.connected && ch.agent != Agent.PUPPY) {
                 info?.status?.let { status ->
                     AgentSetupCard(store, ch.c, status, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 }
@@ -409,8 +410,8 @@ private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
             GroupHeader("Agent")
             if (store.computer(ch.c)?.personal == true) {
                 ListItem(headlineContent = { Text(ch.agent.label) }, leadingContent = { AgentMark(ch.agent, 24.dp) })
-            } else if (store.isSample) {
-                store.agents(ch.c).forEach { a ->
+            } else if (store.capabilities.localAgents.isNotEmpty()) {
+                store.capabilities.localAgents.forEach { a ->
                     ListItem(
                         headlineContent = { Text(a.label) },
                         leadingContent = { AgentMark(a, 24.dp) },

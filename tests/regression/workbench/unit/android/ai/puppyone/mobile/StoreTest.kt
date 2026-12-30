@@ -76,6 +76,11 @@ class StoreTest {
         assertFalse(caps.liveScreen)
         assertFalse(caps.previewScreen)
         assertFalse(caps.attachments)
+        assertFalse(caps.localContent)
+        assertFalse(caps.remoteContent)
+        assertFalse(caps.push)
+        assertFalse(caps.ownComputerSetup)
+        assertTrue(caps.localAgents.isEmpty())
         assertFalse(caps.chatEditing)
         assertFalse(caps.sizeAndRegion)
         assertTrue(Backend.Sample.capabilities.provisioning)
@@ -84,7 +89,8 @@ class StoreTest {
     @Test
     fun sampleStoreInitializesLookupsNavigationAndScreenChat() {
         val store = newSampleStore()
-        assertTrue(store.isSample)
+        assertTrue(store.capabilities.localContent)
+        assertFalse(store.capabilities.remoteContent)
         assertTrue(store.signedIn)
         assertTrue(store.askForNotifications)
         assertNotNull(store.computer("todo"))
