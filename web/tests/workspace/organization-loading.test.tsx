@@ -70,7 +70,7 @@ it('restores an empty read-only membership and forgets it after revocation', asy
 });
 
 it('reveals only an explicit switch and cancels the old frame on fast switches', async () => {
-  const effects = await import('@/features/workspace/organizationReveal');
+  const effects = await import('@/contexts/workspace/organizationReveal');
   const stop = vi.fn();
   const reveal = vi.spyOn(effects, 'revealOrganization').mockReturnValue(stop);
   vi.mocked(getOrganizations).mockResolvedValue([
