@@ -30,7 +30,8 @@ use tokio::task::spawn_local;
 pub const CACHE_TTL_MS: i64 = 5 * 60 * 1_000;
 pub const PERSISTED_CACHE_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
 pub const MAX_PERSISTED_CACHE_BYTES: u64 = 64 * 1024;
-const PERSISTED_CACHE_VERSION: i64 = 2;
+// Older snapshots allowed editor shims as evidence of an installed CLI.
+const PERSISTED_CACHE_VERSION: i64 = 3;
 
 /// `resolveCandidate(tool, context)`.
 pub type ResolveCandidate = Rc<
@@ -131,6 +132,22 @@ pub fn create_local_agent_inventory(
 }
 
 impl LocalAgentInventory {
+    /// Passive reads never start a scan, even on a cache miss. An empty
+    /// snapshot means we have no current connection evidence.
+    pub fn snapshot(&self) -> Value {
+        let now = (self.0.now)();
+        if let Some((at, snapshot)) = self.0.cached.borrow().as_ref()
+            && (0..self.0.persisted_cache_ttl_ms).contains(&now.saturating_sub(*at))
+        {
+            return snapshot.clone();
+        }
+        self.read_persisted_cache(now).unwrap_or_else(|| {
+            json!({
+                "connections": [], "scannedAt": clock::iso_string(now), "warnings": []
+            })
+        })
+    }
+
     /// `inventory.discover({ refresh, workspaceRoot })`.
     pub fn discover(
         &self,

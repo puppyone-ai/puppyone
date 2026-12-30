@@ -91,6 +91,33 @@ fn codex_descriptor(probe: LocalToolProbe) -> LocalAgentToolDescriptor {
 }
 
 #[test]
+fn passive_connection_reads_never_invoke_a_cli_on_cold_or_expired_caches() {
+    run_local(async {
+        let calls = Rc::new(Cell::new(0));
+        let count = calls.clone();
+        let now = Rc::new(Cell::new(1000));
+        let time = now.clone();
+        let inventory = create_local_agent_inventory(LocalAgentInventoryOptions {
+            resolve_candidate: Some(resolve_fixed("/tools/codex")),
+            tool_descriptors: Some(vec![codex_descriptor(Rc::new(move |_| {
+                count.set(count.get() + 1);
+                Box::pin(async { Ok(ready_codex()) })
+            }))]),
+            now: Some(Rc::new(move || time.get())),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(inventory.snapshot()["connections"], json!([]));
+        assert_eq!(calls.get(), 0);
+        let scanned = inventory.discover(true, None).await.unwrap();
+        assert_eq!(inventory.snapshot(), scanned);
+        now.set(31 * 24 * 60 * 60 * 1000);
+        assert_eq!(inventory.snapshot()["connections"], json!([]));
+        assert_eq!(calls.get(), 1);
+    });
+}
+
+#[test]
 fn uses_a_minimal_probe_environment_and_never_forwards_credential_shaped_variables() {
     let environment = create_probe_environment(&EnvMap::from([
         ("HOME".into(), "/Users/example".into()),
