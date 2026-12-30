@@ -141,6 +141,8 @@ fn claude_version_and_capability_probes_use_private_disposable_profiles() {
             let real = default_probe_runner();
             let run_probe: ProbeRunner = Rc::new(move |file, args, options| {
                 let env = options.env.as_ref().unwrap();
+                assert!(!env.contains_key("ANTHROPIC_API_KEY"));
+                assert!(!env.contains_key("NODE_OPTIONS"));
                 let path = Path::new(&env["CLAUDE_CONFIG_DIR"]);
                 assert!(path.is_dir());
                 assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o700);
@@ -153,6 +155,8 @@ fn claude_version_and_capability_probes_use_private_disposable_profiles() {
                 ClaudeDiscoveryOptions {
                     env: Some(EnvMap::from([
                         ("PATH".into(), bin.to_string_lossy().into_owned()),
+                        ("ANTHROPIC_API_KEY".into(), "fixture-key".into()),
+                        ("NODE_OPTIONS".into(), "fixture-options".into()),
                         (
                             "HOME".into(),
                             directory.path().to_string_lossy().into_owned(),
@@ -199,6 +203,7 @@ fn claude_version_and_capability_probes_use_private_disposable_profiles() {
                 readiness["environment"]["CLAUDE_CONFIG_DIR"],
                 profile.to_string_lossy().as_ref()
             );
+            assert_eq!(readiness["environment"]["ANTHROPIC_API_KEY"], "fixture-key");
             assert_eq!(readiness["source"], "user-installed");
             assert_eq!(
                 readiness["status"],

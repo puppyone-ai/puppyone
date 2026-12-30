@@ -3,6 +3,7 @@
 use crate::agent::contract::js::{self, Obj};
 use crate::agent::domain::agent_error::AgentResult;
 use crate::agent::runtime::tasks::CancelSignal;
+use crate::agent::tooling::connections::probes::bounded_probe_command::create_probe_environment_for_platform;
 use crate::agent::tooling::discovery::bounded_process_probe::{
     ProbeOptions, ProbeResult, ProbeRunner, default_probe_runner, node_platform,
 };
@@ -271,7 +272,7 @@ pub async fn discover_executable(options: DiscoverExecutableOptions) -> AgentRes
                 )
                 .await?
             }
-            None => environment.clone(),
+            None => create_probe_environment_for_platform(&environment, &platform),
         };
         let mut args = candidate.args_prefix.clone();
         args.push("--version".into());
