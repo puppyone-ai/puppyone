@@ -923,6 +923,123 @@ fn a_failed_status_and_handshake_cannot_relaunch_each_other_during_backoff() {
 }
 
 #[test]
+fn a_ready_cli_with_a_broken_protocol_cools_down_per_workspace_and_recovers() {
+    run_paused_local(async {
+        let adapter = Rc::new(Adapter::default());
+        *adapter.inspection.borrow_mut() = Some(Rc::new(|| {
+            Box::pin(async { Err(AgentError::new("Agent handshake exited unexpectedly")) })
+        }));
+        let registry = AgentRuntimeRegistry::new(
+            vec![definition(
+                "cursor",
+                1,
+                Probe::ready("cursor"),
+                adapter.clone(),
+            )],
+            None,
+            None,
+        )
+        .unwrap();
+        let resolver = resolver(&registry);
+        let query = json!({ "runtimeId": "cursor" });
+        for (attempt, wait) in [60, 300, 31 * 24 * 60 * 60].into_iter().enumerate() {
+            let requests = (0..10).map(|_| resolver.query_catalog(&query, Some("/workspace")));
+            for result in join_all(requests).await {
+                let result = result.unwrap();
+                assert_eq!(result["readiness"]["code"], "RUNTIME_INSPECTION_FAILED");
+                assert_eq!(result["readiness"]["selectable"], false);
+            }
+            assert_eq!(adapter.inspections.get(), attempt + 1);
+            tokio::time::advance(Duration::from_secs(wait - 1)).await;
+            let _ = resolver
+                .query_catalog(&query, Some("/workspace"))
+                .await
+                .unwrap();
+            assert_eq!(adapter.inspections.get(), attempt + 1);
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+        *adapter.inspection.borrow_mut() =
+            Some(Rc::new(|| Box::pin(async { Ok(cursor_inspection()) })));
+        let other = resolver
+            .query_catalog(&query, Some("/another"))
+            .await
+            .unwrap();
+        assert_eq!(other["readiness"]["status"], "ready");
+        let paused = resolver
+            .query_catalog(&query, Some("/workspace"))
+            .await
+            .unwrap();
+        assert_eq!(paused["readiness"]["status"], "error");
+        assert_eq!(adapter.inspections.get(), 4);
+        let refresh = json!({ "runtimeId": "cursor", "refresh": true });
+        let retry = resolver
+            .query_catalog(&refresh, Some("/workspace"))
+            .await
+            .unwrap();
+        assert_eq!(retry["readiness"]["status"], "ready");
+        assert_eq!(adapter.inspections.get(), 5);
+        registry.dispose().await.unwrap();
+    });
+}
+
+#[test]
+fn closing_a_window_still_disposes_its_inspection_without_poisoning_a_later_refresh() {
+    run_local(async {
+        let (reply, pending) = oneshot::channel();
+        let pending = RefCell::new(Some(pending));
+        let adapter = Rc::new(Adapter::default());
+        *adapter.inspection.borrow_mut() = Some(Rc::new(move || {
+            let pending = pending.borrow_mut().take();
+            Box::pin(async move {
+                if let Some(pending) = pending {
+                    pending.await.unwrap();
+                    return Err(AgentError::new("late handshake failure"));
+                }
+                Ok(cursor_inspection())
+            })
+        }));
+        let registry = AgentRuntimeRegistry::new(
+            vec![definition(
+                "cursor",
+                1,
+                Probe::ready("cursor"),
+                adapter.clone(),
+            )],
+            None,
+            None,
+        )
+        .unwrap();
+        let resolver = resolver(&registry);
+        let window = {
+            let resolver = resolver.clone();
+            tokio::task::spawn_local(async move {
+                resolver
+                    .query_catalog(&json!({ "runtimeId": "cursor" }), Some("/workspace"))
+                    .await
+            })
+        };
+        wait_until(|| adapter.inspections.get() == 1).await;
+        window.abort();
+        assert!(window.await.unwrap_err().is_cancelled());
+        let refresh = json!({ "runtimeId": "cursor", "refresh": true });
+        let result = resolver
+            .query_catalog(&refresh, Some("/workspace"))
+            .await
+            .unwrap();
+        assert_eq!(result["readiness"]["status"], "ready");
+        reply.send(()).unwrap();
+        wait_until(|| adapter.disposals.get() == 2).await;
+        let cached = resolver
+            .query_catalog(&json!({ "runtimeId": "cursor" }), Some("/workspace"))
+            .await
+            .unwrap();
+        assert_eq!(cached["readiness"]["status"], "ready");
+        assert_eq!(adapter.inspections.get(), 2);
+        registry.dispose().await.unwrap();
+    });
+}
+
+#[test]
 fn concurrent_protocol_verification_shares_one_inspection_per_runtime_and_workspace() {
     run_local(async {
         let (reply, pending) = oneshot::channel();

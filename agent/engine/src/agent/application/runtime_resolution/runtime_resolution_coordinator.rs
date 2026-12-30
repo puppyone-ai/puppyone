@@ -162,7 +162,9 @@ impl RuntimeResolutionCoordinator {
                     }
                     _ => failed_inspection_readiness(&public_readiness, protocol_fallback, &message),
                 };
-                self.store.invalidate(&id, &inspection_root);
+                if self.store.runtime_generation(&id) == runtime_gen {
+                    self.store.invalidate(&id, &inspection_root);
+                }
                 update_runtime_row(&mut runtimes, &id, &failed);
                 Ok(
                     Obj::from(&unavailable_catalog(runtimes, &selected, &failed))
@@ -329,34 +331,53 @@ impl RuntimeResolutionCoordinator {
         workspace_root: &str,
         generation: u64,
     ) -> AgentResult<Value> {
-        let key = format!(
-            "{generation}\0{}\0{workspace_root}",
-            selected.descriptor["id"].as_str().unwrap_or("")
-        );
+        let id = selected.descriptor["id"].as_str().unwrap_or("");
+        let key = format!("{generation}\0{id}\0{workspace_root}");
         let existing = self.inspection_flights.borrow().get(&key).cloned();
         if let Some(existing) = existing {
             return existing.await;
         }
-        let flights = self.inspection_flights.clone();
+        if let Some(message) = self.store.blocked_inspection(id, workspace_root) {
+            return Err(AgentError::new(message));
+        }
+        let flights = Rc::downgrade(&self.inspection_flights);
         let flight_key = key.clone();
-        let flight = shared(Self::inspect_runtime(
+        let inspect = Self::inspect_runtime(
             self.registry.clone(),
             self.supervisor.clone(),
             selected.clone(),
             workspace_root.to_string(),
-        ));
+        );
+        let store = self.store.clone();
+        let fallback = allows_protocol_verification(&selected.readiness);
+        let (id, root) = (id.to_owned(), workspace_root.to_owned());
+        let flight = shared(async move {
+            let result = inspect.await;
+            // Count the shared handshake once. A fallback already belongs to
+            // the failed status probe, and a sign-in answer is not a crash.
+            if let Err(error) = &result
+                && !fallback
+                && error.name.as_deref() != Some("AbortError")
+                && !matches!(
+                    error.code.as_deref(),
+                    Some("AUTHENTICATION_REQUIRED" | "AUTHENTICATION_EXPIRED")
+                )
+                && store.runtime_generation(&id) == generation
+            {
+                let message = redact_secret_text(&error.message);
+                store.inspection_failed(&id, &root, text::head16(&message, 4_000).into());
+            }
+            if let Some(flights) = flights.upgrade() {
+                flights.borrow_mut().remove(&flight_key);
+            }
+            result
+        });
         self.inspection_flights
             .borrow_mut()
             .insert(key, flight.clone());
-        let result = flight.clone().await;
-        let mut flights = flights.borrow_mut();
-        if flights
-            .get(&flight_key)
-            .is_some_and(|current| current.ptr_eq(&flight))
-        {
-            flights.remove(&flight_key);
-        }
-        result
+        // Finish disposal even if the window that initiated the request closes.
+        tokio::task::spawn_local(flight.clone());
+        flight.await
     }
 }
 

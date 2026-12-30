@@ -17,13 +17,31 @@ pub const DEFAULT_RUNTIME_DISCOVERY_TIMEOUT_MS: u64 = 15_000;
 // These are minimum intervals between requests, not scheduled retries.
 const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(300)];
 
-struct Failure {
+pub(crate) struct ProbeFailure<T> {
     attempts: usize,
     retry_at: Option<Instant>,
-    result: AgentResult<Value>,
+    pub(crate) result: T,
 }
 
-impl Failure {
+impl<T> ProbeFailure<T> {
+    pub(crate) fn next(previous: Option<&Self>, result: T) -> Self {
+        let attempts = previous.map_or(0, |failure| failure.attempts);
+        Self {
+            attempts: attempts.saturating_add(1),
+            retry_at: RETRY_DELAYS
+                .get(attempts)
+                .map(|delay| Instant::now() + *delay),
+            result,
+        }
+    }
+
+    pub(crate) fn blocked(&self) -> bool {
+        self.retry_at
+            .is_none_or(|retry_at| Instant::now() < retry_at)
+    }
+}
+
+impl ProbeFailure<AgentResult<Value>> {
     fn prevent_relaunch(&mut self) {
         if let Ok(Value::Object(row)) = &mut self.result {
             row.remove("inspectionFallback");
@@ -51,7 +69,7 @@ pub struct RuntimeDiscoverySupervisor(Rc<State>);
 struct State {
     timeout_ms: u64,
     flights: RefCell<HashMap<String, Rc<Flight>>>,
-    failures: RefCell<HashMap<String, Failure>>,
+    failures: RefCell<HashMap<String, ProbeFailure<AgentResult<Value>>>>,
     disposed: Cell<bool>,
 }
 
@@ -70,16 +88,8 @@ impl State {
             }
             _ => {}
         }
-        let previous = failures.get(id).map_or(0, |failure| failure.attempts);
-        let retry_at = RETRY_DELAYS
-            .get(previous)
-            .map(|delay| Instant::now() + *delay);
-        let mut failure = Failure {
-            attempts: previous.saturating_add(1),
-            retry_at,
-            result: result.clone(),
-        };
-        if retry_at.is_none() {
+        let mut failure = ProbeFailure::next(failures.get(id), result.clone());
+        if failure.retry_at.is_none() {
             failure.prevent_relaunch();
         }
         failures.insert(id.to_owned(), failure);
@@ -121,9 +131,7 @@ impl RuntimeDiscoverySupervisor {
         }
         if !refresh
             && let Some(failure) = self.0.failures.borrow().get(runtime_id)
-            && failure
-                .retry_at
-                .is_none_or(|retry_at| Instant::now() < retry_at)
+            && failure.blocked()
         {
             let result = failure.result.clone();
             return shared(async move { result });
