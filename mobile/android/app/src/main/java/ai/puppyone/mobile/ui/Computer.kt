@@ -567,7 +567,7 @@ private fun LookSheet(store: Store, c: Computer, dismiss: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LookPicker(store: Store, shape: String, color: String, onShape: (String) -> Unit, onColor: (String) -> Unit) {
+fun LookPicker(store: Store, shape: String, color: String, onShape: (String) -> Unit, onColor: (String) -> Unit, enabled: Boolean = true) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         Mark(shape, color, 72.dp)
         Text(store.shapes[shape]?.nick ?: "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
@@ -575,13 +575,13 @@ fun LookPicker(store: Store, shape: String, color: String, onShape: (String) -> 
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             store.shapeOrder.forEach { s ->
                 Box(Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)).background(if (s == shape) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                    .clickable { onShape(s) }, contentAlignment = Alignment.Center) { Mark(s, color, 34.dp) }
+                    .clickable(enabled = enabled) { onShape(s) }, contentAlignment = Alignment.Center) { Mark(s, color, 34.dp) }
             }
         }
         FlowRow(Modifier.fillMaxWidth().padding(top = 18.dp), maxItemsInEachRow = 6, horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             store.quietColors.forEach { h ->
-                Box(Modifier.size(44.dp).clickable { onColor(h) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(44.dp).clickable(enabled = enabled) { onColor(h) }, contentAlignment = Alignment.Center) {
                     if (h == color) Box(Modifier.size(42.dp).border(2.dp, col(h), CircleShape))
                     Box(Modifier.size(34.dp).background(col(h), CircleShape))
                 }

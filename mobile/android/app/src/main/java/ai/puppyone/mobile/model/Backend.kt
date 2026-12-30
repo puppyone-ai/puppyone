@@ -8,19 +8,25 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.po_mobile.LiveChat
 import uniffi.po_mobile.Mobile
+import uniffi.po_mobile.CreationIntent
+import uniffi.po_mobile.prepareCloudCreation
 
 /** Availability is a service contract, not the presence of sample data in assets. */
 sealed interface Backend {
     val capabilities: Capabilities
+    fun prepareCreation(previous: CreationIntent?, organizationId: String?, name: String, shape: String, color: String): CreationIntent
     data object Sample : Backend {
         override val capabilities = Capabilities(computerAdmin = true, terminal = true, chatEditing = true,
             attachments = true, provisioning = true, sizeAndRegion = true)
+        override fun prepareCreation(previous: CreationIntent?, organizationId: String?, name: String, shape: String, color: String) =
+            CreationIntent(null, name, shape, color, "sample")
     }
     class CoreBackend(val client: Mobile?) : Backend {
-        override val capabilities = Capabilities(provisioning = client != null)
+        override val capabilities = Capabilities(provisioning = client != null, requiresOrganization = true)
 
-        suspend fun provision(name: String, shape: String, color: String, operation: String, organizationId: String): String =
-            checkNotNull(client).createComputerInOrganization(organizationId, name, shape, color, operation)
+        override fun prepareCreation(previous: CreationIntent?, organizationId: String?, name: String, shape: String, color: String) =
+            prepareCloudCreation(previous, requireNotNull(organizationId), name, shape, color)
+        suspend fun provision(intent: CreationIntent): String = checkNotNull(client).createCloudComputer(intent)
     }
 }
 
@@ -30,6 +36,7 @@ data class Capabilities(
     val chatEditing: Boolean = false,
     val attachments: Boolean = false,
     val provisioning: Boolean = false,
+    val requiresOrganization: Boolean = false,
     val sizeAndRegion: Boolean = false,
 )
 

@@ -40,7 +40,9 @@ sealed interface Route {
     data class TerminalR(val cid: String, val folder: String?) : Route
     data class NewChatR(val cid: String? = null, val folder: String? = null, val text: String = "") : Route
     data object Computers : Route
-    data object NewComputer : Route
+    class NewComputer : Route {
+        internal val form = ComputerCreation()
+    }
     data object UseOwnComputer : Route
     data object Settings : Route
 }
@@ -518,7 +520,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
 
     fun push(r: Route) {
         if (r is Route.TerminalR && !capabilities.terminal) return
-        if (r == Route.NewComputer && !capabilities.provisioning) return
+        if (r is Route.NewComputer && !capabilities.provisioning) return
         stack.add(r)
     }
     fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
@@ -798,11 +800,32 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         sync()
     }
 
-    suspend fun provision(name: String, shape: String, color: String, size: String, region: String, operation: String, organizationId: String? = null): String =
-        when (val service = backend) {
-            Backend.Sample -> createComputer(name, shape, color, size, region)
-            is Backend.CoreBackend -> service.provision(name, shape, color, operation, requireNotNull(organizationId)).also { apply(Change.Computers) }
+    fun provision(route: Route.NewComputer, name: String, shape: String, color: String, size: String, region: String) {
+        val service = backend
+        val organization = spaces.creationDestination(route.form.selected)?.id
+        fun current() = stack.lastOrNull() === route && signedIn && !signingOut && service === backend &&
+            capabilities.provisioning && (!capabilities.requiresOrganization ||
+                organization != null && spaces.creationDestination(route.form.selected)?.id == organization)
+        scope.launch {
+            route.form.submit(
+                prepare = { service.prepareCreation(it, organization, name, shape, color) },
+                current = ::current,
+                create = { intent ->
+                    when (service) {
+                        Backend.Sample -> createComputer(intent.name, intent.shape, intent.color, size, region)
+                        is Backend.CoreBackend -> service.provision(intent).also { if (current()) apply(Change.Computers) }
+                    }
+                },
+                created = { id ->
+                    if (computer(id) != null) {
+                        pop()
+                        if (stack.lastOrNull() == Route.Computers) pop()
+                        push(Route.ComputerR(id))
+                    }
+                },
+            )
         }
+    }
 
     internal fun createComputer(name: String, shape: String, color: String, size: String, region: String): String {
         check(backend === Backend.Sample)

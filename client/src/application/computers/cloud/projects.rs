@@ -43,7 +43,7 @@ pub fn destination<'a>(
     memberships: &'a [OrganizationMembership],
     selected: Option<&str>,
 ) -> Option<&'a OrganizationMembership> {
-    let id = selected.filter(|id| !id.is_empty())?;
+    let id = selected.filter(|id| !id.is_empty() && id.trim() == *id)?;
     let mut matching = memberships.iter().filter(|m| m.id == id);
     let org = matching.next()?;
     (org.can_create_projects && matching.next().is_none()).then_some(org)

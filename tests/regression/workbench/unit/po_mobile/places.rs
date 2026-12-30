@@ -90,23 +90,38 @@ fn screen_route_uses_current_registration_not_the_stable_computer_id() {
 }
 
 #[test]
-fn creation_errors_read_like_desktops() {
-    assert_eq!(
-        create_error(&services::Error::ProjectLimitReached),
-        "Your plan has no room for another cloud computer."
-    );
-    assert_eq!(
-        create_error(&services::Error::Status(401)),
-        "Sign in again to make a cloud computer."
-    );
-    assert_eq!(
-        create_error(&services::Error::Status(403)),
-        "You cannot create cloud computers in this organization."
-    );
-    assert_eq!(
-        create_error(&services::Error::Status(500)),
-        "Couldn't make the cloud computer. Try again."
-    );
+fn creation_errors_keep_the_machine_readable_problem_and_the_translated_message() {
+    use po_client::cloud_access::services::Error;
+    for (source, expected) in [
+        (Error::ProjectLimitReached, CreationProblem::ProjectLimitReached),
+        (Error::Status(401), CreationProblem::SignInRequired),
+        (Error::Status(403), CreationProblem::PermissionDenied),
+        (Error::Status(500), CreationProblem::Unavailable),
+        (Error::Invalid("membership"), CreationProblem::ScopeChanged),
+        (Error::Unknown, CreationProblem::OutcomeUnknown),
+        (Error::Invalid("response"), CreationProblem::Other),
+    ] {
+        let crate::MobileError::Creation { problem, reason } = CreationProblem::from(&source).into()
+            else { panic!("lost creation problem") };
+        assert_eq!(problem, expected);
+        assert_eq!(reason, po_platform::localization::t(expected.message_key()));
+        assert!(!reason.is_empty());
+        assert_ne!(reason, expected.message_key());
+    }
+}
+
+#[test]
+fn creation_is_never_offered_for_an_ambiguous_or_invalid_organization() {
+    let membership = |id: &str| organizations::OrganizationMembership {
+        id: id.into(),
+        can_create_projects: true,
+        ..Default::default()
+    };
+    let list = [membership("a"), membership("a"), membership(" "), membership("b")];
+    let options = spaces_from_organizations(&list, true);
+    assert_eq!(options.iter().filter(|s| s.can_create_projects)
+        .map(|s| s.id.as_str()).collect::<Vec<_>>(), ["b"]);
+    assert!(spaces_from_organizations(&list, false).iter().all(|s| !s.can_create_projects));
 }
 
 #[test]

@@ -106,7 +106,7 @@ fun App(store: Store) {
                 is Route.TerminalR -> TerminalScreen(store, route.cid, route.folder)
                 is Route.NewChatR -> NewChatScreen(store, route)
                 Route.Computers -> ComputersScreen(store)
-                Route.NewComputer -> NewComputerScreen(store)
+                is Route.NewComputer -> NewComputerScreen(store, route)
                 Route.UseOwnComputer -> UseOwnComputerScreen(store)
                 Route.Settings -> SettingsScreen(store)
             }
@@ -314,7 +314,7 @@ private fun EmptyComputers(store: Store) {
         Text("Where should your Agents work?", style = MaterialTheme.typography.titleLarge)
         Text("Pick one. You can add more later.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(16.dp))
-        if (store.capabilities.provisioning) Button({ store.push(Route.NewComputer) }, Modifier.fillMaxWidth()) { Text("A new cloud computer") }
+        if (store.capabilities.provisioning) Button({ store.push(Route.NewComputer()) }, Modifier.fillMaxWidth()) { Text("A new cloud computer") }
         if (store.isSample) OutlinedButton({ store.push(Route.UseOwnComputer) }, Modifier.fillMaxWidth()) { Text("Your own computer") }
     }
 }

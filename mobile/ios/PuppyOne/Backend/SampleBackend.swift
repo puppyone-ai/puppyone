@@ -323,20 +323,21 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 
     var choosesSizeAndRegion: Bool { true }
 
-    func createComputer(name: String, shape: String, color: String, size: String, region: String,
-                        organizationId: String?,
-                        operation: String) async throws -> String {
+    var requiresOrganization: Bool { false }
+
+    func createComputer(_ intent: CreationIntent) async throws -> String {
         #if DEBUG
-        // Environment `PuppyOneCreateFails=<reason>`: the cloud says no (UI tests of the new-computer page; an
-        // environment value, as launch arguments arrive shell-escaped).
-        if let reason = ProcessInfo.processInfo.environment["PuppyOneCreateFails"], !reason.isEmpty {
-            try? await Task.sleep(for: .milliseconds(600))
-            throw MobileError.Failed(reason: reason)
+        let environment = ProcessInfo.processInfo.environment
+        if let reason = environment["PuppyOneCreateFails"], !reason.isEmpty {
+            try await Task.sleep(for: .milliseconds(600))
+            let problem: CreationProblem = environment["PuppyOneCreateProblem"] == "project-limit"
+                ? .projectLimitReached : .other
+            throw MobileError.Creation(problem: problem, reason: reason)
         }
         #endif
         let id = nextId("m")
-        computers.append(Computer(id: id, name: name, shape: shape, color: color, kind: "cloud", status: .creating,
-                                  size: size, region: region, hw: nil, seen: nil, folders: ["workspace"]))
+        computers.append(Computer(id: id, name: intent.name, shape: intent.shape, color: intent.color, kind: "cloud", status: .creating,
+                                  size: "Small · 2 vCPU · 4 GB", region: "Singapore", hw: nil, seen: nil, folders: ["workspace"]))
         fs[id] = [FileNode(n: "workspace", d: "Now", sz: nil, kids: [])]
         createProgressByComputer[id] = 0
         publishComputers()

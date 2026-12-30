@@ -12,6 +12,94 @@ use crate::{
     },
 };
 
+/// The values bound to a manual creation attempt. A directory refresh must
+/// not change the appearance on a retry of the same request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreationIntent {
+    pub organization_id: Option<String>,
+    pub name: String,
+    pub shape: String,
+    pub color: String,
+    pub operation: String,
+}
+
+impl CreationIntent {
+    pub fn prepare(
+        previous: Option<&Self>,
+        organization_id: Option<&str>,
+        name: &str,
+        shape: &str,
+        color: &str,
+    ) -> Self {
+        let name = name.trim();
+        if let Some(previous) = previous
+            && previous.organization_id.as_deref() == organization_id
+            && previous.name == name
+            && previous.shape == shape
+            && previous.color == color
+            && previous.valid_operation()
+        {
+            return previous.clone();
+        }
+        Self {
+            organization_id: organization_id.map(str::to_owned),
+            name: name.to_owned(),
+            shape: shape.to_owned(),
+            color: color.to_owned(),
+            operation: uuid::Uuid::new_v4().to_string(),
+        }
+    }
+
+    pub fn valid_operation(&self) -> bool {
+        uuid::Uuid::parse_str(&self.operation).is_ok_and(|id| {
+            id.get_version_num() == 4
+                && id.get_variant() == uuid::Variant::RFC4122
+                && id.to_string() == self.operation
+        })
+    }
+}
+
+/// The Cloud decides entitlement. A generic forbidden response never tells
+/// the Client that the organization's plan has reached a computer limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreationProblem {
+    ProjectLimitReached,
+    PermissionDenied,
+    SignInRequired,
+    Unavailable,
+    ScopeChanged,
+    OutcomeUnknown,
+    Other,
+}
+
+impl From<&Error> for CreationProblem {
+    fn from(error: &Error) -> Self {
+        match (error, error.status_code()) {
+            (Error::ProjectLimitReached, _) => Self::ProjectLimitReached,
+            (Error::Invalid("membership"), _) => Self::ScopeChanged,
+            (Error::Unknown, _) => Self::OutcomeUnknown,
+            (_, Some(401)) => Self::SignInRequired,
+            (_, Some(403)) => Self::PermissionDenied,
+            (Error::Unavailable, _) | (_, Some(408 | 429 | 500..=599)) => Self::Unavailable,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl CreationProblem {
+    pub fn message_key(self) -> &'static str {
+        match self {
+            Self::SignInRequired => "cloud.auth.signInRequired",
+            Self::ProjectLimitReached => "cloud.catalog.projectLimitReached",
+            Self::PermissionDenied => "cloud.initialize.permissionDenied",
+            Self::ScopeChanged => "ade.newMachine.noSpaceAvailable",
+            Self::Unavailable => "cloud.message.connection-unreachable",
+            Self::OutcomeUnknown => "native.auth.error.outcomeUnknown",
+            Self::Other => "cloud.catalog.createFailed",
+        }
+    }
+}
+
 pub enum Destination<'a> {
     Selected(&'a str),
     Default,
@@ -178,3 +266,7 @@ pub fn named_appearance(shape: &str, color: &str, operation: &str) -> ComputerId
 #[cfg(test)]
 #[path = "../../../../../tests/regression/computers/integration/po_client/application/computers/cloud/creation.rs"]
 mod integration_tests;
+
+#[cfg(test)]
+#[path = "../../../../../tests/regression/computers/unit/po_client/application/computers/cloud/creation.rs"]
+mod unit_tests;

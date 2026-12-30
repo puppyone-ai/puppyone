@@ -312,12 +312,11 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
     /// The cloud picks a new computer's size and region.
     var choosesSizeAndRegion: Bool { false }
 
-    func createComputer(name: String, shape: String, color: String, size: String, region: String,
-                        organizationId: String?, operation: String) async throws -> String {
+    var requiresOrganization: Bool { true }
+
+    func createComputer(_ intent: CreationIntent) async throws -> String {
         guard let core else { throw MobileError.Configuration }
-        guard let organizationId else { throw MobileError.Failed(reason: "Select an organization.") }
-        let id = try await core.createComputerInOrganization(organizationId: organizationId, name: name,
-                                                            shape: shape, color: color, operation: operation)
+        let id = try await core.createCloudComputer(intent: intent)
         // The core already lists it; read that now so the page about to open finds it.
         handle(.computers)
         return id

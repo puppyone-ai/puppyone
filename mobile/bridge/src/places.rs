@@ -7,12 +7,12 @@ use po_platform::platform;
 use po_client::application::computers::cloud::{
     cloud_computer_agent,
     directory::{CloudDirectory, NewComputer, Row},
-    projects::ListingFailure,
+    projects::{ListingFailure, destination},
 };
 use po_client::cloud_access::account::{Cancellation, model::Binding};
-use po_client::cloud_access::{organizations, projects, services};
+use po_client::cloud_access::{organizations, projects};
 
-use crate::{Change, Shared};
+use crate::{Change, CreationProblem, Shared};
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum ComputerKind {
@@ -146,7 +146,7 @@ fn spaces_from_organizations(list: &[organizations::OrganizationMembership], ver
             id: m.id.clone(),
             name: m.name.clone(),
             is_default: m.is_default,
-            can_create_projects: verified && m.can_create_projects,
+            can_create_projects: verified && destination(list, Some(&m.id)).is_some(),
         })
         .collect()
 }
@@ -339,38 +339,29 @@ pub(crate) fn create_computer(
     operation: &str,
     organization: Option<&str>,
 ) -> Result<String, crate::MobileError> {
-    let failed = |reason: &str| crate::MobileError::Failed { reason: reason.into() };
     if !shared.directories().cloud() {
-        return Err(failed("Cloud computers are disabled on this deployment."));
+        return Err(CreationProblem::Unavailable.into());
     }
     let Some(binding) = binding(shared) else {
-        return Err(failed("Sign in to make a cloud computer."));
+        return Err(CreationProblem::SignInRequired.into());
     };
     let creation = shared.places().cloud.prepare_create(
         &shared.broker, &binding, NewComputer { name, shape, color, operation, organization },
-    ).ok_or_else(|| failed("Choose an organization where you can create a cloud computer."))?;
-    let result = creation.run().map_err(|e| failed(create_error(&e)))?;
+    ).ok_or(CreationProblem::ScopeChanged)?;
+    let result = creation.run();
     let mut p = shared.places();
-    if !p.belongs_to(&binding) || !shared.directories().cloud() {
-        return Err(failed("Account changed."));
+    if !p.belongs_to(&binding) || !shared.directories().cloud()
+        || shared.broker.signed_in_binding().as_ref() != Some(&binding)
+    {
+        return Err(CreationProblem::ScopeChanged.into());
     }
-    let id = p.cloud.publish(result).ok_or_else(|| failed("Cloud computer access changed."))?;
+    let created = result.map_err(|error| CreationProblem::from(&error))?;
+    let id = p.cloud.publish(created).ok_or(CreationProblem::ScopeChanged)?;
     p.reconcile(Some(&id));
     drop(p);
     shared.events.changed(Change::Computers);
     refresh(shared);
     Ok(id)
-}
-
-/// What went wrong, in the words desktop's sheet uses.
-fn create_error(error: &services::Error) -> &'static str {
-    match (error, error.status_code()) {
-        (services::Error::ProjectLimitReached, _) => "Your plan has no room for another cloud computer.",
-        (services::Error::Unavailable, _) => "Can't reach PuppyOne Cloud. Check your connection and try again.",
-        (_, Some(401)) => "Sign in again to make a cloud computer.",
-        (_, Some(403)) => "You cannot create cloud computers in this organization.",
-        _ => "Couldn't make the cloud computer. Try again.",
-    }
 }
 
 /// Directory reconciliation never probes CLIs or opens a Server. A burst of

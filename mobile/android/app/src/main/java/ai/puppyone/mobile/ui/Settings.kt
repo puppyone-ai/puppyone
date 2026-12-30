@@ -235,7 +235,7 @@ fun ComputersScreen(store: Store) {
             item { GroupHeader("Add") }
             item {
                 if (store.capabilities.provisioning) ListItem(leadingContent = { Sym(R.drawable.ms_cloud) }, headlineContent = { Text("New cloud computer") },
-                    supportingContent = { Text("Keeps working when your phone is locked") }, modifier = Modifier.clickable { store.push(Route.NewComputer) })
+                    supportingContent = { Text("Keeps working when your phone is locked") }, modifier = Modifier.clickable { store.push(Route.NewComputer()) })
                 if (store.isSample) ListItem(leadingContent = { Sym(R.drawable.ms_laptop_mac) }, headlineContent = { Text("Your own computer") },
                     supportingContent = { Text("Open PuppyOne on your Mac or PC") }, modifier = Modifier.clickable { store.push(Route.UseOwnComputer) })
             }
@@ -248,48 +248,38 @@ private val REGIONS = listOf("Singapore", "Tokyo", "Frankfurt", "US West", "US E
 
 /** A new cloud computer: how it looks, what it's called, how big, where. */
 @Composable
-fun NewComputerScreen(store: Store) {
+fun NewComputerScreen(store: Store, route: Route.NewComputer) {
     val usedS = store.computers.map { it.shape }.toSet()
     val usedC = store.computers.map { it.color }.toSet()
-    var shape by remember { mutableStateOf(store.shapeOrder.firstOrNull { it !in usedS } ?: store.shapeOrder.first()) }
-    var color by remember { mutableStateOf(store.quietColors.firstOrNull { it !in usedC } ?: store.quietColors.first()) }
-    var name by remember { mutableStateOf("") }
-    var size by remember { mutableStateOf(SIZES[0]) }
-    var region by remember { mutableStateOf(REGIONS[0]) }
-    val scope = rememberCoroutineScope()
+    var shape by rememberSaveable { mutableStateOf(store.shapeOrder.firstOrNull { it !in usedS } ?: store.shapeOrder.first()) }
+    var color by rememberSaveable { mutableStateOf(store.quietColors.firstOrNull { it !in usedC } ?: store.quietColors.first()) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var size by rememberSaveable { mutableStateOf(SIZES[0]) }
+    var region by rememberSaveable { mutableStateOf(REGIONS[0]) }
+    val form = route.form
     val destinations = store.spaces.filter { it.canCreateProjects }
-    var selectedOrg by rememberSaveable { mutableStateOf<String?>(null) }
-    val destination = destinations.creationDestination(selectedOrg)
+    val destination = destinations.creationDestination(form.selected)
+    val needsDestination = store.capabilities.requiresOrganization
+    val available = !needsDestination || destination != null
+    val organizationComputers = store.computers.filter { it.isCloud && it.organizationId == form.selected }.map { it.id }.toSet()
+    LaunchedEffect(available, organizationComputers) {
+        form.directoryChanged(available, organizationComputers)
+    }
     var choosingOrg by remember { mutableStateOf(false) }
-    val operation = rememberSaveable(name, shape, color, destination?.id) { java.util.UUID.randomUUID().toString() }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val busy = form.busy
     Scaffold(topBar = {
         BackBar(store, { Text("New cloud computer") }) {
             Button({
-                if (busy) return@Button
-                busy = true
-                error = null
                 val label = name.ifBlank { store.shapes[shape]?.nick ?: "Cloud computer" }
-                val intentShape = shape
-                val intentColor = color
-                selectedOrg = destination?.id
-                scope.launch {
-                    try {
-                        val id = store.provision(label, intentShape, intentColor, size, region, operation, destination?.id)
-                        if (store.signedIn && store.computer(id) != null) {
-                            store.stack.removeAll { it == Route.NewComputer || it == Route.Computers }
-                            store.push(Route.ComputerR(id))
-                        }
-                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (e: Exception) { error = e.message ?: "Could not create computer. Try again." }
-                    finally { busy = false }
-                }
-            }, Modifier.padding(end = 8.dp), enabled = !busy && store.capabilities.provisioning && (store.isSample || destination != null)) { Text(if (busy) "Creating…" else "Create") }
+                store.provision(route, label, shape, color, size, region)
+            }, Modifier.padding(end = 8.dp),
+                enabled = !busy && !form.full && store.capabilities.provisioning && available) {
+                Text(if (busy) "Creating…" else "Create")
+            }
         }
     }) { pad ->
         Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).navigationBarsPadding().imePadding()) {
-            if (!store.isSample) {
+            if (needsDestination) {
                 Box {
                     OutlinedButton(onClick = { choosingOrg = true }, enabled = !busy && destinations.isNotEmpty()) {
                         Text(destination?.name ?: "Select an organization")
@@ -297,21 +287,20 @@ fun NewComputerScreen(store: Store) {
                     DropdownMenu(expanded = choosingOrg, onDismissRequest = { choosingOrg = false }) {
                         destinations.forEach { org ->
                             DropdownMenuItem(text = { Text(org.name) }, onClick = {
-                                selectedOrg = org.id
+                                form.select(org.id)
                                 choosingOrg = false
-                                error = null
                             })
                         }
                     }
                 }
             }
-            LookPicker(store, shape, color, { shape = it }, { color = it })
-            OutlinedTextField(name, { name = it }, label = { Text("Name") }, placeholder = { Text(store.shapes[shape]?.nick ?: "") }, singleLine = true,
+            LookPicker(store, shape, color, { shape = it }, { color = it }, enabled = !busy)
+            OutlinedTextField(name, { name = it }, enabled = !busy, label = { Text("Name") }, placeholder = { Text(store.shapes[shape]?.nick ?: "") }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp))
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            form.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (store.capabilities.sizeAndRegion) {
-                Pick("Size", size, SIZES) { size = it }
-                Pick("Region", region, REGIONS) { region = it }
+                Pick("Size", size, SIZES, !busy) { size = it }
+                Pick("Region", region, REGIONS, !busy) { region = it }
             }
             Text("Uses your plan’s credits while it’s awake; asleep it costs nothing.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
@@ -320,11 +309,11 @@ fun NewComputerScreen(store: Store) {
 }
 
 @Composable
-private fun Pick(label: String, value: String, options: List<String>, set: (String) -> Unit) {
+private fun Pick(label: String, value: String, options: List<String>, enabled: Boolean, set: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(Modifier.padding(top = 12.dp)) {
         ListItem(headlineContent = { Text(label) }, supportingContent = { Text(value) }, trailingContent = { Sym(R.drawable.ms_arrow_drop_down) },
-            colors = rowColors, modifier = Modifier.clickable { open = true })
+            colors = rowColors, modifier = Modifier.clickable(enabled = enabled) { open = true })
         DropdownMenu(open, { open = false }) { options.forEach { o -> DropdownMenuItem({ Text(o) }, { set(o); open = false }) } }
     }
 }

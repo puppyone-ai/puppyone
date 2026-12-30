@@ -16,6 +16,7 @@
 mod account;
 mod agents;
 mod chat;
+mod creation;
 mod files;
 mod file_edit;
 mod file_markup;
@@ -34,6 +35,7 @@ use po_client::application::computers::cloud::Pace;
 use po_client::cloud_access::{account as auth, account::Broker};
 
 pub use account::{AccountState, AccountInfo};
+pub use creation::{CreationIntent, CreationProblem, prepare_cloud_creation};
 pub use agents::{
     AgentModelInfo, AgentStatusAction, AgentStatusInfo, AgentStatusTone, AgentsEvents,
     CliAgentInfo, ComputerAgentsInfo, MobileAgents, debug_demo_agents,
@@ -96,13 +98,16 @@ pub enum MobileError {
     Failed { reason: String },
     /// Do not keep cached project names visible for this grant.
     DirectoryDenied { reason: String },
+    /// Decisions use `problem`. Only the label uses the translated `reason`.
+    Creation { problem: CreationProblem, reason: String },
 }
 impl std::fmt::Display for MobileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Configuration => f.write_str("cloud configuration is missing or invalid"),
             Self::SecureStorage => f.write_str("no secure storage for the sign-in"),
-            Self::Failed { reason } | Self::DirectoryDenied { reason } => f.write_str(reason),
+            Self::Failed { reason } | Self::DirectoryDenied { reason }
+            | Self::Creation { reason, .. } => f.write_str(reason),
         }
     }
 }
@@ -244,17 +249,14 @@ impl Mobile {
         blocking(move || places::create_computer(&s, &name, &shape, &color, &operation, None)).await
     }
     /// Pin the user's selected organization to the retryable create intent.
-    pub async fn create_computer_in_organization(
-        &self,
-        organization_id: String,
-        name: String,
-        shape: String,
-        color: String,
-        operation: String,
-    ) -> Result<String, MobileError> {
+    pub async fn create_cloud_computer(&self, intent: CreationIntent) -> Result<String, MobileError> {
+        if !intent.valid_operation() {
+            return Err(CreationProblem::Other.into());
+        }
+        let organization = intent.organization_id.ok_or(CreationProblem::ScopeChanged)?;
         let s = self.shared.clone();
         blocking(move || places::create_computer(
-            &s, &name, &shape, &color, &operation, Some(&organization_id),
+            &s, &intent.name, &intent.shape, &intent.color, &intent.operation, Some(&organization),
         )).await
     }
     /// Loads (or reloads) the sessions on one computer.
