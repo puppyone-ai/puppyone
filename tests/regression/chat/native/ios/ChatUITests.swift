@@ -45,7 +45,15 @@ final class ChatUITests: XCTestCase {
 
         let field = app.descendants(matching: .any)["composer"]
         field.tap()
-        field.typeText("First line\nSecond line")
+        let draft = "First line\nSecond line"
+        field.typeText(draft)
+        // Send becomes enabled on the first character. The simulator can still be
+        // delivering keystrokes and laying out the second line when typeText returns.
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, (field.value as? String) != draft || field.frame.height <= reply.field.height {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(field.value as? String, draft)
         let send = app.buttons["Send"]
         XCTAssertTrue(send.isEnabled)
         XCTAssertGreaterThan(field.frame.height, reply.field.height)
@@ -184,8 +192,9 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(app.buttons["chat-title"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        edge.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        // Match ComputerPageNavigationUITests: let UIKit sample one edge pan over multiple frames.
+        edge.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "One edge swipe must return to the computer's chats")
         XCTAssertTrue(app.navigationBars["To-Do-List"].exists)
     }
 

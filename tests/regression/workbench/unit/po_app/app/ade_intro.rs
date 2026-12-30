@@ -23,6 +23,27 @@ fn desktop_scene_is_an_offline_locked_document() {
 }
 
 #[test]
+fn onboarding_bridge_keeps_only_the_reviewed_provider_ids_in_scene_order() {
+    assert_eq!(
+        PRODUCTS,
+        &[
+            "claude",
+            "codex",
+            "antigravity",
+            "cursor",
+            "opencode",
+            "github-copilot",
+            "pi",
+            "hermes",
+        ]
+    );
+    let specs = po_provider_catalog::builtin_specs();
+    for &id in PRODUCTS {
+        assert!(specs.iter().any(|spec| spec.id.as_str() == id), "{id}");
+    }
+}
+
+#[test]
 fn bridge_accepts_a_review_draft_but_no_arbitrary_native_commands() {
     let Message::Create { draft } = serde_json::from_str(
         r#"{"action":"create","draft":{"shape":"imacg3","color":"5c8a8a","name":"Bondi","emails":["lin@example.com"]}}"#
