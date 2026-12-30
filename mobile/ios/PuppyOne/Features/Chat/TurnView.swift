@@ -52,7 +52,7 @@ struct TurnView: View, Equatable {
                 .padding(.top, index > 0 && stamp == nil ? 28 : 10)
                 .padding(.bottom, compactWork ? 5 : 14)
             if turn.queued {
-                LiveNote(text: turn.status == "queued" ? "Waiting" : "Sends when \(computerName) is back") {
+                LiveNote(text: turn.waitingForComputer ? "Sends when \(computerName) is back" : "Waiting") {
                     Image(systemName: "clock").font(.system(size: 14)).foregroundStyle(PO.subtle)
                 }
             } else {

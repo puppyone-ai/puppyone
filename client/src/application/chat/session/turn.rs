@@ -4,72 +4,34 @@
 //! through its [`AgentSessionPort`](crate::agent::contract::session_port::AgentSessionPort);
 //! what it changed shows through the display the client follows.
 use super::client::UnifiedSessionController;
+use super::controls::ControlTarget;
 use super::references::InlineReferences;
 use super::state::UnifiedSessionState;
-use crate::agent::contract::dto::AgentProjection;
 use crate::agent::contract::session_port::{
     InputPart, QuestionAnswerEntry, SessionBindingMode, SessionControlAction, SessionPortError,
     SessionPortErrorCode, SessionVisibility, SubmitTurn,
 };
 use crate::application::chat::QuestionResolution;
 
-/// A push can confirm a control before its call returns. Keep transport
-/// feedback scoped to the actual turn and interaction, not to the next card.
-#[derive(Clone, PartialEq, Eq)]
-enum ControlTarget {
-    Stop(String),
-    Approval(String, String),
-    Question(String, String),
-    Takeover(String),
-}
-
-impl ControlTarget {
-    fn current(&self, snapshot: &UnifiedSessionState, display: &AgentProjection) -> bool {
-        let running = |id: &String| {
-            snapshot.running()
-                && snapshot
-                    .active_run_id
-                    .as_deref()
-                    .or_else(|| display.running_turn())
-                    .unwrap_or(id)
-                    == id
-                && !snapshot.is_teammate_readonly()
-        };
-        match self {
-            Self::Stop(id) => running(id),
-            Self::Approval(id, call) => {
-                running(id) && display.approvals.iter().any(|a| a.request_id == *call)
-            }
-            Self::Question(id, request) => {
-                running(id) && display.questions.iter().any(|q| q.request_id == *request)
-            }
-            Self::Takeover(id) => snapshot.session_id.as_ref() == Some(id),
+impl UnifiedSessionState {
+    /// A refused message may be retried while the composer still holds that
+    /// same draft. An old button cannot send a newer draft or replay a turn
+    /// whose receipt was lost.
+    pub(super) fn retry_parts(&self, id: &str) -> Option<&[InputPart]> {
+        let failed = self.failed_submission.as_ref()?;
+        if failed.id != id
+            || failed.delivery != super::Delivery::Refused
+            || self.is_read_only()
+            || self.submitting
+            || !self.draft_mentions.is_empty()
+            || !self.references.is_empty()
+        {
+            return None;
         }
-    }
-}
-
-#[derive(Default)]
-pub(super) struct ControlFeedback {
-    pending: Vec<ControlTarget>,
-    failure: Option<(ControlTarget, SessionPortError)>,
-}
-
-impl ControlFeedback {
-    pub(super) fn apply(&mut self, state: &mut UnifiedSessionState, display: &AgentProjection) {
-        self.pending.retain(|target| target.current(state, display));
-        for target in &self.pending {
-            match target {
-                ControlTarget::Stop(_) => state.stopping = true,
-                ControlTarget::Takeover(_) => state.taking_over = true,
-                _ => state.resolving = true,
-            }
-        }
-        if let Some((target, error)) = &self.failure {
-            if target.current(state, display) {
-                state.error.get_or_insert_with(|| error.clone());
-            } else {
-                self.failure = None;
-            }
+        let parts = failed.retry.as_deref()?;
+        match parts.first() {
+            Some(InputPart::Text { text }) if text == &self.draft => Some(parts),
+            _ => None,
         }
     }
 }
@@ -95,11 +57,16 @@ impl UnifiedSessionController {
         }
         let (references, inline) = self.take_reference_parts();
         parts.extend(references);
-        self.submit_with_draft(parts, snapshot, inline, computers)
+        self.submit_with_draft(parts, snapshot, inline, computers, None)
     }
 
     /// Answers the pending question as the dock resolved it.
-    pub fn resolve_question_with(&self, request_id: String, resolution: &QuestionResolution) {
+    pub fn resolve_question_with(
+        &self,
+        turn_id: &str,
+        request_id: String,
+        resolution: &QuestionResolution,
+    ) {
         let answers = resolution
             .answers
             .iter()
@@ -110,13 +77,19 @@ impl UnifiedSessionController {
                 answers: answers.clone(),
             })
             .collect();
-        self.resolve_question(request_id, answers, resolution.rejected == Some(true));
+        self.resolve_question(
+            turn_id,
+            request_id,
+            answers,
+            resolution.rejected == Some(true),
+        );
     }
 
     pub fn dismiss_error(&self) {
         self.core.controls.lock().unwrap().failure = None;
         self.core.patch(|s| {
             s.error = None;
+            s.failed_submission = None;
             s.diagnostic = None;
         });
     }
@@ -134,7 +107,16 @@ impl UnifiedSessionController {
     /// Sends `parts` as the next turn, with a fresh request id the machine
     /// dedupes on; the turn shows through the display.
     pub fn submit(&self, parts: Vec<InputPart>) -> Result<String, SessionPortError> {
-        self.submit_with_draft(parts, self.snapshot(), None, Vec::new())
+        self.submit_with_draft(parts, self.snapshot(), None, Vec::new(), None)
+    }
+
+    pub fn retry_refused(&self, id: &str) -> Result<String, SessionPortError> {
+        let snapshot = self.snapshot();
+        let parts = snapshot
+            .retry_parts(id)
+            .ok_or_else(|| SessionPortError::conflict("This message can no longer be retried."))?
+            .to_vec();
+        self.submit_with_draft(parts, snapshot, None, Vec::new(), Some(id))
     }
 
     fn submit_with_draft(
@@ -143,6 +125,7 @@ impl UnifiedSessionController {
         snap: UnifiedSessionState,
         inline: Option<InlineReferences>,
         computers: Vec<super::ComputerSelection>,
+        retry_of: Option<&str>,
     ) -> Result<String, SessionPortError> {
         let port = self.core.current_port();
         let visibility =
@@ -166,7 +149,9 @@ impl UnifiedSessionController {
             parts,
         };
         let multi = snap.capabilities.supports_chat_computers();
-        let validation = if snap.computer_pending {
+        let validation = if snap.is_read_only() {
+            Err(SessionPortError::conflict("This chat is read-only."))
+        } else if snap.computer_pending {
             Err(SessionPortError::conflict(crate::localization::t(
                 "agent.computer.loading",
             )))
@@ -176,7 +161,10 @@ impl UnifiedSessionController {
                 "agent.computer.unavailable",
             )))
         } else if (!computers.is_empty())
-            && (!snap.capabilities.machine_kind.accepts_client_lease(snap.shared)
+            && (!snap
+                .capabilities
+                .machine_kind
+                .accepts_client_lease(snap.shared)
                 || snap.running()
                 || snap.submitting)
         {
@@ -216,12 +204,28 @@ impl UnifiedSessionController {
             }
             return Err(error);
         }
+        if let Some(id) = retry_of {
+            // Consume only after validation, under the same lock used by
+            // receipts. Two taps that both read the last frame cannot resend twice.
+            let mut state = self.core.state.lock().unwrap();
+            if state.retry_parts(id).is_none() {
+                return Err(SessionPortError::conflict(
+                    "This message can no longer be retried.",
+                ));
+            }
+            state.clear_failure(id);
+        }
         self.core.revoke_computer();
         let request_id = turn.request_id.clone();
         let prompt = turn.prompt_text();
+        let retry = (computers.is_empty() && turn.mentions.is_empty()
+            && matches!(&turn.parts[..], [InputPart::Text { text }, rest @ ..]
+                if text == &snap.draft && rest.iter().all(|p| matches!(p, InputPart::WorkspaceMention { display_name: None, .. }))))
+            .then(|| std::sync::Arc::from(turn.parts.as_slice()));
         self.core.patch(|s| {
             // The message shows at once, as what is going out (never as a
             // run: the machine makes the run).
+            s.failed_submission = None;
             s.pending_request_id = Some(request_id.clone());
             s.pending_prompt = Some(prompt);
             s.pending_run_id = None;
@@ -281,12 +285,26 @@ impl UnifiedSessionController {
                         s.pending_run_id = Some(run.id);
                     }
                     Err(err) => {
-                        s.clear_submission();
                         // A refused turn comes back to the composer, unless
                         // the person already wrote something new. When it may
                         // have reached the machine after all, it does not:
                         // sending it again could run it twice.
                         let maybe_delivered = err.code == SessionPortErrorCode::OutcomeUnknown;
+                        s.failed_submission =
+                            s.pending_prompt
+                                .take()
+                                .map(|prompt| super::FailedSubmission {
+                                    id: sent_id.clone(),
+                                    prompt,
+                                    error: err.clone(),
+                                    retry: if maybe_delivered { None } else { retry },
+                                    delivery: if maybe_delivered {
+                                        super::Delivery::Unknown
+                                    } else {
+                                        super::Delivery::Refused
+                                    },
+                                });
+                        s.clear_submission();
                         if !maybe_delivered
                             && s.draft.is_empty()
                             && inline.is_none_or(|old| {
@@ -317,45 +335,16 @@ impl UnifiedSessionController {
             .or_else(|| snap.session_id.clone())
     }
 
-    fn send_control(&self, target: String, action: SessionControlAction) {
-        let key = match &action {
-            SessionControlAction::Stop => ControlTarget::Stop(target.clone()),
-            SessionControlAction::ResolveApproval { call_id, .. } => {
-                ControlTarget::Approval(target.clone(), call_id.clone())
-            }
-            SessionControlAction::ResolveQuestion { request_id, .. } => {
-                ControlTarget::Question(target.clone(), request_id.clone())
-            }
-            SessionControlAction::Takeover => ControlTarget::Takeover(target.clone()),
-            _ => unreachable!("not a turn control"),
-        };
+    fn send_control(&self, target: String, key: ControlTarget, action: SessionControlAction) {
         let core = self.core.clone();
-        {
-            let mut controls = core.controls.lock().unwrap();
-            if controls.pending.contains(&key) {
-                return;
-            }
-            if controls
-                .failure
-                .as_ref()
-                .is_some_and(|(failed, _)| failed == &key)
-            {
-                controls.failure = None;
-            }
-            controls.pending.push(key.clone());
+        if !core.controls.lock().unwrap().begin(&key) {
+            return;
         }
         core.wake.notify();
         let port = self.core.current_port();
         self.dispatch(move || {
             let sent = port.control(&target, action);
-            let mut controls = core.controls.lock().unwrap();
-            if let Some(index) = controls.pending.iter().position(|pending| pending == &key) {
-                controls.pending.swap_remove(index);
-                if let Err(err) = sent {
-                    controls.failure = Some((key, err));
-                }
-            }
-            drop(controls);
+            core.controls.lock().unwrap().finish(key, sent.err());
             core.follow();
             core.wake.notify();
         });
@@ -363,52 +352,38 @@ impl UnifiedSessionController {
 
     pub fn stop(&self) {
         let snap = self.snapshot();
-        if !snap.running() || snap.stopping || snap.is_teammate_readonly() {
+        if !snap.running() || snap.stopping || snap.is_read_only() {
             return;
         }
         if let Some(target) = Self::control_target(&snap) {
             self.core.revoke_computer();
-            self.send_control(target, SessionControlAction::Stop);
+            self.send_control(
+                target.clone(),
+                ControlTarget::Stop(target),
+                SessionControlAction::Stop,
+            );
         }
     }
 
-    /// Answers the pending approval. `decision` names it (`accept`,
-    /// `acceptForSession`, `decline`, `cancel`) for machines that offer more
-    /// than allow/deny.
-    pub fn resolve_approval(
-        &self,
-        call_id: String,
-        decision_id: String,
-        allow: bool,
-        decision: Option<String>,
-    ) {
+    /// A decision is bound to the turn and request the person actually saw.
+    /// The Client owns the wire decision ID and allow flag on every surface.
+    pub fn resolve_approval(&self, turn_id: &str, call_id: &str, decision: &str) {
         let (snap, display) = self.snapshot_with_display();
         let Some(target) = Self::control_target(&snap) else {
             return;
         };
-        if !snap.capabilities.supports_approvals
-            || !snap.waiting_approval()
-            || snap.stopping
-            || snap.resolving
-            || snap.is_teammate_readonly()
-            || !display.approvals.iter().any(|a| {
-                a.request_id == call_id
-                    && (a.turn_id.is_empty()
-                        || snap
-                            .active_run_id
-                            .as_deref()
-                            .is_none_or(|id| a.turn_id == id))
-            })
-        {
+        let requests = snap.interactions(&display);
+        let Some(request) = requests.approval_for(turn_id, call_id, decision) else {
             return;
-        }
+        };
         self.send_control(
             target,
+            ControlTarget::Approval(request.into()),
             SessionControlAction::ResolveApproval {
-                call_id,
-                decision_id,
-                allow,
-                decision,
+                call_id: call_id.to_owned(),
+                decision_id: uuid::Uuid::new_v4().to_string(),
+                allow: matches!(decision, "accept" | "acceptForSession"),
+                decision: Some(decision.to_owned()),
             },
         );
     }
@@ -416,6 +391,7 @@ impl UnifiedSessionController {
     /// Answers the pending question; `rejected` declines it.
     pub fn resolve_question(
         &self,
+        turn_id: &str,
         request_id: String,
         answers: Vec<QuestionAnswerEntry>,
         rejected: bool,
@@ -424,24 +400,13 @@ impl UnifiedSessionController {
         let Some(target) = Self::control_target(&snap) else {
             return;
         };
-        if !snap.capabilities.supports_questions
-            || !snap.waiting_question()
-            || snap.stopping
-            || snap.resolving
-            || snap.is_teammate_readonly()
-            || !display.questions.iter().any(|q| {
-                q.request_id == request_id
-                    && (q.turn_id.is_empty()
-                        || snap
-                            .active_run_id
-                            .as_deref()
-                            .is_none_or(|id| q.turn_id == id))
-            })
-        {
+        let requests = snap.interactions(&display);
+        let Some(request) = requests.question_for(turn_id, &request_id) else {
             return;
-        }
+        };
         self.send_control(
             target,
+            ControlTarget::Question(request.into()),
             SessionControlAction::ResolveQuestion {
                 request_id,
                 answers,
@@ -459,6 +424,10 @@ impl UnifiedSessionController {
         else {
             return;
         };
-        self.send_control(session_id, SessionControlAction::Takeover);
+        self.send_control(
+            session_id.clone(),
+            ControlTarget::Takeover(session_id),
+            SessionControlAction::Takeover,
+        );
     }
 }

@@ -94,7 +94,21 @@ data class Step(
 ) { companion object }
 
 data class Block(val t: String, val text: String)
-data class Ask(val cmd: String, val d: String)
+enum class Decision { ONCE, ALWAYS, DENY }
+
+data class ApprovalActions(val once: Boolean, val always: Boolean, val deny: Boolean, val resolving: Boolean) {
+    fun permits(choice: Decision) = !resolving && when (choice) {
+        Decision.ONCE -> once
+        Decision.ALWAYS -> always
+        Decision.DENY -> deny
+    }
+}
+
+data class Ask(
+    val cmd: String, val d: String,
+    // The bundled sample offers all choices. Live requests supply their own.
+    val actions: ApprovalActions = ApprovalActions(true, true, true, false),
+)
 data class Span(val kind: String, val start: Double, val end: Double, val label: String, val flag: String? = null)
 
 data class Turn(
@@ -104,6 +118,8 @@ data class Turn(
     val ask: Ask? = null, val tl: List<Span> = emptyList(),
     val startedAt: Long? = System.currentTimeMillis(), val queued: Boolean = false, val attachments: List<String> = emptyList(),
     val key: Long = nextKey(), val id: String = "t$key",
+    val delivery: uniffi.po_mobile.MessageDelivery? = null,
+    val retryId: String? = null,
 ) { companion object }
 
 enum class ChatState { DONE, WORKING, APPROVAL, QUEUED, DRAFT }
@@ -124,8 +140,8 @@ data class Chat(
     val owner: String? = null, val shared: Boolean = false,
     /** The Cloud session behind a chat started on this phone, once it exists. */
     val sessionId: String? = null,
-    /** The approval the Agent waits on, and whether it offers "always". */
-    val approvalId: String? = null, val canAllowAlways: Boolean = true,
+    /** Opaque callback identity supplied by the current session. */
+    val approvalId: String? = null, val needsAnswer: Boolean = false,
     /** Owned by a teammate: read-only here. */
     val teammate: Boolean = false,
     /** Why the last action failed, as the core says it. */
@@ -134,6 +150,13 @@ data class Chat(
     val serverProject: ServerProject? = null,
 ) {
     companion object
+    val activityTurn: Turn? get() = when (st) {
+        ChatState.APPROVAL -> turns.lastOrNull { it.ask != null }
+        ChatState.WORKING -> turns.lastOrNull { it.live != null } ?: turns.lastOrNull { !it.queued }
+        ChatState.QUEUED -> turns.lastOrNull { it.queued }
+        else -> turns.lastOrNull()
+    }
+    val approvalActions get() = if (st == ChatState.APPROVAL && !teammate) activityTurn?.ask?.actions else null
     val agent get() = Agent.of(a)
     val folderName get() = f?.substringAfterLast('/') ?: "Home folder"
 }

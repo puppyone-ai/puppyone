@@ -47,8 +47,10 @@ pub(crate) fn shows_submission(
     run: Option<&str>,
 ) -> bool {
     let matches = |submission: Option<&str>, turn: Option<&str>| {
-        (!request.is_empty() && submission == Some(request))
-            || run.is_some_and(|id| !id.is_empty() && turn == Some(id))
+        match submission.filter(|id| !id.is_empty()) {
+            Some(id) => id == request,
+            None => run.is_some_and(|id| !id.is_empty() && turn == Some(id)),
+        }
     };
     if uses_native_timeline_rows(projection) {
         projection.parts.iter().rev().any(|part| {

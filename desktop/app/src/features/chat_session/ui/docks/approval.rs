@@ -7,7 +7,9 @@ use super::super::elements::{ButtonTone, agent_button, detail_copy_button, detai
 use super::super::theme::AgentTheme;
 use super::{DockEvent, DocksView};
 use crate::agent::contract::dto::{Approval, RecordRef};
-use crate::features::chat_session::domain::view_model::reply_in_flight;
+use crate::features::chat_session::domain::interactions::{
+    negative_decision, offers_decision, reply_in_flight,
+};
 use crate::localization::{Arg, bidi_isolate, t, tf};
 use crate::theme::{self, visuals};
 use crate::ui::appearance::ActiveAppearance;
@@ -353,10 +355,12 @@ impl DocksView {
                     || current.turn_id != turn_id
                     || s.data.approval_resolving
                     || reply_in_flight(current.reply_status.as_deref())
+                    || !offers_decision(current, decision)
                 {
                     return;
                 }
                 cx.emit(DockEvent::Approve {
+                    turn_id: turn_id.clone(),
                     request_id: request_id.clone(),
                     decision,
                 });
@@ -400,23 +404,21 @@ impl DocksView {
                 .debug_selector(move || selector)
                 .on_click(resolve(decision))
         };
-        let session = approval
-            .available_decisions
-            .iter()
-            .any(|d| d == "acceptForSession");
         // Wrap the path before splitting the decisions on narrow surfaces.
         let actions = h_flex()
             .max_w_full()
             .justify_end()
             .flex_wrap()
             .gap(px(visuals::spacing().tight))
-            .child(button(
-                "approval-deny",
-                "agent.approval.deny",
-                ButtonTone::Quiet,
-                "decline",
-            ))
-            .when(session, |d| {
+            .when_some(negative_decision(approval), |d, decision| {
+                d.child(button(
+                    "approval-deny",
+                    "agent.approval.deny",
+                    ButtonTone::Quiet,
+                    decision,
+                ))
+            })
+            .when(offers_decision(approval, "acceptForSession"), |d| {
                 d.child(button(
                     "approval-session",
                     "agent.approval.allowSession",
@@ -424,12 +426,14 @@ impl DocksView {
                     "acceptForSession",
                 ))
             })
-            .child(button(
-                "approval-once",
-                "agent.approval.allowOnce",
-                ButtonTone::Primary,
-                "accept",
-            ));
+            .when(offers_decision(approval, "accept"), |d| {
+                d.child(button(
+                    "approval-once",
+                    "agent.approval.allowOnce",
+                    ButtonTone::Primary,
+                    "accept",
+                ))
+            });
         footer.child(actions)
     }
 

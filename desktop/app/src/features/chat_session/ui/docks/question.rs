@@ -250,6 +250,8 @@ impl DocksView {
             }
             card = card.child(fieldset);
         }
+        let skip_turn = request.turn_id.clone();
+        let answer_turn = request.turn_id.clone();
         let skip_request = request_id.clone();
         let answer_request = request_id.clone();
         let count = questions.len();
@@ -269,6 +271,7 @@ impl DocksView {
                     .debug_selector(|| "agent-question:skip".into())
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(DockEvent::Answer {
+                            turn_id: skip_turn.clone(),
                             request_id: skip_request.clone(),
                             resolution: QuestionResolution {
                                 rejected: Some(true),
@@ -291,6 +294,7 @@ impl DocksView {
                             .map(|index| s.answer_values(&answer_request, index, cx))
                             .collect();
                         cx.emit(DockEvent::Answer {
+                            turn_id: answer_turn.clone(),
                             request_id: answer_request.clone(),
                             resolution: QuestionResolution {
                                 answers: Some(values),

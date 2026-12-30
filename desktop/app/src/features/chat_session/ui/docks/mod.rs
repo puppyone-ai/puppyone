@@ -4,7 +4,6 @@
 //! a [`DockEvent`]; the docks keep the answers being written.
 use super::theme::AgentTheme;
 use crate::agent::contract::dto::{Approval, Question};
-use crate::agent::contract::session_port::AgentControllerState;
 use crate::features::chat_session::domain::session_controls::QuestionResolution;
 use crate::features::chat_session::domain::view_model::AgentChatViewModel;
 use crate::theme::visuals;
@@ -32,25 +31,17 @@ pub struct DocksInput {
     pub can_approve_in_slack: bool,
 }
 impl DocksInput {
-    pub fn of(state: &AgentControllerState, view: &AgentChatViewModel) -> Self {
+    pub fn of(view: &AgentChatViewModel) -> Self {
+        let current = &view.interactions;
+        let question = current.primary_question();
         Self {
-            // Respect the view's read-only / terminal gate, even when the
-            // projection still contains requests from a previous snapshot.
-            approvals: state
-                .projection
-                .approvals
-                .iter()
-                .filter(|request| {
-                    view.approval
-                        .as_ref()
-                        .is_some_and(|top| top.turn_id == request.turn_id)
-                })
-                .cloned()
-                .collect(),
-            approval_resolving: view.approval_resolving,
-            question: view.question.clone(),
-            questions: state.projection.questions.len(),
-            question_resolving: view.question_resolving,
+            approvals: current.approvals.clone(),
+            // Each approval has its own delivery state. A queued reply to one
+            // request must not disable navigation to its sibling requests.
+            approval_resolving: current.resolving,
+            question: question.cloned(),
+            questions: current.questions.len(),
+            question_resolving: question.is_some_and(|q| current.question_pending(q)),
             runtime_label: view.runtime.runtime_label.clone(),
             can_approve_in_slack: false,
         }
@@ -61,10 +52,12 @@ impl DocksInput {
 pub enum DockEvent {
     /// `decision` (`accept`, `acceptForSession`, `decline`, …) on `request_id`.
     Approve {
+        turn_id: String,
         request_id: String,
         decision: &'static str,
     },
     Answer {
+        turn_id: String,
         request_id: String,
         resolution: QuestionResolution,
     },

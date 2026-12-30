@@ -39,7 +39,8 @@ pub use agents::{
     CliAgentInfo, ComputerAgentsInfo, MobileAgents, debug_demo_agents,
 };
 pub use chat::{
-    ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, ChatUpdate, LiveChat, StepInfo, StepLane, TurnInfo,
+    ApprovalDecision, ApprovalInfo, ChatEvents, ChatInfo, ChatProgress, ChatUpdate, LiveChat,
+    MessageDelivery, OutgoingInfo, StepInfo, StepLane, TurnInfo,
 };
 pub use file_edit::{FileEditorKind, FileSaveResult, MobileFileEdit, MobileFilePreview, MobileFileWatch, OpenFileEdit};
 pub use file_markup::{FileMark, MarkKind, file_markup};

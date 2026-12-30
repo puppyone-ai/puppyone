@@ -179,6 +179,7 @@ fun compactTime(ms: Long): String {
 
 fun Turn.Companion.of(t: TurnInfo) = Turn(
     u = t.prompt,
+    queued = t.queued,
     worked = if (t.running) null else t.durationMs?.let { Math.round(it / 100) / 10.0 },
     live = if (t.running) "working" else null,
     steps = t.steps.map { Step.of(it) },

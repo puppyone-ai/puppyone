@@ -1,14 +1,28 @@
 //! [`UnifiedSessionState`]: what the session client shows the chat at one
 //! moment, beside the conversation itself (the display).
-use crate::agent::contract::dto::{AgentProjection, DraftReference, PromptMention};
+use crate::agent::contract::dto::{AgentProjection, Capability, DraftReference, PromptMention};
 use crate::agent::contract::session_port::{
     AgentControllerState, ComputeWakeState, MachineCapabilities, ProviderCapability,
     SessionBindingMode, SessionControlSpec, SessionDiagnostic, SessionPortError, SlashCommandSpec,
     TeamSessionMeta,
 };
+use crate::application::chat::domain::interactions::Interactions;
 use crate::application::chat::domain::transcript_rows::{
     PendingTranscriptSubmission, shows_submission,
 };
+
+/// The last unsuccessful receipt. A surface that already cleared its
+/// composer can still show what failed, without offering automatic replay.
+#[derive(Clone, Debug)]
+pub struct FailedSubmission {
+    pub id: String,
+    pub prompt: String,
+    pub delivery: super::Delivery,
+    pub(super) error: SessionPortError,
+    // Retain only text and workspace paths. Never keep image data, staged
+    // handles or computer grants here.
+    pub(super) retry: Option<std::sync::Arc<[crate::agent::contract::session_port::InputPart]>>,
+}
 
 /// The session at one moment: the client's own state (draft, references,
 /// the person's choices, what is going out) with the machine's status laid
@@ -32,6 +46,7 @@ pub struct UnifiedSessionState {
     pub draft_mentions: Vec<PromptMention>,
     pub pending_request_id: Option<String>,
     pub pending_prompt: Option<String>,
+    pub failed_submission: Option<FailedSubmission>,
     /// Available only after the receipt. A push can already have shown
     /// this request's user message before we learn the run id.
     pub pending_run_id: Option<String>,
@@ -57,6 +72,7 @@ pub struct UnifiedSessionState {
     pub last_progress_at: Option<std::time::Instant>,
     pub stopping: bool,
     pub resolving: bool,
+    pub reply_receipts: super::ReplyReceipts,
     pub taking_over: bool,
     pub reconnecting: bool,
     pub wake_state: ComputeWakeState,
@@ -85,6 +101,15 @@ pub struct UnifiedSessionState {
 }
 
 impl UnifiedSessionState {
+    pub(super) fn clear_failure(&mut self, id: &str) {
+        if self.failed_submission.as_ref().is_some_and(|f| f.id == id)
+            && let Some(failed) = self.failed_submission.take()
+            && self.error.as_ref() == Some(&failed.error)
+        {
+            self.error = None;
+        }
+    }
+
     pub(super) fn clear_submission(&mut self) {
         self.pending_request_id = None;
         self.pending_prompt = None;
@@ -154,8 +179,43 @@ impl UnifiedSessionState {
         self.is_waiting_question
     }
 
+    /// Use the display paired with this snapshot, including on the command path.
+    /// A directory badge alone can never authorize a reply.
+    pub fn interactions(&self, display: &AgentProjection) -> Interactions {
+        if self.stopping {
+            return Interactions::default();
+        }
+        self.pending_interactions(display)
+    }
+
+    /// The editor can retain an unanswered draft while stop is pending.
+    /// Only `interactions` enables controls or submission.
+    pub fn pending_interactions(&self, display: &AgentProjection) -> Interactions {
+        if self.is_read_only() {
+            return Interactions::default();
+        }
+        let mut current = Interactions::from_display(display, self.active_run_id.as_deref());
+        if !self.capabilities.supports_approvals || !self.waiting_approval() {
+            current.approvals.clear();
+        }
+        if !self.capabilities.supports_questions || !self.waiting_question() {
+            current.questions.clear();
+        }
+        current.resolving = self.resolving || self.stopping;
+        self.reply_receipts.apply(&mut current);
+        current
+    }
+
     pub fn is_empty_conversation(&self) -> bool {
         self.runs_empty
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.is_teammate_readonly()
+            || self
+                .agent
+                .as_ref()
+                .is_some_and(|agent| agent.capability(Capability::ReadOnly))
     }
 
     /// True only when the target machine supports collaborative takeover and

@@ -10,6 +10,7 @@ extension SampleBackend {
         if handle.turns.isEmpty || handle.title == "New chat" { handle.title = String(text.prefix(28)) }
         if c.status == .offline {
             turn.queued = true
+            turn.waitingForComputer = true
             turn.startedAt = nil
             handle.turns.append(turn)
             handle.state = .queued
@@ -258,7 +259,7 @@ final class SampleChatHandle: ChatHandle {
     func snapshot() async -> ChatSnapshot {
         ChatSnapshot(
             turns: turns, state: state, sessionId: nil, title: title, timeLabel: timeLabel,
-            approvalId: state == .approval ? "sample-approval-\(id)" : nil, canAllowAlways: true, teammate: false, error: error,
+            approvalId: state == .approval ? "sample-approval-\(id)" : nil, teammate: false, error: error,
             reaching: reaching
         )
     }

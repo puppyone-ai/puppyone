@@ -192,7 +192,7 @@ class ModelsTest {
 
         val comp = Computer.of(
             ComputerInfo(
-                id = "p-1", name = "Cloud Box", kind = ComputerKind.CLOUD, compute = ComputeStatus.ASLEEP,
+                id = "p-1", name = "Cloud Box", kind = ComputerKind.CLOUD, compute = ComputeStatus.ASLEEP, computeIssue = null,
                 shape = "nextcube", color = "#5D7D9C", spaceId = "sp-1",
                 spaceName = "Personal", updatedMs = 1_700_000_000_000L,
                 canRename = true, canDelete = true,
@@ -204,7 +204,7 @@ class ModelsTest {
 
         val device = Computer.of(
             ComputerInfo(
-                id = "d-1", name = "My Mac", kind = ComputerKind.DEVICE, compute = ComputeStatus.UNKNOWN,
+                id = "d-1", name = "My Mac", kind = ComputerKind.DEVICE, compute = ComputeStatus.UNKNOWN, computeIssue = null,
                 shape = "macbook", color = "#5F6670", spaceId = null,
                 spaceName = null, updatedMs = null, canRename = false, canDelete = false,
             ),
@@ -248,7 +248,7 @@ class ModelsTest {
         val turn = Turn.of(
             TurnInfo(
                 id = "t-1", prompt = "Hello", sender = null, steps = emptyList(),
-                answer = "World", answerBlocks = emptyList(), running = false,
+                answer = "World", answerBlocks = emptyList(), running = false, queued = false,
                 status = "completed", startedAtMs = 1_700_000_000_000.0, durationMs = 2340.0,
             ),
         )

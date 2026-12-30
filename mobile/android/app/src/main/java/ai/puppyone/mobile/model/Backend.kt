@@ -6,7 +6,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.po_mobile.ChatInfo
 import uniffi.po_mobile.LiveChat
 import uniffi.po_mobile.Mobile
 
@@ -39,22 +38,16 @@ data class Capabilities(
 internal class ChatReader(
     scope: CoroutineScope,
     val live: LiveChat,
-    apply: (ChatInfo, List<Turn>) -> Unit,
+    apply: (ChatSnapshot) -> Unit,
 ) {
     private val changes = Channel<Unit>(Channel.CONFLATED)
     private val worker = scope.launch {
-        var revision = 0uL
-        val turns = mutableMapOf<String, Turn>()
+        val projection = ChatProjection()
         for (ignored in changes) {
-            val (info, rows) = withContext(Dispatchers.Default) {
-                val patch = live.readUpdate(revision)
-                revision = patch.revision
-                if (patch.reset) turns.clear()
-                for (row in patch.info.turns) turns[row.id] = Turn.of(row)
-                if (turns.size != patch.order.size) turns.keys.retainAll(patch.order.toSet())
-                patch.info to patch.order.mapNotNull { turns[it] }
+            val snapshot = withContext(Dispatchers.Default) {
+                projection.apply(live.readUpdate(projection.revision))
             }
-            apply(info, rows)
+            apply(snapshot)
             delay(50)
         }
     }

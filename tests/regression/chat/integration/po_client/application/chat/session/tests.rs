@@ -276,6 +276,11 @@ fn a_receipt_and_an_empty_turn_do_not_remove_a_legacy_preview() {
         turn_id: Some("run".into()),
         ..Default::default()
     }));
+    // A submission ID, when present, is stronger evidence than the run ID.
+    Arc::make_mut(&mut display.messages[1]).submission_id = Some("different".into());
+    assert_eq!(state.reconcile_submission(&display), None);
+    assert!(state.pending_transcript().is_some());
+    Arc::make_mut(&mut display.messages[1]).submission_id = None;
     assert_eq!(state.reconcile_submission(&display).as_deref(), Some("run"));
     assert!(state.pending_transcript().is_none());
 }
@@ -314,6 +319,11 @@ fn a_refused_message_comes_back_to_the_composer() {
     wait_for("the refusal arrives", || !client.snapshot().submitting);
     let state = client.snapshot();
     assert_eq!(state.draft, "Plan the release");
+    let refused = state.failed_submission.unwrap().id;
+    assert!(client.retry_refused("other").is_err());
+    client.set_draft("My newer draft".into());
+    assert!(client.retry_refused(&refused).is_err());
+    assert_eq!(client.snapshot().draft, "My newer draft");
     assert!(state.pending_prompt.is_none());
     assert_eq!(shown(&client, "Plan the release"), 0);
     assert!(state.error.is_some());
@@ -334,6 +344,8 @@ fn a_message_that_may_have_arrived_is_not_offered_again() {
     let state = client.snapshot();
     assert!(state.draft.is_empty());
     assert!(state.pending_prompt.is_none());
+    assert_eq!(state.failed_submission.as_ref().unwrap().delivery, super::Delivery::Unknown);
+    assert!(client.retry_refused(&state.failed_submission.as_ref().unwrap().id).is_err());
     assert_eq!(
         state.error.map(|e| e.code),
         Some(crate::agent::contract::session_port::SessionPortErrorCode::OutcomeUnknown)

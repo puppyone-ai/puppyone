@@ -116,7 +116,7 @@ fun ChatScreen(store: Store, id: String) {
     var agentSheet by remember { mutableStateOf(false) }
     var attachSheet by remember { mutableStateOf(false) }
     var timeline by remember { mutableStateOf<Turn?>(null) }
-    var approvalDismissed by remember(ch.turns.lastOrNull()?.ask) { mutableStateOf(false) }
+    var approvalDismissed by remember(ch.approvalId, ch.activityTurn?.ask?.cmd) { mutableStateOf(false) }
     var draft by rememberSaveable(id) { mutableStateOf("") }
     val attachments = remember(id) { mutableStateListOf<String>() }
     val clipboard = LocalClipboard.current
@@ -172,7 +172,7 @@ fun ChatScreen(store: Store, id: String) {
                     Box(Modifier.fillMaxWidth().padding(top = 160.dp), contentAlignment = Alignment.Center) { Spinner(28.dp) }
                 } else if (ch.turns.isEmpty()) item { EmptyChat(ch, c) }
                 items(ch.turns, key = { it.id }) { t ->
-                    TurnView(store, ch, c, t, last = t === ch.turns.last(), openTimeline = { timeline = t })
+                    TurnView(store, ch, c, t, active = t.id == ch.activityTurn?.id, openTimeline = { timeline = t })
                 }
                 item { Spacer(Modifier.height(1.dp)) }
             }
@@ -184,8 +184,15 @@ fun ChatScreen(store: Store, id: String) {
                     AgentSetupCard(store, c.id, status, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                 }
             }
-            ch.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
+            ch.error?.let { error ->
+                Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3, modifier = Modifier.weight(1f))
+                    ch.turns.firstNotNullOfOrNull { it.retryId }?.let { retry ->
+                        TextButton({ store.retryRefused(ch.id, retry) }) { Text("Retry") }
+                    }
+                }
+            }
             if (ch.st == ChatState.APPROVAL && approvalDismissed) {
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clickable { approvalDismissed = false }) {
@@ -196,7 +203,13 @@ fun ChatScreen(store: Store, id: String) {
                     }
                 }
             }
-            Composer(store, ch, draft, { draft = it }, attachments, pickAgent = { agentSheet = true }, attach = { attachSheet = true }) {
+            if (ch.needsAnswer) {
+                Text("Open this chat on your computer to answer the Agent’s question.",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp))
+            }
+            if (ch.teammate) {
+                Text("This chat is read-only.", modifier = Modifier.padding(16.dp))
+            } else Composer(store, ch, draft, { draft = it }, attachments, pickAgent = { agentSheet = true }, attach = { attachSheet = true }) {
                 if (store.send(ch.id, draft.trim(), attachments.toList())) {
                     draft = ""
                     attachments.clear()
@@ -205,7 +218,7 @@ fun ChatScreen(store: Store, id: String) {
         }
     }
 
-    if (ch.st == ChatState.APPROVAL && !approvalDismissed) ch.turns.lastOrNull()?.ask?.let { ask ->
+    if (ch.st == ChatState.APPROVAL && !approvalDismissed) ch.activityTurn?.ask?.let { ask ->
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet({ approvalDismissed = true }, sheetState = sheet) {
             Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
@@ -217,11 +230,22 @@ fun ChatScreen(store: Store, id: String) {
                     modifier = Modifier.padding(vertical = 16.dp).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp)).padding(14.dp))
                 Text(ask.d, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(24.dp))
-                Button({ store.decide(ch.id, Decision.ONCE, ch.approvalId) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Allow once") }
-                Spacer(Modifier.height(8.dp))
-                if (ch.canAllowAlways) OutlinedButton({ store.decide(ch.id, Decision.ALWAYS, ch.approvalId) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Always allow") }
-                Spacer(Modifier.height(8.dp))
-                TextButton({ store.decide(ch.id, Decision.DENY, ch.approvalId) }, Modifier.fillMaxWidth().height(48.dp)) { Text("Deny") }
+                val actions = ch.approvalActions ?: return@Column
+                if (actions.resolving) Text("Waiting for confirmation…")
+                if (actions.once) {
+                    Button({ store.decide(ch.id, Decision.ONCE, ch.approvalId) },
+                        Modifier.fillMaxWidth().height(48.dp), enabled = !actions.resolving) { Text("Allow once") }
+                }
+                if (actions.always) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton({ store.decide(ch.id, Decision.ALWAYS, ch.approvalId) },
+                        Modifier.fillMaxWidth().height(48.dp), enabled = !actions.resolving) { Text("Always allow") }
+                }
+                if (actions.deny) {
+                    Spacer(Modifier.height(8.dp))
+                    TextButton({ store.decide(ch.id, Decision.DENY, ch.approvalId) },
+                        Modifier.fillMaxWidth().height(48.dp), enabled = !actions.resolving) { Text("Deny") }
+                }
             }
         }
     }
@@ -242,8 +266,8 @@ private fun EmptyChat(ch: Chat, c: Computer) {
 }
 
 @Composable
-private fun TurnView(store: Store, ch: Chat, c: Computer, t: Turn, last: Boolean, openTimeline: () -> Unit) {
-    val working = last && ch.st == ChatState.WORKING
+private fun TurnView(store: Store, ch: Chat, c: Computer, t: Turn, active: Boolean, openTimeline: () -> Unit) {
+    val working = active && ch.st == ChatState.WORKING
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         // what you asked
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {

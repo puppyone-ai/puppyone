@@ -18,7 +18,7 @@ enum LiveActivities {
             let existing = live.first { $0.attributes.chatId == ch.id }
             if ch.directoryOnly && ch.st != .done { continue }
             guard let c = store.directory.computer(ch.c) else { continue }
-            let turn = ch.turns.last
+            let turn = ch.activityTurn
             switch ch.st {
             case .working, .approval:
                 let step = turn?.steps.last.map { "\($0.v) \($0.o)" } ?? "Thinking"
@@ -28,7 +28,9 @@ enum LiveActivities {
                     step: step,
                     startedAt: turn?.startedAt ?? .now,
                     command: ch.st == .approval ? turn?.ask?.cmd : nil,
-                    requestId: ch.st == .approval ? ch.approvalId : nil
+                    requestId: ch.st == .approval ? ch.approvalId : nil,
+                    canAllowOnce: ch.approvalActions?.permits(.once),
+                    canDeny: ch.approvalActions?.permits(.deny)
                 )
                 if last[ch.id] == state, existing?.content.state == state { continue }
                 let alert = ch.st == .approval && last[ch.id]?.requestId != ch.approvalId

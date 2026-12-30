@@ -61,12 +61,12 @@ struct ChatSnapshot: Sendable {
     var title: String?
     var timeLabel: String?
     var approvalId: String?
-    var canAllowAlways: Bool
     var teammate: Bool
     var error: String?
     /// The saved conversation is still being read.
     var loading = false
     var reaching: Reaching? = nil
+    var needsAnswer = false
 }
 
 /// Tracks monotonic refresh generations per chat so out-of-order async snapshots never overwrite newer state.
@@ -114,6 +114,12 @@ protocol ChatHandle: AnyObject {
     func stop()
     func approve(requestId: String, decision: Decision)
     func leave()
+}
+
+/// The handle owning the refused request also owns its original typed parts.
+@MainActor
+protocol ChatSubmissionRetry: ChatHandle {
+    func retryRefused(requestId: String) throws
 }
 
 /// Events delivered from a `Backend` to `AppStore` on the main actor.

@@ -43,3 +43,14 @@ fn a_new_admission_precedes_its_display_and_cannot_inherit_old_controls() {
     assert_eq!(facts.run_id, Some("new"));
     assert!(facts.running && !facts.question && !facts.approval);
 }
+
+#[test]
+fn replies_wait_for_a_definite_outcome_before_the_user_can_try_again() {
+    use crate::application::chat::domain::view_model::reply_in_flight;
+    for status in ["queued", "dispatching", "accepted", "outcome-unknown"] {
+        assert!(reply_in_flight(Some(status)), "{status}");
+    }
+    for status in [None, Some("rejected"), Some("cancelled")] {
+        assert!(!reply_in_flight(status), "{status:?}");
+    }
+}

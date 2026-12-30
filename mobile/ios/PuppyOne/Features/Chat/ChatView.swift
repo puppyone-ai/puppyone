@@ -57,7 +57,13 @@ struct ChatView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             turnView(ch, c, ti, turn, last: last)
                             if last, let error = ch.error {
-                                StoppedLine(text: error, action: "Retry") { store.send(ch.id, text: turn.u) }
+                                if let retry = turn.retryId, !ch.teammate {
+                                    StoppedLine(text: error, action: "Retry") {
+                                        store.chats(for: ch.id)?.retryRefused(ch, requestId: retry)
+                                    }
+                                } else {
+                                    StoppedLine(text: error, action: "Refresh") { store.chats(for: ch.id)?.refreshHistory() }
+                                }
                             }
                         }
                         // The margins sit on each turn, so the scroll targets span the width (no sideways offset).
@@ -155,7 +161,13 @@ struct ChatView: View {
                         AgentSetupCard(computerId: c.id, status: status)
                             .padding(.horizontal, 12)
                     }
-                    if asks {
+                    if ch.needsAnswer {
+                        Text("Open this chat on your computer to answer the Agent’s question.")
+                            .font(PO.text).foregroundStyle(PO.muted).padding(.horizontal, 16)
+                    }
+                    if ch.teammate {
+                        Text("This chat is read-only.").font(PO.text).foregroundStyle(PO.muted).padding()
+                    } else if asks {
                         ApprovalCard(chat: ch)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
@@ -229,7 +241,7 @@ struct ChatView: View {
             expandedSteps: ch.expandedKeys(forTurn: ti),
             onToggleStep: { key in ch.toggleStep(key) },
             onOpenDiff: { cid, commit, path in store.navigator.path.append(.diff(cid, commit, path)) },
-            onRetry: ch.teammate ? nil : { @MainActor in store.send(ch.id, text: turn.u) }
+            onRetry: ch.teammate || turn.delivery == .unknown ? nil : { @MainActor in store.send(ch.id, text: turn.u) }
         )
         .equatable()
     }

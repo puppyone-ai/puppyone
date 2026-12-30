@@ -67,6 +67,7 @@ fn listen(
             if let DockEvent::Answer {
                 request_id,
                 resolution,
+                ..
             } = event
             {
                 assert!(!request_id.is_empty());

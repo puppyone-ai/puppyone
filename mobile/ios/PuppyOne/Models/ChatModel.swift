@@ -27,7 +27,7 @@ final class ChatModel: Identifiable {
     var alwaysAllow: Bool
     var sessionId: String?
     var approvalId: String?
-    var canAllowAlways: Bool
+    var needsAnswer = false
     var teammate: Bool
     var error: String?
     /// The message on its way out waits for the computer (waking, then its Host).
@@ -68,7 +68,6 @@ final class ChatModel: Identifiable {
         alwaysAllow: Bool = false,
         sessionId: String? = nil,
         approvalId: String? = nil,
-        canAllowAlways: Bool = true,
         teammate: Bool = false,
         error: String? = nil,
         updated: Date? = nil,
@@ -88,7 +87,6 @@ final class ChatModel: Identifiable {
         self.alwaysAllow = alwaysAllow
         self.sessionId = sessionId
         self.approvalId = approvalId
-        self.canAllowAlways = canAllowAlways
         self.teammate = teammate
         self.error = error
         self.updated = updated
@@ -119,7 +117,6 @@ final class ChatModel: Identifiable {
             alwaysAllow: chat.alwaysAllow,
             sessionId: chat.sessionId,
             approvalId: chat.approvalId,
-            canAllowAlways: chat.canAllowAlways,
             teammate: chat.teammate,
             error: chat.error,
             updated: chat.updated,
@@ -165,8 +162,14 @@ final class ChatModel: Identifiable {
     /// Later queued messages cannot own a pending approval or live tools.
     var activityTurn: Turn? { Self.activityTurn(in: turns, state: st) }
 
+    var approvalActions: ApprovalActions? {
+        guard st == .approval, approvalId != nil, !directoryOnly, !teammate else { return nil }
+        return activityTurn?.ask?.actions
+    }
+
     private static func activityTurn(in turns: [Turn], state: ChatState) -> Turn? {
         if state == .approval { return turns.last(where: { $0.ask != nil }) }
+        if state == .queued { return turns.last(where: { $0.queued }) ?? turns.last }
         if state == .working {
             return turns.last(where: { $0.live != nil && !$0.queued }) ?? turns.last(where: { !$0.queued })
         }
@@ -200,7 +203,7 @@ final class ChatModel: Identifiable {
         case .approval:
             if let cmd = t?.ask?.cmd { return String(localized: "Wants to run \(cmd)") }
         case .queued:
-            if t?.status == "queued" { return String(localized: "Waiting") }
+            if t?.waitingForComputer == false { return String(localized: "Waiting") }
             return String(localized: "Waiting for \(computerName ?? "the computer")")
         default: break
         }
@@ -220,7 +223,9 @@ final class ChatModel: Identifiable {
             title: t,
             lastStep: activityTurn?.steps.last.map { "\($0.v) \($0.o)" },
             approvalCmd: st == .approval ? activityTurn?.ask?.cmd : nil,
-            requestId: approvalId
+            requestId: approvalId,
+            actions: approvalActions,
+            needsAnswer: needsAnswer
         )
     }
 
@@ -230,7 +235,7 @@ final class ChatModel: Identifiable {
         directoryOnly = false
         if turns != snap.turns { turns = snap.turns }
         if approvalId != snap.approvalId { approvalId = snap.approvalId }
-        if canAllowAlways != snap.canAllowAlways { canAllowAlways = snap.canAllowAlways }
+        if needsAnswer != snap.needsAnswer { needsAnswer = snap.needsAnswer }
         if st != snap.state { st = snap.state }
         if let sid = snap.sessionId, sessionId == nil, id != sid { sessionId = sid }
         if let title = snap.title, !title.isEmpty, t != title { t = title }
@@ -337,6 +342,8 @@ struct ChatActivityDigest: Equatable {
     var lastStep: String?
     var approvalCmd: String?
     var requestId: String?
+    var actions: ApprovalActions?
+    var needsAnswer: Bool
 }
 
 extension SessionInfo {

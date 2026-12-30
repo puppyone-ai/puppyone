@@ -14,17 +14,16 @@ struct ShapeCatalog {
 }
 
 /// Reuses converted `Turn` values across refreshes whenever a `TurnInfo` is unchanged,
-/// and assigns a stable id to the in-flight `pendingPrompt` turn so SwiftUI does not rebuild it.
+/// and keeps the first display time of each outgoing submission by its Client ID.
 struct TurnCache {
     private var infoById: [String: TurnInfo] = [:]
     private var turnById: [String: Turn] = [:]
     private var pendingTurnId: String?
     private var pendingStartedAt: Date?
-    private var lastPendingPrompt: String?
 
     mutating func merge(
         turns rawTurns: [TurnInfo],
-        pendingPrompt: String?,
+        outgoing: OutgoingInfo?,
         approval: ApprovalInfo?,
         now: () -> Date = { .now },
         convert: (TurnInfo) -> Turn = { Turn(core: $0) }
@@ -48,27 +47,29 @@ struct TurnCache {
         infoById = nextInfo
         turnById = nextTurn
 
-        if let pending = pendingPrompt, !result.contains(where: { $0.u == pending && ($0.live != nil || $0.queued) }) {
-            if lastPendingPrompt != pending || pendingTurnId == nil {
-                pendingTurnId = "pending-\(UUID().uuidString)"
+        // Cache only undecorated turns. An approval-only patch may add, move
+        // or retire a card without changing any of the underlying rows.
+        if let a = approval, let owner = result.firstIndex(where: { $0.id == a.turnId }) {
+            result[owner].ask = Ask(
+                cmd: a.command ?? a.title,
+                d: a.reason ?? a.cwd.map { "In \($0)" } ?? a.title,
+                actions: ApprovalActions(once: a.canAllowOnce, always: a.canAllowAlways,
+                                         deny: a.canDeny, resolving: a.resolving)
+            )
+        }
+        if let outgoing {
+            if pendingTurnId != outgoing.id {
+                pendingTurnId = outgoing.id
                 pendingStartedAt = now()
-                lastPendingPrompt = pending
             }
-            var t = Turn(u: pending, startedAt: pendingStartedAt ?? now())
-            t.id = pendingTurnId!
-            result.append(t)
+            var row = Turn(u: outgoing.prompt, startedAt: pendingStartedAt)
+            row.id = outgoing.id
+            row.delivery = outgoing.delivery
+            row.retryId = outgoing.retryId
+            result.append(row)
         } else {
             pendingTurnId = nil
             pendingStartedAt = nil
-            lastPendingPrompt = nil
-        }
-
-        // Later queued prompts and the local draft cannot own this approval.
-        if let a = approval, let active = rawTurns.lastIndex(where: { $0.running && $0.status != "queued" }) {
-            result[active].ask = Ask(
-                cmd: a.command ?? a.title,
-                d: a.reason ?? a.cwd.map { "In \($0)" } ?? a.title
-            )
         }
         return result
     }
@@ -155,8 +156,8 @@ extension Turn {
             startedAt: t.running ? t.startedAtMs.map { Date(timeIntervalSince1970: $0 / 1000) } ?? .now : nil
         )
         id = t.id
-        queued = t.status == "queued"
-        live = t.running && !queued ? "working" : nil
+        queued = t.queued
+        live = t.running ? "working" : nil
         answerText = t.answer
         status = t.status
         worked = t.running ? nil : t.durationMs.map { ($0 / 100).rounded() / 10 }

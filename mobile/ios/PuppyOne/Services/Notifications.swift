@@ -11,7 +11,7 @@ enum Notifications {
 
     static func notifyNeedsYou(_ ch: ChatModel, enabled: Bool) {
         guard enabled else { return }
-        post(title: "\(ch.agent.name) needs you", body: ch.turns.last?.ask?.cmd ?? ch.t)
+        post(title: "\(ch.agent.name) needs you", body: ch.activityTurn?.ask?.cmd ?? ch.t)
     }
 
     private static func post(title: String, body: String) {

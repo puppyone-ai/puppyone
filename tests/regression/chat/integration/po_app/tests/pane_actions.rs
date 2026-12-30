@@ -270,8 +270,10 @@ fn exercise_dock(
         draw(cx);
         std::thread::yield_now();
     }
-    ctrl.resolve_approval("replaced".into(), "obsolete".into(), true, None);
-    ctrl.resolve_question("previous".into(), vec![], true);
+    ctrl.resolve_approval("turn-target", "replaced", "accept");
+    ctrl.resolve_approval("old-turn", "call-target", "accept");
+    ctrl.resolve_question("turn-target", "previous".into(), vec![], true);
+    ctrl.resolve_question("old-turn", "question-target".into(), vec![], true);
     ctrl.set_draft("keep my next message".into());
     if remote {
         // No local click or wake. Only the remote reader can observe this decision.
@@ -327,9 +329,9 @@ fn exercise_dock(
     assert!(cx.debug_bounds("agent-question:continue").is_none());
     // A second event that was queued just before the dock disappeared is stale.
     if approval {
-        ctrl.resolve_approval("call-target".into(), "obsolete".into(), true, None);
+        ctrl.resolve_approval("turn-target", "call-target", "accept");
     } else {
-        ctrl.resolve_question("question-target".into(), vec![], true);
+        ctrl.resolve_question("turn-target", "question-target".into(), vec![], true);
     }
     assert!(!ctrl.snapshot().resolving);
     ctrl.close();

@@ -1,0 +1,17 @@
+{
+  "turns": [
+    { "id": "t0", "prompt": "Run checks", "running": true, "queued": false },
+    { "id": "t1", "prompt": "Continue", "running": false, "queued": true }
+  ],
+  "approval": {
+    "turnId": "t0",
+    "actionId": "2:t0approve-1",
+    "title": "Write report",
+    "canAllowOnce": true,
+    "canAllowAlways": false,
+    "canDeny": true,
+    "resolving": false
+  },
+  "outgoing": { "id": "pending:second", "prompt": "Continue" },
+  "expectedRowIds": ["t0", "t1", "pending:second"]
+}

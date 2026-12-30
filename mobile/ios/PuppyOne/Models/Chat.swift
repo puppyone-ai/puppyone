@@ -22,9 +22,28 @@ struct Block: Codable, Hashable, Sendable {
     var text: String
 }
 
+struct ApprovalActions: Hashable, Sendable {
+    let once: Bool
+    let always: Bool
+    let deny: Bool
+    let resolving: Bool
+
+    func permits(_ choice: Decision) -> Bool {
+        guard !resolving else { return false }
+        switch choice {
+        case .once: return once
+        case .always: return always
+        case .deny: return deny
+        }
+    }
+}
+
 struct Ask: Codable, Hashable, Sendable {
     var cmd: String
     var d: String
+    // Only the bundled sample archive is decoded. Real requests supply their own actions.
+    var actions = ApprovalActions(once: true, always: true, deny: true, resolving: false)
+    enum CodingKeys: String, CodingKey { case cmd, d }
 }
 
 /// [kind, start, end, label, flag]
@@ -65,6 +84,9 @@ struct Turn: Decodable, Hashable, Identifiable, Sendable {
     var tl: [Span]
     var startedAt: Date?
     var queued = false
+    var waitingForComputer = false
+    var delivery: MessageDelivery?
+    var retryId: String?
     var attachments: [String] = []
     /// The answer as the Agent wrote it (Markdown), for Copy and Share. The sample keeps only blocks.
     var answerText: String?
@@ -101,9 +123,8 @@ struct Chat: Decodable, Identifiable, Hashable {
     var alwaysAllow = false
     /// The Cloud session behind a chat started on this phone, once it exists.
     var sessionId: String?
-    /// The approval the Agent waits on, and whether it offers "always".
+    /// The callback identity of the approval the Agent waits on.
     var approvalId: String?
-    var canAllowAlways = true
     /// Owned by a teammate: read-only here.
     var teammate = false
     /// Why the last action failed, as the core says it.

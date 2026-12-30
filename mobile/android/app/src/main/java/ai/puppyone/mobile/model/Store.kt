@@ -7,7 +7,6 @@ import uniffi.po_mobile.AccountState
 import uniffi.po_mobile.ApprovalDecision
 import uniffi.po_mobile.Change
 import uniffi.po_mobile.ComputerAgentsInfo
-import uniffi.po_mobile.ChatInfo
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
@@ -48,7 +47,6 @@ sealed interface Route {
 
 enum class ComputerTab(val label: String) { CHATS("Chats"), FILES("Files"), SCREEN("Screen"), HISTORY("History"), SETTINGS("Settings") }
 enum class Appearance(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
-enum class Decision { ONCE, ALWAYS, DENY }
 
 /**
  * The app's state and every action. The app reads the shared Rust core (the same account, computers and sessions
@@ -347,7 +345,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         for (id in open.keys.toList()) {
             val chat = chat(id) ?: continue
             val saved = chat.sessionId != null || !id.startsWith("new-")
-            if (saved && (chat.st == ChatState.DONE || chat.st == ChatState.WORKING || chat.st == ChatState.APPROVAL)) {
+            if (saved && (chat.st == ChatState.DONE || chat.st == ChatState.WORKING || chat.st == ChatState.APPROVAL || chat.st == ChatState.QUEUED)) {
                 if (open[id]?.live?.refreshHistory() != true && chat.st == ChatState.DONE && chat.error == null) {
                     closeChat(id)
                     openChat(id)
@@ -429,7 +427,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
             else core.openChat(ch.c, session, cliId, ch.model, ch.effort, events)
         }
             .onSuccess { live ->
-                open[id] = ChatReader(scope, live) { info, rows -> applyChat(id, info, rows) }
+                open[id] = ChatReader(scope, live) { snapshot -> applyChat(id, snapshot) }
                 refreshChat(id)
             }
             .onFailure { e -> editChat(id) { it.copy(error = e.message) } }
@@ -438,7 +436,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     /** The chat left the screen; one that is still working keeps being followed. */
     fun closeChat(id: String) {
         val live = open[id] ?: return
-        if (chat(id)?.st in setOf(ChatState.WORKING, ChatState.APPROVAL)) {
+        if (chat(id)?.st in setOf(ChatState.WORKING, ChatState.APPROVAL, ChatState.QUEUED)) {
             retiring.add(id)
             return
         }
@@ -448,27 +446,14 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
 
     fun refreshChat(id: String) { open[id]?.refresh() }
 
-    private fun applyChat(id: String, info: ChatInfo, rows: List<Turn>) {
+    private fun applyChat(id: String, snapshot: ChatSnapshot) {
         val ch = chat(id) ?: return
-        var turns = rows
-        info.pendingPrompt?.let { p -> if (turns.none { it.u == p && it.live != null }) turns = turns + Turn(p) }
-        info.approval?.let { a ->
-            if (turns.isNotEmpty()) turns = turns.dropLast(1) + turns.last().copy(ask = Ask(a.command ?: a.title, a.reason ?: a.cwd?.let { "In $it" } ?: a.title))
-        }
-        val st = when {
-            info.approval != null -> ChatState.APPROVAL
-            info.running || info.submitting || (info.pendingPrompt != null && info.error == null) -> ChatState.WORKING
-            else -> ChatState.DONE
-        }
-        val next = ch.copy(
-            turns = turns, st = st, approvalId = info.approval?.requestId, canAllowAlways = info.approval?.canAllowAlways ?: true,
-            sessionId = ch.sessionId ?: info.sessionId?.takeIf { it != ch.id },
-            t = info.title?.takeIf { it.isNotBlank() } ?: ch.t, teammate = info.teammate, error = info.error,
-        )
+        val next = snapshot.applyTo(ch)
+        val st = next.st
         editChat(id) { next }
         if (st == ChatState.DONE && id in retiring) closeChat(id)
         sync()
-        if (ch.st == ChatState.WORKING && st == ChatState.DONE && info.error == null) {
+        if (ch.st == ChatState.WORKING && st == ChatState.DONE && next.error == null) {
             Notifications.finished(ctx, this, next)
             core?.loadSessions(next.c)
         }
@@ -610,6 +595,15 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         return true
     }
 
+    fun retryRefused(chatId: String, requestId: String) {
+        val target = chat(chatId) ?: return
+        if (!signedIn || signingOut || target.teammate || computer(target.c)?.canSend(target.f) != true) return
+        val live = open[chatId]?.live ?: return
+        runCatching { live.retryRefused(requestId) }
+            .onSuccess { refreshChat(chatId) }
+            .onFailure { e -> editChat(chatId) { it.copy(error = e.message ?: "Couldn’t send.") } }
+    }
+
     fun stop(chatId: String) {
         if (!isSample) { open[chatId]?.live?.stop(); refreshChat(chatId); return }
         val ch = chat(chatId) ?: return
@@ -626,7 +620,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         if (!isSample) {
             val current = chat(chatId) ?: return
             val request = requestId?.takeIf { it == current.approvalId } ?: return
-            if (d == Decision.ALWAYS && !current.canAllowAlways) return
+            if (current.approvalActions?.permits(d) != true) return
             open[chatId]?.live?.approve(request, when (d) { Decision.ONCE -> ApprovalDecision.ONCE; Decision.ALWAYS -> ApprovalDecision.ALWAYS; Decision.DENY -> ApprovalDecision.DENY })
             refreshChat(chatId)
             return

@@ -97,7 +97,7 @@ final class WorkspaceChats {
     func closeChat(_ id: String) {
         guard open[id] != nil else { return }
         let st = directory.chat(id)?.st
-        guard st != .working && st != .approval else {
+        guard st != .working && st != .approval && st != .queued else {
             retiring.insert(id)
             return
         }
@@ -202,7 +202,7 @@ final class WorkspaceChats {
         // Only a settled live feed may be replaced; never replay a send.
         if backend.chats.syncsRemoteHistory {
             for id in Array(open.keys) {
-                guard let chat = directory.chat(id), chat.st == .done || chat.st == .working || chat.st == .approval,
+                guard let chat = directory.chat(id), chat.st != .draft,
                       chat.sessionId != nil || !id.hasPrefix("new-") else { continue }
                 if (open[id] as? any ChatSelection)?.refreshHistory() != true, chat.st == .done, chat.error == nil {
                     reopenChat(id)
@@ -231,6 +231,18 @@ final class WorkspaceChats {
         return true
     }
 
+    func retryRefused(_ chat: ChatModel, requestId: String) {
+        guard !stopped, chat.c == cid, directory.chat(chat.id) === chat, !chat.teammate,
+              directory.computer(cid)?.canSend(in: chat.f) == true,
+              let handle = open[chat.id] as? ChatSubmissionRetry else { return }
+        do {
+            try handle.retryRefused(requestId: requestId)
+            refreshChat(chat.id)
+        } catch {
+            chat.error = (error as? MobileError)?.text ?? error.localizedDescription
+        }
+    }
+
     func stop(_ chatId: String) {
         (open[chatId] ?? backend.chats.existingChatHandle(chatId))?.stop()
         refreshChat(chatId)
@@ -238,7 +250,8 @@ final class WorkspaceChats {
 
     func decide(_ chatId: String, _ d: Decision, requestId: String? = nil) {
         guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId),
-              let req = directory.chat(chatId)?.approvalId,
+              let chat = directory.chat(chatId), chat.approvalActions?.permits(d) == true,
+              let req = chat.approvalId,
               requestId == req || (requestId == nil && !backend.chats.syncsRemoteHistory) else {
             return
         }

@@ -36,7 +36,6 @@ final class SignInTests: XCTestCase {
                 title: title,
                 timeLabel: "Now",
                 approvalId: nil,
-                canAllowAlways: false,
                 teammate: false,
                 error: nil
             ))

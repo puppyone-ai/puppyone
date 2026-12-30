@@ -156,20 +156,17 @@ impl UnifiedChatConversation {
     pub(super) fn dock_event(&mut self, event: &DockEvent, cx: &mut Context<Self>) {
         match event {
             DockEvent::Approve {
+                turn_id,
                 request_id,
                 decision,
-            } => self.session.resolve_approval(
-                request_id.clone(),
-                uuid::Uuid::new_v4().to_string(),
-                matches!(*decision, "accept" | "acceptForSession"),
-                Some(decision.to_string()),
-            ),
+            } => self.session.resolve_approval(turn_id, request_id, decision),
             DockEvent::Answer {
+                turn_id,
                 request_id,
                 resolution,
             } => {
                 self.session
-                    .resolve_question_with(request_id.clone(), resolution);
+                    .resolve_question_with(turn_id, request_id.clone(), resolution);
             }
         }
         cx.notify();

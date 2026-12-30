@@ -250,7 +250,6 @@ extension ChatSnapshot {
             title: title,
             timeLabel: nil,
             approvalId: nil,
-            canAllowAlways: true,
             teammate: false,
             error: nil
         )

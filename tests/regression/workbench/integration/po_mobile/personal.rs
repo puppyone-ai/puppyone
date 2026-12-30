@@ -229,7 +229,7 @@ fn personal_chat_reaches_the_granted_server_and_is_listed_by_that_folder() {
     for path in ["../outside", "/absolute", "C:/other", ".", "a//b", "a\\b", "file\nname"] {
         assert!(live.send_workspace_files("edit".into(), vec![path.into()]).is_err());
     }
-    assert!(live.info().pending_prompt.is_none());
+    assert!(live.info().outgoing.is_none());
     live.send_workspace_files("bound to notes".into(), vec!["notes/a plan.md".into()]).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while live.info().session_id.is_none() && std::time::Instant::now() < deadline {
