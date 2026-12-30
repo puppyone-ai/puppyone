@@ -460,14 +460,18 @@ async fn tty_and_background_runs_have_bounded_lifetimes() {
     };
     let mut out = vec![];
     let mut err = vec![];
-    let status = session()
-        .await
-        .unwrap()
-        .run(run.clone(), tokio::io::empty(), &mut out, &mut err)
-        .await
-        .unwrap();
-    assert_eq!(status, 0);
-    assert!(String::from_utf8(out).unwrap().contains("terminal"));
+    // Even an immediate exit must deliver all PTY bytes before the exit frame.
+    for _ in 0..8 {
+        out.clear();
+        let status = session()
+            .await
+            .unwrap()
+            .run(run.clone(), tokio::io::empty(), &mut out, &mut err)
+            .await
+            .unwrap();
+        assert_eq!(status, 0);
+        assert_eq!(out, b"terminal");
+    }
     run.tty = false;
     run.detach = true;
     run.args = vec!["sleep 10".into()];

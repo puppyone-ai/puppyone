@@ -30,15 +30,23 @@ pub(super) async fn run(
             pixel_height: 0,
         })
         .map_err(unavailable)?;
+    #[cfg(unix)]
+    if !interactive {
+        po_platform::platform::terminal::suppress_pty_echo(&*pair.master)
+            .map_err(|_| Error::Unavailable)?;
+    }
     let mut source = pair.master.try_clone_reader().map_err(unavailable)?;
     let mut target = pair.master.take_writer().map_err(unavailable)?;
-    let mut child = pair.slave.spawn_command(start).map_err(unavailable)?;
-    let _tree = Tree(process::SubtreeGuard::attach_pid(child.process_id()));
-    drop(pair.slave);
     let (send, mut data) = mpsc::channel(4);
     let (input, mut recv) = mpsc::channel::<Vec<u8>>(4);
-    tokio::task::spawn_blocking(move || {
+    // Start draining before spawning a short-lived command. On macOS a PTY
+    // hangup can discard output if the reader is still waiting for a worker.
+    let (ready, draining) = tokio::sync::oneshot::channel();
+    let pump = tokio::task::spawn_blocking(move || {
         let mut buf = vec![0; MAX_FRAME];
+        if ready.send(()).is_err() {
+            return Ok(());
+        }
         loop {
             match source.read(&mut buf) {
                 Ok(0) => break,
@@ -48,10 +56,15 @@ pub(super) async fn run(
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(_) => break,
+                Err(_) => return Err(Error::OutcomeUnknown),
             }
         }
+        Ok(())
     });
+    draining.await.map_err(|_| Error::Unavailable)?;
+    let mut child = pair.slave.spawn_command(start).map_err(unavailable)?;
+    let _tree = Tree(process::SubtreeGuard::attach_pid(child.process_id()));
+    drop(pair.slave);
     tokio::task::spawn_blocking(move || {
         while let Some(buf) = recv.blocking_recv() {
             if target.write_all(&buf).and_then(|_| target.flush()).is_err() {
@@ -66,6 +79,7 @@ pub(super) async fn run(
                 .await
                 .map_err(|_| Error::OutcomeUnknown)?;
         }
+        pump.await.map_err(|_| Error::OutcomeUnknown)??;
         let status = status
             .await
             .map_err(|_| Error::OutcomeUnknown)?
