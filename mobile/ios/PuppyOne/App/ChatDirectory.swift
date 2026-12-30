@@ -4,7 +4,19 @@ import Observation
 /// Observable catalog of computers, spaces, chats, folded sections, and per-computer presence.
 @MainActor @Observable
 final class ChatDirectory {
-    var computers: [Computer]
+    var computers: [Computer] {
+        didSet {
+            if oldValue != computers { suggestions = Self.suggest(for: computers) }
+        }
+    }
+    private(set) var suggestions: AppearanceSuggestions
+
+    private static func suggest(for computers: [Computer]) -> AppearanceSuggestions {
+        suggestAppearance(cloud: computers.filter(\.isCloud).map {
+            AppearanceInUse(shape: $0.shape, color: $0.color, name: $0.name)
+        })
+    }
+
     var spaces: [SpaceInfo] = []
     var personalLoaded = false
     var personalIssue: PersonalIssue?
@@ -23,6 +35,7 @@ final class ChatDirectory {
 
     init(computers: [Computer], chats: [ChatModel], folded: Set<String>) {
         self.computers = computers
+        suggestions = Self.suggest(for: computers)
         self.folded = folded
         setChats(chats)
     }

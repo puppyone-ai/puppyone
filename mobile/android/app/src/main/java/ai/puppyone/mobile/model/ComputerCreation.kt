@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
+import uniffi.po_mobile.AppearanceSuggestions
 import uniffi.po_mobile.CreationIntent
 import uniffi.po_mobile.CreationProblem
 import uniffi.po_mobile.MobileException
@@ -21,6 +22,11 @@ internal class ComputerCreation {
     val full get() = problem == CreationProblem.PROJECT_LIMIT_REACHED
     private var held: CreationIntent? = null
     private var computers = emptySet<String>()
+
+    // A background directory refresh or rotation must not rename a held retry.
+    private var initial: AppearanceSuggestions? = null
+    fun suggestions(catalog: ShapeCatalog, computers: List<Computer>): AppearanceSuggestions =
+        initial ?: catalog.suggestions(computers).also { initial = it }
 
     fun select(organization: String) {
         if (busy || selected == organization) return

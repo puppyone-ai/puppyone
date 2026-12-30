@@ -566,13 +566,13 @@ private fun LookSheet(store: Store, c: Computer, dismiss: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LookPicker(store: Store, shape: String, color: String, onShape: (String) -> Unit, onColor: (String) -> Unit, enabled: Boolean = true) {
+fun LookPicker(store: Store, shape: String, color: String, onShape: (String) -> Unit, onColor: (String) -> Unit, enabled: Boolean = true, choices: List<String> = store.shapeOrder) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
         Mark(shape, color, 72.dp)
         Text(store.shapes[shape]?.nick ?: "", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
         FlowRow(Modifier.fillMaxWidth().padding(top = 18.dp), maxItemsInEachRow = 6, horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            store.shapeOrder.forEach { s ->
+            choices.forEach { s ->
                 Box(Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)).background(if (s == shape) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                     .clickable(enabled = enabled) { onShape(s) }, contentAlignment = Alignment.Center) { Mark(s, color, 34.dp) }
             }

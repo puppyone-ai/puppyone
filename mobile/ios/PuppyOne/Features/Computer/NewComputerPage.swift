@@ -27,23 +27,16 @@ struct NewComputerPage: View {
     /// Where the computer's feet stand, from the top of the stage.
     static let floor: CGFloat = 262
 
-    /// The Hall of Fame without the shapes you already have (all of it once you have every one).
-    private var turns: [String] {
-        let have = Set(store.directory.computers.map(\.shape))
-        let left = store.pickerOrder.filter { !have.contains($0) }
-        return left.isEmpty ? store.pickerOrder : left
-    }
+    // The Client suggests names and available shapes. Only the rotation is local.
     private var shape: String {
-        let t = turns
-        return form.held?.shape ?? (t.isEmpty ? "imacg3" : t[turn % t.count])
+        if let held = form.held { return held.shape }
+        let choices = store.directory.suggestions.shapes
+        return choices[turn % choices.count]
     }
-    /// It comes in the first colour you don't have yet.
-    private var color: String {
-        if let held = form.held { return held.color }
-        let used = Set(store.directory.computers.map(\.color))
-        return store.quietColors.first { !used.contains($0) } ?? store.quietColors.first ?? "#5F6670"
+    private var color: String { form.held?.color ?? store.directory.suggestions.color }
+    private var nick: String {
+        form.held?.name ?? store.directory.suggestions.names[shape] ?? String(localized: "Cloud computer")
     }
-    private var nick: String { form.held?.name ?? store.shape(shape)?.nick ?? "Cloud computer" }
     private var failure: String? { form.failure?.message }
     private var full: Bool { form.full }
 

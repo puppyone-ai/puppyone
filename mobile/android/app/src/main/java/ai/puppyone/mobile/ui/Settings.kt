@@ -226,10 +226,10 @@ private val REGIONS = listOf("Singapore", "Tokyo", "Frankfurt", "US West", "US E
 /** A new cloud computer: how it looks, what it's called, how big, where. */
 @Composable
 fun NewComputerScreen(store: Store, route: Route.NewComputer) {
-    val usedS = store.computers.map { it.shape }.toSet()
-    val usedC = store.computers.map { it.color }.toSet()
-    var shape by rememberSaveable { mutableStateOf(store.shapeOrder.firstOrNull { it !in usedS } ?: store.shapeOrder.first()) }
-    var color by rememberSaveable { mutableStateOf(store.quietColors.firstOrNull { it !in usedC } ?: store.quietColors.first()) }
+    val suggested = route.form.suggestions(store.catalog, store.computers)
+    var shape by rememberSaveable { mutableStateOf(suggested.shapes.first()) }
+    var color by rememberSaveable { mutableStateOf(suggested.color) }
+    val suggestedName = suggested.names[shape] ?: "Cloud computer"
     var name by rememberSaveable { mutableStateOf("") }
     var size by rememberSaveable { mutableStateOf(SIZES[0]) }
     var region by rememberSaveable { mutableStateOf(REGIONS[0]) }
@@ -247,7 +247,7 @@ fun NewComputerScreen(store: Store, route: Route.NewComputer) {
     Scaffold(topBar = {
         BackBar(store, { Text("New cloud computer") }) {
             Button({
-                val label = name.ifBlank { store.shapes[shape]?.nick ?: "Cloud computer" }
+                val label = name.ifBlank { suggestedName }
                 store.provision(route, label, shape, color, size, region)
             }, Modifier.padding(end = 8.dp),
                 enabled = !busy && !form.full && store.capabilities.provisioning && available) {
@@ -271,16 +271,14 @@ fun NewComputerScreen(store: Store, route: Route.NewComputer) {
                     }
                 }
             }
-            LookPicker(store, shape, color, { shape = it }, { color = it }, enabled = !busy)
-            OutlinedTextField(name, { name = it }, enabled = !busy, label = { Text("Name") }, placeholder = { Text(store.shapes[shape]?.nick ?: "") }, singleLine = true,
+            LookPicker(store, shape, color, { shape = it }, { color = it }, enabled = !busy, choices = store.catalog.pickerOrder)
+            OutlinedTextField(name, { name = it }, enabled = !busy, label = { Text("Name") }, placeholder = { Text(suggestedName) }, singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp))
             form.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (store.capabilities.sizeAndRegion) {
                 Pick("Size", size, SIZES, !busy) { size = it }
                 Pick("Region", region, REGIONS, !busy) { region = it }
             }
-            Text("Uses your plan’s credits while it’s awake; asleep it costs nothing.", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 16.dp))
         }
     }
 }

@@ -40,8 +40,6 @@ final class AppStore: BackendSink {
     var plan: PlanInfo?
     var shapes: [String: ShapeInfo]
     var shapeOrder: [String]
-    /// The Hall of Fame a new cloud computer comes from, in order.
-    var pickerOrder: [String]
     var quietColors: [String]
 
     @ObservationIgnored let fileRegistry = FileRegistry()
@@ -69,7 +67,6 @@ final class AppStore: BackendSink {
         self.plan = initial.plan
         self.shapes = initial.shapes
         self.shapeOrder = initial.shapeOrder
-        self.pickerOrder = initial.pickerOrder
         self.quietColors = initial.quietColors
         // Record initial admissions without pruning drafts from an incomplete snapshot.
         reconcileFileAccess(initial.computers, loadState: .loading)

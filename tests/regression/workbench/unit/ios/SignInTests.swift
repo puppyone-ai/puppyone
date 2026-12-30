@@ -84,7 +84,6 @@ final class SignInTests: XCTestCase {
                 foldedComputers: [],
                 shapes: [:],
                 shapeOrder: [],
-                pickerOrder: [],
                 quietColors: []
             )
         }

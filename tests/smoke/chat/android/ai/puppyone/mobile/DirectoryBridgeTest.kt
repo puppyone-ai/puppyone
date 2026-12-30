@@ -1,5 +1,8 @@
 package ai.puppyone.mobile
 
+import ai.puppyone.mobile.model.Computer
+import ai.puppyone.mobile.model.ShapeCatalog
+import ai.puppyone.mobile.model.Status
 import org.junit.Assert.*
 import org.junit.Test
 import uniffi.po_mobile.DirectoryStatus
@@ -10,6 +13,21 @@ import uniffi.po_mobile.reconcileChatDirectory
 
 /** Runs against the packaged Rust library on the device. No network or account required. */
 class DirectoryBridgeTest {
+    @Test fun markGeometryAndDefaultSuggestionsComeFromTheClient() {
+        val marks = ShapeCatalog.live()
+        val first = marks.suggestions(emptyList())
+        assertEquals(marks.pickerOrder, first.shapes)
+        val shape = first.shapes.first()
+        val label = marks.shapes.getValue(shape).nick
+        assertEquals(label, first.names[shape])
+        val used = Computer("a", label.uppercase(), shape, first.color.lowercase(), "cloud", Status.RUNNING,
+            null, null, null, null, emptyList())
+        val next = marks.suggestions(listOf(used))
+        assertFalse(shape in next.shapes)
+        assertEquals("$label 2", next.names[shape])
+        assertNotEquals(first.color, next.color)
+    }
+
     @Test fun stableRowsAreScopedToAnAdmissionAndIndependentOfSessionSpelling() {
         val saved = SessionAnchor("row", "one", "new-会话", true, false)
         val draft = SessionAnchor("new-会话", "one", null, false, true)

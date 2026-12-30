@@ -20,6 +20,42 @@ fn sessions(mobile: &Mobile, id: &str) -> Vec<SessionInfo> {
 }
 
 #[test]
+fn computer_marks_and_suggestions_follow_the_client_catalog_even_for_legacy_ids() {
+    let marks = computer_marks();
+    let first = suggest_appearance(vec![]);
+    assert_eq!(first.shapes, marks.picker_order);
+    assert_eq!(first.color, marks.colors[1]);
+    for item in &marks.shapes {
+        assert!(!item.nickname.is_empty() && !item.nickname.starts_with("puppytwo."));
+        assert!(
+            matches!((&item.screen, &item.led), (Some(v), None) if v.len() == 4)
+                || matches!((&item.screen, &item.led), (None, Some(v)) if v.len() == 2)
+        );
+    }
+    let imac = first.names["imacg3"].clone();
+    let next = suggest_appearance(vec![AppearanceInUse {
+        shape: "imac".into(),
+        color: first.color.to_lowercase(),
+        name: format!(" {imac} "),
+    }]);
+    assert_eq!(next.shapes, first.shapes[1..]);
+    assert_eq!(next.color, marks.colors[2]);
+    assert_eq!(next.names["imacg3"], format!("{imac} 2"));
+    let all = suggest_appearance(
+        marks
+            .shapes
+            .into_iter()
+            .map(|mark| AppearanceInUse {
+                shape: mark.id,
+                color: "missing".into(),
+                name: mark.nickname,
+            })
+            .collect(),
+    );
+    assert_eq!(all.shapes, marks.picker_order);
+}
+
+#[test]
 fn only_a_fresh_unambiguous_server_draft_takes_a_default() {
     use StarterPreference::{PreferModel, SoleProvider};
     let fresh = ServerDraft::default();

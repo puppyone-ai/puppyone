@@ -4,12 +4,15 @@ import Foundation
 struct ShapeCatalog {
     var shapes: [String: ShapeInfo]
     var shapeOrder: [String]
-    var pickerOrder: [String]
     var quietColors: [String]
 
     static func load() -> ShapeCatalog {
-        let d = SampleData.load()
-        return ShapeCatalog(shapes: d.shapes, shapeOrder: d.shapeOrder, pickerOrder: d.pickerOrder, quietColors: d.quietColors)
+        let marks = computerMarks()
+        let shapes = Dictionary(uniqueKeysWithValues: marks.shapes.map { mark in
+            (mark.id, ShapeInfo(nick: mark.nickname, screen: mark.screen?.map(Double.init),
+                                led: mark.led?.map(Double.init), real: mark.name, year: Int(mark.year)))
+        })
+        return ShapeCatalog(shapes: shapes, shapeOrder: marks.shapes.map(\.id), quietColors: marks.colors)
     }
 }
 

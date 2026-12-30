@@ -113,7 +113,6 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             foldedComputers: [],
             shapes: catalog.shapes,
             shapeOrder: catalog.shapeOrder,
-            pickerOrder: catalog.pickerOrder,
             quietColors: catalog.quietColors
         )
         events.bind { [weak self] change in
@@ -159,7 +158,6 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             foldedComputers: [],
             shapes: catalog.shapes,
             shapeOrder: catalog.shapeOrder,
-            pickerOrder: catalog.pickerOrder,
             quietColors: catalog.quietColors
         )
         targets[cid] = MachineTarget(id: cid, kind: .cloud, admission: cid)

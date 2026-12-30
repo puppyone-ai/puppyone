@@ -16,6 +16,7 @@ use crate::ui::{
     form_input::{InputEvent, TextInput},
 };
 use po_client::application::computers::cloud::creation::{CreationIntent, CreationProblem};
+use po_client::application::computers::identity::{CloudAppearancePool, CloudNames};
 use po_client::cloud_access::{
     organizations::{OrganizationMembership, Member},
     opening::BootStage,
@@ -540,24 +541,9 @@ impl NewCloudMachine {
     /// Computer names (`"Bondi"`, `"Bondi 2"`, `"Bondi 3"`, …). Users can freely
     /// reuse any computer logo as long as the computer name is distinct.
     fn unique_default_name(&self, shape: ComputerShape, cx: &App) -> String {
-        let base = tr(shape.label_key()).to_owned();
-        let existing: HashSet<String> = self
-            .catalog
-            .read(cx)
-            .visible_projects(cx)
-            .iter()
-            .map(|e| e.name.trim().to_lowercase())
-            .collect();
-        if !existing.contains(&base.to_lowercase()) {
-            return base;
-        }
-        for n in 2..=999 {
-            let candidate = format!("{base} {n}");
-            if !existing.contains(&candidate.to_lowercase()) {
-                return candidate;
-            }
-        }
-        base
+        let catalog = self.catalog.read(cx).visible_projects(cx);
+        CloudNames::from_visible(catalog.iter().map(|entry| entry.name.as_str()))
+            .suggest(tr(shape.label_key()))
     }
 
     fn destinations(&self, cx: &App) -> Vec<OrganizationMembership> {
@@ -1362,60 +1348,11 @@ fn pick_random_appearance(
     shape_roll: u64,
     color_roll: u64,
 ) -> (ComputerShape, u32) {
-    let last_shape = last.map(|(s, _)| s);
-    let last_color = last.map(|(_, c)| c);
-
-    let mut shape_pool: Vec<ComputerShape> = ComputerShape::CLOUD_PICKER_ORDER
-        .iter()
-        .copied()
-        .filter(|s| !used_shapes.contains(s) && Some(*s) != last_shape)
-        .collect();
-    if shape_pool.is_empty() {
-        shape_pool = ComputerShape::CLOUD_PICKER_ORDER
-            .iter()
-            .copied()
-            .filter(|s| !used_shapes.contains(s))
-            .collect();
-    }
-    if shape_pool.is_empty() {
-        shape_pool = ComputerShape::CLOUD_PICKER_ORDER
-            .iter()
-            .copied()
-            .filter(|s| Some(*s) != last_shape)
-            .collect();
-    }
-    if shape_pool.is_empty() {
-        shape_pool = ComputerShape::CLOUD_PICKER_ORDER.to_vec();
-    }
-    let shape = shape_pool[(shape_roll as usize) % shape_pool.len()];
-
-    let vibrant_colors = &crate::ui::components::COMPUTER_COLORS[1..];
-    let all_colors = &crate::ui::components::COMPUTER_COLORS;
-    let mut color_pool: Vec<u32> = vibrant_colors
-        .iter()
-        .copied()
-        .filter(|c| !used_colors.contains(c) && Some(*c) != last_color)
-        .collect();
-    if color_pool.is_empty() {
-        color_pool = vibrant_colors
-            .iter()
-            .copied()
-            .filter(|c| !used_colors.contains(c))
-            .collect();
-    }
-    if color_pool.is_empty() {
-        color_pool = all_colors
-            .iter()
-            .copied()
-            .filter(|c| Some(*c) != last_color)
-            .collect();
-    }
-    if color_pool.is_empty() {
-        color_pool = all_colors.to_vec();
-    }
-    let color = color_pool[(color_roll as usize) % color_pool.len()];
-
-    (shape, color)
+    let options = CloudAppearancePool::new(used_shapes, used_colors, last);
+    (
+        options.shapes[shape_roll as usize % options.shapes.len()],
+        options.colors[color_roll as usize % options.colors.len()],
+    )
 }
 
 #[cfg(test)]

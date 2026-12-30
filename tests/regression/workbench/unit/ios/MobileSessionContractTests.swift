@@ -9,6 +9,22 @@ struct MobileSessionContractTests {
                     updatedAt: "2026-12-14T00:00:00Z", shared: false, activity: activity)
     }
 
+    @Test func pickerRendersCoreShapesAndSuggestsAnUnusedName() throws {
+        let catalog = ShapeCatalog.load()
+        let first = suggestAppearance(cloud: [])
+        let shape = try #require(first.shapes.first)
+        let mark = try #require(catalog.shapes[shape])
+        #expect(mark.nick == first.names[shape])
+        #expect(!first.shapes.contains("macbook"))
+        #expect(catalog.quietColors.contains(first.color))
+        let next = suggestAppearance(cloud: [
+            AppearanceInUse(shape: shape, color: first.color.lowercased(), name: mark.nick.uppercased()),
+        ])
+        #expect(!next.shapes.contains(shape))
+        #expect(next.names[shape] == mark.nick + " 2")
+        #expect(next.color != first.color)
+    }
+
     @Test func coldDirectoryHintsCanAttractAttentionButNeverAuthorize() throws {
         let store = AppStore.sample()
         store.backendDidUpdateSessions(computerId: "todo", sessions: [row(.needsReview), row(.needsReview)])

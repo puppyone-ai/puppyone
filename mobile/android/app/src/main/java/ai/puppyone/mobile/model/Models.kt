@@ -190,14 +190,14 @@ data class FileBody(val kind: String, val blocks: List<Block>?, val lines: List<
 
 data class SampleData(
     val userName: String, val userEmail: String, val planName: String, val planUsed: Double, val planResets: String,
-    val shapes: Map<String, ShapeInfo>, val shapeOrder: List<String>, val quietColors: List<String>,
+    val shapes: Map<String, ShapeInfo>, val shapeOrder: List<String>, val pickerOrder: List<String>, val quietColors: List<String>,
     val computers: List<Computer>, val fs: Map<String, List<FileNode>>, val chats: List<Chat>,
     val commits: Map<String, List<Commit>>, val changes: Map<String, List<FileChange>>,
     val diffs: Map<String, List<DiffLine>>, val bodies: Map<String, FileBody>,
 ) {
     companion object {
         fun load(ctx: Context): SampleData {
-            val j = JSONObject(ctx.assets.open("sample-data.json").bufferedReader().readText())
+            val j = ctx.assets.open("sample-data.json").bufferedReader().use { JSONObject(it.readText()) }
             val user = j.getJSONObject("user"); val plan = j.getJSONObject("plan")
             return SampleData(
                 userName = user.getString("name"), userEmail = user.getString("email"),
@@ -209,6 +209,7 @@ data class SampleData(
                     }
                 },
                 shapeOrder = j.getJSONArray("shapeOrder").strings(),
+                pickerOrder = j.getJSONArray("pickerOrder").strings(),
                 quietColors = j.getJSONArray("quietColors").strings(),
                 computers = j.getJSONArray("computers").objects().map { o ->
                     Computer(

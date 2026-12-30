@@ -49,7 +49,6 @@ struct BackendInitialState {
     var foldedComputers: Set<String>
     var shapes: [String: ShapeInfo]
     var shapeOrder: [String]
-    var pickerOrder: [String]
     var quietColors: [String]
 }
 

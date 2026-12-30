@@ -70,7 +70,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     }
 
     private val scope = MainScope()
-    private val data = SampleData.load(ctx)
+    private val data = if (isSample) SampleData.load(ctx) else null
 
     /** The core; `null` when this store runs on the sample data (or the build has no account service). */
     private var backend: Backend = if (isSample) Backend.Sample else Backend.CoreBackend(null)
@@ -110,23 +110,24 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     var copiedDeviceCode by mutableStateOf<String?>(null)
 
     var signedIn by mutableStateOf(isSample)
-    var userName by mutableStateOf(if (isSample) data.userName else "")
-    var userEmail by mutableStateOf(if (isSample) data.userEmail else "")
-    val hasPlan get() = isSample
-    val planName = data.planName
-    val planUsed = data.planUsed
-    val planResets = data.planResets
-    val shapes = data.shapes
-    val shapeOrder = data.shapeOrder
-    val quietColors = data.quietColors
+    var userName by mutableStateOf(data?.userName.orEmpty())
+    var userEmail by mutableStateOf(data?.userEmail.orEmpty())
+    val hasPlan get() = data != null
+    val planName = data?.planName.orEmpty()
+    val planUsed = data?.planUsed ?: 0.0
+    val planResets = data?.planResets.orEmpty()
+    internal val catalog by lazy { data?.let(ShapeCatalog::preview) ?: ShapeCatalog.live() }
+    val shapes get() = catalog.shapes
+    val shapeOrder get() = catalog.order
+    val quietColors get() = catalog.colors
 
-    val computers = mutableStateListOf<Computer>().apply { if (isSample) addAll(data.computers) }
-    val chats = mutableStateListOf<Chat>().apply { if (isSample) addAll(data.chats) }
-    val fs = mutableStateMapOf<String, List<FileNode>>().apply { if (isSample) putAll(data.fs) }
-    val commits = mutableStateMapOf<String, List<Commit>>().apply { if (isSample) putAll(data.commits) }
-    val changes = if (isSample) data.changes else emptyMap()
-    val diffs = if (isSample) data.diffs else emptyMap()
-    val bodies = if (isSample) data.bodies else emptyMap()
+    val computers = mutableStateListOf<Computer>().apply { addAll(data?.computers.orEmpty()) }
+    val chats = mutableStateListOf<Chat>().apply { addAll(data?.chats.orEmpty()) }
+    val fs = mutableStateMapOf<String, List<FileNode>>().apply { putAll(data?.fs.orEmpty()) }
+    val commits = mutableStateMapOf<String, List<Commit>>().apply { putAll(data?.commits.orEmpty()) }
+    val changes = data?.changes.orEmpty()
+    val diffs = data?.diffs.orEmpty()
+    val bodies = data?.bodies.orEmpty()
 
     private fun start() {
         if (isSample) { startSampleWork(); return }

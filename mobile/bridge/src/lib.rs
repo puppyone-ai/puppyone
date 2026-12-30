@@ -15,6 +15,7 @@
 
 mod account;
 mod agents;
+mod appearance;
 mod chat;
 mod creation;
 mod directory;
@@ -36,6 +37,10 @@ use po_client::application::computers::cloud::Pace;
 use po_client::cloud_access::{account as auth, account::Broker};
 
 pub use account::{AccountState, AccountInfo};
+pub use appearance::{
+    AppearanceInUse, AppearanceSuggestions, ComputerMarkInfo, ComputerMarks, computer_marks,
+    suggest_appearance,
+};
 pub use creation::{CreationIntent, CreationProblem, prepare_cloud_creation};
 pub use directory::{
     DirectoryStatus, ListedSession, MachineTarget, SessionAnchor, SessionPlacement,

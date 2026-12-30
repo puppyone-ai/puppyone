@@ -106,7 +106,6 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
             foldedComputers: ["p44", "issues"],
             shapes: d.shapes,
             shapeOrder: d.shapeOrder,
-            pickerOrder: d.pickerOrder,
             quietColors: d.quietColors
         )
         #if DEBUG
