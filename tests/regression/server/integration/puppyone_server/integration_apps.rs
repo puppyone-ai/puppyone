@@ -116,3 +116,44 @@ async fn missing_module_never_falls_back_to_execute() {
     );
     assert_eq!(cloud.tunnels.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn local_profile_commands_publish_verify_and_restore_the_selected_binary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("host-service").join("apps");
+    fs::create_dir_all(root.join("artifacts")).unwrap();
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_puppyone-server"))
+            .env("PUPPYONE_ISOLATED_HOST", "1")
+            .env("PUPPYONE_RUST_DATA_DIR", tmp.path())
+            .env("PUPPYONE_HOST_DATA_DIR", tmp.path())
+            .arg("--apps")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(run(&["reconcile"]), json!([]));
+    for (version, status) in [("1", "installed"), ("2", "updated")] {
+        let sha = format!("{:x}", Sha256::digest(version.as_bytes()));
+        fs::write(root.join("artifacts").join(&sha), version).unwrap();
+        fs::write(
+            root.join("registry.json"),
+            json!({
+                "os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+                "packages":[{"id":"tool","origin":"app","version":version,"sha256":sha}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(root.join("profile.json"), json!({"tool":sha}).to_string()).unwrap();
+        assert_eq!(run(&["reconcile"])[0]["status"], status);
+        assert_eq!(run(&["reconcile"])[0]["status"], "unchanged");
+        let path = run(&["path", "tool"]);
+        assert_eq!(fs::read_to_string(path.as_str().unwrap()).unwrap(), version);
+    }
+    assert_eq!(run(&["rollback", "tool"])["version"], "1");
+    let path = run(&["path", "tool"]);
+    assert_eq!(fs::read_to_string(path.as_str().unwrap()).unwrap(), "1");
+}

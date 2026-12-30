@@ -88,6 +88,7 @@ fn impossible_combinations_are_rejected() {
         );
     }
     invalid.screen = None;
+    invalid.apps = None;
     assert!(!invalid.valid());
     let mut invalid = modules();
     invalid.agent_runtime = true;
