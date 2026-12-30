@@ -17,10 +17,11 @@ use crate::agent::contract::runtime_schema::{
 };
 use crate::agent::domain::agent_error::{AgentError, AgentResult};
 use crate::agent::runtime::tasks::{CancelSignal, SharedTask, shared};
+use crate::agent::tooling::installation::installation_service::{InstallationService, Status};
 use futures_util::future::{LocalBoxFuture, join_all};
 use serde_json::Value;
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
 /// A runtime's native discovery (`definition.discovery`).
@@ -60,6 +61,8 @@ pub struct RuntimeCatalogEntry {
 
 struct RegistryState {
     discovery: RuntimeDiscoverySupervisor,
+    installations: OnceCell<InstallationService>,
+    pending_refresh: RefCell<HashSet<String>>,
     definitions: Vec<Rc<RegisteredRuntime>>,
     adapters: RefCell<HashMap<u64, Rc<TrackedAdapter>>>,
     next_adapter: Cell<u64>,
@@ -103,6 +106,8 @@ impl AgentRuntimeRegistry {
         }
         let state = RegistryState {
             discovery: RuntimeDiscoverySupervisor::new(discovery_timeout_ms),
+            installations: OnceCell::new(),
+            pending_refresh: RefCell::default(),
             definitions: registered,
             adapters: RefCell::default(),
             next_adapter: Cell::new(0),
@@ -164,6 +169,69 @@ impl AgentRuntimeRegistry {
         *self.0.on_refresh.borrow_mut() = Some(hook);
     }
 
+    pub(crate) fn set_installations(&self, service: InstallationService) {
+        assert!(self.0.installations.set(service).is_ok());
+    }
+
+    /// Installation evidence cannot confer authentication, model access or
+    /// launch permission. Each window reads the same host-owned scan.
+    pub(crate) async fn installation_catalog(
+        &self,
+        refresh: bool,
+    ) -> AgentResult<Vec<RuntimeCatalogEntry>> {
+        use crate::agent::contract::{local_installation::BUILT_IN_AGENT_ID, provider_catalog};
+        let descriptors = self.descriptors();
+        if refresh {
+            if let Some(hook) = self.0.on_refresh.borrow().clone() {
+                hook();
+            }
+            // Re-check each CLI only when it is next requested.
+            self.0.pending_refresh.borrow_mut().extend(
+                descriptors
+                    .iter()
+                    .filter_map(|d| d["id"].as_str().map(str::to_owned)),
+            );
+        }
+        let snapshot = match self.0.installations.get() {
+            Some(service) => Some(service.discover(refresh, None).await?),
+            None => None,
+        };
+        let recipes = provider_catalog::local_chat_recipes();
+        let mut rows = Vec::with_capacity(descriptors.len());
+        for descriptor in descriptors {
+            let id = descriptor["id"].as_str().unwrap_or_default();
+            let local_id = recipes
+                .iter()
+                .find(|recipe| recipe.runtime_id == id)
+                .map(|recipe| recipe.local_agent_id.as_str())
+                .unwrap_or(id);
+            let observed = snapshot.as_ref().and_then(|scan| {
+                scan.results()
+                    .iter()
+                    .find(|row| row.agent_id() == local_id)
+                    .map(|row| row.status())
+            });
+            let (status, code) = match observed {
+                _ if id == BUILT_IN_AGENT_ID => ("detected", "RUNTIME_DETECTED"),
+                Some(Status::Found) => ("detected", "RUNTIME_DETECTED"),
+                Some(Status::NotFound) => ("not-installed", "RUNTIME_NOT_INSTALLED"),
+                Some(Status::Failed) | None => ("error", "RUNTIME_DISCOVERY_FAILED"),
+            };
+            let readiness = serde_json::json!({
+                "runtimeId": id, "provider": id, "status": status, "code": code, "selectable": false
+            });
+            rows.push(RuntimeCatalogEntry {
+                descriptor,
+                readiness,
+            });
+        }
+        Ok(rows)
+    }
+
+    pub(crate) fn finish_verification(&self, runtime_id: &str, verified: bool) {
+        self.0.discovery.finish_verification(runtime_id, verified);
+    }
+
     /// `registry.discover({ refresh, runtimeId })`.
     pub async fn discover(
         &self,
@@ -186,10 +254,14 @@ impl AgentRuntimeRegistry {
                     Ok(definition) => {
                         let discovery = definition.definition.discovery.clone();
                         let expected = id.clone();
+                        let pending = registry.0.pending_refresh.borrow().contains(&id);
+                        let refresh = refresh || pending;
+                        let pending_refresh = &registry.0.pending_refresh;
                         registry
                             .0
                             .discovery
-                            .run(&id, move |signal| {
+                            .run(&id, refresh, move |signal| {
+                                pending_refresh.borrow_mut().remove(&expected);
                                 Box::pin(async move {
                                     let result = discovery.discover(refresh, signal).await?;
                                     assert_agent_runtime_readiness(&result)?;
@@ -272,6 +344,9 @@ impl AgentRuntimeRegistry {
         }
         self.0.disposed.set(true);
         self.0.discovery.dispose();
+        if let Some(service) = self.0.installations.get() {
+            service.dispose();
+        }
         let adapters: Vec<Rc<TrackedAdapter>> =
             self.0.adapters.borrow().values().cloned().collect();
         let definitions: Vec<Rc<RegisteredRuntime>> = self.0.definitions.clone();

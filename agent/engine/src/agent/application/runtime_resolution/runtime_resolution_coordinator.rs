@@ -74,6 +74,9 @@ impl RuntimeResolutionCoordinator {
             .map(str::to_string);
         validate_requested_runtime(runtime_id.as_deref(), false)?;
         let refresh = js::truthy_opt(request.get("refresh"));
+        // Fail quiet if an older caller or transport omits the mode.
+        let installation_only =
+            runtime_id.is_none() && request.get("probeAll") != Some(&Value::Bool(true));
         if refresh {
             match runtime_id.as_deref() {
                 Some(id) => {
@@ -84,9 +87,11 @@ impl RuntimeResolutionCoordinator {
                 }
             }
         }
-        // A bound conversation must not wait for unrelated CLI installation/auth
-        // probes. Only the unbound launcher/history query needs the full catalog.
-        let catalog = self.registry.discover(refresh, runtime_id.as_deref()).await;
+        let catalog = if installation_only {
+            self.registry.installation_catalog(refresh).await?
+        } else {
+            self.registry.discover(refresh, runtime_id.as_deref()).await
+        };
         let selected = select_requested_runtime(&catalog, runtime_id.as_deref(), false)?;
         let mut runtimes: Vec<Value> = catalog
             .iter()
@@ -120,10 +125,13 @@ impl RuntimeResolutionCoordinator {
                 &cached.inspection,
             ));
         }
-        match self
+        let verification = self
             .inspect_runtime_single_flight(&selected, &inspection_root, runtime_gen)
-            .await
-        {
+            .await;
+        if protocol_fallback && self.store.runtime_generation(&id) == runtime_gen {
+            self.registry.finish_verification(&id, verification.is_ok());
+        }
+        match verification {
             Ok(inspection) => {
                 let effective =
                     effective_readiness_after_inspection(&selected, &public_readiness, &inspection);
@@ -193,11 +201,17 @@ impl RuntimeResolutionCoordinator {
         let cached_ready = cached
             .as_ref()
             .is_some_and(|c| c.public_readiness["status"] == "ready");
-        // ADR-024 conditional refresh: if discovery returned a non-ready
-        // cached result (e.g. `not-installed` before the user installed the
-        // CLI, or a transient probe failure without a warm ready inspection),
-        // re-probe this single runtime once without evicting sibling runtimes.
-        if !refresh && public_readiness["status"] != "ready" && !cached_ready {
+        // A user may have installed or signed in to a CLI since the last
+        // observation. History and failed probes may not force a retry and
+        // thereby bypass the supervisor's backoff.
+        if !refresh
+            && operation != "history"
+            && !cached_ready
+            && matches!(
+                public_readiness["status"].as_str(),
+                Some("not-installed" | "installed-not-authenticated" | "unsupported-version")
+            )
+        {
             self.invalidate_readiness(Some(target_id));
             let refreshed = self.registry.discover(true, runtime_id).await;
             selected = select_requested_runtime(&refreshed, runtime_id, true)?
@@ -205,6 +219,7 @@ impl RuntimeResolutionCoordinator {
             public_readiness = public_runtime_readiness(&selected)?;
         }
         let verification = public_readiness["status"] != "ready"
+            && (operation != "history" || cached_ready)
             && allows_protocol_verification(&selected.readiness);
         if public_readiness["status"] != "ready" && !verification {
             return Err(agent_runtime_resolution_error(
@@ -246,6 +261,9 @@ impl RuntimeResolutionCoordinator {
             return;
         };
         let effective = effective_readiness_after_inspection(&entry, &public_base, inspection);
+        if allows_protocol_verification(readiness) {
+            self.registry.finish_verification(runtime_id, true);
+        }
         self.store.set(
             runtime_id,
             workspace_root,

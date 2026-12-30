@@ -213,6 +213,10 @@ pub struct RuntimeQuery {
     pub runtime_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh: Option<bool>,
+    /// Explicit detailed inventory. Unscoped requests otherwise read only
+    /// installation evidence. A runtime ID always confines work to that runtime.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe_all: Option<bool>,
 }
 
 /// `AgentSessionCreateRequest`.

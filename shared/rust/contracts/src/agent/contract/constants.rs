@@ -66,6 +66,7 @@ pub const AGENT_IDLE_DISCONNECT_REASON: &str = "provider-idle-exit";
 /// authentication probe crash from being rendered as an explicit sign-out.
 pub const AGENT_READINESS_CODE_STATUS: &[(&str, &str)] = &[
     ("READY", "ready"),
+    ("RUNTIME_DETECTED", "detected"),
     ("RUNTIME_NOT_INSTALLED", "not-installed"),
     ("RUNTIME_DISCOVERY_FAILED", "error"),
     ("RUNTIME_INSPECTION_FAILED", "error"),

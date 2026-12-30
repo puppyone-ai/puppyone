@@ -193,7 +193,7 @@ fn selected_catalog_and_operation_never_probe_an_unrelated_stuck_runtime() {
 }
 
 #[test]
-fn unbound_catalog_discovers_every_runtime_without_creating_an_adapter() {
+fn unbound_catalog_lists_every_runtime_but_probes_only_on_explicit_request() {
     run_local(async {
         let first = Probe::ready("first");
         let second = Probe::new(|_, _| {
@@ -224,6 +224,14 @@ fn unbound_catalog_discovers_every_runtime_without_creating_an_adapter() {
             .map(|row| row["descriptor"]["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids, ["first", "second"]);
+        assert_eq!(
+            (first.count(), second.count(), adapter.inspections.get()),
+            (0, 0, 0)
+        );
+        resolver(&registry)
+            .query_catalog(&json!({ "probeAll": true }), None)
+            .await
+            .unwrap();
         assert_eq!(
             (first.count(), second.count(), adapter.inspections.get()),
             (1, 1, 0)
@@ -269,6 +277,120 @@ fn clearing_inspection_reuses_fresh_executable_evidence() {
             ),
             (2, 1, 2)
         );
+        registry.dispose().await.unwrap();
+    });
+}
+
+#[test]
+fn detailed_inventory_opt_in_survives_the_transport_schema() {
+    use crate::agent::contract::protocol::{AgentRequest, RuntimeQuery};
+    let request = AgentRequest::DiscoverRuntimes(RuntimeQuery {
+        probe_all: Some(true),
+        refresh: Some(true),
+        ..Default::default()
+    });
+    assert_eq!(
+        request.to_value().unwrap(),
+        json!({"probeAll": true, "refresh": true})
+    );
+}
+
+#[test]
+fn repeated_probe_failures_back_off_once_per_flight_and_stop_until_refresh() {
+    run_paused_local(async {
+        for returns_error in [false, true] {
+            let failing = Probe::new(move |attempt, _| {
+                Box::pin(async move {
+                    tokio::task::yield_now().await;
+                    if attempt == 4 {
+                        Ok(ready("backend"))
+                    } else if returns_error {
+                        Err(AgentError::new("probe failed"))
+                    } else {
+                        Ok(json!({
+                            "runtimeId": "backend", "code": "AUTHENTICATION_PROBE_CRASHED",
+                            "status": "error", "inspectionFallback": "runtime-handshake",
+                            "executablePath": "/tools/agent", "environment": {"EXAMPLE": "private"}
+                        }))
+                    }
+                })
+            });
+            let registry = AgentRuntimeRegistry::new(
+                vec![
+                    definition("backend", 1, failing.clone(), Rc::default()),
+                    definition("other", 2, Probe::ready("other"), Rc::default()),
+                ],
+                None,
+                None,
+            )
+            .unwrap();
+            let windows = || join_all((0..10).map(|_| registry.discover(false, Some("backend"))));
+            let first = windows().await;
+            assert!(
+                first
+                    .iter()
+                    .all(|rows| rows[0].readiness["status"] == "error")
+            );
+            for (attempt, delay) in [(1, 60), (2, 300)] {
+                tokio::time::advance(Duration::from_secs(delay - 1)).await;
+                windows().await;
+                assert_eq!(failing.count(), attempt);
+                tokio::time::advance(Duration::from_secs(1)).await;
+                windows().await;
+                assert_eq!(failing.count(), attempt + 1);
+            }
+            for _day in 0..31 {
+                tokio::time::advance(Duration::from_secs(86_400)).await;
+                let rows = windows().await;
+                let evidence = &rows[0][0].readiness;
+                assert_eq!(evidence["status"], "error");
+                assert!(evidence["inspectionFallback"].is_null());
+                assert!(!evidence.to_string().contains("private"));
+                assert_eq!(failing.count(), 3);
+            }
+            assert_eq!(
+                registry.discover(false, Some("other")).await[0].readiness["status"],
+                "ready"
+            );
+            assert_eq!(
+                registry.discover(true, Some("backend")).await[0].readiness["status"],
+                "ready"
+            );
+            assert_eq!(failing.count(), 4);
+            windows().await;
+            assert_eq!(
+                failing.count(),
+                5,
+                "a successful manual check resets the breaker"
+            );
+            tokio::time::advance(Duration::from_secs(60)).await;
+            windows().await;
+            assert_eq!(failing.count(), 6);
+            registry.dispose().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn automatic_history_checks_cannot_force_an_immediate_retry_of_a_failed_cli() {
+    run_paused_local(async {
+        let probe = Probe::new(|_, _| Box::pin(async { Err(AgentError::new("probe timed out")) }));
+        let registry = AgentRuntimeRegistry::new(
+            vec![definition("backend", 1, probe.clone(), Rc::default())],
+            None,
+            None,
+        )
+        .unwrap();
+        let coordinator = resolver(&registry);
+        for _ in 0..10 {
+            assert!(
+                coordinator
+                    .resolve_for_operation(Some("backend"), "/workspace", "history", false)
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(probe.count(), 1);
         registry.dispose().await.unwrap();
     });
 }
@@ -432,6 +554,12 @@ fn late_discovery_cannot_seed_the_cache_after_its_engine_deadline() {
         reply.send(expired).unwrap();
         wait_until(|| settled.get()).await;
         tokio::task::yield_now().await;
+        assert_eq!(
+            registry.discover(false, None).await[0].readiness["status"],
+            "error"
+        );
+        assert_eq!(probe.count(), 1);
+        tokio::time::advance(Duration::from_secs(60)).await;
         assert_eq!(
             registry.discover(false, None).await[0].readiness["message"],
             "fresh evidence"
@@ -745,6 +873,51 @@ fn failed_authoritative_handshake_preserves_the_probe_reason_and_diagnostic() {
             .unwrap()
             .is_match(result["readiness"]["diagnostic"].as_str().unwrap())
         );
+        registry.dispose().await.unwrap();
+    });
+}
+
+#[test]
+fn a_failed_status_and_handshake_cannot_relaunch_each_other_during_backoff() {
+    run_paused_local(async {
+        let adapter = Rc::new(Adapter::default());
+        *adapter.inspection.borrow_mut() = Some(Rc::new(|| {
+            Box::pin(async { Err(AgentError::new("unavailable handshake")) })
+        }));
+        let registry = cursor_registry(adapter.clone());
+        let resolver = resolver(&registry);
+        let query = json!({ "runtimeId": "cursor" });
+        assert!(
+            resolver
+                .resolve_for_operation(Some("cursor"), "/workspace", "history", false,)
+                .await
+                .is_err()
+        );
+        for _ in 0..10 {
+            let result = resolver
+                .query_catalog(&query, Some("/workspace"))
+                .await
+                .unwrap();
+            assert_eq!(result["readiness"]["status"], "error");
+        }
+        assert_eq!(adapter.inspections.get(), 1);
+        *adapter.inspection.borrow_mut() =
+            Some(Rc::new(|| Box::pin(async { Ok(cursor_inspection()) })));
+        let refresh = json!({ "runtimeId": "cursor", "refresh": true });
+        let recovered = resolver
+            .query_catalog(&refresh, Some("/workspace"))
+            .await
+            .unwrap();
+        assert_eq!(recovered["readiness"]["status"], "ready");
+        // A successful protocol check is authoritative even when the status
+        // command alone remains inconclusive across subsequent workspaces.
+        for index in 0..5 {
+            tokio::time::advance(Duration::from_secs(360)).await;
+            let root = format!("/other-{index}");
+            let result = resolver.query_catalog(&query, Some(&root)).await.unwrap();
+            assert_eq!(result["readiness"]["status"], "ready");
+        }
+        assert_eq!(adapter.inspections.get(), 7);
         registry.dispose().await.unwrap();
     });
 }
