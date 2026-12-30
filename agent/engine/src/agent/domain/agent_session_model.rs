@@ -31,6 +31,14 @@ use tokio::task::JoinHandle;
 
 const MAX_REPLAY_EVENTS: usize = 1_000;
 
+/// A timeout may mean the store committed this batch but lost the reply.
+#[derive(Clone, Debug)]
+pub struct RecordBatch {
+    pub events: Vec<Value>,
+    pub meta: Value,
+    pub updated_at: String,
+}
+
 /// One reference claim: leased tokens and private paths to scrub.
 #[derive(Clone, Debug, Default)]
 pub struct ReferenceClaim {
@@ -118,6 +126,7 @@ pub struct SessionState {
     /// Unflushed canonical events (with streaming deltas coalesced) waiting
     /// for item completion, turn completion, or periodic flush.
     pub record_pending_events: Vec<Value>,
+    pub record_in_flight: Option<RecordBatch>,
     /// Periodic flush timer for coalesced streaming deltas.
     pub record_flush_timer: Option<JoinHandle<()>>,
 }
@@ -255,6 +264,7 @@ pub fn create_agent_session_record(input: SessionRecordInput) -> AgentResult<Ses
             record_flush_gate: Rc::default(),
             record_next_sequence: 1,
             record_pending_events: Vec::new(),
+            record_in_flight: None,
             record_flush_timer: None,
         }),
     }))
