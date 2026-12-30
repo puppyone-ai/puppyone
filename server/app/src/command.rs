@@ -15,7 +15,7 @@ pub fn run() {
             Ok(value) => println!("{value}"),
             Err(reason) => {
                 eprintln!(
-                    "{} · puppyone-server --apps reconcile | path ID | rollback ID",
+                    "{} · puppyone-server --apps register ID VERSION /absolute/path [SKILL.md] | reconcile | path ID | rollback ID",
                     reason.code()
                 );
                 std::process::exit(2);

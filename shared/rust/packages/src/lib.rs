@@ -23,6 +23,7 @@ pub struct Package {
 impl Package {
     fn valid(&self) -> bool {
         valid_id(&self.id)
+            && !matches!(self.id.as_str(), "files" | "execute")
             && (1..=64).contains(&self.version.len())
             && self
                 .version
@@ -36,6 +37,7 @@ impl Package {
             && (!matches!(
                 self.id.as_str(),
                 "cua-driver"
+                    | "git"
                     | "puppyone"
                     | "puppyone-cli"
                     | "puppyone-server"
@@ -129,6 +131,103 @@ impl Manager {
         manager.reconcile(&profile)
     }
 
+    /// Local owner only. Publish a content-addressed candidate, never a command,
+    /// symlink or PATH entry. Installation and Run remain separate decisions.
+    pub fn register(
+        &mut self,
+        id: &str,
+        version: &str,
+        file: &Path,
+        skill: Option<&Path>,
+    ) -> Result<Package, Error> {
+        let origin = if id == "git" {
+            Origin::System
+        } else {
+            Origin::App
+        };
+        let mut pkg = Package {
+            id: id.into(),
+            version: version.into(),
+            origin,
+            sha256: "0".repeat(64),
+        };
+        if !pkg.valid()
+            || !file.is_absolute()
+            || (self.packages.len() >= 512 && !self.packages.contains_key(id))
+        {
+            return Err(Error::InvalidRequest);
+        }
+        if cfg!(windows)
+            && !file
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        {
+            return Err(Error::InvalidRequest);
+        }
+        let fail = |_| Error::Unavailable;
+        let m = fs::symlink_metadata(file).map_err(fail)?;
+        if !m.is_file() || m.len() == 0 || m.len() > 512 * 1024 * 1024 {
+            return Err(Error::VerificationFailed);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if m.permissions().mode() & 0o111 == 0 {
+                return Err(Error::VerificationFailed);
+            }
+        }
+        let store = self.root.join("artifacts");
+        fs::create_dir_all(&store).map_err(fail)?;
+        let mut staged = NamedTempFile::new_in(&store).map_err(fail)?;
+        if io::copy(
+            &mut File::open(file).map_err(fail)?.take(m.len() + 1),
+            &mut staged,
+        )
+        .map_err(fail)?
+            != m.len()
+        {
+            return Err(Error::VerificationFailed);
+        }
+        staged.as_file().sync_all().map_err(fail)?;
+        pkg.sha256 = digest(staged.path())?;
+        if self
+            .packages
+            .get(id)
+            .is_some_and(|p| p.origin != origin || (p.version == version && p.sha256 != pkg.sha256))
+        {
+            return Err(Error::VersionMismatch);
+        }
+        let write = |path: &Path, data: &[u8]| -> Result<(), Error> {
+            let mut f = NamedTempFile::new_in(&self.root).map_err(fail)?;
+            f.write_all(data).map_err(fail)?;
+            f.as_file().sync_all().map_err(fail)?;
+            f.persist(path).map_err(|_| Error::Unavailable)?;
+            Ok(())
+        };
+        if let Some(path) = skill {
+            if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= 32768) {
+                return Err(Error::InvalidRequest);
+            }
+            let data = fs::read_to_string(path).map_err(fail)?;
+            write(
+                &self.executable(&pkg).with_extension("skill.md"),
+                data.as_bytes(),
+            )?;
+        }
+        staged
+            .persist(store.join(&pkg.sha256))
+            .map_err(|_| Error::Unavailable)?;
+        let mut packages = self.packages.clone();
+        packages.insert(id.into(), pkg.clone());
+        let registry = serde_json::json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"packages":packages.values().collect::<Vec<_>>()});
+        write(
+            &self.root.join("registry.json"),
+            registry.to_string().as_bytes(),
+        )?;
+        self.packages = packages;
+        Ok(pkg)
+    }
+
     pub fn catalog(&self) -> impl Iterator<Item = &Package> {
         self.packages.values()
     }
@@ -198,6 +297,8 @@ impl Manager {
         let active = self.receipt(id)?.active;
         Ok(App {
             id: id.into(),
+            enabled: true,
+            callable: false,
             origin: p.origin,
             healthy: active.as_ref().is_some_and(|a| self.verified(a)),
             update_available: active.as_ref().is_some_and(|a| a != p),
@@ -367,6 +468,8 @@ pub fn bundled_driver(bin: &Path, resources: &Path) -> Option<App> {
     });
     Some(App {
         id: receipt.id,
+        enabled: true,
+        callable: false,
         origin: Origin::System,
         healthy,
         update_available: false,

@@ -7567,6 +7567,7 @@ dependencies = [
 name = "po-server-apps"
 version = "0.1.0"
 dependencies = [
+ "cap-std",
  "po-contracts",
  "po-packages",
  "po-server-ports",

@@ -601,7 +601,9 @@ impl server::Handler for Connection {
     ) -> Result<(), Self::Error> {
         match name {
             AGENT_SESSION_SUBSYSTEM if self.desktop() => self.agent_session(id, session),
-            po_contracts::apps::SUBSYSTEM => self.apps(id, session),
+            po_contracts::apps::SUBSYSTEM
+            | po_contracts::apps::HEADLESS
+            | po_contracts::apps::CHAT => self.apps(id, session, name),
             FILES_SUBSYSTEM => self.files(id, session),
             _ => session.channel_failure(id),
         }

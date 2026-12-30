@@ -548,6 +548,13 @@ impl ServerService {
         );
         self.emit("status", self.status_value(false));
     }
+    pub(crate) fn local_apps(&self) -> Option<Arc<dyn po_server_ports::apps::Apps>> {
+        if !crate::platform::process::unprivileged_user() {
+            return None;
+        }
+        (self.modules.apps?)(&self.dir, "local", "local")
+    }
+
     fn connect_active(&self, services: &Services) {
         let sharing = self.sharing();
         if sharing.paused || services.connector.is_active() {

@@ -1,8 +1,5 @@
-//! One bounded typed request per restricted connection, no PTY or shell.
+//! One Apps exchange per restricted connection. Only the authorized App may own a PTY.
 use super::*;
-use po_contracts::apps::{Error, MAX_REPLY, MAX_REQUEST, Reply, Request};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
 impl ServerSsh {
     pub(crate) fn apps_endpoint(&self) -> Option<Self> {
         self.apps.as_ref()?;
@@ -24,6 +21,7 @@ impl Connection {
         &mut self,
         id: ChannelId,
         session: &mut Session,
+        subsystem: &str,
     ) -> Result<(), russh::Error> {
         let Some(expires) = self.authority.as_ref().and_then(Authority::apps_expiry) else {
             return session.channel_failure(id);
@@ -33,45 +31,20 @@ impl Connection {
             return session.channel_failure(id);
         };
         self.authority = None;
-        let caller = self.folder.clone();
+        let caller = if subsystem == po_contracts::apps::CHAT {
+            format!("chat/{}", self.folder)
+        } else {
+            self.folder.clone()
+        };
+        let legacy = subsystem == po_contracts::apps::SUBSYSTEM;
         session.channel_success(id)?;
-        tokio::spawn(async move {
-            let mut stream = channel.into_stream();
-            let read = async {
-                let n = stream.read_u32().await.ok()? as usize;
-                if n > MAX_REQUEST {
-                    return None;
-                }
-                let mut data = vec![0; n];
-                stream.read_exact(&mut data).await.ok()?;
-                serde_json::from_slice::<Request>(&data)
-                    .ok()
-                    .filter(Request::valid)
-            };
-            let reply: Reply = match tokio::time::timeout(Duration::from_secs(10), read).await {
-                Ok(Some(req)) => {
-                    let Ok(result) = tokio::task::spawn_blocking(move || {
-                        if Self::now() >= expires {
-                            return Err(Error::PermissionDenied);
-                        }
-                        handler.handle(&caller, req)
-                    })
-                    .await
-                    else {
-                        return;
-                    };
-                    result
-                }
-                _ => Err(Error::InvalidRequest),
-            };
-            if let Ok(data) = serde_json::to_vec(&reply)
-                && data.len() <= MAX_REPLY
-                && stream.write_u32(data.len() as u32).await.is_ok()
-            {
-                let _ = stream.write_all(&data).await;
-                let _ = stream.shutdown().await;
-            }
-        });
+        tokio::spawn(crate::app_session::serve(
+            channel.into_stream(),
+            handler,
+            caller,
+            expires,
+            legacy,
+        ));
         Ok(())
     }
 }
