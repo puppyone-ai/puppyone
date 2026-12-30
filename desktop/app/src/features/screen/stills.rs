@@ -95,12 +95,6 @@ pub(super) fn parts(key: &ConnectionTarget) -> Option<(&'static str, &str)> {
     }
 }
 
-/// Tests choose their own folder for what a window keeps.
-#[cfg(test)]
-pub(crate) struct KeepIn(pub(crate) PathBuf);
-#[cfg(test)]
-impl gpui::Global for KeepIn {}
-
 pub(crate) struct Stills {
     root: Option<PathBuf>,
     /// This account's folder, once the account is known.
@@ -116,7 +110,7 @@ impl Stills {
         #[cfg(not(test))]
         let root = Some(crate::platform::data_dir().join(name));
         #[cfg(test)]
-        let root = cx.try_global::<KeepIn>().map(|at| at.0.join(name));
+        let root = cx.try_global::<super::KeepIn>().map(|at| at.0.join(name));
         let (changes, pending) = async_channel::unbounded::<Change>();
         let work = pending.clone();
         cx.background_executor()
