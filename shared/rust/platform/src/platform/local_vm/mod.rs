@@ -23,6 +23,9 @@ mod imp;
 #[path = "unsupported.rs"]
 mod imp;
 
+mod guest;
+pub use guest::install_guest_server;
+
 /// `LocalComputerStatus`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -389,11 +392,22 @@ pub fn free_port() -> std::io::Result<u16> {
 /// How `limactl` runs (`execFileAsync`): replaced in tests.
 pub trait Limactl: Send + Sync {
     fn run(&self, args: &[&str], timeout: Duration) -> Result<(), String>;
+
+    fn run_private(&self, _: &[&str], _: &[u8], _: Duration) -> Result<(), String> {
+        Err("Guest enrollment requires private standard input.".into())
+    }
 }
 
 /// `limactl` at its path, bounded by `timeout`.
 pub struct LimactlAt(pub PathBuf);
 impl Limactl for LimactlAt {
+    fn run_private(&self, args: &[&str], input: &[u8], timeout: Duration) -> Result<(), String> {
+        let cancel = AtomicBool::new(false);
+        super::process::run(&self.0, args, &std::env::temp_dir(), Some(input), timeout, &cancel)
+            .map(|_| ())
+            .map_err(|_| "Guest Server installation failed.".to_owned())
+    }
+
     fn run(&self, args: &[&str], timeout: Duration) -> Result<(), String> {
         let cancel = AtomicBool::new(false);
         super::process::run(&self.0, args, &std::env::temp_dir(), None, timeout, &cancel)
