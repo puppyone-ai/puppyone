@@ -1,7 +1,7 @@
 'use client';
 
 import { accountEnvironment } from '@/client/application/preferences';
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
 import {
   getOrganizations,
   getMembers,
@@ -9,6 +9,7 @@ import {
   type OrgMember,
 } from '@/client/application/projects/organizations';
 import { useDirectory, useWithdrawDirectories } from '@/lib/hooks/useDirectory';
+import { revealOrganization } from '@/features/workspace/organizationReveal';
 import { useAuth } from '@/contexts/AccountProvider';
 
 interface OrganizationContextValue {
@@ -21,7 +22,7 @@ interface OrganizationContextValue {
    *  state instead of spinning forever waiting for a `currentOrg` that will
    *  never arrive. */
   error: Error | null;
-  switchOrg: (orgId: string) => void;
+  switchOrg: (orgId: string, source?: 'route') => void;
   refreshOrgs: () => Promise<void>;
 }
 
@@ -31,7 +32,7 @@ const EMPTY_MEMBERS: OrgMember[] = [];
 
 export function OrganizationProvider({ children }: { children: React.ReactNode }) {
   const { session, userId, isAuthReady } = useAuth();
-  const [selection, setSelection] = useState<{ userId: string; orgId: string } | null>(null);
+  const [selection, setSelection] = useState<{ userId: string; orgId: string; reveal: boolean } | null>(null);
 
   const {
     data: published, rejected,
@@ -80,9 +81,16 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
     } catch { /* optional */ }
   }, [currentOrgId, storageKey, userId, selection, session, isOrgsLoading, orgsError]);
 
-  const switchOrg = useCallback((orgId: string) => {
-    if (userId && orgId && orgs.some(org => org.id === orgId)) setSelection({ userId, orgId });
-  }, [orgs, userId]);
+  const switchOrg = useCallback((orgId: string, source?: 'route') => {
+    if (!userId || !orgId || orgId === currentOrgId || !orgs.some(org => org.id === orgId)) return;
+    setSelection({ userId, orgId, reveal: source !== 'route' });
+  }, [currentOrgId, orgs, userId]);
+
+  useLayoutEffect(() => {
+    if (selection?.reveal && selection.userId === userId && selection.orgId === currentOrgId) {
+      return revealOrganization();
+    }
+  }, [selection, userId, currentOrgId]);
 
   return (
     <OrganizationContext.Provider
@@ -99,6 +107,25 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
       {children}
     </OrganizationContext.Provider>
   );
+}
+
+// A project link can choose a workspace once. While navigating back home,
+// its old metadata must never undo the next explicit workspace choice.
+export function useRouteOrganization(
+  projectId: string,
+  orgId: string | null | undefined,
+  { orgs, currentOrg, switchOrg }: OrganizationContextValue,
+) {
+  const adopted = useRef<{ project: string; org: string } | null>(null);
+  useEffect(() => {
+    if (!projectId || !orgId || !orgs.some(org => org.id === orgId)) {
+      adopted.current = null;
+      return;
+    }
+    if (adopted.current?.project === projectId && adopted.current.org === orgId) return;
+    adopted.current = { project: projectId, org: orgId };
+    if (currentOrg?.id !== orgId) switchOrg(orgId, 'route');
+  }, [projectId, orgId, currentOrg?.id, orgs, switchOrg]);
 }
 
 export function useOrganization({ includeMembers = false } = {}) {

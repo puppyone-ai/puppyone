@@ -338,6 +338,17 @@ impl AgentSidebar {
         let computers = crate::features::cloud::global_computer_agents(cx);
         cx.observe(&computers, |s, _, cx| s.mark_dirty(cx)).detach();
         let cloud_machines = crate::features::cloud::global_machines(cx);
+        cx.subscribe(&cloud_machines, |s, _, _: &crate::features::cloud::OrganizationSwitched, cx| {
+            s.history = None;
+            s.renaming = None;
+            s.access = None;
+            s.arrived_machine = None;
+            s.drag = Default::default();
+            s.search_open = false;
+            s.search.update(cx, |input, cx| input.clear(cx));
+            s.mark_dirty(cx);
+        })
+        .detach();
         cx.observe(&cloud_machines, |s, _, cx| {
             s.menu = None;
             s.customizing = None;

@@ -40,6 +40,7 @@ mod home;
 mod computer_sharing;
 mod machine_place;
 pub(crate) mod menus;
+mod organization_transition;
 mod overview;
 mod panes;
 mod project;
@@ -101,6 +102,7 @@ pub struct Shell {
     /// Last outer shell view applied across Context and Agent cores.
     applied_view: WorkspaceView,
     /// The window's own focus and where everything sat last frame.
+    reveal: Entity<organization_transition::Reveal>,
     frame: WindowFrame,
 }
 /// The window as a frame: its own focus, where everything sits this frame
@@ -290,6 +292,7 @@ impl Shell {
             file: None,
             applied_view: initial_view,
             intro: ade_intro::Intro::for_launch(plan.restore_last),
+            reveal: cx.new(organization_transition::Reveal::new),
             frame: WindowFrame::new(focus),
         };
         s.wire(&s.session.docs.clone(), Self::woke, window, cx);
@@ -704,7 +707,7 @@ impl Render for Shell {
             if !opening && html_chat_shown {
                 root = root.children(panes::edges(&self.panes, &panes, w, 0., window, cx));
             }
-            return root.child(self.dialogs.clone());
+            return root.child(self.dialogs.clone()).child(self.reveal.clone());
         }
         let live = screen
             .as_ref()
@@ -783,6 +786,7 @@ impl Render for Shell {
         root.children(layers)
             .child(self.transfers.clone())
             .child(self.dialogs.clone())
+            .child(self.reveal.clone())
     }
 }
 
