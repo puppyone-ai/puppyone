@@ -20,9 +20,9 @@ struct ChatStarter: View {
     @State private var sheetPicker = ServerAgentPicker()
     @State private var sendError: String?
     private var picker: ServerAgentPicker { draft?.picker ?? sheetPicker }
-    private var registration: String? { place.flatMap { store.directory.computer($0.cid)?.registration } }
+    private var location: AgentLocation? { store.agentLocation(at: place) }
     private var currentPick: ServerAgentChoice? {
-        picker.matches(place, registration: registration) ? picker.choice : nil
+        picker.matches(location) ? picker.choice : nil
     }
     @State private var agent: AgentKind = .puppy
     private var personal: Bool {
@@ -227,7 +227,7 @@ struct ChatStarter: View {
     @ViewBuilder private var agentMenu: some View {
         if personal, let place {
             ServerAgentMenu(place: place, picker: picker)
-                .id(place).id(registration)
+                .id(location)
         } else { cloudMenu }
     }
 

@@ -130,23 +130,20 @@ extension AppStore {
     func loadPersonalChats(_ computer: Computer, folder: String) async throws {
         try Task.checkCancellation()
         guard let service = backend as? any PersonalHistory, signedIn, !signingOut, computer.isPersonalComputer,
-              computer.canSend(in: folder), let live = directory.computer(computer.id),
-              let admission = computer.chatAdmission(in: folder),
-              live.target == computer.target, live.registration == computer.registration,
-              live.chatAdmission(in: folder) == admission, live.canSend(in: folder) else { throw ServiceUnavailable() }
+              let location = AgentLocation(computer, folder: folder),
+              AgentLocation(directory.computer(computer.id), folder: folder) == location else { throw ServiceUnavailable() }
         let chats = workspace(computer.id).chats
         let request = chats.beginHistoryRead(folder)
         defer { chats.endHistoryRead(request, folder: folder) }
         func currentGrant() -> Computer? {
             guard !Task.isCancelled, signedIn, !signingOut, let current = directory.computer(computer.id),
                   chats.ownsHistoryRead(request, folder: folder),
-                  current.target == computer.target, current.registration == computer.registration,
-                  current.chatAdmission(in: folder) == admission, current.canSend(in: folder),
+                  AgentLocation(current, folder: folder) == location,
                   workspaces[computer.id]?.chats === chats else { return nil }
             return current
         }
         do {
-            let page = try await service.personalHistory(computer: computer.id, folder: folder)
+            let page = try await service.personalHistory(at: location)
             guard let current = currentGrant() else { return }
             applyDirectory(on: current, rows: page.rows + page.historyOnly,
                            status: page.complete ? .complete : .partial, folder: folder,

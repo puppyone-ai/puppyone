@@ -1,5 +1,6 @@
 package ai.puppyone.mobile.model
 
+import uniffi.po_mobile.MachineTarget
 import uniffi.po_mobile.PersonalComputerInfo
 
 /** UI projection only. The Rust handle rechecks the grant, device and account on use. */
@@ -19,9 +20,9 @@ class PersonalDirectory {
         }
     }
 
-    fun grant(cid: String, id: String?, agent: Boolean = false, admission: String? = null) =
-        devices.firstOrNull { it.target.id == cid && it.online }?.folders?.firstOrNull {
+    fun grant(target: MachineTarget, id: String?, admission: String, agent: Boolean = false) =
+        devices.firstOrNull { it.target == target && it.online && (!agent || !it.paused) }?.folders?.firstOrNull {
             val key = if (agent) it.agentAdmission else it.readAdmission
-            it.id == id && key != null && (admission == null || admission == key)
+            it.id == id && admission == key
         }?.handle ?: error("Shared folder unavailable")
 }

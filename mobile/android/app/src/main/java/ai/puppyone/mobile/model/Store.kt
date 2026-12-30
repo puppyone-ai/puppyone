@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -88,7 +89,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     var account by mutableStateOf<AccountInfo?>(null)
     /** The sign-in page to show while the core waits for its callback. */
     var signInUrl by mutableStateOf<String?>(null)
-    val personal = PersonalDirectory()
+    private val personal = PersonalDirectory()
     var personalIssue by mutableStateOf<PersonalIssue?>(null)
     val loadingSessions = mutableStateMapOf<String, Boolean>()
     var loadState by mutableStateOf<LoadState>(LoadState.Idle)
@@ -311,10 +312,24 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         }
     }
 
+    internal fun serverPicker(scope: CoroutineScope, place: AgentLocation?) = ServerPicker(
+        scope = scope,
+        current = {
+            signedIn && !signingOut && place != null &&
+                computer(place.target.id)?.agentLocation(place.folder) == place
+        },
+        open = { refresh ->
+            val source = requireNotNull(place)
+            val folder = personal.grant(source.target, source.folder, source.admission, agent = true)
+            NativeAgentUpdates(folder.agentFeed(refresh))
+        },
+    )
+
     suspend fun loadServerChats(c: Computer, folder: String) {
+        val target = c.target ?: return
         historyReads.load(c, folder,
             current = { computer(c.id)?.takeIf { signedIn && !signingOut } },
-            fetch = { personal.grant(c.id, folder, agent = true, admission = it).sessions() },
+            fetch = { personal.grant(target, folder, it, agent = true).sessions() },
             publish = { applyPage(c, ChatPage.personal(folder, it)) },
         )
     }
@@ -409,7 +424,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         val cliId = ch.a.takeIf { it != Agent.PUPPY.key }
         runCatching {
             val events = ChatListener(id, ::refreshChat)
-            if (computer.personal) personal.grant(ch.c, ch.f, agent = true, admission = ch.admission).openChat(
+            if (computer.personal) personal.grant(target, ch.f, ch.admission, agent = true).openChat(
                 session, uniffi.po_mobile.ServerAgentChoice(ch.a, ch.model, ch.effort, ch.serverMode), events,
             )
             else core.openChat(target, session, cliId, ch.model, ch.effort, events)
@@ -538,14 +553,20 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         return list
     }
 
-    fun newChat(cid: String, folder: String?, agent: Agent, model: String?, text: String, effort: String? = null, mode: String? = null): String {
+    fun newChat(source: Computer, folder: String?, agent: Agent, model: String?, text: String, effort: String? = null, mode: String? = null): String? {
+        if (!signedIn || signingOut) return null
+        val cid = source.id
+        val admission = source.chatAdmission(folder) ?: return null
+        val current = computer(cid) ?: return null
+        if (current.target != source.target || current.registration != source.registration ||
+            current.chatAdmission(folder) != admission) return null
         val id = java.util.UUID.randomUUID().toString()
-        val admission = computer(cid)?.chatAdmission(folder) ?: return id
         chats.add(0, Chat(id, cid, folder, agent.key, model, if (text.isEmpty()) "New chat" else text.take(28),
             "Now", ChatState.DRAFT, emptyList(), effort = effort, serverMode = mode, admission = admission))
         if (text.isNotEmpty() && !send(id, text)) {
             closeChat(id)
             chats.removeAll { it.id == id }
+            return null
         }
         return id
     }

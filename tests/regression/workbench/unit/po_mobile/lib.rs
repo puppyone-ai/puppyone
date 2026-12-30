@@ -21,6 +21,8 @@ fn sessions(mobile: &Mobile, id: &str) -> Vec<SessionInfo> {
 
 #[test]
 fn only_a_fresh_unambiguous_server_draft_takes_a_default() {
+    use StarterPreference::{PreferModel, SoleProvider};
+    let fresh = ServerDraft::default();
     use po_contracts::agent::contract::session_port::{
         AgentAvailability, AgentListing, MachineCapabilities, ProviderCapability,
     };
@@ -46,8 +48,8 @@ fn only_a_fresh_unambiguous_server_draft_takes_a_default() {
         capabilities: caps.clone(),
         checking_logins: false,
     };
-    assert!(summary.selection(None, true).is_none());
-    assert!(summary.draft_default().is_none());
+    assert!(summary.reconcile(fresh.clone(), SoleProvider).choice.is_none());
+    assert!(summary.reconcile(fresh.clone(), PreferModel).choice.is_none());
     assert_eq!(summary.rows().iter().map(|r| r.state).collect::<Vec<_>>(), [
         ServerAgentState::Detected, ServerAgentState::SignInRequired,
         ServerAgentState::NotInstalled, ServerAgentState::Unavailable,
@@ -60,17 +62,19 @@ fn only_a_fresh_unambiguous_server_draft_takes_a_default() {
     let preview = ServerAgentCatalog { capabilities: caps.clone(), checking_logins: true };
     assert_eq!(preview.rows().len(), 1);
     assert_eq!(preview.rows()[0].id, "hermes");
-    assert!(preview.selection(None, true).is_none());
-    assert!(preview.draft_default().is_none());
+    assert!(preview.reconcile(fresh.clone(), SoleProvider).choice.is_none());
+    assert!(preview.reconcile(fresh.clone(), PreferModel).choice.is_none());
     let live = ServerAgentCatalog { capabilities: caps, checking_logins: false };
-    let mut pick = live.selection(None, true).unwrap();
-    assert!(preview.selection(Some(pick.clone()), false).is_some());
+    let selected = live.reconcile(fresh, SoleProvider);
+    let mut pick = selected.choice.clone().unwrap();
+    assert!(preview.reconcile(selected, SoleProvider).choice.is_some());
     assert_eq!(pick.provider, "hermes");
     assert_eq!(pick.model.as_deref(), Some("my-model"));
     assert_eq!(live.rows().len(), 4);
-    assert!(live.selection(None, false).is_none());
+    assert!(live.reconcile(ServerDraft { choice: None, needs_selection: true }, SoleProvider).choice.is_none());
     pick.provider = "removed".into();
-    assert!(live.selection(Some(pick), true).is_none());
+    let invalid = live.reconcile(ServerDraft { choice: Some(pick), needs_selection: false }, SoleProvider);
+    assert!(invalid.choice.is_none() && invalid.needs_selection);
 }
 
 struct MemorySecureStore {

@@ -282,7 +282,7 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
         let target = try target(for: chat.c)
         let session = chat.sessionId
         if target.kind == .device {
-            let grant = try personal.folder(chat.c, chat.f, agent: true, admission: chat.admission)
+            let grant = try personal.agentFolder(target, chat.f, admission: chat.admission)
             let choice = ServerAgentChoice(provider: chat.a, model: chat.model, effort: chat.effort, mode: chat.serverMode)
             return try CoreChatHandle(live: grant.openChat(sessionId: session, choice: choice, events: ChatListener(onChange: onChange)))
         }

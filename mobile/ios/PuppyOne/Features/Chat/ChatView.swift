@@ -187,7 +187,7 @@ struct ChatView: View {
                 switch s {
                 case .agent:
                     if c.isPersonalComputer {
-                        ServerReplyPicker(chat: ch, registration: c.registration)
+                        ServerReplyPicker(chat: ch)
                     } else {
                         AgentPicker(chatId: id).presentationDetents([.medium, .large])
                     }

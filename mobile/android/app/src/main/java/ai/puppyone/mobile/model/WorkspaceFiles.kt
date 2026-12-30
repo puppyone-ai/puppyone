@@ -54,7 +54,7 @@ internal class WorkspaceFiles(
     fun clear() = states.clear()
 
     private fun folder(place: FileLocation, id: String) =
-        personal.grant(place.target.id, id, admission = requireNotNull(place.reads[id]))
+        personal.grant(place.target, id, requireNotNull(place.reads[id]))
 
     fun entries(scope: CoroutineScope, place: FileLocation, path: String) =
         PageRead(scope, { current(place) && state(place) == FilesState.Ready }) {

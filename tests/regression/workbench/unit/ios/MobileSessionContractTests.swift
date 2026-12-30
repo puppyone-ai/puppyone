@@ -252,7 +252,7 @@ struct MobileSessionContractTests {
         #expect(!c.canStartChat)
         #expect(!c.canSend(in: nil))
         #expect(ComputerTab.tabs(for: c).contains(.screen))
-        #expect(throws: MobileError.self) { try personal.folder(c.id, nil) }
+        #expect(throws: MobileError.self) { try personal.agentFolder(device.target, nil, admission: "expired") }
     }
 
     @Test func losingAgentAccessLeavesIndependentFileNavigationIntact() {

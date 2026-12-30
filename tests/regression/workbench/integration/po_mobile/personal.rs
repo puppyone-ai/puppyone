@@ -173,8 +173,9 @@ fn personal_chat_reaches_the_granted_server_and_is_listed_by_that_folder() {
         .unwrap()
         .unwrap();
     let agents = catalog.rows();
-    assert!(catalog.selection(None, true).is_none());
-    let default = catalog.draft_default().unwrap();
+    let fresh = ServerDraft::default();
+    assert!(catalog.reconcile(fresh.clone(), StarterPreference::SoleProvider).choice.is_none());
+    let default = catalog.reconcile(fresh, StarterPreference::PreferModel).choice.unwrap();
     assert_eq!(default.provider, "antigravity");
     assert_eq!(default.model.as_deref(), Some("model-b"));
     let selected = ServerAgentChoice {
@@ -183,7 +184,11 @@ fn personal_chat_reaches_the_granted_server_and_is_listed_by_that_folder() {
         effort: Some("high".into()),
         mode: Some("plan".into()),
     };
-    assert!(catalog.selection(Some(selected.clone()), false).is_some());
+    let explicit = |choice| catalog.reconcile(
+        ServerDraft { choice: Some(choice), needs_selection: false },
+        StarterPreference::PreferModel,
+    );
+    assert!(explicit(selected.clone()).choice.is_some());
     for invalid in [
         choice("gone"),
         ServerAgentChoice {
@@ -199,7 +204,8 @@ fn personal_chat_reaches_the_granted_server_and_is_listed_by_that_folder() {
             ..selected.clone()
         },
     ] {
-        assert!(catalog.selection(Some(invalid), true).is_none());
+        let next = explicit(invalid);
+        assert!(next.needs_selection && next.choice.is_none());
     }
     assert_eq!(
         agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),

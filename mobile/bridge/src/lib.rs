@@ -57,7 +57,7 @@ pub use markdown::{
     parse_markdown,
 };
 pub use clients::AccessDevice;
-pub use server_catalog::{ServerAgent, ServerAgentCatalog, ServerAgentChoice, ServerAgentFeed, ServerAgentState};
+pub use server_catalog::{ServerAgent, ServerAgentCatalog, ServerAgentChoice, ServerAgentFeed, ServerAgentState, ServerDraft, StarterPreference};
 pub use personal::{
     MachineSnapshot, PersonalChatProject, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue,
     SharedFolder, SharedFolderInfo,

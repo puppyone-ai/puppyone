@@ -383,7 +383,9 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
 extension SampleBackend: PersonalHistory {
     func refreshPersonal() {}
 
-    func personalHistory(computer: String, folder: String) async throws -> PersonalHistoryPage {
+    func personalHistory(at location: AgentLocation) async throws -> PersonalHistoryPage {
+        let computer = location.computer
+        let folder = location.folder
         guard computer == "device:pc", self.computer(computer)?.canSend(in: folder) == true else {
             throw AppStore.ServiceUnavailable()
         }

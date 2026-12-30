@@ -348,10 +348,10 @@ impl SharedFolder {
             port.restore_saved_session(id.clone(), Some(choice.provider.clone()))
                 .map_err(|e| MobileError::Failed { reason: e.message })?;
             if choice.model.is_some() {
-                port = port.with_saved_model(choice.into());
+                port = port.with_saved_model(choice);
             }
         } else {
-            port = port.with_selection(choice.into());
+            port = port.with_selection(choice);
         }
         chat::open_personal(
             self.account.user.clone(),

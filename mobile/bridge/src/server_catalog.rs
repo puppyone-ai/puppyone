@@ -2,7 +2,9 @@
 //! supplies the provider identity, readiness and model choices.
 use crate::{AgentModelInfo, MobileError, SharedFolder};
 use po_client::server_access::agent::channel::CatalogStart;
-use po_client::server_access::agent::remote::RemoteSelection;
+pub use po_client::server_access::agent::remote::{
+    RemoteSelection as ServerAgentChoice, ServerDraft, StarterPreference,
+};
 use po_contracts::agent::contract::session_port::{AgentAvailability, MachineCapabilities};
 use po_client::cloud_access::account::Cancellation;
 use po_client::server_access::protocol::Capability;
@@ -27,7 +29,7 @@ pub struct ServerAgent {
     pub modes: Vec<String>,
 }
 
-#[derive(Clone, Debug, uniffi::Record)]
+#[uniffi::remote(Record)]
 pub struct ServerAgentChoice {
     pub provider: String,
     pub model: Option<String>,
@@ -35,15 +37,16 @@ pub struct ServerAgentChoice {
     pub mode: Option<String>,
 }
 
-impl From<ServerAgentChoice> for RemoteSelection {
-    fn from(c: ServerAgentChoice) -> Self {
-        Self {
-            provider: c.provider,
-            model: c.model,
-            effort: c.effort,
-            mode: c.mode,
-        }
-    }
+#[uniffi::remote(Enum)]
+pub enum StarterPreference {
+    SoleProvider,
+    PreferModel,
+}
+
+#[uniffi::remote(Record)]
+pub struct ServerDraft {
+    pub choice: Option<ServerAgentChoice>,
+    pub needs_selection: bool,
 }
 
 #[derive(uniffi::Object)]
@@ -54,53 +57,8 @@ pub struct ServerAgentCatalog {
 
 #[uniffi::export]
 impl ServerAgentCatalog {
-    /// iOS starter preference, only before the person has chosen an Agent.
-    pub fn draft_default(&self) -> Option<ServerAgentChoice> {
-        if self.checking_logins {
-            return None;
-        }
-        let mut fallback = None;
-        for provider in &self.capabilities.providers {
-            if provider.id.trim().is_empty() {
-                continue;
-            }
-            let models = provider.resolved_models();
-            let model = models.iter().find(|m| m.is_default).or_else(|| models.first());
-            let choice = ServerAgentChoice {
-                provider: provider.id.clone(),
-                model: model.map(|m| m.id.clone()),
-                effort: model.and_then(|m| m.effective_default_effort().map(str::to_owned)),
-                mode: None,
-            };
-            if model.is_some() {
-                return Some(choice);
-            }
-            fallback.get_or_insert(choice);
-        }
-        fallback
-    }
-
-    pub fn selection(
-        &self,
-        previous: Option<ServerAgentChoice>,
-        allow_default: bool,
-    ) -> Option<ServerAgentChoice> {
-        if let Some(previous) = previous {
-            return RemoteSelection::from(previous.clone())
-                .validate(&self.capabilities)
-                .ok()
-                .map(|_| previous);
-        }
-        if !allow_default || self.checking_logins {
-            return None;
-        }
-        let c = RemoteSelection::sole_default(&self.capabilities)?;
-        Some(ServerAgentChoice {
-            provider: c.provider,
-            model: c.model,
-            effort: c.effort,
-            mode: c.mode,
-        })
+    pub fn reconcile(&self, draft: ServerDraft, preference: StarterPreference) -> ServerDraft {
+        draft.reconcile(&self.capabilities, self.checking_logins, preference)
     }
 
     pub fn rows(&self) -> Vec<ServerAgent> {

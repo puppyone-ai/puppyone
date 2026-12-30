@@ -2,6 +2,7 @@ package ai.puppyone.mobile.ui
 
 import ai.puppyone.mobile.R
 import ai.puppyone.mobile.model.Agent
+import ai.puppyone.mobile.model.agentLocation
 import ai.puppyone.mobile.model.Route
 import ai.puppyone.mobile.model.Status
 import ai.puppyone.mobile.model.Store
@@ -37,7 +38,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,9 +73,15 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
     LaunchedEffect(Unit) { if (r.text.isNotEmpty()) focus.requestFocus() }
 
     val selectedCid = place?.first
-    val personal = selectedCid?.let { store.computer(it)?.personal } == true
-    val host = remember(place, selectedCid?.let { store.computer(it)?.registration }) { ServerPicker() }
-    if (personal) ObserveServerAgents(store, place, host)
+    val source = selectedCid?.let(store::computer)
+    val personal = source?.personal == true
+    val location = source?.agentLocation(place?.second)
+    val scope = rememberCoroutineScope()
+    val host = remember(store, location) { store.serverPicker(scope, location) }
+    if (personal) DisposableEffect(host) {
+        host.start()
+        onDispose { host.stop() }
+    }
     LaunchedEffect(selectedCid) {
         if (!personal && !store.isSample && selectedCid != null) {
             store.probeAgents(selectedCid)
@@ -244,9 +253,10 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                         val byoBlocked = if (personal) host.selected == null else !store.isSample && agent != Agent.PUPPY && selectedCliInfo?.loggedIn != true
                         val can = place?.let { (cid, f) -> store.computer(cid)?.canSend(f) } == true && !byoBlocked && text.isNotBlank()
                         FilledIconButton({
-                            val (cid, f) = place ?: return@FilledIconButton
+                            val (_, f) = place ?: return@FilledIconButton
+                            if (personal && host.choice == null) return@FilledIconButton
                             val id = store.newChat(
-                                cid,
+                                source ?: return@FilledIconButton,
                                 f,
                                 if (personal) Agent.of(host.selected?.id ?: return@FilledIconButton) else agent,
                                 if (personal) host.choice?.model else model ?: selectedCliInfo?.selectedModel,
@@ -254,7 +264,7 @@ fun NewChatScreen(store: Store, r: Route.NewChatR, initialAgentMenuOpen: Boolean
                                 if (personal) host.choice?.effort else effort ?: selectedCliInfo?.selectedEffort,
                                 if (personal) host.choice?.mode else null,
                             )
-                            if (store.chat(id) == null) {
+                            if (id == null) {
                                 sendError = "Couldn’t send. Your message is still here."
                                 return@FilledIconButton
                             }

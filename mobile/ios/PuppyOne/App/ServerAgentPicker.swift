@@ -1,40 +1,59 @@
 import Foundation
 import Observation
 
+/// A directory identity includes the device, registration and specific
+/// agent grant. A label or an unchanged folder ID never restores a choice.
+struct AgentLocation: Hashable {
+    let computer: String
+    let target: MachineTarget?
+    let registration: String?
+    let folder: String
+    let admission: String
+
+    init?(_ computer: Computer?, folder: String?) {
+        guard let computer, let folder, computer.isPersonalComputer, computer.canSend(in: folder),
+              let admission = computer.chatAdmission(in: folder) else { return nil }
+        self.computer = computer.id
+        self.target = computer.target
+        self.registration = computer.registration
+        self.folder = folder
+        self.admission = admission
+    }
+}
+
 /// Keep the Host's picker alive while the person moves around one computer. The menu is
 /// disposable; the draft's selection and its single subscription are not.
 @MainActor @Observable
 final class ServerAgentPicker {
-    private(set) var place: Place?
-    private var registration: String?
+    private var location: AgentLocation?
     private(set) var agents = ServerMenuRows()
     private(set) var error: String?
     private(set) var loading = false
-    private(set) var needsSelection = false
-    private(set) var choice: ServerAgentChoice?
-    private var explicitChoice = false
+    private var draft = ServerDraft(choice: nil, needsSelection: false)
+    var needsSelection: Bool { draft.needsSelection }
+    var choice: ServerAgentChoice? { picked == nil ? nil : draft.choice }
     @ObservationIgnored private var watch: Task<Void, Never>?
 
     deinit { watch?.cancel() }
 
-    var picked: ServerAgent? { agents.ready.first { $0.id == choice?.provider } }
+    var picked: ServerAgent? { agents.ready.first { $0.id == draft.choice?.provider } }
     var modelLabel: String? { picked?.models.first { $0.id == choice?.model }?.label }
 
-    func matches(_ place: Place?, registration: String?) -> Bool {
-        self.place == place && self.registration == registration
+    func matches(_ current: AgentLocation?) -> Bool {
+        current != nil && current == location
     }
 
     func choose(_ agent: ServerAgent, _ model: AgentModelInfo? = nil, _ effort: String? = nil) {
+        guard agents.ready.contains(agent) else { return }
         let model = model ?? agent.models.first(where: \.isDefault) ?? agent.models.first
         let mode = picked?.id == agent.id ? choice?.mode : nil
-        choice = ServerAgentChoice(provider: agent.id, model: model?.id, effort: effort ?? model?.defaultEffort, mode: mode)
-        explicitChoice = true
-        needsSelection = false
+        let choice = ServerAgentChoice(provider: agent.id, model: model?.id, effort: effort ?? model?.defaultEffort, mode: mode)
+        draft = ServerDraft(choice: choice, needsSelection: false)
     }
 
     func setMode(_ mode: String?) {
-        choice?.mode = mode
-        explicitChoice = true
+        guard let picked, mode.map(picked.modes.contains) ?? true else { return }
+        draft.choice?.mode = mode
     }
 
     /// Stop remote work on leaving the computer. A previous result can still draw the
@@ -44,23 +63,19 @@ final class ServerAgentPicker {
         watch = nil
         loading = false
         if clear {
-            place = nil
-            registration = nil
+            location = nil
             agents = ServerMenuRows()
-            choice = nil
-            explicitChoice = false
-            needsSelection = false
+            draft = ServerDraft(choice: nil, needsSelection: false)
             error = nil
         }
     }
 
-    func follow(at next: Place, registration: String?, refresh: Bool = false,
+    func follow(at next: AgentLocation, refresh: Bool = false,
                 open: () throws -> any ServerAgentFeedProtocol) {
-        let same = matches(next, registration: registration)
+        let same = matches(next)
         if same && watch != nil && (!refresh || loading) { return }
         stop(clear: !same)
-        place = next
-        self.registration = registration
+        location = next
         error = nil
         loading = true
         do {
@@ -84,17 +99,14 @@ final class ServerAgentPicker {
 
     private func apply(_ catalog: ServerAgentCatalog) {
         agents = ServerMenuRows(catalog.rows())
-        choice = catalog.selection(previous: choice, allowDefault: false)
-        if choice == nil && !explicitChoice { choice = catalog.draftDefault() }
-        needsSelection = explicitChoice && choice == nil
+        draft = catalog.reconcile(draft: draft, preference: .preferModel)
         loading = false
     }
 
     private func fail(_ reason: Error) {
         watch = nil
         loading = false
-        needsSelection = explicitChoice
-        choice = nil
+        // Hide the old choice until Rust verifies it against the next catalog.
         agents = ServerMenuRows()
         error = (reason as? MobileError)?.text ?? reason.localizedDescription
     }
@@ -113,10 +125,10 @@ struct ServerMenuRows {
 
 extension AppStore {
     func chooseServerModel(_ chat: ChatModel, from picker: ServerAgentPicker, model: AgentModelInfo, effort: String?) -> Bool {
-        let place = Place(cid: chat.c, folder: chat.f)
         guard signedIn, !signingOut, !chat.teammate, chat.st == .done,
               let computer = directory.computer(chat.c), computer.isPersonalComputer, computer.canSend(in: chat.f),
-              picker.matches(place, registration: computer.registration),
+              chat.admission == computer.chatAdmission(in: chat.f),
+              picker.matches(AgentLocation(computer, folder: chat.f)),
               let agent = picker.agents.ready.first(where: { $0.id == chat.a }),
               let current = agent.models.first(where: { $0.id == model.id }),
               effort.map(current.efforts.contains) ?? true,
@@ -128,14 +140,18 @@ extension AppStore {
         return true
     }
 
+    func agentLocation(at place: Place?) -> AgentLocation? {
+        guard let place, signedIn, !signingOut else { return nil }
+        return AgentLocation(directory.computer(place.cid), folder: place.folder)
+    }
+
     func followAgents(_ picker: ServerAgentPicker, at place: Place, refresh: Bool = false) {
-        guard signedIn, !signingOut, let c = directory.computer(place.cid), c.isPersonalComputer,
-              c.canSend(in: place.folder) else {
+        guard let location = agentLocation(at: place), let source = backend as? any ServerAgentDirectory else {
             picker.stop(clear: true)
             return
         }
-        picker.follow(at: place, registration: c.registration, refresh: refresh) {
-            try agentFeed(at: place, refresh: refresh)
+        picker.follow(at: location, refresh: refresh) {
+            try source.agentFeed(at: location, refresh: refresh)
         }
     }
 }

@@ -107,23 +107,35 @@ class StoreTest {
     }
 
     @Test
+    fun aStaleAgentDestinationCannotCreateOrNavigateToADraft() {
+        val store = newSampleStore()
+        val source = requireNotNull(store.computer("todo"))
+        val count = store.chats.size
+        assertNull(store.newChat(source.copy(registration = "expired"), null, Agent.CODEX, null, ""))
+        store.signOut()
+        assertNull(store.newChat(source, null, Agent.CODEX, null, ""))
+        assertEquals(count, store.chats.size)
+        assertTrue(store.stack.isEmpty())
+    }
+
+    @Test
     fun newChatSendAndStopManageStateAcrossRunningOfflineAndAsleepComputers() {
         val store = newSampleStore()
 
         // Empty newChat creates a DRAFT at top of chat list.
-        val draftId = store.newChat("todo", null, Agent.CLAUDE, "Opus 5.5", "")
+        val draftId = requireNotNull(store.newChat(requireNotNull(store.computer("todo")), null, Agent.CLAUDE, "Opus 5.5", ""))
         assertEquals(draftId, store.chats.first().id)
         assertEquals(ChatState.DRAFT, store.chat(draftId)?.st)
         assertEquals("New chat", store.chat(draftId)?.t)
 
         // Sending on an offline computer queues the turn without running.
-        val offlineChat = store.newChat("studio", null, Agent.PUPPY, null, "Queued prompt")
+        val offlineChat = requireNotNull(store.newChat(requireNotNull(store.computer("studio")), null, Agent.PUPPY, null, "Queued prompt"))
         assertEquals(ChatState.QUEUED, store.chat(offlineChat)?.st)
         assertTrue(store.chat(offlineChat)?.turns?.last()?.queued == true)
         assertNull(store.chat(offlineChat)?.turns?.last()?.startedAt)
 
         // Sending on a running computer enters WORKING; stop() ends it with Stopped note.
-        val liveChat = store.newChat("todo", null, Agent.PUPPY, null, "Run check")
+        val liveChat = requireNotNull(store.newChat(requireNotNull(store.computer("todo")), null, Agent.PUPPY, null, "Run check"))
         assertEquals(ChatState.WORKING, store.chat(liveChat)?.st)
         store.stop(liveChat)
         val stopped = store.chat(liveChat)!!
@@ -132,7 +144,7 @@ class StoreTest {
 
         // Sending on an asleep cloud computer wakes it and finishes the simulated reply.
         assertEquals(Status.ASLEEP, store.computer("bondi")?.status)
-        val asleepChat = store.newChat("bondi", null, Agent.PUPPY, null, "Wake up and inspect")
+        val asleepChat = requireNotNull(store.newChat(requireNotNull(store.computer("bondi")), null, Agent.PUPPY, null, "Wake up and inspect"))
         assertEquals(Status.WAKING, store.computer("bondi")?.status)
         assertEquals(ChatState.WORKING, store.chat(asleepChat)?.st)
 
@@ -242,7 +254,7 @@ class StoreTest {
         val createdId = store.createComputer("New Lab", "imacg3", "#5D7D9C", "Small", "Tokyo")
         assertEquals(Status.CREATING, store.computer(createdId)?.status)
         assertEquals(0f, store.createProgress[createdId]!!, 0.001f)
-        val createdChat = store.newChat(createdId, null, Agent.PUPPY, null, "")
+        val createdChat = requireNotNull(store.newChat(requireNotNull(store.computer(createdId)), null, Agent.PUPPY, null, ""))
         store.push(Route.ChatR(createdChat))
         assertNull(store.screenChat)
 

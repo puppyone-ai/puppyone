@@ -33,10 +33,9 @@ final class PersonalDirectory {
         devices = []
     }
 
-    func folder(_ cid: String, _ id: String?, agent: Bool = false, admission: String? = nil) throws -> SharedFolder {
-        guard let device = devices.first(where: { $0.target.id == cid && $0.online }),
-              let grant = device.folders.first(where: { $0.id == id }), !agent || grant.agentAdmission != nil,
-              admission == nil || (agent ? grant.agentAdmission : grant.readAdmission) == admission else {
+    func agentFolder(_ target: MachineTarget, _ folder: String?, admission: String) throws -> SharedFolder {
+        guard let device = devices.first(where: { $0.target == target && $0.online && !$0.paused }),
+              let grant = device.folders.first(where: { $0.id == folder && $0.agentAdmission == admission }) else {
             throw MobileError.Failed(reason: "This folder is no longer available. Choose a shared folder.")
         }
         return grant.handle
@@ -69,18 +68,23 @@ final class PersonalDirectory {
 @MainActor
 protocol PersonalHistory {
     func refreshPersonal()
-    func personalHistory(computer: String, folder: String) async throws -> PersonalHistoryPage
+    func personalHistory(at location: AgentLocation) async throws -> PersonalHistoryPage
 }
 
 extension CoreBackend: PersonalHistory, ServerAgentDirectory {
-    func agentFeed(_ cid: String, folder: String, refresh: Bool) throws -> ServerAgentFeed {
-        try personal.folder(cid, folder, agent: true).agentFeed(refresh: refresh)
+    private func agentFolder(at location: AgentLocation) throws -> SharedFolder {
+        guard let target = location.target else { throw MobileError.Configuration }
+        return try personal.agentFolder(target, location.folder, admission: location.admission)
     }
 
-    func personalHistory(computer: String, folder: String) async throws -> PersonalHistoryPage {
-        let handle = try personal.folder(computer, folder, agent: true)
+    func agentFeed(at location: AgentLocation, refresh: Bool) throws -> ServerAgentFeed {
+        try agentFolder(at: location).agentFeed(refresh: refresh)
+    }
+
+    func personalHistory(at location: AgentLocation) async throws -> PersonalHistoryPage {
+        let handle = try agentFolder(at: location)
         let rows = try await handle.sessions()
-        _ = try personal.folder(computer, folder, agent: true)
+        _ = try agentFolder(at: location)
         return rows
     }
 }
