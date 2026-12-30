@@ -147,9 +147,12 @@ final class AppStore: BackendSink {
         text: String
     ) -> String {
         let id = backend.chats.makeNewChatId()
+        guard signedIn, !signingOut, let computer = directory.computer(cid),
+              let admission = computer.chatAdmission(in: folder) else { return id }
         let ch = ChatModel(
             id: id,
             c: cid,
+            admission: admission,
             f: folder,
             a: agent.rawValue,
             model: model,
@@ -158,7 +161,7 @@ final class AppStore: BackendSink {
             tm: "Now",
             st: .draft,
             turns: [],
-            computerName: directory.computer(cid)?.name
+            computerName: computer.name
         )
         ch.serverMode = mode
         directory.insertChatAtTop(ch)
@@ -171,7 +174,8 @@ final class AppStore: BackendSink {
     @discardableResult
     func send(_ chatId: String, text: String, attachments: [String] = []) -> Bool {
         guard signedIn, !signingOut, let ch = directory.chat(chatId), !ch.teammate,
-              let computer = directory.computer(ch.c), computer.canSend(in: ch.f) else { return false }
+              let computer = directory.computer(ch.c), computer.chatAdmission(in: ch.f) == ch.admission,
+              computer.canSend(in: ch.f) else { return false }
         return workspace(ch.c).chats.send(ch, text: text, attachments: attachments)
     }
 
@@ -241,15 +245,31 @@ final class AppStore: BackendSink {
         restorePlace()
     }
 
-    func backendDidUpdateSessions(computerId cid: String, sessions rows: [SessionInfo]) {
-        guard signedIn, directory.computer(cid) != nil else { return }
-        directory.mergeSessions(
-            computerId: cid,
-            rows: rows,
-            openIds: workspaces[cid]?.chats.openIDs ?? []
-        ) { [weak self] id in
-            self?.canDecide(id) ?? false
+    func backendDidUpdateSessions(computerId cid: String, sessions rows: [SessionInfo],
+                                  status: DirectoryStatus = .complete) {
+        guard let computer = directory.computer(cid), computer.isCloud else { return }
+        applyDirectory(on: computer, rows: rows, status: status)
+    }
+
+    func applyDirectory(on computer: Computer, rows: [SessionInfo], status: DirectoryStatus,
+                        folder: String? = nil, projects: [PersonalChatProject] = [], primaryCount: Int? = nil) {
+        let cid = computer.id
+        guard signedIn, !signingOut, let current = directory.computer(cid),
+              current.target == computer.target, let admission = computer.chatAdmission(in: folder),
+              current.chatAdmission(in: folder) == admission else { return }
+        let previous = directory.chats(on: cid).map(\.id)
+        directory.setChats(ChatModel.mergeSessions(
+            computerId: cid, rows: rows, existing: directory.allChats, byId: directory.chatsById,
+            openIds: workspaces[cid]?.chats.openIDs ?? [], computerName: current.name,
+            admission: admission, folder: folder, status: status,
+            projects: projects, primaryCount: primaryCount
+        ))
+        for id in previous where directory.chat(id) == nil {
+            workspaces[cid]?.chats.invalidate(id)
+            navigator.removeChatRoutes(id)
         }
+        directory.syncedAt = .now
+        recomputePresence()
     }
 
     func backendDidUpdateFilesState(computerId cid: String, state: FilesState) {

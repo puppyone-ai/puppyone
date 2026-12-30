@@ -15,7 +15,6 @@ import ai.puppyone.mobile.model.Store
 import ai.puppyone.mobile.model.Turn
 import ai.puppyone.mobile.model.clock
 import ai.puppyone.mobile.model.fmtSeconds
-import android.content.ClipData
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -78,10 +77,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,8 +86,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -98,7 +93,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -117,10 +111,9 @@ fun ChatScreen(store: Store, id: String) {
     var attachSheet by remember { mutableStateOf(false) }
     var timeline by remember { mutableStateOf<Turn?>(null) }
     var approvalDismissed by remember(ch.approvalId, ch.activityTurn?.ask?.cmd) { mutableStateOf(false) }
-    var draft by rememberSaveable(id) { mutableStateOf("") }
-    val attachments = remember(id) { mutableStateListOf<String>() }
-    val clipboard = LocalClipboard.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val reply = remember(store, id) { store.replyDraft(id) }
+    var draft by reply.text
+    val attachments = reply.attachments
     val list = rememberLazyListState()
     val expanded = store.screenExpanded && store.screenChat?.id == id
     val panel = panelHeight(LocalConfiguration.current.screenWidthDp.dp)
@@ -156,10 +149,6 @@ fun ChatScreen(store: Store, id: String) {
                         }, leadingIcon = { Sym(R.drawable.ms_folder_filled) })
                         if (c.isCloud) DropdownMenuItem({ Text("Show screen") }, { menu = false; store.screenExpanded = true },
                             leadingIcon = { Sym(R.drawable.ms_screenshot_monitor) })
-                        DropdownMenuItem({ Text("Copy link") }, {
-                            menu = false
-                            scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("chat", "https://puppyone.ai/c/${ch.id}"))) }
-                        }, leadingIcon = { Sym(R.drawable.ms_link) })
                         if (store.capabilities.chatEditing) HorizontalDivider()
                         if (store.capabilities.chatEditing) DropdownMenuItem({ Text("Delete") }, { menu = false; deleting = true }, leadingIcon = { Sym(R.drawable.ms_delete) })
                     }
@@ -168,7 +157,7 @@ fun ChatScreen(store: Store, id: String) {
         )
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)) {
-                if (ch.turns.isEmpty() && !store.isSample && !ch.id.startsWith("new-")) item {
+                if (ch.turns.isEmpty() && !store.isSample && ch.sessionId != null) item {
                     Box(Modifier.fillMaxWidth().padding(top = 160.dp), contentAlignment = Alignment.Center) { Spinner(28.dp) }
                 } else if (ch.turns.isEmpty()) item { EmptyChat(ch, c) }
                 items(ch.turns, key = { it.id }) { t ->
@@ -438,7 +427,7 @@ private fun AgentSheet(store: Store, ch: Chat, dismiss: () -> Unit) {
                     }
                 }
             } else {
-                val pinned = ch.sessionId != null || !ch.id.startsWith("new-") || ch.turns.isNotEmpty()
+                val pinned = ch.sessionId != null || ch.turns.isNotEmpty()
                 if (!pinned || ch.agent == Agent.PUPPY) ListItem(
                     headlineContent = { Text(Agent.PUPPY.label) },
                     leadingContent = { AgentMark(Agent.PUPPY, 24.dp) },

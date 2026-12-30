@@ -18,6 +18,7 @@ final class WorkspaceChats {
     var openIDs: Set<String> { Set(open.keys) }
     @ObservationIgnored var open: [String: any ChatHandle] = [:]
     @ObservationIgnored private var retiring = Set<String>()
+    @ObservationIgnored private var historyReads: [String: UUID] = [:]
     @ObservationIgnored private var snapshotGate = SnapshotGate()
     @ObservationIgnored private var reads = SingleFlight<String>()
     @ObservationIgnored private var readWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -42,35 +43,18 @@ final class WorkspaceChats {
         }
     }
 
-    func mergeHistory(_ page: PersonalHistoryPage, on computer: Computer, folder: String) {
-        guard !stopped, computer.id == cid else { return }
-        let existing = directory.allChats
-        let scoped = existing.filter { $0.c == computer.id && $0.f == folder }
-        var seen = Set<String>()
-        var merged: [ChatModel] = []
-        var membership: [String: (id: String, name: String, rank: Int, position: Int)] = [:]
-        for (rank, project) in page.projects.enumerated() {
-            for (position, session) in project.sessions.enumerated() {
-                membership[session] = (project.id, project.name, rank, position)
-            }
-        }
-        let primary = Set(page.rows.map(\.id))
-        for row in page.rows + page.historyOnly where row.computerId == computer.id && seen.insert(row.id).inserted {
-            let key = "\(computer.id):\(folder):\(row.id)"
-            let chat = scoped.first { $0.sessionId == row.id } ?? ChatModel(
-                id: key, c: computer.id, f: folder, a: row.agentId, t: row.title, tm: "",
-                st: row.summaryState, sessionId: row.id
-            )
-            chat.serverProject = membership[row.id]
-            chat.historyOnly = !primary.contains(row.id)
-            chat.update(fromSession: row, isOpen: open[chat.id] != nil, computerName: computer.name)
-            merged.append(chat)
-        }
-        let keep = existing.filter { chat in
-            guard chat.c == computer.id, chat.f == folder, let sid = chat.sessionId else { return true }
-            return !seen.contains(sid) && (open[chat.id] != nil || !page.complete)
-        }
-        directory.setChats((keep + merged).sorted { ($0.updated ?? .distantFuture) > ($1.updated ?? .distantFuture) })
+    func beginHistoryRead(_ folder: String) -> UUID {
+        let id = UUID()
+        historyReads[folder] = id
+        return id
+    }
+
+    func ownsHistoryRead(_ id: UUID, folder: String) -> Bool {
+        !stopped && historyReads[folder] == id
+    }
+
+    func endHistoryRead(_ id: UUID, folder: String) {
+        if historyReads[folder] == id { historyReads[folder] = nil }
     }
 
     func openChat(_ id: String) {
@@ -114,6 +98,7 @@ final class WorkspaceChats {
 
     func shutdown() {
         stopped = true
+        historyReads.removeAll()
         chatCoalescer.cancelAll()
         reads.dropAllPending()
         snapshotGate.invalidateAll()
@@ -203,7 +188,7 @@ final class WorkspaceChats {
         if backend.chats.syncsRemoteHistory {
             for id in Array(open.keys) {
                 guard let chat = directory.chat(id), chat.st != .draft,
-                      chat.sessionId != nil || !id.hasPrefix("new-") else { continue }
+                      chat.sessionId != nil else { continue }
                 if (open[id] as? any ChatSelection)?.refreshHistory() != true, chat.st == .done, chat.error == nil {
                     reopenChat(id)
                 }
@@ -214,7 +199,7 @@ final class WorkspaceChats {
     /// True means accepted locally, not delivered to the Host.
     @discardableResult
     func send(_ ch: ChatModel, text: String, attachments: [String]) -> Bool {
-        guard !stopped, ch.c == cid else { return false }
+        guard !stopped, ch.c == cid, directory.chat(ch.id) === ch else { return false }
         let chatId = ch.id
         openChat(chatId)
         guard let live = open[chatId] ?? backend.chats.existingChatHandle(chatId) else { return false }

@@ -73,7 +73,7 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         if environment["PUPPYONE_SAMPLE_HOST_CHATS"] == "1" {
             let grants = environment["PUPPYONE_SAMPLE_PROJECTS"] == "1" ? ["one"] : ["one", "two"]
             machines.insert(Computer(id: "device:pc", name: "Office PC", shape: "thinkpad", color: "#667780",
-                                     kind: "local", status: .online, folders: grants,
+                                     kind: "device", status: .online, folders: grants,
                                      folderLabels: ["one": "One", "two": "Two", "read-only": "Files"],
                                      registration: "preview"), at: 0)
         }
@@ -87,6 +87,8 @@ final class SampleBackend: Backend, AccountService, ComputerDirectory, ChatServi
         let names = Dictionary(uniqueKeysWithValues: d.computers.map { ($0.id, $0.name) })
         let models = d.chats.map { raw -> ChatModel in
             let model = ChatModel(chat: raw, computerName: names[raw.c])
+            // The bundled archive contains saved sample conversations, with no network identity.
+            if model.st != .draft { model.sessionId = "sample-session-" + raw.id }
             if model.st == .approval && model.approvalId == nil {
                 model.approvalId = "sample-approval-\(model.id)"
             }

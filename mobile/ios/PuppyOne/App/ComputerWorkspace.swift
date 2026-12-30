@@ -23,7 +23,7 @@ final class ComputerWorkspace {
     }
 
     func closeScreen() {
-        screen?.close()
+        screen?.revoke()
         screen = nil
     }
 

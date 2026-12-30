@@ -127,7 +127,8 @@ class KeystoreStore(ctx: Context) : SecureStore {
 }
 
 fun Computer.Companion.of(v: ComputerInfo) = Computer(
-    id = v.id, name = v.name, shape = v.shape, color = v.color, kind = if (v.kind == ComputerKind.CLOUD) "cloud" else "local",
+    id = v.target.id, name = v.name, shape = v.shape, color = v.color, target = v.target,
+    kind = if (v.target.kind == ComputerKind.CLOUD) "cloud" else "device",
     status = when (v.compute) {
         ComputeStatus.RUNNING -> Status.RUNNING
         ComputeStatus.WAKING -> Status.WAKING
@@ -140,10 +141,16 @@ fun Computer.Companion.of(v: ComputerInfo) = Computer(
     organizationId = v.spaceId, space = v.spaceName, updated = v.updatedMs, computeIssue = v.computeIssue,
 )
 
-fun Chat.Companion.of(v: SessionInfo): Chat {
+fun Chat.Companion.of(
+    v: SessionInfo,
+    localId: String = java.util.UUID.randomUUID().toString(),
+    admission: String = v.computerId,
+    folder: String? = null,
+): Chat {
     val updated = parseTime(v.updatedAt)
     return Chat(
-        id = v.id, c = v.computerId, f = null, a = agentKey(v.agentId), model = null, t = v.title,
+        id = localId, c = v.computerId, f = folder, sessionId = v.id, admission = admission,
+        a = if (folder == null) agentKey(v.agentId) else v.agentId, model = null, t = v.title, directoryOnly = true,
         tm = updated?.let(::compactTime) ?: "", st = when (v.activity) {
             SessionActivity.WORKING -> ChatState.WORKING
             SessionActivity.NEEDS_REVIEW -> ChatState.APPROVAL

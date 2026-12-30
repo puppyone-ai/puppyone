@@ -114,25 +114,6 @@ final class ChatDirectory {
         recomputePresence(canDecide: canDecide)
     }
 
-    func mergeSessions(
-        computerId cid: String,
-        rows: [SessionInfo],
-        openIds: Set<String>,
-        canDecide: (String) -> Bool
-    ) {
-        let merged = ChatModel.mergeSessions(
-            computerId: cid,
-            rows: rows,
-            existing: allChats,
-            byId: chatsById,
-            openIds: openIds,
-            computerName: computer(cid)?.name
-        )
-        setChats(merged)
-        syncedAt = .now
-        recomputePresence(canDecide: canDecide)
-    }
-
     func reset() {
         computers = []
         spaces = []

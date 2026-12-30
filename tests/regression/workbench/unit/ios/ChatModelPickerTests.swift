@@ -49,7 +49,7 @@ private final class ModelHandle: ChatHandle, ChatSelection {
 
 @MainActor
 final class ChatModelPickerTests: XCTestCase {
-    private let computer = Computer(id: "device:1", name: "CNM", shape: "macbook", color: "#000000", kind: "local",
+    private let computer = Computer(id: "device:1", name: "CNM", shape: "macbook", color: "#000000", kind: "device",
                                     status: .online, folders: ["home"], folderLabels: ["home": "Home"], registration: "one")
     private var place: Place { Place(cid: computer.id, folder: "home") }
 

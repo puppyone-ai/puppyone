@@ -146,8 +146,11 @@ extension AppStore {
 
     /// Starts (or rejoins) the live screen of a cloud computer. Opening a screen wakes a sleeping
     /// computer, so only call this when the user asked to see it.
-    func attachScreen(_ cid: String) {
-        guard let service = backend.screen else { return }
-        ensureScreen(cid).attach(service)
+    func attachScreen(_ target: MachineTarget) -> ScreenFeed? {
+        guard signedIn, !signingOut, let service = backend.screen,
+              directory.computer(target.id)?.target == target else { return nil }
+        let feed = ensureScreen(target.id)
+        feed.attach(service, target: target)
+        return feed
     }
 }

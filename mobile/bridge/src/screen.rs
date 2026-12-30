@@ -205,13 +205,13 @@ pub struct LiveScreen {
 
 pub(crate) fn open(
     shared: &Arc<Shared>,
-    computer_id: String,
+    target: crate::MachineTarget,
     rgba: bool,
     events: Arc<dyn ScreenEvents>,
     output: Option<Arc<dyn VideoOutput>>,
 ) -> Result<Arc<LiveScreen>, MobileError> {
     let flags = shared.capabilities();
-    let personal = if computer_id.starts_with("device:") {
+    let personal = if target.kind == crate::ComputerKind::Device {
         if !flags.personal_computers || !flags.screen_relay {
             return Err(MobileError::Failed {
                 reason: "Personal screen relay is disabled.".into(),
@@ -220,7 +220,7 @@ pub(crate) fn open(
         if output.is_none() {
             return Err(MobileError::Configuration);
         }
-        Some(personal::Personal::new(shared, &computer_id)?)
+        Some(personal::Personal::new(shared, &target)?)
     } else {
         if !flags.cloud_screen {
             return Err(MobileError::Failed {
@@ -237,10 +237,11 @@ pub(crate) fn open(
     let project = if personal.is_some() {
         Cancellation::default()
     } else {
-        shared.project_lease_for(login.binding(), &computer_id).ok_or_else(|| MobileError::Failed {
+        shared.selected_project(login.binding(), &target).ok_or_else(|| MobileError::Failed {
             reason: "Cloud computer access was withdrawn.".into(),
         })?
     };
+    let computer_id = target.id;
     let inner = Arc::new(Inner {
         login, project,
         input_enabled: AtomicBool::new(false),

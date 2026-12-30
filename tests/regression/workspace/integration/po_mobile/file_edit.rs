@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Change, ComputerInfo, ComputerKind};
+use crate::{Change, ComputerInfo, MachineTarget};
 use po_client::application::computers::cloud::Pace;
 use po_client::cloud_access::account::account_fixture;
 use std::fs;
@@ -26,9 +26,8 @@ fn fixture() -> (tempfile::TempDir, Arc<Shared>, Arc<Workspace>) {
     shared.places().computers.push(ComputerInfo {
         compute: Default::default(),
         compute_issue: None,
-        id: "project".into(),
+        target: MachineTarget::cloud("project".into(), "test"),
         name: "Test".into(),
-        kind: ComputerKind::Cloud,
         shape: String::new(),
         color: String::new(),
         space_id: None,

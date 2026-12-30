@@ -1,6 +1,6 @@
 //! Account-scoped projection of the same registry used by desktop. No UI or FFI types.
-use super::{Device, LocalMachine, MachineRegistry, PeerView};
-use po_contracts::server::ServerError;
+use super::{Device, Folder, LocalMachine, MachineRegistry, PeerView};
+use po_contracts::server::{ServerError, protocol::Capability};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,9 +33,62 @@ impl From<ServerError> for DirectoryFailure {
     }
 }
 
+/// Opaque lifetimes for view caches and handles. These keys are never sent
+/// to the Server and never substitute for the registry's capability check.
+struct PeerAdmission {
+    registration: String,
+    id: String,
+    folders: HashMap<String, FolderAdmission>,
+}
+
+/// Each uninterrupted capability has its own lifetime. Dropping Write does
+/// not invalidate a read-only preview. Restoring it never reactivates an old
+/// writer, even if the Server returns the same folder revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderAdmission {
+    revision: i64,
+    home: bool,
+    keys: HashMap<Capability, String>,
+}
+
+impl FolderAdmission {
+    fn update(folder: &Folder, previous: Option<Self>) -> Self {
+        let mut old = previous
+            .filter(|entry| entry.revision == folder.revision && entry.home == folder.is_home)
+            .map(|entry| entry.keys)
+            .unwrap_or_default();
+        let keys = folder
+            .access()
+            .capabilities()
+            .into_iter()
+            .map(|capability| {
+                let key = old
+                    .remove(&capability)
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                (capability, key)
+            })
+            .collect();
+        Self {
+            revision: folder.revision,
+            home: folder.is_home,
+            keys,
+        }
+    }
+
+    pub fn key(&self, capability: Capability) -> Option<&str> {
+        self.keys.get(&capability).map(String::as_str)
+    }
+
+    pub fn retains(&self, previous: &Self, capability: Capability) -> bool {
+        self.key(capability)
+            .is_some_and(|id| previous.key(capability) == Some(id))
+    }
+}
+
 #[derive(Default)]
 pub struct ComputerDirectory {
     registry: MachineRegistry,
+    admissions: HashMap<String, PeerAdmission>,
     links: HashMap<String, String>,
     revision: u64,
     reading: bool,
@@ -53,6 +106,7 @@ impl ComputerDirectory {
     /// same user. Only the stable, locally observed profile ID survives.
     pub fn reset(&mut self) {
         self.registry.clear_account();
+        self.admissions.clear();
         self.links.clear();
         self.cancel_read();
         self.loaded = false;
@@ -64,17 +118,55 @@ impl ComputerDirectory {
     }
 
     pub fn observe_local(&mut self, local: LocalMachine) -> bool {
-        self.registry.observe_local(local)
+        let changed = self.registry.observe_local(local);
+        if changed {
+            self.reconcile_admissions();
+        }
+        changed
     }
 
     pub fn set_managed(&mut self, devices: std::collections::HashSet<String>) -> bool {
-        self.registry.set_managed(devices)
+        let changed = self.registry.set_managed(devices);
+        if changed {
+            self.reconcile_admissions();
+        }
+        changed
     }
 
     /// Revocation wins over any list request that began before it.
     pub fn remove(&mut self, device: &str) -> Option<Device> {
         self.cancel_read();
-        self.registry.remove_device(device)
+        let removed = self.registry.remove_device(device)?;
+        self.admissions.remove(&removed.id);
+        Some(removed)
+    }
+
+    pub fn admission(&self, device: &str) -> Option<&str> {
+        Some(&self.admissions.get(device)?.id)
+    }
+
+    pub fn folder_admission(&self, device: &str, folder: &str) -> Option<&FolderAdmission> {
+        self.admissions.get(device)?.folders.get(folder)
+    }
+
+    fn reconcile_admissions(&mut self) {
+        let mut old = std::mem::take(&mut self.admissions);
+        for device in self.registry.peers() {
+            let mut current = old
+                .remove(&device.id)
+                .filter(|entry| entry.registration == device.registration())
+                .unwrap_or_else(|| PeerAdmission {
+                    registration: device.registration().to_owned(),
+                    id: uuid::Uuid::new_v4().to_string(),
+                    folders: HashMap::new(),
+                });
+            let mut folders = std::mem::take(&mut current.folders);
+            for folder in device.shared_paths() {
+                let admission = FolderAdmission::update(folder, folders.remove(&folder.id));
+                current.folders.insert(folder.id.clone(), admission);
+            }
+            self.admissions.insert(device.id.clone(), current);
+        }
     }
 
     pub fn cancel_read(&mut self) {
@@ -106,14 +198,12 @@ impl ComputerDirectory {
         } else {
             self.links.remove(project);
         }
-        self.registry
-            .set_managed(self.links.values().cloned().collect())
+        self.set_managed(self.links.values().cloned().collect())
     }
 
     pub fn retain_projects(&mut self, keep: impl Fn(&str) -> bool) {
         self.links.retain(|id, _| keep(id));
-        self.registry
-            .set_managed(self.links.values().cloned().collect());
+        self.set_managed(self.links.values().cloned().collect());
     }
 
     pub fn begin(&mut self) -> Option<u64> {
@@ -156,7 +246,6 @@ impl ComputerDirectory {
     /// A folder handle is bound to the same registration and exact grant.
     /// Reinstallation or loss of a capability cannot inherit an opened handle.
     pub fn retired_paths(&self, devices: &[Device]) -> Vec<String> {
-        use po_contracts::server::protocol::Capability;
         let mut retired = vec![];
         for old in self.registry.peers() {
             let current = devices.iter().find(|d| {
@@ -165,11 +254,7 @@ impl ComputerDirectory {
             for path in old.shared_paths() {
                 if current
                     .and_then(|d| d.resolve_folder(Some(&path.id), Capability::Read))
-                    .is_none_or(|now| {
-                        now.revision != path.revision
-                            || now.capabilities != path.capabilities
-                            || now.is_home != path.is_home
-                    })
+                    .is_none_or(|now| !now.same_grant(path))
                 {
                     retired.push(path.id.clone());
                 }
@@ -193,6 +278,7 @@ impl ComputerDirectory {
         self.failure = match result {
             Ok(devices) => {
                 self.registry.replace_devices(devices);
+                self.reconcile_admissions();
                 None
             }
             Err(issue) => {
@@ -200,6 +286,7 @@ impl ComputerDirectory {
                     self.registry.disconnect();
                 } else {
                     self.registry.replace_devices(Vec::new());
+                    self.admissions.clear();
                 }
                 if issue.retired() {
                     self.again = false;

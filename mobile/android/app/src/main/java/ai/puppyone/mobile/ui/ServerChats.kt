@@ -34,11 +34,12 @@ import uniffi.po_mobile.MobileException
 internal fun ServerChats(store: Store, computer: Computer, padding: PaddingValues) {
     val folders = computer.folders.distinct().sorted().filter { computer.canSend(it) }
     val chats = store.chatsOn(computer.id)
+    val admissions = folders.map { computer.chatAdmission(it) }
     var refresh by remember(computer.id, computer.registration) { mutableStateOf(0) }
-    var loading by remember(computer.id, computer.registration, folders) { mutableStateOf(folders.isNotEmpty()) }
-    var failure by remember(computer.id, computer.registration, folders) { mutableStateOf<String?>(null) }
+    var loading by remember(computer.id, computer.target, admissions, folders) { mutableStateOf(folders.isNotEmpty()) }
+    var failure by remember(computer.id, computer.target, admissions, folders) { mutableStateOf<String?>(null) }
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(owner, computer.id, computer.registration, folders, refresh) {
+    LaunchedEffect(owner, computer.id, computer.target, admissions, folders, refresh) {
         if (folders.isEmpty()) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             loading = true

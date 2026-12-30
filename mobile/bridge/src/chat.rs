@@ -246,7 +246,7 @@ pub struct LiveChat {
 
 pub(crate) fn open(
     shared: &Arc<Shared>,
-    computer_id: String,
+    target: crate::MachineTarget,
     session_id: Option<String>,
     cli_id: Option<String>,
     model: Option<String>,
@@ -259,9 +259,10 @@ pub(crate) fn open(
         .ok_or(MobileError::Failed {
             reason: "Not signed in.".into(),
         })?;
-    let lease = shared.project_lease_for(&binding, &computer_id).ok_or_else(|| MobileError::Failed {
+    let lease = shared.selected_project(&binding, &target).ok_or_else(|| MobileError::Failed {
         reason: "Cloud computer access was withdrawn.".into(),
     })?;
+    let computer_id = target.id;
     let agent = match cli_id.as_deref() {
         Some(id) => cloud_agent(id).ok_or_else(|| MobileError::Failed { reason: "Unknown Agent.".into() })?,
         None => built_in_agent(),

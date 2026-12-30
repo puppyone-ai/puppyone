@@ -157,15 +157,15 @@ fn build_computers_sorts_latest_first_and_attaches_space_metadata() {
             appearance: None,
         },
     ];
-    let computers = build_computers(rows(&entries, &machines));
+    let computers = build_computers(rows(&entries, &machines), &mut CloudDirectory::new(None));
     assert_eq!(computers.len(), 2);
-    assert_eq!(computers[0].id, "proj-new");
-    assert_eq!(computers[0].kind, ComputerKind::Cloud);
+    assert_eq!(computers[0].target.id, "proj-new");
+    assert_eq!(computers[0].target.kind, ComputerKind::Cloud);
     assert_eq!(computers[0].space_id.as_deref(), Some("org-1"));
     assert_eq!(computers[0].space_name.as_deref(), Some("Personal"));
     assert!(computers[0].color.starts_with('#'));
     assert!(!computers[0].shape.is_empty());
-    assert_eq!(computers[1].id, "proj-old");
+    assert_eq!(computers[1].target.id, "proj-old");
     assert!(!computers[1].can_delete);
 }
 
@@ -224,5 +224,5 @@ fn a_named_owner_requires_current_membership_and_cannot_be_replaced_by_the_defau
         is_default: true,
         ..Default::default()
     };
-    assert!(build_computers(rows(&[entry], &[current])).is_empty());
+    assert!(build_computers(rows(&[entry], &[current]), &mut CloudDirectory::new(None)).is_empty());
 }

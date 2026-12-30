@@ -1,5 +1,8 @@
 //! Chat directory rules shared by native clients. The Server enforces the
 //! real grant. Presentation uses the confirmed folder label, never a path.
+mod reconcile;
+pub use reconcile::{DirectoryStatus, SessionAnchor, SessionPlacement, reconcile};
+
 use crate::agent::contract::{
     chat_directory::{ChatKey, DirectoryChanges, ProjectDirectory, ProjectEdit},
     session_port::SessionPortError,

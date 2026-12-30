@@ -248,8 +248,11 @@ final class SignInTests: XCTestCase {
             )
         ])
         let space = store.workspace("comp-1")
-        space.chats.open["sess-1"] = handle
-        store.navigator.path = [.computer("comp-1"), .chat("sess-1")]
+        guard let chatId = store.directory.chats(on: "comp-1").first(where: { $0.sessionId == "sess-1" })?.id else {
+            return XCTFail("Expected a saved chat")
+        }
+        space.chats.open[chatId] = handle
+        store.navigator.path = [.computer("comp-1"), .chat(chatId)]
         space.files.state = .ready
         store.computerAgents["comp-1"] = makeAgentsInfo("comp-1")
         store.copiedDeviceCode = "ABCD-1234"
@@ -292,11 +295,14 @@ final class SignInTests: XCTestCase {
             )
         ])
         let space = store.workspace("comp-1")
-        space.chats.open["sess-1"] = handle
-        store.navigator.path = [.chat("sess-1")]
+        guard let chatId = store.directory.chats(on: "comp-1").first(where: { $0.sessionId == "sess-1" })?.id else {
+            return XCTFail("Expected a saved chat")
+        }
+        space.chats.open[chatId] = handle
+        store.navigator.path = [.chat(chatId)]
         space.files.state = .ready
 
-        let pendingRead = Task { await store.chats(for: "sess-1")?.refreshChatAsync("sess-1") }
+        let pendingRead = Task { await store.chats(for: chatId)?.refreshChatAsync(chatId) }
         await handle.waitUntilPending(1)
 
         let expiryMessage = "Sign-in credentials expired or were revoked. Sign in again."
@@ -319,7 +325,7 @@ final class SignInTests: XCTestCase {
         // Resolving the stale read after session expiry must not resurrect state.
         handle.resolve(at: 0, title: "Stale title")
         await pendingRead.value
-        XCTAssertNil(store.directory.chat("sess-1"))
+        XCTAssertNil(store.directory.chat(chatId))
         XCTAssertTrue(store.directory.chatsById.isEmpty)
     }
 

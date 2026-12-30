@@ -78,11 +78,11 @@ struct TurnCache {
 extension Computer {
     init(_ v: ComputerInfo) {
         self.init(
-            id: v.id,
+            id: v.target.id,
             name: v.name,
             shape: v.shape,
             color: v.color,
-            kind: v.kind == .cloud ? "cloud" : "local",
+            kind: v.target.kind == .cloud ? "cloud" : "device",
             status: .unknown,
             size: nil,
             region: nil,
@@ -90,6 +90,7 @@ extension Computer {
             seen: nil,
             folders: []
         )
+        target = v.target
         switch v.compute {
         case .unknown: status = .unknown
         case .running: status = .running
@@ -107,24 +108,6 @@ extension Computer {
 }
 
 extension Chat {
-    init(_ v: SessionInfo) {
-        let updated = Chat.parseDate(v.updatedAt)
-        self.init(
-            id: v.id,
-            c: v.computerId,
-            f: nil,
-            a: AgentKind(cloudId: v.agentId).rawValue,
-            model: nil,
-            t: v.title,
-            tm: updated.map(Chat.compactTime) ?? "",
-            st: v.summaryState,
-            turns: []
-        )
-        self.updated = updated
-        owner = v.ownerName
-        shared = v.shared
-    }
-
     private static let iso = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
     private static let isoPlain = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
     static func parseDate(_ s: String) -> Date? {

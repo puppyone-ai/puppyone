@@ -18,16 +18,20 @@ internal data class ChatSnapshot(
     val needsAnswer: Boolean,
     val error: String?,
 ) {
-    fun applyTo(chat: Chat) = chat.copy(
-        turns = turns,
-        st = state,
-        approvalId = approvalId,
-        sessionId = chat.sessionId ?: session?.takeIf { it != chat.id },
-        t = title?.takeIf { it.isNotBlank() } ?: chat.t,
-        teammate = readOnly,
-        needsAnswer = needsAnswer,
-        error = error,
-    )
+    fun applyTo(chat: Chat): Chat {
+        if (session != null && (session.isBlank() || chat.sessionId != null && session != chat.sessionId)) return chat
+        return chat.copy(
+            turns = turns,
+            st = state,
+            approvalId = approvalId,
+            sessionId = chat.sessionId ?: session,
+            t = title?.takeIf { it.isNotBlank() } ?: chat.t,
+            teammate = readOnly,
+            needsAnswer = needsAnswer,
+            error = error,
+            directoryOnly = false,
+        )
+    }
 }
 
 /** One cache per handle, confined to the serial reader. Only undecorated

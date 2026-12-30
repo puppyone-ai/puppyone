@@ -47,12 +47,13 @@ extension AppStore {
     /// on the computer's chats: opening the app never opens a Files or Screen that would wake it.
     func restorePlace() {
         guard !navigator.restoredPlace, signedIn, loadState == .ready else { return }
-        if preferences.lastComputer?.hasPrefix("device:") == true && !directory.personalLoaded { return }
+        if let id = preferences.lastComputer, directory.computer(id) == nil,
+           syncsRemoteHistory, backend is any PersonalHistory, !directory.personalLoaded { return }
         navigator.restoredPlace = true
         guard navigator.path.isEmpty, let cid = preferences.lastComputer else { return }
         if directory.computer(cid) != nil {
             navigator.openComputer(cid)
-        } else if !cid.hasPrefix("device:") || directory.personalIssue == nil {
+        } else if directory.personalIssue == nil {
             preferences.lastComputer = nil
         }
     }

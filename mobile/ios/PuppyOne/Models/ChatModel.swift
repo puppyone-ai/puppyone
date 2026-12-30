@@ -6,8 +6,10 @@ import Observation
 @MainActor @Observable
 final class ChatModel: Identifiable {
     // MARK: Summary fields (for list rows)
+    /// Local identity for navigation, view state and open handles. Never sent to the server.
     let id: String
     let c: String
+    let admission: String
     var f: String?
     var a: String
     var model: String?
@@ -57,6 +59,7 @@ final class ChatModel: Identifiable {
     init(
         id: String,
         c: String,
+        admission: String? = nil,
         f: String? = nil,
         a: String,
         model: String? = nil,
@@ -77,6 +80,7 @@ final class ChatModel: Identifiable {
     ) {
         self.id = id
         self.c = c
+        self.admission = admission ?? c
         self.f = f
         self.a = a
         self.model = model
@@ -126,18 +130,21 @@ final class ChatModel: Identifiable {
         )
     }
 
-    convenience init(session v: SessionInfo, computerName: String? = nil) {
+    convenience init(session v: SessionInfo, localId: String = UUID().uuidString, admission: String? = nil,
+                     folder: String? = nil, computerName: String? = nil) {
         let updated = Chat.parseDate(v.updatedAt)
         self.init(
-            id: v.id,
+            id: localId,
             c: v.computerId,
-            f: nil,
-            a: AgentKind(cloudId: v.agentId).rawValue,
+            admission: admission,
+            f: folder,
+            a: folder == nil ? AgentKind(cloudId: v.agentId).rawValue : v.agentId,
             model: nil,
             t: v.title,
             tm: updated.map(Chat.compactTime) ?? "",
             st: v.summaryState,
             turns: [],
+            sessionId: v.id,
             updated: updated,
             owner: v.ownerName,
             shared: v.shared,
@@ -231,13 +238,16 @@ final class ChatModel: Identifiable {
 
     /// Applies a refreshed `ChatSnapshot` in place without mutating `AppStore`'s chat collections.
     func apply(_ snap: ChatSnapshot, computerName: String?) {
+        if let sid = snap.sessionId {
+            guard !sid.isEmpty, sessionId == nil || sid == sessionId else { return }
+            if sessionId == nil { sessionId = sid }
+        }
         if directoryOnly && snap.loading && snap.approvalId == nil && snap.error == nil && snap.state == .done { return }
         directoryOnly = false
         if turns != snap.turns { turns = snap.turns }
         if approvalId != snap.approvalId { approvalId = snap.approvalId }
         if needsAnswer != snap.needsAnswer { needsAnswer = snap.needsAnswer }
         if st != snap.state { st = snap.state }
-        if let sid = snap.sessionId, sessionId == nil, id != sid { sessionId = sid }
         if let title = snap.title, !title.isEmpty, t != title { t = title }
         if let timeLabel = snap.timeLabel, !timeLabel.isEmpty, tm != timeLabel { tm = timeLabel }
         if teammate != snap.teammate { teammate = snap.teammate }
@@ -248,7 +258,7 @@ final class ChatModel: Identifiable {
     }
 
     /// Updates summary fields from a fetched `SessionInfo` in place, writing only changed properties.
-    func update(fromSession row: SessionInfo, isOpen: Bool, computerName: String?) {
+    func update(fromSession row: SessionInfo, isOpen: Bool, computerName: String?, personal: Bool = false) {
         let nextUpdated = Chat.parseDate(row.updatedAt)
         let nextTm = nextUpdated.map(Chat.compactTime) ?? tm
         if isOpen {
@@ -256,7 +266,7 @@ final class ChatModel: Identifiable {
         } else {
             if t != row.title { t = row.title }
             applySummary(row)
-            let nextAgent = row.computerId.hasPrefix("device:") ? row.agentId : AgentKind(cloudId: row.agentId).rawValue
+            let nextAgent = personal ? row.agentId : AgentKind(cloudId: row.agentId).rawValue
             if a != nextAgent { a = nextAgent }
         }
         if owner != row.ownerName { owner = row.ownerName }
@@ -272,60 +282,60 @@ final class ChatModel: Identifiable {
         if !directoryOnly { directoryOnly = true }
     }
 
-    /// Merges fetched `SessionInfo` rows for one computer with existing chats in place,
-    /// preserving object identity and UI state (`expandedSteps`, loaded turns) for known ids.
+    /// Only Rust decides whether to keep, replace, or withdraw a row. Native state
+    /// retains focus, transcript, scroll position and unsent text for the chosen identity.
     static func mergeSessions(
         computerId cid: String,
         rows: [SessionInfo],
         existing: [ChatModel],
         byId existingById: [String: ChatModel],
         openIds: Set<String>,
-        computerName: String?
+        computerName: String?,
+        admission: String? = nil,
+        folder: String? = nil,
+        status: DirectoryStatus = .complete,
+        projects: [PersonalChatProject] = [],
+        primaryCount: Int? = nil
     ) -> [ChatModel] {
-        var seen = Set<String>()
-        let rows = rows.filter { row in
-            row.computerId == cid && seen.insert(row.id).inserted && (existingById[row.id]?.c ?? cid) == cid
+        let scope = admission ?? cid
+        func belongs(_ chat: ChatModel) -> Bool {
+            chat.c == cid && (folder == nil || chat.f == folder)
         }
-        let rowsById = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
-        let local = existing.filter { chat in
-            guard chat.c == cid, chat.id.hasPrefix("new-") else { return false }
-            guard let sid = chat.sessionId else { return true }
-            return rowsById[sid] != nil || openIds.contains(chat.id) || chat.st == .working || chat.st == .approval
+        let previous = existing.filter { belongs($0) }.map {
+            SessionAnchor(localId: $0.id, admission: $0.admission, sessionId: $0.sessionId,
+                          open: openIds.contains($0.id),
+                          hasDraft: !$0.replyDraft.isEmpty || !$0.replyAttachments.isEmpty)
         }
-        let claimed = Set(local.compactMap(\.sessionId))
-        var fresh: [ChatModel] = []
-        fresh.reserveCapacity(rows.count)
-        for row in rows where !claimed.contains(row.id) {
-            if let reused = existingById[row.id] {
-                reused.update(fromSession: row, isOpen: openIds.contains(reused.id), computerName: computerName)
-                fresh.append(reused)
-            } else {
-                fresh.append(ChatModel(session: row, computerName: computerName))
+        let plan = reconcileChatDirectory(
+            computerId: cid, admission: scope, previous: previous,
+            rows: rows.map { ListedSession(computerId: $0.computerId, sessionId: $0.id) },
+            status: status
+        )
+        var membership: [String: (id: String, name: String, rank: Int, position: Int)] = [:]
+        for (rank, project) in projects.enumerated() {
+            for (position, session) in project.sessions.enumerated() {
+                membership[session] = (project.id, project.name, rank, position)
             }
         }
-        for ch in local {
-            if let sid = ch.sessionId, let row = rowsById[sid] {
-                if !openIds.contains(ch.id) {
-                    ch.applySummary(row)
-                    ch.recomputePreview(computerName: computerName)
-                }
-                let nextUpdated = Chat.parseDate(row.updatedAt)
-                let nextTm = nextUpdated.map(Chat.compactTime) ?? ch.tm
-                if ch.updated != nextUpdated { ch.updated = nextUpdated }
-                if ch.tm != nextTm { ch.tm = nextTm }
+        let merged = plan.compactMap { placement -> ChatModel? in
+            let cached = existingById[placement.localId]
+            guard let index = placement.index.map(Int.init) else { return cached }
+            let row = rows[index]
+            let chat = cached ?? ChatModel(session: row, localId: placement.localId, admission: scope,
+                                            folder: folder, computerName: computerName)
+            if cached != nil {
+                chat.update(fromSession: row, isOpen: placement.open, computerName: computerName,
+                            personal: folder != nil)
             }
+            if let primaryCount {
+                chat.serverProject = membership[row.id]
+                chat.historyOnly = index >= primaryCount
+            }
+            return chat
         }
-        // A chat still on screen or following a live turn owns a handle. Keep
-        // it until close; the next reconciliation can then remove its row.
-        fresh += existing.filter {
-            $0.c == cid && !$0.id.hasPrefix("new-") && openIds.contains($0.id) && rowsById[$0.id] == nil
-        }
-        let others = existing.filter { $0.c != cid }
-        // Undated chats (new drafts) sort as "now". Take the time once: reading `.now` inside the
-        // comparator gave every comparison a different answer and shuffled undated chats. `sorted`
-        // is stable, so equal times keep the order they already had.
         let now = Date.now
-        return (others + local + fresh).sorted { ($0.updated ?? now) > ($1.updated ?? now) }
+        let others = existing.filter { !belongs($0) }
+        return (others + merged).sorted { ($0.updated ?? now) > ($1.updated ?? now) }
     }
 
     /// True when `current` already contains the exact same `ChatModel` instances by reference.

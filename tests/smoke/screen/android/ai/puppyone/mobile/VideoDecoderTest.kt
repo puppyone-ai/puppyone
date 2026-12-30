@@ -1,6 +1,6 @@
 package ai.puppyone.mobile
 
-import ai.puppyone.mobile.ui.VideoDecoder
+import ai.puppyone.mobile.screen.VideoDecoder
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.Base64
 import org.junit.Assert.*

@@ -25,7 +25,7 @@ private final class PickerFeed: ServerAgentFeedProtocol {
 @MainActor
 struct ComputerContinuityTests {
     private func computer() -> Computer {
-        Computer(id: "device:1", name: "Mac", shape: "macbook", color: "#000000", kind: "local", status: .online,
+        Computer(id: "device:1", name: "Mac", shape: "macbook", color: "#000000", kind: "device", status: .online,
                  folders: ["a", "b"], folderLabels: ["a": "Notes", "b": "Notes", "view": "Shared"], registration: "r1")
     }
 

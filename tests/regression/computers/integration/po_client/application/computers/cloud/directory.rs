@@ -176,6 +176,9 @@ fn removing_one_project_keeps_other_leases_and_readmission_does_not_revive_a_han
     let id = directory.publish(new).unwrap();
     let stay = directory.lease("computer-a").unwrap();
     let old = directory.lease(&id).unwrap();
+    let original = directory.admission(&id).unwrap().to_owned();
+    assert!(directory.admitted_lease(&id, &original).is_some());
+    assert!(directory.admitted_lease("computer-a", &original).is_none());
     let response = directory.begin(&broker, &login).unwrap().run();
     directory.finish(response).unwrap();
     assert!(!stay.is_cancelled());
@@ -188,6 +191,8 @@ fn removing_one_project_keeps_other_leases_and_readmission_does_not_revive_a_han
         .unwrap();
     assert_eq!(directory.publish(new).as_deref(), Some(id.as_str()));
     assert!(!directory.lease(&id).unwrap().is_cancelled());
+    assert_ne!(directory.admission(&id).unwrap(), original);
+    assert!(directory.admitted_lease(&id, &original).is_none());
     assert!(old.is_cancelled());
     directory.reset();
     assert!(stay.is_cancelled());

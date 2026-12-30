@@ -15,7 +15,8 @@ struct PersonalChatHistory: View {
 
     private struct Request: Equatable {
         let id: String
-        let registration: String?
+        let target: MachineTarget?
+        let admissions: [String: String]
         let folders: [String]
         let refresh: Int
         let attempt: Int
@@ -24,7 +25,7 @@ struct PersonalChatHistory: View {
 
     var body: some View {
         let folders = Array(Set(computer.folders)).sorted()
-        let request = Request(id: computer.id, registration: computer.registration,
+        let request = Request(id: computer.id, target: computer.target, admissions: computer.agentAdmissions,
                               folders: folders, refresh: refreshID, attempt: attempt, active: phase == .active)
         VStack(alignment: .leading, spacing: 0) {
             if loading {

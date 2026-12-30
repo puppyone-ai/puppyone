@@ -30,6 +30,7 @@ import org.junit.Test
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.mock
 import uniffi.po_mobile.ComputerInfo
+import uniffi.po_mobile.MachineTarget
 import uniffi.po_mobile.ComputeStatus
 import uniffi.po_mobile.ComputerKind
 import uniffi.po_mobile.SessionInfo
@@ -192,7 +193,8 @@ class ModelsTest {
 
         val comp = Computer.of(
             ComputerInfo(
-                id = "p-1", name = "Cloud Box", kind = ComputerKind.CLOUD, compute = ComputeStatus.ASLEEP, computeIssue = null,
+                target = MachineTarget("p-1", ComputerKind.CLOUD, "project"), name = "Cloud Box",
+                compute = ComputeStatus.ASLEEP, computeIssue = null,
                 shape = "nextcube", color = "#5D7D9C", spaceId = "sp-1",
                 spaceName = "Personal", updatedMs = 1_700_000_000_000L,
                 canRename = true, canDelete = true,
@@ -204,12 +206,16 @@ class ModelsTest {
 
         val device = Computer.of(
             ComputerInfo(
-                id = "d-1", name = "My Mac", kind = ComputerKind.DEVICE, compute = ComputeStatus.UNKNOWN, computeIssue = null,
+                target = MachineTarget("d-1", ComputerKind.DEVICE, "peer"), name = "My Mac",
+                compute = ComputeStatus.UNKNOWN, computeIssue = null,
                 shape = "macbook", color = "#5F6670", spaceId = null,
                 spaceName = null, updatedMs = null, canRename = false, canDelete = false,
             ),
         )
         assertFalse(device.isCloud)
+        assertTrue(device.personal)
+        assertEquals("project", comp.chatAdmission(null))
+        assertNull(device.chatAdmission("not-granted"))
         assertEquals(Status.UNKNOWN, device.status)
 
         val chat = Chat.of(
@@ -220,6 +226,9 @@ class ModelsTest {
             ),
         )
         assertEquals("codex", chat.a)
+        assertEquals("s-1", chat.sessionId)
+        assertFalse(chat.id == chat.sessionId)
+        assertTrue(chat.directoryOnly)
         assertEquals("Alice", chat.owner)
         assertTrue(chat.shared)
         assertNotNull(chat.updated)

@@ -133,7 +133,8 @@ final class ArchitectureTests: XCTestCase {
             t: "",
             tm: "",
             st: .working,
-            turns: [Turn(u: "Still running", startedAt: nil)]
+            turns: [Turn(u: "Still running", startedAt: nil)],
+            sessionId: "s1"
         )
         let localChat = ChatModel(
             id: "new-1",
@@ -160,7 +161,10 @@ final class ArchitectureTests: XCTestCase {
             computerName: "Box"
         )
 
-        XCTAssertEqual(merged.map { $0.id }, ["new-1", "s1", "s3"])
+        XCTAssertEqual(merged.compactMap(\.sessionId), ["s2", "s1", "s3"])
+        XCTAssertTrue(merged[0] === localChat)
+        XCTAssertTrue(merged[1] === openChat)
+        XCTAssertNotEqual(merged[2].id, "s3")
         XCTAssertEqual(merged[1].turns.count, 1)
         XCTAssertEqual(merged[1].t, "Fetched Title")
         let afterDeletion = ChatModel.mergeSessions(
@@ -189,7 +193,8 @@ final class ArchitectureTests: XCTestCase {
                 openIds: [],
                 computerName: "Box"
             )
-            XCTAssertEqual(current.map(\.id), drafts.map(\.id) + ["s1"])
+            XCTAssertEqual(current.dropLast().map(\.id), drafts.map(\.id))
+            XCTAssertEqual(current.last?.sessionId, "s1")
         }
     }
 
@@ -207,7 +212,7 @@ final class ArchitectureTests: XCTestCase {
             openIds: [],
             computerName: "Box"
         )
-        XCTAssertEqual(first.map(\.id), ["s2", "s1"])
+        XCTAssertEqual(first.compactMap(\.sessionId), ["s2", "s1"])
         first[1].toggleStep("0:0")
         first[1].toggleStep("0:2")
 
@@ -239,7 +244,7 @@ final class ArchitectureTests: XCTestCase {
             SessionInfo(id: "sess-b", computerId: "todo", title: "Older Chat", agentId: "cloud_pi", ownerName: nil, updatedAt: "2026-12-10T00:30:00Z", shared: false),
         ]
         store.backendDidUpdateSessions(computerId: "todo", sessions: rows)
-        guard let chatA = store.directory.chat("sess-a") else {
+        guard let chatA = store.directory.chats(on: "todo").first(where: { $0.sessionId == "sess-a" }) else {
             return XCTFail("Expected sess-a")
         }
 
@@ -258,7 +263,7 @@ final class ArchitectureTests: XCTestCase {
 
         store.backendDidUpdateSessions(computerId: "todo", sessions: rows)
         XCTAssertFalse(invalidated.withLock { $0 })
-        XCTAssertTrue(store.directory.chat("sess-a") === chatA)
+        XCTAssertTrue(store.directory.chat(chatA.id) === chatA)
     }
 
     // MARK: - StressChatHandle & Signpost Stats (B3)

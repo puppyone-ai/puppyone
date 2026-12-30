@@ -4,6 +4,8 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
+import uniffi.po_mobile.ComputerKind
+import uniffi.po_mobile.MachineTarget
 import uniffi.po_mobile.SpaceInfo
 
 /** A revoked choice stays unresolved even if only one other organization remains. */
@@ -62,12 +64,20 @@ data class Computer(
     val entryFolder: String? = null,
     val organizationId: String? = null,
     val computeIssue: String? = null,
+    val target: MachineTarget? = null,
+    val agentAdmissions: Map<String, String> = emptyMap(),
+    val readAdmissions: Map<String, String> = emptyMap(),
 ) {
     companion object
-    val personal get() = id.startsWith("device:")
+    val personal get() = target?.let { it.kind == ComputerKind.DEVICE } ?: (kind == "device")
+    fun chatAdmission(folder: String?): String? = when (target?.kind) {
+        ComputerKind.CLOUD -> target.admission
+        ComputerKind.DEVICE -> agentAdmissions[folder]
+        null -> id // Bundled preview
+    }
     fun defaultFolder() = if (personal) folders.singleOrNull() else folders.firstOrNull()
     fun canSend(folder: String?) = !personal || (!paused && status.isUp && folder != null && folder in folders)
-    val isCloud get() = kind == "cloud"
+    val isCloud get() = target?.let { it.kind == ComputerKind.CLOUD } ?: (kind == "cloud")
     val statusText get() = when {
         paused -> "Access paused"
         computeIssue != null -> "${status.label} · $computeIssue"
@@ -138,7 +148,7 @@ data class Chat(
     val updated: Long? = null,
     /** Who started it, when a teammate did; visible to the computer's members. */
     val owner: String? = null, val shared: Boolean = false,
-    /** The Cloud session behind a chat started on this phone, once it exists. */
+    /** Server session, independent of the local key used for navigation. */
     val sessionId: String? = null,
     /** Opaque callback identity supplied by the current session. */
     val approvalId: String? = null, val needsAnswer: Boolean = false,
@@ -148,6 +158,9 @@ data class Chat(
     val error: String? = null,
     val serverMode: String? = null,
     val serverProject: ServerProject? = null,
+    val admission: String = c,
+    val historyOnly: Boolean = false,
+    val directoryOnly: Boolean = false,
 ) {
     companion object
     val activityTurn: Turn? get() = when (st) {

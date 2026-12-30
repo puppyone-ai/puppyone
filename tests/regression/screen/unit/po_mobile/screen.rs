@@ -116,7 +116,7 @@ fn open_requires_signed_in_account() {
     });
     let err = match open(
         &shared,
-        "comp-1".into(),
+        crate::MachineTarget::cloud("comp-1".into(), "old"),
         true,
         RecordingScreenEvents::new(),
         None,
@@ -489,7 +489,7 @@ fn no_decoder_cannot_make_a_personal_screen_use_a_cloud_ticket() {
     assert!(matches!(
         open(
             shared,
-            "device:registered".into(),
+            crate::MachineTarget::personal("registered", "old"),
             true,
             events.clone(),
             None
@@ -500,10 +500,13 @@ fn no_decoder_cannot_make_a_personal_screen_use_a_cloud_ticket() {
     flags.cloud_screen = false;
     flags.screen_relay = false;
     shared.deployment.set_fixture(flags);
-    for id in ["project", "device:registered"] {
+    for target in [
+        crate::MachineTarget::cloud("project".into(), "example"),
+        crate::MachineTarget::personal("registered", "example"),
+    ] {
         let result = open(
             shared,
-            id.into(),
+            target,
             true,
             events.clone(),
             Some(Arc::new(RecordingVideo(Mutex::default()))),

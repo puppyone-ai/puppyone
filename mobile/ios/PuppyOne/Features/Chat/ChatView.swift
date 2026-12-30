@@ -46,7 +46,7 @@ struct ChatView: View {
                         // Nothing to hang the error on: it stands where the chat would be.
                         StoppedLine(text: error, action: "Try Again") { store.chats(for: ch.id)?.reopenChat(ch.id) }
                             .padding(.horizontal, 20).padding(.top, 150)
-                    } else if ch.turns.isEmpty && store.syncsRemoteHistory && !ch.id.hasPrefix("new-")
+                    } else if ch.turns.isEmpty && store.syncsRemoteHistory && ch.sessionId != nil
                                 && !ch.historyLoaded {
                         Ring(size: 18).frame(maxWidth: .infinity).padding(.top, 180)
                     } else if ch.turns.isEmpty {
@@ -288,9 +288,6 @@ struct ChatView: View {
             } label: { Label("Show in Files", systemImage: "folder") }
             if c.isCloud {
                 Button { withAnimation(.spring(duration: 0.45)) { store.navigator.islandExpanded = true } } label: { Label("Show Screen", systemImage: "display") }
-            }
-            if !c.isPersonalComputer {
-                Button { UIPasteboard.general.string = "https://puppyone.ai/c/\(ch.id)" } label: { Label("Copy Link", systemImage: "link") }
             }
             if store.capabilities.chatEdits {
                 Divider()

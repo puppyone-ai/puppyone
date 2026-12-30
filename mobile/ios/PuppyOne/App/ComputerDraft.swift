@@ -74,14 +74,16 @@ extension AppStore {
     func reconcilePlaces(_ next: [Computer]) {
         for old in directory.computers {
             let computer = next.first { $0.id == old.id }
-            let replaced = old.isPersonalComputer && old.registration != computer?.registration
+            let replaced = old.target != computer?.target || old.registration != computer?.registration
             if old.isPersonalComputer && (replaced || computer?.status.isUp != true || computer?.paused == true) {
                 workspaces[old.id]?.chats.draft.picker.stop(clear: true)
                 workspaces[old.id]?.closeScreen()
             }
             let removed = computer == nil || replaced
-            let removedPaths = Set(old.folderLabels.keys).subtracting(computer?.folderLabels.keys.map { $0 } ?? [])
-            let removedGrants = Set(old.folders).subtracting(computer?.folders ?? [])
+            let expiredReads = old.readAdmissions.keys.filter { old.readAdmissions[$0] != computer?.readAdmissions[$0] }
+            let expiredAgents = old.agentAdmissions.keys.filter { old.agentAdmissions[$0] != computer?.agentAdmissions[$0] }
+            let removedPaths = Set(old.folderLabels.keys).subtracting(computer?.folderLabels.keys.map { $0 } ?? []).union(expiredReads)
+            let removedGrants = Set(old.folders).subtracting(computer?.folders ?? []).union(expiredAgents)
             guard removed || (old.isPersonalComputer && (!removedPaths.isEmpty || !removedGrants.isEmpty)) else { continue }
             let invalid = Set(directory.chats(on: old.id).filter { chat in
                 removed || chat.f.map(removedGrants.contains) == true
@@ -111,13 +113,8 @@ extension AppStore {
     /// The Host can deny one grant before the account catalog catches up.
     /// Invalidate only saved views from that grant, not drafts or other folders.
     func forgetDirectoryChats(on cid: String, folder: String) {
-        let ids = Set(directory.chats(on: cid).filter { $0.f == folder && $0.sessionId != nil }.map(\.id))
-        for id in ids {
-            workspaces[cid]?.chats.invalidate(id)
-            navigator.removeChatRoutes(id)
-        }
-        directory.removeChats { ids.contains($0.id) }
-        recomputePresence()
+        guard let computer = directory.computer(cid), computer.isPersonalComputer else { return }
+        applyDirectory(on: computer, rows: [], status: .denied, folder: folder)
     }
 
     func refreshPersonal() { (backend as? any PersonalHistory)?.refreshPersonal() }
@@ -134,24 +131,32 @@ extension AppStore {
         try Task.checkCancellation()
         guard let service = backend as? any PersonalHistory, signedIn, !signingOut, computer.isPersonalComputer,
               computer.canSend(in: folder), let live = directory.computer(computer.id),
-              live.registration == computer.registration, live.canSend(in: folder) else { throw ServiceUnavailable() }
+              let admission = computer.chatAdmission(in: folder),
+              live.target == computer.target, live.registration == computer.registration,
+              live.chatAdmission(in: folder) == admission, live.canSend(in: folder) else { throw ServiceUnavailable() }
         let chats = workspace(computer.id).chats
+        let request = chats.beginHistoryRead(folder)
+        defer { chats.endHistoryRead(request, folder: folder) }
         func currentGrant() -> Computer? {
             guard !Task.isCancelled, signedIn, !signingOut, let current = directory.computer(computer.id),
-                  current.registration == computer.registration, current.canSend(in: folder),
+                  chats.ownsHistoryRead(request, folder: folder),
+                  current.target == computer.target, current.registration == computer.registration,
+                  current.chatAdmission(in: folder) == admission, current.canSend(in: folder),
                   workspaces[computer.id]?.chats === chats else { return nil }
             return current
         }
         do {
             let page = try await service.personalHistory(computer: computer.id, folder: folder)
             guard let current = currentGrant() else { return }
-            chats.mergeHistory(page, on: current, folder: folder)
-        } catch let error as MobileError {
-            if case .DirectoryDenied = error, currentGrant() != nil {
+            applyDirectory(on: current, rows: page.rows + page.historyOnly,
+                           status: page.complete ? .complete : .partial, folder: folder,
+                           projects: page.projects, primaryCount: page.rows.count)
+        } catch {
+            guard currentGrant() != nil else { return }
+            if case MobileError.DirectoryDenied = error {
                 forgetDirectoryChats(on: computer.id, folder: folder)
             }
             throw error
         }
-        recomputePresence()
     }
 }

@@ -69,7 +69,7 @@ struct AgentPicker: View {
                 }
             }
         }
-        if let ch, ch.sessionId != nil || !ch.id.hasPrefix("new-") || !ch.turns.isEmpty {
+        if let ch, ch.sessionId != nil || !ch.turns.isEmpty {
             return all.filter(\.chosen)
         }
         return all

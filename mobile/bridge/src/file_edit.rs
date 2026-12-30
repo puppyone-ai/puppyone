@@ -140,7 +140,7 @@ impl Origin {
                 let shared = owner.upgrade().ok_or_else(stale)?;
                 if shared.broker.signed_in_binding().as_ref() != Some(account)
                     || !files::workspace_handle(&shared, id).is_some_and(|w| Arc::ptr_eq(&w, ws))
-                    || !shared.places().computers.iter().any(|c| c.id == *id)
+                    || !shared.places().computers.iter().any(|c| c.target.id == *id)
                 {
                     return Err(stale());
                 }
@@ -243,10 +243,6 @@ impl MobileFileEdit {
 
 #[uniffi::export]
 impl SharedFolder {
-    pub fn file_write_granted(&self) -> bool {
-        self.write_granted()
-    }
-
     pub async fn file_preview(
         self: Arc<Self>,
         path: String,

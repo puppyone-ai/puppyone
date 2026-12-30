@@ -17,6 +17,7 @@ mod account;
 mod agents;
 mod chat;
 mod creation;
+mod directory;
 mod files;
 mod file_edit;
 mod file_markup;
@@ -36,6 +37,10 @@ use po_client::cloud_access::{account as auth, account::Broker};
 
 pub use account::{AccountState, AccountInfo};
 pub use creation::{CreationIntent, CreationProblem, prepare_cloud_creation};
+pub use directory::{
+    DirectoryStatus, ListedSession, MachineTarget, SessionAnchor, SessionPlacement,
+    reconcile_chat_directory,
+};
 pub use agents::{
     AgentModelInfo, AgentStatusAction, AgentStatusInfo, AgentStatusTone, AgentsEvents,
     CliAgentInfo, ComputerAgentsInfo, MobileAgents, debug_demo_agents,
@@ -57,7 +62,7 @@ pub use personal::{
     MachineSnapshot, PersonalChatProject, PersonalComputerInfo, PersonalHistoryPage, PersonalIssue,
     SharedFolder, SharedFolderInfo,
 };
-pub use places::{ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
+pub use places::{CloudSessionPage, ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
 pub use screen::{
     DisplayChoice, LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize,
 };
@@ -260,14 +265,14 @@ impl Mobile {
         )).await
     }
     /// Loads (or reloads) the sessions on one computer.
-    pub fn load_sessions(&self, computer_id: String) {
-        places::load_sessions(&self.shared, computer_id);
+    pub fn load_sessions(&self, target: MachineTarget) {
+        places::load_sessions(&self.shared, target);
     }
     pub fn sessions_loading(&self, computer_id: String) -> bool {
         places::sessions_loading(&self.shared, &computer_id)
     }
-    pub fn sessions(&self, computer_id: String) -> Vec<SessionInfo> {
-        places::sessions(&self.shared, &computer_id)
+    pub fn session_page(&self, target: MachineTarget) -> Option<CloudSessionPage> {
+        places::session_page(&self.shared, &target)
     }
 
     // MARK: the cloud computers' own CLIs
@@ -286,14 +291,14 @@ impl Mobile {
     /// `CloudComputerSessionPort`).
     pub fn open_chat(
         &self,
-        computer_id: String,
+        target: MachineTarget,
         session_id: Option<String>,
         cli_id: Option<String>,
         model: Option<String>,
         effort: Option<String>,
         events: Arc<dyn ChatEvents>,
     ) -> Result<Arc<LiveChat>, MobileError> {
-        chat::open(&self.shared, computer_id, session_id, cli_id, model, effort, events)
+        chat::open(&self.shared, target, session_id, cli_id, model, effort, events)
     }
 
     // MARK: files and saved versions
@@ -340,12 +345,12 @@ impl Mobile {
     /// displays and Cloud Computers. Only a Cloud ticket can authorize raw frames.
     pub fn open_screen(
         &self,
-        computer_id: String,
+        target: MachineTarget,
         rgba: bool,
         events: Arc<dyn ScreenEvents>,
         output: Option<Arc<dyn VideoOutput>>,
     ) -> Result<Arc<LiveScreen>, MobileError> {
-        screen::open(&self.shared, computer_id, rgba, events, output)
+        screen::open(&self.shared, target, rgba, events, output)
     }
 }
 

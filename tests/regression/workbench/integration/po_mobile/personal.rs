@@ -53,7 +53,7 @@ fn personal_folder_is_scoped_to_the_login_and_does_not_implicitly_grant_agent_ac
     assert_eq!(computers.len(), 1);
     let grant = &computers[0].folders[0];
     assert_eq!(grant.id, FOLDER);
-    assert!(!grant.agent);
+    assert!(grant.agent_admission.is_none());
     assert!(grant.handle.clone().agent_feed(false).is_err());
     assert!(
         grant
@@ -166,7 +166,7 @@ fn personal_chat_reaches_the_granted_server_and_is_listed_by_that_folder() {
         .block_on(mobile.personal_computers())
         .unwrap();
     let grant = &computers[0].folders[0];
-    assert!(grant.agent);
+    assert!(grant.agent_admission.is_some());
     let feed = grant.handle.clone().agent_feed(false).unwrap();
     let catalog = runtime::get()
         .block_on(feed.next_agents())
@@ -309,8 +309,8 @@ fn phone_edits_the_granted_server_file_and_rechecks_write_independently_of_agent
     let rt = runtime::get();
     let computers = rt.block_on(mobile.personal_computers()).unwrap();
     let grant = &computers[0].folders[0];
-    assert!(!grant.agent);
-    assert!(grant.handle.file_write_granted());
+    assert!(grant.agent_admission.is_none());
+    assert!(grant.write_admission.is_some());
     let edit = || rt.block_on(grant.handle.clone().edit_file("note.md".into()));
     let a = edit().unwrap();
     let b = edit().unwrap();
@@ -332,6 +332,15 @@ fn phone_edits_the_granted_server_file_and_rechecks_write_independently_of_agent
     let preview = rt.block_on(grant.handle.clone().file_preview("note.md".into())).unwrap();
     assert!(preview.read_only_reason.is_some());
     assert!(rt.block_on(open.handle.save(open.text, "wrong".into())).is_err());
+
+    // Read access was continuous. A later re-grant of Write can only be
+    // exercised by a newly issued handle, even at the same revision.
+    let refreshed = rt.block_on(mobile.personal_computers()).unwrap();
+    let fresh = &refreshed[0].folders[0];
+    assert_eq!(fresh.read_admission, grant.read_admission);
+    assert_ne!(fresh.write_admission, grant.write_admission);
+    assert!(edit().is_err());
+    assert!(rt.block_on(fresh.handle.clone().edit_file("note.md".into())).is_ok());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "# Title\r\n- [x] test\r\n");
 }
 

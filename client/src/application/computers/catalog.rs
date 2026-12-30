@@ -218,6 +218,15 @@ impl Device {
 }
 
 impl Folder {
+    /// A label is presentation only. A different revision or capability set
+    /// requires a fresh handle even when the stable folder id is unchanged.
+    pub(super) fn same_grant(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.revision == other.revision
+            && self.access() == other.access()
+            && self.is_home == other.is_home
+    }
+
     pub fn access(&self) -> po_contracts::server::access::FolderAccess {
         po_contracts::server::access::FolderAccess::from_grants(&self.capabilities)
     }

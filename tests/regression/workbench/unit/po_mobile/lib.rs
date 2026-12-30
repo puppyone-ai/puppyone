@@ -10,6 +10,15 @@ use std::collections::HashMap;
 use std::sync::{Condvar, OnceLock};
 use std::time::{Duration, Instant};
 
+fn cloud_target(mobile: &Mobile, id: &str) -> MachineTarget {
+    mobile.computers().into_iter().find(|row| row.target.id == id)
+        .expect("admitted project").target
+}
+
+fn sessions(mobile: &Mobile, id: &str) -> Vec<SessionInfo> {
+    mobile.session_page(cloud_target(mobile, id)).map(|p| p.rows).unwrap_or_default()
+}
+
 #[test]
 fn only_a_fresh_unambiguous_server_draft_takes_a_default() {
     use po_contracts::agent::contract::session_port::{
@@ -224,7 +233,7 @@ fn install_secure_store_and_mobile_new_validate_config_and_initialize_cleanly() 
     assert_eq!(mobile.load_state(), LoadState::Idle);
     assert!(mobile.spaces().is_empty());
     assert!(mobile.computers().is_empty());
-    assert!(mobile.sessions("comp-1".into()).is_empty());
+    assert!(mobile.session_page(MachineTarget::cloud("comp-1".into(), "stale")).is_none());
     assert_eq!(mobile.files_state("comp-1".into()), FilesState::Closed);
 
     // Agents handle attaches cleanly via Mobile::agents.
@@ -310,7 +319,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     assert!(
         out_mobile
             .open_chat(
-                "p1".into(),
+                MachineTarget::cloud("p1".into(), "expired"),
                 None,
                 None,
                 None,
@@ -321,7 +330,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     );
     assert!(
         out_mobile
-            .open_screen("p1".into(), true, Arc::new(NoopScreenEvents), None)
+            .open_screen(MachineTarget::cloud("p1".into(), "expired"), true, Arc::new(NoopScreenEvents), None)
             .is_err()
     );
     out_mobile.open_files("p1".into(), false);
@@ -426,7 +435,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     assert_eq!(mobile.spaces().len(), 1);
     assert_eq!(mobile.spaces()[0].id, "org-personal");
     assert_eq!(mobile.computers().len(), 1);
-    assert_eq!(mobile.computers()[0].id, "proj-existing");
+    assert_eq!(mobile.computers()[0].target.id, "proj-existing");
 
     let created_id = runtime::get()
         .block_on(mobile.create_computer(
@@ -437,7 +446,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
         ))
         .expect("create_computer");
     assert_eq!(created_id, "proj-created");
-    assert!(mobile.computers().iter().any(|c| c.id == "proj-created"));
+    assert!(mobile.computers().iter().any(|c| c.target.id == "proj-created"));
 
     let list = runtime::get()
         .block_on(mobile.versions("proj-existing".into(), false))
@@ -452,7 +461,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     // open_chat and open_screen succeed for a signed-in account.
     let live_chat = mobile
         .open_chat(
-            "proj-existing".into(),
+            cloud_target(&mobile, "proj-existing"),
             None,
             None,
             None,
@@ -471,7 +480,7 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
 
     let live_screen = mobile
         .open_screen(
-            "proj-existing".into(),
+            cloud_target(&mobile, "proj-existing"),
             true,
             Arc::new(NoopScreenEvents),
             None,
@@ -553,7 +562,7 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
 
     let draft = mobile
         .open_chat(
-            "proj-1".into(),
+            cloud_target(&mobile, "proj-1"),
             None,
             None,
             None,
@@ -566,7 +575,8 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     assert!(draft.choose(None, None, None));
     // Revocation must invalidate the open handle, including after a new list
     // admits the same id. A fresh handle can choose its own provider.
-    let stale = mobile.open_chat("proj-1".into(), None, None, None, None, Arc::new(NoopChatEvents)).unwrap();
+    let previous = cloud_target(&mobile, "proj-1");
+    let stale = mobile.open_chat(previous.clone(), None, None, None, None, Arc::new(NoopChatEvents)).unwrap();
     crate::places::clear(&mobile.shared);
     assert!(stale.send("stale".into()).is_err());
     assert!(!stale.choose(None, None, None));
@@ -578,12 +588,15 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     }));
     assert!(!stale.choose(Some("codex".into()), None, None));
     assert!(stale.send("do not resume".into()).is_err());
+    assert_ne!(previous, cloud_target(&mobile, "proj-1"));
+    assert!(mobile.open_chat(previous.clone(), None, None, None, None, Arc::new(NoopChatEvents)).is_err());
+    assert!(mobile.session_page(previous).is_none());
     draft.leave();
     assert!(!draft.choose(Some("codex".into()), None, None));
     assert!(draft.send("closed".into()).is_err());
     let pinned = mobile
         .open_chat(
-            "proj-1".into(),
+            cloud_target(&mobile, "proj-1"),
             Some("sess-older".into()),
             Some("codex".into()),
             None,
@@ -593,12 +606,12 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
         .unwrap();
     assert!(!pinned.choose(None, None, None));
     pinned.leave();
-    mobile.load_sessions("proj-1".into());
+    mobile.load_sessions(cloud_target(&mobile, "proj-1"));
     assert!(events.wait_until(Duration::from_secs(10), |_| {
-        mobile.sessions("proj-1".into()).len() == 2
+        sessions(&mobile, "proj-1").len() == 2
     }));
     assert_eq!(mobile.computers()[0].compute, ComputeStatus::Asleep);
-    let rows = mobile.sessions("proj-1".into());
+    let rows = sessions(&mobile, "proj-1");
     assert_eq!(rows[0].id, "sess-newer");
     assert_eq!(rows[0].activity, Some(SessionActivity::NeedsReview));
     assert_eq!(rows[1].activity, None);
@@ -609,20 +622,21 @@ fn mobile_load_sessions_and_sessions_expose_server_chats_sorted_newest_first() {
     }).count();
     assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 2));
     // A failed refresh ends the tile's progress without discarding the cached rows.
-    mobile.load_sessions("proj-1".into());
+    mobile.load_sessions(cloud_target(&mobile, "proj-1"));
     assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 4));
     assert!(!mobile.sessions_loading("proj-1".into()));
-    assert_eq!(mobile.sessions("proj-1".into()).len(), 2);
-    mobile.load_sessions("proj-1".into());
+    assert_eq!(sessions(&mobile, "proj-1").len(), 2);
+    mobile.load_sessions(cloud_target(&mobile, "proj-1"));
     assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 6));
-    assert!(mobile.sessions("proj-1".into()).is_empty(), "a refusal withdraws the old rows");
-    mobile.load_sessions("proj-1".into());
+    assert!(sessions(&mobile, "proj-1").is_empty(), "a refusal withdraws the old rows");
+    assert_eq!(mobile.session_page(cloud_target(&mobile, "proj-1")).unwrap().status, DirectoryStatus::Denied);
+    mobile.load_sessions(cloud_target(&mobile, "proj-1"));
     assert!(events.wait_until(Duration::from_secs(5), |changes| transitions(changes) == 8));
-    assert_eq!(mobile.sessions("proj-1".into()).len(), 2);
-    mobile.load_sessions("proj-1".into());
+    assert_eq!(sessions(&mobile, "proj-1").len(), 2);
+    mobile.load_sessions(cloud_target(&mobile, "proj-1"));
     assert!(
         events.wait_until(Duration::from_secs(5), |_| {
-            mobile.sessions("proj-1".into()).is_empty()
+            sessions(&mobile, "proj-1").is_empty()
         }),
         "a refresh must observe remote deletion even while asleep"
     );

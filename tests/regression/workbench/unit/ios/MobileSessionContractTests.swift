@@ -12,7 +12,7 @@ struct MobileSessionContractTests {
     @Test func coldDirectoryHintsCanAttractAttentionButNeverAuthorize() throws {
         let store = AppStore.sample()
         store.backendDidUpdateSessions(computerId: "todo", sessions: [row(.needsReview), row(.needsReview)])
-        let chat = try #require(store.directory.chat("remote"))
+        let chat = try #require(store.directory.chats(on: "todo").first { $0.sessionId == "remote" })
         #expect(store.directory.presence["todo"]?.tone == .need)
         #expect(store.asks.contains { $0 === chat })
         #expect(!store.canDecide(chat.id))
@@ -23,6 +23,64 @@ struct MobileSessionContractTests {
         store.backendDidUpdateSessions(computerId: "todo", sessions: [row(nil)])
         #expect(chat.st == .done)
         #expect(!store.asks.contains { $0 === chat })
+    }
+
+    @Test func overlappingServerIDsAreScopedAndRevocationRemovesEvenAnOpenRoute() throws {
+        let store = AppStore.sample()
+        var second = row(nil)
+        second.computerId = "second"
+        var copy = try #require(store.directory.computer("todo"))
+        copy.id = second.computerId
+        store.directory.computers.append(copy)
+        store.backendDidUpdateSessions(computerId: "todo", sessions: [row(nil)])
+        store.backendDidUpdateSessions(computerId: copy.id, sessions: [second])
+        let one = try #require(store.directory.chats(on: "todo").first { $0.sessionId == "remote" })
+        let two = try #require(store.directory.chats(on: copy.id).first { $0.sessionId == "remote" })
+        #expect(one.id != two.id)
+        #expect(one.id != "remote")
+        one.replyDraft = "My reply"
+        store.backendDidUpdateSessions(computerId: "todo", sessions: [], status: .partial)
+        #expect(store.directory.chat(one.id) === one)
+        store.backendDidUpdateSessions(computerId: "todo", sessions: [], status: .complete)
+        #expect(store.directory.chat(one.id)?.replyDraft == "My reply")
+        store.navigator.path = [.computer("todo"), .chat(one.id)]
+        store.backendDidUpdateSessions(computerId: "todo", sessions: [], status: .denied)
+        #expect(store.directory.chat(one.id) == nil)
+        #expect(store.navigator.path == [.computer("todo")])
+        #expect(store.directory.chat(two.id) === two)
+    }
+
+    @Test func replacementWithIdenticalDisplayValuesStillRetiresTheOldWorkspace() throws {
+        let store = AppStore.sample()
+        var computer = try #require(store.directory.computer("todo"))
+        computer.target = MachineTarget(id: computer.id, kind: .cloud, admission: "first")
+        store.backendDidUpdateComputers([computer], spaces: [], loadState: .ready)
+        store.backendDidUpdateSessions(computerId: computer.id, sessions: [row(nil)])
+        let old = try #require(store.directory.chats(on: computer.id).first)
+        let before = store.workspace(computer.id)
+        store.navigator.path = [.computer(computer.id), .chat(old.id)]
+        computer.target = MachineTarget(id: computer.id, kind: .cloud, admission: "second")
+        store.backendDidUpdateComputers([computer], spaces: [], loadState: .ready)
+        store.backendDidUpdateSessions(computerId: computer.id, sessions: [row(nil)])
+        let new = try #require(store.directory.chats(on: computer.id).first)
+        #expect(store.workspace(computer.id) !== before)
+        #expect(store.directory.chat(old.id) == nil)
+        #expect(old.id != new.id)
+        #expect(new.admission == "second")
+        #expect(store.navigator.path.isEmpty)
+    }
+
+    @Test func aLateReadCannotReplaceAnotherFolderOrNewerRequest() {
+        let chats = AppStore.sample().workspace("todo").chats
+        let first = chats.beginHistoryRead("a")
+        let other = chats.beginHistoryRead("b")
+        let second = chats.beginHistoryRead("a")
+        chats.endHistoryRead(first, folder: "a")
+        #expect(!chats.ownsHistoryRead(first, folder: "a"))
+        #expect(chats.ownsHistoryRead(second, folder: "a"))
+        #expect(chats.ownsHistoryRead(other, folder: "b"))
+        chats.shutdown()
+        #expect(!chats.ownsHistoryRead(second, folder: "a"))
     }
 
     @Test func directoryDoesNotClobberAnOpenApproval() {
@@ -79,6 +137,23 @@ struct MobileSessionContractTests {
         #expect(!ScreenStatus(feed.state).live)
         store.toggleInput("bondi")
         #expect(!store.inputEnabled("bondi"))
+    }
+
+    @Test func retiredScreenCannotRegainInputOrLeakAKeyboardDraft() {
+        let store = AppStore.sample()
+        let workspace = store.workspace("todo")
+        let previous = workspace.ensureScreen()
+        previous.enableInput(remote: false)
+        previous.keyboardDraft = "pending"
+        workspace.closeScreen()
+        let replacement = workspace.ensureScreen()
+        previous.detach()
+        previous.enableInput(remote: false)
+        #expect(previous !== replacement)
+        #expect(!previous.inputEnabled)
+        #expect(previous.keyboardDraft.isEmpty)
+        #expect(previous.poster == nil)
+        #expect(store.screenFeed("todo") === replacement)
     }
 
     @Test func remoteInputIsIsolatedAndRevocationReleasesDrag() {
@@ -167,7 +242,8 @@ struct MobileSessionContractTests {
 
     @Test func personalScreenWithoutFoldersIsVisibleButDoesNotGrantChatOrFiles() throws {
         let personal = PersonalDirectory()
-        let device = PersonalComputerInfo(id: "device:1", registration: "reg", entryFolder: nil, name: "Work", online: true, paused: false,
+        let device = PersonalComputerInfo(target: MachineTarget(id: "1", kind: .device, admission: "grant"),
+                                          registration: "reg", entryFolder: nil, name: "Work", online: true, paused: false,
                                           platform: "windows", lastSeenAt: nil, folders: [])
         personal.apply(MachineSnapshot(cloud: [], personal: [device], personalIssue: nil, personalLoaded: true))
         let c = try #require(personal.computers.first)
@@ -179,9 +255,33 @@ struct MobileSessionContractTests {
         #expect(throws: MobileError.self) { try personal.folder(c.id, nil) }
     }
 
+    @Test func losingAgentAccessLeavesIndependentFileNavigationIntact() {
+        let store = AppStore.sample()
+        var computer = Computer(id: "opaque", name: "Work", shape: "macbook", color: "#000000", kind: "device",
+                                status: .online, folders: ["folder"])
+        computer.target = MachineTarget(id: computer.id, kind: .device, admission: "device")
+        computer.readAdmissions = ["folder": "read"]
+        computer.writeAdmissions = ["folder": "write"]
+        computer.agentAdmissions = ["folder": "agent"]
+        computer.folderLabels = ["folder": "Shared"]
+        store.directory.computers = [computer]
+        let id = store.newChat(on: computer.id, folder: "folder", agent: .codex, model: nil, text: "")
+        #expect(store.directory.chat(id)?.admission == "agent")
+        let route = Route.file(computer.id, ["folder", "note.md"])
+        store.navigator.path = [.computer(computer.id), route]
+        computer.folders = []
+        computer.agentAdmissions = [:]
+        store.backendDidUpdateComputers([computer], spaces: [], loadState: .ready)
+        #expect(store.directory.chat(id) == nil)
+        #expect(store.navigator.path.last == route)
+        computer.readAdmissions = ["folder": "renewed-read"]
+        store.backendDidUpdateComputers([computer], spaces: [], loadState: .ready)
+        #expect(store.navigator.path.last == .computer(computer.id))
+    }
+
     @Test func revokingAPathDoesNotRemoveAnOnlineScreenOrRedirectADraft() {
         let store = AppStore.sample()
-        var c = Computer(id: "device:1", name: "Work", shape: "macbook", color: "#000000", kind: "local",
+        var c = Computer(id: "device:1", name: "Work", shape: "macbook", color: "#000000", kind: "device",
                          status: .online, folders: ["first"])
         c.folderLabels = ["first": "Notes"]
         store.directory.computers = [c]
@@ -215,7 +315,7 @@ struct MobileSessionContractTests {
     }
 
     @Test func anExplicitGrantNeverFallsBackToAnotherFolder() {
-        var computer = Computer(id: "device:1", name: "Own", shape: "macbook", color: "#000000", kind: "local",
+        var computer = Computer(id: "device:1", name: "Own", shape: "macbook", color: "#000000", kind: "device",
                                 status: .online, folders: ["A", "B"])
         #expect(computer.validFolder(nil) == nil)
         #expect(computer.canSend(in: "A"))

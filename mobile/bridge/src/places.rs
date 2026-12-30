@@ -12,7 +12,7 @@ use po_client::application::computers::cloud::{
 use po_client::cloud_access::account::{Cancellation, model::Binding};
 use po_client::cloud_access::{organizations, projects};
 
-use crate::{Change, CreationProblem, Shared};
+use crate::{Change, CreationProblem, DirectoryStatus, MachineTarget, Shared};
 
 #[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
 pub enum ComputerKind {
@@ -39,9 +39,8 @@ pub enum ComputeStatus {
 pub struct ComputerInfo {
     pub compute: ComputeStatus,
     pub compute_issue: Option<String>,
-    pub id: String,
+    pub target: MachineTarget,
     pub name: String,
-    pub kind: ComputerKind,
     /// One of the 12 retro silhouettes (`imacg3`, `nextcube`, …).
     pub shape: String,
     /// `#RRGGBB` from the quiet palette.
@@ -109,9 +108,15 @@ pub enum LoadState {
     Failed { message: String },
 }
 
+#[derive(uniffi::Record, Clone)]
+pub struct CloudSessionPage {
+    pub rows: Vec<SessionInfo>,
+    pub status: DirectoryStatus,
+}
+
 #[derive(Default)]
 struct SessionDirectory {
-    rows: Vec<SessionInfo>,
+    page: Option<CloudSessionPage>,
     loading: bool,
     again: bool,
 }
@@ -172,6 +177,17 @@ impl State {
 }
 
 impl Shared {
+    /// A navigation address alone never reopens a retired project.
+    pub(crate) fn selected_project(&self, login: &Binding, target: &MachineTarget) -> Option<Cancellation> {
+        let p = self.places();
+        if target.kind != ComputerKind::Cloud || !self.directories().cloud() || !p.belongs_to(login)
+            || !p.computers.iter().any(|c| &c.target == target)
+        {
+            return None;
+        }
+        p.cloud.admitted_lease(&target.id, &target.admission)
+    }
+
     /// Bind each live operation to both a login and one admission of a project.
     pub(crate) fn project_lease_for(&self, binding: &Binding, id: &str) -> Option<Cancellation> {
         let mut p = self.places();
@@ -282,18 +298,18 @@ impl State {
 
     fn reconcile(&mut self, created: Option<&str>) -> Vec<String> {
         self.spaces = spaces_from_organizations(self.cloud.organizations(), self.cloud.creation_available());
-        let mut computers = build_computers(self.cloud.rows());
+        let mut computers = build_computers(self.cloud.rows(), &mut self.cloud);
         for computer in &mut computers {
-            if let Some(old) = self.computers.iter().find(|c| c.id == computer.id) {
+            if let Some(old) = self.computers.iter().find(|c| c.target == computer.target) {
                 computer.compute = old.compute;
                 computer.compute_issue = old.compute_issue.clone();
-            } else if created == Some(&computer.id) {
+            } else if created == Some(&computer.target.id) {
                 computer.compute = ComputeStatus::NotCreated;
             }
         }
         let removed = self.computers.iter()
-            .filter(|computer| self.cloud.excludes(&computer.id))
-            .map(|computer| computer.id.clone()).collect();
+            .filter(|computer| self.cloud.excludes(&computer.target.id))
+            .map(|computer| computer.target.id.clone()).collect();
         self.sessions.retain(|id, _| !self.cloud.excludes(id));
         self.peers.retain_projects(|id| !self.cloud.excludes(id));
         self.computers = computers;
@@ -301,14 +317,14 @@ impl State {
     }
 }
 
-fn build_computers(rows: Vec<Row>) -> Vec<ComputerInfo> {
+fn build_computers(rows: Vec<Row>, directory: &mut CloudDirectory) -> Vec<ComputerInfo> {
     rows.into_iter()
-        .map(
+        .filter_map(
             |Row {
                  identity,
                  organization,
                  entry,
-             }| ComputerInfo {
+             }| Some(ComputerInfo {
                 shape: identity.shape.id().to_owned(),
                 color: projects::format_hex_color(identity.color),
                 space_id: entry.org,
@@ -318,10 +334,9 @@ fn build_computers(rows: Vec<Row>) -> Vec<ComputerInfo> {
                 compute_issue: None,
                 can_rename: entry.can_rename,
                 can_delete: entry.can_delete,
-                kind: ComputerKind::Cloud,
-                id: entry.id,
+                target: MachineTarget::cloud(entry.id.clone(), directory.admission(&entry.id)?),
                 name: entry.name,
-            },
+            }),
         )
         .collect()
 }
@@ -366,10 +381,10 @@ pub(crate) fn create_computer(
 
 /// Directory reconciliation never probes CLIs or opens a Server. A burst of
 /// refreshes during a read requires exactly one subsequent read.
-pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
-    if computer_id.starts_with("device:") { return; }
+pub(crate) fn load_sessions(shared: &Arc<Shared>, target: MachineTarget) {
     let Some(account) = binding(shared) else { return };
-    let Some(lifetime) = shared.project_lease_for(&account, &computer_id) else { return };
+    let Some(lifetime) = shared.selected_project(&account, &target) else { return };
+    let computer_id = target.id;
     let Some(access) = shared.agents.current_access(Some(&computer_id)) else { return };
     {
         let mut p = shared.places();
@@ -401,21 +416,32 @@ pub(crate) fn load_sessions(shared: &Arc<Shared>, computer_id: String) {
             (!matches!(status, Presence::Failed) && compute != ComputeStatus::Running)
                 .then(|| po_platform::localization::t(status.label_key()).to_owned())
         });
-        let result = listing.rows.map(|records| records.into_iter().filter_map(|record| {
-            let mut row = server_session_info(&computer_id, &session_record_to_summary(&record))?;
-            row.activity = activity(record.last_state.as_deref());
-            Some(row)
-        }).collect());
+        let result = listing.rows.map(|records| {
+            let count = records.len();
+            let rows: Vec<_> = records.into_iter().filter_map(|record| {
+                let mut row = server_session_info(&computer_id, &session_record_to_summary(&record))?;
+                row.activity = activity(record.last_state.as_deref());
+                Some(row)
+            }).collect();
+            let status = if listing.denied {
+                DirectoryStatus::Denied
+            } else if rows.len() < count {
+                DirectoryStatus::Partial
+            } else {
+                DirectoryStatus::Complete
+            };
+            CloudSessionPage { rows, status }
+        });
         let mut p = s.places();
         if !p.belongs_to(&account) || lifetime.is_cancelled() { return; }
         let Some(slot) = p.sessions.get_mut(&computer_id) else { return };
         // Never replace a good directory with an incomplete page or a network error.
         let publish = result.is_some();
-        if let Some(rows) = result { slot.rows = rows; }
+        if let Some(page) = result { slot.page = Some(page); }
         let again = std::mem::take(&mut slot.again);
         slot.loading = again;
         let routes_changed = listing.registration.is_some_and(|id| p.peers.link(&computer_id, id));
-        let changed = p.computers.iter_mut().find(|c| c.id == computer_id).is_some_and(|c| {
+        let changed = p.computers.iter_mut().find(|c| c.target.id == computer_id).is_some_and(|c| {
             let changed = c.compute != compute || c.compute_issue != issue;
             c.compute = compute;
             c.compute_issue = issue;
@@ -435,9 +461,12 @@ pub(crate) fn sessions_loading(shared: &Shared, computer_id: &str) -> bool {
     shared.places().sessions.get(computer_id).is_some_and(|slot| slot.loading)
 }
 
-pub(crate) fn sessions(shared: &Shared, computer_id: &str) -> Vec<SessionInfo> {
-    shared.places().sessions.get(computer_id)
-        .map(|slot| slot.rows.clone()).unwrap_or_default()
+pub(crate) fn session_page(shared: &Shared, target: &MachineTarget) -> Option<CloudSessionPage> {
+    let p = shared.places();
+    if !shared.directories().cloud() || !p.computers.iter().any(|c| &c.target == target) {
+        return None;
+    }
+    p.sessions.get(&target.id)?.page.clone()
 }
 
 /// A chat kept by the cloud computer's Server (built-in PuppyOne Agent or CLI).

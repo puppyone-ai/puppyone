@@ -128,7 +128,7 @@ protocol BackendSink: AnyObject {
     func backendDidUpdateAccount(_ account: AccountInfo, signedIn: Bool)
     func backendDidOpenSignInURL(_ url: URL?)
     func backendDidUpdateComputers(_ computers: [Computer], spaces: [SpaceInfo], loadState: LoadState)
-    func backendDidUpdateSessions(computerId: String, sessions: [SessionInfo])
+    func backendDidUpdateSessions(computerId: String, sessions: [SessionInfo], status: DirectoryStatus)
     func backendDidUpdateFilesState(computerId: String, state: FilesState)
     func backendDidChangeChat(_ chatId: String, immediate: Bool)
     func backendDidUpdateAgents(computerId: String, info: ComputerAgentsInfo, copiedCode: String?)
@@ -189,7 +189,7 @@ protocol FileBrowser: AnyObject {
 /// Live RFB screen streams (implemented by `CoreBackend`).
 @MainActor
 protocol ScreenService: AnyObject {
-    func openScreen(computerId: String, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen?
+    func openScreen(target: MachineTarget, rgba: Bool, events: any ScreenEvents) throws -> LiveScreen?
 }
 
 /// Personal BYO CLI discovery, model selection, and device-code sign-in (implemented by `CoreBackend`).

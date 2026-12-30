@@ -11,7 +11,7 @@ extension CoreBackend {
 
     func preview(computerId: String, path: [String]) async throws -> MobileFilePreview {
         guard let core else { throw MobileError.Configuration }
-        if computerId.hasPrefix("device:") {
+        if try target(for: computerId).kind == .device {
             let folder = try personal.folder(computerId, path.first)
             return try await folder.filePreview(path: path.dropFirst().joined(separator: "/"))
         }
@@ -20,7 +20,7 @@ extension CoreBackend {
 
     func watchFile(computerId: String, path: [String]) async throws -> any FileWatch {
         guard let core else { throw MobileError.Configuration }
-        if computerId.hasPrefix("device:") {
+        if try target(for: computerId).kind == .device {
             let folder = try personal.folder(computerId, path.first)
             return try await folder.watchFile(path: path.dropFirst().joined(separator: "/"))
         }
@@ -30,7 +30,7 @@ extension CoreBackend {
     func edit(computerId: String, path: [String]) async throws -> FileWriter {
         guard let core else { throw MobileError.Configuration }
         let opened: OpenFileEdit
-        if computerId.hasPrefix("device:") {
+        if try target(for: computerId).kind == .device {
             let folder = try personal.folder(computerId, path.first)
             opened = try await folder.editFile(path: path.dropFirst().joined(separator: "/"))
         } else {

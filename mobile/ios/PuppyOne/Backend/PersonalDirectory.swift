@@ -11,10 +11,16 @@ final class PersonalDirectory {
     var computers: [Computer] {
         devices.map { device in
             let shape = ["windows", "win32"].contains(device.platform) ? "thinkpad" : "macbook"
-            var computer = Computer(id: device.id, name: device.name, shape: shape, color: "#667780",
-                                    kind: "local", status: device.online ? .online : .offline,
+            var computer = Computer(id: device.target.id, name: device.name, shape: shape, color: "#667780",
+                                    kind: "device", status: device.online ? .online : .offline,
                                     hw: device.platform, seen: device.lastSeenAt.flatMap(Chat.parseDate).map(Chat.compactTime),
-                                    folders: device.folders.filter(\.agent).map(\.id))
+                                    folders: device.folders.filter { $0.agentAdmission != nil }.map(\.id))
+            computer.target = device.target
+            for folder in device.folders {
+                computer.readAdmissions[folder.id] = folder.readAdmission
+                computer.writeAdmissions[folder.id] = folder.writeAdmission
+                computer.agentAdmissions[folder.id] = folder.agentAdmission
+            }
             computer.paused = device.paused
             computer.registration = device.registration
             computer.entryFolder = device.entryFolder
@@ -28,9 +34,9 @@ final class PersonalDirectory {
         var write = Set<String>()
         for device in devices {
             for folder in device.folders {
-                let key = FileIdentity.volume(device.id, registration: device.registration, folder: folder.id)
+                let key = FileIdentity.volume(device.target.id, registration: device.registration, folder: folder.id)
                 read.insert(key)
-                if folder.handle.fileWriteGranted() { write.insert(key) }
+                if folder.writeAdmission != nil { write.insert(key) }
             }
         }
         return (read, write)
@@ -40,9 +46,10 @@ final class PersonalDirectory {
         devices = []
     }
 
-    func folder(_ cid: String, _ id: String?, agent: Bool = false) throws -> SharedFolder {
-        guard let device = devices.first(where: { $0.id == cid && $0.online }),
-              let grant = device.folders.first(where: { $0.id == id }), !agent || grant.agent else {
+    func folder(_ cid: String, _ id: String?, agent: Bool = false, admission: String? = nil) throws -> SharedFolder {
+        guard let device = devices.first(where: { $0.target.id == cid && $0.online }),
+              let grant = device.folders.first(where: { $0.id == id }), !agent || grant.agentAdmission != nil,
+              admission == nil || (agent ? grant.agentAdmission : grant.readAdmission) == admission else {
             throw MobileError.Failed(reason: "This folder is no longer available. Choose a shared folder.")
         }
         return grant.handle
@@ -53,7 +60,7 @@ final class PersonalDirectory {
         if let first = parts.first {
             return try await folder(cid, first).listFiles(path: parts.dropFirst().joined(separator: "/"))
         }
-        guard let device = devices.first(where: { $0.id == cid && $0.online }) else {
+        guard let device = devices.first(where: { $0.target.id == cid && $0.online }) else {
             throw MobileError.Failed(reason: "The computer is offline.")
         }
         return device.folders.map { grant in
