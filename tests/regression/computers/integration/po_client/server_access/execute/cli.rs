@@ -7,7 +7,7 @@ async fn direct_execute_is_rejected_even_for_the_selected_alias() {
     let cloud = fake(root.path().to_owned());
     let servers = ServerConnections::new(cloud.clone());
     let device = servers.catalog().await.unwrap().remove(0);
-    let target = Target::resolve(&device, FOLDER).unwrap();
+    let target = Target::apps(&device).unwrap();
     let lease = Lease::open(servers, target, "CNM".into()).await.unwrap();
     let dir = Path::new(&lease.reference.endpoint).to_owned();
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -57,13 +57,9 @@ async fn stalled_request_does_not_block_a_second_caller_and_both_end_with_the_tu
     let root = tempfile::tempdir().unwrap();
     let servers = ServerConnections::new(fake(root.path().to_owned()));
     let device = servers.catalog().await.unwrap().remove(0);
-    let lease = Lease::open(
-        servers,
-        Target::resolve(&device, FOLDER).unwrap(),
-        "Mac".into(),
-    )
-    .await
-    .unwrap();
+    let lease = Lease::open(servers, Target::apps(&device).unwrap(), "Mac".into())
+        .await
+        .unwrap();
     let dir = Path::new(&lease.reference.endpoint);
     let mut stalled = local_ipc::connect(&lease.endpoint).await.unwrap();
     let mut out = Vec::new();
@@ -91,19 +87,9 @@ async fn a_project_selection_cannot_turn_into_apps_access() {
     let cloud = fake(root.path().to_owned());
     let servers = ServerConnections::new(cloud.clone());
     let device = servers.catalog().await.unwrap().remove(0);
-    let lease = Lease::open(
-        servers,
-        Target::resolve(&device, FOLDER).unwrap(),
-        "Mac".into(),
-    )
-    .await
-    .unwrap();
-    let args = ["apps", "Mac"].map(str::to_owned);
-    let dir = Path::new(&lease.reference.endpoint);
-    assert_eq!(
-        invoke(dir, &args, &mut vec![], &mut vec![]).await.unwrap(),
-        125
-    );
+    let old = Target::resolve(&device, FOLDER).unwrap();
+    let result = Lease::open(servers, old, "Mac".into()).await;
+    assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::PermissionDenied));
     assert!(cloud.tunnels.lock().unwrap().is_empty());
 }
 
@@ -115,7 +101,7 @@ async fn removing_a_computer_before_dispatch_prevents_a_tunnel() {
     let device = servers.catalog().await.unwrap().remove(0);
     let lease = Lease::open_checked(
         servers,
-        CommandAccess::Folder(Target::apps(&device).unwrap()),
+        Target::apps(&device).unwrap(),
         "CNM".into(),
         Some(Arc::new(|| Box::pin(async { false }))),
     )
@@ -136,13 +122,8 @@ async fn chat_cli_lists_only_live_selections_and_never_borrows_another_chats_lea
     let cloud = fake(root.path().to_owned());
     let servers = ServerConnections::new(cloud.clone());
     let device = servers.catalog().await.unwrap().remove(0);
-    let lease = |name: &str| {
-        Lease::open(
-            servers.clone(),
-            Target::resolve(&device, FOLDER).unwrap(),
-            name.into(),
-        )
-    };
+    let lease =
+        |name: &str| Lease::open(servers.clone(), Target::apps(&device).unwrap(), name.into());
     let first = lease("CNM").await.unwrap();
     let second = lease("Ding").await.unwrap();
     let a = ChatSession::new().unwrap();
@@ -180,8 +161,16 @@ async fn chat_cli_lists_only_live_selections_and_never_borrows_another_chats_lea
     assert!(load(&a).list().await.unwrap().is_empty());
     assert_eq!(load(&b).list().await.unwrap().len(), 1);
     assert!(cloud.tunnels.lock().unwrap().is_empty());
+    // The destination lacks Apps. Never fall back to a human service.
     assert!(load(&b).apps("Ding").await.is_err());
-    assert!(cloud.tunnels.lock().unwrap().is_empty());
+    assert!(
+        cloud
+            .tunnels
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|url| url.ends_with("/apps"))
+    );
 }
 
 #[test]
