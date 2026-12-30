@@ -897,6 +897,8 @@ fn a_confirmed_phone_survives_relaunch_without_a_preview_until_disconnected(
     use crate::features::settings::{Preferences, PreferencesStore};
     let dir = tempfile::tempdir().unwrap();
     let mut saved = Preferences::default();
+    // Exercise the single-computer drawer across all three launches.
+    saved.experimental.sidebar_computers = false;
     saved.experimental.iphone_mirroring = true;
     saved.workspace_view = WorkspaceView::Agent;
     saved.locale = "en".into();

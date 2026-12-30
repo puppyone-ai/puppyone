@@ -1,6 +1,6 @@
 //! Exercise the independent Appearance switches for sidebar layout and session icons.
 use super::*;
-use crate::features::settings::{LeftSidebarLayout, Page, Preferences};
+use crate::features::settings::{ComputersPanel, DeviceWall, LeftSidebarLayout, Page, Preferences};
 
 pub(super) fn click(cx: &mut VisualTestContext, selector: &str) {
     let b = cx
@@ -11,7 +11,7 @@ pub(super) fn click(cx: &mut VisualTestContext, selector: &str) {
     draw(cx);
 }
 
-fn setup_default(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
+fn setup_grid(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     // The shared integration harness explicitly pins Tree for legacy tests.
     let (view, cx) = setup_agent_view(cx);
     view.update(cx, |s, cx| {
@@ -70,29 +70,41 @@ fn hide_icons(view: &Entity<Shell>, cx: &mut VisualTestContext, hidden: bool) {
 
 #[gpui::test]
 fn appearance_switch_round_trips_without_overwriting_the_current_layout(cx: &mut TestAppContext) {
-    let (view, cx) = setup_default(cx);
+    // Start a new Agent window with the shipping preferences, without the tree fixture.
+    let (view, cx) = setup_with_shell(cx, Shell::new);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1440.), px(960.)));
+    cx.run_until_parked();
+    draw(cx);
     let selector = "experimental-switch-sidebarComputers";
     let initial = view.read_with(cx, |s, cx| {
         let prefs = &s.prefs.store.read(cx).state;
-        assert!(!prefs.experimental.sidebar_computers);
+        assert!(prefs.experimental.sidebar_computers);
+        assert_eq!(prefs.experimental.computers_panel, ComputersPanel::TwoLevels);
+        assert_eq!(prefs.experimental.device_wall, DeviceWall::Pictures);
+        assert!(prefs.experimental.hide_sidebar_session_icons);
+        assert!(prefs.experimental.iphone_mirroring);
         let mut legacy = serde_json::to_value(prefs).unwrap();
         legacy["experimental"]
             .as_object_mut()
             .unwrap()
             .remove("sidebar_computers");
         let legacy: Preferences = serde_json::from_value(legacy).unwrap();
-        assert!(!legacy.experimental.sidebar_computers);
+        assert!(legacy.experimental.sidebar_computers);
         s.agent.sessions.read(cx).shown_for_test()
     });
-    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_some());
-    for enabled in [true, false] {
+    assert!(cx.debug_bounds("agent-sidebar-device-local").is_some());
+    assert!(cx.debug_bounds("agent-sidebar-computer-grid").is_none());
+    click(cx, "toggle-right-sidebar");
+    assert!(cx.debug_bounds("computers-panel-wall").is_some());
+    click(cx, "inspector-computer-identity");
+    assert!(cx.debug_bounds("computers-panel-wall").is_none());
+    for enabled in [false, true] {
         toggle_experiment(&view, cx, selector);
         view.read_with(cx, |s, cx| {
             let prefs = &s.prefs.store.read(cx).state;
             assert_eq!(prefs.experimental.sidebar_computers, enabled);
-            assert!(!prefs.experimental.hide_sidebar_session_icons);
+            assert!(prefs.experimental.hide_sidebar_session_icons);
             assert_eq!(
                 prefs.experimental.left_sidebar_layout,
                 LeftSidebarLayout::ComputerGrid
@@ -128,7 +140,7 @@ fn appearance_switch_round_trips_without_overwriting_the_current_layout(cx: &mut
 #[gpui::test]
 fn sidebar_icon_switch_is_independent_of_the_computer_sidebar(cx: &mut TestAppContext) {
     let selector = "experimental-switch-hideSidebarSessionIcons";
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let card = view.update(cx, |s, cx| {
         s.agent.sessions.update(cx, |sessions, cx| {
@@ -185,7 +197,7 @@ fn sidebar_icon_switch_is_independent_of_the_computer_sidebar(cx: &mut TestAppCo
 #[gpui::test]
 fn sidebar_icon_visibility_follows_the_choice_across_all_default_layouts(cx: &mut TestAppContext) {
     use LeftSidebarLayout::*;
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let card = view.update(cx, |s, cx| {
         s.agent.sessions.update(cx, |sessions, cx| {
@@ -244,7 +256,7 @@ fn computer_sidebar_aligns_terminal_and_chat_titles_without_icons(cx: &mut TestA
     use crate::features::terminal::{TerminalItem, TerminalView};
     use crate::platform::terminal::Terminal;
 
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let (sessions, bench) =
         view.read_with(cx, |s, _| (s.agent.sessions.clone(), s.agent.bench.clone()));
@@ -292,7 +304,7 @@ fn computer_sidebar_keeps_splits_without_overwriting_the_provider_badge_style(
     use crate::features::agent_bench::{AgentBenchEvent, Edge};
     use crate::features::settings::LeftSidebarCardMark;
 
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     let (sessions, bench) = view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
@@ -330,7 +342,7 @@ fn computer_sidebar_keeps_splits_without_overwriting_the_provider_badge_style(
 
 #[gpui::test]
 fn a_launch_goes_straight_to_the_chat_beside_the_computers(cx: &mut TestAppContext) {
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_resize(size(px(1180.), px(760.)));
     let first = view.update(cx, |s, cx| {
@@ -380,7 +392,7 @@ fn a_launch_goes_straight_to_the_chat_beside_the_computers(cx: &mut TestAppConte
 
 #[gpui::test]
 fn the_introduction_ends_in_the_chat(cx: &mut TestAppContext) {
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     view.update(cx, |s, cx| {
         s.prefs.store.update(cx, |p, cx| {
@@ -447,7 +459,7 @@ fn device_sidebar_temporarily_replaces_the_dock(cx: &mut TestAppContext) {
 
 pub(super) fn seven_computers(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext) {
     use crate::features::cloud::{CatalogState, account};
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     enable(&view, cx, true);
     let base = cloud_project_responder();
@@ -1041,7 +1053,7 @@ fn computer_disclosure_shares_space_and_reverses_in_place(cx: &mut TestAppContex
 
 #[gpui::test]
 fn local_empty_state_folds_without_navigating(cx: &mut TestAppContext) {
-    let (view, cx) = setup_default(cx);
+    let (view, cx) = setup_grid(cx);
     cx.update(|_, cx| cx.set_reduce_motion(true));
     enable(&view, cx, true);
     let before = view.read_with(cx, |s, cx| s.active_context(cx).clone());

@@ -1046,7 +1046,7 @@ fn the_choice_lives_under_the_sidebar_switch_and_changes_nothing_without_it(
     assert_eq!(
         view.read_with(cx, |s, cx| s.sidebar.read(cx).computers_panel()),
         Some(ComputersPanel::OnePage),
-        "one page unless chosen otherwise"
+        "start from the saved one-page layout"
     );
     click(cx, "toggle-right-sidebar");
     let settings = |view: &Entity<Shell>, cx: &mut VisualTestContext| {
