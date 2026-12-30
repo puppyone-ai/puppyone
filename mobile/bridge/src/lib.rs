@@ -64,7 +64,7 @@ pub use personal::{
 };
 pub use places::{CloudSessionPage, ComputerKind, ComputerInfo, ComputeStatus, LoadState, SessionActivity, SessionInfo, SpaceInfo};
 pub use screen::{
-    DisplayChoice, LiveScreen, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize,
+    DisplayChoice, LiveScreen, ScreenControl, ScreenEvents, ScreenImage, ScreenState, VideoOutput, VideoSize,
 };
 
 uniffi::setup_scaffolding!();

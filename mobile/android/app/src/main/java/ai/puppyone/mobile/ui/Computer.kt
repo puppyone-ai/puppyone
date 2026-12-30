@@ -108,6 +108,7 @@ fun ComputerScreen(store: Store, cid: String) {
     var restart by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf(false) }
     val tabs = ComputerTab.entries.filter { (it != ComputerTab.SETTINGS || store.capabilities.computerAdmin) &&
+        (it != ComputerTab.SCREEN || store.capabilities.liveScreen || store.capabilities.previewScreen) &&
         (it != ComputerTab.HISTORY || !c.personal) && (it != ComputerTab.CHATS || (c.personal && c.folders.isNotEmpty())) }
     val tab = store.computerTab[cid]?.takeIf { it in tabs } ?: tabs.first()
     Scaffold(topBar = {
@@ -349,32 +350,31 @@ object FitnessPage {
 @Composable
 private fun ScreenTab(store: Store, c: Computer) {
     var full by remember { mutableStateOf(false) }
-    androidx.compose.runtime.DisposableEffect(c.id) {
-        onDispose { if (c.id in store.tookOver) store.toggleInput(c.id) }
-    }
     when {
         c.personal && !c.status.isUp -> Empty(R.drawable.ms_desktop_windows, c.statusText, "Check computer access on ${c.name}.")
         store.capabilities.computerAdmin && c.status == Status.ASLEEP -> Empty(R.drawable.ms_bedtime, "${c.name} is asleep", "It wakes in a few seconds.") {
             Button({ store.wake(c.id) }) { Text("Wake") }
         }
-        store.isSample && !c.status.isUp -> Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        store.capabilities.previewScreen && !c.status.isUp -> Column(Modifier.fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Spinner(28.dp); Text(c.status.label, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         else -> {
-            val mine = c.id in store.tookOver
+            val input = store.screens.input(c.id)
+            val mine = input.enabled
+            androidx.compose.runtime.DisposableEffect(input) { onDispose { input.release() } }
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 ScreenWithControl(store, c.id, Modifier.clip(RoundedCornerShape(14.dp)))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(Modifier.size(7.dp).background(if (mine) Orange else Green, CircleShape))
                     Text(when {
                         mine -> "Input enabled. Agents may still use the screen."
-                        store.isSample || store.screen(c.id).state is uniffi.po_mobile.ScreenState.Live -> "Live"
+                        store.capabilities.previewScreen || store.screens.feed(c.id).state is uniffi.po_mobile.ScreenState.Live -> "Live"
                         else -> "Not connected"
                     }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (c.personal) ScreenDisplayMenu(store, c.id)
+                if (c.personal && store.capabilities.liveScreen) ScreenDisplayMenu(store, c.id)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button({ store.toggleInput(c.id) }, Modifier.weight(1f).height(48.dp), enabled = store.isSample || store.screen(c.id).canControl) {
+                    Button(input::toggle, Modifier.weight(1f).height(48.dp), enabled = input.available) {
                         Sym(if (mine) R.drawable.ms_undo else R.drawable.ms_pan_tool, 18.dp, tint = MaterialTheme.colorScheme.onPrimary)
                         Text(if (mine) "Disable input" else "Enable input", Modifier.padding(start = 8.dp))
                     }
@@ -388,7 +388,7 @@ private fun ScreenTab(store: Store, c: Computer) {
 
 @Composable
 internal fun ScreenDisplayMenu(store: Store, cid: String, full: Boolean = false) {
-    val feed = store.screen(cid)
+    val feed = store.screens.feed(cid)
     if (feed.displays.isEmpty()) return
     var menu by remember(cid) { mutableStateOf(false) }
     Box {
@@ -401,7 +401,6 @@ internal fun ScreenDisplayMenu(store: Store, cid: String, full: Boolean = false)
                     text = { Text("Display ${display.number}") },
                     onClick = {
                         menu = false
-                        if (cid in store.tookOver) store.toggleInput(cid)
                         feed.selectDisplay(display.id)
                     },
                     enabled = !display.selected,

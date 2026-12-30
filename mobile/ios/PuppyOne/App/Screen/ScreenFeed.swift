@@ -14,7 +14,9 @@ final class ScreenFeed {
     /// The remote display, in its pixels.
     var size: CGSize = .zero
     var displays: [DisplayChoice] = []
-    var canControl = false
+    private var control: ScreenControl = .unavailable
+    var canControl: Bool { control != .unavailable }
+    var inputEnabled: Bool { control == .enabled }
     private(set) var pointer = ScreenPointer()
     var keyboardDraft = ""
 
@@ -25,33 +27,43 @@ final class ScreenFeed {
         state = .opening(stage: "")
         pointer = ScreenPointer()
         size = .zero
-        canControl = false
+        control = .unavailable
         image = nil
         poster = nil
     }
 
-    private func control(_ enabled: Bool) -> Bool { live?.enableInput(enabled: enabled) == true }
     @ObservationIgnored private var live: LiveScreen?
     @ObservationIgnored private var listener: ScreenListener?
     @ObservationIgnored private var users = 0
     @ObservationIgnored private var delayedClose: Task<Void, Never>?
     @ObservationIgnored private var revoked = false
     @ObservationIgnored private var generation = 0
-    private(set) var inputEnabled = false
+    /// Reconnect notifications may coalesce. A new live stream can accept a
+    /// takeover without carrying the previous stream's permission to type.
+    private func refreshControl() {
+        let next = live?.controlState() ?? .unavailable
+        if inputEnabled && next != .enabled {
+            keyboardDraft = ""
+            pointer = ScreenPointer()
+        }
+        control = next
+    }
 
     func enableInput(remote: Bool) {
-        guard !revoked, !inputEnabled, !remote || control(true) else { return }
-        inputEnabled = true
+        guard !revoked, !inputEnabled else { return }
+        if !remote { control = .enabled; return }
+        guard users > 0, canControl, let live else { return }
+        _ = live.enableInput(enabled: true)
+        refreshControl()
     }
 
     func releaseInput() {
         guard inputEnabled else { return }
         perform(.release)
         keyboardDraft = ""
-        inputEnabled = false
-        _ = control(false)
+        _ = live?.enableInput(enabled: false)
+        refreshControl()
     }
-
 
     init(cid: String) { self.cid = cid }
 
@@ -68,8 +80,8 @@ final class ScreenFeed {
                 guard let self, token == self.generation else { return }
                 self.state = self.live?.state() ?? next
                 self.displays = self.live?.displayChoices() ?? []
-                self.canControl = self.live?.canControl() == true
-                if !ScreenStatus(self.state).live || !self.canControl { self.releaseInput() }
+                self.refreshControl()
+                if !ScreenStatus(self.state).live { self.releaseInput() }
                 switch self.state {
                 case .opening, .live: break
                 default:
@@ -89,7 +101,7 @@ final class ScreenFeed {
         l.bind(live)
         if let live {
             state = live.state()
-            canControl = live.canControl()
+            refreshControl()
             displays = live.displayChoices()
         } else { state = .failed(message: String(localized: "The screen couldn’t open.")) }
         l.pull()
@@ -130,7 +142,7 @@ final class ScreenFeed {
         generation += 1
         releaseInput()
         state = .opening(stage: "")
-        canControl = false
+        control = .unavailable
         displays = []
         if let image { poster = image }
         live?.leave()
@@ -141,7 +153,11 @@ final class ScreenFeed {
         users = 0
     }
 
-    func retry(wake: Bool) { live?.retry(wake: wake) }
+    func retry(wake: Bool) {
+        releaseInput()
+        live?.retry(wake: wake)
+        refreshControl()
+    }
 
     var pointerDisplay: CGSize {
         if size.width > 0, size.height > 0 { return size }

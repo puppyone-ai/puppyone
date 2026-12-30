@@ -54,6 +54,15 @@ pub enum ScreenState {
     },
 }
 
+/// A view can miss an intermediate reconnect notification. Report the current
+/// run's input lease as well as the ability to acquire one.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenControl {
+    Unavailable,
+    Available,
+    Enabled,
+}
+
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct ScreenImage {
     pub generation: u64,
@@ -468,14 +477,17 @@ impl LiveScreen {
         self.inner.accepts_frame(generation)
     }
 
-    pub fn can_control(&self) -> bool {
-        self.inner
-            .commands
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|tx| !tx.is_closed())
-            && self.inner.may_control()
+    pub fn control_state(&self) -> ScreenControl {
+        // Retiring a run and enabling control also hold this lock. A caller
+        // must never see the old lease paired with a new command channel.
+        let commands = self.inner.commands.lock().unwrap();
+        if commands.as_ref().is_none_or(|tx| tx.is_closed()) || !self.inner.may_control() {
+            ScreenControl::Unavailable
+        } else if self.inner.input_enabled.load(Ordering::Acquire) {
+            ScreenControl::Enabled
+        } else {
+            ScreenControl::Available
+        }
     }
 
     pub fn enable_input(&self, enabled: bool) -> bool {

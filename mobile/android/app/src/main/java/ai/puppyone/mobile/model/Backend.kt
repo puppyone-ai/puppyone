@@ -17,13 +17,14 @@ sealed interface Backend {
     fun prepareCreation(previous: CreationIntent?, organizationId: String?, name: String, shape: String, color: String): CreationIntent
     data object Sample : Backend {
         override val capabilities = Capabilities(computerAdmin = true, terminal = true, chatEditing = true,
-            attachments = true, provisioning = true, sizeAndRegion = true)
+            attachments = true, provisioning = true, sizeAndRegion = true, previewScreen = true)
         override fun prepareCreation(previous: CreationIntent?, organizationId: String?, name: String, shape: String, color: String) =
             CreationIntent(null, name, shape, color, "sample")
     }
     class CoreBackend(val client: Mobile?) : Backend {
         override val capabilities = Capabilities(
             provisioning = client != null, requiresOrganization = true, deviceAccess = client != null,
+            liveScreen = client != null,
         )
 
         override fun prepareCreation(previous: CreationIntent?, organizationId: String?, name: String, shape: String, color: String) =
@@ -39,6 +40,8 @@ sealed interface Backend {
 
 data class Capabilities(
     val deviceAccess: Boolean = false,
+    val previewScreen: Boolean = false,
+    val liveScreen: Boolean = false,
     val computerAdmin: Boolean = false,
     val terminal: Boolean = false,
     val chatEditing: Boolean = false,

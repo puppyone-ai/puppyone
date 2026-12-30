@@ -15,6 +15,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import uniffi.po_mobile.DisplayChoice
 import uniffi.po_mobile.LiveScreen
+import uniffi.po_mobile.ScreenControl
 import uniffi.po_mobile.ScreenEvents
 import uniffi.po_mobile.ScreenState
 import uniffi.po_mobile.VideoOutput
@@ -30,23 +31,36 @@ class ScreenFeed internal constructor(
     private val release = Runnable { if (users == 0) close() }
 
     var state by mutableStateOf<ScreenState>(ScreenState.Opening(""))
+        private set
     var image by mutableStateOf<ImageBitmap?>(null)
+        private set
     /** The remote display, in its pixels. */
     var width by mutableIntStateOf(0)
+        private set
     var height by mutableIntStateOf(0)
+        private set
     @Volatile private var live: LiveScreen? = null
     private var users = 0
     @Volatile private var pictures: Pictures? = null
-    var canControl by mutableStateOf(false)
     var displays by mutableStateOf(emptyList<DisplayChoice>())
-    fun enableInput(enabled: Boolean) = live?.enableInput(enabled) == true
+        private set
+
+    internal val input = ScreenInput { enabled ->
+        val stream = live
+        if (stream == null || enabled && (revoked || users == 0)) ScreenControl.UNAVAILABLE
+        else {
+            stream.enableInput(enabled)
+            stream.controlState()
+        }
+    }
+
     fun selectDisplay(id: String) {
         if (live?.selectDisplay(id) != true) return
         state = ScreenState.Opening("")
         width = 0
         height = 0
         image = null
-        canControl = false
+        input.observe(ScreenControl.UNAVAILABLE)
     }
     private val main = Handler(Looper.getMainLooper())
     private companion object { val decode = Executors.newSingleThreadExecutor() }
@@ -55,7 +69,10 @@ class ScreenFeed internal constructor(
         if (revoked) return
         main.removeCallbacks(release)
         users += 1
-        if (live != null) return
+        if (live != null) {
+            input.observe(live?.controlState() ?: ScreenControl.UNAVAILABLE)
+            return
+        }
         val next = Pictures()
         pictures = next
         live = runCatching { open(next, next.decoder) }.getOrNull()
@@ -65,7 +82,7 @@ class ScreenFeed internal constructor(
         }
         state = live?.state() ?: ScreenState.Failed("The screen couldn’t open.")
         displays = live?.displayChoices().orEmpty()
-        canControl = live?.canControl() == true
+        input.observe(live?.controlState() ?: ScreenControl.UNAVAILABLE)
         next.frame()
     }
 
@@ -73,7 +90,7 @@ class ScreenFeed internal constructor(
         if (users == 0) return
         users -= 1
         if (users == 0) {
-            live?.enableInput(false)
+            input.release()
             main.postDelayed(release, 2000)
         }
     }
@@ -85,13 +102,16 @@ class ScreenFeed internal constructor(
     }
 
     private fun close() {
-        live?.enableInput(false)
+        input.release()
         live?.leave()
         live = null
         image = null
         users = 0
         width = 0; height = 0
-        pictures?.close(); pictures = null; canControl = false; displays = emptyList()
+        pictures?.close()
+        pictures = null
+        input.observe(ScreenControl.UNAVAILABLE)
+        displays = emptyList()
         state = ScreenState.Opening("")
     }
 
@@ -110,7 +130,7 @@ class ScreenFeed internal constructor(
                 if (pictures !== this) return@post
                 val screen = live ?: return@post
                 state = screen.state()
-                canControl = screen.canControl()
+                input.observe(screen.controlState())
                 displays = screen.displayChoices()
                 if (state !is ScreenState.Live && state !is ScreenState.Opening) {
                     image = null
@@ -151,7 +171,11 @@ class ScreenFeed internal constructor(
         }
     }
 
-    fun retry(wake: Boolean) { live?.retry(wake) }
+    fun retry(wake: Boolean) {
+        input.release()
+        live?.retry(wake)
+        input.observe(live?.controlState() ?: ScreenControl.UNAVAILABLE)
+    }
     /** `p` in the remote display's pixels. */
     fun move(p: Offset) { live?.pointer(px(p.x), px(p.y), 0u) }
     fun click(p: Offset) {

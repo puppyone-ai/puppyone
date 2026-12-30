@@ -1,7 +1,7 @@
 package ai.puppyone.mobile.model
 
 import ai.puppyone.mobile.Notifications
-import ai.puppyone.mobile.screen.ScreenFeed
+import ai.puppyone.mobile.screen.WorkspaceScreens
 import uniffi.po_mobile.AccountInfo
 import uniffi.po_mobile.AccountState
 import uniffi.po_mobile.ApprovalDecision
@@ -102,17 +102,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         checkNotNull(backend as? Backend.CoreBackend).accessDevices()
     }
     internal val files = WorkspaceFiles({ core?.takeIf { signedIn && !signingOut } }, personal, ::computer)
-    /** Each computer's live screen while a view shows it. */
-    private val screens = mutableMapOf<String, ScreenFeed>()
-    fun screen(cid: String): ScreenFeed {
-        val target = computer(cid)?.target
-        return screens.getOrPut(cid) {
-            ScreenFeed { events, output ->
-                if (target == null || target != computer(cid)?.target || signingOut || !signedIn) null
-                else core?.openScreen(target, true, events, output)
-            }
-        }
-    }
+    internal val screens = WorkspaceScreens(::computer, { core?.takeIf { signedIn && !signingOut } }, capabilities.previewScreen)
     /** Personal BYO CLI controller (Claude Code, Codex, Copilot, …) backed by core. */
     var personalAgents: MobileAgents? = null
         private set
@@ -232,8 +222,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         val current = incoming?.takeIf { it.target == old.target && it.registration == old.registration }
         val cid = old.id
         if (current == null || old.personal && (!current.status.isUp || current.paused)) {
-            screens.remove(cid)?.revoke()
-            tookOver.remove(cid)
+            screens.revoke(cid)
         }
         if (current == null) {
             computerAgents.remove(cid)
@@ -283,12 +272,12 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         drafts.clear()
         historyReads.clear()
         userName = ""; userEmail = ""
-        tookOver.clear(); screenExpanded = false; computerTab.clear(); terminal.clear()
+        screenExpanded = false; computerTab.clear(); terminal.clear()
         open.values.forEach { it.leave() }; open.clear()
         personal.apply(emptyList()); personalIssue = null
         loadingSessions.clear()
         stack.clear(); computers.clear(); chats.clear(); spaces.clear(); files.clear()
-        screens.values.forEach { it.revoke() }; screens.clear()
+        screens.clear()
         computerAgents.clear(); copiedDeviceCode = null
         loadState = LoadState.Idle
         Notifications.clear(ctx)
@@ -468,13 +457,6 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     var notifyFinish by mutableStateOf(prefs?.getBoolean("finished", true) ?: true)
     var notifyNeedsMe by mutableStateOf(prefs?.getBoolean("approvals", true) ?: true)
     var notifySleepWake by mutableStateOf(false)
-    val tookOver = mutableStateListOf<String>()
-    fun toggleInput(cid: String) {
-        val enable = cid !in tookOver
-        if (!isSample && !screen(cid).enableInput(enable) && enable) return
-        if (enable) tookOver.add(cid) else tookOver.remove(cid)
-    }
-    fun stopInput() { tookOver.toList().forEach(::toggleInput) }
     var screenExpanded by mutableStateOf(false)
     val createProgress = mutableStateMapOf<String, Float>()
     val terminal = mutableStateMapOf<String, List<String>>()
@@ -516,7 +498,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
             val r = stack.lastOrNull() as? Route.ChatR ?: return null
             val ch = chat(r.id) ?: return null
             val c = computer(ch.c) ?: return null
-            return if (c.isCloud && c.status != Status.CREATING) ch else null
+            return if ((capabilities.liveScreen || capabilities.previewScreen) && c.isCloud && c.status != Status.CREATING) ch else null
         }
 
     fun push(r: Route) {
@@ -799,6 +781,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     fun setSleepAfter(cid: String, v: String) = editComputer(cid) { it.copy(sleepAfter = v) }
     fun deleteComputer(cid: String) {
         if (!capabilities.computerAdmin) return
+        screens.revoke(cid)
         computers.removeAll { it.id == cid }
         chats.removeAll { it.c == cid }
         stack.removeAll {
@@ -906,10 +889,11 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
 
     fun signOut() {
         val service = core
-        if (service == null) { signedIn = false; stack.clear(); return }
+        if (service == null) { screens.clear(); signedIn = false; stack.clear(); return }
         if (signingOut) return
         signingOut = true
         deviceAccess.reset()
+        screens.releaseInput()
         pushReady = false
         val revision = ++pushRevision
         val token = pushToken

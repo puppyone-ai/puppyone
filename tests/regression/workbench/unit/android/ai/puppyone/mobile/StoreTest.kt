@@ -73,6 +73,8 @@ class StoreTest {
         assertFalse(caps.provisioning)
         assertFalse(caps.computerAdmin)
         assertFalse(caps.terminal)
+        assertFalse(caps.liveScreen)
+        assertFalse(caps.previewScreen)
         assertFalse(caps.attachments)
         assertFalse(caps.chatEditing)
         assertFalse(caps.sizeAndRegion)
@@ -116,6 +118,21 @@ class StoreTest {
         assertNull(store.newChat(source, null, Agent.CODEX, null, ""))
         assertEquals(count, store.chats.size)
         assertTrue(store.stack.isEmpty())
+    }
+
+    @Test
+    fun screenConsumersShareInputUntilTheComputerIsRetired() {
+        val store = newSampleStore()
+        val panel = store.screens.input("todo")
+        panel.toggle()
+        assertTrue(store.screens.input("todo").enabled)
+        store.screens.releaseInput()
+        assertFalse(panel.enabled)
+        panel.toggle()
+        store.deleteComputer("todo")
+        assertFalse(panel.available)
+        panel.toggle()
+        assertFalse(panel.enabled)
     }
 
     @Test

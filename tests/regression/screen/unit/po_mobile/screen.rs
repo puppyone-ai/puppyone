@@ -205,7 +205,9 @@ fn input_commands_enqueue_pointer_key_press_type_text_and_stop_after_leave() {
             height: 480,
         },
     );
+    assert_eq!(screen.control_state(), ScreenControl::Available);
     assert!(screen.enable_input(true));
+    assert_eq!(screen.control_state(), ScreenControl::Enabled);
     screen.pointer(320, 240, 1);
     screen.key(true, 0x0041);
     screen.key(false, 0x0041);
@@ -334,7 +336,9 @@ fn withdrawing_one_project_retires_queued_frames_and_stops_input_until_a_new_tak
     let sink = Sink(screen.inner.clone(), 1);
     let frame = ScreenFrame { width: 1, height: 1, bgra: vec![0, 0, 0, 255] };
     sink.publish(frame.clone());
+    assert_eq!(screen.control_state(), ScreenControl::Available);
     assert!(screen.enable_input(true));
+    assert_eq!(screen.control_state(), ScreenControl::Enabled);
     crate::places::clear(&screen.inner.shared);
     screen.key(true, 65);
     assert!(rx.try_recv().is_err());
@@ -342,7 +346,7 @@ fn withdrawing_one_project_retires_queued_frames_and_stops_input_until_a_new_tak
     assert!(screen.take_frame().is_none());
     sink.publish(frame);
     assert!(screen.take_frame().is_none());
-    assert!(!screen.can_control());
+    assert_eq!(screen.control_state(), ScreenControl::Unavailable);
     assert_eq!(screen.state(), ScreenState::Unavailable);
     assert!(!screen.enable_input(true));
 }
@@ -358,7 +362,9 @@ fn same_user_relogin_invalidates_the_cloud_screen_before_the_ui_notification() {
         bgra: vec![0, 0, 0, 255],
     };
     sink.publish(frame.clone());
+    assert_eq!(screen.control_state(), ScreenControl::Available);
     assert!(screen.enable_input(true));
+    assert_eq!(screen.control_state(), ScreenControl::Enabled);
     po_client::cloud_access::account::sign_in_again(&broker, "alice");
     screen.key(true, 65);
     assert!(rx.try_recv().is_err());
@@ -366,7 +372,7 @@ fn same_user_relogin_invalidates_the_cloud_screen_before_the_ui_notification() {
     assert!(screen.take_frame().is_none());
     sink.publish(frame);
     assert!(screen.take_frame().is_none());
-    assert!(!screen.can_control());
+    assert_eq!(screen.control_state(), ScreenControl::Unavailable);
     assert_eq!(screen.state(), ScreenState::Unavailable);
     screen.retry(false);
     assert_eq!(*screen.inner.run.lock().unwrap(), 1);
@@ -386,7 +392,9 @@ fn cloud_input_requires_an_explicit_live_takeover_and_stops_on_release() {
     );
     screen.key(true, 65);
     assert!(rx.try_recv().is_err());
+    assert_eq!(screen.control_state(), ScreenControl::Available);
     assert!(screen.enable_input(true));
+    assert_eq!(screen.control_state(), ScreenControl::Enabled);
     screen.key(true, 65);
     assert_eq!(
         rx.try_recv().unwrap(),
@@ -396,6 +404,7 @@ fn cloud_input_requires_an_explicit_live_takeover_and_stops_on_release() {
         }
     );
     assert!(screen.enable_input(false));
+    assert_eq!(screen.control_state(), ScreenControl::Available);
     screen.key(true, 66);
     assert!(rx.try_recv().is_err());
 }
@@ -433,12 +442,14 @@ fn cloud_video_and_rfb_share_one_generation_and_reauthorize_input_after_fallback
         0,
         "no duplicate raw callback"
     );
+    assert_eq!(screen.control_state(), ScreenControl::Available);
     assert!(screen.enable_input(true));
+    assert_eq!(screen.control_state(), ScreenControl::Enabled);
     screen.key(true, 65);
     assert!(matches!(rx.try_recv(), Ok(ScreenCommand::Key { .. })));
     assert_eq!(screen.inner.retire(1), Some((2, true)));
     assert!(!screen.accepts_frame(1));
-    assert!(!screen.can_control());
+    assert_eq!(screen.control_state(), ScreenControl::Unavailable);
     assert!(rx.is_closed());
 
     let (tx, next) = async_channel::bounded(4);
@@ -464,12 +475,16 @@ fn cloud_video_and_rfb_share_one_generation_and_reauthorize_input_after_fallback
     assert_eq!(frame.generation, 2);
     assert_eq!(frame.pixels, [3, 2, 1, 255]);
     assert!(screen.accepts_frame(frame.generation));
+    // UI may only observe this live state, skipping Opening entirely.
+    assert_eq!(screen.control_state(), ScreenControl::Available);
     screen.key(true, 66);
     assert!(
         next.try_recv().is_err(),
         "retired input cannot cross the transport switch"
     );
+    assert_eq!(screen.control_state(), ScreenControl::Available);
     assert!(screen.enable_input(true));
+    assert_eq!(screen.control_state(), ScreenControl::Enabled);
     screen.key(true, 67);
     assert_eq!(
         next.try_recv().unwrap(),

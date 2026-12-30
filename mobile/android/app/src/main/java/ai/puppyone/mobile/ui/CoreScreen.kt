@@ -53,23 +53,20 @@ import uniffi.po_mobile.ScreenState
 /** The live picture; once you've taken over, drag moves the pointer and a tap clicks. */
 @Composable
 fun LiveScreenView(store: Store, cid: String, modifier: Modifier = Modifier, interactive: Boolean = false, compact: Boolean = false) {
-    val feed = store.screen(cid)
+    val feed = store.screens.feed(cid)
     // The compact pill is a passive observer, never a request to wake compute.
     if (!compact) DisposableEffect(feed) {
         feed.attach()
         onDispose { feed.detach() }
     }
     val live = feed.state is ScreenState.Live
-    LaunchedEffect(feed, feed.canControl, live) {
-        if (!feed.canControl || !live) store.tookOver.remove(cid)
-    }
     val ratio = if (feed.width > 0 && feed.height > 0) feed.width.toFloat() / feed.height else 4f / 3f
     var view by remember { mutableStateOf(IntSize.Zero) }
     fun remote(p: Offset) = if (view.width == 0 || view.height == 0) Offset.Zero else
         Offset(p.x.coerceIn(0f, view.width.toFloat()) / view.width * feed.width, p.y.coerceIn(0f, view.height.toFloat()) / view.height * feed.height)
     Box(
         modifier.aspectRatio(ratio).background(Color.Black)
-            .then(if (interactive && live && feed.canControl) Modifier
+            .then(if (interactive && live && feed.input.enabled) Modifier
                 .pointerInput(feed) { view = size; detectTapGestures { feed.click(remote(it)) } }
                 .pointerInput(feed) { view = size; detectDragGestures { ch, _ -> feed.move(remote(ch.position)) } }
             else Modifier),
