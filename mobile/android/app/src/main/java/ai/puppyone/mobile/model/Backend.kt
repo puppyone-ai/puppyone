@@ -22,15 +22,23 @@ sealed interface Backend {
             CreationIntent(null, name, shape, color, "sample")
     }
     class CoreBackend(val client: Mobile?) : Backend {
-        override val capabilities = Capabilities(provisioning = client != null, requiresOrganization = true)
+        override val capabilities = Capabilities(
+            provisioning = client != null, requiresOrganization = true, deviceAccess = client != null,
+        )
 
         override fun prepareCreation(previous: CreationIntent?, organizationId: String?, name: String, shape: String, color: String) =
             prepareCloudCreation(previous, requireNotNull(organizationId), name, shape, color)
+        internal suspend fun accessDevices() = checkNotNull(client).accessDevices().map { device ->
+            val row = AccessRow(device.displayName(), device.platform(), device.registration().takeLast(6), device.isCurrent())
+            AccessInstallation(row) { device.revoke() }
+        }
+
         suspend fun provision(intent: CreationIntent): String = checkNotNull(client).createCloudComputer(intent)
     }
 }
 
 data class Capabilities(
+    val deviceAccess: Boolean = false,
     val computerAdmin: Boolean = false,
     val terminal: Boolean = false,
     val chatEditing: Boolean = false,

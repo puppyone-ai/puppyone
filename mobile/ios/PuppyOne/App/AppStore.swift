@@ -22,6 +22,7 @@ final class AppStore: BackendSink {
     @ObservationIgnored let navigator: Navigator
     @ObservationIgnored let preferences: Preferences
     @ObservationIgnored let directory: ChatDirectory
+    @ObservationIgnored let deviceAccess: DeviceAccess?
 
     @ObservationIgnored private(set) var workspaces: [String: ComputerWorkspace] = [:]
     @ObservationIgnored var pushToken: String?
@@ -49,6 +50,9 @@ final class AppStore: BackendSink {
 
     init(backend: any Backend, preferences: Preferences? = nil) {
         self.backend = backend
+        self.deviceAccess = (backend as? any AccessDirectory).map { service in
+            DeviceAccess { try await service.accessDevices() }
+        }
         self.navigator = Navigator()
         self.preferences = preferences ?? Preferences()
         let initial = backend.initialState
@@ -220,6 +224,7 @@ final class AppStore: BackendSink {
         }
         if signedIn && !wasIn { Task { await registerPush() } }
         guard !signedIn && wasIn && a.state != .restoring else { return }
+        deviceAccess?.reset()
         fileRegistry.clear()
         resetPush()
         workspaces.values.forEach { $0.shutdown() }

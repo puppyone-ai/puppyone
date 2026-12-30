@@ -72,11 +72,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
-import uniffi.po_mobile.AccessDevice
+import ai.puppyone.mobile.model.AccessRow
 
 /** A rounded group of rows on the grouped background. */
 @Composable
@@ -148,7 +146,7 @@ fun SettingsScreen(store: Store) {
                     trailingContent = { Text("${store.computers.size}", style = MaterialTheme.typography.bodyMedium) },
                     modifier = Modifier.clickable { store.push(Route.Computers) })
             }
-            if (store.core != null) AccessDevices(store)
+            if (store.capabilities.deviceAccess) AccessDevices(store)
             Spacer(Modifier.height(16.dp))
             Group {
                 ListItem(colors = rowColors, leadingContent = { Sym(R.drawable.ms_logout, tint = MaterialTheme.colorScheme.error) },
@@ -161,55 +159,34 @@ fun SettingsScreen(store: Store) {
 
 @Composable
 private fun AccessDevices(store: Store) {
-    val core = store.core ?: return
-    var visible by remember { mutableStateOf(false) }
-    var devices by remember { mutableStateOf<List<AccessDevice>>(emptyList()) }
-    var selected by remember { mutableStateOf<AccessDevice?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    fun load(remove: AccessDevice? = null) {
-        if (busy) return
-        busy = true
-        failed = false
-        scope.launch {
-            try {
-                remove?.revoke()
-                devices = core.accessDevices()
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                devices = emptyList()
-                failed = true
-            } finally {
-                busy = false
-            }
-        }
-    }
+    val access = store.deviceAccess
+    var selected by remember { mutableStateOf<AccessRow?>(null) }
+    DisposableEffect(access) { onDispose { access.hide() } }
     GroupTitle("Device Access")
     Group {
         ListItem(colors = rowColors, headlineContent = { Text("Devices with computer access") },
-            trailingContent = { TextButton({ visible = true; load() }, enabled = !busy) {
-                Text(if (visible) "Refresh" else "Show")
+            trailingContent = { TextButton(access::show, enabled = !access.busy) {
+                Text(if (access.visible) "Refresh" else "Show")
             } })
-        if (visible) when {
-            busy -> Text("Checking access…", Modifier.padding(16.dp))
-            failed -> Text("Couldn’t verify device access. Check your sign-in and refresh.", Modifier.padding(16.dp))
-            devices.isEmpty() -> Text("No devices have requested computer access yet.", Modifier.padding(16.dp))
-            else -> devices.forEach { device ->
-                ListItem(colors = rowColors, headlineContent = { Text(device.displayName()) },
-                    supportingContent = { Text("${device.platform()} · ${device.registration().takeLast(6)}") },
+        val problem = access.problem
+        if (access.visible) when {
+            access.busy -> Text("Checking access…", Modifier.padding(16.dp))
+            problem != null -> Text(problem.text(), Modifier.padding(16.dp))
+            access.rows.isEmpty() -> Text("No devices have requested computer access yet.", Modifier.padding(16.dp))
+            else -> access.rows.forEach { device ->
+                ListItem(colors = rowColors, headlineContent = { Text(device.name) },
+                    supportingContent = { Text("${device.platform} · ${device.suffix}") },
                     trailingContent = {
-                        if (device.isCurrent()) Text("This device")
+                        if (device.current) Text("This device")
                         else TextButton({ selected = device }) { Text("Revoke", color = MaterialTheme.colorScheme.error) }
                     })
             }
         }
     }
     selected?.let { device ->
-        ConfirmDialog("Revoke computer access?", "${device.displayName()} (${device.registration().takeLast(6)}) will lose access. No computers or files are deleted.", "Revoke", { selected = null }) {
+        ConfirmDialog("Revoke computer access?", "${device.name} (${device.suffix}) will lose access. No computers or files are deleted.", "Revoke", { selected = null }) {
             selected = null
-            load(device)
+            access.confirm(device)
         }
     }
 }

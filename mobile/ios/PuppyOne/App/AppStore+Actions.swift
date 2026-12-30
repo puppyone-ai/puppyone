@@ -71,6 +71,7 @@ extension AppStore {
     func signOut() {
         guard !signingOut else { return }
         signingOut = true
+        deviceAccess?.reset()
         pushRevision += 1
         let revision = pushRevision
         pushReady = false

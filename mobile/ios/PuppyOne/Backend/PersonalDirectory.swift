@@ -72,17 +72,6 @@ protocol PersonalHistory {
     func personalHistory(computer: String, folder: String) async throws -> PersonalHistoryPage
 }
 
-@MainActor protocol AccessDirectory {
-    func accessDevices() async throws -> [AccessDevice]
-}
-
-extension CoreBackend: AccessDirectory {
-    func accessDevices() async throws -> [AccessDevice] {
-        guard let core else { throw MobileError.Configuration }
-        return try await core.accessDevices()
-    }
-}
-
 extension CoreBackend: PersonalHistory, ServerAgentDirectory {
     func agentFeed(_ cid: String, folder: String, refresh: Bool) throws -> ServerAgentFeed {
         try personal.folder(cid, folder, agent: true).agentFeed(refresh: refresh)

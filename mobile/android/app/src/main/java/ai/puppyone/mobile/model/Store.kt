@@ -96,6 +96,10 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     var startError by mutableStateOf<String?>(null)
     /** Chats the core is following now, by chat id. */
     private val open = mutableMapOf<String, ChatReader>()
+    internal val deviceAccess = DeviceAccess(scope) {
+        check(signedIn && !signingOut)
+        checkNotNull(backend as? Backend.CoreBackend).accessDevices()
+    }
     internal val files = WorkspaceFiles({ core?.takeIf { signedIn && !signingOut } }, personal, ::computer)
     /** Each computer's live screen while a view shows it. */
     private val screens = mutableMapOf<String, ScreenFeed>()
@@ -270,6 +274,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     }
 
     private fun clearAccount() {
+        deviceAccess.reset()
         pushRevision++
         signingOut = false
         pushReady = false
@@ -883,6 +888,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         if (service == null) { signedIn = false; stack.clear(); return }
         if (signingOut) return
         signingOut = true
+        deviceAccess.reset()
         pushReady = false
         val revision = ++pushRevision
         val token = pushToken

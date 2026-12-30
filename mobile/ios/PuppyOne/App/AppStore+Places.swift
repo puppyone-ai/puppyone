@@ -28,13 +28,6 @@ extension AppStore {
         return try source.agentFeed(place.cid, folder: folder, refresh: refresh)
     }
 
-    var hasAccessDevices: Bool { backend is any AccessDirectory }
-
-    func accessDevices() async throws -> [AccessDevice] {
-        guard let service = backend as? any AccessDirectory else { throw ServiceUnavailable() }
-        return try await service.accessDevices()
-    }
-
     /// Cloud projects and personal ServerConnections may arrive in either order. Never replace populated tiles.
     var loadingFirstComputers: Bool {
         guard directory.computers.isEmpty, account?.state != .offline else { return false }
