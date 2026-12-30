@@ -887,18 +887,19 @@ fn a_failed_status_and_handshake_cannot_relaunch_each_other_during_backoff() {
         let registry = cursor_registry(adapter.clone());
         let resolver = resolver(&registry);
         let query = json!({ "runtimeId": "cursor" });
-        assert!(
-            resolver
-                .resolve_for_operation(Some("cursor"), "/workspace", "history", false,)
-                .await
-                .is_err()
-        );
         for _ in 0..10 {
             let result = resolver
                 .query_catalog(&query, Some("/workspace"))
                 .await
                 .unwrap();
             assert_eq!(result["readiness"]["status"], "error");
+            // Native import must not re-enable a failed fallback during backoff.
+            assert!(
+                resolver
+                    .resolve_for_operation(Some("cursor"), "/workspace", "history", false)
+                    .await
+                    .is_err()
+            );
         }
         assert_eq!(adapter.inspections.get(), 1);
         *adapter.inspection.borrow_mut() =

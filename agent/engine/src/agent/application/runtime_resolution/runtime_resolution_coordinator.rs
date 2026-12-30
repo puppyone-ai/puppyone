@@ -220,8 +220,10 @@ impl RuntimeResolutionCoordinator {
                 .expect("a required runtime");
             public_readiness = public_runtime_readiness(&selected)?;
         }
+        // Reading saved conversations never reaches this resolver. An explicit
+        // native history import may use a verified CLI's protocol fallback,
+        // subject to the same discovery backoff as a scoped model query.
         let verification = public_readiness["status"] != "ready"
-            && (operation != "history" || cached_ready)
             && allows_protocol_verification(&selected.readiness);
         if public_readiness["status"] != "ready" && !verification {
             return Err(agent_runtime_resolution_error(

@@ -383,6 +383,38 @@ fn resume_and_fork_use_the_same_runtime_authority_and_native_identity() {
 }
 
 #[test]
+fn browsing_saved_history_never_probes_a_cli_even_for_a_named_runtime() {
+    run_local(async {
+        let calls = Rc::new(Cell::new(0));
+        let counted = calls.clone();
+        let discovery = CachedRuntimeDiscovery::new(
+            Rc::new(move |_| {
+                counted.set(counted.get() + 1);
+                Box::pin(async { Ok(failure("AUTHENTICATION_PROBE_TIMED_OUT")) })
+            }),
+            None,
+        );
+        let harness = Harness::new(Rc::new(discovery));
+        let (owner, _) = create_sender(11);
+        for request in [
+            json!({}),
+            json!({ "runtimeId": "cursor" }),
+            json!({ "runtimeId": "cursor", "discoverNative": false }),
+        ] {
+            let result = harness
+                .service
+                .list_sessions(&owner, &request, "/workspace")
+                .await
+                .unwrap();
+            assert_eq!(result["discovery"]["status"], "not-requested");
+        }
+        assert_eq!(calls.get(), 0);
+        assert!(harness.adapters.borrow().is_empty());
+        harness.close().await;
+    });
+}
+
+#[test]
 fn native_history_uses_shared_resolution_and_records_its_runtime_identity() {
     run_local(async {
         let harness = Harness::fallback();
