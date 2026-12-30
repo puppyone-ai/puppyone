@@ -61,11 +61,14 @@ impl Reveal {
         let _painting = cx.spawn(async move |this, cx| {
             let [first, second] = pictures.await;
             let image = |pixels| render_image_from_bgra(light::TEXELS.0, light::TEXELS.1, pixels, 0);
+            let light = image(first).zip(image(second)).map(Into::into);
             this.update(cx, |s, cx| {
+                // Without its light the old workspace must not stay either.
+                s.leaving = s.leaving.take().filter(|_| light.is_some());
                 if let Some(leaving) = &mut s.leaving {
-                    leaving.light = image(first).zip(image(second)).map(Into::into);
-                    cx.notify();
+                    leaving.light = light;
                 }
+                cx.notify();
             })
             .ok();
         });
@@ -98,17 +101,16 @@ impl Render for Reveal {
         let Some(leaving) = &mut self.leaving else {
             return Empty.into_any_element();
         };
-        let t = if leaving.light.is_some() {
-            window.request_animation_frame();
-            leaving.motion.tick(now)
-        } else {
-            0.
-        };
+        let light = leaving.light.clone();
+        let t = light.as_ref().map_or(0., |_| leaving.motion.tick(now));
         if calm || leaving.motion.finished() {
             self.end(window, cx);
             return Empty.into_any_element();
         }
-        let (frame, light) = (leaving.frame.clone(), leaving.light.clone());
+        if light.is_some() {
+            window.request_animation_frame();
+        }
+        let frame = leaving.frame.clone();
         canvas(
             |_, _, _| (),
             move |bounds, _, window, _| paint(bounds, Moment::at(t), &frame, light, window),
