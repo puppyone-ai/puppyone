@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import light from '../../../fixtures/workspace/organization-light.json';
-import { hues, markHue, moment, picture, pictures, texels } from '@/features/workspace/organizationLight';
-import { revealOrganization } from '@/features/workspace/organizationReveal';
+import { hues, markHue, moment, picture, pictures, texels } from '@/contexts/workspace/organizationLight';
+import { revealOrganization } from '@/contexts/workspace/organizationReveal';
 
 it('moves and is painted like the Desktop light', () => {
   for (const { t, ...wanted } of light.moments) {

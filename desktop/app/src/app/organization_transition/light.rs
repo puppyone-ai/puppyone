@@ -4,7 +4,7 @@
 //!
 //! Everything is laid out on one sheet of [`SHEET`] units that is stretched
 //! over the window, so the picture is painted once and only moves. The Web
-//! workbench draws the same light (`web/features/workspace/organizationLight.ts`);
+//! workbench draws the same light (`web/contexts/workspace/organizationLight.ts`);
 //! `fixtures/workspace/organization-light.json` holds both to the same numbers.
 use crate::ui::motion::cubic_bezier;
 use gpui::Rgba;

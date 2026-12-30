@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Check, ChevronsUpDown, Plus } from 'lucide-react';
 import { createOrganization, type OrganizationInfo } from '@/client/application/projects/organizations';
 import { useDeployment } from '@/contexts/Deployment';
-import { revealOrganization } from '@/features/workspace/organizationReveal';
+import { revealOrganization } from '@/contexts/workspace/organizationReveal';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useAdeI18n } from '../i18n';
 import { AdeMenu } from '../menu/AdeMenu';

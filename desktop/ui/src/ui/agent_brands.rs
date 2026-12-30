@@ -61,7 +61,10 @@ fn brand_from_spec(spec: &ProviderSpec) -> Brand {
 /// Fixed compositions use the product artwork, including before runtime discovery.
 pub mod illustration {
     use super::*;
-    use po_provider_catalog::{builtin_specs, claude, codex, cursor, external_brands::GEMINI};
+    use po_provider_catalog::{
+        builtin_specs, claude, codex, copilot, cursor, external_brands::GEMINI, hermes,
+        opencode_native, pi,
+    };
     use std::sync::LazyLock;
 
     #[derive(Clone, Copy)]
@@ -90,9 +93,24 @@ pub mod illustration {
     pub const DEVICE_LEFT: &[Chip] = &[CLAUDE, CODEX];
     pub const DEVICE_RIGHT: &[Chip] = &[CODEX, GOOGLE];
     pub const TEAM: &[Chip] = &[CLAUDE, CURSOR];
-    pub const WELCOME_DESKTOP: &[&str] = &[CLAUDE.id, CODEX.id, "antigravity"];
+    // Data-defined ACP product, identified by its bundled directory name.
+    const ANTIGRAVITY: &str = "antigravity";
+    pub const WELCOME_DESKTOP: &[&str] = &[CLAUDE.id, CODEX.id, ANTIGRAVITY];
     pub const WELCOME_CLOUD: &[&str] = &[CURSOR.id, GOOGLE.id];
     pub const WELCOME_LAPTOP: &[&str] = &[CODEX.id, CLAUDE.id];
+
+    /// Exact native IDs in scene order. The onboarding bridge accepts only
+    /// this set, never artwork aliases or additional discovered providers.
+    pub const ONBOARDING_PRODUCTS: &[&str] = &[
+        claude::CANONICAL_ID,
+        codex::CANONICAL_ID,
+        ANTIGRAVITY,
+        cursor::CANONICAL_ID,
+        opencode_native::CANONICAL_ID,
+        copilot::CANONICAL_ID,
+        pi::CANONICAL_ID,
+        hermes::CANONICAL_ID,
+    ];
 
     impl Chip {
         pub fn source(self, dark: bool) -> ImageSource {
