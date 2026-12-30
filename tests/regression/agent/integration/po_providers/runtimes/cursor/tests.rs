@@ -22,6 +22,9 @@ use tokio::sync::oneshot;
 type Events = Rc<RefCell<Vec<Value>>>;
 type PromptReply = Rc<RefCell<Option<oneshot::Sender<AgentResult<Value>>>>>;
 
+#[path = "discovery.rs"]
+mod discovery_tests;
+
 #[derive(Clone, Copy, Default)]
 struct Script {
     list: bool,

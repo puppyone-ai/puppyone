@@ -96,12 +96,14 @@ pub async fn discover_cursor_backend(
                 .resolve("cursor", Some(context), Vec::new())
                 .await?
             {
+                Observation::Failed { reason_code } if reason_code == "identity-mismatch" => None,
                 Observation::Failed { reason_code } => return Err(AgentError::new(reason_code)),
                 Observation::Found { candidate, .. } => Some(*candidate),
                 Observation::NotFound { .. } => None,
             }
         }
     };
+    let candidate = candidate.filter(super::installation::is_cli_invocation);
     let environment = candidate
         .as_ref()
         .and_then(|c| c.environment.clone())

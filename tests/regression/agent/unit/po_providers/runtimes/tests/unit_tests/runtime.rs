@@ -212,7 +212,7 @@ fn every_native_adapter_implements_its_advertised_operations_and_history_contrac
         ))
         .unwrap();
         let cursor = cursor_acp_adapter(AcpAdapterOptions::new(
-            readiness.clone(),
+            json!({ "executablePath": "/tools/cursor-agent", "environment": {} }),
             "/workspace",
             json!({ "id": "cursor", "displayName": "Cursor" }),
         ))
