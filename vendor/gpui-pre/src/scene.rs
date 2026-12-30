@@ -85,7 +85,7 @@ impl Scene {
     }
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
-        let mut primitive = primitive.into();
+        let primitive = primitive.into();
         let clipped_bounds = primitive
             .bounds()
             .intersect(&primitive.content_mask().bounds);
@@ -99,6 +99,10 @@ impl Scene {
             .last()
             .copied()
             .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds));
+        self.push_primitive(primitive, order);
+    }
+
+    fn push_primitive(&mut self, mut primitive: Primitive, order: DrawOrder) {
         match &mut primitive {
             Primitive::Shadow(shadow) => {
                 shadow.order = order;
@@ -145,6 +149,45 @@ impl Scene {
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
             }
+        }
+    }
+
+    /// Paints a kept frame again over what this scene holds so far, as far down
+    /// as `edge` lets it. A primitive that crosses the edge is cut into pieces
+    /// of one opacity each; the pieces share the draw order of the whole.
+    pub(crate) fn replay_fading(&mut self, operations: &[PaintOperation], edge: &FadingEdge) {
+        for operation in operations {
+            let primitive = match operation {
+                PaintOperation::Primitive(primitive) => primitive,
+                PaintOperation::StartLayer(bounds) => {
+                    self.push_layer(*bounds);
+                    continue;
+                }
+                PaintOperation::EndLayer => {
+                    self.pop_layer();
+                    continue;
+                }
+            };
+            let clipped = primitive
+                .bounds()
+                .intersect(&primitive.content_mask().bounds);
+            let area = primitive.painted_area();
+            if clipped.is_empty() || area.is_empty() {
+                continue;
+            }
+            let mut order = None;
+            edge.cut(area, matches!(primitive, Primitive::Path(_)), |area, alpha| {
+                let Some(piece) = primitive.piece(area, alpha) else {
+                    return;
+                };
+                let order = *order.get_or_insert_with(|| {
+                    self.layer_stack
+                        .last()
+                        .copied()
+                        .unwrap_or_else(|| self.primitive_bounds.insert(clipped))
+                });
+                self.push_primitive(piece, order);
+            });
         }
     }
 
@@ -211,6 +254,7 @@ pub(crate) enum PrimitiveKind {
     Surface,
 }
 
+#[derive(Clone)]
 pub(crate) enum PaintOperation {
     Primitive(Primitive),
     StartLayer(Bounds<ScaledPixels>),
@@ -228,6 +272,149 @@ pub enum Primitive {
     SubpixelSprite(SubpixelSprite),
     PolychromeSprite(PolychromeSprite),
     Surface(PaintSurface),
+}
+
+/// Where a kept frame ends: for every column of the window the heights between
+/// which it goes from whole, above, to gone, below. In device pixels.
+pub(crate) struct FadingEdge {
+    columns: Vec<Range<f32>>,
+}
+
+impl FadingEdge {
+    /// The width of a column.
+    const COLUMN: f32 = 16.;
+    /// The opacities between whole and gone.
+    const STEPS: usize = 14;
+
+    pub(crate) fn new(width: ScaledPixels, edge: impl Fn(ScaledPixels) -> Range<f32>) -> Self {
+        let columns = (width.0 / Self::COLUMN).ceil().max(1.) as usize;
+        let middle = |column: usize| ScaledPixels((column as f32 + 0.5) * Self::COLUMN);
+        Self {
+            columns: (0..columns).map(|column| edge(middle(column))).collect(),
+        }
+    }
+
+    /// Calls `paint` for what is left of `area`, piece by piece, with the
+    /// opacity of each. `whole` areas are not cut and get one opacity.
+    fn cut(
+        &self,
+        area: Bounds<ScaledPixels>,
+        whole: bool,
+        mut paint: impl FnMut(Bounds<ScaledPixels>, f32),
+    ) {
+        let (left, top) = (area.origin.x.0, area.origin.y.0);
+        let (right, bottom) = (left + area.size.width.0, top + area.size.height.0);
+        let mut piece = |left: f32, top: f32, right: f32, bottom: f32, alpha: f32| {
+            if left < right && top < bottom {
+                let corner = |x, y| point(ScaledPixels(x), ScaledPixels(y));
+                paint(
+                    Bounds::from_corners(corner(left, top), corner(right, bottom)),
+                    alpha,
+                );
+            }
+        };
+        let last = self.columns.len() - 1;
+        let column = |x: f32| ((x / Self::COLUMN).max(0.) as usize).min(last);
+        if whole {
+            let edge = &self.columns[column((left + right) / 2.)];
+            let alpha = Self::left(edge, (top + bottom) / 2.);
+            if alpha > 0. {
+                piece(left, top, right, bottom, alpha);
+            }
+            return;
+        }
+        let (first, last) = (column(left), column(right));
+        // Above every column's edge nothing has to be cut.
+        let above = self.columns[first..=last]
+            .iter()
+            .fold(f32::INFINITY, |above, edge| above.min(edge.start))
+            .floor();
+        piece(left, top, right, bottom.min(above), 1.);
+        if bottom <= above {
+            return;
+        }
+        for index in first..=last {
+            let edge = &self.columns[index];
+            // The outer columns also hold what lies beside the window.
+            let from = if index == first { left } else { index as f32 * Self::COLUMN };
+            let to = if index == last { right } else { (index + 1) as f32 * Self::COLUMN };
+            let step = (edge.end - edge.start) / Self::STEPS as f32;
+            // Whole pixels, so that two pieces never share one.
+            let row = |step_index: usize| (edge.start + step_index as f32 * step).round();
+            piece(from, top.max(above), to, bottom.min(row(0)), 1.);
+            for step_index in 0..Self::STEPS {
+                let middle = edge.start + (step_index as f32 + 0.5) * step;
+                piece(
+                    from,
+                    top.max(row(step_index)),
+                    to,
+                    bottom.min(row(step_index + 1)),
+                    Self::left(edge, middle),
+                );
+            }
+        }
+    }
+
+    /// How much is left at a height, 1 to 0.
+    fn left(edge: &Range<f32>, y: f32) -> f32 {
+        let gone = ((y - edge.start) / (edge.end - edge.start)).clamp(0., 1.);
+        1. - gone * gone * (3. - 2. * gone)
+    }
+}
+
+impl Primitive {
+    /// Where this primitive leaves paint: a drop shadow reaches past its
+    /// bounds by its blur.
+    fn painted_area(&self) -> Bounds<ScaledPixels> {
+        let bounds = match self {
+            Primitive::Shadow(shadow) if shadow.inset == 0 => {
+                shadow.bounds.dilate(ScaledPixels(shadow.blur_radius.0 * 3.))
+            }
+            _ => *self.bounds(),
+        };
+        bounds.intersect(&self.content_mask().bounds)
+    }
+
+    /// This primitive inside `area` only, at `alpha` of its own opacity.
+    fn piece(&self, area: Bounds<ScaledPixels>, alpha: f32) -> Option<Self> {
+        let mut piece = self.clone();
+        let mask = match &mut piece {
+            Primitive::Shadow(shadow) => {
+                shadow.color.a *= alpha;
+                &mut shadow.content_mask
+            }
+            Primitive::Quad(quad) => {
+                quad.background = quad.background.opacity(alpha);
+                quad.border_color.a *= alpha;
+                &mut quad.content_mask
+            }
+            Primitive::Path(path) => {
+                path.color = path.color.opacity(alpha);
+                &mut path.content_mask
+            }
+            Primitive::Underline(underline) => {
+                underline.color.a *= alpha;
+                &mut underline.content_mask
+            }
+            Primitive::MonochromeSprite(sprite) => {
+                sprite.color.a *= alpha;
+                &mut sprite.content_mask
+            }
+            Primitive::SubpixelSprite(sprite) => {
+                sprite.color.a *= alpha;
+                &mut sprite.content_mask
+            }
+            Primitive::PolychromeSprite(sprite) => {
+                sprite.opacity *= alpha;
+                &mut sprite.content_mask
+            }
+            // Video has no opacity of its own.
+            Primitive::Surface(_) if alpha < 0.5 => return None,
+            Primitive::Surface(surface) => &mut surface.content_mask,
+        };
+        mask.bounds = mask.bounds.intersect(&area);
+        Some(piece)
+    }
 }
 
 #[expect(missing_docs)]

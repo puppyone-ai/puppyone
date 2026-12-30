@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Check, ChevronsUpDown, Plus } from 'lucide-react';
 import { createOrganization, type OrganizationInfo } from '@/client/application/projects/organizations';
 import { useDeployment } from '@/contexts/Deployment';
+import { revealOrganization } from '@/features/workspace/organizationReveal';
 import { useAdeRuntime } from '../store/adeRuntime';
 import { useAdeI18n } from '../i18n';
 import { AdeMenu } from '../menu/AdeMenu';
@@ -92,7 +93,7 @@ export function WorkspaceSwitcher({ inMenu = false, onSelect, currentPlan }: {
   onSelect?: () => void;
   currentPlan?: string | null;
 }) {
-  const { orgs, currentOrg, switchOrg, goHome } = useAdeRuntime();
+  const { orgs, currentOrg, switchOrg, goHome, dark } = useAdeRuntime();
   const { t } = useAdeI18n();
   const { billing } = useDeployment();
   const [open, setOpen] = useState(false);
@@ -107,10 +108,16 @@ export function WorkspaceSwitcher({ inMenu = false, onSelect, currentPlan }: {
   }, []);
   const selected = currentOrg?.id;
   const select = useCallback((id: string) => {
-    dismiss();
-    onSelect?.();
-    if (id !== selected && orgs.some(org => org.id === id) && goHome()) switchOrg(id);
-  }, [dismiss, goHome, onSelect, orgs, selected, switchOrg]);
+    const update = () => {
+      dismiss();
+      onSelect?.();
+      const moved = id !== selected && orgs.some(org => org.id === id) && goHome();
+      if (moved) switchOrg(id);
+      return moved;
+    };
+    if (id === selected) update();
+    else revealOrganization(memberAvatarColor(id), dark, update);
+  }, [dark, dismiss, goHome, onSelect, orgs, selected, switchOrg]);
 
   useLayoutEffect(() => {
     const menu = flyout.current;

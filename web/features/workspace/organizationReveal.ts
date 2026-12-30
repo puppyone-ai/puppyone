@@ -1,95 +1,82 @@
-// Same wave, timing and ember trajectories as Desktop's organization_transition.
-// Paint over the destination only. No screenshots, retained panes or input lock.
-const duration = 780;
+import { flushSync } from 'react-dom';
+import { arc, area, duration, hues, markHue, moment, picture, pictures, sheet, smooth, texels } from './organizationLight';
 
-function edge(x: number, height: number, t: number) {
-  const travel = t + 0.2 * t * (1 - t);
-  const phase = t * 9;
-  const noise = Math.sin(x * 0.021 - phase * 0.56) + 0.65 * Math.sin(x * 0.047 + phase);
-  const heat = Math.max(0, 0.56 * Math.sin(x * 0.093 + noise + phase)
-    + 0.44 * Math.sin(x * 0.167 - phase * 1.6));
-  return height + 78 - (height + 156) * travel
-    + 17 * Math.sin(x * 0.008 + phase * 0.37 + 0.28 * noise)
-    + 8 * noise + 3 * Math.sin(x * 0.074 + noise)
-    + 1.6 * Math.sin(x * 0.49 - phase * 2) - 19 * heat ** 3;
+// The browser's own cross-fade is off, and the new workspace takes clicks
+// while the old one is still leaving.
+const styles = `
+::view-transition { pointer-events: none }
+::view-transition-old(*), ::view-transition-new(*) { animation: none; mix-blend-mode: normal }`;
+
+const steps = Array.from({ length: 49 }, (_, i) => moment(i / 48));
+let stop: (() => void) | undefined;
+
+function paint(color: string, dark: boolean) {
+  const layer = document.createElement('div');
+  layer.setAttribute('aria-hidden', 'true');
+  layer.append(Object.assign(document.createElement('style'), { textContent: styles }));
+  const colors = hues(markHue(color), dark);
+  pictures.forEach((t, i) => {
+    const canvas = Object.assign(document.createElement('canvas'), texels);
+    canvas.style.cssText = `position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;view-transition-name:organization-light-${i}`;
+    const context = canvas.getContext('2d')!;
+    const pixels = context.createImageData(texels.width, texels.height);
+    pixels.data.set(picture(colors, dark, t));
+    context.putImageData(pixels, 0, 0);
+    layer.append(canvas);
+  });
+  return layer;
 }
 
-const bloom = [
-  [11, '#ff6322', 0.28, 40], [5, '#ff7323', 0.76, 16],
-  [3, '#ffae47', 0.87, 8], [1.35, '#fff6d3', 1, 0],
-] as const;
-
-function paint(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, paper: string) {
-  const front = new Path2D();
-  const steps = Math.min(720, Math.ceil(w / 3));
-  front.moveTo(0, edge(0, h, t));
-  for (let i = 1; i <= steps; i++) {
-    const x = w * i / steps;
-    front.lineTo(x, edge(x, h, t));
-  }
-  const sheet = new Path2D(front);
-  sheet.lineTo(w, -128);
-  sheet.lineTo(0, -128);
-  sheet.closePath();
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = paper;
-  ctx.globalAlpha = 0.94 - 0.26 * t;
-  ctx.fill(sheet);
-  const fade = Math.min(1, (1 - t) * 7);
-  ctx.lineJoin = 'round';
-  ctx.shadowColor = '#ff6515';
-  for (const [width, color, opacity, blur] of bloom) {
-    ctx.shadowBlur = blur * ctx.getTransform().a;
-    ctx.lineWidth = width;
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = opacity * fade;
-    ctx.stroke(front);
-  }
-  ctx.shadowColor = 'transparent';
-  const count = Math.min(140, Math.max(12, Math.floor(w / 14)));
-  for (let i = 0; i < count; i++) {
-    const age = (i * 0.75488 + t * 2.4) % 1;
-    const x = (i * 0.618034 % 1) * w + Math.sin(i + t * 8) * 9;
-    const y = edge(x, h, t) - age * (28 + (i * 0.371 % 1) * 58);
-    const r = 0.7 + (i * 0.421 % 1) * 1.4;
-    ctx.fillStyle = i % 3 === 0 ? '#ffedb3' : '#ff912f';
-    ctx.globalAlpha = (1 - age) * fade;
-    ctx.fillRect(x, y, r, r * 1.65);
-  }
-}
-
-export function revealOrganization() {
-  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-  if (reduced?.matches || typeof Path2D === 'undefined') return;
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  canvas.setAttribute('aria-hidden', 'true');
-  canvas.style.cssText = 'pointer-events:none;position:fixed;inset:0;width:100%;height:100%;z-index:2147483647;background:var(--po-canvas)';
-  document.body.append(canvas);
-  const paper = getComputedStyle(canvas).backgroundColor;
-  canvas.style.background = 'transparent';
-  const start = performance.now();
-  let frame = 0;
-  function stop() {
-    cancelAnimationFrame(frame);
-    canvas.remove();
-  }
-  const draw = (now: number) => {
-    const t = Math.max(0, (now - start) / duration);
-    if (t >= 1 || reduced?.matches) return stop();
-    const { innerWidth: w, innerHeight: h } = window;
-    const scale = Math.min(window.devicePixelRatio || 1, 2);
-    const width = Math.ceil(w * scale);
-    const height = Math.ceil(h * scale);
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    paint(ctx, w, h, t, paper);
-    frame = requestAnimationFrame(draw);
+function rise() {
+  const across = innerWidth / sheet.width;
+  const down = innerHeight / sheet.height;
+  const play = (part: string, keyframes: Keyframe[]) => document.documentElement.animate(keyframes, {
+    duration, fill: 'both', pseudoElement: `::view-transition-${part}`,
+  });
+  // The new workspace shows inside the arc.
+  const reach = arc.radius + arc.feather;
+  const edge = Array.from({ length: 9 }, (_, i) =>
+    `rgb(0 0 0 / ${1 - smooth(0, 1, i / 8)}) ${100 * (1 - arc.feather * 2 * (1 - i / 8) / reach)}%`);
+  const mask = {
+    maskImage: `radial-gradient(${reach * across}px ${reach * down}px at ${arc.apex * across}px ${reach * down}px, ${edge.join()})`,
+    maskRepeat: 'no-repeat',
+    maskSize: `${innerWidth}px ${2 * innerHeight}px`,
   };
-  draw(start);
-  return stop;
+  play('new(root)', steps.map(({ front }) => ({ ...mask, maskPosition: `0 ${(front - arc.feather) * down}px` })));
+  // The light is painted small and only ever moves.
+  const scale = `scale(${area.width / texels.width * across}, ${area.height / texels.height * down})`;
+  return pictures.map((_, i) => play(`group(organization-light-${i})`, steps.map(({ front, lights }) => ({
+    transform: `translate(${area.left * across}px, ${(front + area.top) * down}px) ${scale}`,
+    transformOrigin: '0 0',
+    opacity: lights[i],
+  }))))[0]!;
+}
+
+/** Puts another workspace on screen with `update` while a light in its colour
+ *  rises over the one that was there. `update` returns false when it stayed. */
+export function revealOrganization(color: string, dark: boolean, update: () => boolean) {
+  stop?.();
+  if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    update();
+    return;
+  }
+  const light = paint(color, dark);
+  let moved = false;
+  const transition = document.startViewTransition(() => {
+    flushSync(() => { moved = update(); });
+    // Another switch may have taken over before this one was on screen.
+    if (moved && stop === end) document.body.append(light);
+  });
+  // The light has to be gone before the page itself is drawn again.
+  const end = () => {
+    if (stop === end) stop = undefined;
+    light.remove();
+    transition.skipTransition();
+  };
+  stop = end;
+  transition.ready.then(() => {
+    if (moved) rise().onfinish = end;
+    else end();
+  }, end);
+  transition.finished.then(end, end);
 }
