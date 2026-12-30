@@ -311,8 +311,13 @@ fn phone_edits_the_granted_server_file_and_rechecks_write_independently_of_agent
     let grant = &computers[0].folders[0];
     assert!(grant.agent_admission.is_none());
     assert!(grant.write_admission.is_some());
+    // The preview intentionally opens a read-only transport, even when the
+    // folder can issue a separate writer. It must still advertise editing.
+    let preview = rt.block_on(grant.handle.clone().file_preview("note.md".into())).unwrap();
+    assert!(preview.read_only_reason.is_none());
     let edit = || rt.block_on(grant.handle.clone().edit_file("note.md".into()));
     let a = edit().unwrap();
+    assert_eq!(preview.max_bytes, a.max_bytes);
     let b = edit().unwrap();
     let next = "# Title\n- [x] test\n";
     let saved = rt.block_on(a.handle.save(a.text, next.into())).unwrap();

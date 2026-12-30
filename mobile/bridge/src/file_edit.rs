@@ -1,21 +1,25 @@
 //! Mobile working copies. A preview never grants a write. An edit retains the
 //! actual document (including its opaque revision) and the lease that read it.
-use crate::{FileContent, Mobile, MobileError, Shared, SharedFolder, blocking, files};
-use po_contracts::formats::{self, markdown::MarkdownDialect};
+use crate::{
+    FileContent, MachineTarget, Mobile, MobileError, Shared, SharedFolder, blocking, files,
+};
+pub use po_client::application::workspace::editor::FileEditorKind;
+use po_client::application::workspace::editor::MobileEditor;
 use po_client::cloud_access::account::model::Binding;
 use po_client::{
     application::workspace::{Document, Workspace},
     server_access::protocol::Capability,
 };
+use po_contracts::formats;
 use sha2::{Digest, Sha256};
 mod watch;
-pub use watch::MobileFileWatch;
 use std::{
     path::Path,
     sync::{Arc, Mutex, Weak},
 };
+pub use watch::MobileFileWatch;
 
-#[derive(uniffi::Enum, Clone, Copy, PartialEq, Eq, Debug)]
+#[uniffi::remote(Enum)]
 pub enum FileEditorKind {
     Preview,
     Markdown,
@@ -28,6 +32,8 @@ pub enum FileEditorKind {
 pub struct MobileFilePreview {
     pub content: FileContent,
     pub editor: FileEditorKind,
+    /// Maximum normalized UTF-8 size, independent of write authorization.
+    pub max_bytes: u64,
     pub read_only_reason: Option<String>,
 }
 
@@ -43,57 +49,22 @@ fn failed(reason: impl ToString) -> MobileError {
     }
 }
 
-fn editor(path: &str) -> FileEditorKind {
-    use FileEditorKind::*;
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let format = formats::of(name);
-    if !format.is_known() || !format.editable || !format.is_text_like() {
-        return Preview;
-    }
-    match (format.default_viewer.as_str(), format.id.as_str()) {
-        ("markdown-editor", _)
-            if MarkdownDialect::resolve(name, None).dialect == MarkdownDialect::PuppyGfm =>
-        {
-            Markdown
-        }
-        ("csv-table", "csv") => Csv,
-        ("csv-table", "tsv") => Tsv,
-        ("monaco-code", "jupyter") => Preview,
-        ("plain-text" | "monaco-code", _) => Text,
-        _ => Preview,
-    }
-}
-
-fn readonly(doc: &Document, kind: FileEditorKind, writable: bool) -> Option<String> {
-    if !writable {
-        return Some("You have read-only access to this file.".into());
-    }
-    if let Some(reason) = doc.readonly_reason() {
-        return Some(reason.into());
-    }
-    if doc.text.contains(['\0', '\r']) {
-        return Some("This text encoding is read-only.".into());
-    }
-    if doc.text.len() > limit(kind) {
-        return Some("This file is too large to edit on iPhone.".into());
-    }
-    None
-}
-
-fn limit(kind: FileEditorKind) -> usize {
-    match kind {
-        FileEditorKind::Markdown => 128 * 1024,
-        FileEditorKind::Text => 1024 * 1024,
-        _ => 512 * 1024,
-    }
-}
-
-fn preview(ws: &Workspace, path: &str, writable: bool) -> Result<MobileFilePreview, MobileError> {
-    let editor = editor(path);
+// A personal preview uses a deliberately read-only transport. Whether a
+// separate edit can be offered comes from the current folder grant. Check
+// that after the potentially blocking read, never upgrade the preview lease.
+fn preview(
+    ws: &Workspace,
+    path: &str,
+    writable: impl FnOnce() -> bool,
+) -> Result<MobileFilePreview, MobileError> {
+    let policy = ws.mobile_editor(path);
+    let editor = policy.kind();
+    let max_bytes = policy.max_bytes() as u64;
     if editor == FileEditorKind::Preview {
         return Ok(MobileFilePreview {
             content: files::read_workspace(ws, path)?,
             editor,
+            max_bytes,
             read_only_reason: Some("Preview only for this file type.".into()),
         });
     }
@@ -101,7 +72,8 @@ fn preview(ws: &Workspace, path: &str, writable: bool) -> Result<MobileFilePrevi
     let format = formats::of(path.rsplit('/').next().unwrap_or(path));
     Ok(MobileFilePreview {
         editor,
-        read_only_reason: readonly(&doc, editor, writable),
+        max_bytes,
+        read_only_reason: policy.read_only_reason(&doc, writable()).map(str::to_owned),
         content: FileContent::Text {
             text: doc.text,
             language: format.monaco_language.clone(),
@@ -112,17 +84,17 @@ fn preview(ws: &Workspace, path: &str, writable: bool) -> Result<MobileFilePrevi
 
 enum Origin {
     Personal(Arc<SharedFolder>),
-    Cloud(Weak<Shared>, Binding, String),
+    Cloud(Weak<Shared>, Binding, MachineTarget),
 }
 
 impl Origin {
     // Keep the existing FilesState recovery path. Only the failed lease is
     // closed, so a late failure cannot tear down its replacement.
     fn problem(&self, ws: &Workspace, error: impl std::fmt::Display) -> MobileError {
-        if let Self::Cloud(owner, _, id) = self
+        if let Self::Cloud(owner, _, target) = self
             && let Some(shared) = owner.upgrade()
         {
-            return files::failed(&shared, id, ws, error);
+            return files::failed(&shared, target, ws, error);
         }
         failed(error)
     }
@@ -135,12 +107,12 @@ impl Origin {
                     folder.current(Capability::Write)?;
                 }
             }
-            Self::Cloud(owner, account, id) => {
+            Self::Cloud(owner, account, target) => {
                 let stale = || failed("Reopen this computer’s files.");
                 let shared = owner.upgrade().ok_or_else(stale)?;
                 if shared.broker.signed_in_binding().as_ref() != Some(account)
-                    || !files::workspace_handle(&shared, id).is_some_and(|w| Arc::ptr_eq(&w, ws))
-                    || !shared.places().computers.iter().any(|c| c.target.id == *id)
+                    || !files::workspace_handle(&shared, target)
+                        .is_some_and(|w| Arc::ptr_eq(&w, ws))
                 {
                     return Err(stale());
                 }
@@ -157,7 +129,7 @@ impl Origin {
 pub struct MobileFileEdit {
     origin: Origin,
     ws: Arc<Workspace>,
-    kind: FileEditorKind,
+    policy: MobileEditor,
     // A conflict or an indeterminate result consumes the old write authority.
     document: Mutex<Option<Document>>,
 }
@@ -165,12 +137,13 @@ pub struct MobileFileEdit {
 #[derive(uniffi::Record)]
 pub struct OpenFileEdit {
     pub handle: Arc<MobileFileEdit>,
+    pub max_bytes: u64,
     pub text: String,
 }
 
 fn open(origin: Origin, ws: Arc<Workspace>, path: &str) -> Result<OpenFileEdit, MobileError> {
-    let kind = editor(path);
-    if kind == FileEditorKind::Preview {
+    let policy = ws.mobile_editor(path);
+    if policy.kind() == FileEditorKind::Preview {
         return Err(failed("Preview only."));
     }
     origin.check(&ws, true)?;
@@ -178,15 +151,16 @@ fn open(origin: Origin, ws: Arc<Workspace>, path: &str) -> Result<OpenFileEdit, 
         .read(Path::new(path))
         .map_err(|e| origin.problem(&ws, e))?;
     origin.check(&ws, true)?;
-    if let Some(reason) = readonly(&doc, kind, ws.capabilities().write) {
+    if let Some(reason) = policy.read_only_reason(&doc, ws.capabilities().write) {
         return Err(failed(reason));
     }
     Ok(OpenFileEdit {
+        max_bytes: policy.max_bytes() as u64,
         text: doc.text.clone(),
         handle: Arc::new(MobileFileEdit {
             origin,
             ws,
-            kind,
+            policy,
             document: Mutex::new(Some(doc)),
         }),
     })
@@ -208,7 +182,7 @@ impl MobileFileEdit {
         if text == base {
             return Ok(FileSaveResult::Saved { text });
         }
-        if text.len() > limit(self.kind) || text.contains(['\0', '\r']) {
+        if !self.policy.accepts(&text) {
             return Err(failed(
                 "This edit exceeds the file limits or contains invalid characters.",
             ));
@@ -249,7 +223,7 @@ impl SharedFolder {
     ) -> Result<MobileFilePreview, MobileError> {
         blocking(move || {
             let ws = self.file_workspace(false)?;
-            let value = preview(&ws, &path, self.current(Capability::Write).is_ok())?;
+            let value = preview(&ws, &path, || self.current(Capability::Write).is_ok())?;
             self.current(Capability::Read)?;
             Ok(value)
         })
@@ -265,14 +239,17 @@ impl SharedFolder {
     }
 }
 
-fn cloud(shared: &Arc<Shared>, id: String) -> Result<(Origin, Arc<Workspace>), MobileError> {
+fn cloud(
+    shared: &Arc<Shared>,
+    target: MachineTarget,
+) -> Result<(Origin, Arc<Workspace>), MobileError> {
     let account = shared
         .broker
         .signed_in_binding()
         .ok_or_else(|| failed("Signed out."))?;
-    let ws = files::workspace_handle(shared, &id)
+    let ws = files::workspace_handle(shared, &target)
         .ok_or_else(|| failed("Reopen this computer’s files."))?;
-    Ok((Origin::Cloud(Arc::downgrade(shared), account, id), ws))
+    Ok((Origin::Cloud(Arc::downgrade(shared), account, target), ws))
 }
 
 #[uniffi::export]
@@ -288,15 +265,15 @@ impl Mobile {
 
     pub async fn file_preview(
         &self,
-        computer_id: String,
+        target: MachineTarget,
         path: String,
     ) -> Result<MobileFilePreview, MobileError> {
         let shared = self.shared.clone();
         blocking(move || {
-            let (origin, ws) = cloud(&shared, computer_id.clone())?;
+            let (origin, ws) = cloud(&shared, target.clone())?;
             origin.check(&ws, false)?;
-            let value = preview(&ws, &path, ws.capabilities().write)
-                .map_err(|e| files::failed(&shared, &computer_id, &ws, e))?;
+            let value = preview(&ws, &path, || ws.capabilities().write)
+                .map_err(|e| files::failed(&shared, &target, &ws, e))?;
             origin.check(&ws, false)?;
             Ok(value)
         })
@@ -305,12 +282,12 @@ impl Mobile {
 
     pub async fn edit_file(
         &self,
-        computer_id: String,
+        target: MachineTarget,
         path: String,
     ) -> Result<OpenFileEdit, MobileError> {
         let shared = self.shared.clone();
         blocking(move || {
-            let (origin, ws) = cloud(&shared, computer_id)?;
+            let (origin, ws) = cloud(&shared, target)?;
             open(origin, ws, &path)
         })
         .await

@@ -6,7 +6,7 @@ pub use po_client::application::chat::directory::{
     DirectoryStatus, SessionAnchor, SessionPlacement,
 };
 
-#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MachineTarget {
     /// Stable, opaque navigation key. Personal keys retain their persisted spelling.
     pub id: String,

@@ -234,7 +234,7 @@ fn install_secure_store_and_mobile_new_validate_config_and_initialize_cleanly() 
     assert!(mobile.spaces().is_empty());
     assert!(mobile.computers().is_empty());
     assert!(mobile.session_page(MachineTarget::cloud("comp-1".into(), "stale")).is_none());
-    assert_eq!(mobile.files_state("comp-1".into()), FilesState::Closed);
+    assert_eq!(mobile.files_state(MachineTarget::cloud("comp-1".into(), "expired")), FilesState::Closed);
 
     // Agents handle attaches cleanly via Mobile::agents.
     let agents = mobile.agents(Arc::new(NoopAgentsEvents));
@@ -301,17 +301,17 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
                 .await
                 .is_err()
         );
-        assert!(out_mobile.list_files("p1".into(), "".into()).await.is_err());
+        assert!(out_mobile.list_files(MachineTarget::cloud("p1".into(), "expired"), "".into()).await.is_err());
         assert!(
             out_mobile
-                .read_file("p1".into(), "README.md".into())
+                .read_file(MachineTarget::cloud("p1".into(), "expired"), "README.md".into())
                 .await
                 .is_err()
         );
-        assert!(out_mobile.versions("p1".into(), false).await.is_err());
+        assert!(out_mobile.versions(MachineTarget::cloud("p1".into(), "expired"), false).await.is_err());
         assert!(
             out_mobile
-                .version("p1".into(), "1".repeat(40))
+                .version(MachineTarget::cloud("p1".into(), "expired"), "1".repeat(40))
                 .await
                 .is_err()
         );
@@ -333,8 +333,8 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
             .open_screen(MachineTarget::cloud("p1".into(), "expired"), true, Arc::new(NoopScreenEvents), None)
             .is_err()
     );
-    out_mobile.open_files("p1".into(), false);
-    assert_eq!(out_mobile.files_state("p1".into()), FilesState::Closed);
+    out_mobile.open_files(MachineTarget::cloud("p1".into(), "expired"), false);
+    assert_eq!(out_mobile.files_state(MachineTarget::cloud("p1".into(), "expired")), FilesState::Closed);
 
     // Signed-in Mobile with fake Cloud API responder loads spaces, computers, creates a computer, and fetches versions.
     let snap = "b".repeat(64);
@@ -449,11 +449,11 @@ fn mobile_refresh_create_computer_and_async_error_boundaries() {
     assert!(mobile.computers().iter().any(|c| c.target.id == "proj-created"));
 
     let list = runtime::get()
-        .block_on(mobile.versions("proj-existing".into(), false))
+        .block_on(mobile.versions(cloud_target(&mobile, "proj-existing"), false))
         .expect("versions");
     assert_eq!(list.versions.len(), 1);
     let detail = runtime::get()
-        .block_on(mobile.version("proj-existing".into(), cid))
+        .block_on(mobile.version(cloud_target(&mobile, "proj-existing"), cid))
         .expect("version detail");
     assert_eq!(detail.changes.len(), 1);
     assert_eq!(detail.changes[0].path, "README.md");

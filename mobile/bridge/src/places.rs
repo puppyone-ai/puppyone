@@ -14,7 +14,7 @@ use po_client::cloud_access::{organizations, projects};
 
 use crate::{Change, CreationProblem, DirectoryStatus, MachineTarget, Shared};
 
-#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq)]
+#[derive(uniffi::Enum, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ComputerKind {
     /// A hosted Cloud Computer (one Cloud Project).
     Cloud,
@@ -180,8 +180,7 @@ impl Shared {
     /// A navigation address alone never reopens a retired project.
     pub(crate) fn selected_project(&self, login: &Binding, target: &MachineTarget) -> Option<Cancellation> {
         let p = self.places();
-        if target.kind != ComputerKind::Cloud || !self.directories().cloud() || !p.belongs_to(login)
-            || !p.computers.iter().any(|c| &c.target == target)
+        if !self.directories().cloud() || !p.belongs_to(login) || !p.contains_project(target)
         {
             return None;
         }
@@ -288,8 +287,8 @@ pub(crate) fn refresh(shared: &Arc<Shared>) {
 }
 
 impl State {
-    pub(crate) fn excludes(&self, id: &str) -> bool {
-        self.cloud.excludes(id)
+    pub(crate) fn contains_project(&self, target: &MachineTarget) -> bool {
+        target.kind == ComputerKind::Cloud && self.computers.iter().any(|c| &c.target == target)
     }
 
     pub(crate) fn project_lease(&mut self, id: &str) -> Option<Cancellation> {
@@ -463,7 +462,7 @@ pub(crate) fn sessions_loading(shared: &Shared, computer_id: &str) -> bool {
 
 pub(crate) fn session_page(shared: &Shared, target: &MachineTarget) -> Option<CloudSessionPage> {
     let p = shared.places();
-    if !shared.directories().cloud() || !p.computers.iter().any(|c| &c.target == target) {
+    if !shared.directories().cloud() || !p.contains_project(target) {
         return None;
     }
     p.sessions.get(&target.id)?.page.clone()

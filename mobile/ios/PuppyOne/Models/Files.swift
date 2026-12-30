@@ -70,3 +70,23 @@ struct FileBody: Decodable, Hashable {
     var blocks: [Block]?
     var lines: [String]?
 }
+
+/// Selected before dispatch, including the folder admissions displayed by
+/// the directory. Only the provider-facing path drops the personal grant ID.
+struct FileLocation: Equatable, Sendable {
+    let target: MachineTarget
+    let path: [String]
+    let read: String?
+    let write: String?
+
+    init?(_ computer: Computer?, path: [String]) {
+        guard let computer, let target = computer.target else { return nil }
+        self.target = target
+        self.path = path
+        read = path.first.flatMap { computer.readAdmissions[$0] }
+        write = path.first.flatMap { computer.writeAdmissions[$0] }
+        if target.kind == .device, !path.isEmpty, read == nil { return nil }
+    }
+
+    var relativePath: String { path.dropFirst(target.kind == .device ? 1 : 0).joined(separator: "/") }
+}

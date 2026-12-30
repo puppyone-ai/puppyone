@@ -38,7 +38,7 @@ final class FileAutosave {
             if !immediately { failures += 1 }
             when = .now.advanced(by: .seconds(immediately ? 0 : delay))
         } else {
-            guard !session.composing else { return }
+            guard session.canSave else { return }
             when = deadline ?? .now
         }
         timer = Task { [weak session, weak self] in

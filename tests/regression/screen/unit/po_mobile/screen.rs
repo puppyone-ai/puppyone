@@ -53,6 +53,7 @@ fn make_screen(
     });
     let events = RecordingScreenEvents::new();
     let (tx, rx) = async_channel::bounded::<ScreenCommand>(64);
+    let target = shared.places().admit_fixture("comp-1");
     let project = shared.places().project_lease("comp-1").unwrap();
     let inner = Arc::new(Inner {
         project,
@@ -60,7 +61,7 @@ fn make_screen(
         input_enabled: AtomicBool::new(false),
         personal: None,
         shared,
-        computer_id: "comp-1".into(),
+        target,
         rgba,
         events: events.clone(),
         state: Mutex::new(ScreenState::Opening {

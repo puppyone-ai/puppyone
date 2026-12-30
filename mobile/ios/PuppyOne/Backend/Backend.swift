@@ -175,15 +175,14 @@ protocol FileWatch: Sendable {
 @MainActor
 protocol FileBrowser: AnyObject {
     var fileAccount: String? { get }
-    func fileGrants() -> (read: Set<String>, write: Set<String>)
-    func preview(computerId: String, path: [String]) async throws -> MobileFilePreview
-    func watchFile(computerId: String, path: [String]) async throws -> any FileWatch
-    func edit(computerId: String, path: [String]) async throws -> FileWriter
-    func openFiles(computerId: String, again: Bool) -> FilesState
-    func listFiles(computerId: String, path: String) async throws -> [FileEntry]
-    func readFile(computerId: String, path: String) async throws -> FileContent
-    func versions(computerId: String, more: Bool) async throws -> VersionList
-    func version(computerId: String, versionId: String) async throws -> VersionInfo
+    func preview(_ file: FileLocation) async throws -> MobileFilePreview
+    func watchFile(_ file: FileLocation) async throws -> any FileWatch
+    func edit(_ file: FileLocation) async throws -> FileWriter
+    func openFiles(target: MachineTarget, again: Bool) -> FilesState
+    func listFiles(_ file: FileLocation) async throws -> [FileEntry]
+    func readFile(_ file: FileLocation) async throws -> FileContent
+    func versions(target: MachineTarget, more: Bool) async throws -> VersionList
+    func version(target: MachineTarget, versionId: String) async throws -> VersionInfo
 }
 
 /// Live RFB screen streams (implemented by `CoreBackend`).

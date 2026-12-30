@@ -243,7 +243,8 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
             guard let target = targets[cid], let page = core.sessionPage(target: target) else { return }
             sink?.backendDidUpdateSessions(computerId: cid, sessions: page.rows, status: page.status)
         case .files(let cid):
-            sink?.backendDidUpdateFilesState(computerId: cid, state: core.filesState(computerId: cid))
+            guard let target = targets[cid], target.kind == .cloud else { return }
+            sink?.backendDidUpdateFilesState(computerId: cid, state: core.filesState(target: target))
         }
     }
 
@@ -311,12 +312,12 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
 
     // MARK: FileBrowser
 
-    func openFiles(computerId: String, again: Bool) -> FilesState {
-        guard let target = targets[computerId] else { return .closed }
+    func openFiles(target: MachineTarget, again: Bool) -> FilesState {
+        guard targets[target.id] == target else { return .closed }
         if target.kind == .device { return .ready }
         guard let core else { return .closed }
-        core.openFiles(computerId: computerId, again: again)
-        return core.filesState(computerId: computerId)
+        core.openFiles(target: target, again: again)
+        return core.filesState(target: target)
     }
 
     // MARK: ComputerProvisioning
@@ -336,28 +337,28 @@ final class CoreBackend: Backend, AccountService, ComputerDirectory, ChatService
 
     func createProgress(computerId: String) -> Double? { nil }
 
-    func listFiles(computerId: String, path: String) async throws -> [FileEntry] {
-        if try target(for: computerId).kind == .device { return try await personal.list(computerId, path: path) }
-        guard let core else { return [] }
-        return try await core.listFiles(computerId: computerId, path: path)
+    func listFiles(_ file: FileLocation) async throws -> [FileEntry] {
+        let core = try client(for: file.target)
+        if file.target.kind == .device { return try await personal.list(file) }
+        return try await core.listFiles(target: file.target, path: file.relativePath)
     }
 
-    func readFile(computerId: String, path: String) async throws -> FileContent {
-        if try target(for: computerId).kind == .device { return try await personal.read(computerId, path: path) }
-        guard let core else { return .noPreview(kind: "file") }
-        return try await core.readFile(computerId: computerId, path: path)
-    }
-
-    func versions(computerId: String, more: Bool) async throws -> VersionList {
-        guard let core else { return VersionList(versions: [], hasMore: false, total: 0) }
-        return try await core.versions(computerId: computerId, more: more)
-    }
-
-    func version(computerId: String, versionId: String) async throws -> VersionInfo {
-        guard let core else {
-            return VersionInfo(id: versionId, message: "", who: "", createdAt: nil, changes: [], changesLoaded: false, labels: [], current: false)
+    func readFile(_ file: FileLocation) async throws -> FileContent {
+        let core = try client(for: file.target)
+        if file.target.kind == .device {
+            return try await personal.folder(for: file).readFile(path: file.relativePath)
         }
-        return try await core.version(computerId: computerId, versionId: versionId)
+        return try await core.readFile(target: file.target, path: file.relativePath)
+    }
+
+    func versions(target: MachineTarget, more: Bool) async throws -> VersionList {
+        let core = try client(for: target)
+        return try await core.versions(target: target, more: more)
+    }
+
+    func version(target: MachineTarget, versionId: String) async throws -> VersionInfo {
+        let core = try client(for: target)
+        return try await core.version(target: target, versionId: versionId)
     }
 
     // MARK: ScreenService

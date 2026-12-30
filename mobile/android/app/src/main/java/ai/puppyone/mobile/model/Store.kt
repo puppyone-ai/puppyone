@@ -2,7 +2,6 @@ package ai.puppyone.mobile.model
 
 import ai.puppyone.mobile.Notifications
 import ai.puppyone.mobile.screen.ScreenFeed
-import uniffi.po_mobile.FilesState
 import uniffi.po_mobile.AccountInfo
 import uniffi.po_mobile.AccountState
 import uniffi.po_mobile.ApprovalDecision
@@ -97,8 +96,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
     var startError by mutableStateOf<String?>(null)
     /** Chats the core is following now, by chat id. */
     private val open = mutableMapOf<String, ChatReader>()
-    /** Each computer's files: closed, opening (with desktop's stage line), open or failed. */
-    val filesState = mutableStateMapOf<String, FilesState>()
+    internal val files = WorkspaceFiles({ core?.takeIf { signedIn && !signingOut } }, personal, ::computer)
     /** Each computer's live screen while a view shows it. */
     private val screens = mutableMapOf<String, ScreenFeed>()
     fun screen(cid: String): ScreenFeed {
@@ -221,9 +219,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
                 else loadingSessions.remove(id)
             }
             is Change.Sessions -> applySessions(core, change.computerId)
-            is Change.Files -> if (computer(change.computerId)?.isCloud == true) {
-                filesState[change.computerId] = core.filesState(change.computerId)
-            }
+            is Change.Files -> files.changed(change.computerId)
         }
     }
 
@@ -245,7 +241,7 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         val lost = (old.folders.toSet() - current?.folders.orEmpty().toSet()) + expiredAgents
         val paths = (old.folderLabels.keys - current?.folderLabels.orEmpty().keys) + expiredReads
         if (current != null && lost.isEmpty() && paths.isEmpty()) return
-        if (current == null || paths.isNotEmpty()) filesState.remove(cid)
+        if (current == null || paths.isNotEmpty()) files.remove(old)
         val removed = chats.filter { it.c == cid && (current == null || it.f in lost) }.map { it.id }.toSet()
         retire(removed)
         chats.removeAll { it.id in removed }
@@ -285,23 +281,11 @@ class Store private constructor(private val ctx: Context, val isSample: Boolean)
         open.values.forEach { it.leave() }; open.clear()
         personal.apply(emptyList()); personalIssue = null
         loadingSessions.clear()
-        stack.clear(); computers.clear(); chats.clear(); spaces.clear(); filesState.clear()
+        stack.clear(); computers.clear(); chats.clear(); spaces.clear(); files.clear()
         screens.values.forEach { it.revoke() }; screens.clear()
         computerAgents.clear(); copiedDeviceCode = null
         loadState = LoadState.Idle
         Notifications.clear(ctx)
-    }
-
-    /** Opens the computer's files unless they're open; [again] reopens them. */
-    fun openFiles(cid: String, again: Boolean = false) {
-        val core = core ?: return
-        val c = computer(cid) ?: return
-        if (c.personal) {
-            filesState[cid] = FilesState.Ready
-            return
-        }
-        core.openFiles(cid, again)
-        filesState[cid] = core.filesState(cid)
     }
 
     private fun applySessions(core: Mobile, cid: String) {

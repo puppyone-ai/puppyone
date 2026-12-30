@@ -6,6 +6,7 @@ import Observation
 /// when a permitted file opens or an uncertain receipt needs checking.
 struct FileWriter {
     let base: String
+    let maxBytes: UInt64
     let submit: @MainActor (String, String) async throws -> FileSaveResult
 }
 
@@ -56,6 +57,10 @@ final class FileSession {
     private var fingerprint = ""
     private var pending: String?
     private var writer: FileWriter?
+    private var maxBytes: UInt64 = 0
+    // A re-open after an uncertain save may shrink the budget while the
+    // user has already typed more. Keep that buffer, but never enqueue it.
+    private var overBudget = false
     private var recovery: FileDraft?
     @ObservationIgnored private var delayed: Task<Void, Never>?
 
@@ -66,7 +71,7 @@ final class FileSession {
 
     var canUndo: Bool { !undoFrames.isEmpty && !composing }
     var canRedo: Bool { !redoFrames.isEmpty && !composing }
-    var canSave: Bool { editing && dirty && !busy && !saving && !composing && conflict == nil && !uncertain }
+    var canSave: Bool { editing && dirty && !overBudget && !busy && !saving && !composing && conflict == nil && !uncertain }
     var canEdit: Bool { content != nil && kind != .preview && readOnly == nil && !revoked }
     var format: String { String(describing: kind) }
     var hasPendingChanges: Bool { dirty || saving || uncertain || conflict != nil }
@@ -91,11 +96,12 @@ final class FileSession {
         case .writable(let next):
             guard editing, canEdit else { return false }
             // Even identical text might have a new revision or line endings.
-            writer = next
+            adopt(next)
             text = next.base
         case .readOnly(let preview):
             guard case .text(let value, _, _) = preview.content, preview.editor == kind,
                   !editing || preview.readOnlyReason != nil else { return false }
+            maxBytes = preview.maxBytes
             readOnly = preview.readOnlyReason ?? readOnly
             text = value
         }
@@ -120,6 +126,7 @@ final class FileSession {
         markdown = nil
         table = nil
         kind = preview.editor
+        maxBytes = preview.maxBytes
         readOnly = preview.readOnlyReason
         recovery = nil
         recoverable = false
@@ -142,6 +149,21 @@ final class FileSession {
         }
     }
 
+    private func adopt(_ next: FileWriter) {
+        writer = next
+        let limit = next.maxBytes
+        if limit < maxBytes {
+            undoFrames.removeAll { UInt64($0.text.utf8.count) > limit }
+            redoFrames.removeAll { UInt64($0.text.utf8.count) > limit }
+        }
+        maxBytes = limit
+        overBudget = UInt64(source.utf8.count) > limit
+    }
+
+    private func accepts(_ text: String) -> Bool {
+        UInt64(text.utf8.count) <= maxBytes && !text.utf8.contains(0) && !text.utf8.contains(13)
+    }
+
     private func resetBase(_ text: String) {
         base = text
         fingerprint = FileIdentity.digest(text)
@@ -149,25 +171,25 @@ final class FileSession {
             content = .text(text: text, kind: type, language: language)
         }
         let valid = project(text)
-        if !valid { readOnly = "This file is too complex or has unsupported formatting. Preview only." }
+        if !valid, readOnly == nil { readOnly = "This file is too complex or has unsupported formatting. Preview only." }
         dirty = false
         undoFrames.removeAll()
         redoFrames.removeAll()
     }
 
-    @discardableResult private func project(_ text: String) -> Bool {
+    @discardableResult private func project(_ text: String, shortening: Bool = false) -> Bool {
         source = text
         serial += 1
         markdown = nil
         table = nil
+        overBudget = UInt64(text.utf8.count) > maxBytes
+        guard !overBudget || shortening else { return false }
         switch kind {
         case .markdown:
-            guard text.utf8.count <= 131072 else { return false }
             let model = MarkdownDocument(text)
             guard model.safe else { return false }
             markdown = model
         case .csv, .tsv:
-            guard text.utf8.count <= 524288 else { return false }
             table = DelimitedFile(text, tab: kind == .tsv)
             return table != nil
         default: break
@@ -185,10 +207,10 @@ final class FileSession {
         do {
             let next = try await open()
             guard !revoked, !Task.isCancelled else { return }
+            adopt(next)
             let changed = !base.utf8.elementsEqual(next.base.utf8)
             if changed { resetBase(next.base) }
-            guard canEdit else { return }
-            writer = next
+            guard canEdit else { writer = nil; return }
             editing = true
             message = changed ? "The file changed. You’re editing the latest version." : nil
             if let draft = recovery {
@@ -203,7 +225,7 @@ final class FileSession {
                     fingerprint = draft.base
                 }
                 selection = NSRange(location: max(0, min(draft.cursor, draft.source.utf16.count)), length: 0)
-                if !project(draft.source) { conflict = base }
+                if !project(draft.source) || !accepts(draft.source) { conflict = base }
                 dirty = true
                 serial = max(serial, draft.serial + 1)
                 flush()
@@ -217,13 +239,15 @@ final class FileSession {
     func change(_ next: String, selection after: NSRange? = nil) {
         guard editing, !revoked, conflict == nil, !composing, !source.utf8.elementsEqual(next.utf8) else { return }
         let previous = Frame(text: source, selection: selection)
-        let limit = kind == .markdown ? 131072 : kind == .text ? 1048576 : 524288
-        guard next.utf8.count <= limit, !next.utf8.contains(0), !next.utf8.contains(13), project(next) else {
-            if !source.utf8.elementsEqual(previous.text.utf8) { project(previous.text) }
+        let shortening = overBudget && next.utf8.count < source.utf8.count
+        guard (shortening || UInt64(next.utf8.count) <= maxBytes),
+              !next.utf8.contains(0), !next.utf8.contains(13),
+              project(next, shortening: shortening) else {
+            if !source.utf8.elementsEqual(previous.text.utf8) { project(previous.text, shortening: shortening) }
             message = "That change would exceed the editor limits or break the file’s formatting."
             return
         }
-        undoFrames.append(previous)
+        if !shortening { undoFrames.append(previous) }
         let count = min(80, 4_194_304 / max(1, previous.text.utf8.count))
         if undoFrames.count > count { undoFrames.removeFirst(undoFrames.count - count) }
         redoFrames.removeAll()
@@ -235,7 +259,9 @@ final class FileSession {
         guard editing, !composing, conflict == nil, redo ? canRedo : canUndo else { return }
         let current = Frame(text: source, selection: selection)
         let frame = redo ? redoFrames.removeLast() : undoFrames.removeLast()
-        if redo { undoFrames.append(current) } else { redoFrames.append(current) }
+        if !overBudget {
+            if redo { undoFrames.append(current) } else { redoFrames.append(current) }
+        }
         project(frame.text)
         selection = frame.selection
         changed()
@@ -243,7 +269,7 @@ final class FileSession {
 
     private func changed() {
         dirty = !source.utf8.elementsEqual(base.utf8)
-        if !uncertain { message = nil }
+        if !uncertain { message = budgetWarning }
         autosave.changed(self)
         delayed?.cancel()
         delayed = Task { [weak self] in
@@ -300,6 +326,10 @@ final class FileSession {
         flush()
     }
 
+    private var budgetWarning: String? {
+        overBudget ? "The file limit changed. Shorten this draft to resume saving." : nil
+    }
+
     func reconcile(_ open: () async throws -> FileWriter) async {
         guard uncertain, !busy, !revoked, !saving else { return }
         busy = true
@@ -310,7 +340,7 @@ final class FileSession {
         do {
             let fresh = try await open()
             guard !revoked else { return }
-            writer = fresh
+            adopt(fresh)
             let digest = FileIdentity.digest(fresh.base)
             let confirmed = digest == pending || fresh.base.utf8.elementsEqual(source.utf8)
             uncertain = false
@@ -319,6 +349,7 @@ final class FileSession {
             if confirmed { acknowledge(fresh.base) }
             else if digest != fingerprint { conflict = fresh.base }
             else { dirty = !source.utf8.elementsEqual(base.utf8) }
+            if conflict == nil { message = budgetWarning }
             flush()
         } catch {
             if !revoked { message = Self.errorText(error) }

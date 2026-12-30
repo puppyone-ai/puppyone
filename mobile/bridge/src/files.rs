@@ -22,7 +22,7 @@ use po_contracts::formats;
 use po_contracts::model::{DEFAULT_EXCLUDE_PATTERNS, Visibility};
 use po_platform::localization::t;
 
-use crate::{Change, MobileError, Shared};
+use crate::{Change, MachineTarget, MobileError, Shared};
 
 /// Biggest image or PDF the phone shows inline.
 const MAX_PREVIEW_BYTES: u64 = 25 * 1024 * 1024;
@@ -129,7 +129,7 @@ struct Slot {
 #[derive(Default)]
 pub(crate) struct Sessions {
     login: Option<Binding>,
-    slots: HashMap<String, Slot>,
+    slots: HashMap<MachineTarget, Slot>,
     next_run: u64,
 }
 
@@ -146,14 +146,14 @@ fn sessions(shared: &Shared) -> std::sync::MutexGuard<'_, Sessions> {
         files.login = login;
         let old = std::mem::take(&mut files.slots);
         drop(files);
-        for (id, slot) in old {
+        for (target, slot) in old {
             if let Some(cancel) = slot.cancel {
                 cancel.cancel();
             }
             if let Some(w) = slot.workspace {
                 w.revoke();
             }
-            shared.events.changed(Change::Files { computer_id: id });
+            shared.events.changed(Change::Files { computer_id: target.id });
         }
     }
 }
@@ -164,13 +164,13 @@ pub(crate) fn directory_changed(shared: &Shared, binding: &Binding) {
         if all.login.as_ref() != Some(binding) { return; }
         let p = shared.places();
         if !p.belongs_to(binding) { return; }
-        let removed: Vec<_> = all.slots.keys().filter(|id| p.excludes(id)).cloned().collect();
-        removed.into_iter().filter_map(|id| all.slots.remove_entry(&id)).collect::<Vec<_>>()
+        let removed: Vec<_> = all.slots.keys().filter(|target| !p.contains_project(target)).cloned().collect();
+        removed.into_iter().filter_map(|target| all.slots.remove_entry(&target)).collect::<Vec<_>>()
     };
-    for (id, slot) in old {
+    for (target, slot) in old {
         if let Some(cancel) = slot.cancel { cancel.cancel(); }
         if let Some(workspace) = slot.workspace { workspace.revoke(); }
-        shared.events.changed(Change::Files { computer_id: id });
+        shared.events.changed(Change::Files { computer_id: target.id });
     }
 }
 
@@ -179,28 +179,29 @@ pub(crate) fn account_changed(shared: &Shared) {
     drop(sessions(shared));
 }
 
-pub(crate) fn state(shared: &Shared, id: &str) -> FilesState {
-    sessions(shared)
-        .slots
-        .get(id)
+pub(crate) fn state(shared: &Shared, target: &MachineTarget) -> FilesState {
+    let all = sessions(shared);
+    if !shared.places().contains_project(target) { return FilesState::Closed; }
+    all.slots
+        .get(target)
         .map(|s| s.state.clone())
         .unwrap_or_default()
 }
 
 /// Opens the computer's files when core's wake policy permits waking for
 /// `reason` (`None` = read-only browsing never wakes a sleeping computer).
-pub(crate) fn open(shared: &Arc<Shared>, id: String, reason: Option<WakeReason>, again: bool) {
+pub(crate) fn open(shared: &Arc<Shared>, target: MachineTarget, reason: Option<WakeReason>, again: bool) {
     let Some(binding) = shared.broker.signed_in_binding() else {
         return;
     };
-    open_for(shared, &binding, id, reason, again);
+    open_for(shared, &binding, target, reason, again);
 }
 
 /// A queued screen retry cannot wake the same project under the next login.
 pub(crate) fn open_for(
     shared: &Arc<Shared>,
     owner: &Binding,
-    id: String,
+    target: MachineTarget,
     reason: Option<WakeReason>,
     again: bool,
 ) {
@@ -209,10 +210,10 @@ pub(crate) fn open_for(
         let Some(binding) = all.login.clone().filter(|current| current == owner) else {
             return;
         };
-        let Some(cancel) = shared.project_lease_for(owner, &id) else { return; };
+        let Some(cancel) = shared.selected_project(owner, &target) else { return; };
         all.next_run += 1;
         let next_run = all.next_run;
-        let slot = all.slots.entry(id.clone()).or_default();
+        let slot = all.slots.entry(target.clone()).or_default();
         let open = slot.workspace.as_ref().is_some_and(|w| !w.lost());
         let workspace_warm = open && !again;
         match slot.state {
@@ -247,32 +248,32 @@ pub(crate) fn open_for(
         old.revoke();
     }
     shared.events.changed(Change::Files {
-        computer_id: id.clone(),
+        computer_id: target.id.clone(),
     });
     let s = shared.clone();
     crate::runtime::get().spawn_blocking(move || {
         let progress = {
             let s = s.clone();
-            let id = id.clone();
+            let target = target.clone();
             let binding = binding.clone();
             move |phase: opening::Phase| {
                 if set(
                     &s,
                     &binding,
-                    &id,
+                    &target,
                     run,
                     FilesState::Opening {
                         stage: stage(phase),
                     },
                 ) {
                     s.events.changed(Change::Files {
-                        computer_id: id.clone(),
+                        computer_id: target.id.clone(),
                     });
                 }
             }
         };
         let result = CloudProject::new(
-            s.broker.clone(), binding.clone(), id.clone(), cancel.clone(),
+            s.broker.clone(), binding.clone(), target.id.clone(), cancel.clone(),
         ).open(progress);
         if cancel.check().is_err() {
             return;
@@ -296,8 +297,8 @@ pub(crate) fn open_for(
         let same_login = all.login.as_ref() == Some(&binding);
         let Some(slot) = all
             .slots
-            .get_mut(&id)
-            .filter(|slot| same_login && slot.run == run)
+            .get_mut(&target)
+            .filter(|slot| same_login && slot.run == run && cancel.check().is_ok())
         else {
             drop(all);
             if let Some(w) = workspace {
@@ -309,7 +310,7 @@ pub(crate) fn open_for(
         slot.workspace = workspace;
         slot.cancel = None;
         drop(all);
-        s.events.changed(Change::Files { computer_id: id });
+        s.events.changed(Change::Files { computer_id: target.id });
     });
 }
 
@@ -322,12 +323,12 @@ fn stage(phase: opening::Phase) -> String {
 }
 
 /// Sets the slot's state if `run` is still its current opening.
-fn set(shared: &Shared, login: &Binding, id: &str, run: u64, state: FilesState) -> bool {
+fn set(shared: &Shared, login: &Binding, target: &MachineTarget, run: u64, state: FilesState) -> bool {
     let mut all = sessions(shared);
-    if all.login.as_ref() != Some(login) {
+    if all.login.as_ref() != Some(login) || !shared.places().contains_project(target) {
         return false;
     }
-    match all.slots.get_mut(id) {
+    match all.slots.get_mut(target) {
         Some(slot) if slot.run == run && slot.state != state => {
             slot.state = state;
             true
@@ -337,45 +338,44 @@ fn set(shared: &Shared, login: &Binding, id: &str, run: u64, state: FilesState) 
 }
 
 /// The open workspace, for what else it carries (the screen).
-pub(crate) fn workspace_handle(shared: &Shared, id: &str) -> Option<Arc<Workspace>> {
-    sessions(shared)
-        .slots
-        .get(id)
-        .and_then(|slot| slot.workspace.clone())
+pub(crate) fn workspace_handle(shared: &Shared, target: &MachineTarget) -> Option<Arc<Workspace>> {
+    let all = sessions(shared);
+    if !shared.places().contains_project(target) { return None; }
+    all.slots.get(target).and_then(|slot| slot.workspace.clone())
 }
 
 // The provider may block. Discard an old result even if the same project
 // has already reopened under a fresh lease by the time it finishes.
 fn with_workspace<T>(
     shared: &Shared,
-    id: &str,
+    target: &MachineTarget,
     work: impl FnOnce(&Workspace) -> Result<T, MobileError>,
 ) -> Result<T, MobileError> {
     let closed = || MobileError::Failed {
         reason: "The computer's files aren't open.".into(),
     };
-    let ws = workspace_handle(shared, id).ok_or_else(closed)?;
+    let ws = workspace_handle(shared, target).ok_or_else(closed)?;
     let result = work(&ws);
-    if !workspace_handle(shared, id).is_some_and(|current| Arc::ptr_eq(&current, &ws)) {
+    if !workspace_handle(shared, target).is_some_and(|current| Arc::ptr_eq(&current, &ws)) {
         return Err(closed());
     }
     if ws.lost() {
-        return Err(failed(shared, id, &ws, closed()));
+        return Err(failed(shared, target, &ws, closed()));
     }
-    result.map_err(|e| failed(shared, id, &ws, e))
+    result.map_err(|e| failed(shared, target, &ws, e))
 }
 
 /// A read failed: when the workspace itself is gone (moved, replaced,
 /// signed out) the computer's files close, so the app opens them again.
 pub(crate) fn failed(
     shared: &Shared,
-    id: &str,
+    target: &MachineTarget,
     ws: &Workspace,
     error: impl std::fmt::Display,
 ) -> MobileError {
     if ws.lost() {
         let mut all = sessions(shared);
-        if let Some(slot) = all.slots.get_mut(id).filter(|slot| {
+        if let Some(slot) = all.slots.get_mut(target).filter(|slot| {
             slot.workspace
                 .as_deref()
                 .is_some_and(|current| std::ptr::eq(current, ws))
@@ -385,7 +385,7 @@ pub(crate) fn failed(
         }
         drop(all);
         shared.events.changed(Change::Files {
-            computer_id: id.to_owned(),
+            computer_id: target.id.clone(),
         });
     }
     MobileError::Failed {
@@ -395,8 +395,8 @@ pub(crate) fn failed(
 
 /// One folder, as the desktop Explorer shows it: hidden entries left out,
 /// folders first, then by name.
-pub(crate) fn list(shared: &Shared, id: &str, path: &str) -> Result<Vec<FileEntry>, MobileError> {
-    with_workspace(shared, id, |ws| list_workspace(ws, path))
+pub(crate) fn list(shared: &Shared, target: &MachineTarget, path: &str) -> Result<Vec<FileEntry>, MobileError> {
+    with_workspace(shared, target, |ws| list_workspace(ws, path))
 }
 
 pub(crate) fn list_workspace(ws: &Workspace, path: &str) -> Result<Vec<FileEntry>, MobileError> {
@@ -458,8 +458,8 @@ fn entry_from_node(n: po_contracts::model::Node, today: &str, yesterday: &str) -
     }
 }
 
-pub(crate) fn read(shared: &Shared, id: &str, path: &str) -> Result<FileContent, MobileError> {
-    with_workspace(shared, id, |ws| read_workspace(ws, path))
+pub(crate) fn read(shared: &Shared, target: &MachineTarget, path: &str) -> Result<FileContent, MobileError> {
+    with_workspace(shared, target, |ws| read_workspace(ws, path))
 }
 
 pub(crate) fn read_workspace(ws: &Workspace, path: &str) -> Result<FileContent, MobileError> {
@@ -510,12 +510,12 @@ fn history_failure(error: history::Failure, label: &str, invalid: &str) -> Mobil
 
 /// Capture both identities before dispatching the worker. A directory
 /// withdrawal ends this read even if the same project immediately returns.
-pub(crate) fn history_project(shared: &Shared, id: &str) -> Result<CloudProject, MobileError> {
+pub(crate) fn history_project(shared: &Shared, target: &MachineTarget) -> Result<CloudProject, MobileError> {
     let binding = sessions(shared).login.clone().ok_or_else(|| MobileError::Failed {
         reason: "Signed out.".into(),
     })?;
-    let lease = shared.project_lease_for(&binding, id).ok_or_else(history_expired)?;
-    Ok(CloudProject::new(shared.broker.clone(), binding, id.to_owned(), lease))
+    let lease = shared.selected_project(&binding, target).ok_or_else(history_expired)?;
+    Ok(CloudProject::new(shared.broker.clone(), binding, target.id.clone(), lease))
 }
 
 fn history_expired() -> MobileError {
@@ -531,20 +531,20 @@ fn check_history(all: &Sessions, project: &CloudProject, id: &str) -> Result<(),
 }
 
 #[cfg(test)]
-fn versions(shared: &Shared, id: &str, more: bool) -> Result<VersionList, MobileError> {
-    versions_for(shared, id, more, history_project(shared, id)?)
+fn versions(shared: &Shared, target: &MachineTarget, more: bool) -> Result<VersionList, MobileError> {
+    versions_for(shared, target, more, history_project(shared, target)?)
 }
 
 /// The first page of saved versions, or the next one when requested.
 pub(crate) fn versions_for(
-    shared: &Shared, id: &str, more: bool, project: CloudProject,
+    shared: &Shared, target: &MachineTarget, more: bool, project: CloudProject,
 ) -> Result<VersionList, MobileError> {
     let current = {
         let all = sessions(shared);
-        check_history(&all, &project, id)?;
+        check_history(&all, &project, &target.id)?;
         all
             .slots
-            .get(id)
+            .get(target)
             .and_then(|s| s.history.as_ref())
             .filter(|h| more && h.more())
             .cloned()
@@ -553,26 +553,26 @@ pub(crate) fn versions_for(
         .map_err(|e| history_failure(e, "History", "Invalid computer."))?;
     let list = version_list(&merged);
     let mut all = sessions(shared);
-    check_history(&all, &project, id)?;
-    all.slots.entry(id.to_owned()).or_default().history = Some(merged);
+    check_history(&all, &project, &target.id)?;
+    all.slots.entry(target.clone()).or_default().history = Some(merged);
     Ok(list)
 }
 
 #[cfg(test)]
-fn version(shared: &Shared, id: &str, version_id: &str) -> Result<VersionInfo, MobileError> {
-    version_for(shared, id, version_id, history_project(shared, id)?)
+fn version(shared: &Shared, target: &MachineTarget, version_id: &str) -> Result<VersionInfo, MobileError> {
+    version_for(shared, target, version_id, history_project(shared, target)?)
 }
 
 /// One saved version with the files it changed.
 pub(crate) fn version_for(
-    shared: &Shared, id: &str, version_id: &str, project: CloudProject,
+    shared: &Shared, target: &MachineTarget, version_id: &str, project: CloudProject,
 ) -> Result<VersionInfo, MobileError> {
-    check_history(&sessions(shared), &project, id)?;
+    check_history(&sessions(shared), &project, &target.id)?;
     let commit = project.version(version_id)
         .map_err(|e| history_failure(e, "Version", "Invalid version."))?;
     let mut all = sessions(shared);
-    check_history(&all, &project, id)?;
-    let history = all.slots.get_mut(id).and_then(|s| s.history.as_mut());
+    check_history(&all, &project, &target.id)?;
+    let history = all.slots.get_mut(target).and_then(|s| s.history.as_mut());
     let (labels, head) = match history {
         Some(h) => {
             if let Some(known) = h.commits.iter_mut().find(|c| c.id == commit.id) {
@@ -640,13 +640,15 @@ fn version_info(
 mod unit_tests;
 
 #[cfg(test)]
-pub(super) fn install_fixture(shared: &Shared, ws: Arc<Workspace>) {
+pub(super) fn install_fixture(shared: &Shared, ws: Arc<Workspace>) -> MachineTarget {
+    let target = shared.places().admit_fixture("project");
     sessions(shared).slots.insert(
-        "project".into(),
+        target.clone(),
         Slot {
             state: FilesState::Ready,
             workspace: Some(ws),
             ..Default::default()
         },
     );
+    target
 }

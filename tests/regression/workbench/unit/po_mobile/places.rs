@@ -4,6 +4,28 @@ use po_contracts::agent::contract::session_port::SessionSummary;
 use po_client::application::computers::cloud::directory::rows;
 use po_client::cloud_access::catalog;
 
+impl State {
+    pub(crate) fn admit_fixture(&mut self, id: &str) -> MachineTarget {
+        let target = MachineTarget::cloud(id.into(), self.cloud.admission(id).unwrap());
+        if !self.contains_project(&target) {
+            self.computers.push(ComputerInfo {
+                compute: Default::default(),
+                compute_issue: None,
+                target: target.clone(),
+                name: "Test".into(),
+                shape: String::new(),
+                color: String::new(),
+                space_id: None,
+                space_name: None,
+                updated_ms: None,
+                can_rename: false,
+                can_delete: false,
+            });
+        }
+        target
+    }
+}
+
 #[test]
 fn directory_hints_follow_the_history_fold_without_granting_approval() {
     for state in ["waiting_approval", "needs_approval", "needs_answer"] {

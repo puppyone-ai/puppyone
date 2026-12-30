@@ -1,5 +1,6 @@
 use super::*;
 use crate::Change;
+use po_client::application::computers::cloud::Pace;
 use po_client::application::workspace::contracts::{
     Capabilities, Descriptor, Entry, EntryStat, Error as WsError, ErrorKind, Limits, PreviewData,
     RelativePath, Result as WsResult, Revision, StorageId, TextSnapshot, WriteResult,
@@ -7,8 +8,9 @@ use po_client::application::workspace::contracts::{
 use po_client::application::workspace::ports::{
     DataPort, DocumentStoragePort, Notify, ResourcePort, ResourceWatchPort, WatchSubscription,
 };
-use po_client::cloud_access::account::{account_fixture, responding_account_fixture, sign_in_fixture};
-use po_client::application::computers::cloud::Pace;
+use po_client::cloud_access::account::{
+    account_fixture, responding_account_fixture, sign_in_fixture,
+};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -224,36 +226,38 @@ fn entry_formatting_uses_core_files_browser_formatters() {
 fn list_read_clear_and_lost_workspace_recovery_work_in_memory() {
     let (broker, _browser) = account_fixture();
     let (shared, events) = make_shared(broker);
+    let target = shared.places().admit_fixture("proj-1");
+    let big = shared.places().admit_fixture("proj-big");
 
-    assert_eq!(state(&shared, "proj-1"), FilesState::Closed);
-    assert!(list(&shared, "proj-1", "").is_err());
-    assert!(read(&shared, "proj-1", "zeta.rs").is_err());
+    assert_eq!(state(&shared, &target), FilesState::Closed);
+    assert!(list(&shared, &target, "").is_err());
+    assert!(read(&shared, &target, "zeta.rs").is_err());
 
     // Wake policy None does not wake a closed computer.
-    open(&shared, "proj-1".into(), None, false);
-    assert_eq!(state(&shared, "proj-1"), FilesState::Closed);
+    open(&shared, target.clone(), None, false);
+    assert_eq!(state(&shared, &target), FilesState::Closed);
 
     let (provider, authority_lost) = InMemoryFilesProvider::new(false);
     let ws = Workspace::from_provider(Arc::new(provider)).unwrap();
     sessions(&shared).slots.insert(
-        "proj-1".into(),
+        target.clone(),
         Slot {
             state: FilesState::Ready,
             workspace: Some(ws.clone()),
             ..Default::default()
         },
     );
-    assert_eq!(state(&shared, "proj-1"), FilesState::Ready);
+    assert_eq!(state(&shared, &target), FilesState::Ready);
 
     // Hidden entries (.git) excluded; folders sorted first, then files case-insensitively.
-    let rows = list(&shared, "proj-1", "").unwrap();
+    let rows = list(&shared, &target, "").unwrap();
     let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, vec!["docs", "src", "Alpha.md", "zeta.rs"]);
     assert!(rows[0].folder && rows[0].kind == "folder");
     assert!(!rows[3].folder && rows[3].kind == "code");
 
     // read() returns Text for code, Bytes for image, NoPreview for archive.
-    match read(&shared, "proj-1", "zeta.rs").unwrap() {
+    match read(&shared, &target, "zeta.rs").unwrap() {
         FileContent::Text {
             text,
             kind,
@@ -265,7 +269,7 @@ fn list_read_clear_and_lost_workspace_recovery_work_in_memory() {
         }
         other => panic!("expected Text, got {other:?}"),
     }
-    match read(&shared, "proj-1", "photo.png").unwrap() {
+    match read(&shared, &target, "photo.png").unwrap() {
         FileContent::Bytes { bytes, mime, kind } => {
             assert_eq!(bytes, vec![0x89, b'P', b'N', b'G']);
             assert_eq!(mime, formats::preferred_mime("photo.png").unwrap());
@@ -273,7 +277,7 @@ fn list_read_clear_and_lost_workspace_recovery_work_in_memory() {
         }
         other => panic!("expected Bytes, got {other:?}"),
     }
-    match read(&shared, "proj-1", "bundle.zip").unwrap() {
+    match read(&shared, &target, "bundle.zip").unwrap() {
         FileContent::NoPreview { kind } => assert_eq!(kind, "archive"),
         other => panic!("expected NoPreview, got {other:?}"),
     }
@@ -281,8 +285,8 @@ fn list_read_clear_and_lost_workspace_recovery_work_in_memory() {
     // Losing provider authority makes the next read close the slot and notify Change::Files.
     authority_lost.store(true, std::sync::atomic::Ordering::Release);
     assert!(ws.lost());
-    assert!(list(&shared, "proj-1", "").is_err());
-    assert_eq!(state(&shared, "proj-1"), FilesState::Closed);
+    assert!(list(&shared, &target, "").is_err());
+    assert_eq!(state(&shared, &target), FilesState::Closed);
     assert!(
         events
             .0
@@ -296,34 +300,35 @@ fn list_read_clear_and_lost_workspace_recovery_work_in_memory() {
     let (big_provider, _) = InMemoryFilesProvider::new(true);
     let big_ws = Workspace::from_provider(Arc::new(big_provider)).unwrap();
     sessions(&shared).slots.insert(
-        "proj-big".into(),
+        big.clone(),
         Slot {
             state: FilesState::Ready,
             workspace: Some(big_ws),
             ..Default::default()
         },
     );
-    let err = read(&shared, "proj-big", "photo.png").unwrap_err();
+    let err = read(&shared, &big, "photo.png").unwrap_err();
     assert!(err.to_string().contains("Too big"));
 
     // A sign-out event revokes and removes all slots.
     shared.broker.sign_out();
     account_changed(&shared);
-    assert_eq!(state(&shared, "proj-big"), FilesState::Closed);
+    assert_eq!(state(&shared, &big), FilesState::Closed);
 }
 
 #[test]
 fn versions_and_version_paginate_merge_and_decode_changes() {
     let (signed_out, _b, _c) = sign_in_fixture();
     let (out_shared, _) = make_shared(signed_out);
+    let expired = MachineTarget::cloud("proj-1".into(), "expired");
     assert_eq!(
-        versions(&out_shared, "proj-1", false)
+        versions(&out_shared, &expired, false)
             .unwrap_err()
             .to_string(),
         "Signed out."
     );
     assert_eq!(
-        version(&out_shared, "proj-1", "abc")
+        version(&out_shared, &expired, "abc")
             .unwrap_err()
             .to_string(),
         "Signed out."
@@ -412,9 +417,11 @@ fn versions_and_version_paginate_merge_and_decode_changes() {
     }));
 
     let (shared, _) = make_shared(broker);
-    assert!(versions(&shared, "../escape", false).is_err());
+    let target = shared.places().admit_fixture("proj-1");
+    let invalid = MachineTarget::cloud("../escape".into(), "invalid");
+    assert!(versions(&shared, &invalid, false).is_err());
 
-    let page1 = versions(&shared, "proj-1", false).unwrap();
+    let page1 = versions(&shared, &target, false).unwrap();
     assert_eq!(page1.total, 2);
     assert!(page1.has_more);
     assert_eq!(page1.versions.len(), 1);
@@ -424,12 +431,12 @@ fn versions_and_version_paginate_merge_and_decode_changes() {
     assert!(page1.versions[0].current);
     assert!(!page1.versions[0].changes_loaded);
 
-    let page2 = versions(&shared, "proj-1", true).unwrap();
+    let page2 = versions(&shared, &target, true).unwrap();
     assert!(!page2.has_more);
     assert_eq!(page2.versions.len(), 2);
     assert_eq!(page2.versions[1].id, c2);
 
-    let detail = version(&shared, "proj-1", &c1).unwrap();
+    let detail = version(&shared, &target, &c1).unwrap();
     assert!(detail.changes_loaded);
     assert_eq!(detail.changes.len(), 3);
     assert_eq!(detail.changes[0].kind, ChangeKind::Added);
@@ -445,9 +452,9 @@ fn in_flight_reads_and_opening_updates_are_scoped_to_the_login() {
     let (shared, _) = make_shared(broker);
     let first = shared.broker.signed_in_binding().unwrap();
     let ws = Workspace::from_provider(Arc::new(InMemoryFilesProvider::new(false).0)).unwrap();
-    install_fixture(&shared, ws.clone());
+    let target = install_fixture(&shared, ws.clone());
     let next = Workspace::from_provider(Arc::new(InMemoryFilesProvider::new(false).0)).unwrap();
-    let result = with_workspace(&shared, "project", |_| {
+    let result = with_workspace(&shared, &target, |_| {
         po_client::cloud_access::account::sign_in_again(&shared.broker, "alice");
         install_fixture(&shared, next.clone());
         Ok("previous account")
@@ -455,11 +462,12 @@ fn in_flight_reads_and_opening_updates_are_scoped_to_the_login() {
     assert!(result.is_err());
     assert!(ws.list(std::path::Path::new("")).is_err());
     // Even an identical local run number cannot reuse an older login.
-    assert!(!set(&shared, &first, "project", 0, FilesState::Closed));
+    let current = shared.places().computers[0].target.clone();
+    assert!(!set(&shared, &first, &target, 0, FilesState::Closed));
     account_changed(&shared);
-    assert_eq!(state(&shared, "project"), FilesState::Ready);
+    assert_eq!(state(&shared, &current), FilesState::Ready);
     assert!(Arc::ptr_eq(
-        &workspace_handle(&shared, "project").unwrap(),
+        &workspace_handle(&shared, &current).unwrap(),
         &next
     ));
     assert!(next.list(std::path::Path::new("")).is_ok());
@@ -470,13 +478,16 @@ fn removing_and_relisting_project_before_worker_start_invalidates_both_history_r
     let (broker, _) =
         responding_account_fixture(Arc::new(|_| panic!("withdrawn read reached the network")));
     let (shared, _) = make_shared(broker);
-    let first = history_project(&shared, "proj-1").unwrap();
-    let detail = history_project(&shared, "proj-1").unwrap();
+    let target = shared.places().admit_fixture("proj-1");
+    let first = history_project(&shared, &target).unwrap();
+    let detail = history_project(&shared, &target).unwrap();
     crate::places::clear(&shared);
-    let fresh = history_project(&shared, "proj-1").unwrap();
+    let next = shared.places().admit_fixture("proj-1");
+    assert!(history_project(&shared, &target).is_err());
+    let fresh = history_project(&shared, &next).unwrap();
     assert!(fresh.current());
     assert!(!first.current() && !detail.current());
-    assert!(versions_for(&shared, "proj-1", false, first).is_err());
-    assert!(version_for(&shared, "proj-1", &"a".repeat(64), detail).is_err());
+    assert!(versions_for(&shared, &target, false, first).is_err());
+    assert!(version_for(&shared, &target, &"a".repeat(64), detail).is_err());
     assert!(sessions(&shared).slots.is_empty());
 }

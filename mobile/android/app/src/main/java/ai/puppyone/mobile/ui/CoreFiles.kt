@@ -1,7 +1,7 @@
 package ai.puppyone.mobile.ui
 
-import ai.puppyone.mobile.model.listEntries
-import ai.puppyone.mobile.model.readEntry
+import ai.puppyone.mobile.model.FileLocation
+import ai.puppyone.mobile.model.PageRead
 
 // A computer's files and saved versions through the shared core, read the way desktop reads them:
 // files live from its Cloud Workspace (opening them may wake it), saved versions from the Control Plane.
@@ -56,6 +56,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -79,7 +80,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.po_mobile.ChangeKind
 import uniffi.po_mobile.ChangedFile
@@ -88,7 +88,6 @@ import uniffi.po_mobile.FileEntry
 import uniffi.po_mobile.FilesState
 import uniffi.po_mobile.MobileException
 import uniffi.po_mobile.VersionInfo
-import uniffi.po_mobile.VersionList
 
 /** The core's reason, else the exception's. */
 fun Throwable.text(): String = (this as? MobileException.Failed)?.reason ?: message ?: "Something went wrong"
@@ -122,10 +121,10 @@ private fun Loading(min: Dp = 160.dp) =
 
 /** Opening the computer's files: desktop's stage line, its failure and a retry. */
 @Composable
-private fun OpeningState(store: Store, cid: String) {
-    when (val s = store.filesState[cid] ?: FilesState.Closed) {
+private fun OpeningState(store: Store, place: FileLocation) {
+    when (val s = store.files.state(place)) {
         is FilesState.Failed -> Empty(R.drawable.ms_error, "Couldn’t open files", s.message) {
-            Button({ store.openFiles(cid, again = true) }) { Text("Try again") }
+            Button({ store.files.open(place, again = true) }) { Text("Try again") }
         }
         is FilesState.Opening -> Column(Modifier.fillMaxWidth().heightIn(min = 160.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
@@ -136,60 +135,54 @@ private fun OpeningState(store: Store, cid: String) {
     }
 }
 
-/** Opens the files when they're closed; runs [load] whenever they're open. */
 @Composable
-private fun FilesReady(store: Store, cid: String, load: suspend () -> Unit) {
-    val state = store.filesState[cid] ?: FilesState.Closed
-    LaunchedEffect(cid, state) {
-        when (state) {
-            FilesState.Ready -> load()
-            FilesState.Closed -> store.openFiles(cid)
-            else -> {}
-        }
+private fun <T : Any> PageRead<T>.observe(active: Boolean = true): PageRead<T> {
+    DisposableEffect(this, active) {
+        if (active) load()
+        onDispose { clear() }
     }
+    return this
+}
+
+@Composable
+private fun fileState(store: Store, place: FileLocation): FilesState {
+    val state = store.files.state(place)
+    LaunchedEffect(place, state) {
+        if (state == FilesState.Closed) store.files.open(place)
+    }
+    return state
 }
 
 /** The Files tab: the computer's top level; its folders open in place. */
 @Composable
 fun CoreFilesTab(store: Store, c: Computer) {
-    var root by remember(c.id) { mutableStateOf<List<FileEntry>?>(null) }
-    var error by remember(c.id) { mutableStateOf<String?>(null) }
-    val kids = remember(c.id) { mutableStateMapOf<String, List<FileEntry>>() }
-    val opened = remember(c.id) { mutableStateMapOf<String, Boolean>() }
+    val place = store.files.location(c) ?: return
+    val state = fileState(store, place)
+    val opened = remember(place) { mutableStateMapOf<String, Boolean>() }
     val scope = rememberCoroutineScope()
-    suspend fun loadKids(path: String) { runCatching { store.listEntries(c.id, path) }.onSuccess { kids[path] = it }.onFailure { error = it.message } }
-    suspend fun load() {
-        try {
-            val rows = store.listEntries(c.id, "")
-            root = rows; error = null
-            if (opened.isEmpty()) {
-                val entry = if (c.personal) c.entryFolder else rows.firstOrNull { it.folder }?.path
-                if (entry != null && rows.any { it.folder && it.path == entry }) opened[entry] = true
-            }
-            opened.filterValues { it }.keys.forEach { loadKids(it) }
-        } catch (e: Exception) { error = e.text() }
-    }
-    FilesReady(store, c.id) { load() }
-    val state = store.filesState[c.id] ?: FilesState.Closed
+    val page = remember(place) { store.files.entries(scope, place, "") }.observe(state == FilesState.Ready)
+    val root = page.value
+    val error = page.problem?.text()
     Column {
         when {
-            state != FilesState.Ready -> OpeningState(store, c.id)
+            state != FilesState.Ready -> OpeningState(store, place)
             root != null -> {
-                val rows = root!!
+                val rows = root
+                val initial = if (place.personal) place.entry else rows.firstOrNull { it.folder }?.path
                 if (rows.isEmpty() && c.personal) Empty(R.drawable.ms_folder_filled, "No folders shared", "Share a folder on ${c.name} to browse files here.")
                 else if (rows.isEmpty()) Empty(R.drawable.ms_folder_filled, "No files yet", "Files Agents make on ${c.name} show here.")
                 rows.forEach { e ->
                     if (e.folder) {
-                        val open = opened[e.path] == true
+                        val open = opened[e.path] ?: (e.path == initial)
+                        val children = remember(place, e.path) { store.files.entries(scope, place, e.path) }.observe(open)
                         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable {
                             opened[e.path] = !open
-                            if (!open && kids[e.path] == null) scope.launch { loadKids(e.path) }
                         }.padding(start = 16.dp, end = 24.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             Sym(R.drawable.ms_folder_filled)
                             Column(Modifier.weight(1f)) {
                                 Text(e.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                kids[e.path]?.let { k ->
+                                children.value?.let { k ->
                                     Text("${k.size} item${if (k.size == 1) "" else "s"}", style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -197,9 +190,12 @@ fun CoreFilesTab(store: Store, c: Computer) {
                             Sym(R.drawable.ms_expand_more, modifier = Modifier.rotate(if (open) 180f else 0f))
                         }
                         if (open) {
-                            val k = kids[e.path]
-                            if (k == null) Loading(48.dp)
-                            else k.forEach { n ->
+                            val kids = children.value
+                            val issue = children.problem
+                            if (issue != null) Empty(R.drawable.ms_error, "Couldn’t read this folder", issue.text()) {
+                                Button({ children.load() }) { Text("Try again") }
+                            } else if (kids == null) Loading(48.dp)
+                            else kids.forEach { n ->
                                 EntryItem(n, Modifier.padding(start = 40.dp)) {
                                     store.push(if (n.folder) Route.FolderR(c.id, parts(n.path)) else Route.FileR(c.id, parts(n.path)))
                                 }
@@ -210,8 +206,8 @@ fun CoreFilesTab(store: Store, c: Computer) {
                     }
                 }
             }
-            error != null -> Empty(R.drawable.ms_error, "Couldn’t read files", error!!) {
-                Button({ scope.launch { load() } }) { Text("Try again") }
+            error != null -> Empty(R.drawable.ms_error, "Couldn’t read files", error) {
+                Button({ page.load() }) { Text("Try again") }
             }
             else -> Loading()
         }
@@ -221,12 +217,13 @@ fun CoreFilesTab(store: Store, c: Computer) {
 /** A folder anywhere below the top level. */
 @Composable
 fun CoreFolderScreen(store: Store, cid: String, path: List<String>) {
-    var rows by remember(cid, path) { mutableStateOf<List<FileEntry>?>(null) }
-    var error by remember(cid, path) { mutableStateOf<String?>(null) }
-    FilesReady(store, cid) {
-        try { rows = store.listEntries(cid, path.joinToString("/")); error = null } catch (e: Exception) { error = e.text() }
-    }
-    val state = store.filesState[cid] ?: FilesState.Closed
+    val place = store.files.location(store.computer(cid)) ?: return
+    val state = fileState(store, place)
+    val scope = rememberCoroutineScope()
+    val page = remember(place, path) { store.files.entries(scope, place, path.joinToString("/")) }
+        .observe(state == FilesState.Ready)
+    val rows = page.value
+    val error = page.problem?.text()
     Scaffold(
         topBar = { BackBar(store, { TwoLine(path.lastOrNull() ?: "", store.computer(cid)?.name ?: "") }) },
         floatingActionButton = {
@@ -237,14 +234,18 @@ fun CoreFolderScreen(store: Store, cid: String, path: List<String>) {
     ) { pad ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = 96.dp)) {
             when {
-                state != FilesState.Ready -> item { OpeningState(store, cid) }
+                state != FilesState.Ready -> item { OpeningState(store, place) }
                 rows != null -> {
-                    if (rows!!.isEmpty()) item { Empty(R.drawable.ms_folder_filled, "Empty folder", "Ask an Agent to make something here.") }
-                    items(rows!!, key = { it.path }) { k ->
+                    if (rows.isEmpty()) item { Empty(R.drawable.ms_folder_filled, "Empty folder", "Ask an Agent to make something here.") }
+                    items(rows, key = { it.path }) { k ->
                         EntryItem(k) { store.push(if (k.folder) Route.FolderR(cid, parts(k.path)) else Route.FileR(cid, parts(k.path))) }
                     }
                 }
-                error != null -> item { Empty(R.drawable.ms_error, "Couldn’t read this folder", error!!) }
+                error != null -> item {
+                    Empty(R.drawable.ms_error, "Couldn’t read this folder", error) {
+                        Button({ page.load() }) { Text("Try again") }
+                    }
+                }
                 else -> item { Loading() }
             }
         }
@@ -254,12 +255,12 @@ fun CoreFolderScreen(store: Store, cid: String, path: List<String>) {
 /** A file: Markdown reads, web pages render, images and PDFs show, code shows its lines. */
 @Composable
 fun CoreFileScreen(store: Store, cid: String, path: List<String>) {
-    var content by remember(cid, path) { mutableStateOf<FileContent?>(null) }
-    var error by remember(cid, path) { mutableStateOf<String?>(null) }
-    FilesReady(store, cid) {
-        try { content = store.readEntry(cid, path); error = null } catch (e: Exception) { error = e.text() }
-    }
-    val state = store.filesState[cid] ?: FilesState.Closed
+    val place = store.files.location(store.computer(cid)) ?: return
+    val state = fileState(store, place)
+    val scope = rememberCoroutineScope()
+    val page = remember(place, path) { store.files.content(scope, place, path) }.observe(state == FilesState.Ready)
+    val content = page.value
+    val error = page.problem?.text()
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val name = path.lastOrNull() ?: ""
@@ -287,7 +288,7 @@ fun CoreFileScreen(store: Store, cid: String, path: List<String>) {
         Box(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize()) {
             val c = content
             when {
-                state != FilesState.Ready -> OpeningState(store, cid)
+                state != FilesState.Ready -> OpeningState(store, place)
                 c is FileContent.Text -> when (c.kind) {
                     "markdown" -> SelectionContainer {
                         val blocks = remember(c.text) { parseMarkdown(c.text) }
@@ -304,7 +305,9 @@ fun CoreFileScreen(store: Store, cid: String, path: List<String>) {
                     else NoPreview(c.kind, name, ask)
                 }
                 c is FileContent.NoPreview -> NoPreview(c.kind, name, ask)
-                error != null -> Empty(R.drawable.ms_error, "Couldn’t open this file", error!!)
+                error != null -> Empty(R.drawable.ms_error, "Couldn’t open this file", error) {
+                    Button({ page.load() }) { Text("Try again") }
+                }
                 else -> Loading()
             }
         }
@@ -399,19 +402,12 @@ private fun WhoMark(v: VersionInfo, size: Dp) {
 /** The History tab: every saved version, newest first, by day. */
 @Composable
 fun CoreHistoryTab(store: Store, c: Computer) {
-    var list by remember(c.id) { mutableStateOf<VersionList?>(null) }
-    var error by remember(c.id) { mutableStateOf<String?>(null) }
-    var more by remember(c.id) { mutableStateOf(false) }
+    val place = store.files.location(c) ?: return
     val scope = rememberCoroutineScope()
-    suspend fun load(next: Boolean) {
-        val core = store.core ?: return
-        more = next
-        try { list = core.versions(c.id, next); error = null } catch (e: Exception) { if (!next) error = e.text() }
-        more = false
-    }
-    LaunchedEffect(c.id) { load(false) }
+    val page = remember(place) { store.files.versions(scope, place) }.observe()
+    val error = page.problem?.text()
     Column {
-        val l = list
+        val l = page.value
         when {
             l != null -> {
                 if (l.versions.isEmpty()) Empty(R.drawable.ms_history, "No versions yet", "Every time an Agent finishes, a version is saved here.")
@@ -427,12 +423,13 @@ fun CoreHistoryTab(store: Store, c: Computer) {
                         )
                     }
                 }
-                if (l.hasMore) TextButton({ scope.launch { load(true) } }, Modifier.padding(horizontal = 8.dp), enabled = !more) {
-                    Text(if (more) "Loading…" else "Show older versions")
+                if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+                if (l.hasMore) TextButton({ page.load(more = true) }, Modifier.padding(horizontal = 8.dp), enabled = !page.loading) {
+                    Text(if (page.loading) "Loading…" else "Show older versions")
                 }
             }
-            error != null -> Empty(R.drawable.ms_error, "Couldn’t read versions", error!!) {
-                Button({ scope.launch { load(false) } }) { Text("Try again") }
+            error != null -> Empty(R.drawable.ms_error, "Couldn’t read versions", error) {
+                Button({ page.load() }) { Text("Try again") }
             }
             else -> Loading()
         }
@@ -442,12 +439,11 @@ fun CoreHistoryTab(store: Store, c: Computer) {
 /** One saved version: who saved it and which files it changed. */
 @Composable
 fun CoreVersionScreen(store: Store, cid: String, id: String) {
-    var v by remember(cid, id) { mutableStateOf<VersionInfo?>(null) }
-    var error by remember(cid, id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(cid, id) {
-        try { v = store.core?.version(cid, id) } catch (e: Exception) { error = e.text() }
-    }
-    val k = v
+    val place = store.files.location(store.computer(cid)) ?: return
+    val scope = rememberCoroutineScope()
+    val page = remember(place, id) { store.files.version(scope, place, id) }.observe()
+    val error = page.problem?.text()
+    val k = page.value
     Scaffold(topBar = { BackBar(store, { TwoLine(k?.message?.ifEmpty { "Saved" } ?: "", k?.let { "${dayOf(it.time)} ${clockOf(it.time)}" } ?: "") }) }) { pad ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = 32.dp)) {
             when {
@@ -463,7 +459,11 @@ fun CoreVersionScreen(store: Store, cid: String, id: String) {
                         ChangedItem(f) { if (f.kind != ChangeKind.DELETED) store.push(Route.FileR(cid, parts(f.path))) }
                     }
                 }
-                error != null -> item { Empty(R.drawable.ms_error, "Couldn’t read this version", error!!) }
+                error != null -> item {
+                    Empty(R.drawable.ms_error, "Couldn’t read this version", error) {
+                        Button({ page.load() }) { Text("Try again") }
+                    }
+                }
                 else -> item { Loading() }
             }
         }

@@ -29,19 +29,6 @@ final class PersonalDirectory {
         }
     }
 
-    func fileGrants() -> (read: Set<String>, write: Set<String>) {
-        var read = Set<String>()
-        var write = Set<String>()
-        for device in devices {
-            for folder in device.folders {
-                let key = FileIdentity.volume(device.target.id, registration: device.registration, folder: folder.id)
-                read.insert(key)
-                if folder.writeAdmission != nil { write.insert(key) }
-            }
-        }
-        return (read, write)
-    }
-
     func reset() {
         devices = []
     }
@@ -55,23 +42,27 @@ final class PersonalDirectory {
         return grant.handle
     }
 
-    func list(_ cid: String, path: String) async throws -> [FileEntry] {
-        let parts = path.split(separator: "/").map(String.init)
-        if let first = parts.first {
-            return try await folder(cid, first).listFiles(path: parts.dropFirst().joined(separator: "/"))
+    func folder(for file: FileLocation, writing: Bool = false) throws -> SharedFolder {
+        guard let device = devices.first(where: { $0.target == file.target && $0.online }),
+              let grant = device.folders.first(where: { $0.id == file.path.first }),
+              grant.readAdmission == file.read,
+              !writing || (file.write != nil && grant.writeAdmission == file.write) else {
+            throw MobileError.Failed(reason: "This folder is no longer available. Choose a shared folder.")
         }
-        guard let device = devices.first(where: { $0.target.id == cid && $0.online }) else {
+        return grant.handle
+    }
+
+    func list(_ file: FileLocation) async throws -> [FileEntry] {
+        if !file.path.isEmpty {
+            return try await folder(for: file).listFiles(path: file.relativePath)
+        }
+        guard let device = devices.first(where: { $0.target == file.target && $0.online }) else {
             throw MobileError.Failed(reason: "The computer is offline.")
         }
         return device.folders.map { grant in
             FileEntry(path: grant.id, name: grant.label, folder: true, kind: "folder", size: nil,
                       sizeText: "", modifiedMs: nil, modifiedText: "", empty: nil)
         }
-    }
-
-    func read(_ cid: String, path: String) async throws -> FileContent {
-        let parts = path.split(separator: "/").map(String.init)
-        return try await folder(cid, parts.first).readFile(path: parts.dropFirst().joined(separator: "/"))
     }
 }
 

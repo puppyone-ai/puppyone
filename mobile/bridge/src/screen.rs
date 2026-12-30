@@ -80,7 +80,7 @@ struct Inner {
     project: Cancellation,
     input_enabled: AtomicBool,
     personal: Option<personal::Personal>,
-    computer_id: String,
+    target: crate::MachineTarget,
     rgba: bool,
     events: Arc<dyn ScreenEvents>,
     state: Mutex<ScreenState>,
@@ -241,13 +241,12 @@ pub(crate) fn open(
             reason: "Cloud computer access was withdrawn.".into(),
         })?
     };
-    let computer_id = target.id;
     let inner = Arc::new(Inner {
         login, project,
         input_enabled: AtomicBool::new(false),
         personal,
         shared: shared.clone(),
-        computer_id,
+        target,
         rgba,
         events,
         state: Mutex::new(ScreenState::Opening {
@@ -337,11 +336,10 @@ async fn workspace_target(
     reason: Option<WakeReason>,
     reopen: bool,
 ) -> Option<SandboxTarget> {
-    let id = inner.computer_id.clone();
     files::open_for(
         &inner.shared,
         inner.login.binding(),
-        id.clone(),
+        inner.target.clone(),
         reason,
         reopen,
     );
@@ -349,7 +347,7 @@ async fn workspace_target(
         if !inner.current(run) {
             return None;
         }
-        match files::state(&inner.shared, &id) {
+        match files::state(&inner.shared, &inner.target) {
             FilesState::Ready => break,
             FilesState::Failed { message } => {
                 inner.set(run, ScreenState::Failed { message });
@@ -364,7 +362,7 @@ async fn workspace_target(
                 files::open_for(
                     &inner.shared,
                     inner.login.binding(),
-                    id.clone(),
+                    inner.target.clone(),
                     reason,
                     false,
                 );
@@ -372,7 +370,7 @@ async fn workspace_target(
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let target = files::workspace_handle(&inner.shared, &id)
+    let target = files::workspace_handle(&inner.shared, &inner.target)
         .and_then(|w| w.sandbox_target())
         .filter(|target| target.binding() == inner.login.binding());
     if target.is_none() {

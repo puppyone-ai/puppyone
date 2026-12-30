@@ -67,6 +67,8 @@ final class AppStore: BackendSink {
         self.shapeOrder = initial.shapeOrder
         self.pickerOrder = initial.pickerOrder
         self.quietColors = initial.quietColors
+        // Record initial admissions without pruning drafts from an incomplete snapshot.
+        reconcileFileAccess(initial.computers, loadState: .loading)
         recomputePresence()
         navigator.didNavigate = { [weak self] in self?.navigationChanged() }
         backend.attach(sink: self)

@@ -306,37 +306,37 @@ impl Mobile {
     /// Opens the computer's files (may wake it, as opening it on desktop
     /// does); `again` reopens files that are already open. Progress arrives as
     /// [`Change::Files`].
-    pub fn open_files(&self, computer_id: String, again: bool) {
+    pub fn open_files(&self, target: MachineTarget, again: bool) {
         files::open(
             &self.shared,
-            computer_id,
+            target,
             po_client::application::account::wake_policy::ComputeSurface::Files.wake_reason(),
             again,
         );
     }
-    pub fn files_state(&self, computer_id: String) -> FilesState {
-        files::state(&self.shared, &computer_id)
+    pub fn files_state(&self, target: MachineTarget) -> FilesState {
+        files::state(&self.shared, &target)
     }
     /// One folder of an open computer (`""` is its root).
-    pub async fn list_files(&self, computer_id: String, path: String) -> Result<Vec<FileEntry>, MobileError> {
+    pub async fn list_files(&self, target: MachineTarget, path: String) -> Result<Vec<FileEntry>, MobileError> {
         let s = self.shared.clone();
-        blocking(move || files::list(&s, &computer_id, &path)).await
+        blocking(move || files::list(&s, &target, &path)).await
     }
-    pub async fn read_file(&self, computer_id: String, path: String) -> Result<FileContent, MobileError> {
+    pub async fn read_file(&self, target: MachineTarget, path: String) -> Result<FileContent, MobileError> {
         let s = self.shared.clone();
-        blocking(move || files::read(&s, &computer_id, &path)).await
+        blocking(move || files::read(&s, &target, &path)).await
     }
     /// Saved versions, newest first: the first page, or one more when `more`.
-    pub async fn versions(&self, computer_id: String, more: bool) -> Result<VersionList, MobileError> {
+    pub async fn versions(&self, target: MachineTarget, more: bool) -> Result<VersionList, MobileError> {
         let s = self.shared.clone();
-        let project = files::history_project(&s, &computer_id)?;
-        blocking(move || files::versions_for(&s, &computer_id, more, project)).await
+        let project = files::history_project(&s, &target)?;
+        blocking(move || files::versions_for(&s, &target, more, project)).await
     }
     /// One saved version with the files it changed.
-    pub async fn version(&self, computer_id: String, version_id: String) -> Result<VersionInfo, MobileError> {
+    pub async fn version(&self, target: MachineTarget, version_id: String) -> Result<VersionInfo, MobileError> {
         let s = self.shared.clone();
-        let project = files::history_project(&s, &computer_id)?;
-        blocking(move || files::version_for(&s, &computer_id, &version_id, project)).await
+        let project = files::history_project(&s, &target)?;
+        blocking(move || files::version_for(&s, &target, &version_id, project)).await
     }
 
     // MARK: screen

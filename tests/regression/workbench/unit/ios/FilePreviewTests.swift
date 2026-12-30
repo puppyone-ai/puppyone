@@ -94,11 +94,11 @@ final class FileSessionTests: XCTestCase {
     }
 
     private func preview(_ text: String = "original") -> MobileFilePreview {
-        MobileFilePreview(content: .text(text: text, kind: "markdown", language: nil), editor: .markdown, readOnlyReason: nil)
+        MobileFilePreview(content: .text(text: text, kind: "markdown", language: nil), editor: .markdown, maxBytes: 4096, readOnlyReason: nil)
     }
 
     private func writer(_ base: String = "original") -> FileWriter {
-        FileWriter(base: base) { _, text in .saved(text: text) }
+        FileWriter(base: base, maxBytes: 4096) { _, text in .saved(text: text) }
     }
 
     func testInlineEditingAfterSaveUsesUpdatedDocumentAndReleasesCleanSession() async throws {
@@ -108,7 +108,7 @@ final class FileSessionTests: XCTestCase {
         XCTAssertTrue(s.needsWriter)
         var saved = ["original"]
         await s.start {
-            FileWriter(base: "original") { base, text in
+            FileWriter(base: "original", maxBytes: 4096) { base, text in
                 XCTAssertEqual(saved.last, base)
                 saved.append(text)
                 return .saved(text: text)
@@ -175,7 +175,7 @@ final class FileSessionTests: XCTestCase {
         try await s.load { preview() }
         var writes = 0
         await s.start {
-            FileWriter(base: "original") { [weak s] base, text in
+            FileWriter(base: "original", maxBytes: 4096) { [weak s] base, text in
                 writes += 1
                 XCTAssertEqual(base, writes == 1 ? "original" : "first")
                 if writes == 1 {
@@ -201,7 +201,7 @@ final class FileSessionTests: XCTestCase {
         let (registry, drafts, id) = fixture()
         let s = registry.session(id)
         try await s.load { preview() }
-        await s.start { FileWriter(base: "original") { _, _ in .conflict(current: "desktop") } }
+        await s.start { FileWriter(base: "original", maxBytes: 4096) { _, _ in .conflict(current: "desktop") } }
         s.change("phone")
         await s.save()
         XCTAssertEqual(s.conflict, "desktop")
@@ -217,7 +217,7 @@ final class FileSessionTests: XCTestCase {
             let (registry, drafts, id) = fixture()
             let s = registry.session(id)
             try await s.load { preview() }
-            await s.start { FileWriter(base: "original") { _, _ in throw URLError(.networkConnectionLost) } }
+            await s.start { FileWriter(base: "original", maxBytes: 4096) { _, _ in throw URLError(.networkConnectionLost) } }
             s.change("phone")
             await s.save()
             XCTAssertTrue(s.uncertain)
@@ -256,9 +256,9 @@ final class FileSessionTests: XCTestCase {
         await s.start { writer() }
         s.change("private")
         s.flush()
-        registry.reconcile(account: "test", personal: true, readable: [id.volume], writable: [id.volume])
+        registry.reconcile(account: "test", personal: true, grants: [id.volume: FileGrant(read: "r", write: "w")])
         XCTAssertTrue(s.canSave)
-        registry.reconcile(account: "test", personal: true, readable: [id.volume], writable: [])
+        registry.reconcile(account: "test", personal: true, grants: [id.volume: FileGrant(read: "r", write: nil)])
         s.flush()
         XCTAssertTrue(s.revoked)
         XCTAssertEqual(s.source, "")
@@ -292,7 +292,7 @@ final class FileSessionTests: XCTestCase {
         old.flush()
         let fresh = FileIdentity(account: "test", computer: "d", registration: "new", path: ["grant", "a.md"])
         XCTAssertNotEqual(key.volume, fresh.volume)
-        registry.reconcile(account: "test", personal: true, readable: [fresh.volume], writable: [fresh.volume])
+        registry.reconcile(account: "test", personal: true, grants: [fresh.volume: FileGrant(read: "r", write: "w")])
         XCTAssertTrue(old.revoked)
         XCTAssertNil(try drafts.read(key))
         XCTAssertNil(try drafts.read(fresh))
@@ -306,12 +306,95 @@ final class FileSessionTests: XCTestCase {
         XCTAssertNil(try drafts.read(fresh))
     }
 
+    func testRotatedWriteAccessPurgesOnlyThatVolumeEvenOnAPartialPage() async throws {
+        let (registry, drafts, id) = fixture()
+        let other = FileIdentity(account: "test", computer: "d", registration: "one", path: ["other", "b.md"])
+        let first = FileGrant(read: "read", write: "first")
+        registry.reconcile(account: "test", personal: true, grants: [id.volume: first, other.volume: first])
+        let s = registry.session(id)
+        let active = registry.session(other)
+        for row in [s, active] {
+            try await row.load { preview() }
+            await row.start { writer() }
+            row.change("private")
+            row.flush()
+        }
+        registry.reconcile(account: "test", personal: true, grants: [:], complete: false)
+        XCTAssertTrue(s.canSave)
+        registry.reconcile(account: "test", personal: true,
+                           grants: [id.volume: FileGrant(read: "read", write: "second")], complete: false)
+        XCTAssertTrue(s.revoked)
+        XCTAssertNil(try drafts.read(id))
+        XCTAssertFalse(active.revoked)
+        XCTAssertEqual(try drafts.read(other)?.source, "private")
+        XCTAssertFalse(registry.session(id) === s)
+        registry.clear()
+    }
+
+    func testEditorUsesTheWritersUtf8BudgetAndDoesNotSubmitMarkedText() async throws {
+        let (registry, _, id) = fixture()
+        let s = registry.session(id)
+        try await s.load { preview() }
+        var saves = [String]()
+        await s.start {
+            FileWriter(base: "original", maxBytes: 8) { _, text in
+                saves.append(text)
+                return .saved(text: text)
+            }
+        }
+        s.composing = true
+        s.change("🐕")
+        await s.save()
+        XCTAssertEqual(s.source, "original")
+        s.composing = false
+        for invalid in ["🐕🐕!", "bad\0", "bad\r"] { s.change(invalid) }
+        XCTAssertEqual(s.source, "original")
+        s.change("🐕🐕")
+        await s.save()
+        XCTAssertEqual(saves, ["🐕🐕"])
+        s.undo()
+        XCTAssertEqual(s.source, "original")
+        registry.clear()
+    }
+
+    func testShrinkingLimitAfterLostReceiptKeepsNewerInputUntilItFits() async throws {
+        let (registry, drafts, id) = fixture()
+        let s = registry.session(id)
+        try await s.load { preview() }
+        await s.start { FileWriter(base: "original", maxBytes: 64) { _, _ in throw URLError(.timedOut) } }
+        s.change("ok")
+        await s.save()
+        s.change("🐕🐕🐕")
+        var saved = [String]()
+        await s.reconcile {
+            FileWriter(base: "ok", maxBytes: 4) { base, text in
+                XCTAssertEqual(base, "ok")
+                saved.append(text)
+                return .saved(text: text)
+            }
+        }
+        XCTAssertFalse(s.uncertain)
+        XCTAssertFalse(s.canSave)
+        XCTAssertEqual(s.source, "🐕🐕🐕")
+        XCTAssertEqual(try drafts.read(id)?.source, s.source)
+        s.change("🐕🐕")
+        await s.save()
+        XCTAssertTrue(saved.isEmpty)
+        XCTAssertFalse(s.canSave)
+        s.change("🐕")
+        XCTAssertTrue(s.canSave)
+        await s.save()
+        XCTAssertEqual(saved, ["🐕"])
+        XCTAssertNil(try drafts.read(id))
+        registry.clear()
+    }
+
     func testRestartWithLostReceiptPreservesNewerInput() async throws {
         let (registry, drafts, key) = fixture()
         let old = registry.session(key)
         try await old.load { preview() }
         await old.start {
-            FileWriter(base: "original") { [weak old] _, _ in
+            FileWriter(base: "original", maxBytes: 4096) { [weak old] _, _ in
                 old?.change("still typing")
                 throw URLError(.networkConnectionLost)
             }
