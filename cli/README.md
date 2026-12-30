@@ -267,7 +267,18 @@ npm test
 node bin/puppyone.js --help
 ```
 
-The live Cloud integration suite requires a running PuppyOne backend:
+Run the native client checks from the repository root. The test build uses
+`test-support` for the isolated computer directory and in-process SSH fixtures.
+The shipping binary needs only `headless-cli`.
+
+```bash
+cargo test --locked -p po-client --features headless-cli,test-support --bin puppyone-headless-cli
+cargo test --locked -p po-client --lib server_access::execute::cli::
+cargo test --locked -p puppyone-server --test integration_apps --test integration_modules
+cargo build --locked -p po-client --features headless-cli --bin puppyone-headless-cli
+```
+
+Run the live Cloud integration suite in `cli/` with a running PuppyOne backend.
 
 ```bash
 npm run test:integration
